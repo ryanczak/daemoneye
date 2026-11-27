@@ -7,7 +7,7 @@ Architecture, then the MCP surface (M44) and Knowledge (M45). M40 (Security
 hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
 **Active phase:** [phase 05 role-coalescing](milestones/M41-correctness/phase-05-role-coalescing.md)
-(C8), `in-progress`, drafted 2026-11-27.
+(C8), `done`, drafted 2026-11-27.
 - Phase 01, test-hazards: done (escalated). Closed Q9, Q10 and Q11.
 - Phase 02, gate-blind-spots: done (approved_after_1). Closed Q4 and Q5.
 - Phase 03, circuit-breaker: done (escalated after 2 bounces). Closed C7.
