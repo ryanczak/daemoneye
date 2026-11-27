@@ -184,7 +184,9 @@ impl SseFrameHandler for GeminiFrameHandler<'_> {
         first_token_seen: &mut bool,
         usage: &mut TokenBreakdown,
     ) -> Result<()> {
-        if let Some(err) = v.get("error") {
+        // `"error": null` is what a proxy that always sends the key produces;
+        // treat it exactly like an absent key (C24).
+        if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
             let msg = err
                 .get("message")
                 .and_then(|m| m.as_str())
@@ -233,10 +235,15 @@ impl SseFrameHandler for GeminiFrameHandler<'_> {
                                 timeout_secs: None,
                             });
                         } else {
-                            let _ = tx.send(AiEvent::Error(format!(
-                                "Gemini produced a malformed function call that could not be recovered.\nRaw: {msg}"
-                            )));
-                            anyhow::bail!("unrecoverable malformed function call");
+                            // No AiEvent::Error here: the unrecoverable call
+                            // fails the whole stream once, and the caller
+                            // (conversation_helpers/ghost turn_helpers) turns
+                            // that Err into the single user-visible error.
+                            // Emitting here too sent the error three times
+                            // (the bail used to be retried like a stall).
+                            anyhow::bail!(
+                                "malformed function call that could not be recovered; finishMessage: {msg}"
+                            );
                         }
                     }
                     if let Some(u) = v.get("usageMetadata").and_then(|m| m.as_object()) {
@@ -647,5 +654,72 @@ mod tests {
             )
             .unwrap_err();
         assert!(err.to_string().contains("internal error"));
+    }
+
+    /// An unrecoverable `MALFORMED_FUNCTION_CALL` fails the call once — one
+    /// request, and no `AiEvent::Error` on the channel (the caller turns the
+    /// returned `Err` into the single user-visible error). The Err text
+    /// carries "malformed function call" and the raw `finishMessage`.
+    #[tokio::test]
+    async fn gemini_malformed_call_is_reported_once() {
+        use std::sync::atomic::Ordering;
+        let (base, hits) = crate::ai::backends::test_support::serve_raw(
+            crate::ai::backends::test_support::sse_response(&[r#"{"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL","finishMessage":"garbage"}]}"#]),
+        )
+        .await;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let res = drive_sse_stream(
+            || {
+                crate::ai::http()
+                    .post(format!("{base}/v1beta/models/m:streamGenerateContent"))
+                    .json(&serde_json::json!({}))
+            },
+            || GeminiFrameHandler::new("gemini-2.5-flash"),
+            tx,
+        )
+        .await;
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "a fatal error is not retried"
+        );
+        assert!(
+            !matches!(rx.try_recv(), Ok(AiEvent::Error(_))),
+            "an unrecoverable malformed call must not emit AiEvent::Error itself"
+        );
+        let err = res.expect_err("an unrecoverable malformed call fails the call");
+        let text = err.to_string();
+        assert!(
+            text.contains("malformed function call") && text.contains("garbage"),
+            "got: {text}"
+        );
+    }
+
+    /// `"error": null` — what a proxy that always sends the key produces —
+    /// must be processed as if the key were absent (C24): the token streams
+    /// and the call completes.
+    #[tokio::test]
+    async fn gemini_error_null_is_not_an_error() {
+        let (base, _hits) = crate::ai::backends::test_support::serve_raw(
+            crate::ai::backends::test_support::sse_response(&[
+                r#"{"error":null,"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}"#,
+                "[DONE]",
+            ]),
+        )
+        .await;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let res = drive_sse_stream(
+            || {
+                crate::ai::http()
+                    .post(format!("{base}/v1beta/models/m:streamGenerateContent"))
+                    .json(&serde_json::json!({}))
+            },
+            || GeminiFrameHandler::new("gemini-2.5-flash"),
+            tx,
+        )
+        .await;
+        assert!(res.is_ok(), "a null error must not fail the call");
+        assert!(matches!(rx.try_recv(), Ok(AiEvent::Token(t)) if t == "hi"));
+        assert!(matches!(rx.try_recv(), Ok(AiEvent::Done(_))));
     }
 }

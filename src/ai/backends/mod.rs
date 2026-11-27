@@ -11,6 +11,50 @@ use crate::ai::tools::{
 };
 use crate::ai::types::{AiEvent, TokenBreakdown};
 
+/// How a drain error that arrives before the first token should be retried.
+/// Each class has its own budget: a transport error never falls through into
+/// the stall budget, and a fatal error is never retried (C12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DrainErrorClass {
+    /// A `reqwest` transport/body failure: up to 3 retries with backoff.
+    Transport,
+    /// A stall (the synthetic first-token timeout) or a transient provider
+    /// condition: up to 2 retries without backoff.
+    Stall,
+    /// Retrying cannot fix it: a provider error frame, an unrecoverable
+    /// malformed call, the SSE buffer overflow, any other handler error.
+    Fatal,
+}
+
+/// Marker an `SseFrameHandler` wraps its error in when the error must be
+/// classed as a stall rather than fatal — a transient provider condition
+/// (an Anthropic `overloaded_error` / `api_error` frame) a retry can fix.
+#[derive(Debug)]
+pub(crate) struct TransientProviderError(pub(crate) anyhow::Error);
+
+impl std::fmt::Display for TransientProviderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for TransientProviderError {}
+
+/// Classify a drain error by its type or marker — never by message text.
+/// The SSE buffer overflow and any other handler error carry no marker, so
+/// they land in the fatal default.
+pub(crate) fn classify_drain_error(e: &anyhow::Error) -> DrainErrorClass {
+    if e.downcast_ref::<reqwest::Error>().is_some() {
+        DrainErrorClass::Transport
+    } else if e.downcast_ref::<TransientProviderError>().is_some()
+        || e.downcast_ref::<crate::ai::StallError>().is_some()
+    {
+        DrainErrorClass::Stall
+    } else {
+        DrainErrorClass::Fatal
+    }
+}
+
 /// Provider-specific SSE JSON frame handler driven by [`drive_sse_stream`].
 pub(crate) trait SseFrameHandler {
     /// Human-readable provider name for malformed-frame warning logs.
@@ -95,6 +139,83 @@ pub(crate) fn emit_tool_call_raw_json(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A local server that reads the whole request (headers plus the
+    /// `Content-Length` body) before answering with `raw` and closing the
+    /// socket; `hits` counts requests. Every call binds its own port, so each
+    /// test has its own circuit breaker.
+    pub(crate) async fn serve_raw(raw: String) -> (String, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = hits.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let counter = counter.clone();
+                let raw = raw.clone();
+                tokio::spawn(async move {
+                    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                    let mut request = Vec::new();
+                    let mut chunk = [0u8; 1024];
+                    while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match sock.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => request.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    let headers = String::from_utf8_lossy(&request).to_string();
+                    let content_length = headers
+                        .split("\r\n")
+                        .find(|l| l.to_ascii_lowercase().starts_with("content-length:"))
+                        .and_then(|l| {
+                            l.split_once(':')
+                                .and_then(|(_, v)| v.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    let split = request
+                        .windows(4)
+                        .position(|w| w == b"\r\n\r\n")
+                        .map(|p| p + 4)
+                        .unwrap_or(request.len());
+                    let mut body = request[split..].to_vec();
+                    while body.len() < content_length {
+                        match sock.read(&mut chunk).await {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => body.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    let _ = sock.write_all(raw.as_bytes()).await;
+                    let _ = sock.flush().await;
+                });
+            }
+        });
+        (format!("http://{addr}"), hits)
+    }
+
+    /// An SSE `200` response wrapping `frames` (each already a `data:` payload
+    /// string), with an exact `Content-Length` and `Connection: close`.
+    pub(crate) fn sse_response(frames: &[&str]) -> String {
+        let mut body = String::new();
+        for frame in frames {
+            body.push_str("data: ");
+            body.push_str(frame);
+            body.push_str("\n\n");
+        }
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
     }
 }
 
@@ -198,38 +319,108 @@ where
             }
             Err(e) => {
                 if !first_token_seen {
-                    if crate::ai::is_retriable_transport(&e)
-                        && transport_retries < MAX_STREAM_RETRIES
-                    {
-                        transport_retries += 1;
-                        log::warn!(
-                            "AI stream transport error before first token (attempt {transport_retries}/{MAX_STREAM_RETRIES}): {e}"
-                        );
-                        tokio::time::sleep(crate::ai::stream_retry_backoff(transport_retries))
-                            .await;
-                        response = crate::ai::send_under_permit(&build_request, &mut permit)
-                            .await
-                            .inspect_err(|_| {
-                                permit.record_failure();
-                            })?;
-                        continue;
-                    }
-                    if stall_retries < MAX_FIRST_TOKEN_RETRIES {
-                        stall_retries += 1;
-                        log::warn!(
-                            "AI stream failed before first token (attempt {stall_retries}/{MAX_FIRST_TOKEN_RETRIES}): {e}"
-                        );
-                        response = crate::ai::send_under_permit(&build_request, &mut permit)
-                            .await
-                            .inspect_err(|_| {
-                                permit.record_failure();
-                            })?;
-                        continue;
+                    match classify_drain_error(&e) {
+                        DrainErrorClass::Transport if transport_retries < MAX_STREAM_RETRIES => {
+                            transport_retries += 1;
+                            log::warn!(
+                                "AI stream transport error before first token (attempt {transport_retries}/{MAX_STREAM_RETRIES}): {e}"
+                            );
+                            tokio::time::sleep(crate::ai::stream_retry_backoff(transport_retries))
+                                .await;
+                            response = crate::ai::send_under_permit(&build_request, &mut permit)
+                                .await
+                                .inspect_err(|_| {
+                                    permit.record_failure();
+                                })?;
+                            continue;
+                        }
+                        DrainErrorClass::Stall if stall_retries < MAX_FIRST_TOKEN_RETRIES => {
+                            stall_retries += 1;
+                            log::warn!(
+                                "AI stream failed before first token (attempt {stall_retries}/{MAX_FIRST_TOKEN_RETRIES}): {e}"
+                            );
+                            response = crate::ai::send_under_permit(&build_request, &mut permit)
+                                .await
+                                .inspect_err(|_| {
+                                    permit.record_failure();
+                                })?;
+                            continue;
+                        }
+                        _ => {}
                     }
                 }
                 permit.record_failure();
                 return Err(e);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::SseBuffer;
+    use std::time::Duration;
+
+    /// The classifier must separate the three classes the retry branch
+    /// budgets apart (C12): a scrubbed `reqwest` error is transport; the
+    /// synthetic first-token stall error from `stream_next_with_timeout` is
+    /// stall; a handler-raised provider error frame and the SSE buffer
+    /// overflow are fatal.
+    #[tokio::test(start_paused = true)]
+    async fn stream_errors_are_classified_apart() {
+        let transport = {
+            // A genuine reqwest body error of the kind a dropped socket
+            // produces, built the way the drain loop's timeout helper scrubs
+            // it: wrap a failing body stream and collect the surfaced error.
+            use futures_util::StreamExt;
+            let body = reqwest::Body::wrap_stream(futures_util::stream::once(async {
+                Err::<Vec<u8>, std::io::Error>(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "connection reset",
+                ))
+            }));
+            let result: reqwest::Result<()> = async {
+                let resp = reqwest::Client::new()
+                    .post("http://127.0.0.1:1/")
+                    .body(body)
+                    .send()
+                    .await?;
+                let mut bs = std::pin::pin!(resp.bytes_stream());
+                while let Some(chunk) = bs.next().await {
+                    chunk?;
+                }
+                Ok(())
+            }
+            .await;
+            crate::ai::test_scrub_transport_error(result.unwrap_err())
+        };
+        assert_eq!(classify_drain_error(&transport), DrainErrorClass::Transport);
+
+        let stall = {
+            // The exact synthetic error `stream_next_with_timeout` raises
+            // before the first token: a pending stream and a short budget,
+            // with the elapsed wall time collapsed by a paused clock.
+            let mut stream = futures_util::stream::pending::<reqwest::Result<Vec<u8>>>();
+            crate::ai::stream_next_with_timeout(&mut stream, Duration::from_millis(100), false)
+                .await
+                .expect("stall must produce a result, not None")
+                .expect_err("stall must produce an Err")
+        };
+        assert_eq!(classify_drain_error(&stall), DrainErrorClass::Stall);
+
+        let provider_frame = anyhow::anyhow!("AI stream returned an error: quota exceeded");
+        assert_eq!(
+            classify_drain_error(&provider_frame),
+            DrainErrorClass::Fatal
+        );
+
+        let transient = anyhow::Error::new(TransientProviderError(anyhow::anyhow!("overloaded")));
+        assert_eq!(classify_drain_error(&transient), DrainErrorClass::Stall);
+
+        let overflow = SseBuffer::new()
+            .push(&vec![b'x'; (1 << 20) + 1])
+            .expect_err("buffer over 1 MiB must error");
+        assert_eq!(classify_drain_error(&overflow), DrainErrorClass::Fatal);
     }
 }

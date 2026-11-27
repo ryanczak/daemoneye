@@ -113,27 +113,33 @@ pub(crate) async fn stream_next_with_timeout<B>(
         Ok(Some(Err(e))) => Some(Err(scrub_transport_error(e))),
         Ok(None) => None,
         Err(_elapsed) => Some(Err(if first_token_seen {
-            anyhow::anyhow!(
+            anyhow::Error::new(StallError(anyhow::anyhow!(
                 "AI stream went idle mid-response: no data for {}s after output began \
                  (provider or network dropped the stream)",
                 timeout.as_secs()
-            )
+            )))
         } else {
-            anyhow::anyhow!(
+            anyhow::Error::new(StallError(anyhow::anyhow!(
                 "AI produced no output for {}s before the first token \
                  (provider accepted the request then went silent)",
                 timeout.as_secs()
-            )
+            )))
         })),
     }
 }
 
-/// A stream error worth retrying: a transport/body failure (connection dropped
-/// mid-stream), as opposed to a stall timeout or a runaway-buffer abort, which
-/// are synthetic `anyhow` errors that don't downcast to `reqwest::Error`.
-pub(crate) fn is_retriable_transport(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<reqwest::Error>().is_some()
+/// Marker type wrapping the synthetic stall timeout error, so the drain-loop
+/// retry branch can class it as a stall without matching message text.
+#[derive(Debug)]
+pub(crate) struct StallError(pub(crate) anyhow::Error);
+
+impl std::fmt::Display for StallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
 }
+
+impl std::error::Error for StallError {}
 
 /// Bounded exponential backoff for mid-stream transport retries:
 /// 250 ms, 500 ms, 1 s, capped at 2 s.
@@ -257,6 +263,13 @@ fn is_neutral_status(status: reqwest::StatusCode) -> bool {
 /// phase-10, S4). The message still names what went wrong.
 fn scrub_transport_error(e: reqwest::Error) -> anyhow::Error {
     anyhow::Error::new(e.without_url())
+}
+
+/// Test-only access to [`scrub_transport_error`], so stream tests build the
+/// same scrubbed error the drain loop sees.
+#[cfg(test)]
+pub(crate) fn test_scrub_transport_error(e: reqwest::Error) -> anyhow::Error {
+    scrub_transport_error(e)
 }
 
 /// Send an HTTP request with automatic retry and circuit-breaker protection.
@@ -584,7 +597,10 @@ mod tests {
 
     #[test]
     fn synthetic_stall_error_is_not_retriable_transport() {
-        assert!(!is_retriable_transport(&anyhow::anyhow!("stall")));
+        assert!(
+            !super::backends::classify_drain_error(&anyhow::anyhow!("stall"))
+                .eq(&super::backends::DrainErrorClass::Transport)
+        );
     }
 
     #[test]

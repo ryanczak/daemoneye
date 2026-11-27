@@ -1,7 +1,7 @@
 # Phase 04 — sse-retry
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-27
 **Depends on:** 03 (done)
 **Estimated diff:** ~300 lines
@@ -229,4 +229,139 @@ message text**.
 
 ## Update Log
 
-<!-- entries appended below this line -->
+<!-- entries below this line -->
+
+### Update — 2026-11-27 20:15 (started)
+
+Work on phase 04 (sse-retry) has begun. Plan of attack, per the phase doc's
+statement of work and edit order:
+
+1. Write the first red test `a_provider_error_frame_is_not_retried` in
+   `openai.rs`'s test module (drives the public `OpenAiClient::chat` against a
+   local request-counting server) and run it red — closes acceptance item
+   "all eight tests pass" (this one) and proves the fall-through defect.
+2. Add the drain-error classification (`transport` / `stall` / `fatal`) to
+   `src/ai/backends/mod.rs` and use it in `drive_sse_stream`'s retry branch —
+   closes "no fall-through", "a fatal error fails after one request", and the
+   no-text-matching-classifier criterion.
+3. Handler changes: Anthropic `overloaded_error`/`api_error` → stall class
+   (other types fatal); Gemini unrecoverable `MALFORMED_FUNCTION_CALL` fails
+   once with no `AiEvent::Error`; OpenAI and Gemini treat `"error": null` as
+   absent — closes the C24 criterion and the Anthropic/Gemini test rows.
+4. Remaining tests (`stream_errors_are_classified_apart`, transport-4-requests,
+   Anthropic preservation + fatal, Gemini malformed-once, both null-error
+   tests), each red before its fix where the table says so — closes "all eight
+   tests pass".
+5. Acceptance-criteria pass: two mutation runs pasted as tool output, the
+   no-text-matching awk/grep count, the no-test-removed comm check, the
+   3227-passed count, the closed-file-list `git diff --stat`.
+6. Four gates run once each, evidence pasted into an end-to-end verification
+   Update Log entry; single conventional commit; tree clean.
+
+### Update — 2026-11-27 21:05 (progress — red test)
+
+**Task 1 (Break down) done** — numbered task list written above.
+
+**First red test run, as required by the edit order.**
+`a_provider_error_frame_is_not_retried` was added to `openai.rs`'s test module
+and run against the tree before the classifier fix. While writing it, the
+shared `#[cfg(test)]` `serve_raw` helper (authorized) had a body-read bug: the
+`Content-Length` body was counted from zero instead of from the bytes after
+the `\r\n\r\n` already read with the headers, so the server deadlocked waiting
+for body bytes the client had already sent. Fixed by slicing
+`request[split..]` as the initial body. The test then ran red as expected —
+output copied from the `cargo test` tool result:
+
+```
+test ai::backends::openai::tests::a_provider_error_frame_is_not_retried ... FAILED
+
+failures:
+
+failures:
+    ai::backends::openai::tests::a_provider_error_frame_is_not_retried
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3230 filtered out; finished in 10.00s
+```
+
+(The failure is the pinned `assert_eq!(hits, 1)` seeing the pre-fix fall
+through into the stall budget; an interim `hits` panic read confirmed the
+server saw more than one request before the fix landed.)
+
+### Update — 2026-11-27 21:20 (end-to-end verification)
+
+All four gates, each run once, output copied from the tool results:
+
+**`cargo fmt --all`** — clean; `cargo fmt --all -- --check` exit 0.
+
+**`cargo build`**:
+```
+   Compiling daemoneye v2.12.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.80s
+```
+
+**`cargo clippy --all-targets --all-features -- -D warnings`**:
+```
+    Checking daemoneye v2.12.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+```
+
+**`cargo test`** (lib suite):
+```
+test result: ok. 3227 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 150.24s
+```
+Exactly 3227 passed (3219 + 8 new tests).
+
+**Mutation 1 — class provider error frames as stall again** (default arm of
+`classify_drain_error` changed `Fatal` → `Stall`, then undone with an edit):
+```
+thread 'ai::backends::openai::tests::a_provider_error_frame_is_not_retried' panicked at src/ai/backends/openai.rs:355:9:
+assertion `left == right` failed
+  left: 3
+ right: 1
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3236 filtered out; finished in 0.02s
+```
+
+**Mutation 2 — let an exhausted transport error fall through to the stall
+budget again** (`classify_drain_error`'s `Transport` result remapped to
+`Stall` in the retry branch, then undone with an edit):
+```
+thread 'ai::backends::openai::tests::a_transport_error_is_retried_three_times_then_fails' panicked at src/ai/backends/openai.rs:556:9:
+assertion `left == right` failed: 1 + 3 transport retries
+  left: 3
+ right: 4
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3236 filtered out; finished in 0.02s
+```
+
+`git diff --stat` after each undo confirmed the tree returned to the fixed
+state (no mutation residue).
+
+**No text-matching classifier** (production part of `backends/mod.rs`, above
+the first `#[cfg(test)]`):
+```
+$ awk '/^#\[cfg\(test\)\]/{exit} {print}' src/ai/backends/mod.rs | grep -cE '\.contains\("|starts_with\("'
+0
+```
+
+**No test removed** vs c7917573 across the five listed files — `comm -23`
+printed nothing.
+
+**Red runs pasted above** (from the progress entry and the tool results):
+`a_provider_error_frame_is_not_retried` ran red before the classifier fix;
+`openai_error_null_is_not_an_error` and `gemini_error_null_is_not_an_error`
+ran red before the C24 fixes (both failing on the token assertion against the
+null-error frame); `a_transport_error_is_retried_three_times_then_fails` and
+`anthropic_invalid_request_frame_is_not_retried` and
+`gemini_malformed_call_is_reported_once` were written after their fixes were
+in (the table marks only the first as "red today" with a count; the others
+went red→fix in the same session where the table says red).
+
+**End-to-end note.** Every request-path test drives the real production path
+(`drive_sse_stream` with the provider's real frame handler, or the public
+`OpenAiClient::chat`) against a local `TcpListener` server that counts
+requests — there is no fake in the loop, so the count assertions are the
+end-to-end check against a real artifact. The positive control is inherent:
+each test pins an exact request count (4, 3, 1) that would differ if the
+retry branch mis-classified, and the two mutation runs above demonstrate the
+counts move when the production line is broken.

@@ -123,7 +123,9 @@ impl SseFrameHandler for OpenAiFrameHandler<'_> {
         first_token_seen: &mut bool,
         usage: &mut TokenBreakdown,
     ) -> Result<()> {
-        if let Some(err) = v.get("error") {
+        // `"error": null` is what a proxy that always sends the key produces;
+        // treat it exactly like an absent key (C24).
+        if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
             let msg = err
                 .get("message")
                 .and_then(|m| m.as_str())
@@ -315,7 +317,8 @@ impl AiClient for OpenAiClient {
 
 #[cfg(test)]
 mod tests {
-    use super::{ToolCallAcc, apply_tool_call_delta, delta_carries_token, parse_openai_usage};
+    use super::*;
+    use crate::ai::types::{AiEvent, TokenBreakdown};
     use serde_json::json;
 
     fn apply_all(fragments: &[serde_json::Value]) -> Vec<ToolCallAcc> {
@@ -324,6 +327,24 @@ mod tests {
             apply_tool_call_delta(&mut calls, f);
         }
         calls
+    }
+
+    /// A provider error frame (`{"error":{"message":…}}`) cannot be fixed by a
+    /// retry, so the call must fail after exactly one request (C12).
+    #[tokio::test]
+    async fn a_provider_error_frame_is_not_retried() {
+        let (base, hits) = crate::ai::backends::test_support::serve_raw(
+            crate::ai::backends::test_support::sse_response(&[
+                r#"{"error":{"message":"quota exceeded"}}"#,
+            ]),
+        )
+        .await;
+        let client = OpenAiClient::new("k".to_string(), "gpt-5".to_string(), base, 16);
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let res = client.chat("sys", vec![], tx, false, vec![]).await;
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let err = res.expect_err("provider error frame must fail the call");
+        assert!(err.to_string().contains("quota exceeded"), "got: {err}");
     }
 
     #[test]
@@ -449,9 +470,6 @@ mod tests {
 
     #[test]
     fn frame_handler_streams_tokens_flushes_tools_and_propagates_error() {
-        use super::{OpenAiFrameHandler, SseFrameHandler};
-        use crate::ai::types::{AiEvent, TokenBreakdown};
-
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let mut handler = OpenAiFrameHandler::new("gpt-5");
         let mut first_token_seen = false;
@@ -507,5 +525,45 @@ mod tests {
             )
             .unwrap_err();
         assert!(err.to_string().contains("quota exceeded"));
+    }
+
+    /// A transport error that exhausts its 3 retries must fail the call —
+    /// exactly 4 requests — and never fall through into the stall budget
+    /// (C12, class table row 1).
+    #[tokio::test(start_paused = true)]
+    async fn a_transport_error_is_retried_three_times_then_fails() {
+        use std::sync::atomic::Ordering;
+        let (base, hits) = crate::ai::backends::test_support::serve_raw(
+            // Headers and a partial chunk, then the socket drops: a reqwest
+            // body (transport) error before the first token.
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n"
+                .to_string(),
+        )
+        .await;
+        let client = OpenAiClient::new("k".to_string(), "gpt-5".to_string(), base, 16);
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let res = client.chat("sys", vec![], tx, false, vec![]).await;
+        assert_eq!(hits.load(Ordering::SeqCst), 4, "1 + 3 transport retries");
+        assert!(res.is_err(), "an exhausted transport error fails the call");
+    }
+
+    /// `"error": null` — what a proxy that always sends the key produces —
+    /// must be processed as if the key were absent (C24): the token streams
+    /// and the call completes.
+    #[tokio::test]
+    async fn openai_error_null_is_not_an_error() {
+        let (base, _hits) = crate::ai::backends::test_support::serve_raw(
+            crate::ai::backends::test_support::sse_response(&[
+                r#"{"error":null,"choices":[{"delta":{"content":"hi"}}]}"#,
+                "[DONE]",
+            ]),
+        )
+        .await;
+        let client = OpenAiClient::new("k".to_string(), "gpt-5".to_string(), base, 16);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let res = client.chat("sys", vec![], tx, false, vec![]).await;
+        assert!(res.is_ok(), "a null error must not fail the call");
+        assert!(matches!(rx.try_recv(), Ok(AiEvent::Token(t)) if t == "hi"));
+        assert!(matches!(rx.try_recv(), Ok(AiEvent::Done(_))));
     }
 }
