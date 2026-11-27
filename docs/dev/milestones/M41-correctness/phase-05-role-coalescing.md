@@ -1,7 +1,7 @@
 # Phase 05 — role-coalescing
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-27
 **Depends on:** 04b (done)
 **Estimated diff:** ~150 lines
@@ -202,3 +202,27 @@ Gemini's matching pairs.
 ## Update Log
 
 <!-- entries below this line -->
+
+### Update — 2026-11-27 23:10 (started)
+
+Status flipped to `in-progress`; work on C8's redirect half begun.
+
+Task list (each item names the acceptance criterion it closes):
+1. Write red test `a_redirect_after_a_run_tool_keeps_its_result` against a
+   today's-behaviour stub; run red once — closes AC "All three tests pass"
+   (red run 1).
+2. Write red test `a_redirect_history_pairs_every_tool_use_for_anthropic`;
+   run red once — closes AC "All three tests pass" (red run 2).
+3. Write the real pure helper (generalizing
+   `complete_results_for_pending_calls` to take filler text) and use it in
+   `execute_chat_tool_batch`'s redirect branch — closes AC "The redirect
+   branch no longer pops unconditionally".
+4. Write test `a_redirect_before_any_tool_ran_replaces_the_call` — closes
+   AC "All three tests pass" (preservation).
+5. One mutation run, pasted, then undo — closes AC "One mutation run".
+6. Update the CLAUDE.md lifecycle bullet — closes AC "CLAUDE.md states the
+   new rule".
+7. No-test-removed comm check; lib count 3244; closed-file-list diff —
+   closes those three ACs.
+8. Run the four gates once each; capture evidence in an Update Log entry —
+   closes Spec task 4.
