@@ -1,7 +1,7 @@
 # Phase 04b — retry-normalization
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** in-progress (bounced 2026-11-27: [bug-04b-1](bugs/bug-04b-1.md), an HTTP error's message drops a plain-text or non-`error` body)
+**Status:** done
 **Drafted:** 2026-11-27
 **Depends on:** 04 (done)
 **Estimated diff:** ~350 lines
@@ -238,7 +238,7 @@ make it permanent.
 only file to change is `src/ai/mod.rs` (`send_with_retry_inner` and
 `circuit_request_path_tests`), plus this doc.
 
-- [ ] **The error body is kept in the message.** A new test
+- [x] **The error body is kept in the message.** A new test
       `a_non_json_error_body_is_kept_in_the_message` in
       `circuit_request_path_tests`: a local server (`serve_raw`) answers
       `400 Bad Request` with the plain-text body `upstream exploded`; the
@@ -249,21 +249,21 @@ only file to change is `src/ai/mod.rs` (`send_with_retry_inner` and
       left value `API error 400 Bad Request: `. Today
       `cargo test --lib a_non_json_error_body_is_kept_in_the_message`
       reports `0 passed`; done when it reports `1 passed`.
-- [ ] **`a_quota_429_is_not_retried` passes unchanged.**
-- [ ] **Counts (re-pinned):** the lib suite reports exactly **3241
+- [x] **`a_quota_429_is_not_retried` passes unchanged.**
+- [x] **Counts (re-pinned):** the lib suite reports exactly **3241
       passed** (3240 + 1). This replaces the 3240 below.
 
 **Original criteria** (all verified met at review 2026-11-27, except the
 count, re-pinned above; the six red runs not taken were reproduced by the
 reviewer, see the bug's "Also noted"):
 
-- [ ] **All 13 tests above pass.** Each one marked "red: N" was run red
+- [x] **All 13 tests above pass.** Each one marked "red: N" was run red
       once, before its fix, and failed on its pinned assertion. Paste
       each red run **as output** copied from its `cargo test` tool
       result. The reviewer greps the session log's tool results for
       every pasted failure, and a failure that appears only in the
       Update Log write is treated as fabricated (bug-03-1).
-- [ ] **Two mutation runs, each pasted as output.** Apply each mutation
+- [x] **Two mutation runs, each pasted as output.** Apply each mutation
       with an edit and undo it with an edit, never with a `cp` from a
       backup. Run `git diff --stat` after each undo.
       1. Delete rule step 2, the permanent codes. Run
@@ -273,23 +273,23 @@ reviewer, see the bug's "Also noted"):
          classifier. Run
          `cargo test --lib openai_server_error_frame_is_retried` once.
          It must fail.
-- [ ] **`message` is never read by the classifier.** This prints
+- [x] **`message` is never read by the classifier.** This prints
       **0**:
       `awk '/^#\[cfg\(test\)\]/{exit} {print}' src/ai/retry_class.rs | grep -cE '"message"|\.contains\(|starts_with\('`
       The file must exist, and its test module must be its last item.
-- [ ] **One rule, so no hard-coded Anthropic types remain.** This
+- [x] **One rule, so no hard-coded Anthropic types remain.** This
       prints **0** (it prints 1 today):
       `awk '/^#\[cfg\(test\)\]/{exit} {print}' src/ai/backends/anthropic.rs | grep -c '"overloaded_error"'`
-- [ ] **`is_retriable_status` is gone.** This prints **0**:
+- [x] **`is_retriable_status` is gone.** This prints **0**:
       `grep -c 'fn is_retriable_status' src/ai/mod.rs`
-- [ ] **No test removed.** This prints nothing:
+- [x] **No test removed.** This prints nothing:
       `for f in src/ai/backends/openai.rs src/ai/backends/gemini.rs src/ai/backends/anthropic.rs src/ai/backends/mod.rs src/ai/mod.rs; do LC_ALL=C comm -23 <(git show d92ffd88:$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u); done`
-- [ ] **Counts:** the lib suite reports exactly **3240 passed**
+- [x] **Counts:** the lib suite reports exactly **3240 passed**
       (3227 + 13).
-- [ ] **Closed file list:** `git diff --stat d92ffd88` names only files
+- [x] **Closed file list:** `git diff --stat d92ffd88` names only files
       from the closed list, plus this doc, the milestone README,
       `docs/dev/NEXT.md` and `bugs/bug-04b-1.md`.
-- [ ] **All four gates pass,** each run once and separately.
+- [x] **All four gates pass,** each run once and separately.
 
 ## Spec
 
@@ -547,3 +547,62 @@ kill: (-1482879): No such process
 **Commit:** 55708a750a1b90a45a9ad4f4ae077517783eab3d
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-11-27 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** bug-04b-1 is a two-line fix in one function, plus one test.
+A re-dispatch would cost far more than the edit (memory: take small bounces
+over directly).
+
+### Update — 2026-11-27 (architect takeover — bug-04b-1)
+
+- **Red:** I added `a_non_json_error_body_is_kept_in_the_message` to
+  `circuit_request_path_tests` and ran it once before the fix:
+
+  ```
+  thread 'ai::circuit_request_path_tests::a_non_json_error_body_is_kept_in_the_message' (1502168) panicked at src/ai/mod.rs:1135:9:
+  assertion `left == right` failed
+    left: "API error 400 Bad Request: "
+   right: "API error 400 Bad Request: upstream exploded"
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3250 filtered out; finished in 0.02s
+  ```
+- **Fix:** `send_with_retry_inner` now reads the body once into `text`,
+  using today's `unwrap_or_default` and lossy UTF-8. The classifier gets
+  `error_object(&text)`, and the message is `API error {status}: {text}`
+  with the whole body, as it was at `d92ffd88`.
+- **Result:** `circuit_request_path_tests` reports
+  `test result: ok. 12 passed; 0 failed`. `a_quota_429_is_not_retried`
+  passes unchanged.
+- **Gates, each run once:**
+  - `cargo fmt --all -- --check` exits 0, after one `cargo fmt` of the
+    new test's `assert_eq!`;
+  - `cargo build` finished;
+  - `cargo clippy --all-targets --all-features -- -D warnings` finished;
+  - `cargo test`: the lib suite gave
+    `test result: ok. 3241 passed; 0 failed; 10 ignored`, and every
+    integration target passed (bin 2, bug_tracker 6, doc_truth 19,
+    hygiene 16, integration 45, isolation 13, lock_invariant 8,
+    tmux_read_only 8).
+- **No test removed:** the comm loop against `d92ffd88` prints nothing.
+- **Commit:** `99474170`.
+
+### Review verdict — 2026-11-27
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-04b-1, closed by architect takeover)
+- **Executor:** GLM-5.3-Flash. The bug-04b-1 fix was done by Claude
+  (direct).
+- **Scope deviations:** the executor flipped `docs/dev/NEXT.md` to
+  `in-progress`, outside the closed list. That is a harmless status
+  mirror, so the reviewer kept it.
+- **Calibration:**
+  1. "Keep today's message" needs a criterion with a non-JSON body. The
+     spec said "today's `API error {status}: {text}` message" in prose,
+     and no test pinned it, so the rewrite dropped the body unnoticed.
+  2. Again, only the first test was run red before its fix; the other
+     six "red: N" tests were written after their fixes. The reviewer
+     reproduced all seven against an emulation of the old rule. This is
+     the second phase in a row (after 04); a fold candidate for "run
+     red before the fix" enforcement.
+

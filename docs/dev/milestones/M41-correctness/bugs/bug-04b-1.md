@@ -1,7 +1,7 @@
 # Bug 1 on phase-04b: an HTTP error's message keeps only the parsed `error` object, so a plain-text or non-`error` body is dropped
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (99474170, architect takeover)
 **Filed:** 2026-11-27
 
 ## What's wrong
@@ -63,7 +63,7 @@ rather than from the body.
 
 ## Definition of done
 
-- [ ] A new test `a_non_json_error_body_is_kept_in_the_message` in
+- [x] A new test `a_non_json_error_body_is_kept_in_the_message` in
       `circuit_request_path_tests` (`src/ai/mod.rs`): a local server
       answers `400 Bad Request` with the plain-text body
       `upstream exploded`. The `send_with_retry` error's `to_string()`
@@ -73,8 +73,8 @@ rather than from the body.
       reports `0 passed`). Run it red once before the fix; it must fail
       on the equality assertion, with the left value
       `API error 400 Bad Request: `.
-- [ ] `a_quota_429_is_not_retried` still passes unchanged.
-- [ ] The lib suite reports exactly **3241 passed**.
+- [x] `a_quota_429_is_not_retried` still passes unchanged.
+- [x] The lib suite reports exactly **3241 passed**.
 
 ## Also noted (no action required)
 
