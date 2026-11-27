@@ -1,7 +1,7 @@
 # Phase 04b — retry-normalization
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** in-progress (bounced 2026-11-27: [bug-04b-1](bugs/bug-04b-1.md), an HTTP error's message drops a plain-text or non-`error` body)
 **Drafted:** 2026-11-27
 **Depends on:** 04 (done)
 **Estimated diff:** ~350 lines
@@ -234,6 +234,29 @@ make it permanent.
 
 ## Acceptance criteria
 
+**Bounce 1 ([bug-04b-1](bugs/bug-04b-1.md)) — the outstanding work.** The
+only file to change is `src/ai/mod.rs` (`send_with_retry_inner` and
+`circuit_request_path_tests`), plus this doc.
+
+- [ ] **The error body is kept in the message.** A new test
+      `a_non_json_error_body_is_kept_in_the_message` in
+      `circuit_request_path_tests`: a local server (`serve_raw`) answers
+      `400 Bad Request` with the plain-text body `upstream exploded`; the
+      `send_with_retry` error's `to_string()` **equals**
+      `API error 400 Bad Request: upstream exploded`, and the server got
+      exactly **1** request. Run it red once, before the fix, and paste the
+      red run as output: it must fail on the equality assertion with the
+      left value `API error 400 Bad Request: `. Today
+      `cargo test --lib a_non_json_error_body_is_kept_in_the_message`
+      reports `0 passed`; done when it reports `1 passed`.
+- [ ] **`a_quota_429_is_not_retried` passes unchanged.**
+- [ ] **Counts (re-pinned):** the lib suite reports exactly **3241
+      passed** (3240 + 1). This replaces the 3240 below.
+
+**Original criteria** (all verified met at review 2026-11-27, except the
+count, re-pinned above; the six red runs not taken were reproduced by the
+reviewer, see the bug's "Also noted"):
+
 - [ ] **All 13 tests above pass.** Each one marked "red: N" was run red
       once, before its fix, and failed on its pinned assertion. Paste
       each red run **as output** copied from its `cargo test` tool
@@ -264,7 +287,8 @@ make it permanent.
 - [ ] **Counts:** the lib suite reports exactly **3240 passed**
       (3227 + 13).
 - [ ] **Closed file list:** `git diff --stat d92ffd88` names only files
-      from the closed list, plus this doc and the milestone README.
+      from the closed list, plus this doc, the milestone README,
+      `docs/dev/NEXT.md` and `bugs/bug-04b-1.md`.
 - [ ] **All four gates pass,** each run once and separately.
 
 ## Spec
