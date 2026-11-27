@@ -349,10 +349,11 @@ async fn send_with_retry_inner(
                 let status = resp.status();
                 let should_retry = should_retry_header(resp.headers());
                 let retry_after = retry_after_secs(resp.headers());
-                let error = match resp.bytes().await {
-                    Ok(bytes) => error_object(&String::from_utf8_lossy(&bytes)),
-                    Err(_) => None,
-                };
+                // The body is read once: the classifier gets its parsed
+                // `error` object, the message keeps the whole text.
+                let bytes = resp.bytes().await.unwrap_or_default();
+                let text = String::from_utf8_lossy(&bytes).into_owned();
+                let error = error_object(&text);
                 let transient =
                     retry_class::is_transient(Some(status.as_u16()), error.as_ref(), should_retry);
                 if transient && retries < 2 {
@@ -374,10 +375,6 @@ async fn send_with_retry_inner(
                 } else {
                     permit.record_failure();
                 }
-                let text = match error {
-                    Some(e) => e.to_string(),
-                    None => String::new(),
-                };
                 anyhow::bail!("API error {status}: {text}");
             }
             Err(e) => {
@@ -1116,6 +1113,27 @@ mod circuit_request_path_tests {
         );
         let err = result.err().expect("a quota 429 must fail");
         assert!(err.to_string().contains("insufficient_quota"), "got: {err}");
+    }
+
+    /// The error message keeps the whole response body, whatever its format:
+    /// a plain-text body (a proxy, a wrong `base_url`) is the only diagnosis
+    /// the user gets (bug-04b-1).
+    #[tokio::test]
+    async fn a_non_json_error_body_is_kept_in_the_message() {
+        use crate::ai::backends::test_support;
+        let body = "upstream exploded";
+        let raw = format!(
+            "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (base, hits) = test_support::serve_raw(raw).await;
+        let result = send_with_retry(make_build_request(format!("{base}/"), stream_body())).await;
+        let err = result.err().expect("a 400 must fail");
+        assert_eq!(
+            err.to_string(),
+            "API error 400 Bad Request: upstream exploded"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "a 400 is not retried");
     }
 
     #[tokio::test]
