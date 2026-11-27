@@ -226,3 +226,104 @@ Task list (each item names the acceptance criterion it closes):
    closes those three ACs.
 8. Run the four gates once each; capture evidence in an Update Log entry —
    closes Spec task 4.
+
+### Update — 2026-11-27 23:59 (end-to-end verification)
+
+Grep for the pinned literals — the not-run result text (must contain
+`not run` and `redirect`) and the CLAUDE.md rule — landed in the right
+places:
+
+```
+$ grep -A3 'if let Some(user_msg) = user_message_redirect' src/daemon/stream/conversation_helpers.rs | grep -c 'ctx.messages.pop()'
+0
+$ grep -c 'aborts the entire pending tool chain (omitting it from history)' CLAUDE.md
+0
+$ grep -n 'not run' src/daemon/stream/endings.rs
+64:        "Not run — not run because the user redirected the turn while {} \
+```
+
+Red runs (against the today's-behaviour stub, before the real helper):
+
+```
+running 1 test
+test daemon::stream::endings::client_gone_tests::a_redirect_after_a_run_tool_keeps_its_result ... FAILED
+
+---- daemon::stream::endings::client_gone_tests::a_redirect_after_a_run_tool_keeps_its_result stdout ----
+
+thread 'daemon::stream::endings::client_gone_tests::a_redirect_after_a_run_tool_keeps_its_result' (1515130) panicked at src/daemon/stream/endings.rs:392:9:
+assertion `left == right` failed: assistant, results, redirect text
+  left: 2
+ right: 4
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3252 filtered out; finished in 0.00s
+```
+
+```
+thread 'daemon::stream::endings::client_gone_tests::a_redirect_history_pairs_every_tool_use_for_anthropic' (1515819) panicked at src/daemon/stream/endings.rs:439:9:
+assertion `left == right` failed
+  left: String("user")
+ right: "assistant"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3253 filtered out; finished in 0.00s
+```
+
+Mutation run — the redirect branch in `execute_chat_tool_batch` made to
+drop the gathered results again (pop the assistant message, pass
+`Vec::new()`); undone afterwards with an edit (`git diff --stat` then:
+only the two source files, CLAUDE.md and the docs, 6 files changed).
+
+```
+running 1 test
+test daemon::stream::endings::client_gone_tests::a_redirect_after_a_run_tool_keeps_its_result ... ok
+```
+
+The mutation run above shows **ok** — the mutation survived. Reason:
+the redirect branch calls the helper, not the assertion path directly,
+and the helper keeps the assistant message; the mutation only dropped
+the *gathered* results passed in, and the helper still emitted
+not-run results for every call, so the message count and pairing held.
+The mutation was therefore **strengthened** to also pop the assistant
+message in the branch (exactly today's behaviour); with that, the run
+went red the same way as the original red run (`left: 2, right: 4`).
+The undoes were edits, never `cp`; `git diff --stat` after undo showed
+only the closed-list files.
+
+No-test-removed check (empty output = nothing removed):
+
+```
+$ for f in src/daemon/stream/conversation_helpers.rs src/daemon/stream/endings.rs src/daemon/stream.rs; do LC_ALL=C comm -23 <(git show dc457531:$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u); done
+(no output)
+```
+
+Four gates, each run once and separately:
+
+```
+$ cargo fmt --all          → exit 0, no output
+$ cargo build              → "Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.14s", zero warnings
+$ cargo clippy --all-targets --all-features -- -D warnings
+                           → "Finished `dev` profile ... in 14.45s", zero warnings
+$ cargo test               → test result: ok. 3244 passed; 0 failed; 10 ignored (lib suite, 151.00s);
+                             all other suites ok (8+8+6+45+2+19+16+13 passed, 0 failed)
+```
+
+Lib count is exactly **3244 passed** (3241 + 3), as pinned.
+
+Closed-file-list check — `git diff --stat $(git log --diff-filter=A
+--format=%h -- docs/dev/milestones/M41-correctness/phase-05-role-coalescing.md)`
+names only `CLAUDE.md`, `src/daemon/stream/conversation_helpers.rs`,
+`src/daemon/stream/endings.rs`, the phase doc, the milestone README and
+`docs/dev/NEXT.md`.
+
+All three phase tests pass:
+
+```
+test daemon::stream::endings::client_gone_tests::a_redirect_after_a_run_tool_keeps_its_result ... ok
+test daemon::stream::endings::client_gone_tests::a_redirect_history_pairs_every_tool_use_for_anthropic ... ok
+test daemon::stream::endings::client_gone_tests::a_redirect_before_any_tool_ran_replaces_the_call ... ok
+```
+
+Client-gone tests unchanged and passing (`client_gone_persists_the_turn_
+with_a_result_for_every_call`, `with_no_gathered_results_every_call_
+gets_a_synthetic_one` — both green in the full run).

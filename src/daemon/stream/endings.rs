@@ -27,7 +27,19 @@ fn client_gone_result_content(tool_name: &str) -> String {
 /// store, no clock.
 fn complete_results_for_pending_calls(
     pending_calls: &[PendingCall],
+    gathered: Vec<ToolResult>,
+) -> Vec<ToolResult> {
+    complete_results_with_filler(pending_calls, gathered, |call| {
+        client_gone_result_content(call.tool_name())
+    })
+}
+
+/// One result per pending call, in call order: each gathered result
+/// unchanged, every call without one filled by `filler`.
+fn complete_results_with_filler(
+    pending_calls: &[PendingCall],
     mut gathered: Vec<ToolResult>,
+    filler: impl Fn(&PendingCall) -> String,
 ) -> Vec<ToolResult> {
     let mut results = Vec::with_capacity(pending_calls.len());
     for call in pending_calls {
@@ -38,11 +50,59 @@ fn complete_results_for_pending_calls(
             None => results.push(ToolResult {
                 tool_call_id: call.id().to_string(),
                 tool_name: call.tool_name().to_string(),
-                content: client_gone_result_content(call.tool_name()),
+                content: filler(call),
             }),
         }
     }
     results
+}
+
+/// The tool-result content for a call that never ran because the user
+/// redirected the turn at an earlier call's approval prompt.
+fn redirect_not_run_content(call: &PendingCall) -> String {
+    format!(
+        "Not run — not run because the user redirected the turn while {} \
+         was waiting for approval; this call and any after it were skipped.",
+        call.tool_name()
+    )
+}
+
+/// Apply a user redirect that arrived mid tool batch.
+///
+/// With at least one gathered result, the assistant message holding the tool
+/// calls stays, a results message follows it (one result per pending call),
+/// and the redirect text comes last — so every `tool_use` in history keeps
+/// exactly one paired result. With nothing gathered the chain is dropped as
+/// before: the assistant message is popped and only the text is pushed.
+pub(super) fn redirect_history_after_user_message(
+    messages: &mut Vec<Message>,
+    pending_calls: &[PendingCall],
+    gathered: Vec<ToolResult>,
+    text: String,
+    turn: usize,
+    cap: Option<usize>,
+) {
+    if gathered.is_empty() {
+        messages.pop();
+    } else {
+        let results =
+            complete_results_with_filler(pending_calls, gathered, redirect_not_run_content);
+        let results = super::truncate_tool_results(results, cap);
+        messages.push(Message {
+            role: "user".to_string(),
+            content: String::new(),
+            tool_calls: None,
+            tool_results: Some(results),
+            turn: Some(turn),
+        });
+    }
+    messages.push(Message {
+        role: "user".to_string(),
+        content: text,
+        tool_calls: None,
+        tool_results: None,
+        turn: Some(turn),
+    });
 }
 
 /// What one client-gone ending needs about the turn, so `end_client_gone`
@@ -250,6 +310,8 @@ where
 #[cfg(test)]
 mod client_gone_tests {
     use super::*;
+    use crate::ai::AnthropicClient;
+    use crate::ai::types::ToolCall;
 
     /// Two pending `run_terminal_command` calls, ids `a` and `b`.
     fn two_calls() -> Vec<PendingCall> {
@@ -317,5 +379,166 @@ mod client_gone_tests {
                 result.content
             );
         }
+    }
+
+    /// History `[user "do it", assistant with calls a, b]`.
+    fn redirect_history() -> Vec<Message> {
+        vec![
+            Message {
+                role: "user".to_string(),
+                content: "do it".to_string(),
+                tool_calls: None,
+                tool_results: None,
+                turn: Some(1),
+            },
+            Message {
+                role: "assistant".to_string(),
+                content: String::new(),
+                tool_calls: Some(vec![
+                    ToolCall {
+                        id: "a".to_string(),
+                        name: "run_terminal_command".to_string(),
+                        arguments: r#"{"cmd":"sleep 30"}"#.to_string(),
+                        thought_signature: None,
+                    },
+                    ToolCall {
+                        id: "b".to_string(),
+                        name: "run_terminal_command".to_string(),
+                        arguments: r#"{"cmd":"echo hi"}"#.to_string(),
+                        thought_signature: None,
+                    },
+                ]),
+                tool_results: None,
+                turn: Some(1),
+            },
+        ]
+    }
+
+    #[test]
+    fn a_redirect_after_a_run_tool_keeps_its_result() {
+        let mut messages = redirect_history();
+        redirect_history_after_user_message(
+            &mut messages,
+            &two_calls(),
+            gathered_a(),
+            "stop, do X instead".to_string(),
+            2,
+            None,
+        );
+        assert_eq!(messages.len(), 4, "assistant, results, redirect text");
+        assert_eq!(
+            messages[1].role, "assistant",
+            "[1] is the assistant message with the tool calls"
+        );
+        let calls = messages[1].tool_calls.as_deref().expect("calls kept");
+        assert_eq!(calls.len(), 2, "both calls stay on the assistant message");
+        assert_eq!(calls[0].id, "a");
+        assert_eq!(calls[1].id, "b");
+        let results = messages[2].tool_results.as_deref().expect("results pushed");
+        assert_eq!(results.len(), 2, "one result per pending call");
+        assert_eq!(results[0].tool_call_id, "a", "call order preserved");
+        assert_eq!(
+            results[0].content, "a's own output",
+            "a's gathered result is unchanged"
+        );
+        assert_eq!(results[1].tool_call_id, "b");
+        assert!(
+            results[1].content.contains("not run"),
+            "b's synthetic result says it was not run: {}",
+            results[1].content
+        );
+        assert!(
+            results[1].content.contains("redirect"),
+            "b's synthetic result names the redirect: {}",
+            results[1].content
+        );
+        assert_eq!(messages[3].role, "user", "[3] is the redirect text");
+        assert_eq!(messages[3].content, "stop, do X instead");
+        assert!(messages[3].tool_calls.is_none() && messages[3].tool_results.is_none());
+    }
+
+    #[test]
+    fn a_redirect_history_pairs_every_tool_use_for_anthropic() {
+        let mut messages = redirect_history();
+        redirect_history_after_user_message(
+            &mut messages,
+            &two_calls(),
+            gathered_a(),
+            "stop, do X instead".to_string(),
+            2,
+            None,
+        );
+        let client = AnthropicClient::new("key".to_string(), "claude-sonnet-4-5".to_string(), 1024);
+        let converted = client.convert_messages(messages);
+        let assistant = &converted[1];
+        assert_eq!(assistant["role"], "assistant");
+        let tool_use_ids: Vec<&str> = assistant["content"]
+            .as_array()
+            .expect("assistant content array")
+            .iter()
+            .filter(|b| b["type"] == "tool_use")
+            .map(|b| b["id"].as_str().expect("tool_use id"))
+            .collect();
+        assert_eq!(
+            tool_use_ids,
+            vec!["a", "b"],
+            "the assistant message carries both tool_use blocks"
+        );
+        let results_msg = &converted[2];
+        assert_eq!(results_msg["role"], "user");
+        let blocks = results_msg["content"].as_array().expect("results array");
+        let tool_result_ids: Vec<&str> = blocks
+            .iter()
+            .filter(|b| b["type"] == "tool_result")
+            .map(|b| b["tool_use_id"].as_str().expect("tool_use_id"))
+            .collect();
+        assert_eq!(
+            tool_result_ids.len(),
+            tool_use_ids.len(),
+            "one tool_result per tool_use"
+        );
+        for id in &tool_use_ids {
+            assert_eq!(
+                tool_result_ids.iter().filter(|r| *r == id).count(),
+                1,
+                "tool_use {id} appears exactly once as a tool_use_id"
+            );
+        }
+        let first_text = blocks
+            .iter()
+            .position(|b| b["type"] == "text")
+            .unwrap_or(blocks.len());
+        assert!(
+            blocks
+                .iter()
+                .take(first_text)
+                .all(|b| b["type"] == "tool_result"),
+            "every tool_result block comes before any text: {blocks:?}"
+        );
+    }
+
+    #[test]
+    fn a_redirect_before_any_tool_ran_replaces_the_call() {
+        let mut messages = redirect_history();
+        redirect_history_after_user_message(
+            &mut messages,
+            &two_calls(),
+            Vec::new(),
+            "stop, do X instead".to_string(),
+            2,
+            None,
+        );
+        assert_eq!(messages.len(), 2, "nothing gathered: the chain is omitted");
+        assert_eq!(messages[0].content, "do it");
+        assert_eq!(messages[1].role, "user");
+        assert_eq!(messages[1].content, "stop, do X instead");
+        assert!(
+            messages.iter().all(|m| m.tool_calls.is_none()),
+            "no tool calls remain"
+        );
+        assert!(
+            messages.iter().all(|m| m.tool_results.is_none()),
+            "no tool results remain"
+        );
     }
 }

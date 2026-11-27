@@ -586,20 +586,20 @@ where
         }
     }
 
+    let result_char_cap =
+        crate::config::LimitsConfig::cap_usize(ctx.config.limits.tool_result_chars);
     if let Some(user_msg) = user_message_redirect {
-        ctx.messages.pop();
-        ctx.messages.push(Message {
-            role: "user".to_string(),
-            content: user_msg,
-            tool_calls: None,
-            tool_results: None,
-            turn: Some(ctx.this_turn_count),
-        });
+        endings::redirect_history_after_user_message(
+            &mut ctx.messages,
+            pending_calls,
+            tool_results,
+            user_msg,
+            ctx.this_turn_count,
+            result_char_cap,
+        );
         return ToolBatchControl::ContinueNextModelTurn;
     }
 
-    let result_char_cap =
-        crate::config::LimitsConfig::cap_usize(ctx.config.limits.tool_result_chars);
     let history_results = truncate_tool_results(tool_results, result_char_cap);
     ctx.messages.push(Message {
         role: "user".to_string(),
