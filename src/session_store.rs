@@ -220,12 +220,20 @@ pub fn save_session(args: SaveSessionArgs<'_>) -> Result<()> {
         .map(|e| e.created_at.clone())
         .unwrap_or_else(|| now.clone());
 
+    let (tags, parent) = match std::fs::read_to_string(meta_path(name))
+        .ok()
+        .and_then(|t| toml::from_str::<SavedSessionMeta>(&t).ok())
+    {
+        Some(prev) => (prev.tags, prev.parent),
+        None => (Vec::new(), None),
+    };
+
     let meta = SavedSessionMeta {
         schema_version: 1,
         name: name.to_string(),
         description: description.to_string(),
-        tags: Vec::new(),
-        parent: None,
+        tags,
+        parent,
         created_at: created_at.clone(),
         last_resumed_at: now.clone(),
         turn_count,
@@ -285,15 +293,14 @@ pub fn load_session_messages(name: &str, max_count: usize) -> Result<Vec<Message
     }
     let text =
         std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-    let mut messages: Vec<Message> = text
+    let messages: Vec<Message> = text
         .lines()
         .filter(|l| !l.trim().is_empty())
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect();
-    if max_count > 0 && messages.len() > max_count {
-        messages.drain(..messages.len() - max_count);
-    }
-    Ok(messages)
+    Ok(crate::daemon::session::apply_capped_tail(
+        &messages, max_count,
+    ))
 }
 
 /// Return all saved sessions sorted by `last_updated` descending (most recent first).
@@ -340,11 +347,17 @@ pub fn rename_session(old_name: &str, new_name: &str) -> Result<()> {
     // Update the name field inside meta.toml first (artifact writes before index flip).
     if let Ok(mut meta) = load_session_meta(old_name) {
         meta.name = new_name.to_string();
-        if let Ok(s) = toml::to_string_pretty(&meta) {
-            let tmp = meta_path(old_name).with_extension("toml.tmp");
-            let _ =
-                std::fs::write(&tmp, &s).and_then(|_| std::fs::rename(&tmp, meta_path(old_name)));
-        }
+        let s = toml::to_string_pretty(&meta)
+            .with_context(|| format!("serializing {}", meta_path(old_name).display()))?;
+        let tmp = meta_path(old_name).with_extension("toml.tmp");
+        std::fs::write(&tmp, &s).with_context(|| format!("writing {}", tmp.display()))?;
+        std::fs::rename(&tmp, meta_path(old_name)).with_context(|| {
+            format!(
+                "renaming {} → {}",
+                tmp.display(),
+                meta_path(old_name).display()
+            )
+        })?;
     }
 
     let old_dir = session_dir(old_name);

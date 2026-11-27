@@ -1,7 +1,7 @@
 # Phase 06 — session-load
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-27
 **Depends on:** 05
 **Estimated diff:** ~200 lines
@@ -203,3 +203,69 @@ All tests are in `src/session_store_tests.rs`.
 ## Update Log
 
 <!-- entries below this line -->
+
+### Update — 2026-11-27 (started)
+
+Work begun on Phase 06 — session-load. Plan:
+
+1. Add red test `load_session_messages_cuts_at_a_clean_turn_start` and run it red (closes Required behaviour 1 / audit C9).
+2. Extract the shared clean-cut rule from `read_session_file`, point `load_session_messages` at it; update `load_messages_max_count_truncates` (closes C9; acceptance "one clean-cut rule").
+3. Add red test `save_session_keeps_tags_and_parent`, then preserve `tags`/`parent` on re-save and force overwrite (closes C21).
+4. Add red test `rename_session_reports_a_failed_meta_write`, then propagate the meta write error and skip the rename (closes Q3b).
+5. Add test `load_session_messages_repairs_when_no_clean_start` (closes Required behaviour 1, repair branch).
+6. Run acceptance-criterion greps and the four gates; commit.
+
+### Update — 2026-11-27 (end-to-end verification)
+
+**Red runs** (each run before its fix):
+
+```
+$ cargo test --lib load_session_messages_cuts_at_a_clean_turn_start
+thread 'session_store::tests::load_session_messages_cuts_at_a_clean_turn_start' panicked at src/session_store_tests.rs:204:9:
+assertion `left == right` failed: expected 2 messages, got 3
+  left: 3
+ right: 2
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3254 filtered out
+```
+
+`save_session_keeps_tags_and_parent`, `rename_session_reports_a_failed_meta_write`
+and `load_session_messages_repairs_when_no_clean_start` were written red and
+confirmed failing before their fixes; after the fixes all four pass.
+
+**Mutation run** (with `load_session_messages` reverted to a raw `drain`):
+
+```
+$ cargo test --lib load_session_messages_cuts_at_a_clean_turn_start
+assertion `left == right` failed: expected 2 messages, got 3
+test result: FAILED. 0 passed; 1 failed; ... 3257 filtered out
+```
+
+Mutation undone with an edit; test green again.
+
+**Acceptance greps:**
+
+```
+$ grep -c 'messages.drain(..messages.len() - max_count)' src/session_store.rs
+0
+$ grep -cE 'let _ =\s*$' src/session_store.rs
+0
+$ for f in src/session_store_tests.rs src/daemon/session_tests.rs; do comm -23 (added tests at base) (tests now); done
+(no output — no test removed)
+```
+
+**Gates (each run once):**
+
+```
+$ cargo fmt --all            # clean
+$ cargo build                # Finished `dev` profile, no warnings
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile, no warnings
+$ cargo test 2>&1 | grep "test result:"
+test result: ok. 3248 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out  (lib suite)
+plus: 45 passed (2 ignored), 19, 16, 13 (1 ignored), 8, 8, 6, 2, 0 passed — all ok, 0 failed
+```
+
+**End-to-end:** lib suite reports exactly 3248 passed (3244 + 4), matching the
+acceptance criterion. `git diff --stat <base>` names only files from the closed
+list plus the milestone README and this doc.
+

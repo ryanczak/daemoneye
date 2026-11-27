@@ -379,6 +379,31 @@ pub fn next_clean_turn_start(messages: &[Message], start: usize) -> Option<usize
     None
 }
 
+/// Apply a tail cap to `messages` the way [`read_session_file`] does:
+/// advance the cut to the nearest clean turn boundary, or, if the tail has
+/// none, repair the raw tail by stripping leading orphaned tool_results.
+/// `max_count = 0` means unbounded — all messages are returned.
+pub fn apply_capped_tail(messages: &[Message], max_count: usize) -> Vec<Message> {
+    match (max_count > 0)
+        .then_some(max_count)
+        .filter(|&c| messages.len() > c)
+    {
+        Some(cap) => {
+            let slice_start = messages.len() - cap;
+            match next_clean_turn_start(messages, slice_start) {
+                Some(idx) => messages[idx..].to_vec(),
+                None => {
+                    // No clean boundary in the tail — repair instead of returning raw.
+                    let mut tail = messages[slice_start..].to_vec();
+                    crate::daemon::digest::repair_tail_head(&mut tail);
+                    tail
+                }
+            }
+        }
+        None => messages.to_vec(),
+    }
+}
+
 /// Load message history from a session file, returning at most `cap`
 /// tail messages.  `cap = None` means unbounded — all messages are returned.
 /// Returns an empty Vec if the file does not exist or is unreadable.
@@ -397,20 +422,8 @@ pub fn read_session_file(id: &str, cap: Option<usize>) -> Vec<Message> {
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect();
     match cap {
-        Some(cap) if msgs.len() > cap => {
-            let slice_start = msgs.len() - cap;
-            let clean_start = next_clean_turn_start(&msgs, slice_start);
-            match clean_start {
-                Some(idx) => msgs[idx..].to_vec(),
-                None => {
-                    // No clean boundary in the tail — repair instead of returning raw.
-                    let mut tail = msgs[slice_start..].to_vec();
-                    crate::daemon::digest::repair_tail_head(&mut tail);
-                    tail
-                }
-            }
-        }
-        _ => msgs,
+        Some(cap) => apply_capped_tail(&msgs, cap),
+        None => msgs,
     }
 }
 

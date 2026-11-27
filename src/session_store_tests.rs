@@ -32,6 +32,40 @@ fn fake_messages(n: usize) -> Vec<Message> {
         .collect()
 }
 
+fn user_message(content: &str) -> Message {
+    Message {
+        role: "user".to_string(),
+        content: content.to_string(),
+        tool_calls: None,
+        tool_results: None,
+        turn: None,
+    }
+}
+
+fn assistant_message(content: &str) -> Message {
+    Message {
+        role: "assistant".to_string(),
+        content: content.to_string(),
+        tool_calls: None,
+        tool_results: None,
+        turn: None,
+    }
+}
+
+fn user_tool_result(content: &str) -> Message {
+    Message {
+        role: "user".to_string(),
+        content: String::new(),
+        tool_calls: None,
+        tool_results: Some(vec![crate::ai::ToolResult {
+            tool_call_id: format!("call-{content}"),
+            tool_name: "tool".to_string(),
+            content: content.to_string(),
+        }]),
+        turn: None,
+    }
+}
+
 // ── validate_session_name ────────────────────────────────────────────────
 
 #[test]
@@ -138,9 +172,149 @@ fn load_messages_max_count_truncates() {
         })
         .expect("save");
         let loaded = load_session_messages("trunc", 3).expect("load");
-        assert_eq!(loaded.len(), 3);
-        // Should be the last 3 messages.
-        assert_eq!(loaded[2].content, msgs[9].content);
+        // The raw cut is index 7 (an assistant message); the clean-cut rule
+        // advances the start to index 8, so only 2 messages come back.
+        assert_eq!(loaded.len(), 2, "expected 2 messages, got {}", loaded.len());
+        assert_eq!(loaded[0].content, "message 8");
+        assert_eq!(loaded[1].content, "message 9");
+    });
+}
+
+#[test]
+fn load_session_messages_cuts_at_a_clean_turn_start() {
+    with_temp_home(|| {
+        let msgs = vec![
+            user_message("hello"),
+            assistant_message("thinking"),
+            user_tool_result("result 1"),
+            user_tool_result("result 2"),
+            user_message("new question"),
+            assistant_message("answer"),
+        ];
+        save_session(SaveSessionArgs {
+            name: "cutclean",
+            current_saved_name: None,
+            description: "",
+            messages: &msgs,
+            turn_count: 3,
+            model: "default",
+            artifacts: &[],
+            force: false,
+        })
+        .expect("save");
+        let loaded = load_session_messages("cutclean", 3).expect("load");
+        assert_eq!(loaded.len(), 2, "expected 2 messages, got {}", loaded.len());
+        assert!(
+            loaded[0].tool_results.as_ref().is_none_or(|v| v.is_empty()),
+            "first loaded message must not carry tool_results: {:?}",
+            loaded[0]
+        );
+        assert_eq!(loaded[0].content, "new question");
+        assert_eq!(loaded[1].content, "answer");
+    });
+}
+
+#[test]
+fn save_session_keeps_tags_and_parent() {
+    with_temp_home(|| {
+        let msgs = fake_messages(2);
+        save_session(SaveSessionArgs {
+            name: "tagged",
+            current_saved_name: None,
+            description: "",
+            messages: &msgs,
+            turn_count: 1,
+            model: "default",
+            artifacts: &[],
+            force: false,
+        })
+        .expect("save");
+        let mut meta = load_session_meta("tagged").expect("meta");
+        meta.tags = vec!["db".to_string()];
+        meta.parent = Some("base".to_string());
+        let meta_str = toml::to_string_pretty(&meta).expect("serialize");
+        std::fs::write(meta_path("tagged"), meta_str).expect("write meta");
+
+        save_session(SaveSessionArgs {
+            name: "tagged",
+            current_saved_name: Some("tagged"),
+            description: "",
+            messages: &msgs,
+            turn_count: 2,
+            model: "default",
+            artifacts: &[],
+            force: false,
+        })
+        .expect("resave");
+
+        let meta = load_session_meta("tagged").expect("meta");
+        assert_eq!(meta.tags, vec!["db".to_string()]);
+        assert_eq!(meta.parent, Some("base".to_string()));
+    });
+}
+
+#[test]
+fn rename_session_reports_a_failed_meta_write() {
+    with_temp_home(|| {
+        let msgs = fake_messages(2);
+        save_session(SaveSessionArgs {
+            name: "a",
+            current_saved_name: None,
+            description: "",
+            messages: &msgs,
+            turn_count: 1,
+            model: "default",
+            artifacts: &[],
+            force: false,
+        })
+        .expect("save");
+        std::fs::create_dir(session_dir("a").join("meta.toml.tmp")).expect("mktmpdir");
+
+        let result = rename_session("a", "b");
+        assert!(
+            result.is_err(),
+            "rename must fail when meta write fails: {:?}",
+            result
+        );
+        assert!(session_exists("a"), "old session must still exist");
+        assert!(!session_exists("b"), "new session must not exist");
+        assert!(
+            session_dir("a").exists(),
+            "old session dir must still exist"
+        );
+    });
+}
+
+#[test]
+fn load_session_messages_repairs_when_no_clean_start() {
+    with_temp_home(|| {
+        let msgs = vec![
+            user_message("intro"),
+            assistant_message("reply"),
+            user_tool_result("result 1"),
+            user_tool_result("result 2"),
+            user_tool_result("result 3"),
+        ];
+        save_session(SaveSessionArgs {
+            name: "repair",
+            current_saved_name: None,
+            description: "",
+            messages: &msgs,
+            turn_count: 2,
+            model: "default",
+            artifacts: &[],
+            force: false,
+        })
+        .expect("save");
+        let loaded = load_session_messages("repair", 3).expect("load");
+        assert_eq!(loaded.len(), 3, "expected 3 messages, got {}", loaded.len());
+        for m in &loaded {
+            assert!(
+                m.tool_results.as_ref().is_none_or(|v| v.is_empty()),
+                "no message may carry tool_results after repair: {:?}",
+                m
+            );
+        }
     });
 }
 
