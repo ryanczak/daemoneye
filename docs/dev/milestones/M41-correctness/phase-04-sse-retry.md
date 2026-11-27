@@ -1,7 +1,7 @@
 # Phase 04 — sse-retry
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-27
 **Depends on:** 03 (done)
 **Estimated diff:** ~300 lines
@@ -501,3 +501,71 @@ kill: (-1411320): No such process
 **Commit:** b62624292c2452b60c8fbd90a58c8a1cd7ee1ee7
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-27
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Gates (reviewer re-run, once each):** `cargo fmt --all -- --check` exit 0;
+  `cargo build` exit 0; `cargo clippy --all-targets --all-features -- -D warnings`
+  exit 0; `cargo test` exit 0, lib suite
+  `test result: ok. 3227 passed; 0 failed; 10 ignored` (3219 + 8, as pinned).
+- **Checks:** the comm check prints nothing; the awk count prints 0; the
+  closed file list holds (`git diff --stat 55fd822f HEAD` names only the
+  four backend files, `src/ai/mod.rs`, this doc and the README); no
+  mutation residue in `src/`; no new `unwrap`/`expect`/`panic!`, `#[allow]`,
+  `TODO`, `dbg!` or `println!` outside test code.
+- **Scope deviations:**
+  - `src/ai/mod.rs` gained the `StallError` marker type, and
+    `is_retriable_transport` was removed in favour of `classify_drain_error`.
+    The doc scoped `src/ai/mod.rs` to helpers. The marker is the helper that
+    lets the stall be classed without text matching, so this is within
+    authority.
+  - **Red-first evidence fell short of the acceptance item as written.**
+    1. The pasted red run of `a_provider_error_frame_is_not_retried` (turns
+       198 and 201, `finished in 10.00s`) was the `serve_raw` deadlock. Its
+       panic was `chat timed out after 10s; hits=0`, not the pinned
+       `assert_eq!(hits, 1)` the Update Log says. The classifier had
+       already landed at turns 36–51, so this test never ran red against
+       the defect. Mutation 1 (turn 359, `left: 3 right: 1`) is the real
+       red.
+    2. `gemini_error_null_is_not_an_error`'s red (turn 304) ran after the
+       Gemini null fix at turn 296, so it failed on the test, not the defect.
+    3. Three tests were written after their fixes:
+       `a_transport_error_is_retried_three_times_then_fails` (mutation 2,
+       turn 366, `left: 3 right: 4`, is real),
+       `anthropic_invalid_request_frame_is_not_retried` and
+       `gemini_malformed_call_is_reported_once`.
+    4. Only `openai_error_null_is_not_an_error` (turn 274) has a true
+       pre-fix red, and the Update Log describes it instead of pasting it.
+    5. Every pasted output does appear in a tool result, so nothing was
+       fabricated under the bug-03-1 rule.
+    6. The reviewer reproduced the missing reds on the final tree, then
+       restored it (`git status` clean):
+       - The Anthropic exception widened to every error type gave
+         `anthropic_invalid_request_frame_is_not_retried` `left: 3 right: 1`.
+       - The pre-phase Gemini malformed branch (emits `AiEvent::Error`,
+         retried as a stall) gave `gemini_malformed_call_is_reported_once`
+         `left: 3 right: 1`.
+       - Removing the null filter failed `gemini_error_null_is_not_an_error`.
+       - Emitting the `AiEvent::Error` alone fails
+         `an unrecoverable malformed call must not emit AiEvent::Error itself`.
+    7. Approved because every test was shown to fail against broken code
+       and the code meets the Required behaviour. A bounce would only have
+       re-run these reds by reverting fixes that already work.
+- **Calibration:**
+  - The no-text-matching awk stops at the first `#[cfg(test)]`. The new
+    `test_support` module sits above `drive_sse_stream`, so after this phase
+    the check covers only lines 1–144 and misses the retry branch. The
+    reviewer read the production code by hand and it is clean. Future specs
+    should grep with the test modules excluded by `syn`, or pin where test
+    helpers go.
+  - "Your first tool call is an edit adding the red test" was followed, but
+    the run-it-red step was not done before the classifier edit. The first
+    `cargo test` of that test came 160 turns later. The spec should say:
+    run the red test before any production edit, and stop on a failure that
+    does not name the pinned assertion.
+  - `a_transport_error_is_retried_three_times_then_fails` runs on a paused
+    clock against a real socket. It passed in 5 repeated runs of
+    `ai::backends` and in the full suite; watch it for flakes.
