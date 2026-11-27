@@ -1,7 +1,7 @@
 # Phase 04b — retry-normalization
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-27
 **Depends on:** 04 (done)
 **Estimated diff:** ~350 lines
@@ -310,3 +310,16 @@ make it permanent.
 ## Update Log
 
 <!-- entries below this line -->
+
+### Update — 2026-11-27 22:05 (started)
+
+Work on retry-normalization has begun. Task breakdown (each closes its acceptance item):
+
+1. Red test `a_quota_429_is_not_retried` in `src/ai/mod.rs`, run red before any production edit (acceptance: all 13 tests pass, red runs pasted).
+2. New `src/ai/retry_class.rs` classifier + its 5 unit tests (acceptance: tests table rows 1-5; message-never-read criterion).
+3. `send_with_retry_inner` rewired onto the classifier; `is_retriable_status` removed; tests `a_408_is_retried`, `a_quota_429_is_not_retried`, `should_retry_false_stops_a_503`, `should_retry_true_retries_a_409` (acceptance: is_retriable_status gone; counts).
+4. OpenAI/Gemini/Anthropic error-frame branches onto the classifier; tests `openai_server_error_frame_is_retried`, `gemini_unavailable_frame_is_retried`, `anthropic_timeout_frame_is_retried`, `anthropic_billing_frame_is_not_retried` (acceptance: no hard-coded Anthropic types).
+5. `TransientProviderError` doc-comment fix in `src/ai/backends/mod.rs`; CLAUDE.md Key files row; mutation runs 1 and 2 (acceptance: mutation runs pasted).
+6. Full gates + evidence entry (acceptance: 3240 passed; closed file list; four gates).
+
+Edit order per the statement of work; each step ends with `cargo test --lib --no-run` green.

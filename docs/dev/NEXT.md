@@ -8,7 +8,7 @@ hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
 **Active phase:** [phase 04b retry-normalization](milestones/M41-correctness/phase-04b-retry-normalization.md)
 (PE direction 2026-11-27: normalize retry logic, code-based retries in
-scope), `todo`, drafted 2026-11-27.
+scope), `in-progress`, drafted 2026-11-27.
 - Phase 01, test-hazards: done (escalated). Closed Q9, Q10 and Q11.
 - Phase 02, gate-blind-spots: done (approved_after_1). Closed Q4 and Q5.
 - Phase 03, circuit-breaker: done (escalated after 2 bounces). Closed C7.

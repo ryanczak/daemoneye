@@ -1,5 +1,6 @@
 pub mod backends;
 pub mod filter;
+pub mod retry_class;
 pub mod tools;
 pub mod types;
 
@@ -245,16 +246,31 @@ async fn send_once<F: Fn() -> reqwest::RequestBuilder>(
     make_req().send().await
 }
 
-fn is_retriable_status(status: reqwest::StatusCode) -> bool {
-    status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error()
-}
-
 /// A status the breaker records as neutral: a client error other than 408
 /// (request timeout) and 429 (rate limited).
 fn is_neutral_status(status: reqwest::StatusCode) -> bool {
     status.is_client_error()
         && status != reqwest::StatusCode::REQUEST_TIMEOUT
         && status != reqwest::StatusCode::TOO_MANY_REQUESTS
+}
+
+/// Read the provider's `x-should-retry` verdict: `"true"` forces a retry,
+/// `"false"` forbids one, anything else leaves the decision to the
+/// classifier.
+fn should_retry_header(headers: &reqwest::header::HeaderMap) -> Option<bool> {
+    match headers.get("x-should-retry").and_then(|v| v.to_str().ok()) {
+        Some("true") => Some(true),
+        Some("false") => Some(false),
+        _ => None,
+    }
+}
+
+/// Parse a response body's `error` object, if the body is JSON with one.
+fn error_object(text: &str) -> Option<serde_json::Value> {
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|v| v.get("error").cloned())
+        .filter(|e| !e.is_null())
 }
 
 /// Rebuild a `reqwest::Error` without its request URL. reqwest's `Error`
@@ -329,19 +345,27 @@ async fn send_with_retry_inner(
         let outcome = send_once(make_req).await;
         match outcome {
             Ok(resp) if resp.status().is_success() => return Ok(resp),
-            Ok(resp) if retries < 2 && is_retriable_status(resp.status()) => {
-                // Honour the provider's Retry-After when it sends one, capped
-                // so a turn cannot stall for minutes; fall back to
-                // exponential backoff (2 s, 4 s) otherwise.
-                let delay = retry_after_secs(resp.headers())
-                    .unwrap_or(2 << retries)
-                    .clamp(1, MAX_RETRY_DELAY_SECS);
-                tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
-                retries += 1;
-                continue;
-            }
             Ok(resp) => {
                 let status = resp.status();
+                let should_retry = should_retry_header(resp.headers());
+                let retry_after = retry_after_secs(resp.headers());
+                let error = match resp.bytes().await {
+                    Ok(bytes) => error_object(&String::from_utf8_lossy(&bytes)),
+                    Err(_) => None,
+                };
+                let transient =
+                    retry_class::is_transient(Some(status.as_u16()), error.as_ref(), should_retry);
+                if transient && retries < 2 {
+                    // Honour the provider's Retry-After when it sends one,
+                    // capped so a turn cannot stall for minutes; fall back to
+                    // exponential backoff (2 s, 4 s) otherwise.
+                    let delay = retry_after
+                        .unwrap_or(2 << retries)
+                        .clamp(1, MAX_RETRY_DELAY_SECS);
+                    tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+                    retries += 1;
+                    continue;
+                }
                 // A request error (a 4xx other than 408/429) says nothing
                 // about the endpoint's health; every other non-success —
                 // a 5xx or 429 whose retries are spent, a 408 — is a failure.
@@ -350,8 +374,10 @@ async fn send_with_retry_inner(
                 } else {
                     permit.record_failure();
                 }
-                let bytes = resp.bytes().await.unwrap_or_default();
-                let text = String::from_utf8_lossy(&bytes);
+                let text = match error {
+                    Some(e) => e.to_string(),
+                    None => String::new(),
+                };
                 anyhow::bail!("API error {status}: {text}");
             }
             Err(e) => {
@@ -952,6 +978,10 @@ mod circuit_request_path_tests {
         serde_json::json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]})
     }
 
+    fn raw_response(head: &str) -> String {
+        format!("{head}\r\nConnection: close\r\n\r\n")
+    }
+
     fn make_build_request(
         base: String,
         body: serde_json::Value,
@@ -1052,6 +1082,88 @@ mod circuit_request_path_tests {
             circuit::acquire(&origin).is_none(),
             "a 5xx that outlasts its retries must open the breaker"
         );
+    }
+
+    #[tokio::test]
+    async fn a_quota_429_is_not_retried() {
+        use crate::ai::backends::test_support;
+        let body = r#"{"error":{"message":"You exceeded your current quota","type":"insufficient_quota","code":"insufficient_quota"}}"#;
+        let raw = format!(
+            "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (base, hits) = test_support::serve_raw(raw).await;
+        let base = format!("{base}/");
+        let origin = {
+            let req = http()
+                .post(format!("{base}chat/completions"))
+                .bearer_auth("k")
+                .json(&serde_json::json!({"model": "m", "messages": []}))
+                .build()
+                .unwrap();
+            circuit::request_origin(&req)
+        };
+        for _ in 0..CB_FAILURE_THRESHOLD - 1 {
+            circuit::acquire(&origin)
+                .expect("admitted")
+                .record_failure();
+        }
+        let result = send_with_retry(make_build_request(base, stream_body())).await;
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "a quota 429 must not be retried"
+        );
+        let err = result.err().expect("a quota 429 must fail");
+        assert!(err.to_string().contains("insufficient_quota"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn a_408_is_retried() {
+        use crate::ai::backends::test_support;
+        let raw = raw_response("HTTP/1.1 408 Request Timeout\r\nContent-Length: 0");
+        let (base, hits) = test_support::serve_raw(raw).await;
+        let base = format!("{base}/");
+        let result = send_with_retry(make_build_request(base, stream_body())).await;
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            3,
+            "a 408 is transient: 1 + 2 retries"
+        );
+        assert!(result.is_err(), "a 408 whose retries are spent fails");
+    }
+
+    #[tokio::test]
+    async fn should_retry_false_stops_a_503() {
+        use crate::ai::backends::test_support;
+        let raw = raw_response(
+            "HTTP/1.1 503 Service Unavailable\r\nx-should-retry: false\r\nContent-Length: 0",
+        );
+        let (base, hits) = test_support::serve_raw(raw).await;
+        let base = format!("{base}/");
+        let result = send_with_retry(make_build_request(base, stream_body())).await;
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "x-should-retry: false forbids the retry"
+        );
+        assert!(result.is_err(), "a 503 the provider forbids fails");
+    }
+
+    #[tokio::test]
+    async fn should_retry_true_retries_a_409() {
+        use crate::ai::backends::test_support;
+        let raw =
+            raw_response("HTTP/1.1 409 Conflict\r\nx-should-retry: true\r\nContent-Length: 0");
+        let (base, hits) = test_support::serve_raw(raw).await;
+        let base = format!("{base}/");
+        let result = send_with_retry(make_build_request(base, stream_body())).await;
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            3,
+            "x-should-retry: true forces the retry: 1 + 2 retries"
+        );
+        assert!(result.is_err(), "a 409 whose retries are spent fails");
     }
 
     #[tokio::test]

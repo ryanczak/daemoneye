@@ -7,7 +7,7 @@ use crate::ai::tools::get_openai_tool_definition;
 use crate::ai::types::{AiEvent, Message, TokenBreakdown};
 use crate::ai::{AiClient, http};
 
-use super::{SseFrameHandler, drive_sse_stream, emit_tool_call_raw_json};
+use super::{SseFrameHandler, TransientProviderError, drive_sse_stream, emit_tool_call_raw_json};
 
 /// Parse the `usage` object from an OpenAI SSE event into a `TokenBreakdown`.
 /// Reads `prompt_tokens`, `completion_tokens`, and `prompt_tokens_details.cached_tokens`;
@@ -124,14 +124,20 @@ impl SseFrameHandler for OpenAiFrameHandler<'_> {
         usage: &mut TokenBreakdown,
     ) -> Result<()> {
         // `"error": null` is what a proxy that always sends the key produces;
-        // treat it exactly like an absent key (C24).
+        // treat it exactly like an absent key (C24). A transient error frame
+        // is wrapped in the stall marker so the drain loop retries with its
+        // stall budget; anything else stays fatal.
         if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
             let msg = err
                 .get("message")
                 .and_then(|m| m.as_str())
                 .map(str::to_string)
                 .unwrap_or_else(|| err.to_string());
-            anyhow::bail!("AI stream returned an error: {msg}");
+            let e = anyhow::anyhow!("AI stream returned an error: {msg}");
+            if crate::ai::retry_class::is_transient(None, Some(err), None) {
+                return Err(anyhow::Error::new(TransientProviderError(e)));
+            }
+            return Err(e);
         }
         if let Some(delta) = v["choices"].get(0).and_then(|c| c["delta"].as_object()) {
             if !*first_token_seen && delta_carries_token(delta) {
@@ -345,6 +351,28 @@ mod tests {
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
         let err = res.expect_err("provider error frame must fail the call");
         assert!(err.to_string().contains("quota exceeded"), "got: {err}");
+    }
+
+    /// A `server_error` frame is transient: the classifier wraps it in the
+    /// stall marker, so the drain loop retries with its stall budget of 2
+    /// (retry-normalization).
+    #[tokio::test]
+    async fn openai_server_error_frame_is_retried() {
+        let (base, hits) = crate::ai::backends::test_support::serve_raw(
+            crate::ai::backends::test_support::sse_response(&[
+                r#"{"error":{"message":"internal","type":"server_error","param":null,"code":null}}"#,
+            ]),
+        )
+        .await;
+        let client = OpenAiClient::new("k".to_string(), "gpt-5".to_string(), base, 16);
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let res = client.chat("sys", vec![], tx, false, vec![]).await;
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            3,
+            "1 + 2 stall retries"
+        );
+        assert!(res.is_err(), "an exhausted stall budget fails the call");
     }
 
     #[test]

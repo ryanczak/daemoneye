@@ -107,17 +107,16 @@ impl SseFrameHandler for AnthropicFrameHandler<'_> {
 
         // Anthropic reports failures (overloaded, invalid request discovered
         // mid-stream) as an in-stream error event after the 200; dropping it
-        // would surface as a silent empty response.
-        // `overloaded_error`/`api_error` are transient: wrap the error in the
-        // stall marker so the drain loop retries with its stall budget. Any
-        // other type cannot be fixed by a retry and stays fatal.
+        // would surface as a silent empty response. A transient error frame
+        // is wrapped in the stall marker so the drain loop retries with its
+        // stall budget; anything else cannot be fixed by a retry and stays
+        // fatal.
         if msg_type == "error" {
-            let err_type = v["error"]["type"].as_str().unwrap_or("");
             let msg = v["error"]["message"]
                 .as_str()
                 .unwrap_or("unknown provider error");
             let e = anyhow::anyhow!("AI stream returned an error: {msg}");
-            if err_type == "overloaded_error" || err_type == "api_error" {
+            if crate::ai::retry_class::is_transient(None, v.get("error"), None) {
                 return Err(anyhow::Error::new(TransientProviderError(e)));
             }
             return Err(e);
@@ -687,6 +686,60 @@ mod tests {
         assert_eq!(hits.load(Ordering::SeqCst), 3, "1 + 2 stall retries");
         let err = res.expect_err("an exhausted stall budget fails the call");
         assert!(err.to_string().contains("overloaded"), "got: {err}");
+    }
+
+    /// A `timeout_error` frame is transient, like `overloaded_error`: the
+    /// classifier, not a hard-coded type list, decides (retry-normalization).
+    #[tokio::test]
+    async fn anthropic_timeout_frame_is_retried() {
+        use std::sync::atomic::Ordering;
+        let (base, hits) = crate::ai::backends::test_support::serve_raw(
+            crate::ai::backends::test_support::sse_response(&[
+                r#"{"type":"error","error":{"type":"timeout_error","message":"timed out"}}"#,
+            ]),
+        )
+        .await;
+        let res = drive_sse_stream(
+            || {
+                crate::ai::http()
+                    .post(format!("{base}/v1/messages"))
+                    .json(&serde_json::json!({"model": "claude-sonnet-4-6"}))
+            },
+            || AnthropicFrameHandler::new("claude-sonnet-4-6"),
+            tokio::sync::mpsc::unbounded_channel().0,
+        )
+        .await;
+        assert_eq!(hits.load(Ordering::SeqCst), 3, "1 + 2 stall retries");
+        assert!(res.is_err(), "an exhausted stall budget fails the call");
+    }
+
+    /// A `billing_error` frame is permanent even when its message says
+    /// "overloaded": the message text is never read, the code decides.
+    #[tokio::test]
+    async fn anthropic_billing_frame_is_not_retried() {
+        use std::sync::atomic::Ordering;
+        let (base, hits) = crate::ai::backends::test_support::serve_raw(
+            crate::ai::backends::test_support::sse_response(&[
+                r#"{"type":"error","error":{"type":"billing_error","message":"overloaded"}}"#,
+            ]),
+        )
+        .await;
+        let res = drive_sse_stream(
+            || {
+                crate::ai::http()
+                    .post(format!("{base}/v1/messages"))
+                    .json(&serde_json::json!({"model": "claude-sonnet-4-6"}))
+            },
+            || AnthropicFrameHandler::new("claude-sonnet-4-6"),
+            tokio::sync::mpsc::unbounded_channel().0,
+        )
+        .await;
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "a billing error is fatal even with an 'overloaded' message"
+        );
+        assert!(res.is_err(), "a fatal frame fails the call");
     }
 
     /// Any other Anthropic error type — `invalid_request_error` here — is

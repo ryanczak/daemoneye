@@ -7,7 +7,7 @@ use crate::ai::tools::{dispatch_tool_event, get_gemini_tool_definition};
 use crate::ai::types::{AiEvent, Message, TokenBreakdown};
 use crate::ai::{AiClient, http, next_tool_id};
 
-use super::{SseFrameHandler, drive_sse_stream, emit_tool_call_value};
+use super::{SseFrameHandler, TransientProviderError, drive_sse_stream, emit_tool_call_value};
 
 /// Whether a Gemini SSE frame counts as real output (a non-empty text part or a
 /// `functionCall` part) for first-token purposes. A frame carrying only
@@ -185,14 +185,20 @@ impl SseFrameHandler for GeminiFrameHandler<'_> {
         usage: &mut TokenBreakdown,
     ) -> Result<()> {
         // `"error": null` is what a proxy that always sends the key produces;
-        // treat it exactly like an absent key (C24).
+        // treat it exactly like an absent key (C24). A transient error frame
+        // is wrapped in the stall marker so the drain loop retries with its
+        // stall budget; anything else stays fatal.
         if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
             let msg = err
                 .get("message")
                 .and_then(|m| m.as_str())
                 .map(str::to_string)
                 .unwrap_or_else(|| err.to_string());
-            anyhow::bail!("AI stream returned an error: {msg}");
+            let e = anyhow::anyhow!("AI stream returned an error: {msg}");
+            if crate::ai::retry_class::is_transient(None, Some(err), None) {
+                return Err(anyhow::Error::new(TransientProviderError(e)));
+            }
+            return Err(e);
         }
         if let Some(candidates) = v.get("candidates").and_then(|c| c.as_array())
             && let Some(candidate) = candidates.first()
@@ -693,6 +699,36 @@ mod tests {
             text.contains("malformed function call") && text.contains("garbage"),
             "got: {text}"
         );
+    }
+
+    /// A classic-shape Gemini error frame (`code` is an integer HTTP status,
+    /// `status` the symbolic name) with a transient status is retried with
+    /// the stall budget (retry-normalization).
+    #[tokio::test]
+    async fn gemini_unavailable_frame_is_retried() {
+        use std::sync::atomic::Ordering;
+        let (base, hits) = crate::ai::backends::test_support::serve_raw(
+            crate::ai::backends::test_support::sse_response(&[
+                r#"{"error":{"code":503,"message":"UNAVAILABLE","status":"UNAVAILABLE"}}"#,
+            ]),
+        )
+        .await;
+        let res = drive_sse_stream(
+            || {
+                crate::ai::http()
+                    .post(format!("{base}/v1beta/models/m:streamGenerateContent"))
+                    .json(&serde_json::json!({}))
+            },
+            || GeminiFrameHandler::new("gemini-2.5-flash"),
+            tokio::sync::mpsc::unbounded_channel().0,
+        )
+        .await;
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            3,
+            "1 + 2 stall retries for a transient frame"
+        );
+        assert!(res.is_err(), "an exhausted stall budget fails the call");
     }
 
     /// `"error": null` — what a proxy that always sends the key produces —

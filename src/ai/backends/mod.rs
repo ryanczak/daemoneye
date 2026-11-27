@@ -27,8 +27,8 @@ pub(crate) enum DrainErrorClass {
 }
 
 /// Marker an `SseFrameHandler` wraps its error in when the error must be
-/// classed as a stall rather than fatal — a transient provider condition
-/// (an Anthropic `overloaded_error` / `api_error` frame) a retry can fix.
+/// classed as a stall rather than fatal — a transient provider error frame
+/// (`retry_class::is_transient` returned true) that a retry can fix.
 #[derive(Debug)]
 pub(crate) struct TransientProviderError(pub(crate) anyhow::Error);
 
