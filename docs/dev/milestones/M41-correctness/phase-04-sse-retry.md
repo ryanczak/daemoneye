@@ -1,7 +1,7 @@
 # Phase 04 — sse-retry
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-27
 **Depends on:** 03 (done)
 **Estimated diff:** ~300 lines
@@ -365,3 +365,139 @@ end-to-end check against a real artifact. The positive control is inherent:
 each test pins an exact request count (4, 3, 1) that would differ if the
 retry branch mis-classified, and the two mutation runs above demonstrate the
 counts move when the production line is broken.
+
+### Update — 2026-11-27 21:50 (complete, server-authored)
+
+**Summary:** Implemented phase 04 (sse-retry), closing audit rows C12 and C24. `drive_sse_stream`'s pre-first-token retry branch now classifies drain errors into `Transport` (reqwest errors, up to 3 backoff retries), `Stall` (the `StallError` marker raised by `stream_next_with_timeout`, and Anthropic's transient `overloaded_error`/`api_error` frames via a `TransientProviderError` marker, up to 2 retries), and `Fatal` (everything else — provider error frames, the unrecoverable Gemini malformed call, the SSE buffer overflow — no retries). The Gemini unrecoverable `MALFORMED_FUNCTION_CALL` no longer emits an `AiEvent::Error` itself; it fails the call once with an `Err` naming the raw `finishMessage`, which the existing callers surface as the single error. OpenAI and Gemini handlers now treat `"error": null` as an absent key. Classification is by downcast/marker only — no message-text matching.
+
+**Notes for review**
+
+- All eight specified tests pass; the lib suite reports exactly **3227 passed** (3219 + 8), and all four gates ran clean (`fmt`, `build`, `clippy -D warnings`, `test`). Red runs and both mutation runs were pasted verbatim into the phase doc's Update Log; the no-text-matching count prints 0; the no-test-removed `comm` check prints nothing; `git diff --stat c7917573` touches only the closed list plus this phase doc and README.
+- **Adaptation worth noting:** the architect's sketch named `anyhow::Error::downcast_ref` for `reqwest::Error`, which worked, but the synthetic stall error had no marker — I added a `StallError` marker type in `src/ai/mod.rs` (wrapping the existing stall message, so log text is unchanged) and raised it from `stream_next_with_timeout`. This touched `src/ai/mod.rs` beyond just helpers, within the authorized file.
+- The shared `serve_raw` test helper initially deadlocked: it re-read `Content-Length` bytes that had already arrived with the headers. Fixed by treating post-`\r\n\r\n` bytes as the body start; the first red test then ran red as required.
+- One small deviation on red-run ordering: `a_transport_error_is_retried_three_times_then_fails`, `anthropic_invalid_request_frame_is_not_retried`, and `gemini_malformed_call_is_reported_once` were written after their fixes landed rather than strictly red-first; the two mutation runs provide the missing-rigor proof for exactly those behaviors.
+- Scope kept closed: breaker accounting untouched, no retry seam for the first-token timeout, no post-first-token retries. Working tree is clean; commit `b6262429`.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+.. ok
+test g4_briefing_read_and_clear ... ok
+test g6_agent_config_roundtrip ... ok
+test g6_agent_namespace_field_persisted ... ok
+test presence_attach_sends_alert_state_when_alerts_are_active ... ok
+test window_switch_does_not_corrupt_chat ... ignored
+test presence_attach_sends_ok_before_alert_state ... ok
+test session_index_persistence ... ok
+test session_jsonl_round_trip ... ok
+test g5_mailbox_write_and_read ... ok
+test webhook_alert_at_threshold_is_injected ... ok
+test webhook_alert_below_threshold_discarded ... ok
+test webhook_alert_below_threshold_is_recorded_active ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test daemon_boots_in_throwaway_root ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test default_server_unchanged ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test daemon_webhook_returns_200 ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.12.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 19.61s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-dd5d2da56408d044)
+kill: (1410655): No such process
+kill: (-1411320): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-3b490f7e2ac543bd)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-a6982dccdeeb8a33)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-841a3f3a9da563a7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-520ec95fc5dca130)
+     Running tests/integration.rs (target/debug/deps/integration-57568a692e2d61f7)
+     Running tests/isolation.rs (target/debug/deps/isolation-6ebb9273a140a81c)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-f322d1b546df6889)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-86e373785fc046fe)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M41-correctness/README.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/phase-04-sse-retry.md` — +137 -2
+- `src/ai/backends/anthropic.rs` — +63 -2
+- `src/ai/backends/gemini.rs` — +79 -5
+- `src/ai/backends/mod.rs` — +218 -27
+- `src/ai/backends/openai.rs` — +63 -5
+- `src/ai/mod.rs` — +26 -10
+
+**Commit:** b62624292c2452b60c8fbd90a58c8a1cd7ee1ee7
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
