@@ -1,0 +1,204 @@
+# Phase 05 — role-coalescing
+
+**Milestone:** M41 — Correctness & reliability
+**Status:** todo
+**Drafted:** 2026-11-27
+**Depends on:** 04b (done)
+**Estimated diff:** ~150 lines
+**Tags:** language=rust, kind=bugfix, size=s
+
+## Goal
+
+Close audit row **C8**. This phase fixes only C8's second half; the
+first half was disproved at drafting.
+
+### The two halves of C8, as found on 2026-11-27
+
+1. **False: "consecutive `user` messages wedge Anthropic with an HTTP
+   400."**
+   - The Anthropic Messages API reference
+     (platform.claude.com/docs/en/api/messages, fetched 2026-11-27)
+     says: "Consecutive `user` or `assistant` turns in your request
+     will be combined into a single turn."
+   - No error is documented for that case.
+   - `~/.daemoneye/var/log/daemon.log` has no `API error 400` lines.
+   - None of the five producers the audit names pushes an
+     empty-content message. Cancel and the empty final reply push
+     nothing, and the tool-result messages convert to `tool_result`
+     blocks.
+   - So `convert_messages` gets **no coalescing step** in this phase.
+     The ledger records why.
+2. **Real: a redirect drops the results of tools that already ran.**
+   - In `execute_chat_tool_batch` (`src/daemon/stream/conversation_helpers.rs`),
+     calls run in order.
+   - When the user types a message at call *k*'s approval prompt, the
+     outcome is `ToolCallOutcome::UserMessage`.
+   - The loop breaks, then:
+     - `ctx.messages.pop()` removes the assistant message that holds
+       all the tool calls;
+     - the results already gathered for calls before *k* are thrown
+       away;
+     - only the user's text is pushed.
+   - **Effect:** a command that ran, and changed the system, disappears
+     from history. The model does not know it ran and may run it again.
+
+## Required behaviour
+
+**When the redirect comes after at least one result was gathered** (the
+batch's `tool_results` is non-empty, a budget-blocked result included):
+
+1. **The assistant message stays.** That is the message holding the tool
+   calls; it stays unchanged, with all its calls. This also keeps any
+   thinking block that is echoed on a call.
+2. **One results message follows it,** with one result per pending
+   call, in call order:
+   - each gathered result, unchanged;
+   - for every call that did not run, the redirected call and the calls
+     after it, a result saying it was **not run because the user
+     redirected**. Its text must contain `not run` and `redirect`.
+   - The message goes through the same `truncate_tool_results` cap as
+     the normal path.
+3. **Then the redirect text,** as a plain `user` message, as today.
+
+**When nothing was gathered** (the redirect is at the first call),
+today's behaviour is unchanged: the assistant message is popped and the
+text is pushed.
+
+So every tool call left in history has exactly one result: Anthropic's
+"one `tool_result` block for each `tool_use` block", and OpenAI's and
+Gemini's matching pairs.
+
+## Statement of work
+
+- **Put the history change behind a pure helper.** For example:
+  `fn redirect_history(messages: &mut Vec<Message>, pending_calls: &[PendingCall], gathered: Vec<ToolResult>, text: String, turn: usize, cap: Option<usize>)`.
+  The existing `complete_results_for_pending_calls` in
+  `src/daemon/stream/endings.rs` fills the same shape with the
+  client-gone text, so generalizing it to take the filler text is a
+  fitting seam. The shape is yours.
+- **Use the helper** in `execute_chat_tool_batch`'s redirect branch.
+- **Update `CLAUDE.md`** § "Request/Response lifecycle", step 3, the
+  "Typed message" bullet. It says the daemon "aborts the entire pending
+  tool chain (omitting it from history)". State the new rule: calls
+  that already ran keep their results, the rest get a not-run result,
+  and with nothing run the chain is omitted as before.
+
+**Closed file list:**
+- `src/daemon/stream/conversation_helpers.rs`;
+- `src/daemon/stream/endings.rs`;
+- `src/daemon/stream.rs` (only if the helper or a test helper lives
+  there);
+- `CLAUDE.md` (that bullet);
+- this doc.
+
+**Gotchas:**
+- **There is no harness that drives `execute_chat_tool_batch`.** Test
+  the pure helper directly. `client_gone_tests` in `endings.rs` is the
+  pattern: it builds `PendingCall::Foreground` calls and
+  `ToolResult`s by hand.
+- **To check pairing,** run the helper's resulting messages through
+  `crate::ai::backends::anthropic::AnthropicClient::convert_messages`.
+  It is `pub` on a client built with
+  `AnthropicClient::new(key, model, max_tokens)`; check the
+  constructor's real signature. Assert on the JSON it returns.
+- **The client-gone behaviour must not change.** Its two tests keep
+  passing unchanged.
+
+**Edit order:** each step ends with `cargo test --lib --no-run` green.
+1. **Your first tool call is an edit** adding the test
+   `a_redirect_after_a_run_tool_keeps_its_result`, with a stub helper
+   that keeps today's behaviour (pop the assistant message, push the
+   text). Run the test once. It must fail on an assertion about the
+   kept assistant message or the results. A compile error is not the
+   red run.
+2. The real helper, and its use in the redirect branch.
+3. The other two tests.
+4. CLAUDE.md.
+
+**Read limit:** before your first edit, read at most:
+- `execute_chat_tool_batch` in `conversation_helpers.rs`;
+- `endings.rs`;
+- `truncate_tool_results` in `src/daemon/stream.rs`.
+
+**Budget:** you have **1200 turns**; use them efficiently.
+
+## Tests
+
+| Test (file) | Asserts | Today |
+|---|---|---|
+| `a_redirect_after_a_run_tool_keeps_its_result` | **Setup:** history `[user "do it", assistant with calls a, b]`; gathered result for `a`; text `"stop, do X instead"`. **After the helper:** 4 messages. [1] is the assistant, still with calls `a` and `b`. [2] is a results message: `a`'s content unchanged, `b`'s contains `not run` and `redirect`. [3] is a `user` message whose content is exactly `"stop, do X instead"` | red, with a today's-behaviour stub |
+| `a_redirect_before_any_tool_ran_replaces_the_call` | the same history with nothing gathered gives 2 messages: `[user "do it", user "stop, do X instead"]`, and no tool calls or results remain | preservation |
+| `a_redirect_history_pairs_every_tool_use_for_anthropic` | the 4-message history from the first test, through `AnthropicClient::convert_messages`: every `tool_use` id in the assistant message appears exactly once as a `tool_use_id` in the next message, and that message's `tool_result` blocks come before any text | red, with the stub |
+
+## Acceptance criteria
+
+- [ ] **All three tests pass.** Each one marked red was run red once,
+      against the today's-behaviour stub and **before** the real
+      helper. It must fail on a pinned assertion, and the run is pasted
+      **as output** copied from its `cargo test` tool result. The
+      reviewer greps the session log's tool results for each pasted
+      failure, and checks its turn number comes before the helper's
+      edit.
+- [ ] **One mutation run, pasted as output.** Make the redirect branch
+      drop the gathered results again (pop the assistant message, push
+      the text), using an edit. Run
+      `cargo test --lib a_redirect_after_a_run_tool_keeps_its_result`
+      once. It must fail. Undo the mutation with an edit, never with a
+      `cp`, then run `git diff --stat`.
+- [ ] **The redirect branch no longer pops unconditionally.** This
+      prints **0** (it prints 1 today):
+      `grep -A3 'if let Some(user_msg) = user_message_redirect' src/daemon/stream/conversation_helpers.rs | grep -c 'ctx.messages.pop()'`
+- [ ] **CLAUDE.md states the new rule.** This prints **0** (it prints
+      1 today):
+      `grep -c 'aborts the entire pending tool chain (omitting it from history)' CLAUDE.md`
+- [ ] **No test removed.** This prints nothing:
+      `for f in src/daemon/stream/conversation_helpers.rs src/daemon/stream/endings.rs src/daemon/stream.rs; do LC_ALL=C comm -23 <(git show $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-05-role-coalescing.md):$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u); done`
+      The `$(git log --diff-filter=A …)` expands to this phase's draft
+      commit, the commit that added this doc.
+- [ ] **Counts:** the lib suite reports exactly **3244 passed**
+      (3241 + 3).
+- [ ] **Closed file list:** `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-05-role-coalescing.md)` names only
+      files from the closed list, plus the milestone README and
+      `docs/dev/NEXT.md` status mirrors.
+- [ ] **All four gates pass,** each run once and separately.
+
+## Spec
+
+1. **Break down.** Write the first red test and run it red. Then write
+   a numbered task list into an Update Log entry, one line per task,
+   each naming the acceptance item it closes. Done when that entry is
+   written.
+2. **Implement.** Follow the edit order. Done when
+   `cargo test --lib --no-run` is green.
+3. **Meet the acceptance criteria.** Check off every item, running each
+   command **once**. Done when every item is checked with its evidence
+   named.
+4. **Capture the evidence.** Run the four gates, once each. Paste into
+   a new Update Log entry:
+   - each `test result:` line, including the lib suite's;
+   - the red runs and the mutation run, **as output copied from tool
+     results**;
+   - the comm output.
+
+   Done when the entry is written and the tree is committed.
+
+## Authorizations
+
+- A pure helper and its tests in the closed files.
+- Generalizing `complete_results_for_pending_calls`, provided the
+  client-gone text and tests are unchanged.
+- The CLAUDE.md bullet.
+
+## Out of scope
+
+- **Any coalescing in `convert_messages`,** for any provider. The
+  Anthropic half was disproved (see Goal), and no OpenAI or Gemini
+  failure has been seen.
+- **The other four producers** of consecutive `user` messages (cancel
+  with an empty response, an empty final reply, `end_client_gone` and
+  the ghost `push_user_note`). They are left as they are.
+- **Ghost turns,** which have no redirect.
+
+## Update Log
+
+<!-- entries below this line -->
