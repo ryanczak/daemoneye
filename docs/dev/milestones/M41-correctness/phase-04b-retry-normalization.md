@@ -323,3 +323,70 @@ Work on retry-normalization has begun. Task breakdown (each closes its acceptanc
 6. Full gates + evidence entry (acceptance: 3240 passed; closed file list; four gates).
 
 Edit order per the statement of work; each step ends with `cargo test --lib --no-run` green.
+
+### Update — 2026-11-27 22:40 (end-to-end verification)
+
+**Red runs** (pasted from `cargo test` tool results):
+
+`a_quota_429_is_not_retried`, before any production edit:
+
+```
+thread 'ai::circuit_request_path_tests::a_quota_429_is_not_retried' panicked at src/ai/mod.rs:1080:9:
+assertion `left == right` failed: a quota 429 must not be retried
+  left: 3
+ right: 1
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3237 filtered out
+```
+
+(The very first compile-check run also surfaced `expect_err` needing `Debug`,
+fixed in the test itself with `.err().expect(..)`.)
+
+**Mutation runs** (each applied with an edit, undone with an edit, `git diff
+--stat` after each undo confirmed only the mutated file changed):
+
+1. Delete rule step 2 (the permanent-codes check) from
+   `src/ai/retry_class.rs`:
+
+```
+thread 'ai::circuit_request_path_tests::a_quota_429_is_not_retried' panicked at src/ai/mod.rs:1112:9:
+assertion `left == right` failed: a quota 429 must not be retried
+  left: 3
+ right: 1
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3249 filtered out
+```
+
+2. Make `openai.rs`'s error frame fatal again (skip the classifier):
+
+```
+thread 'ai::backends::openai::tests::openai_server_error_frame_is_retried' panicked at src/ai/backends/openai.rs:366:9:
+assertion `left == right` failed: 1 + 2 stall retries
+  left: 1
+ right: 3
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3249 filtered out
+```
+
+**Gates** (each run once, separately):
+
+- `cargo fmt --all -- --check`: pass
+- `cargo build`: `Finished \`dev\` profile ... in 11.25s`, zero warnings
+- `cargo clippy --all-targets --all-features -- -D warnings`: pass
+- `cargo test` full suite: `test result: ok. 3240 passed; 0 failed; 10
+  ignored; 0 measured; 0 filtered out; finished in 150.10s` (lib suite line:
+  `test result: ok. 3240 passed; ...`), every other suite line `ok. N passed;
+  0 failed`
+
+**Criterion greps:**
+
+```
+$ awk '/^#\[cfg\(test\)\]/{exit} {print}' src/ai/retry_class.rs | grep -cE '"message"|\.contains\(|starts_with\('
+0
+$ awk '/^#\[cfg\(test\)\]/{exit} {print}' src/ai/backends/anthropic.rs | grep -c '"overloaded_error"'
+0
+$ grep -c 'fn is_retriable_status' src/ai/mod.rs
+0
+$ for f in src/ai/backends/openai.rs src/ai/backends/gemini.rs src/ai/backends/anthropic.rs src/ai/backends/mod.rs src/ai/mod.rs; do LC_ALL=C comm -23 <(git show d92ffd88:$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u); done
+(no output — no test removed)
+$ git diff --stat d92ffd88
+ CLAUDE.md, docs/dev/NEXT.md, M41 README + this doc, src/ai/backends/{anthropic,gemini,mod,openai}.rs,
+ src/ai/mod.rs, src/ai/retry_class.rs — only closed-list files plus the docs
+```
