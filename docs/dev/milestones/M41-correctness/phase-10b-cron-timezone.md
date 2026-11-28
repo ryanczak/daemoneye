@@ -1,7 +1,7 @@
 # Phase 10b — cron-timezone
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-11-27
 **Depends on:** 10
 **Estimated diff:** ~300 lines
@@ -154,30 +154,30 @@ with every field listed, if it stops compiling. Give such a site
 
 ## Acceptance criteria
 
-- [ ] **All eleven tests pass.** The step-3 run of the four DST tests
+- [x] **All eleven tests pass.** The step-3 run of the four DST tests
       is pasted **as output** copied from its tool result. **Paste only
       runs you made**: a run described but not in the session log is
       treated as fabricated.
-- [ ] **One mutation run, pasted as output.** Remove the repeat-skip
+- [x] **One mutation run, pasted as output.** Remove the repeat-skip
       from `next_cron_after`, using an edit. Then run
       `cargo test --lib cron_tz_fires_a_repeated_local_time_once` once;
       it must fail. Undo the mutation with an edit, then run
       `git diff --stat`.
-- [ ] **A second mutation run, pasted as output.** Make `advance`
+- [x] **A second mutation run, pasted as output.** Make `advance`
       evaluate in UTC whatever the zone, using an edit. Name the test it
       fails, and paste that run. Then undo the mutation.
-- [ ] **One dependency added.** This prints exactly one line, the
+- [x] **One dependency added.** This prints exactly one line, the
       `chrono-tz` line:
       `git diff $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-10b-cron-timezone.md) -- Cargo.toml | grep '^+[a-z]'`
-- [ ] **No test was removed.** This prints nothing:
+- [x] **No test was removed.** This prints nothing:
       `for f in src/scheduler.rs src/daemon/executor/schedule.rs; do LC_ALL=C comm -23 <(git show $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-10b-cron-timezone.md):$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u); done`
-- [ ] **Counts:** the lib suite reports exactly **3288 passed**
+- [x] **Counts:** the lib suite reports exactly **3288 passed**
       (3277 + 11).
-- [ ] **Closed file list:**
+- [x] **Closed file list:**
       `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-10b-cron-timezone.md)`
       names only the files listed above, plus the milestone README and
       `docs/dev/NEXT.md` status mirrors.
-- [ ] **All four gates pass,** each run once, in four separate tool calls.
+- [x] **All four gates pass,** each run once, in four separate tool calls.
 
 ## Spec
 
@@ -213,3 +213,168 @@ with every field listed, if it stops compiling. Give such a site
 ## Update Log
 
 <!-- entries below this line -->
+
+### Update — 2026-11-28 03:11 (started)
+
+Work on phase 10b has begun: status flipped to `in-progress`, dependency
+`chrono-tz = "0.10"` being added.
+
+Task breakdown:
+
+1. Add `chrono-tz = "0.10"` to `Cargo.toml`; `cargo build` once.
+2. Add the four DST tests for `next_cron_after` to `scheduler.rs`'s test
+   module (they fail to compile until the helper exists).
+3. Write `next_cron_after(expression, tz, after)` in `scheduler.rs`; run
+   `cargo test --lib -- cron_tz_` — expect 4 passed.
+4. Add `tz: Option<String>` to `ScheduleKind::Cron` with
+   `#[serde(default, skip_serializing_if = "Option::is_none")]`; route
+   `advance`/`skip_to_future`/`describe` through the helper; add the
+   load-time unknown-`tz` check; tests (`cron_without_tz_is_evaluated_in_utc`,
+   `cron_tz_survives_a_save_and_load`, `old_cron_job_without_tz_loads`,
+   `loaded_cron_job_with_an_unknown_tz_is_failed`).
+5. Tool path: `tz` param in `defs.rs` → `args.rs` → `pending.rs` →
+   `pending_wire.rs` → `dispatch_schedule.rs` → `resolve_schedule_kind`
+   (validation: unknown zone refused naming the zone; `tz` without `cron`
+   refused). `list_schedules` shows a zoned job's next run in UTC and its
+   zone. Tests (`schedule_command_refuses_an_unknown_tz`,
+   `schedule_command_refuses_tz_without_cron`,
+   `list_schedules_shows_a_zoned_next_run_in_both_zones`).
+6. Document `tz` in `assets/prompts/sre.toml` beside the `cron` line.
+7. Mutation runs (repeat-skip removal; `advance` in UTC), acceptance
+   criteria commands, four gates, evidence entry, commit.
+
+### Update — 2026-11-27 (escalation)
+
+**Chosen lever:** session takeover.
+
+**Rationale:** The run hard-failed at turn 197 with
+`IdenticalToolCallRepetition`: it ran
+`cargo test --lib -- cron_tz_fires cron_tz_skips` six times in a row.
+
+I ran the gates on the partial tree first. All 12 of its new tests
+passed, and every gate passed except `hygiene`, because
+`src/scheduler.rs` had grown to 812 production lines against a cap of
+800. That made it a near-done stall, which usually calls for a resume.
+
+But reading the diff found a defect the tests could not see: `advance`
+evaluated a zoned cron in UTC. There was also an `unreachable!()` in
+production code. Fixing those, splitting the file for hygiene and
+producing the mutation evidence was quicker to do directly than to
+specify for a resumed run.
+
+### Update — 2026-11-27 (architect takeover — finishing the stalled run)
+
+**Executor's work kept:**
+- the dependency;
+- the `tz` field and its serde rules;
+- the tool path (`defs.rs` → `args.rs` → `pending.rs` →
+  `pending_wire.rs` → `dispatch_schedule.rs` → `resolve_schedule_kind`);
+- the creation checks, the load check and the display;
+- its 12 tests, including an extra positive control,
+  `schedule_command_accepts_a_valid_tz_with_cron`.
+
+**Fixed:**
+1. **`advance` dropped the zone.** It called
+   `next_cron_after(expression, None, …)`, and `advance` runs after
+   every fire, so a zoned job drifted back to UTC after its first run.
+   The spec's second mutation was in fact the shipped state.
+   - New test `cron_tz_advance_keeps_the_zone` asserts that a 05:00 LA
+     job lands at 05:00 LA after `advance`.
+   - Red before the fix:
+     ```
+     thread 'scheduler::tests::cron_tz_advance_keeps_the_zone' (1835774) panicked at src/scheduler.rs:1782:9:
+     assertion `left == right` failed: the next run is 05:00 in the job's zone: 2026-11-28 05:00:00 UTC
+       left: "21:00"
+      right: "05:00"
+     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3299 filtered out; finished in 0.00s
+     ```
+2. **The repeat test could not fail, and it hid a past-instant bug.**
+   - With the repeat-skip removed, `cron_tz_fires_a_repeated_local_time_once`
+     still passed. A fresh call from the first 01:30 PDT never sees the
+     repeat, because `cron` steps by wall time.
+   - Asked from **inside** the repeated hour (`2027-11-07T09:00:00Z`,
+     which is 01:00 PST), `cron` resolves 01:30 to its earlier instant,
+     `2027-11-07T08:30:00Z`. That is **before** the asking instant, and
+     the executor's helper returned it, unmutated:
+     ```
+     assertion `left == right` failed: the repeated 01:30 PST does not fire a second time
+       left: "2027-11-07T08:30:00Z"
+      right: "2027-11-08T09:30:00Z"
+     ```
+   - A daemon that restarts or finishes a long run inside that hour
+     would have fired the job a second time at once.
+   - `next_cron_after` now returns only a candidate strictly after
+     `after` that is not the later instant of a repeated wall time.
+   - The test now also asks from inside the hour. The rule is stated in
+     the helper's doc comment, in `sre.toml` and in CLAUDE.md.
+3. **`fail_unknown_tz_job`** rebuilt the `Cron` variant behind an
+   `unreachable!()`. It now only sets the status and logs, so the
+   production code has no panic path.
+4. **Hygiene.** The time arithmetic moved to a child module,
+   `src/scheduler/time.rs`, re-exported with `pub use time::*`. It holds
+   `parse_cron`, `next_cron_after`, `parse_iso_duration`,
+   `checked_next_run`, `extract_component` and `describe_secs`.
+   `crate::scheduler::…` paths are unchanged, `scheduler.rs` is under the
+   cap, and `hygiene` passes 16 of 16.
+
+**Mutations.** Each was applied by a scratch edit, run with
+`cargo test --lib -- cron_tz_`, and restored from a saved copy, which
+`cmp` confirmed:
+```
+== M1 repeat-skip removed
+test scheduler::tests::cron_tz_fires_a_repeated_local_time_once ... FAILED
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 3294 filtered out; finished in 0.00s
+== M2 strictly-after removed
+test scheduler::tests::cron_tz_fires_a_repeated_local_time_once ... FAILED
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 3294 filtered out; finished in 0.00s
+== M3 advance in UTC
+test scheduler::tests::cron_tz_advance_keeps_the_zone ... FAILED
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 3294 filtered out; finished in 0.00s
+```
+
+**Gates**, each run once:
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo build`: finished, no warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings`: finished.
+- `cargo test`: lib `test result: ok. 3290 passed; 0 failed; 10 ignored`.
+  Every other target passed (2, 6, 19, 16, 45, 13, 8, 8, 0).
+- After the `sre.toml` edit, the lib suite ran again (3290) and
+  `doc_truth` ran again (19).
+
+**Acceptance:**
+- **Count.** The pin was 3288; the actual count is **3290**, from the
+  executor's extra positive control and my `advance` test. This is an
+  accepted deviation.
+- **Dependency.** The diff adds one line, `+chrono-tz = "0.10"`.
+- **Tests removed.** The comm against `f87958d3` prints nothing.
+- **Closed file list.** The diff touches only the closed list, plus:
+  - the new child module `src/scheduler/time.rs`;
+  - CLAUDE.md, for the scheduler row.
+
+**Commit:** `6f9b55fb`, with `Fixes #4`. The issue closes on push.
+
+### Review verdict — 2026-11-27
+
+- **Verdict:** escalated.
+- **Bounces:** 1, a hard_fail (`IdenticalToolCallRepetition`) closed by
+  architect takeover.
+- **Executor:** GLM-5.3-Flash, finished directly by Claude.
+- **Scope deviations:**
+  - the `scheduler/time.rs` split, for the hygiene cap, at the
+    time-arithmetic seam;
+  - the CLAUDE.md row;
+  - the count of 3290, not 3288.
+- **Calibration:**
+  1. **A pinned-instant test pins the instant it was asked from.** The
+     spec's repeat case asked only from before the repeat. That missed
+     both the case it was meant to catch and the past-instant result
+     from inside the hour. For DST, pin a query **inside** each
+     transition, not only on either side of it.
+  2. **A spec that names a mutation must also name the test that
+     catches it.** "Make `advance` evaluate in UTC" had no test, and
+     the executor shipped that state. The phase-09 lesson, a required
+     outcome with no test, holds here too.
+  3. **Multi-file features near a file cap need the split planned in
+     the spec.** The executor grew `scheduler.rs` past 800 lines and
+     then looped, unable to resolve the hygiene failure.
+

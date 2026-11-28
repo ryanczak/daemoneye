@@ -6,8 +6,7 @@ signed off by the PE 2026-11-27. Then M42 Performance and M43
 Architecture, then the MCP surface (M44) and Knowledge (M45). M40 (Security
 hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
-**Active phase:** [phase 10b cron-timezone](milestones/M41-correctness/phase-10b-cron-timezone.md)
-(issue #4), `todo`, drafted 2026-11-27. The PE approved the `chrono-tz` dependency.
+**Active phase:** phase 11, to be drafted.
 - Phase 01, test-hazards: done (escalated). Closed Q9, Q10 and Q11.
 - Phase 02, gate-blind-spots: done (approved_after_1). Closed Q4 and Q5.
 - Phase 03, circuit-breaker: done (escalated after 2 bounces). Closed C7.
@@ -19,6 +18,7 @@ hardening) closed 2026-11-27 as `2.12.0`, pushed.
 - Phase 08, recall: done (escalated: a bounce taken over). Closed C16.
 - Phase 09, webhook-lifecycle: done (escalated: a bounce taken over). Closed C6 and A3, and issue #16.
 - Phase 10, scheduler: done (escalated: a bounce taken over). Closed C18, P5 and Q3a.
+- Phase 10b, cron-timezone: done (escalated: a stall taken over). Issue #4 closes on push.
 
 **Flake for a later test-hazards fix:**
 `ai::filter::reinit_tests::masking_reinit_applies_a_new_extra_pattern`
