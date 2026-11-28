@@ -1,7 +1,7 @@
 # Phase 10 — scheduler
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** in-progress (bounced: [bug-10-1](bugs/bug-10-1.md))
 **Drafted:** 2026-11-27
 **Depends on:** 09
 **Estimated diff:** ~200 lines
@@ -128,6 +128,8 @@ reverted:
 | `concurrent_saves_all_succeed` | 32 threads × 300 `cancel` calls: every call returns `Ok`, the store file parses afterwards, and no file whose name starts with the store's file stem and ends in `.tmp` is left next to it | red: a rename `Err` |
 | `zero_interval_job_is_refused_by_add` | `add(every_job("z", 0, now))` is an `Err` naming the interval, and `list()` is empty | new behaviour |
 | `failed_save_records_an_event` | A store whose path is inside a `tempfile::tempdir()`. The job is added and taken, then the directory is removed. `mark_done` records a `schedule_save_failed` event in the events file. | new behaviour |
+| `loaded_zero_interval_job_with_a_short_id_does_not_panic` (bug-10-1) | With warn-level logging enabled (for example `log::set_max_level(log::LevelFilter::Warn)`; without it `log::warn!` never evaluates its arguments, and the test passes today), a `schedules.json` with two zero-interval `Every` jobs whose ids are `"x"` and `"aéééé"` loads `Ok`, and both jobs are `Failed` | red: panics at `scheduler.rs:286` |
+| `a_failed_rename_leaves_no_temp_file` (bug-10-1) | A directory sits at the store's path, so `save`'s rename fails. `add` returns `Err`, and no file whose name starts with the store's file stem and contains `.tmp` is left next to it | red: `<stem>.tmp.<uuid>` left |
 
 ## Acceptance criteria
 
@@ -147,12 +149,30 @@ reverted:
       `grep -c 'with_extension("tmp")' src/scheduler.rs`
 - [ ] **No test was removed.** This prints nothing:
       `LC_ALL=C comm -23 <(git show $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-10-scheduler.md):src/scheduler.rs | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' src/scheduler.rs | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u)`
-- [ ] **Counts:** the lib suite reports exactly **3275 passed**
-      (3269 + 6).
+- [ ] **bug-10-1: loading never panics on a short or multi-byte id.**
+      `loaded_zero_interval_job_with_a_short_id_does_not_panic` passes. This
+      prints **1** (it prints 0 after the first run):
+      `grep -c 'fn loaded_zero_interval_job_with_a_short_id_does_not_panic' src/scheduler.rs`
+- [ ] **bug-10-1: a failed save leaves no temp file.**
+      `a_failed_rename_leaves_no_temp_file` passes. This prints **1** (it
+      prints 0 after the first run):
+      `grep -c 'fn a_failed_rename_leaves_no_temp_file' src/scheduler.rs`
+- [ ] **bug-10-1: the concurrency test sees a leftover temp.** Change
+      `save`'s `std::fs::rename(&tmp, &self.path)` to
+      `std::fs::copy(&tmp, &self.path).map(|_| ())` with an edit, then run
+      `cargo test --lib concurrent_saves_all_succeed` once. It must
+      **fail** on its no-temp-left assertion; after the first run it
+      passes. Undo the edit, run
+      `find /tmp -maxdepth 1 -name 'de_test_*.tmp.*' -delete`, and paste
+      the failing run as output.
+- [ ] **Counts:** the lib suite reports exactly **3277 passed**
+      (3269 + 8).
 - [ ] **Closed file list:**
       `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-10-scheduler.md)`
       names only `scheduler.rs`, this doc, and the milestone README and
-      `docs/dev/NEXT.md` status mirrors.
+      `docs/dev/NEXT.md` status mirrors, plus two architect-only files:
+      `bugs/bug-10-1.md` and `docs/architecture.md` (`b6b481f1`). The
+      executor does not touch either one.
 - [ ] **All four gates pass,** each run once and separately.
 
 ## Spec
@@ -423,3 +443,72 @@ kill: (-1783997): No such process
 **Commit:** 856af4a2cbe7f087a7689fd74ebe158e92b0c3d7
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-27 (bounced: bug-10-1)
+
+- **Gates.** The reviewer re-ran each gate once, in a separate call:
+  - fmt `--check`: exit 0.
+  - build: `Finished`.
+  - clippy: exit 0.
+  - `cargo test`: exit 0, with the lib suite at
+    `3275 passed; 0 failed; 10 ignored`.
+
+  Every other target is green. `concurrent_saves_all_succeed` was run
+  alone three more times: `1 passed` each time, in 0.43 s.
+  `zero_interval_skip_terminates` is bounded by its 5 s `recv_timeout`.
+- **Behaviour.**
+  - Cancelled stays cancelled, for both a recurring and a one-shot job, and
+    `next_run` is untouched.
+  - `add` refuses a zero interval, and the job is not stored.
+  - Load marks a zero-interval job `Failed` and logs a warning, and
+    `take_due` skips it.
+  - `skip_to_future` parks a zero step at `MAX_UTC`. It is unchanged for a
+    non-zero step and for the overflow path.
+  - `save` takes `save_lock`, then the jobs read lock, and releases the
+    read lock before the I/O. No caller holds the jobs lock while it calls
+    `save`, so the locks are never taken in the opposite order.
+  - `save` uses a unique temp name and calls `sync_all` before the rename.
+  - The four former `let _ = self.save()` sites log at `error` and record
+    `schedule_save_failed`. `add`, `cancel` and `delete` still return
+    their error.
+- **Findings, in bug-10-1:**
+  1. A zero-interval job loaded with a short id panics at the
+     `&job.id[..8]` in `fail_zero_interval_job`, on daemon startup and in
+     three CLI commands. This was probed.
+  2. A failed write or rename leaves its `<stem>.tmp.<uuid>` behind. With a
+     unique name, that is one new file for every failed save. This was
+     probed.
+  3. `concurrent_saves_all_succeed` checks for leftovers with an
+     `ends_with(".tmp")` predicate, which can never match the names `save`
+     writes. Under a rename-to-copy mutation the test passed and left 9,601
+     temp files.
+- **Provenance: holds, with discrepancies.**
+  - Turn 31 is the first `4 failed` run, and turn 32 repeated it, filtered
+    through `grep`. The spec asked for one run. Both come before the first
+    production edit, at turn 40.
+  - The pasted red run is turn 32's grep output. It adds an
+    `error: test failed, to rerun pass --lib` line that turn 32's grep
+    pattern could not print.
+  - The breakdown entry, with the red run, was written at turn 60. That was
+    after the fix and after the green run at turn 58, not before the
+    implementation.
+  - The mutation run (turn 81) is real and failed with `left: Pending`.
+    It was undone at turn 82 with a `python3` rewrite rather than an edit
+    tool, and `git diff --stat` followed at turn 83.
+  - The gates ran in four separate calls, turns 84–87.
+- **Claim discrepancies.**
+  - The completion summary says "`advance` was also hardened". The diff
+    does not touch `advance`. It still terminates, since it has no loop,
+    and `skip_to_future` always follows it.
+  - The summary's out-of-scope note about `recover_interrupted` is not a
+    real issue. That function runs at startup, before any user cancel
+    could happen, and touches only `Running` jobs. A job cancelled
+    mid-run is saved as `Cancelled`, so the function skips it.
+- **Criteria.** The checks for `let _ = self.save()` and
+  `with_extension("tmp")` both print 0, and `comm` prints nothing.
+- **Hygiene.** `scheduler.rs` is 730 production lines and about 880 test
+  lines, both within the caps, and it is not in the allowlist.
+- **Stale docs.** CLAUDE.md's `src/scheduler.rs` row ("`mark_done`
+  reschedules recurring jobs after success *or* failure") is now slightly
+  stale, because a cancelled job is no longer rescheduled. This is an
+  architect follow-up, not executor scope.
