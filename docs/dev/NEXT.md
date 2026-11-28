@@ -6,8 +6,7 @@ signed off by the PE 2026-11-27. Then M42 Performance and M43
 Architecture, then the MCP surface (M44) and Knowledge (M45). M40 (Security
 hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
-**Active phase:** [phase 10 scheduler](milestones/M41-correctness/phase-10-scheduler.md)
-(C18 P5 Q3a), `in-progress` (bounced: bug-10-1), drafted 2026-11-27.
+**Active phase:** phase 10b cron-timezone, to be drafted.
 - Phase 01, test-hazards: done (escalated). Closed Q9, Q10 and Q11.
 - Phase 02, gate-blind-spots: done (approved_after_1). Closed Q4 and Q5.
 - Phase 03, circuit-breaker: done (escalated after 2 bounces). Closed C7.
@@ -18,6 +17,7 @@ hardening) closed 2026-11-27 as `2.12.0`, pushed.
 - Phase 07, compaction: done (escalated: a stall, then a bounce taken over). Closed C10 and C15.
 - Phase 08, recall: done (escalated: a bounce taken over). Closed C16.
 - Phase 09, webhook-lifecycle: done (escalated: a bounce taken over). Closed C6 and A3, and issue #16.
+- Phase 10, scheduler: done (escalated: a bounce taken over). Closed C18, P5 and Q3a.
 
 **Flake for a later test-hazards fix:**
 `ai::filter::reinit_tests::masking_reinit_applies_a_new_extra_pattern`
