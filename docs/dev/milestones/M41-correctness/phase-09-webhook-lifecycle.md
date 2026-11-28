@@ -1,7 +1,7 @@
 # Phase 09 — webhook-lifecycle
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-27
 **Depends on:** 08
 **Estimated diff:** ~150 lines
@@ -309,3 +309,135 @@ names only the closed file list plus the README and NEXT.md mirrors:
 - `cargo clippy --all-targets --all-features -- -D warnings` → `Finished \`dev\` profile ... in 24.65s`
   (one `clone_on_copy` hit on the new test fixed, then clean).
 - `cargo test` → all suites green, tail: `test result: ok. 3268 passed; 0 failed; 10 ignored` (lib).
+
+### Update — 2026-11-28 02:12 (complete, server-authored)
+
+**Summary:** Phase 09 is complete and committed (`f5e0a28c`). C6/issue #16: `is_duplicate` now stores `(status, timestamp)` per fingerprint and suppresses only a same-status repeat inside the window — a firing→resolved (or reverse) transition is always delivered; the window clamp, 10,000-entry cap, and `webhook_discarded` event are unchanged, and `AlertStatus` gained `Copy` with `WebhookState.dedup` retyped accordingly. A3: added a `run_once` helper next to `supervise` in `src/daemon/mod.rs` that runs its future once, logs at `error` and records one `task_exited` event (`returned`/`error`/`panic`) when the daemon is up, swallows panics, and never restarts; `spawn_webhook_task` no longer calls `supervise` (grep count 0) and passes the listener straight to `serve`.
+
+**Notes for review:** The spec's test-table names for the two `run_once` tests (`run_once_does_not_restart_a_returned_task`, `run_once_does_not_restart_a_panicked_task`) were followed verbatim; the assertion of "polled exactly once" uses an `AtomicU32` counter plus paused-time advance past 30 s, matching the neighbouring `supervise` tests' pattern. One clippy fix (`clone_on_copy` on the new test) was needed after `Copy` was added. E2E verification: the required red run (2 failed / 1 passed) is pasted in the Update Log, followed by the step-3 green run (3 passed), the step-5 run (2 passed for `run_once_` plus the pre-existing scorecard test), the mutation run (test fails with the status check removed, then restored), the `comm` no-removed-tests check (empty), and the four gates run once each — lib suite reports exactly **3268 passed**, build/clippy/fmt clean, working tree clean.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.12.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.74s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+... ok
+test cost_record_serializes_to_events_jsonl_round_trip ... ok
+test g6_agent_config_roundtrip ... ok
+test g6_agent_namespace_field_persisted ... ok
+test event_log_entry_format ... ok
+test presence_attach_sends_alert_state_when_alerts_are_active ... ok
+test window_switch_does_not_corrupt_chat ... ignored
+test presence_attach_sends_ok_before_alert_state ... ok
+test session_index_persistence ... ok
+test session_jsonl_round_trip ... ok
+test g5_mailbox_write_and_read ... ok
+test webhook_alert_at_threshold_is_injected ... ok
+test webhook_alert_below_threshold_discarded ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+test webhook_alert_below_threshold_is_recorded_active ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test daemon_boots_in_throwaway_root ... ok
+test default_server_unchanged ... ok
+test daemon_webhook_returns_200 ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-dd5d2da56408d044)
+kill: (1726993): No such process
+kill: (-1727660): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-3b490f7e2ac543bd)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-a6982dccdeeb8a33)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-841a3f3a9da563a7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-520ec95fc5dca130)
+     Running tests/integration.rs (target/debug/deps/integration-57568a692e2d61f7)
+     Running tests/isolation.rs (target/debug/deps/isolation-6ebb9273a140a81c)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-f322d1b546df6889)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-86e373785fc046fe)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/README.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/phase-09-webhook-lifecycle.md` — +120 -1
+- `src/daemon/mod.rs` — +109 -0
+- `src/daemon/startup_tasks.rs` — +3 -19
+- `src/webhook/parse.rs` — +1 -1
+- `src/webhook/process.rs` — +107 -8
+- `src/webhook/server.rs` — +4 -2
+
+**Commit:** f5e0a28c96e909a8dc18c902cec60a2636ad6a9e
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
