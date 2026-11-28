@@ -1,7 +1,7 @@
 # Phase 07 — compaction
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-27
 **Depends on:** 06
 **Estimated diff:** ~250 lines
@@ -452,3 +452,132 @@ test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 3258 filtered out; f
 
 **Tree:** committed as `63573e63` (fix: background compaction uses session
 start, model window, and real tail turn); `git status --short` clean.
+
+### Update — 2026-11-28 00:51 (complete, server-authored)
+
+**Summary:** Phase 07 complete — status left at `in-progress` for the server's completion tail.
+
+**Summary:** Closed audit rows C10 and C15. Wrote the six pinned tests first and captured the red run verbatim (`6 failed`, including the `attempt to subtract with overflow` panic on the reversed span), then implemented: `CompactionSnapshot` now carries `started_at` and `active_model` (populated in `try_snapshot`); `run_compaction` seeds epoch 1's window from `persistence.started_at` and sizes the budget via `resolve_model(snapshot.active_model)`; background, ghost, and (existing) synchronous callers derive the acknowledgement turn from the first tail message (`turn_end + 1` fallback); `render_context_block` prints the chapter record's own `turn_start`/`turn_end`; and the ledger fold uses `saturating_sub`. All six tests then passed (`6 passed`), the mutation run on the `Utc::now()` fallback failed as required and was reverted, and all grep/comm/diff gates came back clean.
+
+**Notes for review:** One adaptation beyond the spec's sketch: `try_snapshot`-built snapshots are used by `background_swap_applies_when_unchanged` (converted from the hand-built snapshot), while five older tests construct `CompactionSnapshot` by hand with the new fields defaulting to `Utc::now()`/`None` — authorized by the spec ("gains the new fields"). The model-window test initially asserted the wrong direction (`small < default` on `msg_count`); corrected to `small 28 > default 2` after the first green run showed the semantics — `msg_count` is messages dropped, so the small window drops more. Lib suite reports exactly **3254 passed** (3248 + 6). Committed as `63573e63` (code) and `400cf39b` (docs); tree clean.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+_entry_format ... ok
+test g4_briefing_injects_on_next_run ... ok
+test g4_briefing_read_and_clear ... ok
+test g6_agent_config_roundtrip ... ok
+test g6_agent_namespace_field_persisted ... ok
+test webhook_alert_publishes_one_notice ... ok
+test window_switch_does_not_corrupt_chat ... ignored
+test presence_attach_sends_ok_before_alert_state ... ok
+test session_index_persistence ... ok
+test session_jsonl_round_trip ... ok
+test g5_mailbox_write_and_read ... ok
+test webhook_alert_at_threshold_is_injected ... ok
+test webhook_alert_below_threshold_discarded ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+test webhook_alert_below_threshold_is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test presence_attach_sends_alert_state_when_alerts_are_active ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test default_server_unchanged ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_webhook_returns_200 ... ok
+test daemon_boots_in_throwaway_root ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.72s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-dd5d2da56408d044)
+kill: (1619718): No such process
+kill: (-1620439): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-3b490f7e2ac543bd)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-a6982dccdeeb8a33)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-841a3f3a9da563a7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-520ec95fc5dca130)
+     Running tests/integration.rs (target/debug/deps/integration-57568a692e2d61f7)
+     Running tests/isolation.rs (target/debug/deps/isolation-6ebb9273a140a81c)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-f322d1b546df6889)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-86e373785fc046fe)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M41-correctness/phase-07-compaction.md` — +128 -0
+- `src/daemon/context/background.rs` — +149 -6
+- `src/daemon/context/epochs.rs` — +38 -3
+- `src/daemon/context/ghost_ws.rs` — +40 -1
+
+**Commit:** 400cf39bc01011a7745af548312a27d650d72b5e
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
