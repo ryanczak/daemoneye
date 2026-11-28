@@ -243,26 +243,37 @@ fn build_excerpt(content: &str, lower_query: &str, half: usize) -> String {
         return content.to_string();
     }
 
-    // Locate the match in char space. Lower-casing char by char keeps, for
-    // each lower-cased char, the index of the original char that produced it —
-    // case folding can change the char count ('İ' → 2 chars), so offsets in
-    // the lower-cased text do not align with the original's.
-    let lowered: Vec<char> = content.chars().flat_map(|c| c.to_lowercase()).collect();
-    let original_index_of_lower_char: Vec<usize> = content
-        .chars()
-        .enumerate()
-        .flat_map(|(i, c)| std::iter::repeat_n(i, c.to_lowercase().count()))
-        .collect();
-    let query_chars = lower_query.chars().count();
-    let query_lower: Vec<char> = lower_query.chars().collect();
-    let match_char = lowered
-        .windows(query_chars)
-        .position(|w| w == query_lower.as_slice())
-        .and_then(|lower_pos| original_index_of_lower_char.get(lower_pos).copied())
-        .unwrap_or(0);
+    // Find the match under the caller's own fold (`str::to_lowercase`, which
+    // also turns a word-final 'Σ' into 'ς'), then map the matched byte span
+    // of the lower-cased text back to original chars. Case folding can change
+    // the char count ('İ' → 2 chars), so the two texts' offsets differ; each
+    // original char's lower-cased byte length is the same under the
+    // whole-string fold (the only context rule, final sigma, swaps one
+    // 2-byte char for another), so a running sum of those lengths locates
+    // every original char in the lower-cased text. No match takes the head.
+    let content_lower = content.to_lowercase();
+    let (match_lo, match_hi) = content_lower
+        .find(lower_query)
+        .map_or((0, 0), |b| (b, b + lower_query.len()));
+    let mut lower_byte = 0;
+    let mut first = None; // first original char overlapping the match
+    let mut past = len; // first original char wholly after the match
+    for (i, c) in chars.iter().enumerate() {
+        let width: usize = c.to_lowercase().map(char::len_utf8).sum();
+        if first.is_none() && lower_byte + width > match_lo {
+            first = Some(i);
+        }
+        if lower_byte >= match_hi {
+            past = i;
+            break;
+        }
+        lower_byte += width;
+    }
+    let first = first.unwrap_or(0);
+    let past = past.max(first);
 
-    let start = match_char.saturating_sub(half);
-    let end = std::cmp::min(match_char + query_chars + half, len);
+    let start = first.saturating_sub(half);
+    let end = std::cmp::min(past + half, len);
 
     let prefix = if start > 0 { "…" } else { "" };
     let suffix = if end < len { "…" } else { "" };
@@ -574,6 +585,41 @@ mod tests {
         );
 
         clean_archive(id);
+    }
+
+    /// An empty query matches at the start: the head, never a panic
+    /// (`windows(0)` panics) (bug-08-1).
+    #[test]
+    fn build_excerpt_empty_query_takes_the_head() {
+        assert_eq!(build_excerpt("abc", "", 10), "abc");
+    }
+
+    /// The caller folds with `str::to_lowercase`, which turns a word-final
+    /// `Σ` into `ς`; the excerpt must find the match under the same fold
+    /// (bug-08-1).
+    #[test]
+    fn choose_excerpt_finds_a_final_sigma_match() {
+        let msg = make_msg(
+            "user",
+            &format!("{} ΟΔΥΣΣΕΥΣ end", "x".repeat(300)),
+            Some(1),
+        );
+        let (excerpt, _) = choose_excerpt(&msg, &["οδυσσευς".to_string()]);
+        assert!(
+            excerpt.contains("ΟΔΥΣΣΕΥΣ"),
+            "the excerpt holds the match: {excerpt}"
+        );
+    }
+
+    /// The window is ±half original chars around the matched original text,
+    /// even when the match itself folds to more chars (bug-08-1).
+    #[test]
+    fn build_excerpt_folded_match_window_is_half_each_side() {
+        let content = "a".repeat(20) + "\u{130}\u{130}" + &"b".repeat(20);
+        assert_eq!(
+            build_excerpt(&content, "i\u{307}i\u{307}", 3),
+            "…aaa\u{130}\u{130}bbb…"
+        );
     }
 
     #[test]
