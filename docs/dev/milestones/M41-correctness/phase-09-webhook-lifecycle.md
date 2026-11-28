@@ -1,7 +1,7 @@
 # Phase 09 — webhook-lifecycle
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** in-progress (bounced: [bug-09-1](bugs/bug-09-1.md))
 **Drafted:** 2026-11-27
 **Depends on:** 08
 **Estimated diff:** ~150 lines
@@ -132,6 +132,7 @@ You may also edit `src/webhook/trigger.rs`, but only if its
 | `a_repeated_status_inside_the_window_is_a_duplicate` | `process.rs` | firing then firing for `fp-a` → the second is a duplicate; resolved then resolved for `fp-b` → the second is a duplicate | green (preservation) |
 | `run_once_does_not_restart_a_returned_task` | `daemon/mod.rs` | a future that returns at once is polled exactly once. The helper returns, and does not loop, even after time is advanced past 30 s | new symbol |
 | `run_once_does_not_restart_a_panicked_task` | `daemon/mod.rs` | a future that panics is polled exactly once, and the helper returns without propagating the panic | new symbol |
+| `run_once_reports_an_error_as_error` (bug-09-1) | `daemon/mod.rs` | with a test home and `shutdown` false, a future that ends in an error the way a failed `serve` does leaves exactly one `task_exited` record in the event log, with `"reason": "error"` | new symbol |
 
 ## Acceptance criteria
 
@@ -150,8 +151,25 @@ You may also edit `src/webhook/trigger.rs`, but only if its
       `grep -c 'supervise("webhook"' src/daemon/startup_tasks.rs`
 - [ ] **No test was removed.** This prints nothing:
       `for f in src/webhook/process.rs src/daemon/mod.rs; do LC_ALL=C comm -23 <(git show $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-09-webhook-lifecycle.md):$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u); done`
-- [ ] **Counts:** the lib suite reports exactly **3268 passed**
-      (3263 + 5).
+- [ ] **bug-09-1: a failed `serve` is reported as `error`.** The test
+      `run_once_reports_an_error_as_error` passes (see the Tests table).
+      This prints **1** (it prints 0 after the first run):
+      `grep -c 'fn run_once_reports_an_error_as_error' src/daemon/mod.rs`
+- [ ] **bug-09-1: the webhook task does not log how `serve` ended on its
+      own,** so nothing is logged during shutdown. This prints **0** (it
+      prints 1 after the first run):
+      `sed -n '/fn spawn_webhook_task/,/^}/p' src/daemon/startup_tasks.rs | grep -c 'log::error'`
+- [ ] **bug-09-1: the dedup doc comments describe the code** (keyed on the
+      fingerprint, holding the latest status and time). This prints **0**
+      for both files (it prints 1 for each after the first run):
+      `grep -c '(fingerprint, status)' src/webhook/server.rs src/webhook/process.rs`
+- [ ] **bug-09-1: the phase's tests pass together.** This reports
+      **7 passed** (the three dedup tests, the three `run_once_` tests, and
+      `daemon::run::scorecard::tests::by_tag_counts_a_run_once_per_tag`,
+      which also matches):
+      `cargo test --lib -- run_once_ a_resolve_inside_the_window_is_not_a_duplicate a_refire_after_a_resolve_is_not_a_duplicate a_repeated_status_inside_the_window_is_a_duplicate`
+- [ ] **Counts:** the lib suite reports exactly **3269 passed**
+      (3263 + 6).
 - [ ] **Closed file list:**
       `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-09-webhook-lifecycle.md)`
       names only the files listed above, plus the milestone README and
@@ -441,3 +459,50 @@ kill: (-1727660): No such process
 **Commit:** f5e0a28c96e909a8dc18c902cec60a2636ad6a9e
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-27 (bounced: bug-09-1)
+
+- **Gates (reviewer re-run, each once, separately):** fmt `--check` exit 0;
+  build `Finished`; clippy exit 0; `cargo test` exit 0, lib
+  `3268 passed; 0 failed; 10 ignored`. Every other target is green.
+- **Dedup: correct.** The map is keyed on the fingerprint and holds the
+  latest `(status, ts)`. A repeat is a duplicate only when the status
+  matches and the alert is inside the window. Firing, resolved, firing
+  delivers all three. The clamp, the cap, eviction (`min_by_key` on `ts`)
+  and `webhook_discarded` are unchanged. The commit subject's
+  "(fingerprint, status)" describes the rejected design, not the code.
+- **Provenance: holds.** The only `2 failed` run is turn 35, which comes
+  before the first production edit (turn 37, `parse.rs`). Turn 30 was a
+  compile error. The pasted panic lines `1176`/`1195`, and the mutation's
+  `1180`, agree with the later line shifts. The preview is cut before the
+  failure list, so the thread ids cannot be checked. The pasted block
+  contains a stray ` (x2)`, an output-filter artifact, so it is not a
+  byte-exact copy. Mutation: turn 98 edit, turn 99 `FAILED` (thread
+  1710466, `process.rs:1180:9`, matching the paste), turn 100 undo edit,
+  turn 101 `git diff --stat`. No residue.
+- **Claim discrepancies (minor):**
+  - The first tool call was not the test edit. It was `update_task`, then
+    reads and the status flips. The test edit came at turn 29.
+  - The breakdown entry was written at turn 67, after the fix, with task 2
+    already ticked. Spec item 1 places it before implementation.
+  - The "started" entry and the Update Log say dedup "will key on
+    `(fingerprint, status)`".
+- **Acceptance commands:** the `supervise("webhook"` grep prints 0. The
+  comm loop prints nothing. The diff stat is within the closed list plus
+  the mirrors. No other `supervise` caller or `supervise` itself changed.
+- **DoD greps:** no new unwrap, expect or panic in production. The one
+  `panic!` is in a test. No `#[allow]`, TODO, `dbg!`, `println!` or
+  `unsafe`.
+- **Bug-09-1 (major):**
+  - `run_once` takes `Future<Output = ()>`, so a failed `serve` is
+    recorded as `returned`. The `error` arm fires only on a cancelled
+    `JoinError`.
+  - The closure in `spawn_webhook_task` logs at `error` without checking
+    `shutdown`.
+  - Two doc comments say the status is part of the key.
+- **Architect note (outside the closed list):** `docs/architecture.md:49-52`
+  still says `supervise()` keeps the webhook task "alive across panics",
+  which is now false. Fix it at the milestone close or in a docs phase.
+- **The `returned` test is weak by construction:** a single future cannot
+  be re-polled, so the counter cannot exceed 1. The `panic` test does
+  guard against propagation.
