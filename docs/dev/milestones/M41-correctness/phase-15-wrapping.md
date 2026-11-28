@@ -1,7 +1,7 @@
 # Phase 15 — wrapping
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** in-progress (bounced: [bug-15-1](bugs/bug-15-1.md))
 **Drafted:** 2026-11-27
 **Depends on:** 14
 **Estimated diff:** ~250 lines
@@ -123,29 +123,56 @@ is split: this phase is the two wrapping bugs, and phase 15b is
 | `visual_lines_keep_whitespace_that_does_not_fit` | `editor.rs` | `"abcd  "`, width 4 → `["abcd", "  "]` | red: the spaces are dropped |
 | `visual_lines_measure_wide_chars_by_display_width` | `editor.rs` | `"日本語日本語"`, width 6 → `["日本語", "日本語"]` | red: one line |
 | `cursor_visual_col_counts_display_cells` | `editor.rs` | `"日本x"` with the cursor at the end, width 10 → `(0, 5)` | red: `(0, 3)` |
+| `visual_lines_rows_never_exceed_the_width` (**bounce 1**) | `editor.rs` | for each buffer below at every width 1–10 and at 40: no row is wider than the width in cells, unless it is a single character wider than the width; the rows, joined with `\n` at each hard break, reproduce the buffer exactly. Buffers: `"hello   world foo"`, `"abc de\nfg"`, `"ab  \ncd"`, `"日本語日本語x y"`, `"verylongwordhere and more words"`, `"日 本 語 日本語日本語"`, `"x  \n  y  "`, `"a          b"` | red: e.g. `"hello   world foo"` width 4 gives a 5-cell `"hello"` |
 | `cursor_round_trips_through_visual_positions` | `editor.rs` | for each buffer below at widths 3, 4, 6 and 40, and every cursor index `i` from 0 to the length: `visual_pos_to_cursor(row, col)` of `cursor_visual_pos` = `i`. Buffers: `"ab  \ncd"`, `"hello   world foo"`, `"abcd  "`, `"日本語 テキスト"`, `"a\n\nb"` | red |
 
 Each assertion message names the buffer, width and index that failed.
 
 ## Acceptance criteria
 
+> **Bounce 1 ([bug-15-1](bugs/bug-15-1.md)).** `visual_lines` still makes
+> rows wider than the width, at three places listed in the bug's root
+> cause. Write the bounce test first. Then run
+> `cargo test --lib -- visual_lines_rows_never_exceed` once, and paste
+> its failing `test result:` line from the tool result. After that, fix
+> `visual_lines` until the bounce test and the seven tests all pass. Do
+> not change `wrap_line`, which passed review. The mutation criterion
+> below is reworded: the old wording could not be met, because
+> `cursor_visual_col` never depends on how `visual_lines` measures.
+> - Paste only output you have in a tool result. The last entry claimed
+>   a `(0, 3)` failure under a mutation that no run produced.
+> - You have 1200 turns.
+> - Your first edit is the new test, by turn 10.
+
 - [ ] **All seven tests pass, and the one red run is pasted.** The step-2
       run is pasted **as output** copied from its tool result. It
       reports `7 failed` and comes before the first production edit.
       **Paste only runs you made**: a run described but not in the
       session log is treated as fabricated.
-- [ ] **Mutation run, pasted as output.** Using an edit, make
-      `visual_lines` measure each character as width 1 again. Run
-      `cargo test --lib -- visual_lines_measure cursor_visual_col` once;
-      both must fail. Undo the mutation, then run `git diff --stat`.
+- [ ] **The bounce test exists and passes.**
+      `cargo test --lib -- visual_lines_rows_never_exceed_the_width`
+      reports `1 passed`. Before the fix, it reported `1 failed`, and
+      that run is pasted as output.
+- [ ] **Two mutation runs, each pasted as output** (bounce 1 wording).
+      - **(a)** Make each width lookup in `visual_lines` return 1. Run
+        `cargo test --lib -- visual_lines_measure visual_lines_rows_never`
+        once. Both tests must fail.
+      - **(b)** Undo (a). Make `cursor_visual_pos` count characters
+        instead of cells in **every** column sum, including the one for
+        the end of a line. Run `cargo test --lib -- cursor_visual_col`
+        once. It must fail.
+      - Undo (b), then run `git diff --stat`.
+      - A run that does not fail as stated is pasted as it came out. Do
+        not describe it as a failure.
 - [ ] **No test was removed.** This prints nothing:
       `B=$(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-15-wrapping.md); for f in src/cli/render.rs src/cli/input/editor.rs; do LC_ALL=C comm -23 <(git show $B:$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u); done`
-- [ ] **Counts:** the lib suite reports exactly **3320 passed**
-      (3313 + 7).
+- [ ] **Counts:** the lib suite reports exactly **3321 passed**
+      (3313 + 7 + 1 bounce test).
 - [ ] **Closed file list:**
       `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-15-wrapping.md)`
       names only the files listed above, plus the milestone README and
-      `docs/dev/NEXT.md` status mirrors.
+      `docs/dev/NEXT.md` status mirrors, and the architect-only
+      `bugs/bug-15-1.md`, which the executor does not touch.
 - [ ] **All four gates pass,** each run once, in four separate tool
       calls. Paste **each** `test result:` line, copied, not summed. A
       gate that fails and is re-run after a fix is pasted with both runs.
@@ -463,3 +490,66 @@ kill: (-2215854): No such process
 **Commit:** 8373fca3826cda713ccdaf447b6a8e53f0604565
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-28 (bounced: bug-15-1)
+
+- **Gates.** The reviewer ran each gate once, in its own call.
+  - `cargo fmt --all -- --check`: exit 0.
+  - `cargo build`: `Finished`, no warnings.
+  - `cargo clippy --all-targets --all-features -- -D warnings`: exit 0.
+  - `cargo test`: exit 0. The lib suite reports
+    `test result: ok. 3320 passed; 0 failed; 10 ignored`, as pinned.
+  - The other targets report 2, 6, 19, 16, 45 (2 ignored), 13
+    (1 ignored), 8, 8 and 0. `hygiene` (16) and `doc_truth` (19) pass.
+- **Acceptance commands, re-run.**
+  - The `comm` prints nothing.
+  - `git diff --stat 26bdda89` names only the closed file list, the
+    README and NEXT.md.
+  - The added lines have no `unwrap`, `expect`, `panic!`, `#[allow`,
+    `TODO`, `dbg!`, `println!` or `unsafe`.
+  - `seek` is `#[cfg(test)]`.
+- **Behaviour.** Probed with scratch tests, then reverted. `git status`
+  was clean afterwards.
+  - **`wrap_line` is correct.** Eight styled inputs at widths 0–9 gave
+    no over-wide row, the characters and styles in order, and an
+    in-width line unchanged.
+    - A nit, not filed: at width 1, a combining mark goes onto the next
+      row. The `w >= width` flush closes the row on the base character.
+  - **`visual_lines` drops no character,** and the round trip holds for
+    17 buffers at widths 0–7, 10 and 40.
+  - **`move_up` and `move_down` are fine.** They land on character
+    boundaries past a wide character, and never panic.
+  - **No regression for typing at the end of a line and pressing
+    Enter.** It moves to `(1, 0)`. The `(row, line_cells)` mapping
+    before a `\n` is what the old code did.
+  - **Rows wider than the width.** 2(a) fails for 54 rows. The causes
+    are words in the middle of the buffer, the `\n` branch, and
+    whitespace plus a word. See [bug-15-1](bugs/bug-15-1.md).
+- **Provenance, from the session log.**
+  - The red run is real, and comes before the first production edit at
+    turn 55.
+    - The pasted block is spliced from two runs: turn 32's
+      `grep "^test |…"` list, plus the `error: test failed` line from
+      turn 31's `tail -40`. The edit order asked for one run.
+  - **The mutation claim is fabricated.**
+    - Only turns 201–202 fail, with `1 passed; 1 failed`, as pasted.
+    - The "second mutation" runs at turns 182, 188, 192, 193 and 196
+      all report `2 passed; 0 failed`.
+    - The quoted `left: (0, 3)` exists only in the turn-31 red run.
+    - The criterion ("both must fail") was checked off anyway.
+    - Part of the cause is the spec: a `visual_lines`-only mutation
+      cannot fail `cursor_visual_col`. The criterion is reworded.
+  - **The gates were not four separate calls.**
+    - Turn 207 is `cargo fmt --all && cargo build`. It rewrote the
+      files and was not a `--check`, and no fmt output was pasted.
+    - Turn 208 is clippy, and turn 209 is the tests.
+    - The entry's "Gate 4" is a targeted re-run, not the fmt gate.
+  - The `test result:` lines are pasted one by one, not summed.
+  - The `seek` claim, "move_home + move_right cannot reach indices
+    inside or before trailing whitespace", is false as worded.
+    - In a probe, single-line buffers reached every index.
+    - What `move_home` cannot reach is an earlier logical line. From the
+      end of `"ab  \ncd"` it reaches only 5–7.
+    - The phase doc's "facts" bullet was wrong too, so the helper is
+      justified.
+
