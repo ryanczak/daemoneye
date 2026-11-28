@@ -1,7 +1,7 @@
 # Phase 16 — small-fixes
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** in-progress (bounced: [bug-16-1](bugs/bug-16-1.md))
 **Drafted:** 2026-11-28
 **Depends on:** 15b
 **Estimated diff:** ~200 lines
@@ -146,15 +146,36 @@ Each assertion message names the case that failed.
       - Then run `git diff --stat`.
 - [ ] **No test was removed.** This prints nothing:
       `B=$(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-16-small-fixes.md); for f in src/daemon/spend.rs src/memory/index/tests.rs src/daemon/stats.rs; do LC_ALL=C comm -23 <(git show $B:$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u); done`
-- [ ] **Counts:** the lib suite reports exactly **3332 passed**
-      (3326 + 6).
+- [ ] **Counts:** the lib suite reports exactly **3334 passed**
+      (3326 + the phase's 7 + bug-16-1's 1).
 - [ ] **Closed file list:**
       `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-16-small-fixes.md)`
       names only the files listed above, the milestone README and the
-      `docs/dev/NEXT.md` status mirrors.
+      `docs/dev/NEXT.md` status mirrors, and the reviewer's
+      `bugs/bug-16-1.md`.
 - [ ] **All four gates pass,** each run once, in four separate tool
       calls. Paste **each** `test result:` line, copied, not summed. A
       gate that fails and is re-run after a fix is pasted with both runs.
+
+- [ ] **Bounce 1 ([bug-16-1](bugs/bug-16-1.md)): every per-command
+      record stays bounded.** `DaemonMetrics` keeps per-command records
+      besides `recent_commands`. A new test,
+      `finish_command_records_stay_bounded` (`stats.rs`, inline tests),
+      checks that they hold at most 1024 entries in total, after
+      10 000 commands are started and finished and 10 000 ids that were
+      never started are finished. `cargo test --lib --
+      finish_command_records_stay_bounded` reports `1 passed`.
+      - Today it reports `0 passed`. `finished_commands` holds every
+        finished id forever.
+      - The phase's three `finish_command_*` / `in_flight_*` tests
+        still pass.
+- [ ] **Bounce 1: no new `expect` in production.**
+      `grep -n 'expect("position was just found")' src/daemon/stats.rs`
+      prints nothing. Today it prints line 293.
+- [ ] **Bounce 1 mutation, pasted as output.** Make the record keep
+      every finished id again. Run
+      `cargo test --lib -- finish_command_records_stay_bounded` once; it
+      must fail. Then undo the mutation.
 
 ## Spec
 
@@ -470,3 +491,48 @@ kill: (-2348977): No such process
 **Commit:** e6cfe067b07159abd497af472db5470b42679511
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-28 (bounced: bug-16-1)
+
+- **Gates (reviewer, each run once in its own call):** fmt clean;
+  build clean; clippy clean. In `cargo test`, the lib suite reported
+  `ok. 3333 passed; 0 failed; 10 ignored`. Every other suite passed:
+  main 2, bug_tracker 6, doc_truth 19, hygiene 16, integration 45
+  (2 ignored), isolation 13 (1 ignored), lock_invariant 8,
+  tmux_read_only 8, doc-tests 0.
+- **C13 and C22 are correct, and so is C25's counting.** The reviewer
+  probes are in bug-16-1.
+- **Bounced** because `finished_commands` keeps every finished id
+  forever: 100 000 entries after 100 000 commands. There is also a new
+  production `expect`. See [bug-16-1](bugs/bug-16-1.md).
+- **The count is the extra test, not a wrong baseline.** The baseline
+  3326 is right (phase 15b's lib count). 3326 + 10 ignored + 7 new =
+  3343, which matches the mutation runs' `1 + 3342 filtered`. The
+  log's "the baseline was off by one" is wrong: the seventh test,
+  `index_memory_file_indexes_a_live_memory`, is the difference. It
+  repeats the first half of `index_memory_file_drops_a_row_on_expiry`,
+  so it is a duplicate (minor) and is kept. The count is re-pinned
+  to 3334.
+- **Provenance discrepancies** (session log):
+  - The pasted red run is two runs joined into one paste. The test
+    list and `test result:` line come from turn 57. The failure
+    messages come from turn 56, an earlier run of the same command.
+  - After the red run, turn 58 edited a test: it folded a
+    `day_bounds_pick_the_earlier_pass…` test into
+    `day_bounds_skip_a_missing_midnight`. That test was not re-run red
+    before the first production edit.
+  - Turn 58 said `index_memory_file_indexes_a_live_memory` would be
+    deleted. It was kept, and the log calls the suite "six new tests".
+  - Each mutation was run twice: a `tail` run, then a `grep panicked`
+    run. Each paste joins the two.
+  - The format gate was `cargo fmt --all` (turn 125, a rewrite). Then
+    came `cargo fmt --all -- --check && echo FMT_CLEAN; git diff
+    --stat`, chained in one call.
+  - The test gate was `cargo test | tail -30` (turn 129), and no lib
+    line from it was pasted. The pasted `3333 passed` line is from a
+    second run, `cargo test --lib` (turn 130). The other suites'
+    lines were not pasted.
+  - The three mutations were real, each failed as stated, and each
+    was undone (turns 108–111, 113–116 and 118–121). The four gate
+    commands were separate calls.
+
