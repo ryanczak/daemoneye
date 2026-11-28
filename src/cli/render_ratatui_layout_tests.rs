@@ -473,9 +473,9 @@ fn cursor_matches_glyph_on_word_wrapped_input() {
 
     // 57 'a's, a space, then 'b' = 59 chars total.
     // With inner width 58, visual_lines wraps:
-    //   row 0 = 57 'a's
-    //   row 1 = " b" (2 chars)
-    // cursor_visual_pos(58) places cursor at (row 1, col 2).
+    //   row 0 = 57 'a's and the space (58 cells: the space fits)
+    //   row 1 = "b"
+    // cursor_visual_pos(58) places cursor at (row 1, col 1).
     // If visual_lines were called with 59 instead, everything fits on row 0
     // but cursor_visual_pos(58) still says row 1 — cursor and glyphs disagree.
     let mut input = InputLine::new();
@@ -495,7 +495,7 @@ fn cursor_matches_glyph_on_word_wrapped_input() {
     let buf = renderer.terminal.backend().buffer();
     let box_top = corner_row(buf);
 
-    // Cursor should be on visual row 1 (box_top + 2), col 2
+    // Cursor should be on visual row 1 (box_top + 2), col 1
     assert_eq!(
         cursor.y,
         box_top + 2,
@@ -504,18 +504,18 @@ fn cursor_matches_glyph_on_word_wrapped_input() {
     );
     assert_eq!(
         cursor.x,
-        1 + 2,
-        "cursor x should be at col 3 (after ' b'), got {}",
+        1 + 1,
+        "cursor x should be at col 2 (after 'b'), got {}",
         cursor.x
     );
 
-    // The cell at (2, box_top+2) should hold 'b' — the 'b' on row 1
+    // The cell at (1, box_top+2) should hold 'b' — the 'b' on row 1
     // This is the key assertion: if visual_lines were called with a
     // different width, the 'b' would be on a different row.
     assert_eq!(
-        buf[(2, box_top + 2)].symbol(),
+        buf[(1, box_top + 2)].symbol(),
         "b",
-        "cell at col 2 on visual row 1 should hold 'b'"
+        "cell at col 1 on visual row 1 should hold 'b'"
     );
 }
 

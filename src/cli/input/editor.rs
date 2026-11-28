@@ -197,129 +197,46 @@ impl InputLine {
     /// (`UnicodeWidthChar`); no character is ever dropped — whitespace that does not
     /// fit starts the next visual line, like a word.
     pub fn visual_lines(&self, width: usize) -> Vec<Vec<char>> {
-        if width == 0 {
+        if width == 0 || self.buf.is_empty() {
             return vec![vec![]];
         }
-        if self.buf.is_empty() {
-            return vec![vec![]];
-        }
-
+        let cell = |ch: char| UnicodeWidthChar::width(ch).unwrap_or(0);
         let mut result: Vec<Vec<char>> = Vec::new();
-        let mut current_line: Vec<char> = Vec::new();
-        let mut line_width = 0usize;
-        let mut current_word: Vec<char> = Vec::new();
-        let mut word_width = 0usize;
-        let mut pending_ws: Vec<char> = Vec::new();
-        let mut ws_width = 0usize;
-
-        macro_rules! hard_break {
-            ($line:expr) => {{
-                let mut line: Vec<char> = $line;
-                while line
-                    .iter()
-                    .map(|&ch| UnicodeWidthChar::width(ch).unwrap_or(0))
-                    .sum::<usize>()
-                    > width
-                {
-                    let mut acc = 0usize;
-                    let mut split = line.len();
-                    for (i, &ch) in line.iter().enumerate() {
-                        let w = UnicodeWidthChar::width(ch).unwrap_or(0);
-                        if acc > 0 && acc + w > width {
-                            split = i;
-                            break;
-                        }
-                        acc += w;
-                    }
-                    let next: Vec<char> = line.split_off(split);
+        for logical in self.buf.split(|&ch| ch == '\n') {
+            let mut line: Vec<char> = Vec::new();
+            let mut line_width = 0usize;
+            for token in logical.chunk_by(|a, b| a.is_whitespace() == b.is_whitespace()) {
+                let token_width: usize = token.iter().map(|&ch| cell(ch)).sum();
+                if line_width + token_width <= width {
+                    line.extend_from_slice(token);
+                    line_width += token_width;
+                    continue;
+                }
+                // A word wraps whole to a new row: kept in one piece when it
+                // fits a row, hard-broken from that row's start when not.
+                if !token[0].is_whitespace() && line_width > 0 {
                     result.push(std::mem::take(&mut line));
-                    line = next;
-                }
-                $line = line;
-            }};
-        }
-
-        for &ch in &self.buf {
-            if ch == '\n' {
-                // Hard line break: flush word, push line, start new
-                if !current_word.is_empty() {
-                    current_line.append(&mut pending_ws);
-                    current_line.append(&mut current_word);
-                } else if !pending_ws.is_empty() {
-                    current_line.append(&mut pending_ws);
-                }
-                result.push(std::mem::take(&mut current_line));
-                pending_ws.clear();
-                ws_width = 0;
-                line_width = 0;
-                continue;
-            }
-
-            if ch.is_whitespace() {
-                // Flush current word if we had one
-                if !current_word.is_empty() {
-                    // Try to fit word + pending_ws on current line
-                    let total_word_width = ws_width + word_width;
-                    if line_width == 0 || line_width + total_word_width <= width {
-                        current_line.append(&mut pending_ws);
-                        current_line.append(&mut current_word);
-                        line_width += total_word_width;
-                    } else {
-                        // Word doesn't fit — push current line, start new
-                        result.push(std::mem::take(&mut current_line));
-                        line_width = 0;
-
-                        // If word alone fits on new line
-                        if word_width <= width {
-                            current_line.append(&mut pending_ws);
-                            current_line.append(&mut current_word);
-                            line_width = total_word_width;
-                        } else {
-                            // Word is longer than width — hard break it. The
-                            // pending whitespace stays with the first piece.
-                            current_line.append(&mut pending_ws);
-                            current_line.append(&mut current_word);
-                            line_width += total_word_width;
-                            hard_break!(current_line);
-                        }
+                    line_width = 0;
+                    if token_width <= width {
+                        line.extend_from_slice(token);
+                        line_width = token_width;
+                        continue;
                     }
-                    pending_ws.clear();
-                    ws_width = 0;
-                    current_word.clear();
-                    word_width = 0;
                 }
-                // Accumulate whitespace
-                pending_ws.push(ch);
-                ws_width += UnicodeWidthChar::width(ch).unwrap_or(0);
-            } else {
-                current_word.push(ch);
-                word_width += UnicodeWidthChar::width(ch).unwrap_or(0);
+                // Whitespace, or a word wider than a row: place it a
+                // character at a time, starting a row whenever one is full.
+                for &ch in token {
+                    let w = cell(ch);
+                    if line_width > 0 && line_width + w > width {
+                        result.push(std::mem::take(&mut line));
+                        line_width = 0;
+                    }
+                    line.push(ch);
+                    line_width += w;
+                }
             }
+            result.push(line);
         }
-
-        // Flush remaining word and whitespace
-        if !current_word.is_empty() {
-            let total_word_width = ws_width + word_width;
-            if line_width == 0 || line_width + total_word_width <= width {
-                current_line.append(&mut pending_ws);
-                current_line.append(&mut current_word);
-            } else {
-                result.push(std::mem::take(&mut current_line));
-
-                current_line.append(&mut pending_ws);
-                current_line.append(&mut current_word);
-            }
-            hard_break!(current_line);
-        } else if !pending_ws.is_empty() {
-            // Trailing whitespace with no word — keep it; wrap if it does not fit
-            if line_width > 0 && line_width + ws_width > width {
-                result.push(std::mem::take(&mut current_line));
-            }
-            current_line.append(&mut pending_ws);
-            hard_break!(current_line);
-        }
-
-        result.push(current_line);
         result
     }
 
@@ -817,6 +734,50 @@ mod tests {
                         s, width, i
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn visual_lines_rows_never_exceed_the_width() {
+        let buffers = [
+            "hello   world foo",
+            "abc de\nfg",
+            "ab  \ncd",
+            "日本語日本語x y",
+            "verylongwordhere and more words",
+            "日 本 語 日本語日本語",
+            "x  \n  y  ",
+            "a          b",
+        ];
+        let cells = |row: &[char]| -> usize {
+            row.iter()
+                .map(|&c| UnicodeWidthChar::width(c).unwrap_or(0))
+                .sum()
+        };
+        for buf in buffers {
+            let mut line = InputLine::new();
+            line.insert_str(buf);
+            for width in (1..=10).chain([40]) {
+                let rows = line.visual_lines(width);
+                for row in &rows {
+                    let text: String = row.iter().collect();
+                    assert!(
+                        cells(row) <= width || row.len() == 1,
+                        "buffer {buf:?} width {width}: row {text:?} is {} cells",
+                        cells(row)
+                    );
+                }
+                let joined: String = rows.iter().flatten().collect();
+                let expected: String = buf.chars().filter(|&c| c != '\n').collect();
+                assert_eq!(
+                    joined, expected,
+                    "buffer {buf:?} width {width}: rows must keep every character in order"
+                );
+                assert!(
+                    rows.len() > buf.matches('\n').count(),
+                    "buffer {buf:?} width {width}: every hard break must start a row"
+                );
             }
         }
     }
