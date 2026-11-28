@@ -46,10 +46,17 @@ The daemon lifecycle and client↔daemon wire protocol.
   `libc::fork()` can run *before* the tokio runtime starts (a hard invariant —
   forking inside an async context is unsound). Routes subcommands.
 - **`src/daemon/mod.rs`** — `run_daemon`, the global statics (`DAEMON_START`,
-  `BUFFER_COUNTER`), and `supervise()` — an
-  exponential-backoff task supervisor (1→2→…→30 s cap, resets after 60 s stable)
-  that keeps the four critical tasks (cache poller, scheduler, session cleanup,
-  webhook) alive across panics.
+  `BUFFER_COUNTER`), and two task runners:
+  - `supervise()`, an exponential-backoff supervisor (1→2→…→30 s cap,
+    reset after 60 s stable). It restarts a task whenever the task exits
+    or panics, unless the daemon is shutting down. It runs the cache
+    poller, the scheduler, session cleanup, the session counters and
+    the program-notice tick.
+  - `run_once()`, for the webhook server, which is **not** restarted.
+    Its listener is bound once at startup and consumed by `serve`, and a
+    bind failure is fatal, not retried. When `serve` returns, fails or
+    panics while the daemon is up, `run_once()` logs it at `error` and
+    records one `task_exited` event (`returned` / `error` / `panic`).
 - **`src/ipc.rs`** — the full wire protocol: the `Request` and `Response` enums,
   serialized as newline-delimited JSON over a Unix domain socket
   (`~/.daemoneye/var/run/daemoneye.sock`, resolved via
