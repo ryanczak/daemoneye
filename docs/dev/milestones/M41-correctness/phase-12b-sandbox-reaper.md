@@ -1,0 +1,185 @@
+# Phase 12b — sandbox-reaper
+
+**Milestone:** M41 — Correctness & reliability
+**Status:** todo
+**Drafted:** 2026-11-27
+**Depends on:** 12
+**Estimated diff:** ~170 lines
+**Tags:** language=rust, kind=bugfix, size=s
+
+## Goal
+
+Close audit row **C19**: the chat sandbox idle reaper, in
+`src/daemon/executor/chat_sandbox.rs`.
+
+1. **TOCTOU: a sandbox can be torn down while it is in use.**
+   - `reap_idle_in` picks the idle names and removes their stamps in one
+     critical section. It then reads egress and tears each sandbox down
+     after releasing the lock.
+   - `reap_idle_chat_sandboxes` collects the `live` set from the registry
+     **before** that.
+   - Meanwhile `ensure_chat_sandbox` for the same session finds the name
+     in the `created` set and returns at once. It stamps the sandbox, and
+     its caller starts a shell in it. The reaper then removes the
+     sandbox under that shell.
+2. **Dropped retries.** A teardown that ends `StoppedOnly` or `Failed`
+   has already lost its stamp, so no later pass tries again. Only a
+   daemon restart's sweep would remove it.
+
+## Required behaviour
+
+1. **One lifecycle lock.**
+   - Add a process-wide async lock in `chat_sandbox.rs`:
+     `static CHAT_SANDBOX_LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());`
+     The tests name it, so use exactly that name.
+   - `ensure_chat_sandbox` holds it from before `ensure_sandbox` until
+     after the stamp is written.
+   - The reaper holds it for each name, across that name's check, egress
+     read and teardown.
+2. **The reaper's check runs under the lock, immediately before the
+   teardown.** A name is torn down only if both of these still hold at
+   that point:
+   - its stamp is present and at least `CHAT_SANDBOX_IDLE_GRACE_SECS`
+     old;
+   - no shell record names it. Read the registry again; do not reuse an
+     earlier snapshot.
+
+   Otherwise the name is skipped, and its stamp is left as it is.
+3. **Stamps leave the map only on a confirmed removal.**
+   - The stamp is removed only after `Teardown::Removed`.
+   - After `StoppedOnly` or `Failed` the stamp stays, so the next pass,
+     an hour later, tries again.
+4. **`reap_idle_in`'s in-use input becomes a probe.** It changes from a
+   `&HashSet<String>` snapshot to
+   `in_use: &(dyn Fn(&str) -> bool + Send + Sync)`, which is called at
+   check time.
+   - `reap_idle_chat_sandboxes` passes a probe that reads `reg` with
+     `with_shells`.
+   - Its signature is unchanged, and so is its caller in
+     `src/daemon/startup_tasks.rs`.
+5. **Unchanged:**
+   - `idle_chat_sandboxes`;
+   - reading egress before `rm`;
+   - the `ReapedSandbox` returned for each teardown that ran;
+   - the ghost sandbox path.
+
+## Statement of work
+
+**Closed file list:**
+- `src/daemon/executor/chat_sandbox.rs`, whose tests are inline;
+- this doc.
+
+**Facts you need:**
+- **The fake `sbx` runner** is `fake()` from
+  `super::super::ghost_sandbox::test_support`, already imported by the
+  tests. It records each argv and answers from a FIFO queue of
+  `VmRun`s; a drained queue answers exit 0.
+- **`teardown_sandbox` runs `rm`, then `stop` if `rm` fails.** Queue
+  these three runs for a `Failed` teardown, then the second pass drains
+  to success:
+  ```
+  ok_run("")              // the policy log
+  run(Some(1), "", "rm")  // rm
+  run(Some(1), "", "stop")// stop
+  ```
+- **Holding the lock in a test** is the seam for the two race tests:
+  1. `let held = CHAT_SANDBOX_LIFECYCLE.lock().await;`
+  2. `tokio::spawn` the call;
+  3. `tokio::time::sleep(50 ms)` so it reaches the lock;
+  4. change the state;
+  5. `drop(held)`;
+  6. await the task.
+- **`ensure_chat_sandbox` reads the process-wide `created` set.** Give
+  each test that calls it a `CreatedSet::from_name(&name)` guard. Then
+  the call returns at once, without running the fake runner;
+  `ensure_chat_sandbox_stamps_last_used` shows how.
+- **Never call the probe, or `with_shells`, while the stamp map's
+  `std::sync::Mutex` is held,** and never hold that mutex across an
+  `.await`.
+
+**Edit order:**
+1. **Your first tool call is an edit** that adds
+   `reap_keeps_a_failed_removal_for_the_next_pass`. It compiles against
+   today's `reap_idle_in` signature: pass `&HashSet::new()`.
+2. **Run it once:**
+   `cargo test --lib reap_keeps_a_failed_removal_for_the_next_pass`
+   - It must report **1 failed**. Paste that run's failure and its
+     `test result:` line verbatim, **into the breakdown entry, in the
+     same edit**.
+3. **The fix.** Change the signature, update the first test to it, and
+   add the three race tests. Then run
+   `cargo test --lib -- reap_ ensure_chat_sandbox` once: every test
+   passes.
+
+**Budget:** you have **1200 turns**; use them efficiently.
+
+## Tests
+
+| Test | Asserts | Today |
+|---|---|---|
+| `reap_keeps_a_failed_removal_for_the_next_pass` | an idle stamp whose teardown ends `Failed`: after the pass the stamp is still in the map. A second pass calls `rm` for it again, ends `Removed`, and the stamp is gone | red: the stamp is dropped |
+| `reap_skips_a_sandbox_restamped_before_its_teardown` | the test holds the lock, spawns `reap_idle_in` on an idle stamp, then re-stamps it to `now` and drops the lock: no `rm` call is recorded, and the stamp is the fresh one | new symbol |
+| `reap_skips_a_sandbox_a_shell_took_before_its_teardown` | the same, but instead of re-stamping, an `AtomicBool` the probe reads is flipped to "in use": no `rm` call, and the stamp is kept | new symbol |
+| `ensure_chat_sandbox_waits_for_the_lifecycle_lock` | the test holds the lock and spawns `ensure_chat_sandbox`. After 50 ms the task is not finished; after the lock is dropped it returns `Ok` and the stamp is written | new symbol |
+
+The existing `reap_idle_in_tears_down_only_idle_sandboxes` keeps every
+assertion. Only its call changes, to pass a probe that always answers
+`false`.
+
+## Acceptance criteria
+
+- [ ] **All four tests pass, and the one red run is pasted.** The step-2
+      run is pasted **as output** copied from its tool result. It
+      reports `1 failed` and comes before the first production edit.
+      **Paste only runs you made**: a run described but not in the
+      session log is treated as fabricated.
+- [ ] **Mutation A, pasted as output.** Using an edit, make the reaper
+      skip its check under the lock, so it tears down whatever the
+      selection picked. Run
+      `cargo test --lib -- reap_skips_a_sandbox` once; both tests must
+      fail. Undo the mutation.
+- [ ] **Mutation B, pasted as output.** Using an edit, make
+      `ensure_chat_sandbox` stop taking the lock. Run
+      `cargo test --lib ensure_chat_sandbox_waits_for_the_lifecycle_lock`
+      once; it must fail. Undo the mutation, then run `git diff --stat`.
+- [ ] **No test was removed.** This prints nothing:
+      `f=src/daemon/executor/chat_sandbox.rs; LC_ALL=C comm -23 <(git show $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-12b-sandbox-reaper.md):$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u)`
+- [ ] **Counts:** the lib suite reports exactly **3304 passed**
+      (3300 + 4).
+- [ ] **Closed file list:**
+      `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-12b-sandbox-reaper.md)`
+      names only `chat_sandbox.rs` and this doc, plus the milestone
+      README and `docs/dev/NEXT.md` status mirrors.
+- [ ] **All four gates pass,** each run once, in four separate tool calls.
+
+## Spec
+
+1. **Break down.** Write the first test and run it red (edit-order
+   steps 1 and 2). Then write a numbered task list and the pasted red run
+   into one Update Log entry, in one edit. Done when that entry is
+   written.
+2. **Implement.** Done when the step-3 command passes.
+3. **Meet the acceptance criteria.** Check off every item, running each
+   command **once**.
+4. **Capture the evidence.** Run the four gates in four separate tool
+   calls. Paste into a new Update Log entry:
+   - each `test result:` line;
+   - both mutation runs, **as output copied from their tool results**;
+   - the comm output.
+
+   Done when the entry is written and the tree is committed.
+
+## Authorizations
+
+- The edits in the closed file list, including the new static and
+  `reap_idle_in`'s new parameter.
+
+## Out of scope
+
+- The ghost sandbox teardown.
+- The startup sweep.
+- `teardown_sandbox`'s fallback order.
+
+## Update Log
+
+<!-- entries below this line -->

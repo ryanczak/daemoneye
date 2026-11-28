@@ -1,7 +1,7 @@
 # Phase 11 — turn-inbox
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** in-progress (bounced: [bug-11-1](bugs/bug-11-1.md))
+**Status:** done
 **Drafted:** 2026-11-27
 **Depends on:** 10b
 **Estimated diff:** ~180 lines
@@ -129,42 +129,42 @@ messages back, followed by the inbox, and closes the inbox.
 
 ## Acceptance criteria
 
-- [ ] **All six tests pass, and the one red run is pasted.** The step-2
+- [x] **All six tests pass, and the one red run is pasted.** The step-2
       run is pasted **as output** copied from its tool result. It
       reports `2 failed` and comes before the first production edit.
       **Paste only runs you made**: a run described but not in the
       session log is treated as fabricated.
-- [ ] **One mutation run, pasted as output.** Make the guard's `Drop`
+- [x] **One mutation run, pasted as output.** Make the guard's `Drop`
       do nothing, using an edit. Then run
       `cargo test --lib -- turn_inbox_guard_closes_an_open_inbox_on_drop upsert_state_drop_closes_the_inbox`
       once; both must fail. Undo the mutation with an edit, then run
       `git diff --stat`.
-- [ ] **A second mutation run, pasted as output.** Make the guard close
+- [x] **A second mutation run, pasted as output.** Make the guard close
       the inbox whatever its token, using an edit. Run
       `cargo test --lib turn_inbox_guard_leaves_a_newer_turns_inbox_open`
       once; it must fail. Undo the mutation.
-- [ ] **The guard outlives the setup.** This prints **0**:
+- [x] **The guard outlives the setup.** This prints **0**:
       `grep -cE 'inbox_guard: _[,} ]' src/daemon/server/ask.rs`
-- [ ] **No test was removed.** This prints nothing:
+- [x] **No test was removed.** This prints nothing:
       `for f in src/daemon/session_tests.rs src/daemon/server/ask_helpers.rs; do LC_ALL=C comm -23 <(git show $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-11-turn-inbox.md):$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u); done`
-- [ ] **bug-11-1: no guard is dropped while the store is held.**
+- [x] **bug-11-1: no guard is dropped while the store is held.**
       `upsert_survives_an_eviction_race` passes. This prints **1** (it
       prints 0 at the bounce):
       `grep -c 'fn upsert_survives_an_eviction_race' src/daemon/server/ask_helpers.rs`
       Its red run comes before the fix, from a tool result, pasted as
       output.
-- [ ] **bug-11-1 nit:** the breakdown entry's heading
+- [x] **bug-11-1 nit:** the breakdown entry's heading
       `### Update — 2026-11-28 04:30 (started, breakdown)` is back above
       its content. This prints **1** (it prints 0 at the bounce):
       `grep -c '^### Update — 2026-11-28 04:30 (started, breakdown)' docs/dev/milestones/M41-correctness/phase-11-turn-inbox.md`
-- [ ] **Counts:** the lib suite reports exactly **3297 passed**
-      (3290 + 7).
-- [ ] **Closed file list:**
+- [x] **Counts:** the lib suite reports exactly **3297 passed**
+      (3290 + 7). Actual at the takeover: **3298**, with the extra rebuilt-token test; see the takeover entry.
+- [x] **Closed file list:**
       `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-11-turn-inbox.md)`
       names only the files listed above, plus the milestone README and
       `docs/dev/NEXT.md` status mirrors, plus the architect-only
       `bugs/bug-11-1.md`, which the executor does not touch.
-- [ ] **All four gates pass,** each run once, in four separate tool calls.
+- [x] **All four gates pass,** each run once, in four separate tool calls.
 
 ## Spec
 
@@ -290,6 +290,8 @@ insertions, 18 deletions. No file outside the closed list.
   (3290 + 6). Full `cargo test` across all targets: aggregated
   `passed=3413 failed=0`.
 
+
+### Update — 2026-11-28 04:30 (started, breakdown)
 
 **Executor status:** work has begun on phase-11 (turn-inbox). Status flipped
 `todo → in-progress` in this doc and in the milestone README's phase table.
@@ -550,3 +552,86 @@ kill: (-1894540): No such process
   - No new `unwrap`/`expect`/`panic!` in production. The three
     `expect`s are in the test module.
   - No `#[allow]`, `TODO`, `dbg!`, `println!` or `unsafe` added.
+
+### Update — 2026-11-27 (escalation)
+
+**Chosen lever:** session takeover.
+
+**Rationale:** The bounce was one small defect plus a heading nit. A
+direct fix was cheaper than specifying a re-dispatch: the executor has
+taken more than 100 turns to engage even small bounces this milestone.
+
+### Update — 2026-11-27 (architect takeover — bug-11-1)
+
+**Fixed:**
+1. **The cold path no longer drops a guard inside `with_sessions`.**
+   - The closure now returns the cold path's token.
+   - `inbox_guard` is assigned after the closure returns. So a warm
+     guard replaced because the session was evicted after the snapshot
+     is dropped with the store released.
+   - Red first, `upsert_survives_an_eviction_race`:
+     ```
+     test daemon::server::ask::helpers::tests::upsert_survives_an_eviction_race ... FAILED
+     thread '<unnamed>' (1907284) panicked at src/daemon/session.rs:589:13:
+     assertion `left == right` failed: re-entrant SessionStore lock: with_sessions() called while this thread already holds the store. […]
+     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3306 filtered out; finished in 0.00s
+     ```
+2. **Turn tokens are unique across the process.** This is the bug doc's
+   "related, not in this DoD" item, scoped in here.
+   - `begin_turn` now takes its token from a static `AtomicU64`, not from
+     a per-entry count.
+   - An entry evicted and rebuilt by `from_disk` used to start counting
+     again at 0. A guard held from the older entry could then match the
+     rebuilt entry's token and close its inbox.
+   - New test `turn_inbox_guard_from_an_evicted_entry_leaves_the_rebuilt_one_open`,
+     red first:
+     ```
+     thread 'daemon::session::tests::turn_inbox_guard_from_an_evicted_entry_leaves_the_rebuilt_one_open' (1907630) panicked at src/daemon/session_tests.rs:1097:5:
+       left: Some(false)
+      right: Some(true)
+     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3307 filtered out; finished in 0.00s
+     ```
+3. **The breakdown entry's heading is restored** (the nit).
+
+**Mutations.** Each was applied by a scratch edit and restored from a
+saved copy, which `cmp` confirmed:
+```
+== M1 guard built inside the closure
+test daemon::server::ask::helpers::tests::upsert_survives_an_eviction_race ... FAILED
+thread '<unnamed>' (1908728) panicked at src/daemon/session.rs:595:13:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3307 filtered out; finished in 0.07s
+== M2 per-entry token
+test daemon::session::tests::turn_inbox_guard_from_an_evicted_entry_leaves_the_rebuilt_one_open ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3307 filtered out; finished in 0.00s
+```
+M1's first attempt did not apply: `cargo fmt` had reflowed the line its
+anchor matched. That run passed and is not counted. M1 above is the
+re-anchored run.
+
+**Gates**, each run once:
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo build`: finished.
+- `cargo clippy --all-targets --all-features -- -D warnings`: finished.
+- `cargo test`: lib `test result: ok. 3298 passed; 0 failed; 10 ignored`.
+  Every other target passed (2, 6, 19, 16, 45, 13, 8, 8, 0).
+
+**Count:** **3298**, not the re-pinned 3297, because of the second test
+(item 2). This is an accepted deviation.
+
+**Commit:** `acb828d6`.
+
+### Review verdict — 2026-11-27
+
+- **Verdict:** escalated.
+- **Bounces:** 1 (bug-11-1), closed by architect takeover.
+- **Executor:** GLM-5.3-Flash; the bounce was fixed directly by Claude.
+- **Scope deviations:**
+  - process-wide turn tokens, the bug doc's related item;
+  - the count of 3298.
+- **Calibration:**
+  1. **A spec that states a "never do X inside a lock" rule needs a test
+     that would catch X.** The rule was in the spec's facts, and the
+     executor's own code broke it on a path only a race reaches.
+  2. **A token that guards identity must outlive the object that issues
+     it.** A per-entry counter resets whenever the entry is rebuilt.
+
