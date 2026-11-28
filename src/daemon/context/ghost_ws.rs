@@ -77,13 +77,17 @@ pub fn enforce_ghost_working_set(
             let rendered = crate::daemon::context::epochs::render_context_block(&chain);
             let env = config.context.environment.clone();
             let host = crate::daemon::utils::daemon_hostname();
+            let tail_first_turn = messages
+                .get(ts)
+                .and_then(|m| m.turn)
+                .unwrap_or(record.turn_end as usize + 1);
             messages = crate::daemon::context::epochs::compact_with_epochs(
                 messages,
                 &rendered,
                 &env,
                 &host,
                 record.turn_end as usize,
-                0,
+                tail_first_turn,
                 ts,
             );
             if 2 < messages.len() {
@@ -307,6 +311,41 @@ mod tests {
         assert!(
             crate::daemon::context::epochs::read_epochs("elide-session").is_empty(),
             "No epoch should be appended in elide-only tier"
+        );
+    }
+
+    #[test]
+    fn ghost_compaction_ack_names_the_tail_first_turn() {
+        let _home = setup_test_env();
+        let started_at = chrono::Utc::now();
+        let mut messages = make_history(30);
+        for (i, m) in messages.iter_mut().enumerate() {
+            m.turn = Some(i + 1);
+        }
+
+        let mut config = make_config();
+        config.compaction.compact_at_pct = 10;
+        config.compaction.target_pct = 5;
+
+        let (result, compacted) = enforce_ghost_working_set(
+            "ghost-ack-session",
+            messages,
+            1.0,
+            started_at,
+            1000,
+            &config,
+        );
+
+        assert!(compacted, "Should have compacted");
+        let ack = &result[1].content;
+        assert!(
+            !ack.contains("before turn 0"),
+            "acknowledgement must not name turn 0: {ack}"
+        );
+        let tail_first_turn = result[2].turn.expect("tail message must carry a turn");
+        assert!(
+            ack.contains(&format!("before turn {tail_first_turn}")),
+            "acknowledgement must name turn {tail_first_turn}: {ack}"
         );
     }
 }

@@ -385,7 +385,7 @@ pub fn render_context_block(epochs: &[EpochRecord]) -> String {
             (0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u64, 0u64),
             |(turns, cok, cfail, files, alerts, ghosts, pt, ct), e| {
                 (
-                    turns + e.turn_end - e.turn_start,
+                    turns + e.turn_end.saturating_sub(e.turn_start),
                     cok + e.tally.commands_ok,
                     cfail + e.tally.commands_fail,
                     files + e.tally.files_edited_count,
@@ -428,10 +428,10 @@ pub fn render_context_block(epochs: &[EpochRecord]) -> String {
                         .to_string()
                 })
                 .unwrap_or_else(|| format_tally_one_liner(&c.tally));
-            if let Some((lo, hi)) = c.covers {
+            if c.covers.is_some() {
                 out.push_str(&format!(
                     "  Chapter {} (turns {}–{}): {}\n",
-                    c.seq, lo, hi, narrative
+                    c.seq, c.turn_start, c.turn_end, narrative
                 ));
             }
         }
@@ -1795,5 +1795,40 @@ mod tests {
         assert_eq!(parsed["seq"], 42);
         assert_eq!(parsed["turn_start"], 1);
         assert_eq!(parsed["turn_end"], 3);
+    }
+
+    #[test]
+    fn chapter_line_prints_turns_not_epoch_ids() {
+        let mut c = make_test_epoch(1);
+        c.kind = "chapter".into();
+        c.covers = Some((1, 4));
+        c.turn_start = 3;
+        c.turn_end = 40;
+
+        let rendered = render_context_block(&[c]);
+        assert!(
+            rendered.contains("Chapter 1 (turns 3–40)"),
+            "chapter line must print the record's turns, got: {rendered}"
+        );
+        assert!(
+            !rendered.contains("(turns 1–4)"),
+            "chapter line must not print epoch ids as turns: {rendered}"
+        );
+    }
+
+    #[test]
+    fn ledger_survives_a_reversed_turn_span() {
+        let mut r = make_test_epoch(1);
+        r.turn_start = 9;
+        r.turn_end = 2;
+        let normal = make_test_epoch(2);
+
+        // make_test_epoch spans (seq-1)*5..=seq*5, so the normal epoch
+        // contributes 5 turns; the reversed span contributes 0.
+        let rendered = render_context_block(&[r, normal]);
+        assert!(
+            rendered.contains("Session ledger: 5 turns compacted across 2 epochs"),
+            "ledger must count a reversed span as 0 turns, got: {rendered}"
+        );
     }
 }

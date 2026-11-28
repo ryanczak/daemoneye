@@ -31,6 +31,8 @@ struct CompactionSnapshot {
     turn_count: usize,
     msg_len: usize,
     token_scale: f64,
+    started_at: chrono::DateTime<chrono::Utc>,
+    active_model: Option<String>,
 }
 
 /// Spawn the deferred compaction for `session_id` if none is in flight.
@@ -76,6 +78,8 @@ fn try_snapshot(session_id: &str, sessions: &SessionStore) -> Option<CompactionS
             turn_count: entry.history.turn_count,
             msg_len: entry.history.messages.len(),
             token_scale: entry.ledger.token_scale,
+            started_at: entry.persistence.started_at,
+            active_model: entry.active_model.clone(),
         })
     })
 }
@@ -92,7 +96,9 @@ async fn run_compaction(
     config: &Config,
 ) -> Result<(), String> {
     // Step 1: Async work — build the epoch with narrative.
-    let context_window = config.resolve_model(None).context_window();
+    let context_window = config
+        .resolve_model(snapshot.active_model.as_deref())
+        .context_window();
     let budget = (context_window as u64 * config.compaction.target_pct as u64) / 100;
     let prior = epochs::read_epochs(&snapshot.session_id);
 
@@ -135,7 +141,7 @@ async fn run_compaction(
     let span_start = prior
         .last()
         .map(|e| e.ts_end)
-        .unwrap_or_else(chrono::Utc::now);
+        .unwrap_or(snapshot.started_at);
     let span_end = chrono::Utc::now();
 
     // Narrative allowed here — this is the whole point of doing it in the
@@ -195,13 +201,19 @@ async fn run_compaction(
     let host = crate::daemon::utils::daemon_hostname();
     let rendered = epochs::render_context_block(&chain);
 
+    let tail_first_turn = snapshot
+        .messages
+        .get(tail_start)
+        .and_then(|m| m.turn)
+        .unwrap_or(record.turn_end as usize + 1);
+
     let compacted = epochs::compact_with_epochs(
         snapshot.messages.clone(),
         &rendered,
         &env,
         &host,
         record.turn_end as usize,
-        0, // tail_first_turn — not needed for background compaction
+        tail_first_turn,
         tail_start,
     );
 
@@ -471,9 +483,6 @@ mod tests {
         let mut entry = make_test_entry();
         entry.history.messages = msgs.clone();
         entry.history.turn_count = 5;
-        // `try_snapshot` sets this in production. The hand-built snapshot below
-        // bypasses it, so set it here or the flag assertion is tautological.
-        entry.history.compaction_in_flight = true;
         with_sessions(&sessions, |store| {
             store.insert(session_id.clone(), entry);
         });
@@ -486,6 +495,8 @@ mod tests {
             // Huge scale forces a budget cut regardless of the default context
             // window, so the MIN_TAIL floor lands the cut at len-4.
             token_scale: 1e9,
+            started_at: chrono::Utc::now(),
+            active_model: None,
         };
 
         let result = run_compaction(&snapshot, &sessions, &hermetic_config()).await;
@@ -537,6 +548,8 @@ mod tests {
             msg_len: msgs.len(),
             // Huge scale forces a budget cut, so the build reaches the swap.
             token_scale: 1e9,
+            started_at: chrono::Utc::now(),
+            active_model: None,
         };
 
         // A turn lands while the build is in flight — the snapshot is now stale.
@@ -581,6 +594,8 @@ mod tests {
             turn_count: 5,
             msg_len: msgs.len(),
             token_scale: 1e9,
+            started_at: chrono::Utc::now(),
+            active_model: None,
         };
         let config = hermetic_config();
 
@@ -635,6 +650,8 @@ mod tests {
             turn_count: 5,
             msg_len: msgs.len(),
             token_scale: 1e9,
+            started_at: chrono::Utc::now(),
+            active_model: None,
         };
 
         // Evict the entry before the swap. run_compaction builds the epoch on
@@ -660,5 +677,131 @@ mod tests {
         // The background path respects the flag.
         assert!(epoch_narrative_allowed(false, true));
         assert!(!epoch_narrative_allowed(false, false));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn background_epoch_one_starts_at_session_start() {
+        let _home = TestHome::new();
+        let sessions: SessionStore = SessionStore::new();
+        let session_id = "epoch-one-start".to_string();
+        let t0 = chrono::Utc::now() - chrono::Duration::hours(1);
+
+        let msgs = make_turn_msgs(32);
+        let mut entry = make_test_entry();
+        entry.history.messages = msgs.clone();
+        entry.history.turn_count = 5;
+        entry.persistence.started_at = t0;
+        with_sessions(&sessions, |store| {
+            store.insert(session_id.clone(), entry);
+        });
+
+        let snapshot = try_snapshot(&session_id, &sessions).unwrap();
+        run_compaction(&snapshot, &sessions, &hermetic_config())
+            .await
+            .unwrap();
+
+        let recorded = epochs::read_epochs(&session_id);
+        assert_eq!(recorded.len(), 1, "one epoch recorded");
+        assert_eq!(
+            recorded[0].ts_start, t0,
+            "epoch 1 must start at the session start, not at now"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn background_compaction_uses_the_session_model_window() {
+        let _home = TestHome::new();
+        let sessions: SessionStore = SessionStore::new();
+
+        let mut config = hermetic_config();
+        let mut small = config.resolve_model(None).clone();
+        small.context_window_tokens = Some(50);
+        config.models.insert("small".to_string(), small);
+
+        let msgs = make_turn_msgs(32);
+        for (id, active) in [("small-window", Some("small")), ("default-window", None)] {
+            let mut entry = make_test_entry();
+            entry.history.messages = msgs.clone();
+            entry.history.turn_count = 5;
+            entry.active_model = active.map(String::from);
+            with_sessions(&sessions, |store| {
+                store.insert(id.to_string(), entry);
+            });
+        }
+
+        let small_snap = try_snapshot("small-window", &sessions).unwrap();
+        let default_snap = try_snapshot("default-window", &sessions).unwrap();
+
+        run_compaction(&small_snap, &sessions, &config)
+            .await
+            .unwrap();
+        run_compaction(&default_snap, &sessions, &config)
+            .await
+            .unwrap();
+
+        let dropped = |id: &str| {
+            epochs::read_epochs(id)
+                .first()
+                .map(|e| e.msg_count)
+                .unwrap_or(0)
+        };
+        let small_count = dropped("small-window");
+        let default_count = dropped("default-window");
+        assert!(
+            small_count > default_count,
+            "the small-window session must drop more messages: small {} vs default {}",
+            small_count,
+            default_count
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn background_ack_names_the_tail_first_turn() {
+        let _home = TestHome::new();
+        let sessions: SessionStore = SessionStore::new();
+        let session_id = "ack-turn".to_string();
+
+        let msgs = make_turn_msgs(32);
+        let mut entry = make_test_entry();
+        entry.history.messages = msgs.clone();
+        entry.history.turn_count = 5;
+        with_sessions(&sessions, |store| {
+            store.insert(session_id.clone(), entry);
+        });
+
+        let snapshot = CompactionSnapshot {
+            session_id: session_id.clone(),
+            messages: msgs.clone(),
+            turn_count: 5,
+            msg_len: msgs.len(),
+            token_scale: 1e9,
+            started_at: chrono::Utc::now(),
+            active_model: None,
+        };
+
+        run_compaction(&snapshot, &sessions, &hermetic_config())
+            .await
+            .unwrap();
+
+        with_sessions(&sessions, |store| {
+            let e = store.get(&session_id).unwrap();
+            assert!(
+                e.history.messages.len() < 32,
+                "history compacted, got {}",
+                e.history.messages.len()
+            );
+            let ack = e.history.messages[1].content.clone();
+            assert!(
+                !ack.contains("before turn 0"),
+                "acknowledgement must not name turn 0: {ack}"
+            );
+            let n = e.history.messages[2]
+                .turn
+                .expect("tail message carries a turn");
+            assert!(
+                ack.contains(&format!("before turn {n}")),
+                "acknowledgement must name turn {n}: {ack}"
+            );
+        });
     }
 }
