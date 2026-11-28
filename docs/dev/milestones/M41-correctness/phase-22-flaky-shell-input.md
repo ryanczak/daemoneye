@@ -1,7 +1,7 @@
 # Phase 22 — flaky shell input test
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-28
 **Depends on:** 21
 **Estimated diff:** ~15 lines
@@ -245,3 +245,130 @@ The lib suite reports exactly **3356 passed** as required. No
 nor
 `daemon::executor::file_ops::ops::config_tests::a_root_edit_on_a_host_answers_the_password_prompt`
 failed, so no re-run of `cargo test --bins --tests` was needed.
+
+### Update — 2026-11-28 19:59 (complete, server-authored)
+
+**Summary:** `shell_input_reaches_the_shell` now polls the probe file's *content* (until it reads `in-ok`) instead of its existence, on the same 5 s deadline and 50 ms step — eliminating the race where the shell creates the file at redirect-open but before `printf` writes. The typed command is unchanged (`printf in-ok > {probe_str}\n`). The mutation run (delayed `sleep 0.3` command, the exact failing window) passed `1 passed` where the old wait failed `1 failed` with `left: "" right: "in-ok"`; the command was restored and the diff shows only the wait loop changed. All four gates passed in separate tool calls: fmt check clean, build clean, clippy clean, and the full `cargo test` reported the required **3356 passed** in the lib suite with zero failures (no re-run of `--bins --tests` needed — neither known-flaky test failed).
+
+**Notes for review:** Status left at `in-progress` per the contract; no `(complete)` entry written. The commit `cb534d59` contains only the four permitted files (`shells_tests.rs`, phase doc, milestone README, `NEXT.md`). The `a_root_edit_on_a_host_answers_the_password_prompt` out-of-scope item passed in this session's full run, but the architect's 20-run check with retained failure output is still the arbiter for that one.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+_entry_format ... ok
+test g4_briefing_injects_on_next_run ... ok
+test g4_briefing_read_and_clear ... ok
+test g6_agent_config_roundtrip ... ok
+test g6_agent_namespace_field_persisted ... ok
+test presence_attach_sends_alert_state_when_alerts_are_active ... ok
+test window_switch_does_not_corrupt_chat ... ignored
+test presence_attach_sends_ok_before_alert_state ... ok
+test session_index_persistence ... ok
+test session_jsonl_round_trip ... ok
+test g5_mailbox_write_and_read ... ok
+test webhook_alert_at_threshold_is_injected ... ok
+test webhook_alert_below_threshold_discarded ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+test webhook_alert_below_threshold_is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_boots_in_throwaway_root ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test daemon_webhook_returns_200 ... ok
+test default_server_unchanged ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s
+
+
+running 8 tests
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-f34254dcb21e1c54)
+kill: (3750760): No such process
+kill: (-3751439): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-18632a18c48b6476)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-7023510f6c414ae4)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3a7d1850da7c457f)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-d00332980a1d6212)
+     Running tests/integration.rs (target/debug/deps/integration-114787e2edef5d8c)
+     Running tests/isolation.rs (target/debug/deps/isolation-2bb0078e3761e48e)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-179868563267a086)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b594b1ed5baf1904)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/README.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/phase-22-flaky-shell-input.md` — +107 -1
+- `src/daemon/server/shells_tests.rs` — +7 -3
+
+**Commit:** cb534d59bef0f6712c890036f7b5b118df9b925e
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
