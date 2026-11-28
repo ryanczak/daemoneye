@@ -66,7 +66,7 @@ check confirmed all ten rows marked `yes`.
 | C15 | chapter block prints epoch sequence ids as turns; unchecked `turn_end - turn_start` | `context/epochs.rs` | M41 07 | yes: probed 2026-11-27 — a chapter covering epochs 1–4 with turns 3–40 rendered "(turns 1–4)"; a reversed span panicked with subtract overflow | act: M41 phase-07 |
 | C16 | `recall_context` stemming fallback returns the full message; `build_excerpt` panics on Unicode case folding | `context/recall.rs` | M41 08 | yes: probed 2026-11-27 — the stemming fallback returned a 2001-char message whole; `build_excerpt` on `İ`×50 + "needle" panicked (`start > end`); with a tail it returned a window without the match | act: M41 phase-08 |
 | C17 | OSC 7501 `decode_field` rejects unpadded base64 | `shell/program_status.rs` | M41 14 | | |
-| C18 | `mark_done` resurrects a cancelled recurring job; `interval_secs == 0` loops under the write lock | `scheduler.rs` | M41 10 | | |
+| C18 | `mark_done` resurrects a cancelled recurring job; `interval_secs == 0` loops under the write lock | `scheduler.rs` | M41 10 | yes: probed 2026-11-27 — a recurring job taken, cancelled, then marked done came back `Pending`; `skip_to_future` on a 0 interval had not returned after 3 s | act: M41 phase-10 |
 | C19 | chat sandbox idle reaper TOCTOU and dropped retries | `executor/chat_sandbox.rs` | M41 12 | | |
 | C20 | PTY/sandbox shell leaks when `await_ready` / `spawn_command` fails | `executor/shell_exec.rs`, `executor/bg_shell.rs` | M41 12 | | |
 | C21 | `save_session` wipes existing `tags` and `parent` | `session_store.rs` | M41 06 | yes: probed 2026-11-27 — a meta with `tags=["db"]`, `parent="base"` re-saved as an update came back `tags=[]`, `parent=None` | act: M41 phase-06 |
@@ -88,7 +88,7 @@ check confirmed all ten rows marked `yes`.
 | P2 | SQLite in DELETE journal, `synchronous=FULL`, `busy_timeout=0`; transient connections hit `SQLITE_BUSY`; `open_and_reconcile_if_empty` self-contends and a failed reconcile disables retries for good | `memory/index/mod.rs` | M42 01 | | |
 | P3 | `log_event` runs synchronously on workers (double masking + fsync); `append_archive_message` pre-append offset race | `utils/event_log.rs`, `daemon/session.rs` | M42 02 | | |
 | P4 | global locks held across disk scans and I/O; `Bus::publish` lock chain opposite to `cleanup_pass`'s order | `server/chat_presence.rs`, `bus/mod.rs`, `spend.rs`, `shell/registry.rs` | M42 04, 05 | | |
-| P5 | `ScheduleStore::save` writes one fixed `.tmp` under a read lock, no `sync_all` | `scheduler.rs` | M41 10 | | |
+| P5 | `ScheduleStore::save` writes one fixed `.tmp` under a read lock, no `sync_all` | `scheduler.rs` | M41 10 | yes: probed 2026-11-27 — 32 threads × 300 `cancel` saves gave 21 and 28 failed renames (`…tmp → …json: No such file or directory`) | act: M41 phase-10 |
 | P6 | `read_line_at_offset` scans from byte 0; `PtyShell::run` rescans the buffer per chunk; `read_shell_log` reads the whole cast before capping; `ops*.rs` `read_to_string` without size cap | `memory/index/mod.rs`, `shell/pty.rs`, `server/shells.rs`, `file_ops/ops*.rs` | M42 06 | | |
 | P7 | `scrollback_rows(n)` walks all scrollback under the screen mutex | `shell/screen.rs` | M42 07 | | |
 | P8 | `program_notices_loop` runs `sbx exec` every 2 s per idle sandbox shell | `daemon/program_notices.rs`, `shell/sbx_backend.rs` | M42 08 | | |
@@ -117,7 +117,7 @@ check confirmed all ten rows marked `yes`.
 |----|---------|-------|--------|----------|--------|
 | Q1 | an empty `[models]` table panics `resolve_model` | `config/load.rs` | M39 12 | yes — fixed (`745890bc`) | |
 | Q2 | unchecked UTF-8 byte slicing | `manifest.rs`, `scripts.rs`, `sys_context.rs`, `scheduler.rs`, `executor/schedule.rs` | M39 12 | yes — fixed (`745890bc`) for the three content slices; the scheduler UUID slices are ASCII-only and unreachable | |
-| Q3a | `let _ = self.save()` drops scheduler persistence errors | `scheduler.rs` | M41 10 | | |
+| Q3a | `let _ = self.save()` drops scheduler persistence errors | `scheduler.rs` | M41 10 | yes (structure): `take_due` and `mark_done` call `let _ = self.save()` | act: M41 phase-10 |
 | Q3b | `rename_session` ignores the `meta.toml` write | `session_store.rs` | M41 06 | yes: probed 2026-11-27 — with `meta.toml.tmp` a directory, `rename_session` returned `Ok` and renamed the session | act: M41 phase-06 |
 | Q3c | partial log rotation leaves `daemon.log` missing; non-atomic `pane_prefs` write | `utils/log_rotation.rs`, `pane_prefs.rs` | M41 16 | | |
 | Q4 | `lock_invariant.rs` and `tmux_read_only.rs` split on the first `#[cfg(test)]` and miss production code below it | `tests/` | M41 02 | yes: probed 2026-11-27, about 290 production items sit below an early `#[cfg(test)]` (e.g. `shell/client.rs`, `search.rs`, `memory/index/mod.rs`); a scratch `syn` visitor found no violation hiding there | act: M41 phase-02 |
