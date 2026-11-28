@@ -243,9 +243,6 @@ impl GhostManager {
     /// `slot` is the concurrency slot the caller reserved before calling; on
     /// success it is committed to the started run (whose own `GhostSlot`
     /// then releases it), and on error it is dropped, releasing the slot.
-    // The slot parameter makes the capacity reservation a compile-time
-    // requirement — dropping it would reintroduce the check-then-act race.
-    #[allow(clippy::too_many_arguments)]
     pub async fn start_session_with_config(
         sessions: SessionStore,
         runbook: &Runbook,
@@ -1593,8 +1590,9 @@ mod tests {
             alert_msg,
             GhostTrigger::Webhook,
             false,
-            crate::daemon::stats::GhostSlot::try_claim(crate::daemon::stats::global().clone(), 0)
-                .unwrap(),
+            crate::daemon::stats::GhostSlot::claim(std::sync::Arc::new(
+                crate::daemon::stats::DaemonMetrics::new(),
+            )),
         )
         .await
         .expect("webhook ghost starts");
@@ -1604,8 +1602,9 @@ mod tests {
             alert_msg,
             GhostTrigger::Scheduled,
             false,
-            crate::daemon::stats::GhostSlot::try_claim(crate::daemon::stats::global().clone(), 0)
-                .unwrap(),
+            crate::daemon::stats::GhostSlot::claim(std::sync::Arc::new(
+                crate::daemon::stats::DaemonMetrics::new(),
+            )),
         )
         .await
         .expect("scheduled ghost starts");

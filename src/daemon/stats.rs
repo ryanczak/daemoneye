@@ -421,9 +421,9 @@ pub enum GhostEnd {
     Failed,
 }
 
-/// One ghost run's concurrency slot, claimed by `inc_ghosts_launched` in
-/// `start_session_with_config` (or directly via [`GhostSlot::claim`]) and
-/// released exactly once, however the run ends — `Ok`, `Err`, or the run's
+/// One ghost run's concurrency slot, reserved by [`GhostSlot::try_claim`]
+/// (through `reserve_ghost_slot`) at the spawn site's capacity check, or
+/// claimed unconditionally by [`GhostSlot::claim`], and released exactly once, however the run ends — `Ok`, `Err`, or the run's
 /// future being dropped.
 pub struct GhostSlot {
     metrics: Option<Arc<DaemonMetrics>>,
