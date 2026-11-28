@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 
 use base64::Engine as _;
+#[cfg(test)]
 use base64::engine::general_purpose::STANDARD;
+use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 
 // ── The five states ──────────────────────────────────────────────────────---
 
@@ -176,10 +178,15 @@ fn control_free(text: &str) -> bool {
         .all(|c| !c.is_control() && !('\u{80}'..='\u{9f}').contains(&c))
 }
 
-/// Standard base64 with optional padding, then the decoded limits and the
-/// control rule.
+/// Standard base64, padding optional (programs commonly emit unpadded), then
+/// the decoded limits and the control rule.
+const B64: GeneralPurpose = GeneralPurpose::new(
+    &base64::alphabet::STANDARD,
+    GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
+);
+
 fn decode_field(raw: &str, decoded_limit: usize) -> Option<String> {
-    let text = String::from_utf8(STANDARD.decode(raw).ok()?).ok()?;
+    let text = String::from_utf8(B64.decode(raw).ok()?).ok()?;
     (control_free(&text) && text.len() <= decoded_limit).then_some(text)
 }
 
@@ -611,6 +618,16 @@ mod tests {
         };
         assert_eq!(title.as_deref(), Some("abc"));
         assert_eq!(msg.as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn program_status_accepts_truly_unpadded_base64() {
+        // `YWI` is `ab` unpadded; its padded form is `YWI=`.
+        let r = status("state=done:title=YWI");
+        let Report::Status { title, .. } = r else {
+            panic!("expected a status report")
+        };
+        assert_eq!(title.as_deref(), Some("ab"), "unpadded base64 must decode");
     }
 
     #[test]

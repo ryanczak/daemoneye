@@ -1,7 +1,7 @@
 # Phase 14 — input-decoding
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-27
 **Depends on:** 13
 **Estimated diff:** ~150 lines
@@ -172,3 +172,147 @@ Write the paste payloads as byte vectors or `b"..."` literals, using
 ## Update Log
 
 <!-- entries below this line -->
+
+### Update — 2026-11-27 23:28 (started; task 1 breakdown)
+
+Work has begun. Status flipped to `in-progress`; the six new tests are written
+and run red.
+
+Numbered task list:
+
+1. ~~Write the six tests~~ and run them red — done, see below.
+2. Remove dead `AsyncStdin::read_line` (C11); verify `grep -c 'pub async fn
+   read_line' src/cli/input/tty.rs` prints 0.
+3. `read_sgr_mouse`: checked `u16` accumulation (`checked_mul`/`checked_add`),
+   `u8::try_from` for the button; overflow / >255 → malformed → `None`
+   (C23c).
+4. `read_bracketed_paste`: push every byte, after each push check whether the
+   buffer ends with `ESC[201~`; truncate and return — keeps inner `ESC[` and
+   the byte after a bare ESC (C23c).
+5. `decode_field`: `GeneralPurpose::new(&alphabet::STANDARD,
+   GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent))`
+   as a `const` engine (C17).
+6. Re-run the six tests → 6 passed; then acceptance-criteria commands, mutation
+   run, gates, evidence entry, commit.
+
+Red run (step 2 of the edit order, pasted verbatim from the tool result):
+
+```
+---- cli::input::tty::tests::read_key_sgr_mouse_with_an_overflowing_coordinate_is_ignored stdout ----
+
+thread 'cli::input::tty::tests::read_key_sgr_mouse_with_an_overflowing_coordinate_is_ignored' (2098435) panicked at src/cli/input/tty.rs:324:47:
+attempt to multiply with overflow
+
+---- cli::input::tty::tests::read_key_bracketed_paste_keeps_an_inner_escape_sequence stdout ----
+
+thread 'cli::input::tty::tests::read_key_bracketed_paste_keeps_an_inner_escape_sequence' (2098432) panicked at src/cli/input/tty.rs:802:9:
+an inner escape sequence must be kept verbatim, got: Some(Paste("a \u{1b}1m b"))
+
+---- cli::input::tty::tests::read_key_bracketed_paste_keeps_the_byte_after_a_bare_escape stdout ----
+
+thread 'cli::input::tty::tests::read_key_bracketed_paste_keeps_the_byte_after_a_bare_escape stdout ----' (2098433) panicked at src/cli/input/tty.rs:818:9:
+the byte after a bare ESC inside a paste must be kept, got: Some(Paste("a \u{1b} b"))
+
+---- cli::input::tty::tests::read_key_sgr_mouse_with_an_overflowing_field_is_ignored stdout ----
+
+thread 'cli::input::tty::tests::read_key_sgr_mouse_with_an_overflowing_field_is_ignored' (2098436) panicked at src/cli/input/tty.rs:315:47:
+attempt to multiply with overflow
+
+---- cli::input::tty::tests::read_key_sgr_mouse_with_a_button_past_u8_is_ignored stdout ----
+
+thread 'cli::input::tty::tests::read_key_sgr_mouse_with_a_button_past_u8_is_ignored' (2098434) panicked at src/cli/input/tty.rs:785:9:
+assertion `left == right` failed: a button code above 255 must yield the ignore value, not truncate
+  left: Some(Mouse { button: 44, col: 0, row: 0, pressed: true })
+ right: Some(Char('\0'))
+ (x2)
+failures:
+    cli::input::tty::tests::read_key_bracketed_paste_keeps_an_inner_escape_sequence
+    cli::input::tty::tests::read_key_bracketed_paste_keeps_the_byte_after_a_bare_escape
+    cli::input::tty::tests::read_key_sgr_mouse_with_a_button_past_u8_is_ignored
+    cli::input::tty::tests::read_key_sgr_mouse_with_an_overflowing_coordinate_is_ignored
+    cli::input::tty::tests::read_key_sgr_mouse_with_an_overflowing_field_is_ignored
+    shell::program_status::tests::program_status_accepts_truly_unpadded_base64
+
+test result: FAILED. 0 passed; 6 failed; 0 ignored; 0 measured; 3317 filtered out; finished in 0.00s
+```
+
+
+### Update — 2026-11-27 23:50 (end-to-end verification)
+
+**Fixes applied** (in `src/cli/input/tty.rs` and `src/shell/program_status.rs`):
+
+1. **C11** — dead `AsyncStdin::read_line` deleted. `grep -c 'pub async fn
+   read_line' src/cli/input/tty.rs` → `0`.
+2. **C23c (mouse)** — `cb`/`cx`/`cy` accumulate with
+   `checked_mul(10)?.checked_add(digit)?` on `u16`; the button converts via
+   `u8::try_from(cb).ok()?` in a shared `mouse_key` helper. Overflow or a code
+   above 255 returns `None` → `read_key`'s ignore value. Valid sequences parse
+   exactly as before (all pre-existing mouse tests still pass).
+   `grep -cE '(cb|cx|cy) \* 10' src/cli/input/tty.rs` → `0`.
+3. **C23c (paste)** — `read_bracketed_paste` now pushes every byte and after
+   each push checks `ends_with(&END)` for the six `ESC[201~` bytes; on a match
+   it truncates the marker and returns. Inner `ESC[` sequences and the byte
+   after a bare ESC are kept verbatim; timeout and line-end normalisation
+   unchanged.
+4. **C17** — `decode_field` uses a `const B64: GeneralPurpose` engine on the
+   standard alphabet with `DecodePaddingMode::Indifferent`. `YWI` (unpadded
+   `ab`) now decodes; invalid characters and the control/length rules still
+   reject (`program_status_drops_bad_base64_and_control_characters` passes).
+
+**Step-3 green run** (pasted from the tool result):
+
+```
+test cli::input::tty::tests::read_key_sgr_mouse_with_an_overflowing_coordinate_is_ignored ... ok
+test cli::input::tty::tests::read_key_bracketed_paste_keeps_an_inner_escape_sequence ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 3317 filtered out; finished in 0.00s
+```
+
+**Mutation run** (checked conversion replaced by `button: cb as u8` in both the
+`M` and `m` arms, then reverted; pasted from the tool result):
+
+```
+---- cli::input::tty::tests::read_key_sgr_mouse_with_a_button_past_u8_is_ignored stdout ----
+
+thread 'cli::input::tty::tests::read_key_sgr_mouse_with_a_button_past_u8_is_ignored' (2102891) panicked at src/cli/input/tty.rs:759:9:
+assertion `left == right` failed: a button code above 255 must yield the ignore value, not truncate
+  left: Some(Mouse { button: 44, col: 0, row: 0, pressed: true })
+ right: Some(Char('\0'))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3322 filtered out; finished in 0.00s
+```
+
+The mutation was reverted (`git diff` on `tty.rs` shows the checked
+`mouse_key` path again) and the test passes against the restored code.
+
+**No test was removed** (`comm -23` over test names before vs. now, for both
+files) — empty output, no deleted tests:
+
+```
+comm-done
+```
+
+**Closed file list** — `git diff --stat <base>` names only `tty.rs`,
+`program_status.rs`, the phase doc, the milestone README, and `NEXT.md`:
+
+```
+ docs/dev/NEXT.md                                   |   2 +-
+ docs/dev/milestones/M41-correctness/README.md      |   2 +-
+ .../M41-correctness/phase-14-input-decoding.md     |  66 ++++++++-
+ src/cli/input/tty.rs                               | 160 ++++++++++++---------
+ src/shell/program_status.rs                        |  23 ++-
+ 5 files changed, 180 insertions(+), 73 deletions(-)
+```
+
+**Gate evidence** — each command run once, in separate tool calls:
+
+- `cargo fmt --all` — exit 0 (and `cargo fmt --all -- --check` clean).
+- `cargo build` — `Finished `dev` profile [unoptimized + debuginfo]
+  target(s) in 5.37s`, zero new warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings` —
+  `Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.36s`.
+- `cargo test` — lib suite `test result: ok. 3313 passed; 0 failed; 10
+  ignored; 0 measured; 0 filtered out` (exactly 3307 + 6), and every other
+  suite `ok` (2, 6, 19, 16, 45, 13, 8, 8, 0 passed; 0 failed).
+

@@ -67,18 +67,6 @@ impl AsyncStdin {
             }
         }
     }
-
-    /// Read a line (up to `\n` or `\r`, not included).  Works in both cooked
-    /// and raw terminal modes.
-    pub async fn read_line(&self) -> Option<String> {
-        let mut line = String::new();
-        loop {
-            match self.read_byte().await? {
-                b'\n' | b'\r' => return Some(line),
-                b => line.push(b as char),
-            }
-        }
-    }
 }
 
 /// Parsed key event from raw-mode terminal input.
@@ -312,7 +300,9 @@ async fn read_sgr_mouse(stdin: &AsyncStdin) -> Option<Key> {
     };
     loop {
         match timeout(Duration::from_millis(30), stdin.read_byte()).await {
-            Ok(Some(c @ b'0'..=b'9')) => cb = cb * 10 + (c - b'0') as u16,
+            Ok(Some(c @ b'0'..=b'9')) => {
+                cb = cb.checked_mul(10)?.checked_add((c - b'0') as u16)?;
+            }
             Ok(Some(b';')) => break,
             _ => return None,
         }
@@ -321,7 +311,9 @@ async fn read_sgr_mouse(stdin: &AsyncStdin) -> Option<Key> {
     let mut cx: u16 = 0;
     loop {
         match timeout(Duration::from_millis(30), stdin.read_byte()).await {
-            Ok(Some(c @ b'0'..=b'9')) => cx = cx * 10 + (c - b'0') as u16,
+            Ok(Some(c @ b'0'..=b'9')) => {
+                cx = cx.checked_mul(10)?.checked_add((c - b'0') as u16)?;
+            }
             Ok(Some(b';')) => break,
             _ => return None,
         }
@@ -330,26 +322,25 @@ async fn read_sgr_mouse(stdin: &AsyncStdin) -> Option<Key> {
     let mut cy: u16 = 0;
     loop {
         match timeout(Duration::from_millis(30), stdin.read_byte()).await {
-            Ok(Some(c @ b'0'..=b'9')) => cy = cy * 10 + (c - b'0') as u16,
-            Ok(Some(b'M')) => {
-                return Some(Key::Mouse {
-                    button: cb as u8,
-                    col: cx.saturating_sub(1),
-                    row: cy.saturating_sub(1),
-                    pressed: true,
-                });
+            Ok(Some(c @ b'0'..=b'9')) => {
+                cy = cy.checked_mul(10)?.checked_add((c - b'0') as u16)?;
             }
-            Ok(Some(b'm')) => {
-                return Some(Key::Mouse {
-                    button: cb as u8,
-                    col: cx.saturating_sub(1),
-                    row: cy.saturating_sub(1),
-                    pressed: false,
-                });
-            }
+            Ok(Some(b'M')) => return mouse_key(cb, cx, cy, true),
+            Ok(Some(b'm')) => return mouse_key(cb, cx, cy, false),
             _ => return None,
         }
     }
+}
+
+/// A button code that does not fit in `u8` is malformed, not truncated.
+fn mouse_key(cb: u16, cx: u16, cy: u16, pressed: bool) -> Option<Key> {
+    let button = u8::try_from(cb).ok()?;
+    Some(Key::Mouse {
+        button,
+        col: cx.saturating_sub(1),
+        row: cy.saturating_sub(1),
+        pressed,
+    })
 }
 
 /// Read a bracketed paste: bytes between `ESC[200~` (already consumed) and `ESC[201~`.
@@ -360,46 +351,15 @@ async fn read_sgr_mouse(stdin: &AsyncStdin) -> Option<Key> {
 async fn read_bracketed_paste(stdin: &AsyncStdin) -> String {
     use tokio::time::{Duration, timeout};
     let mut paste_buf = Vec::new();
+    const END: [u8; 6] = [0x1b, b'[', b'2', b'0', b'1', b'~'];
     loop {
         match timeout(Duration::from_millis(50), stdin.read_byte()).await {
-            Ok(Some(0x1b)) => {
-                // Check for ESC[201~ (bracketed paste end)
-                match timeout(Duration::from_millis(10), stdin.read_byte()).await {
-                    Ok(Some(b'[')) => {
-                        let b2 = timeout(Duration::from_millis(10), stdin.read_byte()).await;
-                        let b3 = timeout(Duration::from_millis(10), stdin.read_byte()).await;
-                        let b4 = timeout(Duration::from_millis(10), stdin.read_byte()).await;
-                        let b5 = timeout(Duration::from_millis(10), stdin.read_byte()).await;
-                        if b2 == Ok(Some(b'2'))
-                            && b3 == Ok(Some(b'0'))
-                            && b4 == Ok(Some(b'1'))
-                            && b5 == Ok(Some(b'~'))
-                        {
-                            return normalise_paste_line_ends(&String::from_utf8_lossy(&paste_buf));
-                        }
-                        // Not the end sequence — push ESC and whatever we read back
-                        paste_buf.push(0x1b);
-                        if let Ok(Some(b)) = b2 {
-                            paste_buf.push(b);
-                        }
-                        if let Ok(Some(b)) = b3 {
-                            paste_buf.push(b);
-                        }
-                        if let Ok(Some(b)) = b4 {
-                            paste_buf.push(b);
-                        }
-                        if let Ok(Some(b)) = b5 {
-                            paste_buf.push(b);
-                        }
-                    }
-                    _ => {
-                        // Not ESC[, treat as bare ESC
-                        paste_buf.push(0x1b);
-                    }
-                }
-            }
             Ok(Some(b)) => {
                 paste_buf.push(b);
+                if paste_buf.ends_with(&END) {
+                    paste_buf.truncate(paste_buf.len() - END.len());
+                    return normalise_paste_line_ends(&String::from_utf8_lossy(&paste_buf));
+                }
             }
             _ => {
                 // Timeout — return what we have
@@ -750,6 +710,74 @@ mod tests {
                 pressed: false
             }),
             "lowercase-m terminator must yield pressed: false"
+        );
+    }
+
+    #[tokio::test]
+    async fn read_key_sgr_mouse_with_an_overflowing_field_is_ignored() {
+        let (stdin, write_file) = make_pipe_stdin();
+        write_bytes(&write_file, b"\x1b[<99999;1;1M").await;
+        let key = read_key_bounded(&stdin).await;
+        assert_eq!(
+            key,
+            Some(Key::Char('\0')),
+            "an overflowing button field must yield the ignore value"
+        );
+    }
+
+    #[tokio::test]
+    async fn read_key_sgr_mouse_with_an_overflowing_coordinate_is_ignored() {
+        let (stdin, write_file) = make_pipe_stdin();
+        write_bytes(&write_file, b"\x1b[<0;70000;1M").await;
+        let key = read_key_bounded(&stdin).await;
+        assert_eq!(
+            key,
+            Some(Key::Char('\0')),
+            "an overflowing coordinate must yield the ignore value"
+        );
+    }
+
+    #[tokio::test]
+    async fn read_key_sgr_mouse_with_a_button_past_u8_is_ignored() {
+        let (stdin, write_file) = make_pipe_stdin();
+        write_bytes(&write_file, b"\x1b[<300;1;1M").await;
+        let key = read_key_bounded(&stdin).await;
+        assert_eq!(
+            key,
+            Some(Key::Char('\0')),
+            "a button code above 255 must yield the ignore value, not truncate"
+        );
+    }
+
+    #[tokio::test]
+    async fn read_key_bracketed_paste_keeps_an_inner_escape_sequence() {
+        let (stdin, write_file) = make_pipe_stdin();
+        // ESC[200~ a ESC[1m b ESC[201~ — an inner CSI that is not the end marker.
+        let payload: Vec<u8> = vec![
+            0x1b, b'[', b'2', b'0', b'0', b'~', b'a', b' ', 0x1b, b'[', b'1', b'm', b' ', b'b',
+            0x1b, b'[', b'2', b'0', b'1', b'~',
+        ];
+        write_bytes(&write_file, &payload).await;
+        let key = read_key_bounded(&stdin).await;
+        assert!(
+            matches!(&key, Some(Key::Paste(s)) if s == "a \x1b[1m b"),
+            "an inner escape sequence must be kept verbatim, got: {key:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn read_key_bracketed_paste_keeps_the_byte_after_a_bare_escape() {
+        let (stdin, write_file) = make_pipe_stdin();
+        // ESC[200~ a ESC q b ESC[201~ — ESC followed by something other than '['.
+        let payload: Vec<u8> = vec![
+            0x1b, b'[', b'2', b'0', b'0', b'~', b'a', b' ', 0x1b, b'q', b' ', b'b', 0x1b, b'[',
+            b'2', b'0', b'1', b'~',
+        ];
+        write_bytes(&write_file, &payload).await;
+        let key = read_key_bounded(&stdin).await;
+        assert!(
+            matches!(&key, Some(Key::Paste(s)) if s == "a \x1bq b"),
+            "the byte after a bare ESC inside a paste must be kept, got: {key:?}"
         );
     }
 
