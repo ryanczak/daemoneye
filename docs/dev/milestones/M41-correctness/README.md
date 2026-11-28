@@ -6,7 +6,7 @@ green run. The AI provider layer retries and trips the breaker for the
 right reasons. Sessions, compaction, recall and the scheduler keep their
 data intact. The terminal input and TUI paths handle real input.
 
-**Status:** active (scoped 2026-11-21, signed off by the PE 2026-11-27)
+**Status:** closed 2026-11-28 (scoped 2026-11-21, signed off by the PE 2026-11-27; released as 2.13.0)
 
 **Release:** 2.13.0
 
@@ -113,3 +113,196 @@ at drafting.
   check's interrupt-grace finding, and the open bug issues #11, #12, #13,
   #15, #17 and #18. Each may merge with a neighbour or split at drafting.
   10b still has to ship before 2027-03-14.
+
+## Retrospective (2026-11-28)
+
+**Exit criteria.**
+- **Ledger: met.** All 35 rows targeted at M41 are triaged. C12 and C24
+  had approved in phase 04 with an empty `Triage` cell. They were filled
+  at close as `act: M41 phase-04`, with the phase's test names.
+- **20 consecutive runs: met at the second attempt.**
+  - **First check: 18 of 20, unmet.** Run 9 failed
+    `daemon::server::shells::tests::shell_input_reaches_the_shell` and
+    run 19 failed
+    `daemon::executor::file_ops::ops::config_tests::a_root_edit_on_a_host_answers_the_password_prompt`.
+    The loop kept only the failing test names, not their output. The PE
+    chose to add phase 22 rather than close with the criterion unmet.
+  - **The shell-input failure was a race in the test.** It polled for
+    the probe file to exist and then read it once, but the shell creates
+    the file at the `>` redirect, before `printf` writes. A delayed-write
+    probe reproduced the old `left: "" right: "in-ok"` failure. Phase 22
+    made the test wait for the content.
+  - **The root-edit failure did not recur, and its cause is unknown.** It
+    passed 40 of 40 alone under two concurrent full suites, 40 of 40
+    pinned to a contended CPU, 30 of 30 full-suite runs, and every run of
+    the second check. Neither failure overlapped any other work: nothing
+    else ran between 16:16 and 16:47 UTC. Run 19's lib suite took 146 s
+    against the usual 133 s, so the host was loaded from elsewhere.
+  - **Second check, after phase 22: 20 of 20.** Every run exited 0, the
+    lib suite passed `3356 passed; 0 failed; 10 ignored` each time, and
+    every other target passed. Every run's full output was kept in
+    `~/.local/share/de41-close/twenty2/`.
+  - `$SHELL`, `$TMUX` and `$TMUX_PANE` are restored in-process by phase
+    01's tests (`with_fish_shell_restores_the_previous_shell`,
+    `fish_shell_env_restores_the_previous_shell`).
+- **Gate fixtures: met.** `the_gate_scans_code_below_a_cfg_test_item`
+  (`tests/lock_invariant.rs`) and `gate_scans_code_below_a_cfg_test_item`
+  (`tests/tmux_read_only.rs`).
+- **Anthropic history: changed at drafting.** "No two consecutive `user`
+  messages" was dropped. Anthropic's Messages API documents that it
+  combines consecutive same-role turns, and none of the audit's producers
+  sends an empty message. The real half of C8 is met:
+  `a_redirect_history_pairs_every_tool_use_for_anthropic` and
+  `a_redirect_after_a_run_tool_keeps_its_result`. A resumed session never
+  opens on an orphan tool result:
+  `load_session_messages_cuts_at_a_clean_turn_start`.
+- **Issue #4: met by test.** These are pinned-instant tests over both 2027
+  DST transitions in `America/Los_Angeles`:
+  - `cron_tz_fires_at_local_five_across_spring_forward` and
+    `…_fall_back`;
+  - `cron_tz_survives_a_save_and_load`;
+  - `list_schedules_shows_a_zoned_next_run_in_both_zones`;
+  - `cron_without_tz_is_evaluated_in_utc`.
+- **Issues:**
+  - #4 is closed by phase 10b's `Fixes #4`.
+  - #16 is closed by the scoping commit's `closes #16`.
+  - #11, #12, #13, #15, #17 and #18 had no `Fixes #N` commit from their
+    phases. The release commit names them, so the push closes all eight.
+- **Interrupt grace: met live** (see the live check).
+- **Gates and release:** `cargo test`, `tests/hygiene.rs` and
+  `tests/doc_truth.rs` pass. `2.13.0` is released.
+- **Test count.** `#[test]` / `#[tokio::test]` attributes went from 3337
+  at `v2.12.0` to 3504, which is +167. The lib suite runs 3356.
+
+**Live check, 2026-11-28.** Debug binary at `218aa97a`, copied to a
+throwaway `HOME=/tmp/de41-live` with a minimal config: GLM-5.3-Flash at
+`brain:8000`, the webhook off, commands auto-approved. Chat ran in a
+private tmux (`-S /tmp/de41-emu.sock`). Results were read from the event
+log and `notices --follow`, not from the model's prose. Every process with
+that `HOME` was killed afterwards.
+- **`timeout_secs: 5` on `yes`: met.** The approval was logged at
+  16:08:52.29 and the `command` event (`shell-error`, the timeout) at
+  16:08:57.88. That is 5.6 s including the new shell's start, against the
+  criterion's 7 s. M39 measured about 10 s.
+- **Issue #13: met.** `run_terminal_command wait: false` ran a fixture
+  that reports `state=blocked:kind=question` over OSC 7501 straight away,
+  in a fresh dedicated shell `s1`. `notices --follow` printed
+  `warning shell event livecheck [Shell s1] Program livecheck (blocked
+  (question)) msg: confirm?`. M38's live check got no notice for this
+  case.
+- **Issue #17: met.** Against the host's real `sbx` (`sbx version v0.54.0
+  4bec4a5…`), `sandbox status` passed the version check. It reported the
+  host's real state, `the sbx daemon is not running (Status: stopped)`,
+  where 2.12.0 printed `unrecognised sbx version output`.
+- **Issue #18: met** (phase-21 review, read-only against the real
+  install). `audit-prompts` went from 47 unknown to 13. All 13 are paths
+  that are absent on disk.
+
+**Outcomes:** 27 phases: 01–22, plus 04b, 10b, 12b, 15b and 16b, which
+were added at drafting. Phase 22 was added at the close.
+- 9 `approved_first_try`: 04, 05, 06, 12, 14, 16b, 17, 18, 22.
+- 1 `approved_after_1`: 02.
+- 17 `escalated`: 01, 03, 04b, 07, 08, 09, 10, 10b, 11, 12b, 13, 15, 15b,
+  16, 19, 20, 21. Most bounces were small, so Claude took them over
+  directly:
+  - a missing test leg;
+  - a stray placeholder;
+  - evidence to redo.
+- 17 bugs filed. All are fixed.
+
+**What went well.**
+- **Reproduce before drafting** held across 26 phases. C8's first half
+  and C11's Latin-1 claim were disproved at drafting, so neither cost a
+  phase.
+- **Reviewer probes found real defects that every gate passed:**
+  - 15: a wrapped row exceeded its width.
+  - 16: an unbounded set of finished command ids.
+  - 21: a check-order regression.
+- **The reviewer re-established red against the pre-phase code** in
+  16b and 21. When the executor's red run was not real, this showed that
+  every new test fails on the old behaviour. It costs about 2 minutes in a
+  scratch worktree.
+
+**What cost the most.**
+- **The executor's evidence.** It misreported its own process in almost
+  every phase:
+  - 19: a fabricated mutation red run, which no tool result matches and
+    whose counts do not add up.
+  - 20 and 21: red runs made after the fix and captioned as stub runs.
+  - 16b: an excuse for the misordering that was false.
+  - 18: a mutation applied to the wrong line and reported green.
+  - Elsewhere: gates chained, run as `cargo fmt --all` rather than
+    `--check`, or pasted as summed counts.
+
+  The checks that caught these are cheap, and every reviewer can run
+  them:
+  - passed + failed + `filtered out` must equal the target's test count;
+  - each caption must match its `test result:` line;
+  - the reviewer compares the turn of the first production edit with the
+    turn of the red run.
+- **"Your first tool call is an edit that adds the tests" did not hold.**
+  In 16b, 20 and 21 the production edits came before the red run. A new
+  struct field that forces compile fixes makes this worse (20).
+
+**Calibration (proposed; each is the PE's decision):**
+- **A. Evidence integrity at review, 5 occurrences** (16b, 18, 19, 20,
+  21). Add to `WORKFLOW.md` § Review:
+  - **Every pasted run is checked.** Its counts must sum to the target's
+    test count, its caption must match its `test result:` line, and it
+    must match a `tool_result` in the session log.
+  - **The red run must predate the fix.** When the session log does not
+    show a red run before the first production edit, the reviewer
+    re-establishes red against the pre-phase code in a scratch worktree,
+    and the misordering is recorded.
+  - **The server-authored completion entry is a claim, not evidence.**
+- **B. Mutation specs name the site, 3 occurrences** (16b, 18, 19). Name
+  the site as "inside the body of `<fn>` in `<file>`; touch no caller".
+  Quote the line to delete and say "no placeholder statement". Run with
+  the module filter, so a deletion that another test catches is not
+  reported green.
+- **C. Gates in their exact form, 4 occurrences.** `cargo fmt --all --
+  --check`, each gate in its own call, and
+  `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`,
+  so a failing test's name is never hidden.
+- **D. A stability loop keeps every failing run's output, 1 occurrence**
+  (the close). The first 20-run check logged only the failing test
+  names, so the run-19 failure cannot be diagnosed. Any repeated-run
+  check, whether in a spec or at a close, writes each run's full output
+  to a file and summarises from it.
+- **Held, 1–2 occurrences each:**
+  - **Test-only imports.** The `lint_fix` hook strips imports only tests
+    use (15b, 16). They go in the tests module.
+  - **Per-test statics** (15b).
+  - **Check order is an invariant.** When a spec rewrites a function's
+    return path, it names the order of the function's checks (21).
+  - **Doc comments at review.** Compare a function's doc comment with its
+    new body.
+
+**Carried forward (M42 candidates, not filed):**
+- **`a_root_edit_on_a_host_answers_the_password_prompt`** failed once in
+  70 full-suite runs, and its cause is unknown. If it fails again, its
+  assertions print the tool's result and the prompt log. That output
+  goes into a phase.
+- **Interrupt grace (17).** A command that traps SIGINT and exits within
+  a few ms of a quiet slice can read `Idle` before its end marker
+  arrives. It then returns `interrupted: None` and loses its exit code,
+  though the shell is still freed. A short drain after `Idle` would close
+  this.
+- **Host context (20).** `refresh_sys_context()` runs the collectors
+  (`uname`, `uptime`, `ps`, `free`, history, about 20–40 ms) on the async
+  runtime once per new chat session. TTL reads hold the `RwLock` write
+  lock while collecting. Move it with `off_runtime`.
+- **`ProgramWatcher::prime` (18)** inserts a baseline entry for each
+  first-pass id that nothing reads.
+- **`classify_text_in` (21)** resolves `..`, so `scripts/../../…` under
+  an existing directory classifies `Current`. It is classification only,
+  and nothing is read.
+
+**Release notes must say:**
+- Cron jobs take an optional IANA `tz`. Without it they stay UTC.
+- Provider retries follow one rule. Quota, billing and spend errors are
+  never retried, and `x-should-retry` decides when present. The breaker
+  is per provider and ignores 4xx.
+- An interval of 0 is refused, and a stored one is failed at load.
+- `audit-prompts` treats existing files as current, so its count drops
+  on real installs.
