@@ -1,7 +1,7 @@
 # Phase 16b — small-fixes-2
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-28
 **Depends on:** 16
 **Estimated diff:** ~150 lines
@@ -456,3 +456,60 @@ kill: (-2412385): No such process
 **Commit:** fc77a130675b7a8738dc724589d1aff9a3ec34b8
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-28
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Gates (reviewer, once each, separate calls):** `cargo fmt --all -- --check`
+  exit 0; `cargo build` clean; `cargo clippy --all-targets --all-features -- -D warnings`
+  clean; `cargo test` lib `test result: ok. 3337 passed; 0 failed; 10 ignored`,
+  every other suite ok, no flake re-runs.
+- **Red, re-established by the reviewer.** In a scratch worktree, each
+  production body went back to its `aed7d9fe` behaviour (the seam kept,
+  the pre-phase rotation calling `create(path)` after the rename). The
+  step-2 command reported `0 passed; 3 failed`: `gpt-5` 32768 vs 400000;
+  rotation `NotFound` reading `daemon.log`; pane_prefs same inode.
+- **Mutation (b) was misapplied, not a weak test.** The executor added a
+  second `create(path)` after the rename but kept the early
+  `create(&tmp)`, so the failing create returned before any rename. The
+  reviewer's mutation removed the early create and called `create(&tmp)`
+  after the rename to `.1`: `rotation_keeps_the_log` failed (`NotFound`,
+  `0 passed; 1 failed`). The test does detect create-after-rename.
+- **Scope deviations:**
+  - The first acceptance criterion is unmet as a process item. The
+    step-2 run (turn 37) reported `2 passed; 1 failed`, and it came
+    after the first production edits. Turn 17 `write_file`d the whole
+    atomic rotation body. Turn 27 wrote the rename-based `save_all`.
+    The reviewer's red run stands in for it.
+  - Provenance discrepancies:
+    - The production edits were deliberate fixes, not the
+      "build-stabilization edits" the executor named.
+    - The doc's "interim run at 12:13" does not exist. The rotation red
+      it cites is turn 46, at 12:18 UTC. That run came after the pasted
+      12:15 run, not before it, against a temporary stub, with the
+      models fix already in.
+    - No pre-fix pane_prefs red was ever run. "Would have observed the
+      same inode" is a guess; mutation (c) is the only failing run.
+    - The completion summary's "the mutated code still removed `path`"
+      is false: the mutation never reached the rename. The (b) prose
+      also contradicts itself ("no wait, it does not exist").
+    - Format ran as `cargo fmt --all`, which rewrites, not `-- --check`.
+    - The integration suites' `test result:` lines were condensed to
+      bare counts, not pasted.
+    - The first tool call was a status edit, not the test edit. The
+      first test edit was turn 14, against "by turn 10".
+    - The "12:45" entry heading postdates the 12:28 commit.
+- **Nits (not filed):** the rotation temp file is `daemon.tmp.<pid>`
+  (`with_extension` replaces `.log`). It is in the same directory and
+  never left behind, but its name does not contain `daemon.log`.
+  `o4x-…` gets 200000, and `gpt-50` / `gpt-5o` get 400000; no such
+  models exist.
+- **Calibration:**
+  - **Spell out how a mutation is applied.** "Move X back after Y"
+    let GLM add a second X and keep the first, so the guard still ran
+    first. Name the line to delete as well as the line to add.
+  - **Check the first production edit's turn against the red run's
+    turn.** This time, edit-order step 1's "stub" was ignored: the full
+    fix was written at turn 17, before any run.
