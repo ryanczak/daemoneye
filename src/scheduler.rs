@@ -283,10 +283,22 @@ fn fail_zero_interval_job(mut job: ScheduledJob) -> ScheduledJob {
         log::warn!(
             "Scheduled job '{}' ({}) has an interval of 0; it can never fire and is marked failed",
             job.name,
-            &job.id[..8]
+            crate::util::truncate_chars(&job.id, 8)
         );
     }
     job
+}
+
+/// Write `bytes` to a new file at `path` and `sync_all` it, so the rename
+/// that follows can never publish an empty or partial store.
+fn write_synced(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let mut file =
+        std::fs::File::create(path).with_context(|| format!("writing {}", path.display()))?;
+    file.write_all(bytes)
+        .with_context(|| format!("writing {}", path.display()))?;
+    file.sync_all()
+        .with_context(|| format!("syncing {}", path.display()))
 }
 
 fn patch_zero_interval_jobs(jobs: Vec<ScheduledJob>) -> Vec<ScheduledJob> {
@@ -360,14 +372,16 @@ impl ScheduleStore {
             serde_json::to_string_pretty(&*jobs)?
         };
         let tmp = self.path.with_extension(format!("tmp.{}", Uuid::new_v4()));
-        std::fs::write(&tmp, &json).with_context(|| format!("writing {}", tmp.display()))?;
-        if let Err(e) = std::fs::File::open(&tmp).and_then(|f| f.sync_all()) {
+        let written = write_synced(&tmp, json.as_bytes()).and_then(|()| {
+            std::fs::rename(&tmp, &self.path)
+                .with_context(|| format!("renaming {} → {}", tmp.display(), self.path.display()))
+        });
+        if written.is_err() {
+            // Every save picks a fresh temp name, so a failed one must clean
+            // up after itself or the leftovers pile up (bug-10-1).
             let _ = std::fs::remove_file(&tmp);
-            return Err(e).with_context(|| format!("syncing {}", tmp.display()));
         }
-        std::fs::rename(&tmp, &self.path)
-            .with_context(|| format!("renaming {} → {}", tmp.display(), self.path.display()))?;
-        Ok(())
+        written
     }
 
     /// Add a new job and persist.
@@ -392,7 +406,7 @@ impl ScheduleStore {
             "Added scheduled job '{}' [{}] (ID: {})",
             name,
             kind,
-            &id[..8]
+            crate::util::truncate_chars(&id, 8)
         );
         crate::daemon::stats::inc_schedules_created();
         Ok(id)
@@ -416,7 +430,7 @@ impl ScheduleStore {
             log::info!(
                 "Permanently deleted scheduled job '{}' (ID: {})",
                 name,
-                &id[..8]
+                crate::util::truncate_chars(id, 8)
             );
             crate::daemon::stats::inc_schedules_deleted();
         }
@@ -439,7 +453,11 @@ impl ScheduleStore {
         }
         if found {
             self.save()?;
-            log::info!("Cancelled scheduled job '{}' (ID: {})", name, &id[..8]);
+            log::info!(
+                "Cancelled scheduled job '{}' (ID: {})",
+                name,
+                crate::util::truncate_chars(id, 8)
+            );
         }
         Ok(found)
     }
@@ -545,7 +563,7 @@ impl ScheduleStore {
         log::info!(
             "Job '{}' (ID: {}) finished. Status: {}",
             job_name,
-            &id[..8.min(id.len())],
+            crate::util::truncate_chars(id, 8),
             new_status_str
         );
         if let Err(e) = self.save() {
@@ -573,7 +591,7 @@ impl ScheduleStore {
         log::warn!(
             "Job '{}' (ID: {}) failed terminally: {}",
             job_name,
-            &id[..8.min(id.len())],
+            crate::util::truncate_chars(id, 8),
             msg
         );
         if let Err(e) = self.save() {
@@ -1526,6 +1544,66 @@ mod tests {
         }
     }
 
+    /// A hand-edited store can hold any id: the load-time warning must not
+    /// byte-slice it (bug-10-1). Warn level is raised so the `log::warn!`
+    /// arguments are evaluated, as they are in the daemon.
+    #[test]
+    fn loaded_zero_interval_job_with_a_short_id_does_not_panic() {
+        let (_home, _dir) = crate::test_home();
+        log::set_max_level(log::LevelFilter::Warn);
+        let path = std::env::temp_dir().join(format!("de_test_{}.json", Uuid::new_v4()));
+        let now = Utc::now().to_rfc3339();
+        let job = |id: &str| {
+            format!(
+                r#"{{"id": "{id}", "name": "z-{id}",
+                    "kind": {{"type": "Every", "interval_secs": 0, "next_run": "{now}"}},
+                    "action": {{"type": "Alert"}}, "runbook": null, "status": "Pending",
+                    "created_at": "{now}", "last_run": null}}"#
+            )
+        };
+        std::fs::write(&path, format!("[{}, {}]", job("x"), job("aéééé"))).unwrap();
+
+        let store = ScheduleStore::load_or_create(path.clone());
+        let _ = std::fs::remove_file(&path);
+        let jobs = store.expect("a short id loads").list();
+        assert_eq!(jobs.len(), 2);
+        for j in &jobs {
+            assert!(
+                matches!(j.status, JobStatus::Failed(_)),
+                "{} is failed: {:?}",
+                j.id,
+                j.status
+            );
+        }
+    }
+
+    /// A save whose rename fails removes its own temp file: every save
+    /// picks a fresh name, so a leftover would pile up (bug-10-1).
+    #[test]
+    fn a_failed_rename_leaves_no_temp_file() {
+        let (_home, _dir) = crate::test_home();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("schedules.json");
+        let store = ScheduleStore::load_or_create(path.clone()).unwrap();
+        // A non-empty directory at the store's path: the rename fails.
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("keep"), "x").unwrap();
+
+        let later = Utc::now() + chrono::Duration::seconds(600);
+        assert!(
+            store.add(every_job("r", 60, later)).is_err(),
+            "the save fails"
+        );
+
+        let stray: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("schedules") && n.contains(".tmp"))
+            .collect();
+        assert!(stray.is_empty(), "no temp file is left: {stray:?}");
+    }
+
     #[test]
     fn concurrent_saves_all_succeed() {
         let (store, path) = tmp_store();
@@ -1564,7 +1642,7 @@ mod tests {
             .filter(|e| {
                 let name = e.file_name();
                 let name = name.to_string_lossy();
-                name.starts_with(stem) && name.ends_with(".tmp")
+                name.starts_with(stem) && name.contains(".tmp")
             })
             .count();
         assert_eq!(stray, 0, "no temp file is left next to the store");
