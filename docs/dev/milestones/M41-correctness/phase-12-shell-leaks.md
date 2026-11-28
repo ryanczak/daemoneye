@@ -1,7 +1,7 @@
 # Phase 12 — shell-leaks
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-27
 **Depends on:** 11
 **Estimated diff:** ~150 lines
@@ -166,3 +166,143 @@ in the registry when the command cannot start on it.
 ## Update Log
 
 <!-- entries below this line -->
+
+### Update — 2026-11-28 05:20 (started)
+
+Beginning phase 12 (shell-leaks). Plan:
+
+1. Write the two red tests
+   (`new_shell_target_removes_the_record_when_readiness_never_arrives` in
+   `shell_exec_tests.rs`, `bg_start_removes_the_dedicated_shell_when_the_command_cannot_be_sent`
+   in `bg_shell.rs`), run them together, confirm **2 failed**.
+2. Fix: `resolve_target_shell` takes the readiness timeout as a parameter
+   (production caller passes `SHELL_READY_TIMEOUT`); its `ShellTarget::New`
+   branch removes the record before returning the readiness error; the
+   bg fix adds the `finish_start` `spawn_command`-failure rollback (close
+   best-effort, record removed, error returned with the shell named).
+3. Re-run the step-2 command: **2 passed**. Then the acceptance-criteria
+   commands and the four gates, one Update Log entry each where the spec
+   says so.
+
+### Update — 2026-11-28 05:22 (breakdown)
+
+Numbered task list:
+
+1. **Write the two red tests and run them together** — done (below).
+   `new_shell_target_removes_the_record_when_readiness_never_arrives`
+   lives in `shell_exec_tests.rs` and calls `resolve_target_shell` with
+   today's arguments (so it waited the full 15 s `SHELL_READY_TIMEOUT`
+   for this one red run, as the edit order allows);
+   `bg_start_removes_the_dedicated_shell_when_the_command_cannot_be_sent`
+   lives in `bg_shell.rs` and drives `start_background_with` with an
+   injected spawn closure that serves exactly one `Status` round-trip
+   then drops the listener and removes the socket, so `await_ready`
+   succeeds and the following `spawn_command` connect fails.
+2. **The fix** — `resolve_target_shell` gains a `ready_timeout: Duration`
+   parameter (the production caller in `run_in_shell_core` passes
+   `SHELL_READY_TIMEOUT`), its `ShellTarget::New` branch removes the
+   spawned record and returns the readiness error with the
+   "never became ready" context the other rollbacks use, and the test
+   switches to a 50 ms timeout. The bg fix: on `spawn_command` failure
+   in `finish_start`, best-effort `close_or_term` to the shell's host
+   (failure ignored), remove the record, and return the error with
+   context naming the shell.
+3. **Re-run the step-2 command** — must report 2 passed.
+4. **Acceptance criteria** — the mutation run on the `finish_start`
+   failure path, the no-test-removed `comm` check, the count check
+   (exactly 3300 lib tests), the closed-file-list diff check.
+5. **Capture the evidence** — the four gates, four separate tool calls,
+   pasted into a new Update Log entry; commit.
+
+The red run, verbatim (`cargo test --lib -- new_shell_target_removes_the_record bg_start_removes_the_dedicated_shell`, before any production edit):
+
+```text
+running 2 tests
+test daemon::executor::bg_shell::tests::bg_start_removes_the_dedicated_shell_when_the_command_cannot_be_sent ... FAILED
+test daemon::executor::shell_exec::tests::new_shell_target_removes_the_record_when_readiness_never_arrives ... FAILED
+
+failures:
+
+---- daemon::executor::bg_shell::tests::bg_start_removes_the_dedicated_shell_when_the_command_cannot_be_sent stdout ----
+
+thread 'daemon::executor::bg_shell::tests::bg_start_removes_the_dedicated_shell_when_the_command_cannot_be_sent' (1920868) panicked at src/daemon/executor/bg_shell.rs:928:9:
+the dedicated shell's record must be removed when the command cannot be sent, not left as a live shell holding the cap and, on the sandboxed path, pinning the sandbox
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- daemon::executor::shell_exec::tests::new_shell_target_removes_the_record_when_readiness_never_arrives stdout ----
+
+thread 'daemon::executor::shell_exec::tests::new_shell_target_removes_the_record_when_readiness_never_arrives' (1920869) panicked at src/daemon/executor/shell_exec_tests.rs:1533:5:
+the error must say the shell never became ready, the way the other rollbacks word it: shell host at /tmp/.tmpvXgKP1/.daemoneye/var/run/shells/s0.sock did not become ready before Instant { tv_sec: 988499, tv_nsec: 396092841 }
+ (x2)
+failures:
+    daemon::executor::bg_shell::tests::bg_start_removes_the_dedicated_shell_when_the_command_cannot_be_sent
+    daemon::executor::shell_exec::tests::new_shell_target_removes_the_record_when_readiness_never_arrives
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 3308 filtered out; finished in 15.02s
+```
+
+Both tests failed for the intended reasons: the shell_exec test got
+today's readiness error with no rollback (record stayed — the registry
+assert would also have fired had the wording matched), and the bg test
+left the dedicated record in the registry.
+
+### Update — 2026-11-28 05:40 (end-to-end verification)
+
+Mutation run — with an edit, the record removal was deleted from the
+`finish_start` failure path (`src/daemon/executor/bg_shell.rs`), and the
+targeted test was run once. Verbatim output of
+`cargo test --lib bg_start_removes_the_dedicated_shell`:
+
+```text
+the dedicated shell's record must be removed when the command cannot be sent, not left as a live shell holding the cap and, on the sandboxed path, pinning the sandbox
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+ (x2)
+failures:
+    daemon::executor::bg_shell::tests::bg_start_removes_the_dedicated_shell_when_the_command_cannot_be_sent
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3309 filtered out; finished in 0.00s
+```
+
+The mutation was then undone with an edit (the removal is back), and
+`git diff --stat` confirms only the closed file list plus the milestone
+README and this doc changed:
+
+```text
+ docs/dev/milestones/M41-correctness/README.md      |  2 +-
+ .../M41-correctness/phase-12-shell-leaks.md        | 81 ++++++++++++++++++-
+ src/daemon/executor/bg_shell.rs                    | 94 +++++++++++++++++++++-
+ src/daemon/executor/shell_exec.rs                  | 37 +++++++--
+ src/daemon/executor/shell_exec_tests.rs            | 36 +++++++++
+ 5 files changed, 242 insertions(+), 8 deletions(-)
+```
+
+No test was removed — the `comm` check prints nothing:
+
+```text
+$ for f in src/daemon/executor/shell_exec_tests.rs src/daemon/executor/bg_shell.rs; do LC_ALL=C comm -23 <(git show 7c1171fb:$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u); done; echo comm_done
+comm_done
+```
+
+Step-3 re-run of the red pair, now green (`cargo test --lib -- new_shell_target_removes_the_record bg_start_removes_the_dedicated_shell`):
+
+```text
+running 2 tests
+test daemon::executor::bg_shell::tests::bg_start_removes_the_dedicated_shell_when_the_command_cannot_be_sent ... ok
+test daemon::executor::shell_exec::tests::new_shell_target_removes_the_record_when_readiness_never_arrives ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 3308 filtered out; finished in 0.07s
+```
+
+Count check — the lib suite reports exactly 3300 passed (3298 + 2):
+
+```text
+test result: ok. 3300 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 151.37s
+```
+
+The four gates, each run once in its own tool call, after `cargo fmt --all`:
+
+- `cargo fmt --all` → exit 0 (no output).
+- `cargo build` → `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 12.56s` (no warnings).
+- `cargo clippy --all-targets --all-features -- -D warnings` → `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 16.13s` (no warnings).
+- `cargo test` → all ten `test result:` lines green; the lib suite is
+  `test result: ok. 3300 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 150.82s`, and the remaining targets total 117 passed, 0 failed.

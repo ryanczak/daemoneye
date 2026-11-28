@@ -240,7 +240,28 @@ async fn finish_start(
     let before = std::fs::metadata(crate::shell::resolve_cast(shell_id.as_str(), started_unix))
         .map(|m| m.len())
         .ok();
-    let handle = spawn_command(&socket, cmd, &marker_name, BACKGROUND_CMD_TIMEOUT).await?;
+    let handle = match spawn_command(&socket, cmd, &marker_name, BACKGROUND_CMD_TIMEOUT).await {
+        Ok(handle) => handle,
+        Err(e) => {
+            // No completion watcher will ever be started for this run, so
+            // nothing else closes the shell: its host would stay up and its
+            // dedicated record would stay live — counting against
+            // `max_per_owner` and, on the sandboxed path, pinning the sandbox
+            // from reaping. Roll back the way the spawn-then-ready paths do;
+            // a best-effort close whose own failure is not this error's story.
+            let _ = crate::shell::close_or_term(&socket, BACKGROUND_CMD_TIMEOUT).await;
+            with_shells(reg, |store| {
+                store.remove(shell_id.as_str());
+            });
+            return Err(e).with_context(|| {
+                format!(
+                    "background command could not be sent to shell {} at {}",
+                    shell_id.as_str(),
+                    socket.display()
+                )
+            });
+        }
+    };
     // The dedicated shell carries the command until `await_and_notify` sees
     // its outcome: the session counters' `background` is `dedicated &&
     // in_flight` over the registry (M37 live check — ⏳ never showed).
@@ -859,6 +880,77 @@ mod tests {
         assert!(
             record.dedicated,
             "the fresh record must be marked dedicated"
+        );
+    }
+
+    #[tokio::test]
+    async fn bg_start_removes_the_dedicated_shell_when_the_command_cannot_be_sent() {
+        let (_home, _dir) = crate::test_home();
+        let reg = ShellRegistry::default();
+        let owner = Owner::Chat("bg-send-leak".into());
+
+        // A host that becomes ready and then cannot take a command: the
+        // spawn closure binds and serves exactly one `Status` round-trip,
+        // then drops the listener and removes the socket file, so
+        // `await_ready` succeeds and the `spawn_command` connect that
+        // follows fails.
+        let result = start_background_with(&reg, owner, "echo GONE", 5, |id| async move {
+            let socket = socket_path(id.as_str());
+            std::fs::create_dir_all(socket.parent().expect("the socket has a parent"))
+                .expect("creating the socket dir");
+            let listener = bind(&socket).await.expect("binding the one-shot host");
+            let cast = crate::shell::cast_path(id.as_str(), 0);
+            std::fs::create_dir_all(cast.parent().expect("the cast has a parent"))
+                .expect("creating the logs dir");
+            let backend = PtyBackend::spawn("bash", &[], ROWS, COLS, 100, &cast, 0)
+                .expect("spawning the one-shot bash");
+            let lock = crate::daemon::instance::InstanceLock::acquire(&lock_path(id.as_str()))
+                .expect("holding the per-id instance lock");
+            tokio::spawn(async move {
+                let (stream, _) = listener.accept().await.expect("accepting one connection");
+                let (reader, mut writer) = stream.into_split();
+                let mut reader = tokio::io::BufReader::new(reader);
+                let mut line = String::new();
+                tokio::io::AsyncBufReadExt::read_line(&mut reader, &mut line)
+                    .await
+                    .expect("reading one request line");
+                let reply = crate::shell::encode(crate::shell::ShellResponse::Status {
+                    state: crate::shell::ShellState::Idle,
+                    rows: ROWS,
+                    cols: COLS,
+                    pid: std::process::id(),
+                    raw_mode: None,
+                    alt_screen: None,
+                    foreground: None,
+                    programs: Vec::new(),
+                })
+                .expect("encoding one Status reply");
+                tokio::io::AsyncWriteExt::write_all(&mut writer, reply.as_bytes())
+                    .await
+                    .expect("writing one Status reply");
+                tokio::io::AsyncWriteExt::flush(&mut writer)
+                    .await
+                    .expect("flushing the reply");
+                drop(lock);
+            });
+            std::mem::forget(backend);
+            std::mem::forget(cast);
+            Ok(())
+        })
+        .await;
+
+        let err = result.expect_err("a command that cannot be sent must Err");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("bg-send-leak") || msg.contains("shell s"),
+            "the error must name the shell: {msg}"
+        );
+        let guard = reg.try_lock().expect("registry test peek");
+        assert!(
+            guard.is_empty(),
+            "the dedicated shell's record must be removed when the command \
+                 cannot be sent, not left as a live shell holding the cap and, \
+                 on the sandboxed path, pinning the sandbox"
         );
     }
 

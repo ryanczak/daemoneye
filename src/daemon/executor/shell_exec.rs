@@ -26,6 +26,7 @@ use crate::shell::{
     spawn_for_on_host, which_ssh, with_shells,
 };
 use crate::shell::{CommandRecord, marked_inner_range};
+use anyhow::Context as _;
 use std::sync::atomic::AtomicUsize;
 
 /// Per-invocation sudo sentinel source for the PTY path: a fresh index per
@@ -310,13 +311,16 @@ fn pre_write(e: anyhow::Error) -> anyhow::Error {
 }
 
 /// Resolve the shell `(ShellId, socket_path)` from the requested `target`
-/// before anything is written to a PTY.
+/// before anything is written to a PTY. `ready_timeout` is how long a freshly
+/// spawned host may take to come up — the production caller passes
+/// `SHELL_READY_TIMEOUT`; a test passes a short one.
 async fn resolve_target_shell<F, Fut>(
     reg: &ShellRegistry,
     owner: Owner,
     max_per_owner: u32,
     target: &ShellTarget,
     host: crate::host::HostId,
+    ready_timeout: Duration,
     spawn: F,
 ) -> anyhow::Result<(ShellId, std::path::PathBuf)>
 where
@@ -325,7 +329,7 @@ where
 {
     match target {
         ShellTarget::Reuse => {
-            shell_for_owner(reg, owner, host, max_per_owner, SHELL_READY_TIMEOUT, spawn)
+            shell_for_owner(reg, owner, host, max_per_owner, ready_timeout, spawn)
                 .await
                 .map_err(pre_write)
         }
@@ -334,7 +338,22 @@ where
                 .await
                 .map_err(pre_write)?;
             let socket = socket_path(id.as_str());
-            await_ready(&socket, Instant::now() + SHELL_READY_TIMEOUT).await?;
+            if let Err(e) = await_ready(&socket, Instant::now() + ready_timeout).await {
+                // A record for a host that never came up would be listed and
+                // counted against `[shells] max_per_owner` as a live shell —
+                // the same leak `shell_for_owner` and `spawn_dedicated_for`
+                // roll back. Remove the record before the error is returned.
+                with_shells(reg, |store| {
+                    store.remove(id.as_str());
+                });
+                return Err(pre_write(e)).with_context(|| {
+                    format!(
+                        "shell {} never became ready at {} within {ready_timeout:?}",
+                        id.as_str(),
+                        socket.display()
+                    )
+                });
+            }
             Ok((id, socket))
         }
         ShellTarget::Existing(id) => {
@@ -499,8 +518,16 @@ where
     }
     let target = resolve_shell_target(shell).map_err(anyhow::Error::msg)?;
     let applied_timeout = applied_timeout_secs(timeout_secs);
-    let (id, socket) =
-        resolve_target_shell(reg, owner, max_per_owner, &target, host, spawn).await?;
+    let (id, socket) = resolve_target_shell(
+        reg,
+        owner,
+        max_per_owner,
+        &target,
+        host,
+        SHELL_READY_TIMEOUT,
+        spawn,
+    )
+    .await?;
     ensure_existing_shell_at_prompt(reg, &target).await?;
     if interactive || crate::daemon::utils::is_interactive_command(cmd) {
         // The command is launched, not run to completion: the bare command

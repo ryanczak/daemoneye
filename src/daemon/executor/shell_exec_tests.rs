@@ -1508,5 +1508,41 @@ fn fish_shell_env_restores_the_previous_shell() {
     }
 }
 
+#[tokio::test]
+async fn new_shell_target_removes_the_record_when_readiness_never_arrives() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("new-leak".into());
+
+    // The spawn succeeds without binding a socket, so only the readiness
+    // wait can fail — exactly the case the rollback exists for (the same
+    // shape `session_spawn_dedicated_for_removes_the_record_when_readiness_never_arrives`
+    // drives through `spawn_dedicated_for`).
+    let result = resolve_target_shell(
+        &reg,
+        owner,
+        5,
+        &ShellTarget::New,
+        crate::host::HostId::Local,
+        Duration::from_millis(50),
+        |_id| async { Ok(()) },
+    )
+    .await;
+
+    let err = result.expect_err("a host that never becomes ready must Err");
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("never became ready"),
+        "the error must say the shell never became ready, the way the other \
+             rollbacks word it: {msg}"
+    );
+    let guard = reg.try_lock().expect("registry test peek");
+    assert!(
+        guard.is_empty(),
+        "a record for a host that never came up must be removed before the \
+             error is returned, not left to count against max_per_owner"
+    );
+}
+
 #[path = "shell_exec_hosted_tests.rs"]
 mod hosted;
