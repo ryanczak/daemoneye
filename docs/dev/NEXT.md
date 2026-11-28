@@ -7,7 +7,7 @@ Architecture, then the MCP surface (M44) and Knowledge (M45). M40 (Security
 hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
 **Active phase:** [phase 22 flaky-shell-input](milestones/M41-correctness/phase-22-flaky-shell-input.md)
-(the 20-run exit criterion), `todo`, drafted 2026-11-28. Added at the close:
+(the 20-run exit criterion), `in-progress`, drafted 2026-11-28. Added at the close:
 the 20-run check came in at 18 of 20.
 - Phase 01, test-hazards: done (escalated). Closed Q9, Q10 and Q11.
 - Phase 02, gate-blind-spots: done (approved_after_1). Closed Q4 and Q5.

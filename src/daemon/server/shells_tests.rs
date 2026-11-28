@@ -473,7 +473,12 @@ async fn shell_input_reaches_the_shell() {
     );
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !probe.exists() && std::time::Instant::now() < deadline {
+    let mut content = String::new();
+    while std::time::Instant::now() < deadline {
+        content = std::fs::read_to_string(&probe).unwrap_or_default();
+        if content == "in-ok" {
+            break;
+        }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     assert!(
@@ -481,8 +486,7 @@ async fn shell_input_reaches_the_shell() {
         "the shell must have run what was typed: {probe:?}"
     );
     assert_eq!(
-        std::fs::read_to_string(&probe).unwrap_or_default(),
-        "in-ok",
+        content, "in-ok",
         "the typed command's output landed in the file"
     );
 

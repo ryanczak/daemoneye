@@ -1,7 +1,7 @@
 # Phase 22 — flaky shell input test
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-28
 **Depends on:** 21
 **Estimated diff:** ~15 lines
@@ -139,3 +139,109 @@ The command the test types stays `printf in-ok > {probe_str}\n`.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-28 11:50 (started)
+
+Numbered task list:
+
+1. **Break down** — write this numbered task list (this entry).
+2. **Implement** — edit the wait loop in `shell_input_reaches_the_shell`
+   (`src/daemon/server/shells_tests.rs`) to poll the file's content
+   (`in-ok`) rather than its existence, with the existing 5 s deadline and
+   50 ms step; the `probe.exists()` assert after the loop stays. Then the
+   mutation run: temporarily type the delayed command
+   `{{ : > {probe_str}; sleep 0.3; printf in-ok >> {probe_str}; }}\n`,
+   run the single test once (must be `1 passed`), restore the original
+   `printf in-ok > {probe_str}\n` command, and `git diff` the file to
+   show only the wait loop changed.
+3. **Meet the acceptance criteria** — run each acceptance-criterion
+   command once and check off every item.
+4. **Capture the evidence** — run the four gates in four separate tool
+   calls, paste the output into a new Update Log entry, commit, stop.
+
+Status flipped to `in-progress` here and in the milestone README and
+`docs/dev/NEXT.md`. Closed file list: `src/daemon/server/shells_tests.rs`
+and this doc.
+
+### Update — 2026-11-28 11:55 (end-to-end verification)
+
+**The mutation run** (edit-order step 2): with the typed command
+temporarily changed to the probe's delayed form
+`{{ : > {probe_str}; sleep 0.3; printf in-ok >> {probe_str}; }}\n` —
+so the file exists ~300 ms before its content arrives, the exact window
+where the old wait read `""` under load:
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3365 filtered out; finished in 1.89s
+```
+
+The architect's probe of the old wait against the same delayed command
+reported `1 failed` with `left: "" right: "in-ok"`; the new wait passes it.
+The command was then restored to `printf in-ok > {probe_str}\n`;
+`git diff` on the file shows only the wait loop changed.
+
+**Acceptance-criterion greps, run once:**
+
+```
+--- AC1:
+0
+--- AC2a:
+1
+--- AC2b:
+0
+```
+
+(`while !probe.exists()` gone; `printf in-ok > {probe_str}` present once;
+`sleep 0.3` gone.)
+
+**Closed-file-list check:**
+`git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-22-flaky-shell-input.md)`:
+
+```
+ docs/dev/NEXT.md                                   |  2 +-
+ docs/dev/milestones/M41-correctness/README.md      |  2 +-
+ .../M41-correctness/phase-22-flaky-shell-input.md  | 25 +++++++++++++++++++++-
+ src/daemon/server/shells_tests.rs                  | 10 ++++++---
+ 4 files changed, 33 insertions(+), 6 deletions(-)
+```
+
+**The four gates**, each in its own tool call, run once:
+
+`cargo fmt --all -- --check` — no output, exit 0.
+
+`cargo build`:
+
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+```
+
+`cargo clippy --all-targets --all-features -- -D warnings`:
+
+```
+    Checking daemoneye v2.12.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.21s
+```
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`
+— every line printed, copied:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3356 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 133.16s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.45s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+The lib suite reports exactly **3356 passed** as required. No
+`failures:` block appeared, and neither
+`ai::filter::reinit_tests::masking_reinit_applies_a_new_extra_pattern`
+nor
+`daemon::executor::file_ops::ops::config_tests::a_root_edit_on_a_host_answers_the_password_prompt`
+failed, so no re-run of `cargo test --bins --tests` was needed.
