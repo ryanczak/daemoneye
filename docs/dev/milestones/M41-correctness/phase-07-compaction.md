@@ -324,3 +324,131 @@ six-test first step: a spec-shape gap. Pre-injected facts and a pure
 first edit address it. It was not a repeated failure, so a takeover is
 not yet warranted.
 
+
+### Update — 2026-11-28 (task breakdown)
+
+Numbered task list, each line naming the acceptance item it closes:
+
+1. Write `chapter_line_prints_turns_not_epoch_ids` (epochs.rs) — closes "A
+   chapter line prints turns".
+2. Write `ledger_survives_a_reversed_turn_span` (epochs.rs) — closes "The
+   ledger arithmetic is checked".
+3. Write `ghost_compaction_ack_names_the_tail_first_turn` (ghost_ws.rs) —
+   closes "The acknowledgement names the real turn" (ghost caller).
+4. Write `background_epoch_one_starts_at_session_start` (background.rs) —
+   closes "Epoch 1 starts at the session start".
+5. Write `background_ack_names_the_tail_first_turn` (background.rs) —
+   closes "The acknowledgement names the real turn" (background caller).
+6. Write `background_compaction_uses_the_session_model_window`
+   (background.rs) — closes "The session's model sets the budget".
+7. One red run of all six — closes "the one red run is pasted".
+8. Production edits (snapshot fields, span_start, budget, ack turn,
+   render_context_block) — closes all six Required-behaviour items; verified
+   by re-running the step-7 command to 6 passed.
+9. Mutation run on the no-prior-epoch fallback — closes "One mutation run,
+   pasted as output".
+10. Grep gates (tail_first_turn literal, resolve_model(None), no test
+    removed, closed file list) — closes their four acceptance items.
+11. Four gates + lib-suite count (3254) — closes "Counts" and "All four
+    gates pass".
+
+### Update — 2026-11-28 (end-to-end verification)
+
+**Red run (edit-order step 7, before any production edit)** — `cargo test
+--lib -- background_epoch_one_starts_at_session_start
+background_compaction_uses_the_session_model_window
+background_ack_names_the_tail_first_turn
+ghost_compaction_ack_names_the_tail_first_turn
+chapter_line_prints_turns_not_epoch_ids
+ledger_survives_a_reversed_turn_span`:
+
+```
+---- daemon::context::epochs::tests::ledger_survives_a_reversed_turn_span stdout ----
+
+thread 'daemon::context::epochs::tests::ledger_survives_a_reversed_turn_span' (1599489) panicked at src/daemon/context/epochs.rs:388:21:
+attempt to subtract with overflow
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- daemon::context::ghost_ws::tests::ghost_compaction_ack_names_the_tail_first_turn stdout ----
+
+thread 'daemon::context::ghost_ws::tests::ghost_compaction_ack_names_the_tail_first_turn' (1599490) panicked at src/daemon/context/ghost_ws.rs:337:9:
+acknowledgement must not name turn 0: Continuing session — the context above covers everything before turn 0.
+
+---- daemon::context::background::tests::background_ack_names_the_tail_first_turn stdout ----
+
+thread 'daemon::context::background::tests::background_ack_names_the_tail_first_turn' (1599485) panicked at src/daemon/context/background.rs:772:13:
+acknowledgement must not name turn 0: Continuing session — the context above covers everything before turn 0.
+
+---- daemon::context::background::tests::background_compaction_uses_the_session_model_window stdout ----
+
+thread 'daemon::context::background::tests::background_compaction_uses_the_session_model_window' (1599486) panicked at src/daemon/context/background.rs:730:9:
+the small-window session must drop more messages: small 2 vs default 2
+
+---- daemon::context::background::tests::background_epoch_one_starts_at_session_start stdout ----
+
+thread 'daemon::context::background::tests::background_epoch_one_starts_at_session_start' (1599487) panicked at src/daemon/context/background.rs:685:9:
+assertion `left == right` failed: epoch 1 must start at the session start, not at now
+  left: 2026-11-28T00:31:01.795529244Z
+ right: 2026-11-27T23:31:01.795461815Z
+ (x2)
+failures:
+    daemon::context::background::tests::background_ack_names_the_tail_first_turn
+    daemon::context::background::tests::background_compaction_uses_the_session_model_window
+    daemon::context::background::tests::background_epoch_one_starts_at_session_start
+    daemon::context::epochs::tests::chapter_line_prints_turns_not_epoch_ids
+    daemon::context::epochs::tests::ledger_survives_a_reversed_turn_span
+    daemon::context::ghost_ws::tests::ghost_compaction_ack_names_the_tail_first_turn
+
+test result: FAILED. 0 passed; 6 failed; 0 ignored; 0 measured; 3258 filtered out; finished in 0.05s
+```
+
+**Mutation run** — reverted the no-prior-epoch fallback in `run_compaction`
+to `chrono::Utc::now()` via an edit, then `cargo test --lib
+background_epoch_one_starts_at_session_start`:
+
+```
+assertion `left == right` failed: epoch 1 must start at the session start, not at now
+  left: 2026-11-28T00:36:45.010369492Z
+ right: 2026-11-27T23:36:45.009904674Z
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+ (x2)
+failures:
+    daemon::context::background::tests::background_epoch_one_starts_at_session_start
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3263 filtered out; finished in 0.03s
+```
+
+The mutation was then undone with an edit; `git diff --stat` afterwards
+names only closed-list files plus the phase doc and milestone README.
+
+**Green re-run of the six** (same command as the red run):
+
+```
+test daemon::context::background::tests::background_ack_names_the_tail_first_turn ... ok
+test daemon::context::background::tests::background_compaction_uses_the_session_model_window ... ok
+test daemon::context::background::tests::background_epoch_one_starts_at_session_start ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 3258 filtered out; finished in 0.05s
+```
+
+**Grep gates:**
+- `grep -c '0, // tail_first_turn' src/daemon/context/background.rs` → `0`
+- `grep -c 'resolve_model(None).context_window()' src/daemon/context/background.rs` → `0`
+- no-test-removed comm loop over the four closed files → empty output
+  (nothing printed), exit 0.
+- `git diff --stat <phase-file-add-commit>` → milestone README, phase doc,
+  and the three context files only (`background.rs`, `epochs.rs`,
+  `ghost_ws.rs`).
+
+**Four gates (each run once, separately):**
+- `cargo fmt --all` → clean.
+- `cargo build` → `Finished \`dev\` profile [unoptimized + debuginfo]
+  target(s) in 7.49s`, zero new warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings` → `Finished
+  \`dev\` profile ... in 31.10s`, no diagnostics.
+- `cargo test` → lib suite `test result: ok. 3254 passed; 0 failed; 10
+  ignored` (3248 + 6 as pinned); remaining suites 2/6/19/16/45/13/8/8
+  passed, 0 failed.
+
+**Tree:** committed as `63573e63` (fix: background compaction uses session
+start, model window, and real tail turn); `git status --short` clean.
