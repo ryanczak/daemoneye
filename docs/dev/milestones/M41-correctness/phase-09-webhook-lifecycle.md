@@ -1,0 +1,192 @@
+# Phase 09 — webhook-lifecycle
+
+**Milestone:** M41 — Correctness & reliability
+**Status:** todo
+**Drafted:** 2026-11-27
+**Depends on:** 08
+**Estimated diff:** ~150 lines
+**Tags:** language=rust, kind=bugfix, size=s
+
+## Goal
+
+This phase closes audit rows **C6** and **A3**, and GitHub issue #16.
+
+On 2026-11-27 the architect probed `is_duplicate` with a scratch test,
+since reverted, using a 300 s window:
+- firing, then resolved, then firing for one fingerprint returned
+  `false`, `true`, `true`;
+- firing, then firing returned `false`, `true`.
+
+`supervise` restarts a task whenever it returns `Ok(())` and the daemon
+is not shutting down ("exited unexpectedly — restarting"), with up to
+30 s of backoff.
+
+1. **C6: a fast resolve is dropped as a duplicate.** `is_duplicate` in
+   `src/webhook/process.rs` keys its map on the fingerprint alone.
+   - A `resolved` alert that arrives within `[webhook] dedup_window_secs`
+     of its `firing` is discarded as a duplicate. The POST still returns
+     200.
+   - The alert then stays active in the registry and the status bar, and
+     no later message clears it.
+   - The reverse is also true: a re-fire soon after a resolve is
+     dropped.
+2. **A3: the webhook task keeps restarting a listener it has used up.**
+   `spawn_webhook_task` in `src/daemon/startup_tasks.rs` wraps an
+   `Option<TcpListener>` in `supervise`, which restarts its task after
+   the task exits.
+   - The first run `take()`s the listener.
+   - If `webhook::serve` ever returns, every restart finds `None`, logs
+     "listener was consumed", and exits.
+   - `supervise` then restarts it again, every 30 s, forever.
+   - A restarted `serve` would also call `register_ghost_trigger` again,
+     adding a second bus subscriber.
+
+## Required behaviour
+
+1. **Dedup suppresses repeats, not state changes.** An alert is a
+   duplicate only when **both** of these hold:
+   - the last alert seen for its fingerprint had the **same status**;
+   - that alert was seen inside the window.
+
+   A status change (firing → resolved, or resolved → firing) is never a
+   duplicate. The map records the latest status and time for each
+   fingerprint.
+   - Keying on `(fingerprint, status)` is **not** enough: firing,
+     resolved, firing inside one window would drop the second firing.
+   - Unchanged:
+     - the window clamp (1 to 86400 s);
+     - the 10,000-entry cap with oldest-first eviction;
+     - the `webhook_discarded` event on a duplicate.
+2. **The webhook server runs once, and is never restarted.** When
+   `serve` returns or panics:
+   - the daemon logs it at `error`;
+   - it records one `task_exited` event naming the task and the reason
+     (`returned`, `error`, or `panic`);
+   - the task ends.
+
+   If the daemon is shutting down, nothing is logged. Do this with a
+   small helper next to `supervise` in `src/daemon/mod.rs`, so it can be
+   tested without a socket: run a future once, report how it ended, and
+   never restart it. `spawn_webhook_task` no longer calls `supervise`.
+   - **Why not re-bind:** a bind failure is a duplicate-instance signal
+     and is fatal at startup (CLAUDE.md § Important Invariants), so the
+     daemon must not quietly retry it at runtime.
+3. **Unchanged:** every other `supervise` caller, `supervise` itself,
+   and the eager bind at startup.
+
+## Statement of work
+
+**Closed file list:**
+- `src/webhook/process.rs`;
+- `src/webhook/server.rs`, but only the `dedup` field's type in
+  `WebhookState`;
+- `src/daemon/mod.rs`;
+- `src/daemon/startup_tasks.rs`;
+- `src/webhook/parse.rs`, but only to add `Copy` to `AlertStatus`;
+- this doc.
+
+You may also edit `src/webhook/trigger.rs`, but only if its
+`WebhookState` construction no longer compiles.
+
+**Facts you need:**
+- `is_duplicate` and `InternalAlert` are covered by tests in
+  `process.rs`'s own test module.
+- **`InternalAlert` has no test builder in `process.rs`.** The
+  analogue is the `make` closure in `server.rs`'s
+  `alerts_over_the_cap_are_dropped_and_counted`; copy its shape.
+- **`is_duplicate` calls `log_event`, so hold a test home.**
+  `crate::test_home()` returns `(_home, _dir)`. Take it once per test:
+  it is not re-entrant.
+- **`AlertStatus` derives `Clone` and `PartialEq` but not `Copy`.** You
+  may add `Copy` in `src/webhook/parse.rs`; that one-word edit is
+  authorized.
+- **`supervise`'s own tests** (`supervise_restarts_on_panic` and its
+  neighbours in `src/daemon/mod.rs`) use
+  `#[tokio::test(start_paused = true)]` and an `AtomicU32` call
+  counter. Use the same pattern for the helper's tests.
+
+**Edit order:**
+1. **Your first tool call is an edit** adding the three dedup tests
+   below to `process.rs`'s test module. They compile against today's
+   code.
+2. **Run them once, together:**
+   `cargo test --lib -- a_resolve_inside_the_window_is_not_a_duplicate a_refire_after_a_resolve_is_not_a_duplicate a_repeated_status_inside_the_window_is_a_duplicate`
+   - It must report **2 failed, 1 passed**. The passing one is the
+     preservation test.
+   - Paste that run's failure list and its `test result:` line
+     verbatim.
+3. Fix the dedup, and run the same command again: **3 passed**.
+4. Add the helper's two tests. They fail to compile until the helper
+   exists; that is expected.
+5. Write the helper, switch `spawn_webhook_task` to it, and run
+   `cargo test --lib -- run_once_` to get **2 passed**.
+
+**Budget:** you have **1200 turns**; use them efficiently.
+
+## Tests
+
+| Test | File | Asserts | Today |
+|---|---|---|---|
+| `a_resolve_inside_the_window_is_not_a_duplicate` | `process.rs` | with one map and a 300 s window: a firing alert for `fp-a` is not a duplicate; then a resolved alert for `fp-a` is not a duplicate | red: the resolve is a duplicate |
+| `a_refire_after_a_resolve_is_not_a_duplicate` | `process.rs` | firing, resolved, then firing for `fp-a`: none of the three is a duplicate | red |
+| `a_repeated_status_inside_the_window_is_a_duplicate` | `process.rs` | firing then firing for `fp-a` → the second is a duplicate; resolved then resolved for `fp-b` → the second is a duplicate | green (preservation) |
+| `run_once_does_not_restart_a_returned_task` | `daemon/mod.rs` | a future that returns at once is polled exactly once. The helper returns, and does not loop, even after time is advanced past 30 s | new symbol |
+| `run_once_does_not_restart_a_panicked_task` | `daemon/mod.rs` | a future that panics is polled exactly once, and the helper returns without propagating the panic | new symbol |
+
+## Acceptance criteria
+
+- [ ] **The five tests pass, and the one red run is pasted.** The step-2
+      run is pasted **as output** copied from its tool result. It
+      reports `2 failed` and comes before the first production edit.
+      **Paste only runs you made**: a run described but not in the
+      session log is treated as fabricated.
+- [ ] **One mutation run, pasted as output.** Make `is_duplicate`
+      ignore the status again, using an edit. Then run
+      `cargo test --lib a_resolve_inside_the_window_is_not_a_duplicate`
+      once; it must fail. Undo the mutation with an edit, then run
+      `git diff --stat`.
+- [ ] **The webhook task is not supervised.** This prints **0** (it
+      prints 1 today):
+      `grep -c 'supervise("webhook"' src/daemon/startup_tasks.rs`
+- [ ] **No test was removed.** This prints nothing:
+      `for f in src/webhook/process.rs src/daemon/mod.rs; do LC_ALL=C comm -23 <(git show $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-09-webhook-lifecycle.md):$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u); done`
+- [ ] **Counts:** the lib suite reports exactly **3268 passed**
+      (3263 + 5).
+- [ ] **Closed file list:**
+      `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-09-webhook-lifecycle.md)`
+      names only the files listed above, plus the milestone README and
+      `docs/dev/NEXT.md` status mirrors.
+- [ ] **All four gates pass,** each run once and separately.
+
+## Spec
+
+1. **Break down.** Write the three dedup tests and run them red
+   together (edit-order steps 1 and 2). Then write a numbered task list
+   into an Update Log entry. Done when that entry is written.
+2. **Implement.** Done when the step-3 command reports `3 passed` and
+   the step-5 command reports `2 passed`.
+3. **Meet the acceptance criteria.** Check off every item, running each
+   command **once**.
+4. **Capture the evidence.** Run the four gates, once each. Paste into
+   a new Update Log entry:
+   - each `test result:` line;
+   - the red run and the mutation run, **as output copied from tool
+     results**;
+   - the comm output.
+
+   Done when the entry is written and the tree is committed.
+
+## Authorizations
+
+- The edits in the closed file list.
+- Adding `Copy` to `AlertStatus` in `src/webhook/parse.rs`.
+
+## Out of scope
+
+- The per-name analysis rate limit (`rate_limit`) and the IP limits.
+- Every other `supervise` caller.
+- Re-binding the listener at runtime.
+
+## Update Log
+
+<!-- entries below this line -->
