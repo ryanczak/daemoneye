@@ -6,14 +6,15 @@ signed off by the PE 2026-11-27. Then M42 Performance and M43
 Architecture, then the MCP surface (M44) and Knowledge (M45). M40 (Security
 hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
-**Active phase:** [phase 06 session-load](milestones/M41-correctness/phase-06-session-load.md)
-(C9 C21 Q3b), `done`, drafted 2026-11-27.
+**Active phase:** [phase 07 compaction](milestones/M41-correctness/phase-07-compaction.md)
+(C10 C15), `todo`, drafted 2026-11-27.
 - Phase 01, test-hazards: done (escalated). Closed Q9, Q10 and Q11.
 - Phase 02, gate-blind-spots: done (approved_after_1). Closed Q4 and Q5.
 - Phase 03, circuit-breaker: done (escalated after 2 bounces). Closed C7.
 - Phase 04, sse-retry: done (approved_first_try). Closed C12 and C24.
 - Phase 04b, retry-normalization: done (escalated: 1 bounce, taken over). PE direction 2026-11-27.
 - Phase 05, role-coalescing: done (approved_first_try). Closed C8 (redirect half; the 400 half disproved).
+- Phase 06, session-load: done (approved_first_try). Closed C9, C21 and Q3b.
 
 **Flake for a later test-hazards fix:**
 `ai::filter::reinit_tests::masking_reinit_applies_a_new_extra_pattern`
