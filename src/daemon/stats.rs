@@ -1,6 +1,6 @@
 use chrono::Local;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
@@ -166,6 +166,20 @@ type CostTodayCacheEntry = (
     Vec<(String, f64)>,
 );
 
+/// The mode of a command that has started but not yet finished, kept so
+/// `finish_command` can bump the right counter even after the six-slot
+/// `recent_commands` ring has evicted the command.
+#[derive(Clone, Copy)]
+struct InFlightMode {
+    id: usize,
+    foreground: bool,
+    scheduled: bool,
+}
+
+/// At most this many unfinished commands' modes are kept; the oldest is
+/// dropped first.
+const IN_FLIGHT_MODE_CAP: usize = 1024;
+
 /// Consolidated daemon runtime counters, recent command history, and cost cache.
 pub struct DaemonMetrics {
     pub commands: CommandCounters,
@@ -177,7 +191,18 @@ pub struct DaemonMetrics {
     pub webhooks: WebhookCounters,
     next_cmd_id: AtomicUsize,
     recent_commands: Mutex<VecDeque<RecentCommand>>,
+    in_flight_modes: Mutex<VecDeque<InFlightMode>>,
+    finished_commands: Mutex<HashSet<usize>>,
     cost_today_cache: Mutex<Option<CostTodayCacheEntry>>,
+}
+
+/// Test-only probe of the bounded in-flight mode record. STUB (red phase):
+/// today's code keeps no in-flight record, so it reports 0.
+#[cfg(test)]
+impl DaemonMetrics {
+    pub(crate) fn in_flight_mode_count(&self) -> usize {
+        self.in_flight_modes.lock().unwrap_or_log().len()
+    }
 }
 
 impl Default for DaemonMetrics {
@@ -198,6 +223,8 @@ impl DaemonMetrics {
             webhooks: WebhookCounters::default(),
             next_cmd_id: AtomicUsize::new(1),
             recent_commands: Mutex::new(VecDeque::new()),
+            in_flight_modes: Mutex::new(VecDeque::new()),
+            finished_commands: Mutex::new(HashSet::new()),
             cost_today_cache: Mutex::new(None),
         }
     }
@@ -217,6 +244,22 @@ impl DaemonMetrics {
             cmds.pop_front();
         }
         cmds.push_back(recent);
+        drop(cmds);
+
+        let (foreground, scheduled) = match mode {
+            "foreground" => (true, false),
+            "scheduled" => (false, true),
+            _ => (false, false),
+        };
+        let mut in_flight = self.in_flight_modes.lock().unwrap_or_log();
+        if in_flight.len() >= IN_FLIGHT_MODE_CAP {
+            in_flight.pop_front();
+        }
+        in_flight.push_back(InFlightMode {
+            id,
+            foreground,
+            scheduled,
+        });
         id
     }
 
@@ -239,6 +282,27 @@ impl DaemonMetrics {
                 } else {
                     is_bg = true;
                 }
+            }
+        }
+
+        // The in-flight record covers commands the ring has already evicted;
+        // it is consumed on finish so a second call bumps nothing.
+        {
+            let mut in_flight = self.in_flight_modes.lock().unwrap_or_log();
+            if let Some(pos) = in_flight.iter().position(|m| m.id == id) {
+                let mode = in_flight.remove(pos).expect("position was just found");
+                is_fg = mode.foreground;
+                is_sched = mode.scheduled;
+                is_bg = !mode.foreground && !mode.scheduled;
+            }
+        }
+
+        // A finished command is done: a second `finish_command` for the same
+        // id must bump nothing.
+        {
+            let mut finished = self.finished_commands.lock().unwrap_or_log();
+            if !finished.insert(id) {
+                return;
             }
         }
 
@@ -899,5 +963,56 @@ mod tests {
         run_slot.finish(GhostEnd::Completed);
         assert_eq!(m.ghosts.active(), 0);
         assert_eq!(m.ghosts.completed(), 1);
+    }
+
+    // ── Phase 16 (C25): finish_command keeps evicted commands ────────────
+
+    #[test]
+    fn finish_command_counts_after_ring_eviction() {
+        let m = DaemonMetrics::new();
+        let first = m.start_command("long one", "background");
+        for _ in 0..6 {
+            m.start_command("short", "foreground");
+        }
+        m.finish_command(first, 0);
+        assert_eq!(
+            m.commands.bg_succeeded.load(Ordering::Relaxed),
+            1,
+            "a command evicted from recent_commands before it finishes still bumps its mode's counter"
+        );
+    }
+
+    #[test]
+    fn finish_command_counts_each_command_once() {
+        let m = DaemonMetrics::new();
+        let id = m.start_command("one shot", "foreground");
+        m.finish_command(id, 1);
+        m.finish_command(id, 1);
+        assert_eq!(
+            m.commands.fg_failed.load(Ordering::Relaxed),
+            1,
+            "a second finish_command for the same id bumps nothing"
+        );
+    }
+
+    #[test]
+    fn in_flight_modes_stay_bounded() {
+        let m = DaemonMetrics::new();
+        for _ in 0..2000 {
+            m.start_command("still running", "foreground");
+        }
+        assert!(
+            m.in_flight_mode_count() <= 1024,
+            "the in-flight record is bounded at 1024, got {}",
+            m.in_flight_mode_count()
+        );
+        // Finishing one of the newest (still in the ring) still bumps.
+        let newest = m.start_command("newest", "foreground");
+        m.finish_command(newest, 0);
+        assert_eq!(
+            m.commands.fg_succeeded.load(Ordering::Relaxed),
+            1,
+            "finishing a command that is still in the ring bumps its counter"
+        );
     }
 }

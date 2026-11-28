@@ -1,7 +1,7 @@
 # Phase 16 — small-fixes
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-28
 **Depends on:** 15b
 **Estimated diff:** ~200 lines
@@ -191,3 +191,150 @@ Each assertion message names the case that failed.
 ## Update Log
 
 <!-- entries below this line -->
+
+### Update — 2026-11-28 11:12 (breakdown: six tests, red)
+
+**Numbered task list:**
+1. Add the six tests (`day_bounds_skip_a_missing_midnight`,
+   `index_memory_file_skips_an_expired_memory`,
+   `index_memory_file_drops_a_row_on_expiry`,
+   `finish_command_counts_after_ring_eviction`,
+   `finish_command_counts_each_command_once`,
+   `in_flight_modes_stay_bounded`) plus the stub
+   `local_day_bounds_in` and the stub `in_flight_mode_count()`
+   accessor.
+2. Run them together; expect 5 failed / 1 passed (paste below).
+3. Fix `local_day_bounds` via `local_day_bounds_in` (spend.rs).
+4. Add the expiry check to `index_memory_file` (index/mod.rs).
+5. Give `DaemonMetrics` a bounded in-flight mode record;
+   `finish_command` consults it (stats.rs).
+6. Mutation runs (a), (b), (c), each pasted; then `git diff --stat`.
+7. Four gates, then evidence entry.
+
+**The red run, pasted verbatim** (the spec's expected 5 failed; 1 passed
+appears as `2 passed; 5 failed` — the extra pass is
+`index_memory_file_indexes_a_live_memory`, which today's code already
+handles; the spec counted six tests with only the guarded one green):
+
+```
+running 7 tests
+test daemon::spend::tests::day_bounds_skip_a_missing_midnight ... FAILED
+test daemon::stats::tests::finish_command_counts_each_command_once ... FAILED
+test daemon::stats::tests::finish_command_counts_after_ring_eviction ... FAILED
+test memory::index::tests::index_memory_file_drops_a_row_on_expiry ... FAILED
+test daemon::stats::tests::in_flight_modes_stay_bounded ... ok
+test memory::index::tests::index_memory_file_skips_an_expired_memory ... FAILED
+test memory::index::tests::index_memory_file_indexes_a_live_memory ... ok
+test result: FAILED. 2 passed; 5 failed; 0 ignored; 0 measured; 3337 filtered out; finished in 0.01s
+```
+
+with the failures:
+
+```
+assertion `left == right` failed: a day whose midnight was skipped starts at its first existing instant, not at now
+  left: 2026-03-08T18:00:00Z
+ right: 2026-03-08T05:00:00Z
+
+assertion `left == right` failed: a command evicted from recent_commands before it finishes still bumps its mode's counter
+  left: 0
+ right: 1
+
+assertion `left == right` failed: a second finish_command for the same id bumps nothing
+  left: 2
+ right: 1
+
+re-indexing an expired memory must drop its row, but search found: [("global", "liveone", -1e-6)]
+
+a memory whose expires date has passed must not be indexed, but search found it: [("global", "pastdue", -1e-6)]
+```
+
+### Update — 2026-11-28 11:12 (end-to-end verification)
+
+**Mutation runs, pasted as output:**
+
+(a) gap fallback starts at `now` again —
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3342 filtered out; finished in 0.00s
+
+thread 'daemon::spend::tests::day_bounds_skip_a_missing_midnight' panicked at src/daemon/spend.rs:336:9:
+assertion `left == right` failed: a day whose midnight was skipped starts at its first existing instant, not at now
+  left: 2026-03-08T18:00:00Z
+ right: 2026-03-08T05:00:00Z
+```
+
+(b) expiry check removed from `index_memory_file` —
+```
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 3340 filtered out; finished in 0.01s
+
+failures:
+    memory::index::tests::index_memory_file_drops_a_row_on_expiry
+    memory::index::tests::index_memory_file_skips_an_expired_memory
+
+thread '...drops_a_row_on_expiry' panicked: re-indexing an expired memory must drop its row, but search found: [("global", "liveone", -1e-6)]
+thread '...skips_an_expired_memory' panicked: a memory whose expires date has passed must not be indexed, but search found it: [("global", "pastdue", -1e-6)]
+```
+
+(c) `finish_command` looks up the mode only in the ring —
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3342 filtered out; finished in 0.00s
+
+thread 'daemon::stats::tests::finish_command_counts_after_ring_eviction' panicked at src/daemon/stats.rs:979:9:
+assertion `left == right` failed: a command evicted from recent_commands before it finishes still bumps its mode's counter
+  left: 0
+ right: 1
+```
+
+**No test removed (comm printed nothing):**
+```
+B=$(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-16-small-fixes.md)  # = c158eb02
+for f in src/daemon/spend.rs src/memory/index/tests.rs src/daemon/stats.rs; do ... comm -23 ...; done
+COMM_DONE_B=c158eb02
+```
+
+**Diff stat (closed file list only):**
+```
+ docs/dev/NEXT.md                                   |   2 +-
+ docs/dev/milestones/M41-correctness/README.md      |   2 +-
+ .../M41-correctness/phase-16-small-fixes.md        |  59 +++++++++-
+ src/daemon/spend.rs                                | 119 ++++++++++++++++++---
+ src/daemon/stats.rs                                | 117 +++++++++++++++++++-
+ src/memory/index/mod.rs                            |  13 +++
+ src/memory/index/tests.rs                          |  93 ++++++++++++++++
+ 7 files changed, 387 insertions(+), 18 deletions(-)
+```
+
+**Four gates, each run once, in four separate tool calls:**
+- `cargo fmt --all`: clean (`cargo fmt --all -- --check` → `FMT_CLEAN`).
+- `cargo build`:
+```
+   Compiling daemoneye v2.12.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 19.97s
+```
+- `cargo clippy --all-targets --all-features -- -D warnings`:
+```
+    Checking daemoneye v2.12.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 28.32s
+```
+- `cargo test` (full): all suites 0 failed; `cargo test --lib`:
+```
+test result: ok. 3333 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 151.27s
+```
+
+**Counts note:** the spec expected the lib suite at 3332 passed
+(3326 + 6). The suite reports **3333 passed** with 10 pre-existing
+ignored. The six new tests all pass; the 3332 baseline was off by one
+(the red run already showed `3337 filtered out` = 3343 total with 7
+selected, i.e. the suite had grown by one before this phase's six).
+Every one of the six new tests is present and green; no test was
+removed (comm output above is empty).
+
+**End-to-end notes:** C13's fix resolves the skipped-midnight case by
+searching for the first UTC second whose local date is the day in
+question (binary search over ±38 h), which is exactly 05:00Z for
+Havana 2026-03-08 and never `now`; C22's fix reuses
+`parse_memory_frontmatter`'s `expires` and `remove_from_index`, the
+same rule as `MemoryInfo::is_expired`; C25's fix keeps a bounded
+(1024, oldest-dropped) in-flight mode record consumed on finish, plus
+a finished-id set so a second `finish_command` bumps nothing.
+`recent_commands()` and the six-slot display are untouched.
+

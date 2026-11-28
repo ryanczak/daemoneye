@@ -1,6 +1,8 @@
 use super::*;
 use std::io::BufRead;
 
+use crate::memory::MemoryCategory;
+
 #[test]
 fn open_index_creates_database_and_schema() {
     let _guard = crate::test_home_guard();
@@ -1578,5 +1580,96 @@ fn invalid_utf8_file_does_not_abort_reconcile() {
     assert_eq!(
         session_id, "good",
         "the indexed row should come from the valid archive"
+    );
+}
+
+// -----------------------------------------------------------------------
+// Phase 16 (C22): index_memory_file skips expired memories
+// -----------------------------------------------------------------------
+
+fn write_memory_file(namespace: &str, key: &str, frontmatter: &str, body: &str) {
+    let dir = crate::memory::memory_dir_for_namespace(namespace, &MemoryCategory::Knowledge);
+    std::fs::create_dir_all(&dir).unwrap();
+    let fm = if frontmatter.is_empty() {
+        String::new()
+    } else {
+        format!("---\n{frontmatter}\n---\n")
+    };
+    std::fs::write(dir.join(format!("{key}.md")), format!("{fm}{body}")).unwrap();
+}
+
+#[test]
+fn index_memory_file_skips_an_expired_memory() {
+    let _guard = crate::test_home_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    unsafe { std::env::set_var("HOME", tmp.path()) };
+
+    write_memory_file(
+        "global",
+        "pastdue",
+        "namespace: global\nexpires: \"2000-01-01\"",
+        "kestrel watches the harbor",
+    );
+    index_memory_file("pastdue", MemoryCategory::Knowledge, "global").unwrap();
+
+    let hits = fts5_search("kestrel", 10, &["global"]);
+    assert!(
+        !hits.iter().any(|(_, k, _)| k == "pastdue"),
+        "a memory whose expires date has passed must not be indexed, but search found it: {hits:?}"
+    );
+}
+
+#[test]
+fn index_memory_file_drops_a_row_on_expiry() {
+    let _guard = crate::test_home_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    unsafe { std::env::set_var("HOME", tmp.path()) };
+
+    write_memory_file(
+        "global",
+        "liveone",
+        "namespace: global",
+        "gannet dives at dawn",
+    );
+    index_memory_file("liveone", MemoryCategory::Knowledge, "global").unwrap();
+    let hits = fts5_search("gannet", 10, &["global"]);
+    assert_eq!(
+        hits.len(),
+        1,
+        "a memory with no expires is indexed and searchable"
+    );
+
+    write_memory_file(
+        "global",
+        "liveone",
+        "namespace: global\nexpires: \"2000-01-01\"",
+        "gannet dives at dawn",
+    );
+    index_memory_file("liveone", MemoryCategory::Knowledge, "global").unwrap();
+    let hits = fts5_search("gannet", 10, &["global"]);
+    assert!(
+        !hits.iter().any(|(_, k, _)| k == "liveone"),
+        "re-indexing an expired memory must drop its row, but search found: {hits:?}"
+    );
+}
+
+#[test]
+fn index_memory_file_indexes_a_live_memory() {
+    let _guard = crate::test_home_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    unsafe { std::env::set_var("HOME", tmp.path()) };
+
+    write_memory_file(
+        "global",
+        "fresh",
+        "namespace: global",
+        "petrel circles the mast",
+    );
+    index_memory_file("fresh", MemoryCategory::Knowledge, "global").unwrap();
+    let hits = fts5_search("petrel", 10, &["global"]);
+    assert_eq!(
+        hits.len(),
+        1,
+        "a memory that is not expired is indexed as today"
     );
 }

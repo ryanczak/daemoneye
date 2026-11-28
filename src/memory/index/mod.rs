@@ -656,6 +656,19 @@ pub fn index_memory_file(
     let summary = fm.summary.unwrap_or_default();
     let cat_name = category.canonical_name();
 
+    // The same rule as `MemoryInfo::is_expired`: the `expires` date, compared
+    // lexicographically against today's UTC date, keeps an already-expired
+    // memory out of the index (the rebuild skips those too).
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    if fm
+        .expires
+        .as_deref()
+        .map(|exp| exp.trim() < today.as_str())
+        .unwrap_or(false)
+    {
+        return remove_from_index(key, category, namespace);
+    }
+
     let mut conn = open_index()?;
     let tx = conn.transaction().context("beginning transaction")?;
     tx.execute(

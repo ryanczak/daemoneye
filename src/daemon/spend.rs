@@ -87,25 +87,72 @@ impl Ledger {
 ///
 /// A DST day can repeat or skip local midnight: a repeated midnight is
 /// ambiguous (two UTC instants map to it) and a skipped one does not exist.
-/// The earliest valid mapping is used — for a skipped midnight `Local.from`
-/// gives the instant the clock jumped *to*, which is the earliest instant
-/// that day exists, and for a repeated one it picks the first pass.
-pub fn local_day_bounds(now_local: DateTime<Local>) -> (DateTime<Utc>, DateTime<Utc>) {
-    let midnight = now_local
+/// The earliest valid mapping is used — for a repeated midnight it picks the
+/// first pass, and for a skipped midnight the window starts at the first
+/// instant the local day actually exists (the instant the clock jumped to),
+/// never at `now`.
+/// Generic core of [`local_day_bounds`], generic over the zone so the DST
+/// paths can be tested against `chrono-tz` zones.
+pub fn local_day_bounds_in<Tz: TimeZone>(now: DateTime<Tz>) -> (DateTime<Utc>, DateTime<Utc>) {
+    let midnight = now
         .date_naive()
         .and_hms_opt(0, 0, 0)
-        .unwrap_or_else(|| now_local.naive_local());
-    let from = match Local.from_local_datetime(&midnight) {
+        .unwrap_or_else(|| now.naive_local());
+    let from = match now.timezone().from_local_datetime(&midnight) {
         chrono::LocalResult::Single(dt) => dt,
         chrono::LocalResult::Ambiguous(dt, _) => dt,
-        chrono::LocalResult::None => match Local.from_local_datetime(&now_local.naive_local()) {
-            chrono::LocalResult::Single(dt) => dt,
-            chrono::LocalResult::Ambiguous(dt, _) => dt,
-            // `now_local` itself is a valid local instant by construction.
-            chrono::LocalResult::None => now_local,
-        },
+        chrono::LocalResult::None => first_instant_of_local_day(&now),
     };
-    (from.with_timezone(&Utc), now_local.with_timezone(&Utc))
+    (from.with_timezone(&Utc), now.with_timezone(&Utc))
+}
+
+/// The earliest UTC instant whose local date is `now`'s date, for a zone
+/// whose local midnight was skipped by a DST transition. The local date is
+/// monotone in the UTC instant, so a binary search over a window wide
+/// enough for any real UTC offset (±14 h, plus the day itself) finds it.
+fn first_instant_of_local_day<Tz: TimeZone>(now: &DateTime<Tz>) -> DateTime<Tz> {
+    let tz = now.timezone();
+    let day = now.date_naive();
+    let midnight_ts = day
+        .and_hms_opt(0, 0, 0)
+        .unwrap_or_else(|| now.naive_local())
+        .and_utc()
+        .timestamp();
+    // The local date is monotone in the UTC instant; search whole seconds in
+    // a window wide enough for any real UTC offset (±14 h, plus the day).
+    let mut lo = midnight_ts - 38 * 3600;
+    let mut hi = midnight_ts + 38 * 3600;
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2;
+        let mid_local_date = Utc
+            .timestamp_opt(mid, 0)
+            .single()
+            .unwrap_or_else(|| now.with_timezone(&Utc))
+            .with_timezone(&tz)
+            .date_naive();
+        if mid_local_date < day {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    debug_assert_eq!(
+        Utc.timestamp_opt(hi, 0)
+            .single()
+            .unwrap_or_else(|| now.with_timezone(&Utc))
+            .with_timezone(&tz)
+            .date_naive(),
+        day,
+        "binary search must land on the queried local day"
+    );
+    Utc.timestamp_opt(hi, 0)
+        .single()
+        .unwrap_or_else(|| now.with_timezone(&Utc))
+        .with_timezone(&tz)
+}
+
+pub fn local_day_bounds(now_local: DateTime<Local>) -> (DateTime<Utc>, DateTime<Utc>) {
+    local_day_bounds_in(now_local)
 }
 
 static LEDGER: Mutex<Option<Ledger>> = Mutex::new(None);
@@ -267,9 +314,53 @@ impl Drop for TestSpendGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono_tz::America::Havana;
+    use chrono_tz::Tz as TestTz;
 
     pub(super) fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Local> {
         Local.with_ymd_and_hms(y, m, d, h, min, 0).unwrap()
+    }
+
+    fn tz_at(tz: TestTz, y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<TestTz> {
+        tz.with_ymd_and_hms(y, m, d, h, min, 0)
+            .single()
+            .expect("test instant maps uniquely in the test zone")
+    }
+
+    #[test]
+    fn day_bounds_skip_a_missing_midnight() {
+        // America/Havana starts DST on 2026-03-08: local 00:00–00:59 does
+        // not exist, so the day's first instant is 01:00 (-04:00) = 05:00Z.
+        let now = tz_at(Havana, 2026, 3, 8, 14, 0);
+        let (start, end) = local_day_bounds_in(now);
+        assert_eq!(
+            start,
+            Utc.with_ymd_and_hms(2026, 3, 8, 5, 0, 0).unwrap(),
+            "a day whose midnight was skipped starts at its first existing instant, not at now"
+        );
+        assert_eq!(
+            end,
+            now.with_timezone(&Utc),
+            "the window's end is the queried instant"
+        );
+
+        // The next day has a normal midnight: the start is 00:00 local (-04:00) = 04:00Z.
+        let next = tz_at(Havana, 2026, 3, 9, 14, 0);
+        let (start, _) = local_day_bounds_in(next);
+        assert_eq!(
+            start,
+            Utc.with_ymd_and_hms(2026, 3, 9, 4, 0, 0).unwrap(),
+            "a day with an existing midnight starts at that midnight"
+        );
+
+        // Havana ends DST on 2026-11-01: 00:00–00:59 local occurs twice.
+        let repeated = tz_at(Havana, 2026, 11, 1, 14, 0);
+        let (start, _) = local_day_bounds_in(repeated);
+        assert_eq!(
+            start,
+            Utc.with_ymd_and_hms(2026, 11, 1, 4, 0, 0).unwrap(),
+            "an ambiguous midnight resolves to its earlier pass"
+        );
     }
 
     #[test]
