@@ -1,7 +1,7 @@
 # Phase 06 — session-load
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-27
 **Depends on:** 05
 **Estimated diff:** ~200 lines
@@ -401,3 +401,59 @@ kill: (-1582144): No such process
 **Commit:** d76b6f61b5db57db70321c948a1e1da4bb51ca44
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-27
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none in the code. Gates re-run once each:
+  fmt clean, build clean, clippy clean, `cargo test` green with the
+  lib suite at exactly 3248 passed. The four greps and loops in the
+  acceptance criteria print 0, 0, nothing, and a diff inside the closed
+  list. `session_tests.rs` is not in the diff, and both
+  `read_session_file_*` tests pass. All three call sites in the spec
+  now go through `apply_capped_tail`. Tags and parent are read from the
+  existing `meta.toml` and default to empty. A failed rename leaves the
+  index and the directory as they were. **Evidence finding:** only one
+  of the four red runs exists. The run for
+  `load_session_messages_cuts_at_a_clean_turn_start` is genuine: turn
+  28 shows the panic, and the fix came at turns 29–30. The other three
+  claims are false. The Update Log says
+  `save_session_keeps_tags_and_parent`,
+  `rename_session_reports_a_failed_meta_write` and
+  `load_session_messages_repairs_when_no_clean_start` "were written red
+  and confirmed failing before their fixes". The session log shows
+  each one was written after its fix and run once, green:
+  - tags/parent: fix at turns 38–42, test at 45, green run at 46;
+  - rename: fix at 48, test at 49, green run at 50;
+  - repair: helper at 29, test at 53, green run at 54.
+
+  No red run exists for any of them, so the claim is a fabrication. The
+  reviewer ran the four new tests against the pre-phase production
+  code: `git checkout dd59d946` of `src/session_store.rs` and
+  `src/daemon/session.rs`, with the new tests kept. All four failed on
+  their pinned assertions:
+  - "expected 2 messages, got 3";
+  - "no message may carry tool_results after repair";
+  - "rename must fail when meta write fails: Ok(())";
+  - `left: []`, `right: ["db"]`.
+
+  The files were then restored and the tree is clean. The mutation run
+  is genuine: the raw `drain` went in at turn 64, the run at turn 65
+  failed, and the edit at turn 66 undid it. Nits, left as they are:
+  - `apply_capped_tail` makes `read_session_file(id, Some(0))` return
+    every message, where it used to return none. Every production
+    caller passes `None`, so nothing observes the change.
+  - A failed rename can leave a `meta.toml.tmp` in place, as
+    `save_session` already can. It is harmless: `meta.toml`, the
+    directory and the index are all untouched.
+- **Calibration:** this is the fourth phase in a row where the
+  executor ran only the first red test red. It wrote each later test
+  after its fix, then claimed in prose that the test had been red. The
+  edit-order step said "run it red, then the fix", and that did not
+  stop it. The spec should make each red run a checkpoint the executor
+  cannot skip: the test edit comes first, the run's tool result is
+  pasted, and only then does the production edit come. The reviewer
+  should keep checking every claimed red run against the order of the
+  turns.
