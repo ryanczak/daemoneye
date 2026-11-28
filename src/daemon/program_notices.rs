@@ -19,9 +19,16 @@ use crate::daemon::executor::knowledge::program_line;
 /// The tick's own baseline, keyed by shell id: each shell's last-seen
 /// `(id, state)` pairs. It never reads or writes
 /// `ShellRecord::last_programs`, which belongs to the read-side refresh.
+/// `primed` marks that the watcher's first `collect_notices` pass has
+/// run; `first_pass` holds the ids that pass saw whose probe went
+/// unanswered, so their first answered probe later is still baseline
+/// (issue #13: a shell that reports `blocked` within its first 2 s probe
+/// must not be swallowed by the baseline rule).
 #[derive(Debug, Default)]
 pub struct ProgramWatcher {
     baseline: BTreeMap<String, BTreeSet<(Option<String>, &'static str)>>,
+    primed: bool,
+    first_pass: BTreeSet<String>,
 }
 
 /// Whether a record's state is one the bus publishes a notice for. `Idle`
@@ -33,18 +40,19 @@ fn is_reportable(state: State) -> bool {
 impl ProgramWatcher {
     /// Diff `records` for `shell_id` against this shell's baseline: the
     /// reportable records whose `(id, state)` pair was not seen before,
-    /// with the new pairs stored. The **first** observation of a shell is
-    /// baseline only — a daemon restart must not replay states the shell
-    /// already held.
+    /// with the new pairs stored. Before the watcher is primed, and for a
+    /// first-pass shell until its probe first answers, every observation
+    /// is baseline only — a daemon restart must not replay states the
+    /// shell already held. After priming, a shell id absent from the
+    /// baseline is a new shell (issue #13), and the reportable records it
+    /// holds are news on its first sight.
     pub fn observe(&mut self, shell_id: &str, records: &[Record]) -> Vec<Record> {
         let seen: BTreeSet<(Option<String>, &'static str)> = records
             .iter()
             .map(|r| (r.id.clone(), r.state.as_str()))
             .collect();
-        let first_sight = !self.baseline.contains_key(shell_id);
-        let news = if first_sight {
-            Vec::new()
-        } else {
+        let known = self.baseline.contains_key(shell_id) && !self.first_pass.contains(shell_id);
+        let news = if known {
             let entry = &self.baseline[shell_id];
             records
                 .iter()
@@ -53,15 +61,42 @@ impl ProgramWatcher {
                 })
                 .cloned()
                 .collect()
+        } else if self.primed && !self.first_pass.contains(shell_id) {
+            records
+                .iter()
+                .filter(|r| is_reportable(r.state))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
         };
+        self.first_pass.remove(shell_id);
         self.baseline.insert(shell_id.to_string(), seen);
         news
     }
 
+    /// Whether this watcher's first `collect_notices` pass has run. Once
+    /// it has, a shell id absent from the baseline is a new shell, and the
+    /// reportable records it holds are news on its first sight.
+    pub fn is_primed(&self) -> bool {
+        self.primed
+    }
+
+    /// Record that the first pass has run, and that `ids` — the shells it
+    /// saw, including any whose probe went unanswered — are baseline.
+    pub fn prime(&mut self, ids: impl IntoIterator<Item = String>) {
+        self.primed = true;
+        self.first_pass.extend(ids);
+        for id in &self.first_pass {
+            self.baseline.entry(id.clone()).or_default();
+        }
+    }
+
     /// Drop every shell not in `live`. A shell seen again afterwards is a
-    /// first observation again.
+    /// new shell, whose held reportable records are news.
     pub fn retain(&mut self, live: &HashSet<String>) {
         self.baseline.retain(|id, _| live.contains(id));
+        self.first_pass.retain(|id| live.contains(id));
     }
 }
 
@@ -97,17 +132,24 @@ pub fn program_notice(shell_id: &str, owner: &Owner, record: &Record) -> Notice 
     notice
 }
 
-/// Turn one tick's probes into notices. Pure. A shell whose probe answered
-/// `None` (the host did not answer) leaves that shell's baseline untouched
-/// and yields nothing — a `None` must not be read as "no records", or a
-/// host hiccup would replay every held state. Afterwards only the probed
-/// ids stay in the baseline.
+/// Turn one tick's probes into notices. Pure. On the watcher's first pass
+/// (issue #13) every shell seen is baseline, including a shell whose probe
+/// answered `None`: its first answered probe later is still baseline. After
+/// that pass, a shell id absent from the baseline is a new shell, and each
+/// reportable record (`blocked`, `done`, `error`) it holds is news on its
+/// first sight. A probe that answered `None` after priming leaves that
+/// shell's baseline untouched and yields nothing — a `None` must not be
+/// read as "no records", or a host hiccup would replay every held state.
+/// Afterwards only the probed ids stay in the baseline.
 pub fn collect_notices(
     watcher: &mut ProgramWatcher,
     probed: Vec<(String, Owner, Option<Vec<Record>>)>,
 ) -> Vec<Notice> {
     let mut notices = Vec::new();
     let mut live: HashSet<String> = HashSet::new();
+    if !watcher.is_primed() {
+        watcher.prime(probed.iter().map(|(id, _, _)| id.clone()));
+    }
     for (shell_id, owner, records) in probed {
         live.insert(shell_id.clone());
         if let Some(records) = records {
@@ -142,10 +184,12 @@ async fn program_notices_tick(reg: &ShellRegistry, watcher: &mut ProgramWatcher)
             })
             .collect()
     });
-    if targets.is_empty() {
-        return;
-    }
-    let probed: Vec<(String, Owner, Option<Vec<Record>>)> =
+    // Priming is `collect_notices`'s job: even with no live shells the
+    // tick must reach it, or the watcher never primes and a shell created
+    // before the first non-empty tick would report states it held then.
+    let probed: Vec<(String, Owner, Option<Vec<Record>>)> = if targets.is_empty() {
+        Vec::new()
+    } else {
         futures_util::future::join_all(targets.iter().map(|(id, owner, sock)| async {
             let programs = match status(sock, PROGRAM_PROBE_TIMEOUT).await {
                 Ok(crate::shell::ShellResponse::Status { programs, .. }) => Some(programs),
@@ -153,7 +197,8 @@ async fn program_notices_tick(reg: &ShellRegistry, watcher: &mut ProgramWatcher)
             };
             (id.clone(), owner.clone(), programs)
         }))
-        .await;
+        .await
+    };
     for notice in collect_notices(watcher, probed) {
         crate::bus::publish(notice);
     }
@@ -328,6 +373,97 @@ mod tests {
             named.title.starts_with("[Shell s7] Program cargo (done)"),
             "the title carries the shell id and program_line: {}",
             named.title
+        );
+    }
+
+    #[test]
+    fn collect_notices_reports_a_new_shell_first_seen_blocked() {
+        let owner = Owner::User;
+        let mut w = ProgramWatcher::default();
+        let first = collect_notices(
+            &mut w,
+            vec![probed("s1", &owner, Some(vec![root(State::Idle)]))],
+        );
+        assert!(first.is_empty(), "pass 1: the first tick is baseline only");
+        let second = collect_notices(
+            &mut w,
+            vec![
+                probed("s1", &owner, Some(vec![root(State::Idle)])),
+                probed("s2", &owner, Some(vec![root(State::Blocked)])),
+            ],
+        );
+        assert_eq!(
+            second.len(),
+            1,
+            "pass 2: the new shell s2's held blocked state is the only news"
+        );
+        assert_eq!(second[0].source_id, "s2", "pass 2: the notice is for s2");
+        assert_eq!(
+            second[0].labels.get("state").map(String::as_str),
+            Some("blocked"),
+            "pass 2: s2's notice carries the blocked state"
+        );
+        let third = collect_notices(
+            &mut w,
+            vec![
+                probed("s1", &owner, Some(vec![root(State::Idle)])),
+                probed("s2", &owner, Some(vec![root(State::Blocked)])),
+            ],
+        );
+        assert!(
+            third.is_empty(),
+            "pass 3: s1 and s2 unchanged, nothing is replayed"
+        );
+    }
+
+    #[test]
+    fn collect_notices_primes_on_an_empty_first_tick() {
+        let owner = Owner::User;
+        let mut w = ProgramWatcher::default();
+        let first = collect_notices(&mut w, vec![]);
+        assert!(first.is_empty(), "pass 1: an empty first tick still primes");
+        let second = collect_notices(
+            &mut w,
+            vec![probed("s1", &owner, Some(vec![root(State::Error)]))],
+        );
+        assert_eq!(
+            second.len(),
+            1,
+            "pass 2: s1's held error on first sight after priming is news"
+        );
+        assert_eq!(second[0].source_id, "s1", "pass 2: the notice is for s1");
+        assert_eq!(
+            second[0].labels.get("state").map(String::as_str),
+            Some("error"),
+            "pass 2: s1's notice carries the error state"
+        );
+    }
+
+    #[test]
+    fn collect_notices_keeps_first_tick_shells_as_baseline() {
+        let owner = Owner::User;
+        let mut w = ProgramWatcher::default();
+        let first = collect_notices(
+            &mut w,
+            vec![
+                probed("s1", &owner, Some(vec![root(State::Blocked)])),
+                probed("s2", &owner, None),
+            ],
+        );
+        assert!(
+            first.is_empty(),
+            "pass 1: s1's held blocked state and s2's unanswered probe are baseline"
+        );
+        let second = collect_notices(
+            &mut w,
+            vec![
+                probed("s1", &owner, Some(vec![root(State::Blocked)])),
+                probed("s2", &owner, Some(vec![root(State::Done)])),
+            ],
+        );
+        assert!(
+            second.is_empty(),
+            "pass 2: s1 stays baseline and s2's first answered probe is baseline"
         );
     }
 
