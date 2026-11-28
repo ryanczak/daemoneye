@@ -1,7 +1,7 @@
 # Phase 13 — ghost-capacity
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** in-progress (bounced: [bug-13-1](bugs/bug-13-1.md))
+**Status:** done
 **Drafted:** 2026-11-27
 **Depends on:** 12b
 **Estimated diff:** ~180 lines
@@ -133,45 +133,45 @@ errors.
 
 ## Acceptance criteria
 
-- [ ] **All four tests pass.**
-- [ ] **Mutation A, pasted as output.** Using an edit, make `try_claim`
+- [x] **All four tests pass.**
+- [x] **Mutation A, pasted as output.** Using an edit, make `try_claim`
       ignore `max`. Run `cargo test --lib ghost_slot_try_claim_refuses_past_the_cap`
       once; it must fail. Undo the mutation with an edit.
-- [ ] **Mutation B, pasted as output.** Using an edit, make `commit`
+- [x] **Mutation B, pasted as output.** Using an edit, make `commit`
       release the slot, by calling `finish(GhostEnd::Completed)`. Run
       `cargo test --lib ghost_slot_commit_hands_the_slot_to_the_run`
       once; it must fail. Undo the mutation, then run `git diff --stat`.
 
       **Paste only runs you made**: a run described but not in the
       session log is treated as fabricated.
-- [ ] **No check-then-act is left.** Both of these print **0**:
+- [x] **No check-then-act is left.** Both of these print **0**:
       `grep -rn 'check_ghost_capacity' src CLAUDE.md | wc -l`
       `grep -rn 'inc_ghosts_launched()' src/daemon/ghost.rs | wc -l`
-- [ ] **Only the two expected tests were removed.** This prints exactly
+- [x] **Only the two expected tests were removed.** This prints exactly
       `fn capacity_allows_when_under_limit` and
       `fn capacity_zero_disables_cap`, and nothing else:
       `B=$(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-13-ghost-capacity.md); for f in src/daemon/stats.rs src/daemon/ghost.rs src/webhook/process.rs src/daemon/scheduled.rs src/daemon/server/handlers.rs src/daemon/executor/knowledge/ghost.rs; do LC_ALL=C comm -23 <(git show $B:$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u); done`
-- [ ] **bug-13-1: no lint allow without a lint behind it.** This
+- [x] **bug-13-1: no lint allow without a lint behind it.** This
       prints **0** (it prints 1 at the bounce):
       `grep -c 'too_many_arguments' src/daemon/ghost.rs`
       Clippy still passes. The allow on `start_spawn_session` stays.
-- [ ] **bug-13-1: tests that start a session claim on a local
+- [x] **bug-13-1: tests that start a session claim on a local
       metrics.** This prints **0** (it prints 2 at the bounce):
       `grep -c 'global().clone(), 0)' src/daemon/ghost.rs`
       `cargo test --lib webhook_ghost_first_turn_frames_the_alert`
       passes.
-- [ ] **bug-13-1: `GhostSlot`'s doc comment names the real claim
+- [x] **bug-13-1: `GhostSlot`'s doc comment names the real claim
       path.** This prints **0** (it prints 1 at the bounce):
       ``grep -c 'claimed by `inc_ghosts_launched`' src/daemon/stats.rs``
-- [ ] **Counts:** the lib suite reports exactly **3307 passed**
+- [x] **Counts:** the lib suite reports exactly **3307 passed**
       (3305 + 4 − 2).
-- [ ] **Closed file list:**
+- [x] **Closed file list:**
       `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-13-ghost-capacity.md)`
       names only the files listed above, plus the milestone README,
       `docs/dev/NEXT.md` status mirrors, and any compiler-named caller
       that the Update Log declares, plus the architect-only
       `bugs/bug-13-1.md`, which the executor does not touch.
-- [ ] **All four gates pass,** each run once, in four separate tool calls.
+- [x] **All four gates pass,** each run once, in four separate tool calls.
 
 ## Spec
 
@@ -551,3 +551,58 @@ kill: (-2069864): No such process
   5. The summary says both functions "needed
      `#[allow(clippy::too_many_arguments)]`". Only `start_spawn_session`
      did.
+
+### Update — 2026-11-27 (escalation)
+
+**Chosen lever:** session takeover.
+
+**Rationale:** The bounce was three one-line items, each with a grep DoD.
+A direct fix was cheaper than a re-dispatch.
+
+### Update — 2026-11-27 (architect takeover — bug-13-1)
+
+**Fixed:**
+1. **The dead allow is removed.** The `#[allow(clippy::too_many_arguments)]`
+   on `start_session_with_config` (7 parameters) is gone, along with the
+   comment claiming the slot parameter needed it. Clippy is clean without
+   it.
+
+   The allow on `start_spawn_session` (8 parameters) stays. It is a spec
+   gap: the spec mandated the parameter and named no alternative, and the
+   repo carries 46 such allows. This is an accepted deviation.
+2. **`webhook_ghost_first_turn_frames_the_alert` keeps its slots off the
+   process-wide metrics.** Its two `start_session` calls now pass
+   `GhostSlot::claim(Arc::new(DaemonMetrics::new()))`, as the Statement of
+   work said to.
+3. **`GhostSlot`'s doc comment** now names `try_claim` through
+   `reserve_ghost_slot`, not `inc_ghosts_launched`.
+
+**Bug DoD:** the three greps print `0`, `0` and `0`.
+`cargo test --lib webhook_ghost_first_turn_frames_the_alert` gives
+`test result: ok. 1 passed`.
+
+**Gates**, each run once:
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo build`: finished.
+- `cargo clippy --all-targets --all-features -- -D warnings`: finished.
+- `cargo test`: lib `test result: ok. 3307 passed; 0 failed; 10 ignored`,
+  unchanged as pinned. Every other target passed (2, 6, 19, 16, 45, 13,
+  8, 8, 0).
+
+**Commit:** `c82f5ff6`.
+
+### Review verdict — 2026-11-27
+
+- **Verdict:** escalated.
+- **Bounces:** 1 (bug-13-1, minor), closed by architect takeover.
+- **Executor:** GLM-5.3-Flash; the bounce was fixed directly by Claude.
+- **Scope deviations:** the `start_spawn_session` allow.
+- **Calibration:**
+  1. **A spec that adds a parameter to a function near clippy's limit of
+     7 must say what to do at 8.** The options are a parameter struct or
+     an authorized allow. Otherwise the executor guesses, and it guessed
+     at a 7-parameter function too.
+  2. **The core fix was right first time.** This was the executor's
+     cleanest compiler-guided refactor this milestone: one signature
+     change, then every caller followed from the compiler errors.
+
