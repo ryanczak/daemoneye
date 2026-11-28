@@ -1,7 +1,7 @@
 # Phase 07 — compaction
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-27
 **Depends on:** 06
 **Estimated diff:** ~250 lines
@@ -123,37 +123,94 @@ Background compaction is `run_compaction` in
   (1.0), not 1e9, so the default window keeps everything and the small
   window cuts.
 
-**Edit order:** steps 2 and 3 each end with `cargo test --lib --no-run`
-green.
-1. **All six tests first, then one red run.**
-   - Your first tool call is an edit adding a test from the table below.
-   - Add all six before any production edit. They compile against
-     today's code: none of them names a new symbol. A test that would
-     need a new snapshot field sets it after `try_snapshot`, or builds
-     the snapshot the way the existing tests do.
-   - Then run them **once, together**, with
-     `cargo test --lib -- background_epoch_one_starts_at_session_start background_compaction_uses_the_session_model_window background_ack_names_the_tail_first_turn ghost_compaction_ack_names_the_tail_first_turn chapter_line_prints_turns_not_epoch_ids ledger_survives_a_reversed_turn_span`.
-     It must report **6 failed**, each on its pinned assertion (the
-     reversed span on its overflow panic).
-   - Paste that one run's failure list and `test result:` line
-     verbatim. That single run is the red evidence for all six tests:
-     there is no per-test red run to remember later.
-   - If a test fails for another reason (no epoch written, a compile
-     error), fix the *test* and repeat the run.
-2. **The production fixes,** in any order:
-   - the snapshot fields;
-   - `span_start` and the budget;
+**Edit order:** this is a refined re-dispatch; see the Notes for
+executor in the Update Log. Each of steps 1–6 is **one edit**, adding
+**one test**. Do not run anything between them. Do not read anything
+beyond the facts in § "Facts you need".
+1. **Your first tool call is an edit** adding
+   `chapter_line_prints_turns_not_epoch_ids` to `epochs.rs`'s test
+   module, built on `make_test_epoch`.
+2. `ledger_survives_a_reversed_turn_span` (`epochs.rs`), also on
+   `make_test_epoch`.
+3. `ghost_compaction_ack_names_the_tail_first_turn` (`ghost_ws.rs`),
+   copying the setup of `ghost_guard_compacts_structured_only`.
+4. `background_epoch_one_starts_at_session_start` (`background.rs`),
+   copying `background_swap_applies_when_unchanged`.
+5. `background_ack_names_the_tail_first_turn` (`background.rs`), the
+   same setup.
+6. `background_compaction_uses_the_session_model_window`
+   (`background.rs`).
+7. **The one red run:** run this once:
+   `cargo test --lib -- background_epoch_one_starts_at_session_start background_compaction_uses_the_session_model_window background_ack_names_the_tail_first_turn ghost_compaction_ack_names_the_tail_first_turn chapter_line_prints_turns_not_epoch_ids ledger_survives_a_reversed_turn_span`
+   - It must report **6 failed**, each on its pinned assertion (the
+     reversed span on its overflow panic). Paste that run's failure
+     list and its `test result:` line verbatim.
+   - A compile error is not a red run: fix the test, then rerun.
+   - A test that fails for another reason is not a red run either, for
+     example no epoch written. Fix that test and rerun the same
+     command.
+8. **The production fixes,** in any order:
+   - the `CompactionSnapshot` fields and `try_snapshot`;
+   - `span_start` and the budget in `run_compaction`;
    - the acknowledgement turn;
    - `render_context_block`.
 
-   Adding fields to `CompactionSnapshot` means each existing test that
-   builds one by hand gains them. That is authorized; keep every test's
-   name.
-3. **The same command again:** **6 passed**.
+   Every existing test that builds a `CompactionSnapshot { … }` by hand
+   gains the new fields; that is authorized. Then run the step-7
+   command again: **6 passed**.
 
-**Read limit:** before your first edit, read at most:
-- `src/daemon/context/background.rs`;
-- `render_context_block` and `compact_with_epochs` in `epochs.rs`.
+**Facts you need.** The architect verified all of these on 2026-11-27, so
+you do not need to look them up.
+- **`EpochRecord`** (`epochs.rs`) has these fields: `seq: u32`,
+  `kind: String`, `turn_start: u32`, `turn_end: u32`, `ts_start` and
+  `ts_end` (`chrono::DateTime<Utc>`), `msg_count: u32`,
+  `narrative: Option<String>`, `tally: EpochTally` (it has `Default`),
+  `artifacts: Vec<String>`, and `covers: Option<(u32, u32)>`.
+- **`make_test_epoch(seq)`** in `epochs.rs`'s test module returns an
+  `epoch` with turns `(seq-1)*5 ..= seq*5` and `covers: None`.
+  - For a chapter: `let mut c = make_test_epoch(1); c.kind = "chapter".into(); c.covers = Some((1, 4)); c.turn_start = 3; c.turn_end = 40;`.
+  - Then `render_context_block(&[c])` contains `Chapter 1 (turns 1–4)`
+    today. The dash is U+2013 `–`.
+  - For the reversed span: `let mut r = make_test_epoch(1); r.turn_start = 9; r.turn_end = 2;`
+    together with `make_test_epoch(2)`. Today it panics at the ledger
+    fold.
+- **`SessionEntry`** has `entry.persistence.started_at`
+  (`chrono::DateTime<chrono::Utc>`) and
+  `entry.active_model: Option<String>`.
+- **`CompactionSnapshot`** today has `session_id`, `messages`,
+  `turn_count`, `msg_len` and `token_scale`.
+  - `try_snapshot(&id, &sessions)` builds one from the session entry
+    and sets `compaction_in_flight`.
+  - The existing background tests build it by hand with
+    `token_scale: 1e9`. That forces a cut, and with
+    `make_turn_msgs(32)` it reaches the swap.
+- **The background probe** (2026-11-27) used the same setup as
+  `background_swap_applies_when_unchanged`, plus
+  `entry.persistence.started_at = t0` (an hour ago):
+  - `epochs::read_epochs(&id)[0].ts_start` was `t0 + 3600 s`;
+  - the session's `messages[1].content` was
+    `"Continuing session — the context above covers everything before turn 0."`;
+  - `messages[2].turn` was `Some(14)`.
+- **Model windows.** `ModelEntry` has no `Default`. Clone an existing
+  entry instead:
+  `let mut small = config.resolve_model(None).clone(); small.context_window_tokens = Some(50); config.models.insert("small".to_string(), small);`
+  - `config.models` is a `HashMap<String, ModelEntry>`.
+  - For the window test, set `entry.active_model = Some("small".into())`
+    on one session and leave the other at `None`. Both get the same
+    `make_turn_msgs(32)` and `token_scale` 1.0.
+  - With every message fitting the default window, the planner still
+    cuts at index 2, so the default session's epoch has
+    `msg_count == 2`. The small window cuts down to the `MIN_TAIL` floor,
+    which drops far more. Today both sessions use the default window
+    and report the same `msg_count`.
+- **Ghost.** `enforce_ghost_working_set(id, messages, 1.0, started_at, 1000, &config)`
+  returns `(Vec<Message>, bool)`.
+  - `ghost_guard_compacts_structured_only` builds the input with
+    `make_history(30)`, `compact_at_pct = 10` and `target_pct = 5`.
+  - `make_history` gives every message `turn: None`. So set
+    `m.turn = Some(i + 1)` on each message first. The acknowledgement
+    is `result[1].content`. Assert it does not contain `before turn 0`,
+    and that it contains `before turn {N}`, where N is `result[2].turn`.
 
 **Budget:** you have **1200 turns**; use them efficiently.
 
@@ -238,3 +295,32 @@ green.
 ## Update Log
 
 <!-- entries below this line -->
+
+### Notes for executor — 2026-11-27 (refined re-dispatch)
+
+The first run (`698a2f9e`) hard-failed with `NoProgressStall` after 60
+read-only turns and no test written. It was reading `tally_span`,
+`for_each_event_between`, the config defaults and `ask_helpers.rs` to
+design all six tests before its first edit.
+
+**Those facts are now in § "Facts you need". Do not read those files.**
+
+The edit order now starts with the smallest test, which is pure and
+needs no harness, and adds one test per edit. The single red run of all
+six still happens before any production edit.
+
+The status flip and README row from the first run are already in
+place; leave them.
+
+### Update — 2026-11-28 (started)
+
+Work begun: flipping status to in-progress, then writing the six red tests before any production edit.
+
+### Update — 2026-11-27 (escalation)
+
+**Chosen lever:** refined re-dispatch
+**Rationale:** The first run stalled while gathering facts for a
+six-test first step: a spec-shape gap. Pre-injected facts and a pure
+first edit address it. It was not a repeated failure, so a takeover is
+not yet warranted.
+
