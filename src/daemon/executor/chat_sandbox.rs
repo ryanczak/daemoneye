@@ -115,12 +115,14 @@ pub async fn reap_idle_in(
     let mut reaped = Vec::with_capacity(candidates.len());
     for name in candidates {
         let _lifecycle = CHAT_SANDBOX_LIFECYCLE.lock().await;
-        let still_idle = {
-            let stamps = map.lock().unwrap_or_log();
-            stamps.get(&name).is_some_and(|stamp| {
+        // The stamp is read under the map's mutex and the guard is gone before
+        // the probe runs: the production probe takes the shell registry's
+        // lock, and the two are never held together (bug-12b-1).
+        let stale =
+            map.lock().unwrap_or_log().get(&name).is_some_and(|stamp| {
                 now_unix.saturating_sub(*stamp) >= CHAT_SANDBOX_IDLE_GRACE_SECS
-            }) && !in_use(&name)
-        };
+            });
+        let still_idle = stale && !in_use(&name);
         if !still_idle {
             continue;
         }
@@ -343,6 +345,42 @@ mod tests {
         assert!(
             !stamps.contains_key("de-chat-t-old"),
             "the torn-down sandbox's stamp is gone with it"
+        );
+    }
+
+    /// bug-12b-1: the in-use probe takes the registry lock in production, so
+    /// it must never run while the stamp map's mutex is held.
+    #[tokio::test]
+    async fn reap_probe_runs_without_the_stamp_map_held() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let map = Arc::new(Mutex::new(HashMap::from([(
+            "de-chat-t-probe-lock".to_string(),
+            1000,
+        )])));
+        let called = Arc::new(AtomicBool::new(false));
+        let held = Arc::new(AtomicBool::new(false));
+        let probe = {
+            let (map, called, held) = (Arc::clone(&map), Arc::clone(&called), Arc::clone(&held));
+            move |_: &str| {
+                called.store(true, Ordering::SeqCst);
+                if map.try_lock().is_err() {
+                    held.store(true, Ordering::SeqCst);
+                }
+                false
+            }
+        };
+        let (runner, _calls, _canned) = fake();
+
+        reap_idle_in(&map, &runner, &probe, 10000).await;
+
+        assert!(
+            called.load(Ordering::SeqCst),
+            "the reaper consults the probe"
+        );
+        assert!(
+            !held.load(Ordering::SeqCst),
+            "the probe ran while the stamp map's mutex was held"
         );
     }
 
