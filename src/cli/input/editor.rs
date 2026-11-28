@@ -6,6 +6,8 @@
 /// For rendering, the buffer provides `visual_lines(width)` which word-wraps
 /// the text into visual lines, and `cursor_visual_pos(width)` which maps the
 /// cursor to a (visual_row, visual_col) pair within the wrapped display.
+use unicode_width::UnicodeWidthChar;
+
 #[derive(Default, Clone)]
 pub struct InputLine {
     buf: Vec<char>,
@@ -73,6 +75,11 @@ impl InputLine {
         if self.cursor < self.buf.len() {
             self.cursor += 1;
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seek(&mut self, index: usize) {
+        self.cursor = index.min(self.buf.len());
     }
 
     /// Move cursor to the beginning of the current visual line.
@@ -186,7 +193,9 @@ impl InputLine {
     ///
     /// This algorithm matches ratatui's `Wrap { trim: false }`: whitespace is preserved
     /// literally, words wrap at word boundaries, and words longer than the width are
-    /// hard-broken at the width boundary.
+    /// hard-broken at the width boundary. Widths are measured in display cells
+    /// (`UnicodeWidthChar`); no character is ever dropped — whitespace that does not
+    /// fit starts the next visual line, like a word.
     pub fn visual_lines(&self, width: usize) -> Vec<Vec<char>> {
         if width == 0 {
             return vec![vec![]];
@@ -197,8 +206,38 @@ impl InputLine {
 
         let mut result: Vec<Vec<char>> = Vec::new();
         let mut current_line: Vec<char> = Vec::new();
+        let mut line_width = 0usize;
         let mut current_word: Vec<char> = Vec::new();
+        let mut word_width = 0usize;
         let mut pending_ws: Vec<char> = Vec::new();
+        let mut ws_width = 0usize;
+
+        macro_rules! hard_break {
+            ($line:expr) => {{
+                let mut line: Vec<char> = $line;
+                while line
+                    .iter()
+                    .map(|&ch| UnicodeWidthChar::width(ch).unwrap_or(0))
+                    .sum::<usize>()
+                    > width
+                {
+                    let mut acc = 0usize;
+                    let mut split = line.len();
+                    for (i, &ch) in line.iter().enumerate() {
+                        let w = UnicodeWidthChar::width(ch).unwrap_or(0);
+                        if acc > 0 && acc + w > width {
+                            split = i;
+                            break;
+                        }
+                        acc += w;
+                    }
+                    let next: Vec<char> = line.split_off(split);
+                    result.push(std::mem::take(&mut line));
+                    line = next;
+                }
+                $line = line;
+            }};
+        }
 
         for &ch in &self.buf {
             if ch == '\n' {
@@ -206,10 +245,13 @@ impl InputLine {
                 if !current_word.is_empty() {
                     current_line.append(&mut pending_ws);
                     current_line.append(&mut current_word);
+                } else if !pending_ws.is_empty() {
+                    current_line.append(&mut pending_ws);
                 }
-                result.push(current_line);
-                current_line = Vec::new();
+                result.push(std::mem::take(&mut current_line));
                 pending_ws.clear();
+                ws_width = 0;
+                line_width = 0;
                 continue;
             }
 
@@ -217,135 +259,130 @@ impl InputLine {
                 // Flush current word if we had one
                 if !current_word.is_empty() {
                     // Try to fit word + pending_ws on current line
-                    let total_word_len = pending_ws.len() + current_word.len();
-                    if current_line.is_empty() || current_line.len() + total_word_len <= width {
+                    let total_word_width = ws_width + word_width;
+                    if line_width == 0 || line_width + total_word_width <= width {
                         current_line.append(&mut pending_ws);
                         current_line.append(&mut current_word);
+                        line_width += total_word_width;
                     } else {
                         // Word doesn't fit — push current line, start new
-                        result.push(current_line);
-                        current_line = Vec::new();
+                        result.push(std::mem::take(&mut current_line));
+                        line_width = 0;
 
                         // If word alone fits on new line
-                        if current_word.len() <= width {
+                        if word_width <= width {
                             current_line.append(&mut pending_ws);
                             current_line.append(&mut current_word);
+                            line_width = total_word_width;
                         } else {
-                            // Word is longer than width — hard break it
+                            // Word is longer than width — hard break it. The
+                            // pending whitespace stays with the first piece.
+                            current_line.append(&mut pending_ws);
                             current_line.append(&mut current_word);
-                            // current_line now exceeds width, split
-                            while current_line.len() > width {
-                                let next = current_line.split_off(width);
-                                result.push(current_line);
-                                current_line = next;
-                            }
-                            current_word.clear();
+                            line_width += total_word_width;
+                            hard_break!(current_line);
                         }
                     }
+                    pending_ws.clear();
+                    ws_width = 0;
+                    current_word.clear();
+                    word_width = 0;
                 }
                 // Accumulate whitespace
                 pending_ws.push(ch);
+                ws_width += UnicodeWidthChar::width(ch).unwrap_or(0);
             } else {
                 current_word.push(ch);
+                word_width += UnicodeWidthChar::width(ch).unwrap_or(0);
             }
         }
 
         // Flush remaining word and whitespace
         if !current_word.is_empty() {
-            let total_word_len = pending_ws.len() + current_word.len();
-            if current_line.is_empty() || current_line.len() + total_word_len <= width {
-                if current_line.is_empty() && current_word.len() > width {
-                    // Overlong word on empty line — hard break it
-                    current_line.append(&mut pending_ws);
-                    current_line.append(&mut current_word);
-                    while current_line.len() > width {
-                        let next = current_line.split_off(width);
-                        result.push(current_line);
-                        current_line = next;
-                    }
-                    current_word.clear();
-                } else {
-                    current_line.append(&mut pending_ws);
-                    current_line.append(&mut current_word);
-                }
-            } else {
-                result.push(current_line);
-                current_line = Vec::new();
-
-                if current_word.len() <= width {
-                    current_line.append(&mut pending_ws);
-                    current_line.append(&mut current_word);
-                } else {
-                    current_line.append(&mut pending_ws);
-                    current_line.append(&mut current_word);
-                    while current_line.len() > width {
-                        let next = current_line.split_off(width);
-                        result.push(current_line);
-                        current_line = next;
-                    }
-                    current_word.clear();
-                }
-            }
-        } else if !pending_ws.is_empty() {
-            // Trailing whitespace with no word — add to current line if fits
-            if current_line.is_empty() || current_line.len() + pending_ws.len() <= width {
+            let total_word_width = ws_width + word_width;
+            if line_width == 0 || line_width + total_word_width <= width {
                 current_line.append(&mut pending_ws);
+                current_line.append(&mut current_word);
+            } else {
+                result.push(std::mem::take(&mut current_line));
+
+                current_line.append(&mut pending_ws);
+                current_line.append(&mut current_word);
             }
+            hard_break!(current_line);
+        } else if !pending_ws.is_empty() {
+            // Trailing whitespace with no word — keep it; wrap if it does not fit
+            if line_width > 0 && line_width + ws_width > width {
+                result.push(std::mem::take(&mut current_line));
+            }
+            current_line.append(&mut pending_ws);
+            hard_break!(current_line);
         }
 
-        if current_line.is_empty() && result.is_empty() {
-            result.push(vec![]);
-        } else {
-            result.push(current_line);
-        }
-
+        result.push(current_line);
         result
     }
 
     /// Map the cursor's character index to a (visual_row, visual_col) position
-    /// within the word-wrapped display.
+    /// within the word-wrapped display. The column is measured in display
+    /// cells: the sum of the widths of the characters before the cursor on
+    /// its visual line.
     pub fn cursor_visual_pos(&self, width: usize) -> (usize, usize) {
         if width == 0 {
             return (0, 0);
         }
         let lines = self.visual_lines(width);
 
-        // Walk through the buffer, tracking how many visual chars each logical
-        // line produces, and where in the buffer each visual line starts.
+        // The visual lines reproduce the buffer exactly, minus the '\n' at
+        // each hard break. Walk them in order to find which visual line the
+        // cursor falls on.
         let mut buf_idx = 0;
-
         for (row, line) in lines.iter().enumerate() {
-            let line_len = line.len();
-            let buf_end = buf_idx + line_len;
+            let line_cells: usize = line
+                .iter()
+                .map(|&ch| UnicodeWidthChar::width(ch).unwrap_or(0))
+                .sum();
+            let buf_end = buf_idx + line.len();
             let buf_end_with_newline = if buf_end < self.buf.len() && self.buf[buf_end] == '\n' {
                 buf_end + 1
             } else {
                 buf_end
             };
 
-            if self.cursor <= buf_end {
-                let col = self.cursor - buf_idx;
-                return (row, col.min(line_len));
+            if self.cursor < buf_end {
+                let cells: usize = line[..self.cursor - buf_idx]
+                    .iter()
+                    .map(|&ch| UnicodeWidthChar::width(ch).unwrap_or(0))
+                    .sum();
+                return (row, cells);
             }
-            if self.cursor == buf_end_with_newline {
-                // Cursor is right after the '\n', which is the start of next visual line
-                return (row + 1, 0);
+            if self.cursor == buf_end {
+                // Cursor sits at the end of this visual line: right before a
+                // '\n', right before a wrap, or at the end of the buffer. In
+                // every case it is the end of this row; mapping back from
+                // (row + 1, 0) would skip the '\n'.
+                return (row, line_cells);
             }
 
             buf_idx = buf_end_with_newline;
         }
 
-        // Cursor is at the very end
         let row = lines.len().saturating_sub(1);
-        let col = if row < lines.len() {
-            lines[row].len()
-        } else {
-            0
-        };
+        let col = lines
+            .last()
+            .map(|line| {
+                line.iter()
+                    .map(|&ch| UnicodeWidthChar::width(ch).unwrap_or(0))
+                    .sum()
+            })
+            .unwrap_or(0);
         (row, col)
     }
 
-    /// Map a (visual_row, visual_col) position back to a cursor character index.
+    /// Map a (visual_row, visual_col) position, with the column in display
+    /// cells, back to a cursor character index: the index of the first
+    /// character whose cells start at or after `col`, clamped to the line's
+    /// end.
     fn visual_pos_to_cursor(&self, target_row: usize, col: usize, width: usize) -> usize {
         let lines = self.visual_lines(width);
         if target_row >= lines.len() {
@@ -355,16 +392,21 @@ impl InputLine {
         // Walk through visual lines, tracking buffer offset
         let mut buf_idx = 0;
         for line in &lines[..target_row] {
-            let line_len = line.len();
-            buf_idx += line_len;
+            buf_idx += line.len();
             // Skip the '\n' at the end of this logical line if present
             if buf_idx < self.buf.len() && self.buf[buf_idx] == '\n' {
                 buf_idx += 1;
             }
         }
 
-        let target_col = col.min(lines[target_row].len());
-        buf_idx + target_col
+        let mut cells = 0usize;
+        for (i, &ch) in lines[target_row].iter().enumerate() {
+            if cells >= col {
+                return buf_idx + i;
+            }
+            cells += UnicodeWidthChar::width(ch).unwrap_or(0);
+        }
+        buf_idx + lines[target_row].len()
     }
 }
 
@@ -699,5 +741,83 @@ mod tests {
         let (row, col) = line.cursor_visual_pos(40);
         assert_eq!(row, 0);
         assert_eq!(col, 4);
+    }
+
+    #[test]
+    fn visual_lines_keep_whitespace_before_a_hard_break() {
+        let mut line = InputLine::new();
+        line.insert_str("ab  \ncd");
+        let v = line.visual_lines(40);
+        let text: Vec<String> = v.iter().map(|l| l.iter().collect()).collect();
+        assert_eq!(
+            text,
+            vec!["ab  ".to_string(), "cd".to_string()],
+            "buffer \"ab  \\ncd\" width 40: spaces before the newline must stay on the first line"
+        );
+    }
+
+    #[test]
+    fn visual_lines_keep_whitespace_that_does_not_fit() {
+        let mut line = InputLine::new();
+        line.insert_str("abcd  ");
+        let v = line.visual_lines(4);
+        let text: Vec<String> = v.iter().map(|l| l.iter().collect()).collect();
+        assert_eq!(
+            text,
+            vec!["abcd".to_string(), "  ".to_string()],
+            "buffer \"abcd  \" width 4: trailing spaces that do not fit must start the next line"
+        );
+    }
+
+    #[test]
+    fn visual_lines_measure_wide_chars_by_display_width() {
+        let mut line = InputLine::new();
+        line.insert_str("日本語日本語");
+        let v = line.visual_lines(6);
+        let text: Vec<String> = v.iter().map(|l| l.iter().collect()).collect();
+        assert_eq!(
+            text,
+            vec!["日本語".to_string(), "日本語".to_string()],
+            "buffer \"日本語日本語\" width 6: each row must hold 6 display cells, not 6 chars"
+        );
+    }
+
+    #[test]
+    fn cursor_visual_col_counts_display_cells() {
+        let mut line = InputLine::new();
+        line.insert_str("日本x");
+        let pos = line.cursor_visual_pos(10);
+        assert_eq!(
+            pos,
+            (0, 5),
+            "buffer \"日本x\" width 10 cursor at end: column is display cells (2+2+1)"
+        );
+    }
+
+    #[test]
+    fn cursor_round_trips_through_visual_positions() {
+        let buffers = [
+            "ab  \ncd",
+            "hello   world foo",
+            "abcd  ",
+            "日本語 テキスト",
+            "a\n\nb",
+        ];
+        for s in buffers {
+            for width in [3usize, 4, 6, 40] {
+                for i in 0..=s.chars().count() {
+                    let mut line = InputLine::new();
+                    line.insert_str(s);
+                    line.seek(i);
+                    let (row, col) = line.cursor_visual_pos(width);
+                    let back = line.visual_pos_to_cursor(row, col, width);
+                    assert_eq!(
+                        back, i,
+                        "buffer {:?} width {} cursor index {}: round trip broken",
+                        s, width, i
+                    );
+                }
+            }
+        }
     }
 }

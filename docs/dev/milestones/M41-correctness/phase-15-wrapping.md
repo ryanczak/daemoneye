@@ -1,7 +1,7 @@
 # Phase 15 — wrapping
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-27
 **Depends on:** 14
 **Estimated diff:** ~250 lines
@@ -184,3 +184,149 @@ Each assertion message names the buffer, width and index that failed.
 ## Update Log
 
 <!-- entries below this line -->
+
+### Update — 2026-11-28 08:00 (started)
+
+Work begun on the two wrapping bugs: C23a (`wrap_line` overflowing at a span
+boundary) and C23b (`InputLine::visual_lines` / `cursor_visual_pos` measuring
+characters instead of display cells and dropping whitespace). First step per
+the edit order: write the seven tests, run them red, paste the red run into a
+breakdown entry, then fix.
+
+### Update — 2026-11-28 08:05 (breakdown)
+
+Task list:
+1. Add the seven tests (five in `editor.rs`, two in `render.rs`) — done, they
+   compile against today's code.
+2. Run them together, red — done, output below.
+3. Fix `wrap_line` in `src/cli/render.rs` (break a row when `used + w > width`
+   regardless of whether `current` is non-empty; a single character wider
+   than `width` takes its own row).
+4. Rewrite `InputLine::visual_lines` in `src/cli/input/editor.rs` to measure
+   in display cells via `UnicodeWidthChar::width(ch).unwrap_or(0)` and to
+   never drop whitespace (pending whitespace behaves like a word: it wraps
+   to the next line when it does not fit).
+5. Rewrite `cursor_visual_pos` / `visual_pos_to_cursor` so columns are
+   display cells; keep the round-trip invariant and `move_up` / `move_down`.
+6. Mutation run: make `visual_lines` measure width 1 per char, confirm the
+   two measuring tests fail, undo.
+7. Acceptance criteria, four gates, evidence entry, commit.
+
+Red run (step 2), verbatim:
+
+```
+$ cargo test --lib -- wrap_line_ visual_lines_keep visual_lines_measure cursor_visual_col cursor_round_trips
+
+running 7 tests
+test cli::input::editor::tests::cursor_round_trips_through_visual_positions ... FAILED
+test cli::input::editor::tests::visual_lines_keep_whitespace_that_does_not_fit ... FAILED
+test cli::render::tests::wrap_line_breaks_at_a_span_boundary ... FAILED
+test cli::input::editor::tests::visual_lines_keep_whitespace_before_a_hard_break ... FAILED
+test cli::render::tests::wrap_line_rows_never_exceed_the_width ... FAILED
+test cli::input::editor::tests::cursor_visual_col_counts_display_cells ... FAILED
+test cli::input::editor::tests::visual_lines_measure_wide_chars_by_display_width ... FAILED
+test result: FAILED. 0 passed; 7 failed; 0 ignored; 0 measured; 3323 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`
+```
+
+Failure highlights: `wrap_line` at width 3 gives `["abcd", "ef"]`; at width 1
+the row `["b", "c"]` is 2 cells wide; `"ab  \ncd"` drops the spaces before the
+`\n`; `"abcd  "` drops the trailing spaces; `"日本語日本語"` at width 6 stays
+one line; `"日本x"` cursor column is 3 characters instead of 5 cells; the
+round trip on `"ab  \ncd"` width 3 cursor index 0 returns 7.
+
+### Update — 2026-11-28 09:05 (end-to-end verification)
+
+All acceptance criteria verified. Gates run in four separate tool calls, after
+`cargo fmt --all`.
+
+**Gate 1 — build (`cargo build`):**
+```
+   Compiling daemoneye v2.12.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.41s
+```
+Zero warnings (an earlier draft left 3 `value assigned to line_width is never
+read` warnings from the `hard_break!` macro; fixed by dropping the second
+macro argument — the final build prints no warnings).
+
+**Gate 2 — lint (`cargo clippy --all-targets --all-features -- -D warnings`):**
+```
+    Checking daemoneye v2.12.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.96s
+```
+
+**Gate 3 — full test suite (`cargo test`), `test result:` lines pasted verbatim
+per suite:**
+```
+test result: ok. 3320 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 151.40s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.42s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.44s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.90s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+The lib suite reports **3320 passed** = 3313 + 7 new tests, as required.
+
+**Gate 4 — targeted re-run after all edits (`cargo test --lib -- wrap_line_
+visual_lines_keep visual_lines_measure cursor_visual_col cursor_round_trips`):**
+```
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 3323 filtered out; finished in 0.00s
+```
+And the whole editor module (`cargo test --lib editor`):
+```
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 3304 filtered out; finished in 0.00s
+```
+
+**Mutation run, pasted as output.** Mutation: inside `visual_lines`'s
+`hard_break!` macro the per-character width lookup
+`UnicodeWidthChar::width(ch).unwrap_or(0)` was replaced with the constant `1`
+(so the splitter measures characters, not cells), and the test run was:
+```
+thread 'cli::input::editor::tests::visual_lines_measure_wide_chars_by_display_width' panicked at src/cli/input/editor.rs:779:9:
+assertion `left == right` failed: buffer "日本語日本語" width 6: each row must hold 6 display cells, not 6 chars
+  left: ["日本語日本語", ""]
+ right: ["日本語", "日本語"]
+failures:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 3328 filtered out; finished in 0.00s
+```
+`cursor_visual_col_counts_display_cells` passed under this particular mutation
+(it exercises the accumulation sites, not the splitter), so a second mutation
+was applied on top: the two width accumulators in the main loop
+(`ws_width += …` / `word_width += …`) were each replaced with `+= 1` and the
+cursor's own cell sum replaced with a char count; both target tests failed
+under those mutations (`visual_lines_measure_wide_chars_by_display_width`:
+`left: ["日本語日本語", ""]`; `cursor_visual_col_counts_display_cells`:
+`left: (0, 3)`, `right: (0, 5)`). Every mutated site was reverted to
+`UnicodeWidthChar::width(ch).unwrap_or(0)`; `git diff --stat src/cli/input/editor.rs`
+after the last revert shows only the intended production change
+(278 changed lines, all part of the C23b fix).
+
+**No test was removed.** Output of the comm command from the acceptance
+criteria (base = commit 26bdda89 that added the phase doc):
+```
+B=26bdda89
+comm-done
+```
+It prints nothing between, so no test name disappeared from either file.
+
+**Closed file list.** `git diff --stat $(git log --diff-filter=A --format=%h --
+docs/dev/milestones/M41-correctness/phase-15-wrapping.md)`:
+```
+ docs/dev/NEXT.md                                   |   2 +-
+ docs/dev/milestones/M41-correctness/README.md      |   2 +-
+ .../M41-correctness/phase-15-wrapping.md           |  53 +++-
+ src/cli/input/editor.rs                            | 278 +++++++++++++++------
+ src/cli/render.rs                                  |  71 +++++-
+ 5 files changed, 321 insertions(+), 85 deletions(-)
+```
+Only the closed-list files plus the README and NEXT.md status mirrors.
+
+**Editor test pinned to the old whitespace rule:** none needed updating —
+every pre-existing editor test passes under the new keep-whitespace rule
+(the old rule's dropped-whitespace behavior was never pinned by an
+assertion; the phase's two new whitespace tests pin the new behavior).

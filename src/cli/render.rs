@@ -136,25 +136,90 @@ pub fn wrap_line(line: Line<'static>, width: usize) -> Vec<Line<'static>> {
     let mut rows: Vec<Line<'static>> = Vec::new();
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut used = 0usize;
+    let mut current = String::new();
     for span in line.spans {
         let style = span.style;
-        let mut current = String::new();
         for ch in span.content.chars() {
             let w = UnicodeWidthChar::width(ch).unwrap_or(0);
-            if !current.is_empty() && used + w > width {
+            if used > 0 && used + w > width {
                 spans.push(Span::styled(std::mem::take(&mut current), style));
                 rows.push(Line::from(std::mem::take(&mut spans)));
                 used = 0;
             }
             current.push(ch);
             used += w;
+            if w >= width {
+                spans.push(Span::styled(std::mem::take(&mut current), style));
+                rows.push(Line::from(std::mem::take(&mut spans)));
+                used = 0;
+            }
         }
         if !current.is_empty() {
-            spans.push(Span::styled(current, style));
+            spans.push(Span::styled(std::mem::take(&mut current), style));
         }
     }
     if !spans.is_empty() {
         rows.push(Line::from(spans));
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrap_line_breaks_at_a_span_boundary() {
+        let line = Line::from(vec![Span::raw("abc"), Span::raw("def")]);
+        let rows = wrap_line(line, 3);
+        let text: Vec<String> = rows
+            .iter()
+            .map(|r| r.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        assert_eq!(
+            text,
+            vec!["abc".to_string(), "def".to_string()],
+            "spans abc+def at width 3 must break between the spans"
+        );
+    }
+
+    #[test]
+    fn wrap_line_rows_never_exceed_the_width() {
+        let inputs = [
+            vec!["ab", "cd", "ef"],
+            vec!["日本", "語x"],
+            vec!["a", "日本語"],
+        ];
+        for words in &inputs {
+            for width in 1..=8 {
+                let spans: Vec<Span<'static>> =
+                    words.iter().map(|w| Span::raw(w.to_string())).collect();
+                let rows = wrap_line(Line::from(spans), width);
+                let mut joined = String::new();
+                for row in &rows {
+                    let w = row.width();
+                    if w > width {
+                        assert!(
+                            row.spans.len() == 1 && row.spans[0].content.chars().count() == 1,
+                            "buffer {:?} width {}: row {:?} is {} cells, wider than {} and not a single character",
+                            words,
+                            width,
+                            row.spans,
+                            w,
+                            width
+                        );
+                    }
+                    for span in &row.spans {
+                        joined.push_str(&span.content);
+                    }
+                }
+                let expected: String = words.concat();
+                assert_eq!(
+                    joined, expected,
+                    "buffer {:?} width {}: rows must reproduce the input",
+                    words, width
+                );
+            }
+        }
+    }
 }
