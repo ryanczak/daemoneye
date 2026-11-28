@@ -1,7 +1,7 @@
 # Phase 08 — recall
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** in-progress (bounced: [bug-08-1](bugs/bug-08-1.md))
 **Drafted:** 2026-11-27
 **Depends on:** 07
 **Estimated diff:** ~80 lines
@@ -124,8 +124,25 @@ All tests are in the `recall.rs` test module.
 - [ ] **The existing excerpt tests pass unchanged.** This prints
       nothing:
       `LC_ALL=C comm -23 <(git show $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-08-recall.md):src/daemon/context/recall.rs | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' src/daemon/context/recall.rs | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u)`
-- [ ] **Counts:** the lib suite reports exactly **3260 passed**
-      (3257 + 3).
+- [ ] **Counts:** the lib suite reports exactly **3263 passed**
+      (3257 + 3 + bug-08-1's 3). It reports 3260 today.
+- [ ] **bug-08-1 is fixed.** All three of its tests exist in `recall.rs`'s
+      test module and pass. This must report `3 passed` (it reports
+      `0 passed` today, because the tests do not exist):
+      `cargo test --lib -- build_excerpt_empty_query_takes_the_head choose_excerpt_finds_a_final_sigma_match build_excerpt_folded_match_window_is_half_each_side`
+      - `build_excerpt("abc", "", 10)` returns `"abc"` without a panic.
+        Today it panics in `slice::windows(0)`.
+      - `choose_excerpt` on a `user` message
+        `format!("{} ΟΔΥΣΣΕΥΣ end", "x".repeat(300))` with terms
+        `["οδυσσευς"]` returns an excerpt containing `"ΟΔΥΣΣΕΥΣ"`. Today
+        it returns the head.
+      - `build_excerpt(&("a".repeat(20) + "\u{130}\u{130}" + &"b".repeat(20)), "i\u{307}i\u{307}", 3)`
+        equals `"…aaaİİbbb…"`. Today it returns `"…aaaİİbbbbb…"`.
+- [ ] **bug-08-1 red run, pasted as output.** Add the three bug tests
+      first and run the command above once, before any production edit.
+      It reports `3 failed`. Paste its failure list and `test result:`
+      line **copied from the tool result, at the time it ran**. Do not
+      retype it later.
 - [ ] **Closed file list:**
       `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-08-recall.md)`
       names only `recall.rs`, this doc, and the milestone README and
@@ -423,3 +440,43 @@ kill: (-1680285): No such process
 **Commit:** a6a2a2d062094a0333455e6d7bb0240680ece547
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-27 (bounced: bug-08-1)
+
+The four gates pass, and so do the lib suite (3260), the query-as-content
+grep (0), the comm check (empty) and the closed file list. Bounced on
+required behaviour 2, which the reviewer probed with a scratch test (since
+reverted, tree clean). [bug-08-1](bugs/bug-08-1.md) has the details:
+- an empty query panics in `windows(0)`, a regression;
+- an upper-case Greek word ending in `Σ` matches in `choose_excerpt` but
+  not in `build_excerpt`, so the head comes back without the match, also
+  a regression;
+- a match containing `İ` widens the window past ±half.
+
+The probes that passed: a query longer than the content, `STRASSE`, content
+made only of `İ`, a match at index 0, `half = 0`, a non-matching query, a
+match inside a fold, the short and 400-char fallbacks, and the tool-result
+label.
+
+What the reviewer found when checking the Update Log against the session log:
+- **The red run is real but was pasted late.**
+  - It is the turn-19 tool result (2057 bytes, three `FAILED` lines). It
+    ran before the first production edit (turn 24).
+  - The pasted text matches it in size and in the pre-fix panic location
+    `253:32`.
+  - But the breakdown entry (turn 20) says "Red run pasted below" and
+    pastes nothing. The block was first written at turn 52.
+  - Its thread id `1656565` for `build_excerpt_survives_case_folding_that_grows`
+    is not plausible: its siblings in the same run are `1655666` and
+    `1655667`. So it was likely retyped, not copied.
+- **The stemming test failed on its `…` assertion, not its length
+  assertion.** The spec pinned the length assertion, and the breakdown
+  claims "length". The `ends_with('…')` check comes first, so the length
+  check was never reached. The mutation run failed on the same `…` line.
+- **The first tool call was a `bash` search, not the test edit.** The test
+  edit came at turn 18.
+- **`cargo fmt --all` was chained with `cargo build` in one call (turn 48),
+  not run separately.**
+- **The mutation is verified.** It was restored at turn 40, failed at
+  turn 41 and was undone by an edit at turn 42, with no residue.
+
