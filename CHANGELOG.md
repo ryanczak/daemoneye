@@ -8,6 +8,119 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
 
 ## [Unreleased]
 
+## [2.13.0] — 2026-11-28 — M41 Correctness & reliability
+
+This release fixes the 2.10.0 audit's remaining correctness rows, starting
+with the test suite and the source gates. It also closes GitHub issues #4,
+#11, #12, #13, #15, #16, #17 and #18. Each fix came with a test that failed
+first. The retrospective, live check and audit ledger are in
+`docs/dev/milestones/M41-correctness/README.md` and
+`docs/design/daemoneye_audit_ledger.md`.
+
+> **New — cron schedules can run in a time zone (issue #4).**
+> `schedule_command` takes an optional IANA `tz` for a cron job, such as
+> `America/Los_Angeles`.
+> - The cron is evaluated in that zone and fired in UTC, so a 05:00 job
+>   stays at 05:00 local across DST.
+> - A DST gap is skipped. A repeated wall time fires once, at the earlier
+>   instant.
+> - An unknown zone is refused at creation.
+> - `list_schedules` shows the next run in UTC and in the job's zone.
+> - A job without `tz` still runs in UTC, and old `schedules.json` files
+>   load unchanged.
+
+> **Behaviour change — provider retries follow one rule.** The HTTP
+> status path and the in-stream error path now share one classifier:
+> - 408, 429, 5xx and the providers' transient error codes are retried.
+> - Quota, billing and spend errors are never retried, even on a 429.
+> - An `x-should-retry` header decides when it is present.
+>
+> The circuit breaker:
+> - is per provider;
+> - records success only when a stream finishes;
+> - is not tripped by a 4xx;
+> - lets exactly one probe through when half-open.
+
+> **Behaviour change — an interval of 0 is refused.** `ScheduleStore`
+> refuses a zero interval when a job is added. A zero interval already in
+> `schedules.json` is marked `Failed` at load, instead of hanging the
+> store.
+
+**Fixes**
+- **Tests and gates:**
+  - Environment-mutating tests hold the home guard across their awaits.
+  - Test cleanup restores `$SHELL`, `$TMUX` and `$TMUX_PANE` to their
+    previous values instead of removing them.
+  - `tests/lock_invariant.rs` and `tests/tmux_read_only.rs` parse the
+    `syn` AST, so they see production code below a `#[cfg(test)]` item.
+  - The lock gate covers `read`, `write` and `try_*`.
+- **AI streams:**
+  - Transport errors, stalls and provider errors are classified apart.
+  - A Gemini malformed call is reported once.
+  - An `"error": null` frame is not an error.
+- **Redirects:** typing a message at an approval prompt keeps the results
+  of tools that already ran in that batch. The calls that did not run get
+  a not-run result.
+- **Sessions:**
+  - A loaded session is cut at a clean turn start, so it never opens on
+    an orphan tool result.
+  - `save_session` keeps `tags` and `parent`.
+  - `rename_session` reports a failed `meta.toml` write.
+- **Compaction and recall:**
+  - Background compaction's first epoch starts at the session start and
+    uses the session's model window.
+  - Chapter blocks print turn numbers.
+  - The recall stemming fallback returns an excerpt, and excerpts clamp
+    on char boundaries.
+- **Webhook (issue #16):**
+  - Dedup keys on fingerprint and status, so a fast `resolved` is
+    delivered.
+  - A used-up listener is not restarted.
+- **Scheduler:**
+  - A cancelled job stays cancelled.
+  - `save` is serialized, uses a unique synced temp file, and logs its
+    errors.
+- **Resources:**
+  - A turn's inbox is found after a cold reload and released on every
+    exit path.
+  - A shell whose start fails is closed.
+  - The chat sandbox reaper re-checks use under a lock.
+  - A ghost's concurrency slot is reserved at the capacity check.
+- **Terminal input and TUI:**
+  - SGR mouse math is checked.
+  - Bracketed paste keeps `[`.
+  - OSC 7501 accepts unpadded base64.
+  - Wrapped lines and the input line wrap by display width.
+  - `/clear` and `/new` reset the status bar, transcript and presence.
+  - `top` restores the terminal on panic.
+- **Interrupt grace:** a timed-out command stopped by Ctrl-C returns as
+  soon as the shell is back at its prompt, not after the full 5 s grace.
+- **Notices (issue #13):** a shell created after the daemon started
+  reports a `blocked`, `done` or `error` state it already holds at its
+  first probe.
+- **Labels:**
+  - The status bar's model, vendor glyph and context window follow
+    `/model` (issue #15).
+  - The approval panel names a remote host by its `[hosts.<name>]` key,
+    not its ssh address (issue #11).
+- **Host context (issue #12):**
+  - Each chat session's first prompt collects a fresh host context.
+  - Other reads re-collect it after 30 s.
+  - The block states when it was captured.
+- **Smaller fixes:**
+  - Daily spend bounds are DST-safe.
+  - Expired memories are not indexed.
+  - Command counters survive ring eviction.
+  - `gpt-5`, `gpt-4.1` and `o1`/`o3`/`o4` models get their real context
+    windows.
+  - Log rotation keeps a `daemon.log` in place at every step.
+  - `pane_prefs.json` is written atomically.
+- **Tooling:**
+  - `sandbox status` accepts `sbx version v0.54.0 <sha>` (issue #17).
+  - `audit-prompts` counts files that exist under the runtime root, and
+    placeholder names like `sN` and `YYYYMMDD`, as current (issue #18).
+    Arguments in a path span are no longer read as part of the path.
+
 ## [2.12.0] — 2026-11-27 — M40 Security hardening
 
 This release closes the rest of the 2.10.0 audit's security rows. Each fix
