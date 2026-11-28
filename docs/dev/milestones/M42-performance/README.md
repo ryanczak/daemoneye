@@ -6,15 +6,30 @@ SQLite stops dropping writes under contention. Global locks are not held
 across disk I/O and are taken in one order. The hot paths stop rescanning
 from byte 0.
 
-**Status:** planning (scoped 2026-11-21)
+**Status:** planning (scoped 2026-11-21, refreshed 2026-11-28 for PE sign-off)
 
 **Release:** 2.14.0
 
-**Depends on:** M41 (released as 2.13.0).
+**Depends on:** M41 (released as 2.13.0 on 2026-11-28).
 
 **Sources:** the performance rows of
 [`docs/design/daemoneye_audit_ledger.md`](../../../design/daemoneye_audit_ledger.md)
-(P5 went to M41 as a data-integrity race).
+(P5 went to M41 as a data-integrity race). Also M41's carry-forwards,
+each reproduced at drafting like a ledger row:
+- **Host context collected on the runtime** (M41 phase 20).
+  `refresh_sys_context()` runs `uname`, `uptime`, `ps`, `free` and the
+  history read, about 20–40 ms, on a worker once per new chat session. A
+  TTL read holds the `RwLock` write lock while it collects. This joins
+  phase 09.
+- **`ProgramWatcher::prime` writes dead baseline entries** (M41 phase
+  18). It inserts an entry for each first-pass id, and nothing reads it.
+  This joins phase 08.
+- **The interrupt grace can lose an exit code** (M41 phase 17). A command
+  that traps SIGINT and exits within a few ms of a quiet slice can read
+  `Idle` before its end marker arrives, so it returns `interrupted: None`
+  without an exit code. The shell is still freed. This is a correctness
+  bug, not a performance one, so it is proposed as phase 12 below; the PE
+  may move it to M43.
 
 **Decisions (architect proposals at scoping, for PE sign-off):**
 
@@ -26,7 +41,17 @@ from byte 0.
 2. **Lock order is written down.** Phase 04 records the global lock order
    in `docs/architecture.md` and a test or debug assertion holds it. Phase
    05 conforms to it.
-3. M39's decisions 1–3 carry over.
+3. M39's decisions 1–3 carry over, and so does M41's folded review
+   check (`WORKFLOW.md` § "Red and mutation runs: three checks at
+   review").
+4. **No new dependencies.** WAL, `synchronous` and `busy_timeout` are
+   `rusqlite` pragmas. Off-runtime work uses `tokio::task::spawn_blocking`,
+   `tokio::process` (already in `tokio`) or the existing `off_runtime`
+   helper. No benchmark crate: a phase's measurement is a test or a
+   number captured the same way on both trees (decision 1).
+5. **Every repeated-run check keeps each run's full output** in a file,
+   and summarises from it. This came from the M41 close, where a lost
+   failure message could not be diagnosed.
 
 **Exit criteria:**
 
@@ -36,6 +61,8 @@ from byte 0.
   subprocess from a Tokio worker thread (a counted test seam or a
   `strace -f` capture in the live check), and no thread sleeps on one.
 - Two concurrent memory-index writers both land (a test).
+- `cargo test` passes 20 runs in a row with no failure, each run's full
+  output kept.
 - `cargo test`, `tests/hygiene.rs` and `tests/doc_truth.rs` pass.
   `2.14.0` is released per `REXYMCP.md` § Versioning.
 
@@ -58,10 +85,11 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
 | 05 | lock-scope-rest — `attach_brief_for`, `spend::LEDGER`, webhook dedup, `ShellRegistry` and `handle_set_pane` release their locks before disk I/O | P4 | todo |
 | 06 | seek-and-caps — `read_line_at_offset` seeks; `PtyShell::run` scans only new bytes; `read_shell_log` caps before reading; the `ops*.rs` reads check `is_file` and a byte cap as `read.rs` does | P6 | todo |
 | 07 | screen-scrollback — `scrollback_rows(n)` visits at most `n` rows under the mutex | P7 | todo |
-| 08 | sbx-probe — the program-notices tick reads a sandbox shell's program status from the local backend without an `sbx exec` | P8 | todo |
-| 09 | blocking-io-offload — prompt assembly and the status, shell-list and ask handlers read disk off the workers, each file once; `persist_final_turn_history` clones only when compacting | P9 P10 | todo |
+| 08 | sbx-probe — the program-notices tick reads a sandbox shell's program status from the local backend without an `sbx exec`; `ProgramWatcher::prime` stores no unread baseline entries (M41 carry-forward) | P8 | todo |
+| 09 | blocking-io-offload — prompt assembly and the status, shell-list and ask handlers read disk off the workers, each file once; `persist_final_turn_history` clones only when compacting; the host context is collected off the runtime without the write lock held (M41 carry-forward) | P9 P10 | todo |
 | 10 | resource-leaks — bounded presence channel; no permanent reaper thread per shell; the `PtyBackend` pump holds a `Weak`; no sleep under the shell mutex; dead bus subscribers are pruned | P11 | todo |
 | 11 | hot-loops — the missing indexes, a `RegexSet` pre-filter for masking, the Gemini short-circuit order, `SseBuffer` without quadratic drain, a cached hostname | P12 | todo |
+| 12 | interrupt-drain — after the interrupt grace reads `Idle`, a short drain waits for the end marker, so a command that traps SIGINT keeps its exit code (proposed; M41 carry-forward) | — | todo |
 
 ## Notes
 
@@ -69,3 +97,26 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
   disk, so readers that expect a record right after `log_event` returns
   (the catch-up brief, the notice journal and their tests) need a flush
   point. Settle it at drafting; it may be its own phase.
+- **Refreshed 2026-11-28** after M41's close. A spot check against the
+  2.13.0 tree confirmed these rows still stand:
+  - **P1:** `spawn_cache_poller_task` calls `refresh()` inside a
+    `tokio::spawn` loop, and `bounded_output_with` starts two OS threads
+    per call.
+  - **P2:** the index sets no `journal_mode` or `busy_timeout` pragma,
+    so SQLite's defaults apply. `INDEX_RECONCILED_EMPTY` is still a set
+    that is never cleared.
+  - **P6:** `read_line_at_offset` reads lines from byte 0.
+  - **P7:** `scrollback_rows` sets the offset to `usize::MAX` and walks
+    every kept row.
+  - **P10:** `persist_final_turn_history` makes three `clone()`s.
+
+  **One claim did not hold:** P3's "fsync" is not in `event_log.rs`,
+  which opens, appends and closes with no `sync_all`. Phase 02 re-checks
+  where the time goes before it moves anything.
+- **Watch item, not a phase:**
+  `a_root_edit_on_a_host_answers_the_password_prompt` failed once in
+  70 full-suite runs at M41's close, and its cause is unknown. If it
+  fails in a phase's gates, its output goes into a bug.
+- **Not carried:** `classify_text_in` resolving `..` (M41 phase 21) only
+  affects classification, and nothing is read. It goes to M43 if anyone
+  wants it.
