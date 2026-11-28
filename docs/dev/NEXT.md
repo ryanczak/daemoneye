@@ -32,6 +32,7 @@ hardening) closed 2026-11-27 as `2.12.0`, pushed.
 - Phase 17, interrupt-grace: done (approved_first_try). The M39 live finding: the interrupt grace ends when the shell is back at its prompt.
 - Phase 18, program-notices: done (approved_first_try). Issue #13: a shell first seen after the watcher's first tick reports its held `blocked` / `done` / `error`; closes on push.
 - Phase 19, ui-labels: done (escalated; bug-19-1, a fabricated mutation run, taken over). Issues #15 and #11: the status bar follows `/model`, and the approval panel names a remote host by its `[hosts.<name>]` key. Both close on push.
+- Phase 20, host-context: done (escalated; bug-20-1, a mislabelled red run, taken over). Issue #12: each chat session's first prompt collects a fresh host context, other reads re-collect past a 30 s TTL, and the block states when it was captured. Closes on push.
 
 **Flake for a later test-hazards fix:**
 `ai::filter::reinit_tests::masking_reinit_applies_a_new_extra_pattern`
