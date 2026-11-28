@@ -91,8 +91,12 @@ impl Ledger {
 /// first pass, and for a skipped midnight the window starts at the first
 /// instant the local day actually exists (the instant the clock jumped to),
 /// never at `now`.
-/// Generic core of [`local_day_bounds`], generic over the zone so the DST
-/// paths can be tested against `chrono-tz` zones.
+pub fn local_day_bounds(now_local: DateTime<Local>) -> (DateTime<Utc>, DateTime<Utc>) {
+    local_day_bounds_in(now_local)
+}
+
+/// [`local_day_bounds`] for any zone, so the DST paths can be tested against
+/// `chrono-tz` zones.
 pub fn local_day_bounds_in<Tz: TimeZone>(now: DateTime<Tz>) -> (DateTime<Utc>, DateTime<Utc>) {
     let midnight = now
         .date_naive()
@@ -118,41 +122,23 @@ fn first_instant_of_local_day<Tz: TimeZone>(now: &DateTime<Tz>) -> DateTime<Tz> 
         .unwrap_or_else(|| now.naive_local())
         .and_utc()
         .timestamp();
-    // The local date is monotone in the UTC instant; search whole seconds in
-    // a window wide enough for any real UTC offset (±14 h, plus the day).
     let mut lo = midnight_ts - 38 * 3600;
     let mut hi = midnight_ts + 38 * 3600;
-    while hi - lo > 1 {
-        let mid = (lo + hi) / 2;
-        let mid_local_date = Utc
-            .timestamp_opt(mid, 0)
+    let at = |ts: i64| {
+        Utc.timestamp_opt(ts, 0)
             .single()
             .unwrap_or_else(|| now.with_timezone(&Utc))
             .with_timezone(&tz)
-            .date_naive();
-        if mid_local_date < day {
+    };
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if at(mid).date_naive() < day {
             lo = mid;
         } else {
             hi = mid;
         }
     }
-    debug_assert_eq!(
-        Utc.timestamp_opt(hi, 0)
-            .single()
-            .unwrap_or_else(|| now.with_timezone(&Utc))
-            .with_timezone(&tz)
-            .date_naive(),
-        day,
-        "binary search must land on the queried local day"
-    );
-    Utc.timestamp_opt(hi, 0)
-        .single()
-        .unwrap_or_else(|| now.with_timezone(&Utc))
-        .with_timezone(&tz)
-}
-
-pub fn local_day_bounds(now_local: DateTime<Local>) -> (DateTime<Utc>, DateTime<Utc>) {
-    local_day_bounds_in(now_local)
+    at(hi)
 }
 
 static LEDGER: Mutex<Option<Ledger>> = Mutex::new(None);

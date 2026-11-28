@@ -1,6 +1,6 @@
 use chrono::Local;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
@@ -192,16 +192,19 @@ pub struct DaemonMetrics {
     next_cmd_id: AtomicUsize,
     recent_commands: Mutex<VecDeque<RecentCommand>>,
     in_flight_modes: Mutex<VecDeque<InFlightMode>>,
-    finished_commands: Mutex<HashSet<usize>>,
     cost_today_cache: Mutex<Option<CostTodayCacheEntry>>,
 }
 
-/// Test-only probe of the bounded in-flight mode record. STUB (red phase):
-/// today's code keeps no in-flight record, so it reports 0.
+/// Test-only probes of the per-command records `DaemonMetrics` keeps.
 #[cfg(test)]
 impl DaemonMetrics {
     pub(crate) fn in_flight_mode_count(&self) -> usize {
         self.in_flight_modes.lock().unwrap_or_log().len()
+    }
+
+    /// Every per-command record besides the six-slot `recent_commands` ring.
+    pub(crate) fn per_command_record_count(&self) -> usize {
+        self.in_flight_mode_count()
     }
 }
 
@@ -224,7 +227,6 @@ impl DaemonMetrics {
             next_cmd_id: AtomicUsize::new(1),
             recent_commands: Mutex::new(VecDeque::new()),
             in_flight_modes: Mutex::new(VecDeque::new()),
-            finished_commands: Mutex::new(HashSet::new()),
             cost_today_cache: Mutex::new(None),
         }
     }
@@ -264,9 +266,7 @@ impl DaemonMetrics {
     }
 
     pub fn finish_command(&self, id: usize, exit_code: i32) {
-        let mut is_fg = false;
-        let mut is_bg = false;
-        let mut is_sched = false;
+        // The display ring only takes the status; it may have evicted `id`.
         {
             let mut cmds = self.recent_commands.lock().unwrap_or_log();
             if let Some(cmd) = cmds.iter_mut().find(|c| c.id == id) {
@@ -275,36 +275,25 @@ impl DaemonMetrics {
                 } else {
                     format!("failed ({})", exit_code)
                 };
-                if cmd.mode == "foreground" {
-                    is_fg = true;
-                } else if cmd.mode == "scheduled" {
-                    is_sched = true;
-                } else {
-                    is_bg = true;
-                }
             }
         }
 
-        // The in-flight record covers commands the ring has already evicted;
-        // it is consumed on finish so a second call bumps nothing.
-        {
+        // The counter comes from the in-flight record alone, consumed here:
+        // a second finish, or an id never started, finds nothing and bumps
+        // nothing, and no record outlives its command.
+        let mode = {
             let mut in_flight = self.in_flight_modes.lock().unwrap_or_log();
-            if let Some(pos) = in_flight.iter().position(|m| m.id == id) {
-                let mode = in_flight.remove(pos).expect("position was just found");
-                is_fg = mode.foreground;
-                is_sched = mode.scheduled;
-                is_bg = !mode.foreground && !mode.scheduled;
-            }
-        }
-
-        // A finished command is done: a second `finish_command` for the same
-        // id must bump nothing.
-        {
-            let mut finished = self.finished_commands.lock().unwrap_or_log();
-            if !finished.insert(id) {
-                return;
-            }
-        }
+            in_flight
+                .iter()
+                .position(|m| m.id == id)
+                .and_then(|pos| in_flight.remove(pos))
+        };
+        let Some(mode) = mode else {
+            return;
+        };
+        let is_fg = mode.foreground;
+        let is_sched = mode.scheduled;
+        let is_bg = !mode.foreground && !mode.scheduled;
 
         let target = match (is_fg, is_sched, is_bg, exit_code == 0) {
             (true, _, _, true) => Some(&self.commands.fg_succeeded),
@@ -1013,6 +1002,28 @@ mod tests {
             m.commands.fg_succeeded.load(Ordering::Relaxed),
             1,
             "finishing a command that is still in the ring bumps its counter"
+        );
+    }
+
+    #[test]
+    fn finish_command_records_stay_bounded() {
+        let m = DaemonMetrics::new();
+        for _ in 0..10_000 {
+            let id = m.start_command("short", "background");
+            m.finish_command(id, 0);
+        }
+        for id in 1_000_000..1_010_000 {
+            m.finish_command(id, 0);
+        }
+        assert!(
+            m.per_command_record_count() <= 1024,
+            "per-command records must stay bounded at 1024, got {}",
+            m.per_command_record_count()
+        );
+        assert_eq!(
+            m.commands.bg_succeeded.load(Ordering::Relaxed),
+            10_000,
+            "each started command counts once; never-started ids count nothing"
         );
     }
 }
