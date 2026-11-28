@@ -109,6 +109,7 @@ pub(super) struct ScheduleCommandArgs {
     runbook: Option<String>,
     ghost_runbook: Option<String>,
     cron: Option<String>,
+    tz: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -558,6 +559,7 @@ impl_tool_args!(ScheduleCommandArgs => ScheduleCommand {
     runbook,
     ghost_runbook,
     cron,
+    tz,
 });
 impl_tool_args!(WriteScriptArgs => WriteScript { script_name, content });
 impl_tool_args!(ReadScriptArgs => ReadScript { script_name });

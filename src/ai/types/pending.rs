@@ -36,6 +36,10 @@ pub enum PendingCall {
         ghost_runbook: Option<String>,
         /// 5-field cron expression (e.g. `*/5 * * * *`). Mutually exclusive with `interval`.
         cron: Option<String>,
+        /// IANA time zone for the cron expression (e.g. `America/Los_Angeles`).
+        /// Only valid alongside `cron`; a zoned cron is evaluated in the zone
+        /// and fired in UTC.
+        tz: Option<String>,
     },
     /// A call to a known tool whose arguments failed schema validation
     /// (M27 phase-07d, F10). The raw arguments are kept so history shows the
@@ -1069,6 +1073,7 @@ mod tests {
                 runbook: None,
                 ghost_runbook: None,
                 cron: None,
+                tz: None,
             },
             PendingCall::InvalidArgs {
                 id: x(),

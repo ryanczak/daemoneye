@@ -417,6 +417,11 @@ context — by substring `query`, by turn range (epoch summaries in \
 - `interval`: ISO 8601 duration (`PT30S`, `PT5M`, `PT1H`, `P1D`).
 - `cron`: 5-field expression (`0 9 * * 1-5`). Mutually exclusive with `interval` \
   / `run_at`.
+- `tz`: optional IANA zone for the cron schedule (`America/Los_Angeles`), \
+  evaluated in that zone and fired in UTC — so `0 9 * * 1-5` fires at 09:00 \
+  local even across DST. Only valid with `cron`; omit for UTC. On a DST \
+  change a local time that does not exist that day is skipped, and one that \
+  happens twice fires once, at the earlier instant.
 
 ### Delegation
 

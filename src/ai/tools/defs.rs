@@ -189,6 +189,14 @@ pub static TOOLS: &[ToolDef] = &[
                               every 5 minutes, '0 9 * * 1-5' for weekdays at 09:00 UTC). \
                               Mutually exclusive with interval and run_at.",
             },
+            ParamDef {
+                name: "tz",
+                ty: ParamTy::Str,
+                required: false,
+                description: "IANA time zone for the cron schedule (e.g. 'America/Los_Angeles'). \
+                              Only valid alongside cron; the schedule is evaluated in that zone \
+                              and fired in UTC. Omit to evaluate the cron in UTC.",
+            },
         ],
         deferred_group: None,
         category: Category::Write,

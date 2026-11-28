@@ -15,6 +15,7 @@ pub(super) struct ScheduleArgs<'a> {
     pub runbook: Option<&'a str>,
     pub ghost_runbook: Option<&'a str>,
     pub cron: Option<&'a str>,
+    pub tz: Option<&'a str>,
 }
 
 fn invalid_interval(iso: &str) -> String {
@@ -22,6 +23,21 @@ fn invalid_interval(iso: &str) -> String {
         "Invalid interval '{}'. Use ISO 8601 duration format, e.g. PT1M (1 minute), PT5M (5 minutes), PT1H (1 hour), P1D (1 day).",
         iso
     )
+}
+
+/// The `next:` text for a job: UTC always, and for a zoned cron job the
+/// local time in its zone too —
+/// `2027-03-14 12:00 UTC (05:00 PDT America/Los_Angeles)`.
+fn describe_next_run(kind: &ScheduleKind) -> Option<String> {
+    let next = kind.next_run()?;
+    let utc = next.format("%Y-%m-%d %H:%M UTC").to_string();
+    if let ScheduleKind::Cron { tz: Some(zone), .. } = kind
+        && let Ok(parsed) = zone.parse::<chrono_tz::Tz>()
+    {
+        let local = next.with_timezone(&parsed);
+        return Some(format!("{} ({} {})", utc, local.format("%H:%M %Z"), zone));
+    }
+    Some(utc)
 }
 
 fn resolve_schedule_action(
@@ -77,19 +93,45 @@ fn resolve_schedule_kind(
     cron: Option<&str>,
     interval: Option<&str>,
     run_at: Option<&str>,
+    tz: Option<&str>,
 ) -> Result<ScheduleKind, String> {
+    if let Some(_zone) = tz
+        && cron.is_none()
+    {
+        return Err(
+            "Invalid tz: a time zone applies only to a cron schedule. Set cron (e.g. '0 9 * * 1-5') alongside tz, or drop tz.".to_string(),
+        );
+    }
+    if let Some(zone) = tz
+        && zone.parse::<chrono_tz::Tz>().is_err()
+    {
+        return Err(format!(
+            "Invalid tz '{}': not a known IANA time zone. Use a zone name like 'America/Los_Angeles' or 'Europe/Berlin'.",
+            zone
+        ));
+    }
     if let Some(expr) = cron {
         match crate::scheduler::parse_cron(expr) {
-            Ok(sched) => match sched.upcoming(chrono::Utc).next() {
-                Some(next) => Ok(ScheduleKind::Cron {
-                    expression: expr.to_string(),
-                    next_run: next,
-                }),
-                None => Err(format!(
-                    "Cron expression '{}' has no future occurrences.",
-                    expr
-                )),
-            },
+            Ok(sched) => {
+                let zone = tz.and_then(|z| z.parse::<chrono_tz::Tz>().ok());
+                let next = match zone {
+                    Some(tz) => {
+                        crate::scheduler::next_cron_after(expr, Some(tz), chrono::Utc::now())
+                    }
+                    None => sched.upcoming(chrono::Utc).next(),
+                };
+                match next {
+                    Some(next) => Ok(ScheduleKind::Cron {
+                        expression: expr.to_string(),
+                        tz: tz.map(str::to_string),
+                        next_run: next,
+                    }),
+                    None => Err(format!(
+                        "Cron expression '{}' has no future occurrences.",
+                        expr
+                    )),
+                }
+            }
             Err(e) => Err(format!(
                 "Invalid cron expression '{}': {}. \
                  Use 5-field format: minute hour day-of-month month day-of-week. \
@@ -147,13 +189,14 @@ where
         runbook,
         ghost_runbook,
         cron,
+        tz,
     } = args;
     let (action, runbook) =
         match resolve_schedule_action(command, is_script, runbook, ghost_runbook) {
             Ok(pair) => pair,
             Err(msg) => return Ok(ToolCallOutcome::Result(msg)),
         };
-    let kind = match resolve_schedule_kind(cron, interval, run_at) {
+    let kind = match resolve_schedule_kind(cron, interval, run_at, tz) {
         Ok(k) => k,
         Err(msg) => return Ok(ToolCallOutcome::Result(msg)),
     };
@@ -255,9 +298,7 @@ where
                 .last_run
                 .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string()),
             next_run: if matches!(j.status, JobStatus::Pending) {
-                j.kind
-                    .next_run()
-                    .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
+                describe_next_run(&j.kind)
             } else {
                 None
             },
@@ -490,14 +531,16 @@ mod tests {
 
     #[test]
     fn resolve_schedule_kind_validates_cron_interval_and_run_at() {
-        let cron = resolve_schedule_kind(Some("*/5 * * * *"), None, None).expect("valid cron");
+        let cron =
+            resolve_schedule_kind(Some("*/5 * * * *"), None, None, None).expect("valid cron");
         assert!(matches!(cron, ScheduleKind::Cron { .. }));
 
         let bad_cron =
-            resolve_schedule_kind(Some("not a cron"), None, None).expect_err("invalid cron");
+            resolve_schedule_kind(Some("not a cron"), None, None, None).expect_err("invalid cron");
         assert!(bad_cron.contains("Invalid cron expression"));
 
-        let every = resolve_schedule_kind(None, Some("PT5M"), None).expect("valid ISO interval");
+        let every =
+            resolve_schedule_kind(None, Some("PT5M"), None, None).expect("valid ISO interval");
         assert!(matches!(
             every,
             ScheduleKind::Every {
@@ -507,19 +550,78 @@ mod tests {
         ));
 
         let bad_interval =
-            resolve_schedule_kind(None, Some("5m"), None).expect_err("invalid interval");
+            resolve_schedule_kind(None, Some("5m"), None, None).expect_err("invalid interval");
         assert!(bad_interval.contains("Invalid interval '5m'"));
 
-        let once = resolve_schedule_kind(None, None, Some("2026-03-01T15:00:00Z"))
+        let once = resolve_schedule_kind(None, None, Some("2026-03-01T15:00:00Z"), None)
             .expect("valid RFC 3339 run_at");
         assert!(matches!(once, ScheduleKind::Once { .. }));
 
-        let bad_run_at = resolve_schedule_kind(None, None, Some("tomorrow at 3pm"))
+        let bad_run_at = resolve_schedule_kind(None, None, Some("tomorrow at 3pm"), None)
             .expect_err("malformed run_at must be rejected instead of falling back to +60s");
         assert!(
             bad_run_at.contains("Invalid run_at 'tomorrow at 3pm'")
                 && bad_run_at.contains("RFC 3339"),
             "error guides the model to RFC 3339 format: {bad_run_at}"
+        );
+    }
+
+    #[test]
+    fn schedule_command_refuses_an_unknown_tz() {
+        let err = resolve_schedule_kind(Some("0 5 * * *"), None, None, Some("Mars/Olympus"))
+            .expect_err("an unknown zone must be refused");
+        assert!(
+            err.contains("Mars/Olympus"),
+            "the error names the unknown zone: {err}"
+        );
+    }
+
+    #[test]
+    fn schedule_command_refuses_tz_without_cron() {
+        let err = resolve_schedule_kind(None, Some("PT5M"), None, Some("America/Los_Angeles"))
+            .expect_err("a tz on a non-cron schedule must be refused");
+        assert!(
+            err.contains("cron"),
+            "the error says tz applies only to cron: {err}"
+        );
+    }
+
+    #[test]
+    fn schedule_command_accepts_a_valid_tz_with_cron() {
+        let kind =
+            resolve_schedule_kind(Some("0 5 * * *"), None, None, Some("America/Los_Angeles"))
+                .expect("a valid zone with a cron is accepted");
+        match kind {
+            ScheduleKind::Cron { tz, .. } => {
+                assert_eq!(tz.as_deref(), Some("America/Los_Angeles"));
+            }
+            other => panic!("expected Cron, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn list_schedules_shows_a_zoned_next_run_in_both_zones() {
+        let zoned = ScheduleKind::Cron {
+            expression: "0 5 * * *".to_string(),
+            tz: Some("America/Los_Angeles".to_string()),
+            next_run: "2027-03-14T12:00:00Z".parse().unwrap(),
+        };
+        let text = describe_next_run(&zoned).expect("a pending job has a next run");
+        assert!(
+            text.contains("UTC") && text.contains("America/Los_Angeles"),
+            "both zones are shown: {text}"
+        );
+        assert!(text.contains("05:00"), "the local time is shown: {text}");
+
+        let unzoned = ScheduleKind::Cron {
+            expression: "0 5 * * *".to_string(),
+            tz: None,
+            next_run: "2027-03-14T12:00:00Z".parse().unwrap(),
+        };
+        let text = describe_next_run(&unzoned).expect("a pending job has a next run");
+        assert!(
+            text.contains("UTC") && !text.contains("America/Los_Angeles"),
+            "a job without a zone shows UTC only: {text}"
         );
     }
 
@@ -541,6 +643,7 @@ mod tests {
                 runbook: None,
                 ghost_runbook: None,
                 cron: None,
+                tz: None,
             },
             Some("sess-1"),
             false,
@@ -569,6 +672,7 @@ mod tests {
                 runbook: None,
                 ghost_runbook: None,
                 cron: None,
+                tz: None,
             },
             Some("sess-1"),
             false,

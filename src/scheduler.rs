@@ -9,30 +9,19 @@ use std::sync::RwLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use uuid::Uuid;
 
-/// Parse a cron expression, accepting both the standard 5-field format
-/// (`min hour dom month dow`) and the extended 6-field format used by
-/// this crate's underlying `cron` library (`sec min hour dom month dow`).
-/// A 7-field format with a year field is also accepted as-is.
-///
-/// Standard 5-field input has `0` prepended for the seconds field so that
-/// jobs fire at the top of each matching minute, which matches the conventional
-/// cron behaviour users expect.
-pub fn parse_cron(expr: &str) -> Result<cron::Schedule, cron::error::Error> {
-    let field_count = expr.split_whitespace().count();
-    if field_count == 5 {
-        // Standard 5-field: prepend "0" seconds field.
-        format!("0 {}", expr).parse()
-    } else {
-        expr.parse()
-    }
-}
+// The schedule time arithmetic (cron with an optional zone, ISO 8601
+// durations, interval steps) lives in a child module; its public helpers
+// keep their `crate::scheduler::` paths.
+mod time;
+use time::describe_secs;
+pub use time::*;
 
 // ---------------------------------------------------------------------------
 // Data structures
 // ---------------------------------------------------------------------------
 
 /// When a job should run.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type")]
 pub enum ScheduleKind {
     /// Run once at the given UTC datetime.
@@ -43,9 +32,13 @@ pub enum ScheduleKind {
         next_run: DateTime<Utc>,
     },
     /// Run according to a 5-field cron expression (e.g. `*/5 * * * *`).
-    /// `next_run` is recomputed after each execution.
+    /// `next_run` is recomputed after each execution. When `tz` names an
+    /// IANA zone the expression is evaluated in that zone and fired in UTC;
+    /// without it the expression is evaluated in UTC.
     Cron {
         expression: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tz: Option<String>,
         next_run: DateTime<Utc>,
     },
 }
@@ -73,10 +66,10 @@ impl ScheduleKind {
             ScheduleKind::Cron {
                 expression,
                 next_run,
+                tz,
             } => {
-                if let Ok(sched) = parse_cron(expression)
-                    && let Some(n) = sched.upcoming(Utc).next()
-                {
+                let zone = tz.as_deref().and_then(|z| z.parse().ok());
+                if let Some(n) = next_cron_after(expression, zone, Utc::now()) {
                     *next_run = n;
                 }
             }
@@ -109,12 +102,12 @@ impl ScheduleKind {
             ScheduleKind::Cron {
                 expression,
                 next_run,
+                tz,
+                ..
             } => {
-                // `advance()` already calls `upcoming()` which gives the next future time,
-                // but if the stored next_run is still in the past, recompute.
+                let zone = tz.as_deref().and_then(|z| z.parse().ok());
                 if *next_run <= Utc::now()
-                    && let Ok(sched) = parse_cron(expression)
-                    && let Some(n) = sched.upcoming(Utc).next()
+                    && let Some(n) = next_cron_after(expression, zone, Utc::now())
                 {
                     *next_run = n;
                 }
@@ -133,7 +126,10 @@ impl ScheduleKind {
             ScheduleKind::Every { interval_secs, .. } => {
                 format!("every {}", describe_secs(*interval_secs))
             }
-            ScheduleKind::Cron { expression, .. } => format!("cron: {}", expression),
+            ScheduleKind::Cron { expression, tz, .. } => match tz {
+                Some(zone) => format!("cron: {} ({})", expression, zone),
+                None => format!("cron: {}", expression),
+            },
         }
     }
 }
@@ -301,8 +297,27 @@ fn write_synced(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
         .with_context(|| format!("syncing {}", path.display()))
 }
 
-fn patch_zero_interval_jobs(jobs: Vec<ScheduledJob>) -> Vec<ScheduledJob> {
-    jobs.into_iter().map(fail_zero_interval_job).collect()
+/// A cron job whose stored `tz` no longer parses as an IANA zone can never
+/// be evaluated correctly, so it is kept but failed at load — the same
+/// treatment a zero interval gets.
+fn fail_unknown_tz_job(mut job: ScheduledJob) -> ScheduledJob {
+    if let ScheduleKind::Cron { tz: Some(zone), .. } = &job.kind
+        && zone.parse::<chrono_tz::Tz>().is_err()
+    {
+        job.status = JobStatus::Failed(format!("invalid schedule: unknown time zone '{zone}'"));
+        log::warn!(
+            "Scheduled job '{}' ({}) has an unknown time zone; it can never fire and is marked failed",
+            job.name,
+            crate::util::truncate_chars(&job.id, 8)
+        );
+    }
+    job
+}
+
+fn patch_invalid_jobs(jobs: Vec<ScheduledJob>) -> Vec<ScheduledJob> {
+    jobs.into_iter()
+        .map(|job| fail_unknown_tz_job(fail_zero_interval_job(job)))
+        .collect()
 }
 
 /// A save failure on a path whose caller only wants a best-effort persist:
@@ -356,7 +371,7 @@ impl ScheduleStore {
         } else {
             Vec::new()
         };
-        let jobs = patch_zero_interval_jobs(jobs);
+        let jobs = patch_invalid_jobs(jobs);
         Ok(ScheduleStore {
             path,
             jobs: RwLock::new(jobs),
@@ -667,81 +682,6 @@ impl ScheduleStore {
 }
 
 // ---------------------------------------------------------------------------
-// ISO 8601 duration parser
-// ---------------------------------------------------------------------------
-
-/// Parse a minimal ISO 8601 duration string into seconds.
-///
-/// Supports: `P[nD]T[nH][nM][nS]` — e.g. PT5M, PT1H30M, P1D, PT30S.
-/// Returns `None` if the string cannot be parsed or the seconds overflow `u64`.
-pub fn parse_iso_duration(s: &str) -> Option<u64> {
-    if !s.starts_with('P') {
-        return None;
-    }
-    let s = &s[1..]; // strip 'P'
-    let (date_part, time_part) = if let Some(t_pos) = s.find('T') {
-        (&s[..t_pos], &s[t_pos + 1..])
-    } else {
-        (s, "")
-    };
-
-    let mut secs = 0u64;
-
-    // Parse date part: nD
-    for (suffix, multiplier) in [('D', 86400u64)] {
-        if let Some(val) = extract_component(date_part, suffix) {
-            secs = secs.checked_add(val.checked_mul(multiplier)?)?;
-        }
-    }
-
-    // Parse time part: nH, nM, nS
-    for (suffix, multiplier) in [('H', 3600u64), ('M', 60), ('S', 1)] {
-        if let Some(val) = extract_component(time_part, suffix) {
-            secs = secs.checked_add(val.checked_mul(multiplier)?)?;
-        }
-    }
-
-    if secs == 0 { None } else { Some(secs) }
-}
-
-/// The next run of an `Every` job: `from` plus `secs`, or `None` when the
-/// seconds do not fit a `chrono::TimeDelta` or the sum does not fit a
-/// `DateTime`. The one duration seam for the B14 overflow fix.
-pub fn checked_next_run(from: DateTime<Utc>, secs: u64) -> Option<DateTime<Utc>> {
-    let secs = i64::try_from(secs).ok()?;
-    let delta = chrono::TimeDelta::try_seconds(secs)?;
-    from.checked_add_signed(delta)
-}
-
-fn extract_component(s: &str, unit: char) -> Option<u64> {
-    let pos = s.find(unit)?;
-    // find the start of the number before `pos`
-    let before = &s[..pos];
-    let start = before
-        .rfind(|c: char| !c.is_ascii_digit())
-        .map(|p| p + 1)
-        .unwrap_or(0);
-    before[start..].parse::<u64>().ok()
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-fn describe_secs(secs: u64) -> String {
-    if secs.is_multiple_of(86400) {
-        return format!("{}d", secs / 86400);
-    }
-    if secs.is_multiple_of(3600) {
-        return format!("{}h", secs / 3600);
-    }
-    if secs.is_multiple_of(60) {
-        return format!("{}m", secs / 60);
-    }
-    format!("{}s", secs)
-}
-
-// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -1038,6 +978,7 @@ mod tests {
         let now = Utc::now() + chrono::Duration::seconds(60);
         let kind = ScheduleKind::Cron {
             expression: "*/5 * * * *".to_string(),
+            tz: None,
             next_run: now,
         };
         assert_eq!(kind.describe(), "cron: */5 * * * *");
@@ -1050,6 +991,7 @@ mod tests {
         let first = sched.upcoming(Utc).next().unwrap();
         let mut kind = ScheduleKind::Cron {
             expression: expr.to_string(),
+            tz: None,
             next_run: first,
         };
         kind.advance();
@@ -1066,6 +1008,7 @@ mod tests {
         let now = Utc::now();
         let kind = ScheduleKind::Cron {
             expression: "0 9 * * 1-5".to_string(),
+            tz: None,
             next_run: now,
         };
         let json = serde_json::to_string(&kind).unwrap();
@@ -1079,6 +1022,7 @@ mod tests {
         let past = Utc::now() - chrono::Duration::seconds(300);
         let mut kind = ScheduleKind::Cron {
             expression: "*/5 * * * *".to_string(),
+            tz: None,
             next_run: past,
         };
         kind.skip_to_future();
@@ -1192,10 +1136,20 @@ mod tests {
     }
 
     fn cron_job(name: &str, expression: &str, next_run: DateTime<Utc>) -> ScheduledJob {
+        cron_job_with_tz(name, expression, None, next_run)
+    }
+
+    fn cron_job_with_tz(
+        name: &str,
+        expression: &str,
+        tz: Option<&str>,
+        next_run: DateTime<Utc>,
+    ) -> ScheduledJob {
         ScheduledJob::new(
             name.to_string(),
             ScheduleKind::Cron {
                 expression: expression.to_string(),
+                tz: tz.map(str::to_string),
                 next_run,
             },
             ActionOn::Alert,
@@ -1662,6 +1616,7 @@ mod tests {
         );
         assert!(store.list().is_empty(), "the refused job is not stored");
     }
+
     #[test]
     fn failed_save_records_an_event() {
         let (_home, dir) = crate::test_home();
@@ -1684,5 +1639,221 @@ mod tests {
             }
         });
         assert!(found, "a failed save records a schedule_save_failed event");
+    }
+
+    #[test]
+    fn cron_tz_advance_keeps_the_zone() {
+        // `advance` runs after every fire: it must evaluate in the job's
+        // zone, or a zoned job drifts back to UTC after its first run.
+        let tz: chrono_tz::Tz = "America/Los_Angeles".parse().unwrap();
+        let mut kind = ScheduleKind::Cron {
+            expression: "0 5 * * *".to_string(),
+            tz: Some("America/Los_Angeles".to_string()),
+            next_run: Utc::now() - chrono::Duration::minutes(1),
+        };
+        kind.advance();
+        let next = kind.next_run().expect("a cron job has a next run");
+        assert!(next > Utc::now(), "advance moves the run into the future");
+        assert_eq!(
+            next.with_timezone(&tz).format("%H:%M").to_string(),
+            "05:00",
+            "the next run is 05:00 in the job's zone: {next}"
+        );
+    }
+
+    #[test]
+    fn cron_tz_fires_at_local_five_across_spring_forward() {
+        let tz: chrono_tz::Tz = "America/Los_Angeles".parse().unwrap();
+        let after: DateTime<Utc> = "2027-03-12T16:00:00-08:00".parse().unwrap();
+        let first = next_cron_after("0 5 * * *", Some(tz), after).expect("first run");
+        assert_eq!(
+            first.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "2027-03-13T13:00:00Z",
+            "05:00 PST on 03-13 is 13:00 UTC"
+        );
+        let second = next_cron_after("0 5 * * *", Some(tz), first).expect("second run");
+        assert_eq!(
+            second.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "2027-03-14T12:00:00Z",
+            "05:00 PDT on 03-14 is 12:00 UTC after spring-forward"
+        );
+    }
+
+    #[test]
+    fn cron_tz_fires_at_local_five_across_fall_back() {
+        let tz: chrono_tz::Tz = "America/Los_Angeles".parse().unwrap();
+        let after: DateTime<Utc> = "2027-11-05T17:00:00-07:00".parse().unwrap();
+        let first = next_cron_after("0 5 * * *", Some(tz), after).expect("first run");
+        assert_eq!(
+            first.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "2027-11-06T12:00:00Z",
+            "05:00 PDT on 11-06 is 12:00 UTC"
+        );
+        let second = next_cron_after("0 5 * * *", Some(tz), first).expect("second run");
+        assert_eq!(
+            second.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "2027-11-07T13:00:00Z",
+            "05:00 PST on 11-07 is 13:00 UTC after fall-back"
+        );
+    }
+
+    #[test]
+    fn cron_tz_skips_a_local_time_in_the_gap() {
+        let tz: chrono_tz::Tz = "America/Los_Angeles".parse().unwrap();
+        let after: DateTime<Utc> = "2027-03-13T04:00:00-08:00".parse().unwrap();
+        let next = next_cron_after("30 2 * * *", Some(tz), after).expect("next run");
+        assert_eq!(
+            next.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "2027-03-15T09:30:00Z",
+            "02:30 does not exist on 2027-03-14, so the job next fires on 03-15"
+        );
+    }
+
+    #[test]
+    fn cron_tz_fires_a_repeated_local_time_once() {
+        let tz: chrono_tz::Tz = "America/Los_Angeles".parse().unwrap();
+        let after: DateTime<Utc> = "2027-11-06T05:00:00-07:00".parse().unwrap();
+        let first = next_cron_after("30 1 * * *", Some(tz), after).expect("first run");
+        assert_eq!(
+            first.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "2027-11-07T08:30:00Z",
+            "01:30 happens twice on 2027-11-07; the job fires once, at the earlier instant"
+        );
+        let second = next_cron_after("30 1 * * *", Some(tz), first).expect("second run");
+        assert_eq!(
+            second.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "2027-11-08T09:30:00Z",
+            "the next occurrence is the following day, not the repeated 09:30 instant"
+        );
+        // Asked from inside the repeated hour (01:00 PST, after the first
+        // 01:30 has fired, as after a long run or a restart), `cron` yields
+        // the repeated 01:30 PST; the helper must skip it.
+        let inside: DateTime<Utc> = "2027-11-07T09:00:00Z".parse().unwrap();
+        let from_inside = next_cron_after("30 1 * * *", Some(tz), inside).expect("next run");
+        assert_eq!(
+            from_inside.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "2027-11-08T09:30:00Z",
+            "the repeated 01:30 PST does not fire a second time"
+        );
+    }
+
+    #[test]
+    fn cron_without_tz_is_evaluated_in_utc() {
+        let after: DateTime<Utc> = "2027-03-12T00:00:00Z".parse().unwrap();
+        let next = next_cron_after("0 5 * * *", None, after).expect("next run");
+        assert_eq!(
+            next.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "2027-03-12T05:00:00Z",
+            "without a zone the cron is evaluated in UTC, unchanged from today"
+        );
+    }
+
+    #[test]
+    fn cron_tz_survives_a_save_and_load() {
+        let (_home, dir) = crate::test_home();
+        let path = dir.path().join("schedules.json");
+        let store = ScheduleStore::load_or_create(path.clone()).unwrap();
+        let job = cron_job_with_tz(
+            "zoned",
+            "0 5 * * *",
+            Some("America/Los_Angeles"),
+            Utc::now() + chrono::Duration::hours(1),
+        );
+        store.add(job).unwrap();
+        let reloaded = ScheduleStore::load_or_create(path).unwrap();
+        let jobs = reloaded.list();
+        assert_eq!(jobs.len(), 1, "the zoned job persisted");
+        assert_eq!(
+            jobs[0].kind,
+            ScheduleKind::Cron {
+                expression: "0 5 * * *".to_string(),
+                tz: Some("America/Los_Angeles".to_string()),
+                next_run: jobs[0].kind.next_run().unwrap(),
+            },
+            "tz survives a save → load round trip"
+        );
+    }
+
+    #[test]
+    fn old_cron_job_without_tz_loads() {
+        let (_home, dir) = crate::test_home();
+        let path = dir.path().join("schedules.json");
+        std::fs::write(
+            &path,
+            r#"[
+  {
+    "id": "11111111-1111-1111-1111-111111111111",
+    "name": "legacy",
+    "kind": {
+      "type": "Cron",
+      "expression": "0 5 * * *",
+      "next_run": "2030-01-01T05:00:00Z"
+    },
+    "action": { "type": "Alert" },
+    "runbook": null,
+    "status": "Pending",
+    "created_at": "2026-01-01T00:00:00Z",
+    "last_run": null,
+    "last_error": null
+  }
+]"#,
+        )
+        .unwrap();
+        let store = ScheduleStore::load_or_create(path).unwrap();
+        let jobs = store.list();
+        assert_eq!(jobs.len(), 1, "the legacy job loads");
+        assert!(
+            matches!(jobs[0].status, JobStatus::Pending),
+            "a job without a tz key stays Pending"
+        );
+        assert_eq!(
+            jobs[0].kind,
+            ScheduleKind::Cron {
+                expression: "0 5 * * *".to_string(),
+                tz: None,
+                next_run: "2030-01-01T05:00:00Z".parse().unwrap(),
+            },
+            "the missing tz key deserializes to None"
+        );
+    }
+
+    #[test]
+    fn loaded_cron_job_with_an_unknown_tz_is_failed() {
+        let (_home, dir) = crate::test_home();
+        let path = dir.path().join("schedules.json");
+        std::fs::write(
+            &path,
+            r#"[
+  {
+    "id": "22222222-2222-2222-2222-222222222222",
+    "name": "martian",
+    "kind": {
+      "type": "Cron",
+      "expression": "0 5 * * *",
+      "tz": "Mars/Olympus",
+      "next_run": "2030-01-01T05:00:00Z"
+    },
+    "action": { "type": "Alert" },
+    "runbook": null,
+    "status": "Pending",
+    "created_at": "2026-01-01T00:00:00Z",
+    "last_run": null,
+    "last_error": null
+  }
+]"#,
+        )
+        .unwrap();
+        let store = ScheduleStore::load_or_create(path).unwrap();
+        let jobs = store.list();
+        assert_eq!(jobs.len(), 1, "the job is kept, not dropped");
+        match &jobs[0].status {
+            JobStatus::Failed(msg) => {
+                assert!(
+                    msg.contains("Mars/Olympus"),
+                    "the failure names the zone: {msg}"
+                );
+            }
+            other => panic!("expected Failed, got {other:?}"),
+        }
     }
 }
