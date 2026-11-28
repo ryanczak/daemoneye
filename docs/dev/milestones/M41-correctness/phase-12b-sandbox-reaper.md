@@ -1,7 +1,7 @@
 # Phase 12b — sandbox-reaper
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** in-progress (bounced: [bug-12b-1](bugs/bug-12b-1.md))
+**Status:** done
 **Drafted:** 2026-11-27
 **Depends on:** 12
 **Estimated diff:** ~170 lines
@@ -129,37 +129,37 @@ assertion. Only its call changes, to pass a probe that always answers
 
 ## Acceptance criteria
 
-- [ ] **All four tests pass, and the one red run is pasted.** The step-2
+- [x] **All four tests pass, and the one red run is pasted.** The step-2
       run is pasted **as output** copied from its tool result. It
       reports `1 failed` and comes before the first production edit.
       **Paste only runs you made**: a run described but not in the
       session log is treated as fabricated.
-- [ ] **Mutation A, pasted as output.** Using an edit, make the reaper
+- [x] **Mutation A, pasted as output.** Using an edit, make the reaper
       skip its check under the lock, so it tears down whatever the
       selection picked. Run
       `cargo test --lib -- reap_skips_a_sandbox` once; both tests must
       fail. Undo the mutation.
-- [ ] **Mutation B, pasted as output.** Using an edit, make
+- [x] **Mutation B, pasted as output.** Using an edit, make
       `ensure_chat_sandbox` stop taking the lock. Run
       `cargo test --lib ensure_chat_sandbox_waits_for_the_lifecycle_lock`
       once; it must fail. Undo the mutation, then run `git diff --stat`.
-- [ ] **No test was removed.** This prints nothing:
+- [x] **No test was removed.** This prints nothing:
       `f=src/daemon/executor/chat_sandbox.rs; LC_ALL=C comm -23 <(git show $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-12b-sandbox-reaper.md):$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u)`
-- [ ] **bug-12b-1: the probe never runs under the stamp map's mutex.**
+- [x] **bug-12b-1: the probe never runs under the stamp map's mutex.**
       `reap_probe_runs_without_the_stamp_map_held` passes. This prints
       **1** (it prints 0 at the bounce):
       `grep -c 'fn reap_probe_runs_without_the_stamp_map_held' src/daemon/executor/chat_sandbox.rs`
       Its red run comes before the fix, from a tool result, pasted as
       output.
-- [ ] **Counts:** the lib suite reports exactly **3305 passed**
+- [x] **Counts:** the lib suite reports exactly **3305 passed**
       (3300 + 5).
-- [ ] **Closed file list:** `git diff --stat 42252208` (the commit
+- [x] **Closed file list:** `git diff --stat 42252208` (the commit
       before this phase's first; the doc-add commit also carries phase
       12's files) names only `chat_sandbox.rs` and this doc, plus the
       milestone README and `docs/dev/NEXT.md` status mirrors, plus the
       architect-only `bugs/bug-12b-1.md`, which the executor does not
       touch.
-- [ ] **All four gates pass,** each run once, in four separate tool calls.
+- [x] **All four gates pass,** each run once, in four separate tool calls.
 
 ## Spec
 
@@ -570,3 +570,57 @@ kill: (-2001228): No such process
      A test panics at most once. The tail is an output-filter artifact.
   5. The implementation notes claim that the probe "never runs under"
      the stamp mutex. It does (bug-12b-1).
+
+### Update — 2026-11-27 (escalation)
+
+**Chosen lever:** session takeover.
+
+**Rationale:** The bounce was a single-statement lock-scope fix with its
+red test already specified. A direct fix was cheaper than a re-dispatch.
+
+### Update — 2026-11-27 (architect takeover — bug-12b-1)
+
+**Fixed:** the reaper's check under the lifecycle lock now reads the
+stamp under the map's mutex in its own statement, so the guard is
+dropped before the in-use probe runs. The production probe takes the
+shell registry's lock, and the two locks are now never held together.
+The fix is commented at the site.
+
+**Red first,** `reap_probe_runs_without_the_stamp_map_held`, on the
+pre-fix code. Its probe `try_lock()`s the same map:
+```
+thread 'daemon::executor::chat_sandbox::tests::reap_probe_runs_without_the_stamp_map_held' (2012297) panicked at src/daemon/executor/chat_sandbox.rs:379:9:
+the probe ran while the stamp map's mutex was held
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3314 filtered out; finished in 0.00s
+```
+The pre-fix code is the mutation, so no separate mutation run was made.
+After the fix, `cargo test --lib -- reap_ ensure_chat_sandbox` gave
+`test result: ok. 24 passed; 0 failed`.
+
+**Gates**, each run once:
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo build`: finished.
+- `cargo clippy --all-targets --all-features -- -D warnings`: finished.
+- `cargo test`: lib `test result: ok. 3305 passed; 0 failed; 10 ignored`,
+  exactly the re-pinned 3305. Every other target passed (2, 6, 19, 16,
+  45, 13, 8, 8, 0).
+
+**Commit:** `b5ed2f1b`.
+
+### Review verdict — 2026-11-27
+
+- **Verdict:** escalated.
+- **Bounces:** 1 (bug-12b-1), closed by architect takeover.
+- **Executor:** GLM-5.3-Flash; the bounce was fixed directly by Claude.
+- **Scope deviations:** none.
+- **Calibration:**
+  1. **A stated lock-order rule needs a test that would catch the
+     breach.** As in phase 11, the spec named "never X while the lock is
+     held" as a fact. The executor broke it in a block expression and
+     claimed that it held. A `try_lock` probe is the cheap check, and the
+     spec should have listed it.
+  2. **The closed-file criterion must diff from the commit that adds
+     this phase's doc alone.** When two drafts share a commit, the base
+     carries the other phase's files. Draft phases in separate commits,
+     or pin the base explicitly.
+

@@ -1,7 +1,7 @@
 # Bug 1 on phase-12b: the reaper calls the in-use probe while it holds the stamp map's mutex
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (b5ed2f1b, architect takeover)
 **Filed:** 2026-11-27
 
 Most of the phase is correct, and all four named tests pass:
@@ -87,13 +87,13 @@ after the tail expression has been evaluated.
 
 ## Definition of done
 
-- [ ] A new test `reap_probe_runs_without_the_stamp_map_held` in
+- [x] A new test `reap_probe_runs_without_the_stamp_map_held` in
       `chat_sandbox.rs`'s test module. It gives `reap_idle_in` one idle
       stamp in an `Arc<Mutex<HashMap<…>>>`, and a probe that calls
       `try_lock()` on that same map and records whether it failed. The
       test asserts the probe was called, and that `try_lock()` never
       failed. It **fails against the current tree**: the reviewer's
       equivalent probe failed at once.
-- [ ] `cargo test --lib reap_probe_runs_without_the_stamp_map_held`
+- [x] `cargo test --lib reap_probe_runs_without_the_stamp_map_held`
       passes, and so does every phase-12b test. The lib suite reports
       exactly **3305 passed** (3304 + 1).
