@@ -30,8 +30,9 @@ This phase closes audit rows **C18**, **P5** and **Q3a**. All three are in
    - Both write one fixed `<path>.tmp` and then rename it.
    - The file is never `sync_all`ed before the rename, so a crash can
      leave a renamed but empty file.
-4. **Q3a: save errors are dropped.** `take_due` and `mark_done` call
-   `let _ = self.save()`, so a failed save is never reported.
+4. **Q3a: save errors are dropped.** Four call sites, among them
+   `take_due` and `mark_done`, call `let _ = self.save()`, so a failed
+   save is never reported.
 
 The architect probed these on 2026-11-27 with a scratch test, since
 reverted:
@@ -140,7 +141,7 @@ reverted:
       `cargo test --lib mark_done_leaves_a_cancelled_job_cancelled`
       once; it must fail. Undo the mutation with an edit, then run
       `git diff --stat`.
-- [ ] **No dropped saves.** This prints **0** (it prints 2 today):
+- [ ] **No dropped saves.** This prints **0** (it prints 4 today):
       `grep -c 'let _ = self.save()' src/scheduler.rs`
 - [ ] **No fixed temp name.** This prints **0** (it prints 1 today):
       `grep -c 'with_extension("tmp")' src/scheduler.rs`
