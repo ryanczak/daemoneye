@@ -96,7 +96,7 @@ at drafting.
 | 16b | [small-fixes-2](phase-16b-small-fixes-2.md) — current OpenAI model families get their real windows; log rotation and `pane_prefs` write atomically | C26 Q3c | done        |
 | 17 | [interrupt-grace](phase-17-interrupt-grace.md) — a timed-out command stopped by Ctrl-C ends its interrupt grace when the shell is back at its prompt, not after the full 5 s (the M39 live check: `timeout_secs: 5` returned after about 10 s) | M39 live finding | done |
 | 18 | [program-notices](phase-18-program-notices.md) — a shell that reports `blocked` / `error` / `done` over OSC 7501 within its first 2 s probe still produces a notice (`ProgramWatcher`'s first-sight baseline) | issue #13 | done |
-| 19 | ui-labels — the status bar's model and vendor glyph follow `/model`; the approval panel names a remote host by its `[hosts.<name>]` key, not its ssh destination | issues #15 #11 | todo |
+| 19 | [ui-labels](phase-19-ui-labels.md) — the status bar's model and vendor glyph follow `/model`; the approval panel names a remote host by its `[hosts.<name>]` key, not its ssh destination | issues #15 #11 | todo |
 | 20 | host-context — the host context is refreshed at session start and periodically, not captured once at daemon start | issue #12 | todo |
 | 21 | tooling — `classify_version` accepts `sbx version v0.54.0 <sha>`, so sandbox status is not always unavailable; `audit-prompts` stops reporting existing files as unknown paths | issues #17 #18 | todo |
 

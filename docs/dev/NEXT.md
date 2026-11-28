@@ -6,8 +6,8 @@ signed off by the PE 2026-11-27. Then M42 Performance and M43
 Architecture, then the MCP surface (M44) and Knowledge (M45). M40 (Security
 hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
-**Active phase:** [phase 18 program-notices](milestones/M41-correctness/phase-18-program-notices.md)
-(issue #13), `in-progress`, drafted 2026-11-28.
+**Active phase:** [phase 19 ui-labels](milestones/M41-correctness/phase-19-ui-labels.md)
+(issues #15 #11), `todo`, drafted 2026-11-28.
 - Phase 01, test-hazards: done (escalated). Closed Q9, Q10 and Q11.
 - Phase 02, gate-blind-spots: done (approved_after_1). Closed Q4 and Q5.
 - Phase 03, circuit-breaker: done (escalated after 2 bounces). Closed C7.
