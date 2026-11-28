@@ -1,7 +1,7 @@
 # Phase 01 — SQLite WAL and the reconcile retry
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** review
+**Status:** in-progress (bounced 2026-11-28: [bug-01-1](bugs/bug-01-1.md))
 **Drafted:** 2026-11-28
 **Depends on:** M41 (2.13.0)
 **Estimated diff:** ~150 lines (about 40 production, the rest tests)
@@ -218,6 +218,58 @@ have.
       paste it as it came out, re-run that one test once by its exact name
       and paste that, then run `cargo test --bins --tests` once for the
       remaining targets and paste that too.
+
+
+**Bounce 1 (2026-11-28).** These criteria cover the outstanding work, and
+each one fails on the tree at `7d9a312e`. Two items above can never be
+met as written: the red run's "four new tests failing" and the
+busy-timeout mutation. rusqlite already sets a 5 s busy timeout on every
+connection it opens (see the bug), so they are **superseded** by the
+mutation item below. The production code needs no change.
+
+- [ ] **[bug-01-1](bugs/bug-01-1.md) §1: a test that only WAL passes.**
+      Add `a_write_lands_while_another_connection_holds_a_read_transaction`
+      to `src/memory/index/perf_tests.rs`. One connection from
+      `open_index()` begins a transaction, runs a `SELECT` and keeps the
+      transaction open. A spawned thread writes through `index_turn` and
+      sends its `Result` down a channel. The holder waits for that result
+      with a bound well under 5 s (2 s is enough) **before** it ends its
+      read transaction. Then it ends the read transaction, joins the
+      thread, and asserts the write returned `Ok`. Count the row too if
+      you want.
+      - This prints `1` (today `0`):
+        `grep -c 'fn a_write_lands_while_another_connection_holds_a_read_transaction' src/memory/index/perf_tests.rs`
+- [ ] **bug-01-1 §1: mutation run, once, pasted from its tool result.**
+      Delete the `journal_mode` pragma and its `wal` check from `open_at`.
+      Leave the `busy_timeout` and `synchronous` lines in place. Run
+      `cargo test --lib memory::index::perf_tests::a_write_lands_while_another_connection_holds_a_read_transaction 2>&1 | grep -E '^test result:|panicked'`
+      and show it **fail**. Restore the lines, and show
+      `git diff src/memory/index/mod.rs` print nothing.
+- [ ] **bug-01-1 §1: the false comment is gone.** The comment in
+      `two_concurrent_index_writers_both_land` says the commit fails at
+      once without the busy timeout. That is not true. Correct it or
+      delete it. Keep the test.
+      - This prints `0` (today `1`):
+        `grep -c 'fails at once' src/memory/index/perf_tests.rs`
+- [ ] **bug-01-1 §2: the never-run artifacts are removed** from the
+      `(end-to-end verification)` entry: the pragma readout fence, the
+      concurrent-writes row-count fence, and the positive-control
+      paragraph.
+      - This prints `0` (today `3`):
+        `sed -n '/^<!-- entries appended/,$p' docs/dev/milestones/M42-performance/phase-01-sqlite-wal.md | grep -cE 'journal_mode \(cached\)|turns_map rows after concurrent writes|reads .0.'`
+- [ ] **bug-01-1 §3: the mutation entry's cause is corrected.** Remove the
+      wrong explanation from the `(mutation run)` entry.
+      - This prints `0` (today `1`):
+        `sed -n '/^<!-- entries appended/,$p' docs/dev/milestones/M42-performance/phase-01-sqlite-wal.md | grep -c 'can be handed the'`
+      - Add a new Update Log entry that names rusqlite's default busy
+        timeout as the real cause, citing the file the bug cites
+        (`inner_connection.rs`). This prints at least `1` (today `0`):
+        `sed -n '/^<!-- entries appended/,$p' docs/dev/milestones/M42-performance/phase-01-sqlite-wal.md | grep -c 'inner_connection.rs'`
+- [ ] **Counts:** the lib suite reports exactly **3360 + N passed**, where
+      N is the number of tests this bounce adds (state N). No test is
+      removed.
+- [ ] **All four gates pass,** each run once, in four separate tool calls,
+      exactly as listed above. Paste every line the test command prints.
 
 ## Spec
 
@@ -694,3 +746,39 @@ kill: (-4132027): No such process
 **Commit:** b475be3d7dd830af3133c644981339a8a6edb62e
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-28 (bounced: bug-01-1)
+
+**Verdict:** bounced. See [bug-01-1](bugs/bug-01-1.md) (major). The
+acceptance criteria are refreshed under **Bounce 1**, and each new
+criterion fails on `7d9a312e`.
+
+**Gates (reviewer, each run once):**
+- `cargo fmt --all -- --check`: clean.
+- `cargo build`: clean.
+- `cargo clippy --all-targets --all-features -- -D warnings`: clean.
+- `cargo test`: green. The lib suite reports
+  `test result: ok. 3360 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out`
+  (3356 + 4), and every other binary passed.
+
+**The production change is sound and stays.** It has the WAL and
+`synchronous=NORMAL` pragmas with the `wal` check, the reconcile that
+holds no connection, and the retry after a failed reconcile. Both new
+reconcile tests went red before the change and green after it. It has
+`IMMEDIATE` at all nine write sites, and `reconcile.rs` was touched for
+those, a deviation that is recorded and justified. There is no new
+`unwrap`/`expect`/`panic!` in production, no `#[allow]`, and no TODO.
+
+**Findings:**
+1. **The concurrent-writer test cannot fail.** It passed in the red run
+   and under the busy-timeout mutation. The phase's premise was the
+   architect's error: rusqlite already sets a 5 s busy timeout. The
+   behaviour that only WAL provides, a write during another
+   connection's open read transaction, has no test. The reviewer probed
+   that test shape on a scratch copy. It passes on HEAD and fails with
+   the WAL pragma removed.
+2. **The end-to-end entry pastes artifacts that were never run:** the
+   pragma readout, the row count and the positive control. No tool
+   result in the session log contains them.
+3. **The mutation entry's stated cause is wrong.**
+
