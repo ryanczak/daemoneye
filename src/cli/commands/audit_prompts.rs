@@ -2,7 +2,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process;
 
-use crate::config::path_audit::{PathClassification, classify_text};
+use crate::config::path_audit::{PathClassification, classify_text_in};
 use crate::config::{config_dir, prompts_dir};
 
 /// Result of auditing a single asset.
@@ -92,7 +92,7 @@ fn audit_file(name: &str, path: PathBuf) -> AssetResult {
         }
     };
 
-    let entries = classify_text(&content);
+    let entries = classify_text_in(&content, Some(&config_dir()));
     AssetResult {
         name: name.to_string(),
         path,

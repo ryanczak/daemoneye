@@ -98,7 +98,7 @@ at drafting.
 | 18 | [program-notices](phase-18-program-notices.md) — a shell that reports `blocked` / `error` / `done` over OSC 7501 within its first 2 s probe still produces a notice (`ProgramWatcher`'s first-sight baseline) | issue #13 | done |
 | 19 | [ui-labels](phase-19-ui-labels.md) — the status bar's model and vendor glyph follow `/model`; the approval panel names a remote host by its `[hosts.<name>]` key, not its ssh destination | issues #15 #11 | done |
 | 20 | [host-context](phase-20-host-context.md) — the host context is refreshed at session start and periodically, not captured once at daemon start | issue #12 | done |
-| 21 | [tooling](phase-21-tooling.md) — `classify_version` accepts `sbx version v0.54.0 <sha>`, so sandbox status is not always unavailable; `audit-prompts` stops reporting existing files as unknown paths | issues #17 #18 | todo |
+| 21 | [tooling](phase-21-tooling.md) — `classify_version` accepts `sbx version v0.54.0 <sha>`, so sandbox status is not always unavailable; `audit-prompts` stops reporting existing files as unknown paths | issues #17 #18 | in-progress |
 
 ## Notes
 

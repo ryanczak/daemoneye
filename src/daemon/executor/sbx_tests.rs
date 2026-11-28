@@ -410,6 +410,47 @@ fn stale_daemon_sandboxes_skips_live_and_foreign() {
 }
 
 #[test]
+fn classify_preflight_accepts_the_colonless_version_line() {
+    let version = probe(
+        true,
+        "sbx version v0.54.0 4bec4a5ce093466e54b034146965b143d065dc09\n",
+        "",
+    );
+    let daemon = probe(true, "Status: running\n", "");
+    assert_eq!(
+        classify_preflight(&version, &daemon),
+        Ok("v0.54.0".to_string())
+    );
+}
+
+#[test]
+fn classify_preflight_takes_the_first_v_token() {
+    let version = probe(true, "sbx version: (beta) v0.60.0 abc\n", "");
+    let daemon = probe(true, "Status: running\n", "");
+    assert_eq!(
+        classify_preflight(&version, &daemon),
+        Ok("v0.60.0".to_string())
+    );
+}
+
+#[test]
+fn classify_preflight_rejects_a_version_line_without_a_v_token() {
+    let daemon = probe(true, "Status: running\n", "");
+    let version = probe(true, "sbx version 0.54.0\n", "");
+    assert_eq!(
+        classify_preflight(&version, &daemon),
+        Err(SbxUnavailable::UnrecognisedVersion {
+            output: "sbx version 0.54.0".to_string()
+        })
+    );
+    let version = probe(true, "sbx versions v1\n", "");
+    assert!(matches!(
+        classify_preflight(&version, &daemon),
+        Err(SbxUnavailable::UnrecognisedVersion { .. })
+    ));
+}
+
+#[test]
 fn classify_preflight_accepts_the_measured_outputs() {
     let version = probe(
         true,

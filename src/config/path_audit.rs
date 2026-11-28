@@ -290,8 +290,9 @@ pub fn extract_path_literals(text: &str) -> Vec<String> {
                         if PATH_PREFIXES
                             .iter()
                             .any(|&pfx| trimmed_span.starts_with(pfx))
+                            && let Some(first) = trimmed_span.split_whitespace().next()
                         {
-                            found.push(trimmed_span.to_string());
+                            found.push(first.to_string());
                         }
                     }
                 } else {
@@ -323,10 +324,10 @@ fn normalise(literal: &str) -> Option<String> {
     // 2. Drop trailing /
     s = s.trim_end_matches('/').to_string();
 
-    // 3. Truncate at first segment containing < or >
+    // 3. Truncate at the first placeholder segment
     let mut result = Vec::new();
     for seg in s.split('/') {
-        if seg.contains('<') || seg.contains('>') {
+        if segment_is_placeholder(seg) {
             break;
         }
         result.push(seg);
@@ -341,6 +342,20 @@ fn normalise(literal: &str) -> Option<String> {
         Some(normalised)
     }
 }
+/// A segment is documentation when it carries a date placeholder or an
+/// indexed-name placeholder (`N`, `sN`, `shellN`, …) that no real file bears.
+fn segment_is_placeholder(seg: &str) -> bool {
+    if seg.contains('<') || seg.contains('>') || seg.contains("YYYY") {
+        return true;
+    }
+    let stem = seg.split('.').next().unwrap_or(seg);
+    let mut chars = stem.chars().peekable();
+    while chars.peek().is_some_and(|c| c.is_ascii_lowercase()) {
+        chars.next();
+    }
+    matches!(chars.next(), Some('N')) && chars.next().is_none()
+}
+
 /// Classification of a single path literal against the inventory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathClassification {
@@ -358,6 +373,18 @@ pub enum PathClassification {
 /// caller can render a full report. Literals that normalise to `None` (the bare
 /// runtime root, e.g. `~/.daemoneye`) are omitted because they are always valid.
 pub fn classify_text(text: &str) -> Vec<(String, PathClassification)> {
+    classify_text_in(text, None)
+}
+
+/// Root-aware variant of [`classify_text`].
+///
+/// With `None` this is exactly `classify_text`. With `Some(root)`, a literal
+/// that is not an exact inventory match but exists under `root` (after
+/// normalisation) classifies as `Current`.
+pub fn classify_text_in(
+    text: &str,
+    root: Option<&std::path::Path>,
+) -> Vec<(String, PathClassification)> {
     let literals = extract_path_literals(text);
     let mut results = Vec::new();
 
@@ -368,10 +395,13 @@ pub fn classify_text(text: &str) -> Vec<(String, PathClassification)> {
         };
 
         let classification = match INVENTORY.iter().find(|e| e.path == normalised) {
-            None => PathClassification::Unknown,
             Some(entry) => match entry.status {
                 PathStatus::Current => PathClassification::Current,
                 PathStatus::Legacy { reason } => PathClassification::Superseded { reason },
+            },
+            None => match root {
+                Some(root) if root.join(&normalised).exists() => PathClassification::Current,
+                _ => PathClassification::Unknown,
             },
         };
 
@@ -891,6 +921,77 @@ https://example.com/var/x
 ```";
         let found = extract_path_literals(text);
         assert!(found.is_empty(), "expected nothing, got {found:?}");
+    }
+
+    // ── classify_text_in (phase 21) ─────────────────────────────────────────
+
+    #[test]
+    fn classify_text_in_counts_an_existing_child_of_a_known_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("scripts")).unwrap();
+        std::fs::write(dir.path().join("scripts/pw.py"), "#!/usr/bin/env python3\n").unwrap();
+        std::fs::create_dir_all(dir.path().join("var/state/x")).unwrap();
+        std::fs::write(dir.path().join("var/state/x/last.json"), "{}\n").unwrap();
+
+        let text =
+            "run `scripts/pw.py` and `~/.daemoneye/scripts/pw.py`, see `var/state/x/last.json`";
+        let results = classify_text_in(text, Some(dir.path()));
+        assert_eq!(results.len(), 3, "expected 3 literals, got {results:?}");
+        for (literal, classification) in &results {
+            assert_eq!(*classification, PathClassification::Current, "{literal}");
+        }
+    }
+
+    #[test]
+    fn classify_text_in_reports_a_missing_child_as_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let results = classify_text_in("`scripts/missing.py`", Some(dir.path()));
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].1, PathClassification::Unknown);
+
+        // Exact inventory matches classify as today even when absent from the root.
+        let results = classify_text_in("`etc/config.toml`", Some(dir.path()));
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].1, PathClassification::Current);
+    }
+
+    #[test]
+    fn normalisation_truncates_at_n_and_date_placeholders() {
+        assert_eq!(
+            normalise("var/run/shells/sN.lock"),
+            Some("var/run/shells".to_string())
+        );
+        assert_eq!(
+            normalise("var/log/events/events-YYYYMMDD.jsonl"),
+            Some("var/log/events".to_string())
+        );
+        assert_eq!(
+            normalise("scripts/README.md"),
+            Some("scripts/README.md".to_string())
+        );
+        assert_eq!(
+            normalise("var/log/daemon.log"),
+            Some("var/log/daemon.log".to_string())
+        );
+        assert_eq!(
+            normalise("etc/Nginx.conf"),
+            Some("etc/Nginx.conf".to_string())
+        );
+        assert_eq!(
+            normalise("memory/notes.md"),
+            Some("memory/notes.md".to_string())
+        );
+    }
+
+    #[test]
+    fn inline_span_stops_at_whitespace() {
+        let text = "run `scripts/opnsense-rules-write.py --firmware-status [--refresh]` now";
+        let results = classify_text(text);
+        assert_eq!(
+            results.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>(),
+            vec!["scripts/opnsense-rules-write.py"],
+        );
     }
 
     // ── Regression: seeded assets stay clean ────────────────────────────────

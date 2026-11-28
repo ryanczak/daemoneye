@@ -612,19 +612,15 @@ pub fn classify_preflight(version: &Probe, daemon: &Probe) -> Result<String, Sbx
             return Err(SbxUnavailable::NotAuthenticated);
         }
     }
-    classify_version(version).map_err(|output| SbxUnavailable::UnrecognisedVersion { output })?;
     classify_daemon(daemon).map_err(|detail| SbxUnavailable::DaemonNotRunning { detail })?;
-    Ok(version
-        .stdout
-        .lines()
-        .next()
-        .and_then(|l| l.split_whitespace().nth(2))
-        .unwrap_or_default()
-        .to_string())
+    classify_version(version).map_err(|output| SbxUnavailable::UnrecognisedVersion { output })
 }
 
-/// `Ok(version)` when stdout's first line is `sbx version: <v…> …`, else
-/// `Err(stdout+stderr trimmed)` for the operator-facing dump.
+/// `Ok(version)` when stdout's first line is `sbx version[:] … <v…> …`, else
+/// `Err(stdout+stderr trimmed)` for the operator-facing dump. The version is
+/// the first later token that starts with `v` (sbx 0.54.0 prints
+/// `sbx version v0.54.0 <sha>` with no colon, and may interleave other
+/// tokens such as `(beta)`).
 fn classify_version(probe: &Probe) -> Result<String, String> {
     if !probe.exit_ok {
         return Err(format!("{}{}", probe.stdout, probe.stderr)
@@ -634,17 +630,18 @@ fn classify_version(probe: &Probe) -> Result<String, String> {
     let first = probe.stdout.lines().next().unwrap_or_default().trim();
     let mut tokens = first.split_whitespace();
     if tokens.next() != Some("sbx")
-        || tokens.next() != Some("version:")
-        || !tokens.next().is_some_and(|v| v.starts_with('v'))
+        || !tokens
+            .next()
+            .is_some_and(|t| t == "version" || t == "version:")
     {
         return Err(probe.stdout.trim().to_string());
     }
-    let version = first
+    first
         .split_whitespace()
-        .nth(2)
-        .unwrap_or_default()
-        .to_string();
-    Ok(version)
+        .skip(2)
+        .find(|t| t.starts_with('v'))
+        .map(|t| t.to_string())
+        .ok_or_else(|| probe.stdout.trim().to_string())
 }
 
 /// `Ok(())` when stdout's first line is exactly `Status: running`, else
