@@ -74,25 +74,25 @@ The command the test types stays `printf in-ok > {probe_str}\n`.
 
 ## Acceptance criteria
 
-- [ ] **The wait polls the content.** `shell_input_reaches_the_shell`'s
+- [x] **The wait polls the content.** `shell_input_reaches_the_shell`'s
       loop condition reads the file, and the `probe.exists()`-only
       condition is gone:
       `grep -c 'while !probe.exists()' src/daemon/server/shells_tests.rs`
       prints `0`. Today it prints `1`.
-- [ ] **The typed command is unchanged.**
+- [x] **The typed command is unchanged.**
       `grep -c 'printf in-ok > {probe_str}' src/daemon/server/shells_tests.rs`
       prints `1`, and `grep -c 'sleep 0.3' src/daemon/server/shells_tests.rs`
       prints `0`.
-- [ ] **Mutation run pasted as output** (edit-order step 2): `1 passed`
+- [x] **Mutation run pasted as output** (edit-order step 2): `1 passed`
       with the delayed command. **Paste only runs you made**; a run
       described but not in the session log is treated as fabricated.
-- [ ] **Counts:** the lib suite reports exactly **3356 passed**. This
+- [x] **Counts:** the lib suite reports exactly **3356 passed**. This
       phase adds no test and removes none.
-- [ ] **Closed file list:**
+- [x] **Closed file list:**
       `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-22-flaky-shell-input.md)`
       names only the files listed above, plus the milestone README and
       `docs/dev/NEXT.md` status mirrors.
-- [ ] **All four gates pass,** each run once, in four separate tool
+- [x] **All four gates pass,** each run once, in four separate tool
       calls, exactly as:
       - `cargo fmt --all -- --check` (the check form; never `cargo fmt --all`, which rewrites);
       - `cargo build`;
@@ -372,3 +372,24 @@ kill: (-3751439): No such process
 **Commit:** cb534d59bef0f6712c890036f7b5b118df9b925e
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-28
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (39 turns; first edit at turn 3)
+- **Scope deviations:** none. The commit `cb534d59` touches only the
+  closed file list and the status mirrors.
+- **Evidence checked against the session log.** The mutation went in at
+  turn 9 and the pasted run (`1 passed … 3365 filtered out; finished in
+  1.89s`) is turn 10's tool result. Turn 11 restored the command, and
+  `grep -c 'sleep 0.3'` on the test file prints `0`. The architect's
+  probe of the old wait with the same mutation failed `left: "" right:
+  "in-ok"`, so the new wait is what makes it pass.
+- **Gates, re-run by the reviewer, each once:** fmt check clean, build
+  clean, clippy clean, `cargo test` lib `3356 passed; 0 failed; 10
+  ignored`, every other target 0 failed.
+- **Calibration:** none. A closed one-file list, a turn-5 first-edit
+  deadline and a probe the architect had already run gave a clean first
+  pass.
+

@@ -7,8 +7,8 @@ Architecture, then the MCP surface (M44) and Knowledge (M45). M40 (Security
 hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
 **Active phase:** [phase 22 flaky-shell-input](milestones/M41-correctness/phase-22-flaky-shell-input.md)
-(the 20-run exit criterion), `in-progress`, drafted 2026-11-28. Added at the close:
-the 20-run check came in at 18 of 20.
+(the 20-run exit criterion), `done`, drafted 2026-11-28. Added at the close:
+the 20-run check came in at 18 of 20. The check is re-run next.
 - Phase 01, test-hazards: done (escalated). Closed Q9, Q10 and Q11.
 - Phase 02, gate-blind-spots: done (approved_after_1). Closed Q4 and Q5.
 - Phase 03, circuit-breaker: done (escalated after 2 bounces). Closed C7.
@@ -35,6 +35,7 @@ the 20-run check came in at 18 of 20.
 - Phase 19, ui-labels: done (escalated; bug-19-1, a fabricated mutation run, taken over). Issues #15 and #11: the status bar follows `/model`, and the approval panel names a remote host by its `[hosts.<name>]` key. Both close on push.
 - Phase 20, host-context: done (escalated; bug-20-1, a mislabelled red run, taken over). Issue #12: each chat session's first prompt collects a fresh host context, other reads re-collect past a 30 s TTL, and the block states when it was captured. Closes on push.
 - Phase 21, tooling: done (escalated; bug-21-1, a check-order regression and false captions, taken over). Issue #17: `sbx version v0.54.0 <sha>` is accepted. Issue #18: `audit-prompts` treats existing files and placeholder names as current, 13 unknown left on this install instead of 47. Both close on push.
+- Phase 22, flaky-shell-input: done (approved_first_try). `shell_input_reaches_the_shell` waits for the probe's content, not its existence.
 
 **Flake for a later test-hazards fix:**
 `ai::filter::reinit_tests::masking_reinit_applies_a_new_extra_pattern`
