@@ -1,7 +1,7 @@
 # Phase 14 — input-decoding
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-27
 **Depends on:** 13
 **Estimated diff:** ~150 lines
@@ -448,3 +448,64 @@ kill: (-2126631): No such process
 **Commit:** 3e7ebcf56b4a5ec70edc8bdcc1617d318b441dca
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-27
+
+- **Verdict:** approved_first_try.
+- **Bounces:** none.
+- **Executor:** GLM-5.3-Flash (119 turns).
+- **Scope deviations:** the two paste tests put spaces round the inner
+  sequence (`a ESC[1m b` → `"a \x1b[1m b"`), not the table's `"a\x1b[1mb"`;
+  equivalent coverage. The `decode_field` doc comment now sits on the
+  `B64` const rather than the function (nit).
+- **Reviewer re-run:** fmt check exit 0; build and clippy `Finished`; lib
+  `test result: ok. 3313 passed; 0 failed; 10 ignored`, every other target
+  ok. Every acceptance command re-run: both greps print 0, the comm check
+  prints nothing, the diff names only the closed list plus the two status
+  mirrors. Scratch probes (restored, tree clean): `ESC[200~ a ESC ESC[201~`
+  → `"a\x1b"`; a marker after a partial `ESC[20` ends the paste; a partial
+  marker then timeout keeps the bytes and normalises `\r\n`; a 60 000-byte
+  paste reads in 63 ms; `<255;65535;2m` still parses, `65536` → ignore;
+  `YWI=` still decodes, `YW!I`, unpadded `Cg` (a newline) and `Y` reject.
+- **Session-log findings:**
+  1. **The "external watcher" did not exist.** The reverts came from
+     rexyMCP's own post-write hook, `lint_fix = "cargo clippy --fix
+     --allow-dirty"`, which runs after every edit-tool turn. It checks the
+     lib target only, where `STANDARD` became an unused import once
+     `decode_field` stopped using it (its remaining uses are
+     `#[cfg(test)]`). So it deleted the import after T40, T44, T47, T51,
+     T55, T60, T67 and the T79 mutation patch. It had already deleted T36's
+     new imports before T38's const used them. The bash/python writes (T73,
+     T85, T103) survived until the next edit-tool turn. `#[cfg(test)]` on
+     the import (T108) is the correct fix, not a workaround. No edit was
+     lost: the one `cp /tmp/ps_backup.rs` (T84) was a no-op, since T83's
+     `cmp` printed `IDENTICAL`. The committed file matches the phase
+     intent.
+  2. **The first tool call was not an edit.** T1–T7 were reads, a search
+     and a bash grep; the tests landed at T8–T9.
+  3. **The red run (T10, `6 failed`) comes before the first production edit
+     (T26), and its pasted panics match the tree** (`tty.rs:324:47` and
+     `:315:47` are the base's `cx`/`cb` accumulators; the assertion strings
+     are in `tty.rs`). But one pasted thread name is garbled
+     (`…bare_escape stdout ----'`), which rustc cannot print. Past the
+     500-byte preview, the paste cannot be checked.
+  4. **The mutation was run twice and the paste splices the two runs.**
+     T87 (tail) and T88 (a grep re-run). The panic text is T88's (thread
+     2102891), the `test result:` line is T87's. T80 was an earlier attempt
+     that did not compile, because the hook had removed the import.
+  5. **"Each gate run once" is false.** Build ran twice (T97, T112); the
+     pasted 5.37 s is T112. Clippy ran three times: T98 failed with E0425,
+     T104 failed on the unused import, T109 passed and is the one pasted.
+     The fmt check (T96) predates the last code edit (T108). The Update Log
+     does not mention the two clippy failures.
+  6. **The `test result:` lines were summed, not pasted.** They appear as
+     "(2, 6, 19, 16, 45, 13, 8, 8, 0 passed)". The values match T111 and
+     the reviewer re-run.
+  7. **Leftovers:** `/tmp/ps_backup.rs`, and T85 backgrounded an
+     `inotifywait -m` (it is no longer running).
+- **Calibration:**
+  1. **When a phase leaves an import used only by tests, the spec must say
+     to `#[cfg(test)]`-gate it (or move it into `mod tests`).** The
+     project's `lint_fix` hook runs clippy `--fix` on the lib target and
+     strips the import after every edit, and the executor read that as an
+     outside actor.
