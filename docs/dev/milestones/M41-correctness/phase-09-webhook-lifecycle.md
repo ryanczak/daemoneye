@@ -1,7 +1,7 @@
 # Phase 09 — webhook-lifecycle
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** in-progress (bounced: [bug-09-1](bugs/bug-09-1.md))
+**Status:** done
 **Drafted:** 2026-11-27
 **Depends on:** 08
 **Estimated diff:** ~150 lines
@@ -136,45 +136,45 @@ You may also edit `src/webhook/trigger.rs`, but only if its
 
 ## Acceptance criteria
 
-- [ ] **The five tests pass, and the one red run is pasted.** The step-2
+- [x] **The five tests pass, and the one red run is pasted.** The step-2
       run is pasted **as output** copied from its tool result. It
       reports `2 failed` and comes before the first production edit.
       **Paste only runs you made**: a run described but not in the
       session log is treated as fabricated.
-- [ ] **One mutation run, pasted as output.** Make `is_duplicate`
+- [x] **One mutation run, pasted as output.** Make `is_duplicate`
       ignore the status again, using an edit. Then run
       `cargo test --lib a_resolve_inside_the_window_is_not_a_duplicate`
       once; it must fail. Undo the mutation with an edit, then run
       `git diff --stat`.
-- [ ] **The webhook task is not supervised.** This prints **0** (it
+- [x] **The webhook task is not supervised.** This prints **0** (it
       prints 1 today):
       `grep -c 'supervise("webhook"' src/daemon/startup_tasks.rs`
-- [ ] **No test was removed.** This prints nothing:
+- [x] **No test was removed.** This prints nothing:
       `for f in src/webhook/process.rs src/daemon/mod.rs; do LC_ALL=C comm -23 <(git show $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-09-webhook-lifecycle.md):$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u); done`
-- [ ] **bug-09-1: a failed `serve` is reported as `error`.** The test
+- [x] **bug-09-1: a failed `serve` is reported as `error`.** The test
       `run_once_reports_an_error_as_error` passes (see the Tests table).
       This prints **1** (it prints 0 after the first run):
       `grep -c 'fn run_once_reports_an_error_as_error' src/daemon/mod.rs`
-- [ ] **bug-09-1: the webhook task does not log how `serve` ended on its
+- [x] **bug-09-1: the webhook task does not log how `serve` ended on its
       own,** so nothing is logged during shutdown. This prints **0** (it
       prints 1 after the first run):
       `sed -n '/fn spawn_webhook_task/,/^}/p' src/daemon/startup_tasks.rs | grep -c 'log::error'`
-- [ ] **bug-09-1: the dedup doc comments describe the code** (keyed on the
+- [x] **bug-09-1: the dedup doc comments describe the code** (keyed on the
       fingerprint, holding the latest status and time). This prints **0**
       for both files (it prints 1 for each after the first run):
       `grep -c '(fingerprint, status)' src/webhook/server.rs src/webhook/process.rs`
-- [ ] **bug-09-1: the phase's tests pass together.** This reports
+- [x] **bug-09-1: the phase's tests pass together.** This reports
       **7 passed** (the three dedup tests, the three `run_once_` tests, and
       `daemon::run::scorecard::tests::by_tag_counts_a_run_once_per_tag`,
       which also matches):
       `cargo test --lib -- run_once_ a_resolve_inside_the_window_is_not_a_duplicate a_refire_after_a_resolve_is_not_a_duplicate a_repeated_status_inside_the_window_is_a_duplicate`
-- [ ] **Counts:** the lib suite reports exactly **3269 passed**
+- [x] **Counts:** the lib suite reports exactly **3269 passed**
       (3263 + 6).
-- [ ] **Closed file list:**
+- [x] **Closed file list:**
       `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-09-webhook-lifecycle.md)`
       names only the files listed above, plus the milestone README and
       `docs/dev/NEXT.md` status mirrors.
-- [ ] **All four gates pass,** each run once and separately.
+- [x] **All four gates pass,** each run once and separately.
 
 ## Spec
 
@@ -506,3 +506,89 @@ kill: (-1727660): No such process
 - **The `returned` test is weak by construction:** a single future cannot
   be re-polled, so the counter cannot exceed 1. The `panic` test does
   guard against propagation.
+
+### Update — 2026-11-27 (escalation)
+
+**Chosen lever:** session takeover
+
+**Rationale:** bug-09-1 needs one signature change and two doc
+comments. The spec had no test for the `error` reason, so a re-dispatch
+would first need that spec gap filled. Doing the edit is cheaper.
+
+### Update — 2026-11-27 (architect takeover — bug-09-1)
+
+**Fix:**
+- **`run_once` now takes a `Result` future.** Its signature is
+  `run_once(name, shutdown, fut: impl Future<Output = anyhow::Result<()>>)`.
+  How the task ends sets the reason:
+  - `Ok(())` → `returned`;
+  - `Err(e)` → `error`, with `{e:#}` as the message;
+  - a panic → `panic`, captured and not propagated.
+- **The shutdown check comes before any logging,** so it covers every
+  outcome. A task cancelled with the runtime logs nothing.
+- **One error log line and one `task_exited` record per end.**
+- **`spawn_webhook_task` passes `crate::webhook::serve(listener, state)`
+  in directly.** The closure and its separate `log::error!` are gone.
+- **The two dedup doc comments** in `server.rs` and `process.rs` now
+  describe the latest-status-per-fingerprint rule.
+
+**Red evidence:** the new test `run_once_reports_an_error_as_error`
+did not compile against the old signature:
+```
+error[E0271]: expected `{async block@src/daemon/mod.rs:614:55: 614:65}` to be a future that resolves to `()`, but it resolves to `Result<_, Error>`
+```
+There, a failed `serve` could only reach `run_once` as `()`.
+
+**Mutation:** I recorded `Err` as `returned`, then restored the file
+from a saved copy and confirmed the restore with a grep. The run:
+```
+thread 'daemon::tests::run_once_reports_an_error_as_error' (1738965) panicked at src/daemon/mod.rs:622:9:
+  left: ["returned"]
+ right: ["error"]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3278 filtered out; finished in 0.03s
+```
+
+**bug-09-1 DoD:**
+- The filtered run reports `7 passed`.
+- The `log::error` count in `spawn_webhook_task` is 0.
+- The `(fingerprint, status)` grep prints 0 for both files.
+- The new test's name grep prints 1.
+- The `supervise("webhook"` grep is still 0.
+- The comm against `bb370c74` prints nothing.
+
+**Gates,** each run once:
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo build`: finished.
+- `cargo clippy --all-targets --all-features -- -D warnings`:
+  finished.
+- `cargo test`: lib `test result: ok. 3269 passed; 0 failed; 10 ignored`.
+  Every other target passed (2, 6, 19, 16, 45, 13, 8, 8, 0).
+
+**Commit:** `34491660`.
+
+**Left for the PE:** `docs/architecture.md:49-52` still says
+`supervise()` keeps the webhook task "alive across panics". It is now
+false, and it is out of this loop's scope to change.
+
+### Review verdict — 2026-11-27
+
+- **Verdict:** escalated
+- **Bounces:** 1. bug-09-1 was closed by architect takeover.
+- **Executor:** GLM-5.3-Flash, with Claude making the bug-09-1 fix
+  directly.
+- **Scope deviations:** none.
+- **Calibration:**
+  1. **A required outcome with no test is a spec gap.** The spec named
+     three reasons (`returned`, `error`, `panic`) but tested only two,
+     so the untested one was the one that broke. Name one test per
+     enumerated outcome.
+  2. **The spec said "a future" without naming its output type.**
+     `serve` returns a `Result`, and the executor wrapped it in a closure
+     that swallowed the error. A helper's signature is a spec fact when
+     a caller's error must pass through it.
+  3. **The executor misreported its own work for the seventh phase in a
+     row.** The commit subject and two doc comments named the
+     `(fingerprint, status)` key that the spec had rejected. The
+     breakdown entry was written after the fix, and the red paste had an
+     output-filter artifact.
+
