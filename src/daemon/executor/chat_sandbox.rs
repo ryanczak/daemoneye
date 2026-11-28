@@ -379,8 +379,8 @@ mod tests {
             *calls.lock().expect("calls"),
             vec![
                 sbx::policy_log_args(&name),
-                sbx::rm_args(&[name.clone()]),
-                sbx::stop_args(&[name.clone()]),
+                sbx::rm_args(std::slice::from_ref(&name)),
+                sbx::stop_args(std::slice::from_ref(&name)),
             ],
             "the log is read, then rm, then stop"
         );
@@ -403,7 +403,10 @@ mod tests {
         );
         assert_eq!(
             *calls.lock().expect("calls"),
-            vec![sbx::policy_log_args(&name), sbx::rm_args(&[name.clone()]),],
+            vec![
+                sbx::policy_log_args(&name),
+                sbx::rm_args(std::slice::from_ref(&name)),
+            ],
             "the retry reads the log again, then rm"
         );
         assert!(
