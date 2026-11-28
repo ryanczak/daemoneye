@@ -1,7 +1,7 @@
 # Phase 19 — ui-labels
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-28
 **Depends on:** 18
 **Estimated diff:** ~120 lines
@@ -182,3 +182,56 @@ Close **issue #15** and **issue #11**.
 ## Update Log
 
 <!-- entries below this line -->
+
+### Update — 2026-11-28 14:12 (started)
+
+Work begun on phase 19 (ui-labels): the `/model` status-bar sync (issue #15)
+and the named-host approval label (issue #11).
+
+### Update — 2026-11-28 14:20 (breakdown)
+
+**Task list:**
+1. Write the three tests (`model_switch_updates_the_status_bar`,
+   `named_host_label_uses_the_hosts_key`, `named_host_label_without_a_user`)
+   against stub seams that keep today's behaviour; run them red.
+2. Implement: `apply_model_switch` in `slash.rs` writes `sb.model` and
+   `sb.context_window` alongside the chat locals; `named_host_where_label`
+   in `shell_label.rs` titles the host by the `[hosts.<name>]` key, taking
+   only the user from the ssh destination.
+3. Wire the call sites: the `ModelChanged` arm calls `apply_model_switch`;
+   `build_shell_label`'s `Named` branch calls `named_host_where_label`.
+4. Mutation runs (a): delete the `sb.context_window` write, filter
+   `commands::slash`; (b) revert the host argument to `ssh_user_host(ssh).1`,
+   filter `shell_label`; each once, pasted, then undone.
+5. Four gates, once each, in separate tool calls; evidence entry; commit.
+
+**Red run (step 2 of the edit order), pasted verbatim:**
+
+```
+test daemon::executor::shell_label::tests::named_host_label_uses_the_hosts_key ... FAILED
+test daemon::executor::shell_label::tests::named_host_label_without_a_user ... FAILED
+test cli::commands::slash::tests::model_switch_updates_the_status_bar ... FAILED
+
+failures:
+
+---- daemon::executor::shell_label::tests::named_host_label_uses_the_hosts_key stdout ----
+--
+thread 'daemon::executor::shell_label::tests::named_host_label_uses_the_hosts_key' (2601980) panicked at src/daemon/executor/shell_label.rs:239:9:
+assertion `left == right` failed: the host part is the key, the user comes from the ssh destination
+  left: "you@10.0.0.5:s4"
+--
+thread 'daemon::executor::shell_label::tests::named_host_label_without_a_user' (2601981) panicked at src/daemon/executor/shell_label.rs:253:9:
+assertion `left == right` failed: no `@` in the destination means no user in the label
+  left: "10.0.0.5:s4"
+--
+thread 'cli::commands::slash::tests::model_switch_updates_the_status_bar' (2601979) panicked at src/cli/commands/slash.rs:750:9:
+assertion `left == right` failed: the status bar names the new model
+  left: "claude-sonnet"
+--
+failures:
+    cli::commands::slash::tests::model_switch_updates_the_status_bar
+    daemon::executor::shell_label::tests::named_host_label_uses_the_hosts_key
+    daemon::executor::shell_label::tests::named_host_label_without_a_user
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 3352 filtered out; finished in 0.00s
+```

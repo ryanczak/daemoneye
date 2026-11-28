@@ -131,6 +131,15 @@ pub fn shell_where_label(user: Option<&str>, host: &str, shell: Option<&str>) ->
     format!("{who}:{}", shell.unwrap_or("new"))
 }
 
+/// The `Named`-host label rule: the host part is the `[hosts.<name>]`
+/// **key** — the name the user chose — while the user still comes from the
+/// ssh destination, which is information the key does not convey. An
+/// unconfigured name falls back to labelling by the bare name.
+pub fn named_host_where_label(name: &str, ssh: &str, shell: Option<&str>) -> String {
+    let (user, _) = ssh_user_host(ssh);
+    shell_where_label(user.as_deref(), name, shell)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,6 +231,34 @@ mod tests {
         assert!(
             !name.contains('@') && !name.contains(':') && !name.chars().any(char::is_whitespace),
             "the username is a plain name, got: {name:?}"
+        );
+    }
+
+    #[test]
+    fn named_host_label_uses_the_hosts_key() {
+        assert_eq!(
+            named_host_where_label("build01", "you@10.0.0.5", Some("s4")),
+            "you@build01:s4",
+            "the host part is the key, the user comes from the ssh destination"
+        );
+        assert_eq!(
+            named_host_where_label("build01", "you@10.0.0.5", None),
+            "you@build01:new",
+            "no shell picked reads `new`"
+        );
+    }
+
+    #[test]
+    fn named_host_label_without_a_user() {
+        assert_eq!(
+            named_host_where_label("build01", "10.0.0.5", Some("s4")),
+            "build01:s4",
+            "no `@` in the destination means no user in the label"
+        );
+        assert_eq!(
+            named_host_where_label("build01", "ssh://ops@10.0.0.5:2222", Some("s1")),
+            "ops@build01:s1",
+            "the scheme and port are stripped, the user kept"
         );
     }
 }

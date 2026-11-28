@@ -9,7 +9,7 @@
 //! `/quit`, `/help`, `/clear`, `/new` — they only touch chat-loop state.
 
 use crate::cli::render_ratatui::RatatuiRendererStdout;
-use crate::config::{Config, prompts_dir};
+use crate::config::{Config, ModelEntry, prompts_dir};
 use crate::ipc::{Request, Response};
 
 use super::approval::SessionApproval;
@@ -142,13 +142,28 @@ async fn cmd_model(ctx: SlashCtx<'_>, rest: &str) {
         Ok(Response::ModelChanged { model }) => {
             let cfg = Config::load().unwrap_or_default();
             let entry = cfg.resolve_model(Some(&model));
-            *ctx.model = entry.model.clone();
-            *ctx.context_window = entry.context_window();
+            apply_model_switch(entry, ctx.model, ctx.context_window, ctx.sb);
             note(ctx.renderer, &format!("✓ model switched to {model}"));
         }
         Ok(other) => render_error(ctx.renderer, other),
         Err(e) => note(ctx.renderer, &format!("✗ {e}")),
     }
+}
+
+/// Write a successful `/model` switch everywhere the model is read: the chat
+/// loop's locals and the status bar's own copy (issue #15). Without the `sb`
+/// writes the bar kept the startup model's name, glyph and context-usage
+/// percentage until the chat restarted.
+fn apply_model_switch(
+    entry: &ModelEntry,
+    model: &mut String,
+    context_window: &mut u32,
+    sb: &mut crate::cli::status_bar::StatusModel,
+) {
+    *model = entry.model.clone();
+    *context_window = entry.context_window();
+    sb.model = entry.model.clone();
+    sb.context_window = entry.context_window();
 }
 
 // ── /pane ────────────────────────────────────────────────────────────────────
@@ -720,6 +735,36 @@ use session::{cmd_run, cmd_runs, cmd_session, cmd_stop};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_switch_updates_the_status_bar() {
+        let mut sb = crate::cli::status_bar::StatusModel {
+            model: "claude-sonnet".to_string(),
+            context_window: 200_000,
+            ..Default::default()
+        };
+        let mut model = "claude-sonnet".to_string();
+        let mut context_window = 200_000u32;
+        let entry = ModelEntry {
+            model: "deepseek-v4".to_string(),
+            context_window_tokens: Some(64_000),
+            ..ModelEntry::default()
+        };
+        apply_model_switch(&entry, &mut model, &mut context_window, &mut sb);
+        assert_eq!(
+            sb.model, "deepseek-v4",
+            "the status bar names the new model"
+        );
+        assert_eq!(
+            sb.context_window, 64_000,
+            "the status bar shows the new context window"
+        );
+        assert_eq!(model, "deepseek-v4", "the chat local names the new model");
+        assert_eq!(
+            context_window, 64_000,
+            "the chat local holds the new context window"
+        );
+    }
 
     fn shell(id: &str, host: &str, owner: &str, started_unix: u64) -> crate::ipc::ShellInfo {
         crate::ipc::ShellInfo {

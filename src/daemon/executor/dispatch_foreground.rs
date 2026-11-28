@@ -92,7 +92,7 @@ fn pinned_shell(picked: Option<&crate::shell::ShellId>) -> String {
 /// which shell the approved run is pinned to (`user@host:sN`, `host:sN`
 /// without a user, `…:new` when nothing was picked).
 fn build_shell_label(host: &crate::host::HostId, picked: Option<&crate::shell::ShellId>) -> String {
-    use super::shell_label::{local_username, shell_where_label, ssh_user_host};
+    use super::shell_label::{local_username, shell_where_label};
     match host {
         crate::host::HostId::Local => shell_where_label(
             Some(&local_username()),
@@ -100,10 +100,10 @@ fn build_shell_label(host: &crate::host::HostId, picked: Option<&crate::shell::S
             picked.map(|s| s.as_str()),
         ),
         crate::host::HostId::Named(name) => {
-            let (user, host_name) = crate::shell::host_entry_or_bare(name)
-                .map(|entry| ssh_user_host(&entry.ssh))
-                .unwrap_or_else(|_| (None, name.clone()));
-            shell_where_label(user.as_deref(), &host_name, picked.map(|s| s.as_str()))
+            let ssh = crate::shell::host_entry_or_bare(name)
+                .map(|entry| entry.ssh)
+                .unwrap_or_else(|_| name.clone());
+            super::shell_label::named_host_where_label(name, &ssh, picked.map(|s| s.as_str()))
         }
     }
 }
