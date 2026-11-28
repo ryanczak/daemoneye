@@ -244,7 +244,7 @@ were added at drafting. Phase 22 was added at the close.
   In 16b, 20 and 21 the production edits came before the red run. A new
   struct field that forces compile fixes makes this worse (20).
 
-**Calibration (proposed; each is the PE's decision):**
+**Calibration (PE 2026-11-28: A is folded into `WORKFLOW.md` § "Red and mutation runs: three checks at review"; B, C and D are held):**
 - **A. Evidence integrity at review, 5 occurrences** (16b, 18, 19, 20,
   21). Add to `WORKFLOW.md` § Review:
   - **Every pasted run is checked.** Its counts must sum to the target's
