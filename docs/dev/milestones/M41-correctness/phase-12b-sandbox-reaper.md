@@ -1,7 +1,7 @@
 # Phase 12b — sandbox-reaper
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-27
 **Depends on:** 12
 **Estimated diff:** ~170 lines
@@ -359,3 +359,135 @@ test result: ok. 3304 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; 
 - One adaptation: the reaper's selection call now passes `&HashSet::new()`
   as `idle_chat_sandboxes`' live argument (candidates are re-checked under
   the lock instead), so the selection never uses a stale snapshot.
+
+### Update — 2026-11-28 06:31 (complete, server-authored)
+
+**Summary:** Phase 12b (C19) is implemented in `src/daemon/executor/chat_sandbox.rs`: a process-wide `CHAT_SANDBOX_LIFECYCLE` tokio mutex now serialises `ensure_chat_sandbox` (held from before `ensure_sandbox` until after the stamp) against the reaper, which re-checks each candidate under the lock immediately before teardown — stamp present and stale, plus a live `&(dyn Fn(&str) -> bool + Send + Sync)` probe reading the shell registry via `with_shells`. Stamps leave the map only on `Teardown::Removed`, so `StoppedOnly`/`Failed` teardowns are retried by the next pass. All four new tests landed; the spec-required red run (`reap_keeps_a_failed_removal_for_the_next_pass`, `1 failed`), both mutation runs (A: 2 failed, B: 1 failed, both undone), the empty no-tests-removed `comm` check, the closed-file `git diff --stat`, and the four gates are pasted in the end-to-end Update Log entry.
+
+**Notes for review:**
+- `reap_idle_chat_sandboxes`' signature and its `startup_tasks.rs` caller are unchanged; `idle_chat_sandboxes`, the ghost path, and `teardown_sandbox`'s fallback order are untouched, per out-of-scope.
+- One adaptation worth recording: the reaper's selection now passes `&HashSet::new()` as `idle_chat_sandboxes`' live set, since selection is only a candidate list — the real liveness decision is the probe at check time.
+- Mid-run, my `patch_lines` rewrite of `reap_idle_in` left the file with an unclosed delimiter for several turns (the verifier caught it each time); the structure was restored and all gates ran clean afterward — `cargo test` reports **3304 passed; 0 failed** (3300 + 4), fmt/build/clippy all clean with no suppressed lints (three clippy lints in new test code were fixed, not allowed).
+- Three commits: `feat:` (fix + tests + status flip), `fix:` (clippy lint fixes), `docs:` (evidence entry); `git status` is clean and the phase doc remains `in-progress` for the server's completion tail.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.12.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.90s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+.. ok
+test g4_briefing_read_and_clear ... ok
+test g6_agent_config_roundtrip ... ok
+test g6_agent_namespace_field_persisted ... ok
+test presence_attach_sends_alert_state_when_alerts_are_active ... ok
+test window_switch_does_not_corrupt_chat ... ignored
+test presence_attach_sends_ok_before_alert_state ... ok
+test session_index_persistence ... ok
+test session_jsonl_round_trip ... ok
+test g5_mailbox_write_and_read ... ok
+test webhook_alert_at_threshold_is_injected ... ok
+test webhook_alert_below_threshold_discarded ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+test webhook_alert_below_threshold_is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test default_server_unchanged ... ok
+test daemon_boots_in_throwaway_root ... ok
+test daemon_webhook_returns_200 ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.12.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.33s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-f34254dcb21e1c54)
+kill: (2000552): No such process
+kill: (-2001228): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-18632a18c48b6476)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-7023510f6c414ae4)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3a7d1850da7c457f)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-d00332980a1d6212)
+     Running tests/integration.rs (target/debug/deps/integration-114787e2edef5d8c)
+     Running tests/isolation.rs (target/debug/deps/isolation-2bb0078e3761e48e)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-179868563267a086)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b594b1ed5baf1904)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/README.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/phase-12b-sandbox-reaper.md` — +177 -1
+- `src/daemon/executor/chat_sandbox.rs` — +258 -28
+
+**Commit:** 87b014bb7daaa3eb6154a8c4a6a727e0803dfbcd
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
