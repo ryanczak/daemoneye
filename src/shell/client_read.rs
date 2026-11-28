@@ -186,6 +186,24 @@ where
                 .into());
             }
         }
+    } else if interrupted_until.is_some() {
+        // Inside the interrupt grace: the read only waits because the
+        // command might still answer the Ctrl-C with its end marker.
+        // A status of `Idle` means the shell owns its terminal again —
+        // it is at its prompt, and nothing is left that could print the
+        // marker — so waiting the rest of the grace out is wasted.
+        if let Ok(ShellResponse::Status {
+            state: ShellState::Idle,
+            ..
+        }) = status(sock, EXIT_STATUS_TIMEOUT).await
+        {
+            return Err(CommandTimedOut {
+                timeout,
+                cmd: cmd.to_string(),
+                interrupted: None,
+            }
+            .into());
+        }
     }
     Ok(())
 }

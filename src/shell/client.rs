@@ -80,8 +80,11 @@ impl std::error::Error for ShellExited {}
 /// Ctrl-C into the shell: a command that handles SIGINT and exits on its own
 /// still prints its end marker, and that real outcome must be captured
 /// instead of reported as a bare timeout. In the usual bash case nothing
-/// answers the Ctrl-C — the wrapped list is aborted whole — so this grace is
-/// simply waited out before the typed [`CommandTimedOut`] is returned.
+/// answers the Ctrl-C — the wrapped list is aborted whole and the shell is
+/// back at its prompt within milliseconds — so the grace ends early, as soon
+/// as a status probe reports the shell `Idle`; only a shell still holding the
+/// terminal waits out the full duration before the typed [`CommandTimedOut`]
+/// is returned.
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 
 /// A command's own timeout passed while reading its output. Ctrl-C was typed
@@ -91,7 +94,8 @@ const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 /// [`INTERRUPT_GRACE`] of the interrupt — the command handled SIGINT and
 /// exited on its own. `None` is the usual case under bash: Ctrl-C aborts the
 /// whole wrapped list, so no end marker ever prints; the shell is at its
-/// prompt again and free for the next command.
+/// prompt again and free for the next command, and the read ends as soon as
+/// a status probe reports it `Idle` rather than waiting out the whole grace.
 #[derive(Debug)]
 pub struct CommandTimedOut {
     /// The caller's original timeout — not the extended post-interrupt
@@ -537,6 +541,9 @@ pub async fn spawn_command(
     Ok(CommandHandle { outcome: rx, nonce })
 }
 
+#[cfg(test)]
+#[path = "client_grace_tests.rs"]
+mod grace_tests;
 #[cfg(test)]
 #[path = "client_tests.rs"]
 mod tests;
