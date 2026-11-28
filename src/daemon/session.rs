@@ -79,6 +79,9 @@ pub struct ConversationHistory {
     pub compaction_in_flight: bool,
     pub pending_compaction_notice: Option<String>,
     pub turn_inbox: Option<Vec<Message>>,
+    /// Identity of the turn that opened `turn_inbox`; incremented by every
+    /// `begin_turn`. A stale guard only closes an inbox stamped with its own token.
+    pub turn_token: u64,
 }
 
 /// Token usage, EMA scale factor, tool-call counters, and USD spend.
@@ -532,8 +535,13 @@ impl SessionEntry {
     }
 
     /// Mark a turn as in flight so mid-turn events land in `turn_inbox`.
-    pub fn begin_turn(&mut self) {
+    /// Returns the turn's token; a `TurnInboxGuard` carrying it closes only
+    /// this turn's inbox.
+    pub fn begin_turn(&mut self) -> u64 {
+        self.history.turn_token += 1;
+        let token = self.history.turn_token;
         self.history.turn_inbox = Some(Vec::new());
+        token
     }
 
     /// Append an event to the session (and to `turn_inbox` while a turn is in flight).
@@ -554,12 +562,13 @@ impl SessionEntry {
     }
 }
 
-/// Open a session's turn inbox and hand back the history a turn starts from.
-pub fn take_turn_snapshot(sessions: &SessionStore, id: &str) -> Option<Vec<Message>> {
+/// Open a session's turn inbox and hand back the history a turn starts from,
+/// with a guard that closes that inbox on every exit path of the turn.
+pub fn take_turn_snapshot(sessions: &SessionStore, id: &str) -> Option<(Vec<Message>, u64)> {
     with_sessions(sessions, |store| {
         let entry = store.get_mut(id)?;
-        entry.begin_turn();
-        Some(entry.history.messages.clone())
+        let token = entry.begin_turn();
+        Some((entry.history.messages.clone(), token))
     })
 }
 
@@ -614,6 +623,44 @@ pub fn with_sessions<T>(
     let _depth = SessionsLockDepth::enter();
     let mut store = sessions.0.lock().unwrap_or_log();
     f(&mut store)
+}
+
+/// Closes the turn inbox it was issued for when dropped, on every exit path.
+///
+/// The guard holds the token `begin_turn` stamped the inbox with; its `Drop`
+/// closes the inbox only while that token is current, so a guard from an
+/// older turn never closes a newer turn's inbox. Dropping after
+/// `finish_turn` changes nothing — the inbox is already closed.
+///
+/// Never drop the guard inside a `with_sessions` closure: `Drop` calls
+/// `with_sessions` itself, and nesting deadlocks.
+pub struct TurnInboxGuard {
+    sessions: SessionStore,
+    id: String,
+    token: u64,
+}
+
+impl TurnInboxGuard {
+    pub fn new(sessions: &SessionStore, id: &str, token: u64) -> Self {
+        Self {
+            sessions: sessions.clone(),
+            id: id.to_string(),
+            token,
+        }
+    }
+}
+
+impl Drop for TurnInboxGuard {
+    fn drop(&mut self) {
+        with_sessions(&self.sessions, |store| {
+            if let Some(entry) = store.get_mut(self.id.as_str())
+                && entry.history.turn_inbox.is_some()
+                && entry.history.turn_token == self.token
+            {
+                entry.history.turn_inbox = None;
+            }
+        });
+    }
 }
 
 /// One session-cleanup pass: evict sessions idle longer than `idle_after` and

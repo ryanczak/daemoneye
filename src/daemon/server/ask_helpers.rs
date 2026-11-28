@@ -12,6 +12,7 @@ pub(super) struct AskSessionState {
     pub session_active_model: Option<String>,
     pub effective_prompt_tokens: u32,
     pub session_token_scale: f64,
+    pub inbox_guard: Option<TurnInboxGuard>,
 }
 
 pub(super) fn upsert_ask_session_and_load_state(
@@ -21,15 +22,17 @@ pub(super) fn upsert_ask_session_and_load_state(
     client_target_pane: &Option<String>,
     sessions: &SessionStore,
 ) -> AskSessionState {
-    let messages: Vec<Message> = session_id
-        .and_then(|id| take_turn_snapshot(sessions, id))
-        .or_else(|| {
-            session_id
-                .map(|id| read_session_file(id, None))
-                .filter(|v| !v.is_empty())
-        })
-        .unwrap_or_default();
-
+    let mut inbox_guard: Option<TurnInboxGuard> = None;
+    let messages: Vec<Message> = match session_id {
+        Some(id) => match take_turn_snapshot(sessions, id) {
+            Some((msgs, token)) => {
+                inbox_guard = Some(TurnInboxGuard::new(sessions, id, token));
+                msgs
+            }
+            None => read_session_file(id, None),
+        },
+        None => Vec::new(),
+    };
     let (session_cost_usd, has_untracked_cost): (f64, bool) = if let Some(id) = session_id {
         let absent = !with_sessions(sessions, |store| store.contains_key(id.as_str()));
         let built = if absent {
@@ -39,7 +42,9 @@ pub(super) fn upsert_ask_session_and_load_state(
         };
         with_sessions(sessions, |store| {
             if let Some(built) = built {
-                store.entry(id.clone()).or_insert(built);
+                let entry = store.entry(id.clone()).or_insert(built);
+                let token = entry.begin_turn();
+                inbox_guard = Some(TurnInboxGuard::new(sessions, id, token));
             }
             let Some(entry) = store.get_mut(id.as_str()) else {
                 return (0.0, false);
@@ -95,6 +100,7 @@ pub(super) fn upsert_ask_session_and_load_state(
         session_active_model,
         effective_prompt_tokens,
         session_token_scale,
+        inbox_guard,
     }
 }
 
@@ -486,5 +492,116 @@ pub(super) fn assemble_ask_prompts(
         sys_prompt,
         is_ghost_session,
         cost_attribution,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_msg(role: &str, content: &str) -> Message {
+        Message {
+            role: role.to_string(),
+            content: content.to_string(),
+            tool_calls: None,
+            tool_results: None,
+            turn: None,
+        }
+    }
+
+    #[test]
+    fn upsert_state_drop_closes_the_inbox() {
+        let (_home, _dir) = crate::test_home();
+        let id = "state-drop".to_string();
+        crate::daemon::session::write_session_file(&id, &[make_msg("user", "hello")]);
+        let sessions = SessionStore::new();
+        {
+            let state = upsert_ask_session_and_load_state(Some(&id), "s", &None, &None, &sessions);
+            let open = with_sessions(&sessions, |store| {
+                store
+                    .get(id.as_str())
+                    .map(|e| e.history.turn_inbox.is_some())
+            });
+            assert_eq!(open, Some(true), "the turn opened the inbox");
+            drop(state);
+        }
+        let open = with_sessions(&sessions, |store| {
+            store
+                .get(id.as_str())
+                .map(|e| e.history.turn_inbox.is_some())
+        });
+        assert_eq!(
+            open,
+            Some(false),
+            "dropping the state without finish_turn closes the inbox"
+        );
+    }
+
+    #[test]
+    fn cold_reload_opens_the_turn_inbox() {
+        let (_home, _dir) = crate::test_home();
+        let id = "cold-inbox-opens".to_string();
+        crate::daemon::session::write_session_file(&id, &[make_msg("user", "hello")]);
+        let sessions = SessionStore::new();
+        let state = upsert_ask_session_and_load_state(Some(&id), "s", &None, &None, &sessions);
+        let resident = with_sessions(&sessions, |store| store.contains_key(id.as_str()));
+        assert!(resident, "the cold session is resident after the upsert");
+        let inbox_open = with_sessions(&sessions, |store| {
+            store
+                .get(id.as_str())
+                .map(|e| e.history.turn_inbox.is_some())
+        });
+        assert_eq!(
+            inbox_open,
+            Some(true),
+            "a cold reload opens the turn inbox for the turn it starts"
+        );
+        assert_eq!(
+            state
+                .messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>(),
+            vec!["hello"],
+            "the returned messages are the ones on disk"
+        );
+    }
+
+    #[test]
+    fn cold_reload_turn_keeps_a_mid_turn_event() {
+        let (_home, _dir) = crate::test_home();
+        let id = "cold-inbox-event".to_string();
+        crate::daemon::session::write_session_file(&id, &[make_msg("user", "hello")]);
+        let sessions = SessionStore::new();
+        let state = upsert_ask_session_and_load_state(Some(&id), "s", &None, &None, &sessions);
+        with_sessions(&sessions, |store| {
+            store
+                .get_mut(id.as_str())
+                .expect("the cold session is resident")
+                .push_event(make_msg("user", "[notice] disk 95%"));
+        });
+        let mut turn = state.messages.clone();
+        turn.push(make_msg("assistant", "done"));
+        with_sessions(&sessions, |store| {
+            store
+                .get_mut(id.as_str())
+                .expect("the cold session is resident")
+                .finish_turn(turn);
+        });
+        let contents: Vec<String> = with_sessions(&sessions, |store| {
+            store
+                .get(id.as_str())
+                .expect("the cold session is resident")
+                .history
+                .messages
+                .iter()
+                .map(|m| m.content.clone())
+                .collect()
+        });
+        assert!(
+            contents.contains(&"[notice] disk 95%".to_string()),
+            "the mid-turn event survives finish_turn: {:?}",
+            contents
+        );
     }
 }

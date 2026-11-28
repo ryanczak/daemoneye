@@ -885,6 +885,7 @@ fn mid_turn_snapshot_opens_inbox() {
     });
 
     let snapshot = take_turn_snapshot(&sessions, "snap")
+        .map(|(msgs, _)| msgs)
         .unwrap_or_else(|| panic!("the resident entry yields a snapshot"));
     assert_eq!(
         snapshot
@@ -911,6 +912,126 @@ fn mid_turn_snapshot_opens_inbox() {
             contents.iter().filter(|&&c| c == "e1").count(),
             1,
             "take_turn_snapshot opened the inbox, so the event pushed mid-turn survives its write-back"
+        );
+    });
+}
+
+#[test]
+fn turn_inbox_guard_closes_an_open_inbox_on_drop() {
+    let sessions = SessionStore::new();
+    let token = with_sessions(&sessions, |store| {
+        let mut entry = entry_with(std::time::Instant::now());
+        entry.history.messages = vec![make_msg("user", "a")];
+        let token = entry.begin_turn();
+        entry.push_event(make_msg("user", "e1"));
+        store.insert("guard".to_string(), entry);
+        token
+    });
+
+    let guard = TurnInboxGuard::new(&sessions, "guard", token);
+    drop(guard);
+
+    with_sessions(&sessions, |store| {
+        let entry = store
+            .get("guard")
+            .unwrap_or_else(|| panic!("the entry is resident"));
+        assert!(
+            entry.history.turn_inbox.is_none(),
+            "the guard closes the inbox it was issued for"
+        );
+        let contents: Vec<&str> = entry
+            .history
+            .messages
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect();
+        assert!(
+            contents.contains(&"e1"),
+            "the event pushed before the drop is still in messages"
+        );
+    });
+}
+
+#[test]
+fn turn_inbox_guard_after_finish_turn_changes_nothing() {
+    let sessions = SessionStore::new();
+    let token = with_sessions(&sessions, |store| {
+        let mut entry = entry_with(std::time::Instant::now());
+        entry.history.messages = vec![make_msg("user", "a")];
+        let token = entry.begin_turn();
+        store.insert("guard".to_string(), entry);
+        token
+    });
+
+    with_sessions(&sessions, |store| {
+        let entry = store
+            .get_mut("guard")
+            .unwrap_or_else(|| panic!("the entry is resident"));
+        entry.finish_turn(vec![make_msg("user", "a"), make_msg("assistant", "r")]);
+    });
+    let before = with_sessions(&sessions, |store| {
+        store.get("guard").map(|e| e.history.clone())
+    })
+    .unwrap_or_else(|| panic!("the entry is resident"));
+
+    let guard = TurnInboxGuard::new(&sessions, "guard", token);
+    drop(guard);
+
+    with_sessions(&sessions, |store| {
+        let entry = store
+            .get("guard")
+            .unwrap_or_else(|| panic!("the entry is resident"));
+        assert!(
+            entry.history.turn_inbox.is_none(),
+            "finish_turn already closed the inbox; the drop leaves it None"
+        );
+        assert_eq!(
+            entry.history.messages.len(),
+            before.messages.len(),
+            "the drop after finish_turn leaves messages unchanged"
+        );
+    });
+}
+
+#[test]
+fn turn_inbox_guard_leaves_a_newer_turns_inbox_open() {
+    let sessions = SessionStore::new();
+    let token_a = with_sessions(&sessions, |store| {
+        let mut entry = entry_with(std::time::Instant::now());
+        entry.history.messages = vec![make_msg("user", "a")];
+        let token = entry.begin_turn();
+        store.insert("guard".to_string(), entry);
+        token
+    });
+
+    with_sessions(&sessions, |store| {
+        let entry = store
+            .get_mut("guard")
+            .unwrap_or_else(|| panic!("the entry is resident"));
+        entry.finish_turn(vec![make_msg("user", "a"), make_msg("assistant", "r")]);
+    });
+    let _token_b = with_sessions(&sessions, |store| {
+        let entry = store
+            .get_mut("guard")
+            .unwrap_or_else(|| panic!("the entry is resident"));
+        let token = entry.begin_turn();
+        assert!(
+            entry.history.turn_inbox.is_some(),
+            "turn B opened its inbox"
+        );
+        token
+    });
+
+    let guard_a = TurnInboxGuard::new(&sessions, "guard", token_a);
+    drop(guard_a);
+
+    with_sessions(&sessions, |store| {
+        let entry = store
+            .get("guard")
+            .unwrap_or_else(|| panic!("the entry is resident"));
+        assert!(
+            entry.history.turn_inbox.is_some(),
+            "a stale guard from turn A never closes turn B's inbox"
         );
     });
 }

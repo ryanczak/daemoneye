@@ -1,7 +1,7 @@
 # Phase 11 — turn-inbox
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-27
 **Depends on:** 10b
 **Estimated diff:** ~180 lines
@@ -187,3 +187,156 @@ messages back, followed by the inbox, and closes the inbox.
 ## Update Log
 
 <!-- entries below this line -->
+
+### Update — 2026-11-28 05:20 (end-to-end verification)
+
+**Step-3 re-run (cold-reload fix), pasted from the tool result:**
+
+```
+running 3 tests
+test daemon::server::ask::helpers::tests::cold_reload_opens_the_turn_inbox ... ok
+test daemon::server::ask::helpers::tests::cold_reload_turn_keeps_a_mid_turn_event ... ok
+test daemon::server::ask::helpers::tests::upsert_state_drop_closes_the_inbox ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 3303 filtered out; finished in 0.01s
+```
+
+**Step-4 guard run, pasted from the tool result:**
+
+```
+running 4 tests
+test daemon::session::tests::turn_inbox_guard_leaves_a_newer_turns_inbox_open ... ok
+test daemon::session::tests::turn_inbox_guard_after_finish_turn_changes_nothing ... ok
+test daemon::session::tests::turn_inbox_guard_closes_an_open_inbox_on_drop ... ok
+test daemon::server::ask::helpers::tests::upsert_state_drop_closes_the_inbox ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 3302 filtered out; finished in 0.00s
+```
+
+**Mutation run 1 — guard's `Drop` does nothing** (Drop body replaced with
+`let _ = (&self.sessions, &self.id, self.token);`), pasted from the tool result:
+
+```
+thread 'daemon::session::tests::turn_inbox_guard_closes_an_open_inbox_on_drop' (1870018) panicked at src/daemon/session_tests.rs:938:9:
+the guard closes the inbox it was issued for
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- daemon::server::ask::helpers::tests::upsert_state_drop_closes_the_inbox stdout ----
+
+thread 'daemon::server::ask::helpers::tests::upsert_state_drop_closes_the_inbox' (1870017) panicked at src/daemon/server/ask_helpers.rs:533:9:
+assertion `left == right` failed: dropping the state without finish_turn closes the inbox
+  left: Some(true)
+ right: Some(false)
+ (x2)
+failures:
+    daemon::server::ask::helpers::tests::upsert_state_drop_closes_the_inbox
+    daemon::session::tests::turn_inbox_guard_closes_an_open_inbox_on_drop
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 3304 filtered out; finished in 0.00s
+```
+
+Undo with an edit; `git diff --stat` then showed the same 7 files as the
+closed-list check below.
+
+**Mutation run 2 — guard closes the inbox whatever its token** (the
+`turn_token == self.token` conjunct removed from `Drop`), pasted from the
+tool result:
+
+```
+thread 'daemon::session::tests::turn_inbox_guard_leaves_a_newer_turns_inbox_open' (1870723) panicked at src/daemon/session_tests.rs:1032:9:
+a stale guard from turn A never closes turn B's inbox
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+ (x2)
+failures:
+    daemon::session::tests::turn_inbox_guard_leaves_a_newer_turns_inbox_open
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3305 filtered out; finished in 0.00s
+```
+
+Undo with an edit.
+
+**Guard outlives the setup:** `grep -cE 'inbox_guard: _[,} ]'
+src/daemon/server/ask.rs` prints `0`.
+
+**No test removed:** the `comm -23` loop over `session_tests.rs` and
+`ask_helpers.rs` prints nothing (only `comm-done` echoed after it).
+
+**Closed file list:** `git diff --stat` against the phase doc's creation
+commit names exactly `docs/dev/NEXT.md`, `docs/dev/milestones/M41-correctness/README.md`,
+the phase doc, `src/daemon/server/ask.rs`, `src/daemon/server/ask_helpers.rs`,
+`src/daemon/session.rs`, `src/daemon/session_tests.rs` — 7 files, 369
+insertions, 18 deletions. No file outside the closed list.
+
+**The four gates, each in its own tool call:**
+
+- `cargo fmt --all`: exits 0, no output.
+- `cargo build`: `Finished \`dev\` profile ... in 10.83s`, zero warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings`:
+  `Finished \`dev\` profile ... in 14.77s`, clean.
+- `cargo test --lib`: `test result: ok. 3296 passed; 0 failed; 10 ignored;
+  0 measured; 0 filtered out; finished in 150.16s` — exactly **3296 passed**
+  (3290 + 6). Full `cargo test` across all targets: aggregated
+  `passed=3413 failed=0`.
+
+
+**Executor status:** work has begun on phase-11 (turn-inbox). Status flipped
+`todo → in-progress` in this doc and in the milestone README's phase table.
+
+**Numbered task list:**
+
+1. Add the two cold-reload tests to a new `#[cfg(test)] mod tests` at the
+   end of `src/daemon/server/ask_helpers.rs` (done — they compile against
+   today's code).
+2. Run them red: `cargo test --lib -- cold_reload_opens_the_turn_inbox
+   cold_reload_turn_keeps_a_mid_turn_event` — paste below (done).
+3. Fix `upsert_ask_session_and_load_state` so a cold reload opens the
+   turn inbox: when the session is not resident, insert `from_disk`, then
+   call `begin_turn` under the same `with_sessions` acquisition.
+   Re-run: 2 passed.
+4. Add a turn token to `ConversationHistory` (`turn_token: u64`),
+   incremented and returned by `begin_turn`; add an RAII
+   `TurnInboxGuard` in `src/daemon/session.rs` whose `Drop` closes the
+   inbox via `with_sessions` only while the token is current.
+5. Add the four guard tests (`turn_inbox_guard_closes_an_open_inbox_on_drop`,
+   `turn_inbox_guard_after_finish_turn_changes_nothing`,
+   `turn_inbox_guard_leaves_a_newer_turns_inbox_open` in
+   `session_tests.rs`; `upsert_state_drop_closes_the_inbox` in
+   `ask_helpers.rs`), wire the guard into `AskSessionState` and
+   `handle_ask` (`inbox_guard: _inbox_guard`, named binding), and run
+   `cargo test --lib -- turn_inbox_guard upsert_state_drop`: 4 passed.
+6. Run the two mutation checks and the acceptance-criteria commands
+   (once each); check off every box.
+7. Capture evidence: four gates in four separate tool calls; write the
+   end-to-end verification Update Log entry; `cargo fmt --all`; commit.
+
+**Red run (step 2), pasted verbatim from the tool result:**
+
+```
+running 2 tests
+test daemon::server::ask::helpers::tests::cold_reload_opens_the_turn_inbox ... FAILED
+test daemon::server::ask::helpers::tests::cold_reload_turn_keeps_a_mid_turn_event ... FAILED
+
+failures:
+
+---- daemon::server::ask::helpers::tests::cold_reload_opens_the_turn_inbox stdout ----
+
+thread 'daemon::server::ask::helpers::tests::cold_reload_opens_the_turn_inbox' (1860224) panicked at src/daemon/server/ask_helpers.rs:520:9:
+assertion `left == right` failed: a cold reload opens the turn inbox for the turn it starts
+  left: Some(false)
+ right: Some(true)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- daemon::server::ask::helpers::tests::cold_reload_turn_keeps_a_mid_turn_event stdout ----
+
+thread 'daemon::server::ask::helpers::tests::cold_reload_turn_keeps_a_mid_turn_event' (1860225) panicked at src/daemon/server/ask_helpers.rs:567:9:
+the mid-turn event survives finish_turn: ["hello", "done"]
+ (x2)
+failures:
+    daemon::server::ask::helpers::tests::cold_reload_opens_the_turn_inbox
+    daemon::server::ask::helpers::tests::cold_reload_turn_keeps_a_mid_turn_event
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 3300 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`
+```
+

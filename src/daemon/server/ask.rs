@@ -68,6 +68,7 @@ where
         session_active_model,
         effective_prompt_tokens,
         session_token_scale,
+        inbox_guard,
     } = upsert_ask_session_and_load_state(
         req.session_id.as_ref(),
         &session_name,
@@ -75,6 +76,7 @@ where
         &req.client_target_pane,
         sessions,
     );
+    let _inbox_guard = inbox_guard;
 
     let compaction = apply_turn_compaction_ladder(
         &mut messages,
