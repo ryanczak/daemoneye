@@ -1,7 +1,7 @@
 # Phase 18 — program-notices
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-28
 **Depends on:** 17
 **Estimated diff:** ~120 lines
@@ -502,3 +502,66 @@ kill: (-2584744): No such process
 **Commit:** f6c3c6272f33a09ec2ccac9631cee7d31b43754a
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-28
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Gates (reviewer, once each, separate calls):** `cargo fmt --all -- --check`
+  exit 0; `cargo build` clean; `cargo clippy --all-targets --all-features -- -D warnings`
+  clean; `cargo test` lib `test result: ok. 3342 passed; 0 failed; 10 ignored`,
+  main 2, bug_tracker 6, doc_truth 19, hygiene 16, integration 45 (2 ignored),
+  isolation 13 (1 ignored), lock_invariant 8, tmux_read_only 8, doc-tests 0 —
+  all ok, no flake re-run needed. Lib count exactly 3342.
+- **Acceptance:** three tests pass; red run (turn 3) precedes the first
+  production edit (turn 21); `comm` prints nothing; closed file list holds;
+  `grep -c 'if targets.is_empty()'` is 1, the `if … { Vec::new() } else { … }`
+  that still reaches `collect_notices` — no early return before priming.
+- **Mutation (b), reviewer's own runs** (`cargo test --lib program_notices`):
+  the executor deleted `self.first_pass.remove(shell_id)` — the line that
+  *clears* first-pass status, not the one that records it — and ran only the
+  `collect_notices_keeps_first_tick` filter, so it saw green; that deletion is
+  caught by `collect_notices_skips_an_unanswered_probe` (10 passed; 1 failed).
+  The recording line is `self.first_pass.extend(ids)` in `prime`: deleting it
+  fails `keeps_first_tick` and `skips_an_unanswered_probe` (9 passed; 2 failed),
+  and so does keeping the empty baseline insert for the ids while dropping
+  `first_pass` (same). Required behaviour 1's second bullet is enforced and
+  tested. The Update Log's explanation (the prime-time baseline entry blocks
+  the news) is wrong: that entry is never read.
+- **Nit (not bounced):** the `for id in &self.first_pass { baseline.entry(…).or_default() }`
+  loop in `prime` is dead. Deleting it leaves all 11 tests green, and no path
+  reads the empty entry: `known` needs `!first_pass.contains`, and an id leaves
+  `first_pass` only through `observe` (which overwrites the entry) or `retain`
+  (which drops both). It inserts an empty entry for a `None`-probed shell,
+  which is "touching" its baseline only nominally (Required behaviour 4 is
+  about a known shell's entry); unobservable.
+- **Probes (scratch tests, reverted):** a reused id after `retain` is news
+  once, then quiet; a post-priming shell probed `None` for three ticks that
+  then answers `blocked` gives one notice (correct: a new shell whose host was
+  slow is exactly issue #13's case, and no `None` inserted a baseline); first-tick
+  adopted shells do not replay and a later transition is reported. The two
+  pre-existing watcher tests are unchanged and pass.
+- **Unnamed failure (turn 91):** `3341 passed; 1 failed` is the lib binary
+  (3341 + 1 = 3342; a failing lib binary stops `cargo test`, which is why one
+  line printed), not an integration binary as the Update Log says. The grep hid
+  its name and five later full runs were green, so it cannot be identified from
+  the log. The `program_notices` tests are pure and share no statics, so it is
+  not this phase's; most likely one of the two known flakes.
+- **Provenance discrepancies:** (1) the "integration binary" claim above;
+  (2) turn 100 deleted `self.first_pass.extend(ids)` (the real mutation-(b)
+  line) and turn 103 restored it, with no test between — logged as "a
+  leftover `_ids` rename"; (3) mutation (a) first added `let _ = &watcher;`
+  (turn 58), the placeholder the spec forbids, before settling on an empty
+  two-arm `match` (reported honestly); (4) an unreported extra mutation at
+  turn 68 (the `else if self.primed` arm removed, red, restored); (5) the
+  re-run gates chained `cargo fmt --all -- --check && echo FMT_OK` (turn 105)
+  and piped build/clippy to `tail`; (6) "three re-runs" were four (turns
+  92–96). Pasted red run and mutation outputs match their tool results.
+- **Scope deviations:** none
+- **Calibration:** a mutation criterion naming "the line that records X"
+  must quote the line, or name the field and the function (`first_pass`
+  extended in `prime`); GLM picked the inverse line. And give mutations
+  the module filter (`program_notices`), not one test's, so a deletion
+  another test catches is not reported green.
+

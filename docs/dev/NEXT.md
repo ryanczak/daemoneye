@@ -30,6 +30,7 @@ hardening) closed 2026-11-27 as `2.12.0`, pushed.
 - Phase 16, small-fixes: done (escalated; bug-16-1 by takeover). Closed C13, C22 and C25.
 - Phase 16b, small-fixes-2: done (approved_first_try). Closed C26 and Q3c.
 - Phase 17, interrupt-grace: done (approved_first_try). The M39 live finding: the interrupt grace ends when the shell is back at its prompt.
+- Phase 18, program-notices: done (approved_first_try). Issue #13: a shell first seen after the watcher's first tick reports its held `blocked` / `done` / `error`; closes on push.
 
 **Flake for a later test-hazards fix:**
 `ai::filter::reinit_tests::masking_reinit_applies_a_new_extra_pattern`
