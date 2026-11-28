@@ -1,7 +1,7 @@
 # Phase 17 — interrupt-grace
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-28
 **Depends on:** 16b
 **Estimated diff:** ~150 lines
@@ -465,3 +465,57 @@ kill: (-2473938): No such process
 **Commit:** b1d9db2295cd506723875651468a4250fa6ec154
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-28
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Gates (reviewer, once each, separate calls):** `cargo fmt --all -- --check`
+  exit 0; `cargo build` clean; `cargo clippy --all-targets --all-features -- -D warnings`
+  clean; `cargo test` lib `test result: ok. 3339 passed; 0 failed; 10 ignored`,
+  main 2, bug_tracker 6, doc_truth 19, hygiene 16, integration 45 (2 ignored),
+  isolation 13 (1 ignored), lock_invariant 8, tmux_read_only 8, doc-tests 0;
+  no flake re-runs. The five grace tests (three existing, two new) run
+  together: `5 passed; 0 failed`.
+- **Provenance.** The red run (turn 29, `1 passed; 1 failed`, 6.00 s) is a
+  real tool result and precedes the first production edit (turn 42); the
+  turn-26 run before it was a compile error (missing `PathBuf` / `Arc`
+  imports), not a red run. The mutation run's pasted output (turn 54,
+  `0 passed; 1 failed`, 6.00 s) matches its tool result byte for byte, and
+  a positive control (turn 51, `1 passed`) precedes it. Discrepancies, none
+  load-bearing: the first tool call was a read, and the test file was
+  written at turn 24, past the turn-10 deadline; the mutation left
+  `let _ = interrupted_until;` in the emptied arm, a no-op, so a deletion
+  in substance but not "nothing in its place"; the format gate was run as
+  `cargo fmt --all` (the rewriting form), not `--check`, and `cargo fmt
+  --all` was chained into the commit command; the test gate pasted only
+  `tail -30` (three of ten `test result:` lines), with the lib count taken
+  from a fifth, separate `cargo test --lib` run.
+- **Behaviour.** The `Idle` check sits in an `else if interrupted_until.is_some()`
+  arm, reached only when `now < deadline`, so `Idle` before the Ctrl-C
+  changes nothing, and it returns exactly `CommandTimedOut { timeout, cmd,
+  interrupted: None }`. A chunk frame is handled on the read path before
+  any slice times out, so a marker that has arrived is still captured as
+  `interrupted: Some(outcome)`. The second `status()` probe runs only on
+  quiet slices inside the grace. On a healthy local socket it costs one
+  round trip. Against a wedged host it can add up to one more
+  `EXIT_STATUS_TIMEOUT` (1 s) past the grace's end. When the two probes
+  disagree, the second is the newer answer, so the disagreement is
+  harmless. Reusing the first probe's state would avoid the extra probe.
+- **Scope deviations:** none.
+- **Calibration:**
+  - **Residual race, noted for the architect (not a bug against this
+    spec).** A SIGINT-handling command that exits within a few ms of a
+    quiet slice's end can be reported `Idle` before its end marker reaches
+    the socket. Bash prints the marker as a builtin after reclaiming the
+    terminal. The read then returns `interrupted: None`, and that outcome's
+    exit code is lost. The shell is still free. A short drain after `Idle`
+    would close the window.
+  - **Remote shells.** On a `[hosts.*]` shell the local foreground job is
+    `ssh`, so the state stays `Running` for the whole remote command and
+    the full grace stays. `Idle` there means ssh itself exited, which
+    leaves nothing that could print the marker. No early-exit risk.
+  - **A mutation spec that says "delete, add nothing" still got a
+    placeholder statement.** Name the exact lines to delete and say the
+    arm may become empty, or ask for the whole `else if` to go.
