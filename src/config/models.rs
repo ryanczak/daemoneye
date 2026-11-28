@@ -224,10 +224,18 @@ impl ModelEntry {
             2_000_000
         } else if m.starts_with("gemini") {
             1_000_000
+        } else if m.starts_with("gpt-5") {
+            400_000
+        } else if m.starts_with("gpt-4.1") {
+            1_047_576
         } else if m.starts_with("gpt-4o") || m.starts_with("gpt-4-turbo") {
             128_000
         } else if m.starts_with("gpt-3.5") {
             16_000
+        } else if m.starts_with("o1-mini") {
+            128_000
+        } else if m.starts_with("o1") || m.starts_with("o3") || m.starts_with("o4") {
+            200_000
         } else {
             32_768
         }

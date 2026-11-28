@@ -9,6 +9,7 @@
 //! recycled pane ID from a previous tmux server is not accepted silently.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Fingerprint stored alongside a pane ID to validate that the pane is still
 /// the one the user chose.
@@ -48,11 +49,26 @@ fn load_all() -> HashMap<String, PanePreference> {
     HashMap::new()
 }
 
+static SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
+
 fn save_all(prefs: &HashMap<String, PanePreference>) {
     let path = prefs_path();
-    if let Ok(json) = serde_json::to_string(prefs) {
-        let _ = std::fs::write(&path, json);
+    let Ok(json) = serde_json::to_string(prefs) else {
+        return;
+    };
+    // Write to a uniquely-named temp file in the same directory, then rename
+    // it over the live file. Concurrent CLI savers each get their own temp
+    // name, and a reader never sees a half-written pane_prefs.json.
+    let tmp = path.with_extension(format!(
+        "json.tmp.{}.{}",
+        std::process::id(),
+        SAVE_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let write_ok = std::fs::write(&tmp, json).is_ok();
+    if write_ok && std::fs::rename(&tmp, &path).is_ok() {
+        return;
     }
+    let _ = std::fs::remove_file(&tmp);
 }
 
 /// Fetch the live pane facts from tmux, returning only the fields the
@@ -389,6 +405,59 @@ mod tests {
         assert_eq!(loaded.len(), 2);
         assert_eq!(loaded.get("sess1").unwrap().pane_id, "%3");
         assert_eq!(loaded.get("sess2").unwrap().current_path, "/tmp");
+
+        match old_home {
+            Some(v) => unsafe { std::env::set_var("HOME", v) },
+            None => unsafe { std::env::remove_var("HOME") },
+        }
+    }
+
+    #[test]
+    fn pane_prefs_save_replaces_by_rename() {
+        use std::os::unix::fs::MetadataExt;
+
+        let _guard = crate::test_home_guard();
+        let tmp = tempfile::tempdir().unwrap();
+        let old_home = std::env::var("HOME").ok();
+        unsafe { std::env::set_var("HOME", tmp.path()) };
+
+        let run_dir = tmp.path().join(".daemoneye/var/run");
+        std::fs::create_dir_all(&run_dir).unwrap();
+
+        let prefs: HashMap<String, PanePreference> =
+            HashMap::from([("sess1".to_string(), make_pref("%3", "main", "/home/user"))]);
+        save_all(&prefs);
+
+        let path = prefs_path();
+        let ino_before = std::fs::metadata(&path).unwrap().ino();
+
+        let updated: HashMap<String, PanePreference> =
+            HashMap::from([("sess1".to_string(), make_pref("%3", "main", "/opt/changed"))]);
+        save_all(&updated);
+
+        let ino_after = std::fs::metadata(&path).unwrap().ino();
+        assert_ne!(
+            ino_before, ino_after,
+            "save_all must replace the file by rename, not write in place"
+        );
+
+        let loaded = load_all();
+        assert_eq!(
+            loaded.get("sess1").unwrap().current_path,
+            "/opt/changed",
+            "the file must parse to the new preference"
+        );
+
+        let strays: Vec<_> = std::fs::read_dir(&run_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("pane_prefs") && n != "pane_prefs.json")
+            .collect();
+        assert!(
+            strays.is_empty(),
+            "no temp pane_prefs files may remain: {strays:?}"
+        );
 
         match old_home {
             Some(v) => unsafe { std::env::set_var("HOME", v) },

@@ -168,6 +168,79 @@ fn model_entry_context_window_override() {
     assert_eq!(entry.context_window(), 8192);
 }
 
+#[test]
+fn context_window_knows_current_openai_families() {
+    let window = |model: &str| ModelEntry {
+        model: model.to_string(),
+        ..ModelEntry::default()
+    };
+    assert_eq!(
+        window("gpt-5").context_window(),
+        400_000,
+        "gpt-5 should have a 400k window"
+    );
+    assert_eq!(
+        window("gpt-5.2").context_window(),
+        400_000,
+        "gpt-5.2 should have a 400k window"
+    );
+    assert_eq!(
+        window("gpt-5-mini").context_window(),
+        400_000,
+        "gpt-5-mini should have a 400k window"
+    );
+    assert_eq!(
+        window("gpt-4.1").context_window(),
+        1_047_576,
+        "gpt-4.1 should have its 1 047 576 window"
+    );
+    assert_eq!(
+        window("gpt-4.1-mini").context_window(),
+        1_047_576,
+        "gpt-4.1-mini should have its 1 047 576 window"
+    );
+    assert_eq!(
+        window("o1").context_window(),
+        200_000,
+        "o1 should have a 200k window"
+    );
+    assert_eq!(
+        window("o1-mini").context_window(),
+        128_000,
+        "o1-mini should have a 128k window"
+    );
+    assert_eq!(
+        window("o3").context_window(),
+        200_000,
+        "o3 should have a 200k window"
+    );
+    assert_eq!(
+        window("o3-mini").context_window(),
+        200_000,
+        "o3-mini should have a 200k window"
+    );
+    assert_eq!(
+        window("o4-mini").context_window(),
+        200_000,
+        "o4-mini should have a 200k window"
+    );
+    assert_eq!(
+        window("gpt-4o").context_window(),
+        128_000,
+        "gpt-4o keeps its 128k window"
+    );
+    assert_eq!(
+        window("olmo-2").context_window(),
+        32_768,
+        "olmo-2 is not an OpenAI o-series and keeps the default"
+    );
+    assert_eq!(
+        window("ollama-x").context_window(),
+        32_768,
+        "ollama-x is not an OpenAI o-series and keeps the default"
+    );
+}
+
 // ── Builtin prompt ───────────────────────────────────────────────────────
 
 #[test]

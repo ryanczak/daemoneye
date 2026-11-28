@@ -2,6 +2,7 @@
 //! descriptor re-attachment so it can be tested without a running daemon.
 
 use std::fs;
+use std::io;
 use std::path::Path;
 
 /// Rotate a log file when it exceeds `max_size_bytes`.
@@ -18,10 +19,39 @@ use std::path::Path;
 /// `path` and its numbered successors. It does not call `dup2`, touch globals,
 /// or depend on any daemon state.
 pub fn rotate_log_file(path: &Path, max_size_bytes: u64, max_keep: u32) -> bool {
+    rotate_log_file_with(path, max_size_bytes, max_keep, create_fresh_log)
+}
+
+fn create_fresh_log(path: &Path) -> io::Result<()> {
+    fs::File::create(path).map(|_| ())
+}
+
+/// `rotate_log_file` with the fresh-log creation injected, so tests can make
+/// that step fail and assert nothing was shifted or renamed.
+///
+/// The fresh, empty log is created as a temporary file in the same directory
+/// **before** anything is renamed, so a failure there leaves the live log in
+/// place. Only after the temp file exists do the `.N` shift and the renames
+/// run; if the final rename over `path` fails, the log is renamed back from
+/// `.1` best-effort and `false` is returned.
+pub fn rotate_log_file_with(
+    path: &Path,
+    max_size_bytes: u64,
+    max_keep: u32,
+    create: fn(&Path) -> io::Result<()>,
+) -> bool {
     // Check current size.
     let metadata = fs::metadata(path).ok();
     let current_size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
     if current_size <= max_size_bytes {
+        return false;
+    }
+
+    // Create the fresh, empty log as a temporary file first: if this fails,
+    // nothing has been shifted or renamed and the live log is untouched.
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    if create(&tmp).is_err() {
+        let _ = fs::remove_file(&tmp);
         return false;
     }
 
@@ -39,11 +69,15 @@ pub fn rotate_log_file(path: &Path, max_size_bytes: u64, max_keep: u32) -> bool 
     // Move the current log to .1.
     let rotated = format!("{}.{}", path.display(), 1);
     if fs::rename(path, &rotated).is_err() {
+        let _ = fs::remove_file(&tmp);
         return false;
     }
 
-    // Create a fresh empty log file.
-    if fs::write(path, "").is_err() {
+    // Put the fresh log in place of the old one.
+    if fs::rename(&tmp, path).is_err() {
+        // Best effort: put the old log back so a daemon.log always exists.
+        let _ = fs::rename(&rotated, path);
+        let _ = fs::remove_file(&tmp);
         return false;
     }
 
@@ -83,7 +117,34 @@ pub fn reattach_log_fds(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io;
     use tempfile::tempdir;
+
+    #[test]
+    fn rotation_keeps_the_log_when_the_fresh_file_cannot_be_made() {
+        let dir = tempdir().unwrap();
+        let log_path = dir.path().join("daemon.log");
+
+        let content = "x".repeat(200);
+        fs::write(&log_path, &content).unwrap();
+        fs::write(dir.path().join("daemon.log.1"), "older").unwrap();
+
+        let rotated = rotate_log_file_with(&log_path, 100, 3, |_p: &Path| {
+            Err(io::Error::other("create fails"))
+        });
+
+        assert!(!rotated, "rotation must report failure when create fails");
+        assert_eq!(
+            fs::read_to_string(&log_path).unwrap(),
+            content,
+            "the live log must keep its original bytes"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("daemon.log.1")).unwrap(),
+            "older",
+            "the .1 file must be untouched"
+        );
+    }
 
     #[test]
     fn rotates_file_over_bound() {
