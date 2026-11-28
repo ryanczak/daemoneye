@@ -1,0 +1,182 @@
+# Phase 16b — small-fixes-2
+
+**Milestone:** M41 — Correctness & reliability
+**Status:** todo
+**Drafted:** 2026-11-28
+**Depends on:** 16
+**Estimated diff:** ~150 lines
+**Tags:** language=rust, kind=bugfix, size=s
+
+## Goal
+
+Close audit rows **C26** and **Q3c**: the second half of the README's
+row 16.
+
+1. **C26: current OpenAI models get a 32k context window**
+   (`src/config/models.rs`, `ModelEntry::context_window`). The built-in
+   table matches only `gpt-4o`, `gpt-4-turbo` and `gpt-3.5`. Every
+   `gpt-5*`, `gpt-4.1*` and `o1`/`o3`/`o4` model falls through to
+   32 768, so compaction and the status bar's context meter work from a
+   window 6 to 32 times too small.
+2. **Q3c: two writes are not atomic.**
+   - **(a) `rotate_log_file`** (`src/daemon/utils/log_rotation.rs`)
+     renames `daemon.log` to `daemon.log.1` before it creates the fresh
+     log. If that create fails, the function returns `false` and no
+     `daemon.log` exists, so the caller never calls `reattach_log_fds`.
+   - **(b) `pane_prefs::save_all`** (`src/pane_prefs.rs`) is a plain
+     `fs::write`. Several CLI processes can save at once, and a reader
+     can see a half-written file.
+
+## Required behaviour
+
+1. **`context_window()`**, when `context_window_tokens` is unset:
+   - **The new prefixes.** Checked longest first:
+
+     | Model prefix | Window |
+     |---|---|
+     | `gpt-5` | 400 000 (every `gpt-5`, `gpt-5.N`, `-mini` and `-nano`) |
+     | `gpt-4.1` | 1 047 576 |
+     | `o1-mini` | 128 000 |
+     | `o1`, `o3`, `o4` | 200 000 |
+
+   - These figures are from OpenAI's model pages
+     (`developers.openai.com/api/docs/models/<model>`), read 2026-11-28.
+   - Every existing row is unchanged. A model that only starts with the
+     letter `o`, such as `olmo-2` or `ollama`, still gets 32 768.
+2. **`rotate_log_file`** keeps a `daemon.log` in place at every step.
+   - The fresh, empty log is created **before** anything is renamed. It
+     is written to a temporary file in the same directory, named after
+     the log. If it cannot be created, nothing is shifted or renamed and
+     the function returns `false`.
+   - Then the `.N` shift runs, the log moves to `.1`, and the temporary
+     file is renamed over `path`. If that last rename fails, the log is
+     renamed back from `.1`, best effort, and the function returns
+     `false`.
+   - For testing, the create step is a seam:
+     `rotate_log_file_with(path, max, keep, create: fn(&Path) -> io::Result<()>)`.
+     `rotate_log_file` keeps its signature and passes the real create.
+3. **`pane_prefs::save_all`** writes the JSON to a temporary file in the
+   same directory, then renames it over `pane_prefs.json`.
+   - The temporary name is unique per process and call, for example
+     from the pid and a counter, because CLI processes save
+     concurrently.
+   - A failed write or rename removes the temporary file and leaves the
+     previous `pane_prefs.json` whole.
+   - Errors stay ignored, as today.
+
+## Statement of work
+
+**Closed file list:**
+- `src/config/models.rs`;
+- `src/config/tests.rs`, at 1743 lines against a test cap of 2000;
+- `src/daemon/utils/log_rotation.rs`, whose tests are inline;
+- `src/pane_prefs.rs`, whose tests are inline;
+- this doc.
+
+**Facts you need:**
+- **Existing context-window tests.** `model_entry_context_window_claude`
+  in `src/config/tests.rs` shows how to build a `ModelEntry`.
+- **The rotation tests already use a tempdir.** Follow them.
+- **Testing `pane_prefs` without tmux.** `save` asks tmux for the live
+  panes, so the test calls the private `save_all(&HashMap)` directly,
+  as `save_roundtrips_fingerprint` does. Take `crate::test_home_guard()`
+  once per test.
+- **Telling a rename from an in-place write.** An atomic replace gives
+  `pane_prefs.json` a new inode. `std::fs::write` keeps the old one.
+  Compare `std::os::unix::fs::MetadataExt::ino()` before and after.
+- **Each test owns its fixtures.** Tests run in parallel in one process,
+  so no `static` is shared between them.
+- **Do not leave an import that only tests use.** The executor's
+  `lint_fix` hook (`cargo clippy --fix`, lib target) deletes it after
+  every edit. Put test-only imports inside the tests module.
+
+**Edit order:**
+1. **Your first tool call is an edit** that adds the three tests below.
+   Make `rotate_log_file_with` a stub that compiles and keeps today's
+   order: rename first, then create through the injected step. Do this
+   by turn 10.
+2. **Run them once, together:**
+   `cargo test --lib -- context_window_knows rotation_keeps_the_log pane_prefs_save_replaces`
+   - It must report **3 failed**. Paste that run's failure list and its
+     `test result:` line verbatim, **into the breakdown entry, in the
+     same edit**.
+3. **The fixes,** in file order: `models.rs`, `log_rotation.rs`,
+   `pane_prefs.rs`. Run the same command again: **3 passed**.
+
+**Budget:** you have **1200 turns**; use them efficiently.
+
+## Tests
+
+| Test | File | Asserts | Today |
+|---|---|---|---|
+| `context_window_knows_current_openai_families` | `config/tests.rs` | the windows for the models below, each in its own assertion message: `gpt-5` 400 000; `gpt-5.2` 400 000; `gpt-5-mini` 400 000; `gpt-4.1` 1 047 576; `gpt-4.1-mini` 1 047 576; `o1` 200 000; `o1-mini` 128 000; `o3` 200 000; `o3-mini` 200 000; `o4-mini` 200 000; still `gpt-4o` 128 000, `olmo-2` 32 768 and `ollama-x` 32 768 | red: 32 768 |
+| `rotation_keeps_the_log_when_the_fresh_file_cannot_be_made` | `log_rotation.rs` | a log over the size limit, an existing `.1` holding `"older"`, and a create step that fails: `rotate_log_file_with` returns `false`, `path` still holds its original bytes, and `.1` still holds `"older"` | red: `path` is gone |
+| `pane_prefs_save_replaces_by_rename` | `pane_prefs.rs` | `save_all` once, then note the inode; `save_all` again with a different preference. The inode changed, the file parses to the new preference, and the directory holds no other `pane_prefs*` file. | red: same inode |
+
+## Acceptance criteria
+
+- [ ] **All three tests pass, and the one red run is pasted.** The step-2
+      run, `3 failed`, is pasted **as output** copied from its tool
+      result and comes before the first production edit. **Paste only
+      runs you made**: a run described but not in the session log is
+      treated as fabricated.
+- [ ] **Mutation runs, each pasted as output.** Each is an edit, then one
+      run, then an undo. Run each mutation's test **once**, as
+      `cargo test --lib -- <filter> 2>&1 | grep -E 'test result|panicked' -A4`,
+      and paste that one output. A run that does not fail as stated is
+      pasted as it came out; do not describe it as a failure.
+      - **(a)** Delete the `gpt-4.1` row. Run
+        `cargo test --lib -- context_window_knows` once; it must fail.
+      - **(b)** Move the create step back after the rename to `.1`. Run
+        `cargo test --lib -- rotation_keeps_the_log` once; it must fail.
+      - **(c)** Make `save_all` write in place again. Run
+        `cargo test --lib -- pane_prefs_save_replaces` once; it must
+        fail.
+      - Then run `git diff --stat`.
+- [ ] **No in-place prefs write.**
+      `grep -c 'std::fs::write(&path' src/pane_prefs.rs` prints `0`.
+- [ ] **No test was removed.** This prints nothing:
+      `B=$(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-16b-small-fixes-2.md); for f in src/config/tests.rs src/daemon/utils/log_rotation.rs src/pane_prefs.rs; do LC_ALL=C comm -23 <(git show $B:$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u); done`
+- [ ] **Counts:** the lib suite reports exactly **3337 passed**
+      (3334 + 3).
+- [ ] **Closed file list:**
+      `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-16b-small-fixes-2.md)`
+      names only the files listed above, plus the milestone README and
+      `docs/dev/NEXT.md` status mirrors.
+- [ ] **All four gates pass,** each run once, in four separate tool
+      calls. Paste **each** `test result:` line, copied, not summed. A
+      gate that fails and is re-run after a fix is pasted with both runs.
+
+## Spec
+
+1. **Break down.** Write the three tests and run them red (edit-order
+   steps 1 and 2). Then write a numbered task list and the pasted red run
+   into one Update Log entry, in one edit. Done when that entry is
+   written.
+2. **Implement.** Done when the step-3 command reports 3 passed.
+3. **Meet the acceptance criteria.** Check off every item, running each
+   command **once**.
+4. **Capture the evidence.** Run the four gates in four separate tool
+   calls. Paste into a new Update Log entry:
+   - each `test result:` line;
+   - the three mutation runs, **as output copied from their tool
+     results**;
+   - the comm output.
+
+   Done when the entry is written and the tree is committed.
+
+## Authorizations
+
+- The edits in the closed file list, including the
+  `rotate_log_file_with` seam.
+
+## Out of scope
+
+- Pricing.
+- `reattach_log_fds`.
+- The `.N` shift's ignored rename errors.
+- Every other atomic writer.
+
+## Update Log
+
+<!-- entries below this line -->
