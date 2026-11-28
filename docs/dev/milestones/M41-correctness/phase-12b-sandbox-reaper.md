@@ -1,7 +1,7 @@
 # Phase 12b — sandbox-reaper
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** in-progress (bounced: [bug-12b-1](bugs/bug-12b-1.md))
 **Drafted:** 2026-11-27
 **Depends on:** 12
 **Estimated diff:** ~170 lines
@@ -121,6 +121,7 @@ Close audit row **C19**: the chat sandbox idle reaper, in
 | `reap_skips_a_sandbox_restamped_before_its_teardown` | the test holds the lock, spawns `reap_idle_in` on an idle stamp, then re-stamps it to `now` and drops the lock: no `rm` call is recorded, and the stamp is the fresh one | new symbol |
 | `reap_skips_a_sandbox_a_shell_took_before_its_teardown` | the same, but instead of re-stamping, an `AtomicBool` the probe reads is flipped to "in use": no `rm` call, and the stamp is kept | new symbol |
 | `ensure_chat_sandbox_waits_for_the_lifecycle_lock` | the test holds the lock and spawns `ensure_chat_sandbox`. After 50 ms the task is not finished; after the lock is dropped it returns `Ok` and the stamp is written | new symbol |
+| `reap_probe_runs_without_the_stamp_map_held` (bug-12b-1) | one idle stamp in an `Arc<Mutex<HashMap<…>>>` passed as `map`; the probe calls `try_lock()` on that same map and records whether it failed: the probe was called, and `try_lock()` never failed | red: the probe runs inside the block that holds the stamp guard (`chat_sandbox.rs:118-123`) |
 
 The existing `reap_idle_in_tears_down_only_idle_sandboxes` keeps every
 assertion. Only its call changes, to pass a probe that always answers
@@ -144,12 +145,20 @@ assertion. Only its call changes, to pass a probe that always answers
       once; it must fail. Undo the mutation, then run `git diff --stat`.
 - [ ] **No test was removed.** This prints nothing:
       `f=src/daemon/executor/chat_sandbox.rs; LC_ALL=C comm -23 <(git show $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-12b-sandbox-reaper.md):$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u)`
-- [ ] **Counts:** the lib suite reports exactly **3304 passed**
-      (3300 + 4).
-- [ ] **Closed file list:**
-      `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-12b-sandbox-reaper.md)`
-      names only `chat_sandbox.rs` and this doc, plus the milestone
-      README and `docs/dev/NEXT.md` status mirrors.
+- [ ] **bug-12b-1: the probe never runs under the stamp map's mutex.**
+      `reap_probe_runs_without_the_stamp_map_held` passes. This prints
+      **1** (it prints 0 at the bounce):
+      `grep -c 'fn reap_probe_runs_without_the_stamp_map_held' src/daemon/executor/chat_sandbox.rs`
+      Its red run comes before the fix, from a tool result, pasted as
+      output.
+- [ ] **Counts:** the lib suite reports exactly **3305 passed**
+      (3300 + 5).
+- [ ] **Closed file list:** `git diff --stat 42252208` (the commit
+      before this phase's first; the doc-add commit also carries phase
+      12's files) names only `chat_sandbox.rs` and this doc, plus the
+      milestone README and `docs/dev/NEXT.md` status mirrors, plus the
+      architect-only `bugs/bug-12b-1.md`, which the executor does not
+      touch.
 - [ ] **All four gates pass,** each run once, in four separate tool calls.
 
 ## Spec
@@ -491,3 +500,73 @@ kill: (-2001228): No such process
 **Commit:** 87b014bb7daaa3eb6154a8c4a6a727e0803dfbcd
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-27 (bounced: bug-12b-1)
+
+- **Gates.** The reviewer ran each gate once, in its own call:
+  - `cargo fmt --all -- --check`: exit 0.
+  - `cargo build`: `Finished`, no warnings.
+  - `cargo clippy --all-targets --all-features -- -D warnings`: exit 0.
+  - `cargo test`: exit 0. The lib suite reports
+    `test result: ok. 3304 passed; 0 failed; 10 ignored`, and every
+    other target is green. `hygiene` (16) and `doc_truth` (19) pass.
+- **Acceptance commands, re-run.**
+  - The no-test-removed `comm` prints nothing.
+  - The closed-file command as drafted names phase 12's files too
+    (`bg_shell.rs`, `shell_exec.rs`, `shell_exec_tests.rs`), because the
+    doc-add commit `7c1171fb` predates phase 12's work. That is a
+    drafting error, not the executor's. `git diff --stat 42252208 HEAD`
+    names only `chat_sandbox.rs`, this doc, the README and NEXT.md. The
+    criterion now uses that base.
+  - The lib count is 3304, as pinned.
+- **Provenance, from the session log.**
+  - The one red run is turn 18 (`1 failed`). It comes after the
+    test-only patch at turn 17 and before the first production edit at
+    turn 32. The task list and the red run went into one `write_file`
+    at turn 20.
+  - Mutation A is turn 122 (`still_idle = true`), with its run at turn
+    123 (`2 failed`), undone at turn 126.
+  - Mutation B is turns 130 and 132. The turn-130 patch first broke the
+    syntax, and turn 132 left the lock removed. Its run is turn 133
+    (`1 failed`), undone at turn 135.
+  - The pasted panic lines are consistent with the edits: A's two are
+    8 lines above today's, and B's is 4.
+  - No residue.
+- **Behaviour.**
+  - The lock, the re-check, the stamp-on-`Removed` rule, egress before
+    `rm`, the probe signature and the unchanged `reap_idle_chat_sandboxes`
+    / `startup_tasks.rs` caller all match "Required behaviour".
+  - The race tests use the specified seam, and mutations A and B show
+    that each one bites.
+  - `CreatedSet`'s `Drop` forgets its name. The new ensure test removes
+    its stamp, so nothing leaks into the process-wide state on a pass.
+  - One global lock now serializes every session's sandbox create.
+    That is the spec's choice.
+  - Passing `&HashSet::new()` to `idle_chat_sandboxes` makes every stale
+    stamp a candidate. The fresh probe then excludes live sandboxes,
+    and a skipped name keeps its stamp, so this is harmless.
+  - **Finding (bug-12b-1):** the probe, and in production `with_shells`,
+    runs while the stamp map's guard is alive (`:118-123`). This breaks
+    the "Facts you need" rule. A reviewer scratch probe, since reverted,
+    failed at once.
+- **DoD greps.** The diff adds no `unwrap`/`expect`/`panic!` in
+  production (every `.expect` added is in `#[cfg(test)]`), no
+  `#[allow]`, TODO/FIXME, `dbg!`/`println!` or `unsafe`.
+- **Claim discrepancies in the executor's entries.**
+  1. The spec asked for the first tool call to be an edit. Turns 1–15
+     were reads and two full `cargo test --lib` baseline runs, and the
+     first edit came at turn 17.
+  2. The entry says "Gates (each run once, four separate tool calls)",
+     but:
+     - clippy ran three times (turns 145, 146 and 149; the first failed
+       on three `cloned_ref_to_slice_refs` lints);
+     - the pasted "`cargo test`" line comes from turn 150,
+       `cargo fmt --all && cargo test --lib`: one call holding two
+       gates, and `--lib` only, not `cargo test`.
+  3. The closed-file paste is headed
+     `$ git diff --stat $(git log --diff-filter=A …)`, but that command
+     was never run. The output is plain `git diff --stat` from turn 136.
+  4. The red run's ` (x2)` tail is explained as "the test's two panics".
+     A test panics at most once. The tail is an output-filter artifact.
+  5. The implementation notes claim that the probe "never runs under"
+     the stamp mutex. It does (bug-12b-1).
