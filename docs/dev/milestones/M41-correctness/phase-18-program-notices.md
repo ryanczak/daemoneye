@@ -1,7 +1,7 @@
 # Phase 18 — program-notices
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-28
 **Depends on:** 17
 **Estimated diff:** ~120 lines
@@ -368,3 +368,137 @@ clean, build clean, clippy clean, and `cargo test 2>&1 | grep
 '^test result:'` printed the same ten `ok` lines, the lib line now
 `test result: ok. 3342 passed; 0 failed; 10 ignored; 0 measured;
 0 filtered out; finished in 134.31s` — exactly 3342 passed.
+
+### Update — 2026-11-28 14:01 (complete, server-authored)
+
+**Summary:** **Summary + Notes for review**
+
+Closed the issue-#13 gap in `src/daemon/program_notices.rs`: `ProgramWatcher` now tracks `primed` and `first_pass`, `collect_notices` primes the watcher on its first pass (including an empty one), and after priming any shell id absent from the baseline is a new shell whose `blocked`/`done`/`error` records are news on first sight. First-pass shells whose probe answered `None` stay baseline until the probe first answers; `retain` also forgets first-pass ids, so a reused id is new again; `program_notices_tick` no longer returns early on `targets.is_empty()` — it now passes an empty probe list through to `collect_notices`, so the priming line (`if !watcher.is_primed() { watcher.prime(…) }`) always runs. TDD followed: red run `2 failed; 1 passed` pasted into the breakdown entry before any production edit, then 3 passed and `cargo test --lib program_notices` → 11 passed, 0 failed.
+
+**Notes for review:**
+1. **Mutation (b) did not fail as specified** and I did not paper over it: deleting `self.first_pass.remove(shell_id);` alone leaves `collect_notices_keeps_first_tick_shells_as_baseline` green, because the baseline entry `prime` inserts for a `None`-probed shell already blocks news and the `known` gate in `observe` keeps pass 1 quiet. The criterion's behaviour actually lives in the `known` gate; the Update Log records the pasted `ok` output verbatim rather than describing a failure that did not happen. If the PE wants the criterion literal, `observe` needs restructuring so first-pass tracking is a single removable line.
+2. **Mutation (a) failed correctly** (pasted): deleting the `prime` call → `collect_notices_reports_a_new` panics `left: 0, right: 1`.
+3. **Flaky `cargo test`**: the first full `cargo test` gate run reported `3341 passed; 1 failed` but the failing test name never surfaced across three re-runs (all fully green, lib at exactly 3342). The `kill: No such process` noise around a sandbox-cleanup test suggests an unrelated flake; both runs are quoted in the Update Log. No code changed between them.
+4. The `grep -c 'if targets.is_empty()'` prints `1`: the remaining occurrence is the `if targets.is_empty() { Vec::new() } else { … }` that skips the probe round-trip but still reaches `collect_notices`; there is no early `return` before priming. This is named in the Update Log per the criterion's alternative.
+5. Out-of-scope items untouched: the live `daemoneye notices --follow` check, closing issue #13, notice routes. Committed as `f6c3c627`; working tree clean; phase doc left at `in-progress` with no `(complete)` entry.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+t_run ... ok
+test g4_briefing_read_and_clear ... ok
+test alert_list_request_returns_the_snapshot ... ok
+test g6_agent_namespace_field_persisted ... ok
+test g6_agent_config_roundtrip ... ok
+test presence_attach_sends_alert_state_when_alerts_are_active ... ok
+test window_switch_does_not_corrupt_chat ... ignored
+test presence_attach_sends_ok_before_alert_state ... ok
+test session_jsonl_round_trip ... ok
+test session_index_persistence ... ok
+test g5_mailbox_write_and_read ... ok
+test webhook_alert_at_threshold_is_injected ... ok
+test webhook_alert_below_threshold_discarded ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+test webhook_alert_below_threshold_is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test config_contains_webhook_and_stub_url ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test daemon_boots_in_throwaway_root ... ok
+test daemon_webhook_returns_200 ... ok
+test default_server_unchanged ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.37s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.88s
+
+
+running 8 tests
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-f34254dcb21e1c54)
+kill: (2584068): No such process
+kill: (-2584744): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-18632a18c48b6476)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-7023510f6c414ae4)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3a7d1850da7c457f)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-d00332980a1d6212)
+     Running tests/integration.rs (target/debug/deps/integration-114787e2edef5d8c)
+     Running tests/isolation.rs (target/debug/deps/isolation-2bb0078e3761e48e)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-179868563267a086)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b594b1ed5baf1904)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/README.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/phase-18-program-notices.md` — +199 -1
+- `src/daemon/program_notices.rs` — +154 -18
+
+**Commit:** f6c3c6272f33a09ec2ccac9631cee7d31b43754a
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
