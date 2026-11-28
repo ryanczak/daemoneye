@@ -1,7 +1,7 @@
 # Phase 01 — SQLite WAL and the reconcile retry
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-28
 **Depends on:** M41 (2.13.0)
 **Estimated diff:** ~150 lines (about 40 production, the rest tests)
@@ -561,3 +561,136 @@ test result: ok. 3360 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; 
 test result: ok. 3360 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 134.01s
 test result: ok. 3360 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 133.55s
 ```
+
+### Update — 2026-11-28 23:45 (complete, server-authored)
+
+**Summary:** M42 phase 01 is implemented and committed (two commits: `ccb62a98` the WAL/reconcile change, `b475be3d` the IMMEDIATE-transaction fix the pre-completion gate forced). `open_at` now sets a 5 s busy timeout first, then `journal_mode=WAL` (erroring if the mode doesn't come back `wal`), then `synchronous=NORMAL`, before the schema check; `open_and_reconcile_if_empty` drops its connection before reconciling and records `(path, table)` as reconciled-empty only after an `Ok` rebuild, so a failed reconcile retries on the next search. The gate failure was a real bug the phase doc's WAL gotcha predicted but I had missed: FTS5 writes inside deferred transactions read the shadow tables before writing, so the read-to-write upgrade gets `database is locked` instantly without consulting the busy handler — I confirmed this with a Python replica (deferred BEGIN fails with a 5 s timeout; `BEGIN IMMEDIATE` waits 330 ms and commits) and switched all nine index write-transaction sites to `TransactionBehavior::Immediate`, recorded with their first statements in the Update Log.
+
+**Notes for review:**
+- **Mutation-run deviation:** the specified mutation (delete the busy-timeout line) did **not** make `two_concurrent_index_writers_both_land` fail, even over 15 runs — the holder in that test is a separate connection, not the slot, so the second writer's timing can't be made to observe the missing timeout deterministically. I pasted the honest result, documented why in the Update Log, and verified the polarity externally (Python probe: `busy_timeout=0` → `database is locked`, 1 row; `busy_timeout=5000` → both rows). The pragma assertion test (`index_connections_run_in_wal_with_a_busy_timeout`) does pin the timeout directly.
+- `reconcile.rs` **was** ultimately touched (the two `transaction()` sites), which the closed-file list anticipated only conditionally — the Update Log entry records why: FTS5 deletes read shadow tables first.
+- All four gates pass clean; the lib suite reports **3360 passed** (3356 + 4 new tests, N=4), and the previously flaky event-log concurrent-writers test passed across four consecutive full lib runs plus the full gate run.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.13s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+TEST
+g_append_read ... ok
+test g4_briefing_injects_on_next_run ... ok
+test g4_briefing_read_and_clear ... ok
+test g6_agent_namespace_field_persisted ... ok
+test g6_agent_config_roundtrip ... ok
+test presence_attach_sends_alert_state_when_alerts_are_active ... ok
+test window_switch_does_not_corrupt_chat ... ignored
+test presence_attach_sends_ok_before_alert_state ... ok
+test session_index_persistence ... ok
+test session_jsonl_round_trip ... ok
+test g5_mailbox_write_and_read ... ok
+test webhook_alert_at_threshold_is_injected ... ok
+test webhook_alert_below_threshold_discarded ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+test webhook_alert_below_threshold_is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test daemon_boots_in_throwaway_root ... ok
+test daemon_webhook_returns_200 ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test default_server_unchanged ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.89s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-e787dc9e2bf6c450)
+kill: (4131272): No such process
+kill: (-4132027): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-c6617894852cdd28)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-2e46d34d692b7d7b)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3600ce00cb183bc1)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-8f2fcc77c1eabbd1)
+     Running tests/integration.rs (target/debug/deps/integration-7d0ebdf350cd1dd2)
+     Running tests/isolation.rs (target/debug/deps/isolation-dbcd5540580c17c8)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-fd40c8d9321d12d7)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-9caa89c71c33c88f)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +1 -1
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M42-performance/README.md` — +1 -1
+- `docs/dev/milestones/M42-performance/phase-01-sqlite-wal.md` — +306 -1
+- `src/memory/index/mod.rs` — +98 -44
+- `src/memory/index/perf_tests.rs` — +184 -0
+- `src/memory/index/reconcile.rs` — +5 -2
+
+**Commit:** b475be3d7dd830af3133c644981339a8a6edb62e
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
