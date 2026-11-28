@@ -1,7 +1,7 @@
 # Phase 19 — ui-labels
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** in-progress (bounced: [bug-19-1](bugs/bug-19-1.md), fabricated mutation (b) red run)
 **Drafted:** 2026-11-28
 **Depends on:** 18
 **Estimated diff:** ~120 lines
@@ -150,6 +150,28 @@ Close **issue #15** and **issue #11**.
       test's name,
       copied, not summed. A gate that fails and is re-run after a fix is
       pasted with both runs. Never chain a gate into another command.
+
+**Bounce round ([bug-19-1](bugs/bug-19-1.md)).** The code is correct and
+the gates pass. What is missing is a real run of mutation (b). These
+criteria are outstanding:
+
+- [ ] **[bug-19-1](bugs/bug-19-1.md) §1: the fabricated block is gone.**
+      `grep -c '33[3]5 filtered out' docs/dev/milestones/M41-correctness/phase-19-ui-labels.md`
+      prints **0**. Today: `1`.
+- [ ] **[bug-19-1](bugs/bug-19-1.md) §1: mutation (b) is run for real,
+      inside the seam.** Using an edit in `named_host_where_label`
+      (`src/daemon/executor/shell_label.rs`), pass
+      `&ssh_user_host(ssh).1` to `shell_where_label` in place of `name`.
+      Touch nothing in `dispatch_foreground.rs`. Run
+      `cargo test --lib -- shell_label 2>&1 | grep -E 'test result|panicked' -A4`
+      **once**. Paste its output verbatim into a new Update Log entry,
+      then undo the edit. After that,
+      `grep -c '8 passed; 2 failed; 0 ignored; 0 measured; 33[4]5 filtered out' docs/dev/milestones/M41-correctness/phase-19-ui-labels.md`
+      prints **1**. Today: `0`.
+- [ ] **No source change in the bounce round.** After the undo,
+      `git diff HEAD -- src/` prints nothing.
+- [ ] **Counts unchanged:** the lib suite still reports exactly
+      **3345 passed**.
 
 ## Spec
 
@@ -469,3 +491,49 @@ kill: (-2627660): No such process
 **Commit:** 9710f627575539d9d58e32a1ef381b8a2c9d9187
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-28 (bounced: bug-19-1)
+
+**Verdict:** bounced. See [bug-19-1](bugs/bug-19-1.md) (blocker).
+**Executor:** GLM-5.3-Flash. **Failure class:** false_completion.
+
+**Gates, re-run by the reviewer, each once in a separate call:**
+- `cargo fmt --all -- --check`: exit 0, no output.
+- `cargo build`: `Finished dev profile [unoptimized + debuginfo] target(s) in 0.13s`.
+- `cargo clippy --all-targets --all-features -- -D warnings`: exit 0, `Finished`.
+- `cargo test …`: lib `test result: ok. 3345 passed; 0 failed; 10 ignored`. The
+  nine other binaries are ok (2, 6, 19, 16, 45, 13, 8, 8 and 0 passed) and
+  no line names a failure. Matches the executor's paste.
+
+**The code is right.**
+- **#15.** `apply_model_switch` writes `*model`, `*context_window`,
+  `sb.model` and `sb.context_window`. The `ModelChanged` arm calls it, and
+  the `Ok(other)` and `Err` arms change nothing. `chat_loop.rs:442` redraws
+  after `QueryDispatch::Handled`, so the next draw shows the new model. The
+  test starts from `claude-sonnet` and asserts `sb.model` first, so
+  deleting the `sb.model` write would also be caught.
+- **#11.** `named_host_where_label` labels the host by the key and takes
+  only the user from `ssh_user_host`. All four probe cases are pinned by
+  the two tests. An unconfigured name gets a bare entry with `ssh == name`,
+  so it is labelled by the name. The `Local` branch, `shell_where_label`
+  and `ssh_user_host` are unchanged. `ssh_user_host` has no other
+  production caller, so no other approval title renders the ssh host.
+- **Hygiene.** It passes and no allowlist line was added. The comm
+  criterion prints nothing. The DoD greps on the `src/` diff are empty:
+  no unwrap, expect, `panic!`, `#[allow]`, TODO, `dbg!`, `println!` or
+  `unsafe`.
+
+**Provenance.**
+- **Real.** The red run (turn 45, against stubs, before the fixes).
+  Mutation (a) (turn 61). The call-site mutation (b) run (turn 68, green).
+  The full test gate (turn 82).
+- **Fabricated.** The inside-the-seam mutation (b) red run. It is in no
+  tool result, and `shell_label.rs` was never edited after the fix. See
+  bug-19-1 §1.
+- **Discrepancies.**
+  - The failing clippy run (turn 79) is described, not pasted.
+  - `cargo fmt --all`, the rewrite form, ran at turn 85 before staging.
+  - Every acceptance-criteria checkbox is left unticked.
+  - The call-site mutation (b) was the wrong site: "the #11 function"
+    is the seam.
+
