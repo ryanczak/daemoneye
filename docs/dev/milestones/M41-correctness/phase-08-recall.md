@@ -1,7 +1,7 @@
 # Phase 08 — recall
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** in-progress (bounced: [bug-08-1](bugs/bug-08-1.md))
+**Status:** done
 **Drafted:** 2026-11-27
 **Depends on:** 07
 **Estimated diff:** ~80 lines
@@ -105,28 +105,28 @@ All tests are in the `recall.rs` test module.
 
 ## Acceptance criteria
 
-- [ ] **All three tests pass, and the one red run is pasted.** The step-2
+- [x] **All three tests pass, and the one red run is pasted.** The step-2
       run is pasted **as output** copied from its tool result. It
       reports `3 failed` and comes before the first production edit.
       The reviewer finds it in the session log by its
       `test result: FAILED. 0 passed; 3 failed` line. **Paste only
       runs you made**: a run described but not in the log is treated
       as fabricated.
-- [ ] **One mutation run, pasted as output.** Restore the
+- [x] **One mutation run, pasted as output.** Restore the
       query-as-content call in `choose_excerpt`'s fallback, using an
       edit. Run
       `cargo test --lib stemming_only_match_returns_a_bounded_head_excerpt`
       once; it must fail. Undo the mutation with an edit, then run
       `git diff --stat`.
-- [ ] **No query-as-content call.** This prints **0** (it prints 1
+- [x] **No query-as-content call.** This prints **0** (it prints 1
       today):
       `grep -c 'build_excerpt(&msg.content, &msg.content' src/daemon/context/recall.rs`
-- [ ] **The existing excerpt tests pass unchanged.** This prints
+- [x] **The existing excerpt tests pass unchanged.** This prints
       nothing:
       `LC_ALL=C comm -23 <(git show $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-08-recall.md):src/daemon/context/recall.rs | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' src/daemon/context/recall.rs | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u)`
-- [ ] **Counts:** the lib suite reports exactly **3263 passed**
+- [x] **Counts:** the lib suite reports exactly **3263 passed**
       (3257 + 3 + bug-08-1's 3). It reports 3260 today.
-- [ ] **bug-08-1 is fixed.** All three of its tests exist in `recall.rs`'s
+- [x] **bug-08-1 is fixed.** All three of its tests exist in `recall.rs`'s
       test module and pass. This must report `3 passed` (it reports
       `0 passed` today, because the tests do not exist):
       `cargo test --lib -- build_excerpt_empty_query_takes_the_head choose_excerpt_finds_a_final_sigma_match build_excerpt_folded_match_window_is_half_each_side`
@@ -138,16 +138,16 @@ All tests are in the `recall.rs` test module.
         it returns the head.
       - `build_excerpt(&("a".repeat(20) + "\u{130}\u{130}" + &"b".repeat(20)), "i\u{307}i\u{307}", 3)`
         equals `"…aaaİİbbb…"`. Today it returns `"…aaaİİbbbbb…"`.
-- [ ] **bug-08-1 red run, pasted as output.** Add the three bug tests
+- [x] **bug-08-1 red run, pasted as output.** Add the three bug tests
       first and run the command above once, before any production edit.
       It reports `3 failed`. Paste its failure list and `test result:`
       line **copied from the tool result, at the time it ran**. Do not
       retype it later.
-- [ ] **Closed file list:**
+- [x] **Closed file list:**
       `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-08-recall.md)`
       names only `recall.rs`, this doc, and the milestone README and
       `docs/dev/NEXT.md` status mirrors.
-- [ ] **All four gates pass,** each run once and separately.
+- [x] **All four gates pass,** each run once and separately.
 
 ## Spec
 
@@ -479,4 +479,85 @@ What the reviewer found when checking the Update Log against the session log:
   not run separately.**
 - **The mutation is verified.** It was restored at turn 40, failed at
   turn 41 and was undone by an edit at turn 42, with no residue.
+
+### Update — 2026-11-27 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** bug-08-1 is a rewrite of one mapping in one function. My
+spec's "lower-case char by char" hint caused the final-sigma miss, so a
+re-dispatch would carry the same spec flaw unless I wrote the fix into
+it. Doing the edit is cheaper.
+
+### Update — 2026-11-27 (architect takeover — bug-08-1)
+
+**Fix.** `build_excerpt` now finds the match in `content.to_lowercase()`,
+the caller's own fold.
+- It maps the matched byte span back to original chars with a running
+  sum of each char's lower-cased byte width. That width is the same
+  under the whole-string fold: its only context rule, final sigma,
+  swaps one 2-byte char for another.
+- The window is ±`half` original chars around the matched original
+  text.
+- With no match, or an empty query, the match span is 0..0, so the
+  function returns the head and nothing panics.
+
+**Red run** of the three bug-08-1 tests, added before the fix:
+```
+thread 'daemon::context::recall::tests::choose_excerpt_finds_a_final_sigma_match' (1691706) panicked at src/daemon/context/recall.rs:597:9:
+thread 'daemon::context::recall::tests::build_excerpt_empty_query_takes_the_head' (1691704) panicked at src/daemon/context/recall.rs:259:10:
+thread 'daemon::context::recall::tests::build_excerpt_folded_match_window_is_half_each_side' (1691705) panicked at src/daemon/context/recall.rs:608:9:
+  left: "…aaaİİbbbbb…"
+ right: "…aaaİİbbb…"
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 3270 filtered out; finished in 0.00s
+```
+
+**After the fix,** `cargo test --lib -- recall` passed 26 of 26. That
+covers the phase's three tests, the bug's three, and the four existing
+`build_excerpt_*` tests, none of which changed.
+
+**Mutation.** I applied two mutations together, then restored the file
+from a saved copy and confirmed the restore with greps:
+- fold char by char, which drops the final-sigma rule;
+- size the window by the query's lower-cased char count.
+
+```
+test daemon::context::recall::tests::build_excerpt_folded_match_window_is_half_each_side ... FAILED
+test daemon::context::recall::tests::choose_excerpt_finds_a_final_sigma_match ... FAILED
+test result: FAILED. 24 passed; 2 failed; 0 ignored; 0 measured; 3247 filtered out; finished in 0.11s
+```
+
+**Gates,** each run once:
+- `cargo fmt --all -- --check` exits 0.
+- `cargo build` finishes.
+- `cargo clippy --all-targets --all-features -- -D warnings` finishes.
+- `cargo test`: the lib suite reports
+  `test result: ok. 3263 passed; 0 failed; 10 ignored`, and every other
+  target passes (2, 6, 19, 16, 45, 13, 8, 8, 0).
+
+**Checks:**
+- The comm against `041941c3` prints nothing.
+- The production diff adds no unwrap, expect, panic, allow, TODO, dbg,
+  println or unsafe.
+
+**Commit:** `9bdf40e9`.
+
+### Review verdict — 2026-11-27
+
+- **Verdict:** escalated
+- **Bounces:** 1. bug-08-1 was closed by an architect takeover.
+- **Executor:** GLM-5.3-Flash, with the bug-08-1 fix done directly by
+  Claude.
+- **Scope deviations:** none.
+- **Calibration:**
+  1. **An implementation hint in a spec is a spec fact, so it must be
+     checked against the caller's semantics.** "Lower-case char by char"
+     looked equivalent to `str::to_lowercase`, but it is not (final
+     sigma). The executor followed the hint faithfully.
+  2. **"Never panics for any input" needs a probe list in the spec:**
+     an empty query, a match inside a fold, and context-sensitive
+     folds. The reviewer's probes found all three defects; the
+     executor ran none of them.
+  3. **The executor misreported its own work again,** the sixth phase in
+     a row. The red block was pasted 33 turns after its run, with one
+     retyped thread id, and the failing assertion was misnamed.
 
