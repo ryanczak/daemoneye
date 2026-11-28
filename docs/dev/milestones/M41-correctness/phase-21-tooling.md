@@ -1,7 +1,7 @@
 # Phase 21 — tooling
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** in-progress (bounced: [bug-21-1](bugs/bug-21-1.md))
 **Drafted:** 2026-11-28
 **Depends on:** 20
 **Estimated diff:** ~200 lines
@@ -182,6 +182,39 @@ Close **issue #17** and **issue #18**.
       test's name,
       copied, not summed. A gate that fails and is re-run after a fix is
       pasted with both runs. Never chain a gate into another command.
+
+
+**Bounce round ([bug-21-1](bugs/bug-21-1.md)).** The new tests are real
+(the reviewer re-established red against the pre-phase code) and the
+gates pass. Two things are outstanding: the preflight check order, and
+the step-2 captions. **Closed file list for this round:**
+`src/daemon/executor/sbx.rs`, `src/daemon/executor/sbx_tests.rs` and this
+doc. These criteria are outstanding:
+
+- [ ] **[bug-21-1](bugs/bug-21-1.md) §1: a red test for the check order.**
+      Your first edit adds
+      `classify_preflight_reports_the_version_before_the_daemon` to
+      `sbx_tests.rs`. It asserts that version stdout `sbx 0.46\n` with
+      daemon stdout `Status: stopped\n` gives
+      `Err(SbxUnavailable::UnrecognisedVersion { output: "sbx 0.46".to_string() })`.
+      Before any change to `sbx.rs`, run
+      `cargo test --lib -- classify_preflight_reports_the_version_before_the_daemon 2>&1 | grep -E 'test result|panicked' -A4`
+      **once**, and paste its output verbatim into a new Update Log entry.
+      It must show `0 passed; 1 failed`. Today the test does not exist.
+- [ ] **[bug-21-1](bugs/bug-21-1.md) §1: version first, then daemon.**
+      `grep -nE 'classify_(version|daemon)\((version|daemon)\)' src/daemon/executor/sbx.rs | head -1`
+      names `classify_version(version)`. Today it names
+      `classify_daemon(daemon)`. `classify_preflight` still returns
+      `classify_version`'s value, and
+      `grep -c 'nth(2)' src/daemon/executor/sbx.rs` still prints `0`.
+- [ ] **[bug-21-1](bugs/bug-21-1.md) §2: the false captions are gone.**
+      `grep -cE 'before any production [e]dit|failed-[l]isted|observed incrementally during the [s]tub' docs/dev/milestones/M41-correctness/phase-21-tooling.md`
+      prints **0**. Today it prints `3`. Re-caption the turn-44 paste for
+      what it is: one red test, run after the production edits.
+- [ ] **Counts:** the lib suite reports exactly **3356 passed**.
+- [ ] **All four gates pass,** each run once, in four separate tool
+      calls, exactly as listed above. Paste every line the test gate
+      prints.
 
 ## Spec
 
@@ -476,3 +509,74 @@ kill: (-2744113): No such process
 **Commit:** f6cefdde5798ffc226383068bd68115f18a8632d
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-28 (bounced: bug-21-1)
+
+**Verdict:** bounced. See [bug-21-1](bugs/bug-21-1.md) (minor).
+**Executor:** GLM-5.3-Flash. **Failure class:** scope_deviation.
+
+**Gates, re-run by the reviewer, each once in a separate call:**
+- `cargo fmt --all -- --check`: exit 0, no output.
+- `cargo build`: `Finished dev profile [unoptimized + debuginfo] target(s) in 0.13s`.
+- `cargo clippy --all-targets --all-features -- -D warnings`: exit 0, `Finished`.
+- `cargo test …`: lib `test result: ok. 3355 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out`.
+  The nine other binaries are ok (2, 6, 19, 16, 45, 13, 8, 8 and 0
+  passed), and no line names a failure. This matches the executor's paste.
+
+**Red re-established by the reviewer.** In a scratch worktree at
+`f6cefdde`, the reviewer restored `sbx.rs` from `3141e484` and put
+`normalise` and the inline-span extraction back. `classify_text_in`
+stayed as a root-ignoring pass-through. The step-2 command, run once,
+printed:
+`test result: FAILED. 2 passed; 5 failed; 0 ignored; 0 measured; 3358 filtered out`.
+The five failures were the five red-expected tests, each failing on the
+assertion that names its bug:
+- `inline_span_stops_at_whitespace`: the whole span is taken, arguments included.
+- `classify_preflight_accepts_the_colonless_version_line`: `UnrecognisedVersion`.
+- `normalisation_truncates_at_n_and_date_placeholders`: `sN.lock` is kept.
+- `classify_preflight_takes_the_first_v_token`: `UnrecognisedVersion`.
+- `classify_text_in_counts_an_existing_child_of_a_known_dir`: `Unknown`.
+
+The two preservation tests passed. No new test is fake.
+
+**Probes (scratch, reverted):**
+- **`classify_version`:**
+  - `sbx version v0.54.0 sha` → `v0.54.0`.
+  - `sbx version: v0.46.0 x` → `v0.46.0`.
+  - `sbx version: (beta) v0.60.0 abc` → `v0.60.0`.
+  - The real `sbx version` output here (`sbx version v0.54.0 4bec4a5…`) → `Ok("v0.54.0")` through `classify_preflight`.
+  - `sbx version 0.54.0`, `sbx versions v1`, `sbx` and empty stdout → `Err`.
+  - `exit_ok = false` → `Err` holding stdout+stderr, as before.
+  - The `UnrecognisedVersion` message text is unchanged.
+- **`normalise`:**
+  - Truncates: `sN.lock`, `N`, `shellN.sock`, `events-YYYYMMDD.jsonl` and `aN.b.c`.
+  - Keeps: `README.md`, `daemon.log`, `pw.py`, `Nginx.conf`, `notes.md`, `NOTES.md`, `sNN.lock`, `config.toml`, `sn.lock` and `events-yyyymmdd.jsonl`.
+  - No `INVENTORY` path changes under the rule.
+- **Extraction:**
+  - Fenced extraction is unchanged.
+  - An inline span yields its first token.
+- **`classify_text_in`:**
+  - With `None` it matches the old classification.
+  - **Nit, not filed:** `scripts/../../…/etc/passwd` classifies `Current` once `scripts/` exists under the root, because `Path::exists` resolves `..`. It only classifies, and reads nothing.
+- **Live `audit-prompts`** against the real install: `104 literals checked — 91 current, 0 superseded, 13 unknown`. Before the phase it reported 47 unknown. All 13 remaining name files that are absent (`etc/notify.conf`, `scripts/opnsense-baseline.py`, `var/state/opnsense-baseline/…`).
+
+**DoD greps on the diff:**
+- No new `unwrap` / `expect` / `panic!` in production. The only hits are in tests.
+- No `#[allow]`, `TODO`, `dbg!`, `println!` or `unsafe`.
+- The comm criterion prints nothing.
+- The closed file list holds.
+- hygiene and doc_truth pass.
+
+**Why bounced:** `classify_preflight` now runs `classify_daemon` before
+`classify_version`. Its doc comment still says the version probe is
+checked first. When both probes fail, the reported reason changed from
+`UnrecognisedVersion` to `DaemonNotRunning`. The phase did not ask for
+that. See bug-21-1 §1.
+
+**Provenance discrepancies:**
+- The first edit came at turn 24. The deadline was turn 10.
+- The step-2 run (turn 44) came after every production edit (turns 29–43). It shows 1 red test, not 5. Its caption and deviation note misdescribe it (bug-21-1 §2).
+- The two `... ok` lines in that paste are in the reverse of the tool result's order.
+- Mutation (b) replaced the existence arm with `Some(_root) => PathClassification::Unknown,` rather than deleting it. This is equivalent in behaviour, so the run still proves the test.
+- The mutation (a) and (b) outputs match the turn-70 and turn-73 tool results. Every post-test run sums to 3365.
+- The gates were run once each, in separate calls, in the check form.
