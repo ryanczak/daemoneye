@@ -40,14 +40,15 @@ pub(super) fn upsert_ask_session_and_load_state(
         } else {
             None
         };
-        with_sessions(sessions, |store| {
-            if let Some(built) = built {
-                let entry = store.entry(id.clone()).or_insert(built);
-                let token = entry.begin_turn();
-                inbox_guard = Some(TurnInboxGuard::new(sessions, id, token));
-            }
+        // The cold path's token comes out of the closure and its guard is
+        // built after it: assigning `inbox_guard` inside would drop a warm
+        // guard (the session was evicted after the snapshot) while the store
+        // is held, and that guard's `Drop` takes the store itself (bug-11-1).
+        let (cold_token, cost) = with_sessions(sessions, |store| {
+            let cold_token =
+                built.map(|built| store.entry(id.clone()).or_insert(built).begin_turn());
             let Some(entry) = store.get_mut(id.as_str()) else {
-                return (0.0, false);
+                return (cold_token, (0.0, false));
             };
             if let Some(i) = entry.as_interactive_mut() {
                 i.chat_pane = chat_pane.clone();
@@ -62,8 +63,15 @@ pub(super) fn upsert_ask_session_and_load_state(
                     _ => {}
                 };
             }
-            (entry.ledger.cost_usd, entry.ledger.has_untracked_cost)
-        })
+            (
+                cold_token,
+                (entry.ledger.cost_usd, entry.ledger.has_untracked_cost),
+            )
+        });
+        if let Some(token) = cold_token {
+            inbox_guard = Some(TurnInboxGuard::new(sessions, id, token));
+        }
+        cost
     } else {
         (0.0, false)
     };
@@ -537,6 +545,50 @@ mod tests {
         );
     }
 
+    /// bug-11-1: a session evicted between the warm snapshot and the cold
+    /// check must not drop the warm guard inside `with_sessions` — its
+    /// `Drop` takes the store itself, which panics on re-entry.
+    #[test]
+    fn upsert_survives_an_eviction_race() {
+        let (_home, _dir) = crate::test_home();
+        let id = "evict-race".to_string();
+        crate::daemon::session::write_session_file(&id, &[make_msg("user", "hello")]);
+        let sessions = SessionStore::new();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let remover = {
+            let (sessions, stop, id) = (sessions.clone(), stop.clone(), id.clone());
+            std::thread::spawn(move || {
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    with_sessions(&sessions, |store| {
+                        store.remove(id.as_str());
+                    });
+                    std::thread::yield_now();
+                }
+            })
+        };
+        let asker = {
+            let (sessions, id) = (sessions.clone(), id.clone());
+            std::thread::spawn(move || {
+                for _ in 0..20_000 {
+                    drop(upsert_ask_session_and_load_state(
+                        Some(&id),
+                        "s",
+                        &None,
+                        &None,
+                        &sessions,
+                    ));
+                }
+            })
+        };
+        let asked = asker.join();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let removed = remover.join();
+        assert!(
+            asked.is_ok(),
+            "the asker never panics while the session is evicted under it"
+        );
+        assert!(removed.is_ok(), "the remover never panics either");
+    }
     #[test]
     fn cold_reload_opens_the_turn_inbox() {
         let (_home, _dir) = crate::test_home();

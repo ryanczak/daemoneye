@@ -537,9 +537,15 @@ impl SessionEntry {
     /// Mark a turn as in flight so mid-turn events land in `turn_inbox`.
     /// Returns the turn's token; a `TurnInboxGuard` carrying it closes only
     /// this turn's inbox.
+    ///
+    /// Tokens come from one process-wide counter, never a per-entry one: an
+    /// entry evicted and rebuilt by `from_disk` starts a fresh history, and a
+    /// per-entry count would hand the rebuilt entry a token an older guard
+    /// still holds.
     pub fn begin_turn(&mut self) -> u64 {
-        self.history.turn_token += 1;
-        let token = self.history.turn_token;
+        static NEXT_TURN_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let token = NEXT_TURN_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.history.turn_token = token;
         self.history.turn_inbox = Some(Vec::new());
         token
     }

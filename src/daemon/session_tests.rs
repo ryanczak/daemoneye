@@ -1070,3 +1070,33 @@ fn mid_turn_inject_into_sessions_survives() {
         );
     });
 }
+
+/// A guard from an entry that was evicted and rebuilt (`from_disk` starts a
+/// fresh `ConversationHistory`) must not close the rebuilt entry's inbox:
+/// turn tokens are unique across the process, not per entry.
+#[test]
+fn turn_inbox_guard_from_an_evicted_entry_leaves_the_rebuilt_one_open() {
+    let sessions = SessionStore::new();
+    let old_token = with_sessions(&sessions, |store| {
+        let mut entry = entry_with(std::time::Instant::now());
+        let token = entry.begin_turn();
+        store.insert("rebuilt".to_string(), entry);
+        token
+    });
+    let old_guard = TurnInboxGuard::new(&sessions, "rebuilt", old_token);
+    with_sessions(&sessions, |store| {
+        store.remove("rebuilt");
+        let mut entry = entry_with(std::time::Instant::now());
+        entry.begin_turn();
+        store.insert("rebuilt".to_string(), entry);
+    });
+    drop(old_guard);
+    let open = with_sessions(&sessions, |store| {
+        store.get("rebuilt").map(|e| e.history.turn_inbox.is_some())
+    });
+    assert_eq!(
+        open,
+        Some(true),
+        "the evicted generation's guard leaves the rebuilt entry's inbox open"
+    );
+}
