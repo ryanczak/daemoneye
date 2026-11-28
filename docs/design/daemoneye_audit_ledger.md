@@ -64,7 +64,7 @@ check confirmed all ten rows marked `yes`.
 | C13 | DST-skipped midnight resets daily spend | `daemon/spend.rs` · `local_day_bounds` | M41 16 | | |
 | C14 | `turn_inbox` missed on cold reload, leaked on early error exits | `server/ask_helpers.rs`, `stream/conversation.rs` | M41 11 | | |
 | C15 | chapter block prints epoch sequence ids as turns; unchecked `turn_end - turn_start` | `context/epochs.rs` | M41 07 | yes: probed 2026-11-27 — a chapter covering epochs 1–4 with turns 3–40 rendered "(turns 1–4)"; a reversed span panicked with subtract overflow | act: M41 phase-07 |
-| C16 | `recall_context` stemming fallback returns the full message; `build_excerpt` panics on Unicode case folding | `context/recall.rs` | M41 08 | | |
+| C16 | `recall_context` stemming fallback returns the full message; `build_excerpt` panics on Unicode case folding | `context/recall.rs` | M41 08 | yes: probed 2026-11-27 — the stemming fallback returned a 2001-char message whole; `build_excerpt` on `İ`×50 + "needle" panicked (`start > end`); with a tail it returned a window without the match | act: M41 phase-08 |
 | C17 | OSC 7501 `decode_field` rejects unpadded base64 | `shell/program_status.rs` | M41 14 | | |
 | C18 | `mark_done` resurrects a cancelled recurring job; `interval_secs == 0` loops under the write lock | `scheduler.rs` | M41 10 | | |
 | C19 | chat sandbox idle reaper TOCTOU and dropped retries | `executor/chat_sandbox.rs` | M41 12 | | |
