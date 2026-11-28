@@ -77,17 +77,12 @@ pub fn enforce_ghost_working_set(
             let rendered = crate::daemon::context::epochs::render_context_block(&chain);
             let env = config.context.environment.clone();
             let host = crate::daemon::utils::daemon_hostname();
-            let tail_first_turn = messages
-                .get(ts)
-                .and_then(|m| m.turn)
-                .unwrap_or(record.turn_end as usize + 1);
             messages = crate::daemon::context::epochs::compact_with_epochs(
                 messages,
                 &rendered,
                 &env,
                 &host,
                 record.turn_end as usize,
-                tail_first_turn,
                 ts,
             );
             if 2 < messages.len() {

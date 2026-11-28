@@ -201,19 +201,12 @@ async fn run_compaction(
     let host = crate::daemon::utils::daemon_hostname();
     let rendered = epochs::render_context_block(&chain);
 
-    let tail_first_turn = snapshot
-        .messages
-        .get(tail_start)
-        .and_then(|m| m.turn)
-        .unwrap_or(record.turn_end as usize + 1);
-
     let compacted = epochs::compact_with_epochs(
         snapshot.messages.clone(),
         &rendered,
         &env,
         &host,
         record.turn_end as usize,
-        tail_first_turn,
         tail_start,
     );
 
@@ -483,6 +476,9 @@ mod tests {
         let mut entry = make_test_entry();
         entry.history.messages = msgs.clone();
         entry.history.turn_count = 5;
+        // `try_snapshot` sets this in production. The hand-built snapshot below
+        // bypasses it, so set it here or the flag assertion is tautological.
+        entry.history.compaction_in_flight = true;
         with_sessions(&sessions, |store| {
             store.insert(session_id.clone(), entry);
         });
@@ -801,6 +797,61 @@ mod tests {
             assert!(
                 ack.contains(&format!("before turn {n}")),
                 "acknowledgement must name turn {n}: {ack}"
+            );
+        });
+    }
+
+    /// A tail whose head has no turn (a history-sink notice is a turnless
+    /// `user` message, and `next_clean_turn_start` accepts it as a cut) still
+    /// names the first tail turn that exists (bug-07-1).
+    #[tokio::test(start_paused = true)]
+    async fn background_ack_skips_a_turnless_tail_head() {
+        let _home = TestHome::new();
+        let sessions: SessionStore = SessionStore::new();
+        let session_id = "ack-turnless".to_string();
+
+        // Users carry no turn; assistant i carries turn i * 10, so the
+        // dropped span's `turn_end + 1` differs from the tail's first turn.
+        let mut msgs = make_turn_msgs(32);
+        for (i, m) in msgs.iter_mut().enumerate() {
+            m.turn = if i % 2 == 0 { None } else { Some(i * 10) };
+        }
+        let mut entry = make_test_entry();
+        entry.history.messages = msgs.clone();
+        entry.history.turn_count = 5;
+        entry.history.compaction_in_flight = true;
+        with_sessions(&sessions, |store| {
+            store.insert(session_id.clone(), entry);
+        });
+
+        let snapshot = CompactionSnapshot {
+            session_id: session_id.clone(),
+            messages: msgs.clone(),
+            turn_count: 5,
+            msg_len: msgs.len(),
+            token_scale: 1e9,
+            started_at: chrono::Utc::now(),
+            active_model: None,
+        };
+
+        run_compaction(&snapshot, &sessions, &hermetic_config())
+            .await
+            .unwrap();
+
+        with_sessions(&sessions, |store| {
+            let e = store.get(&session_id).unwrap();
+            assert!(e.history.messages.len() < 32, "history compacted");
+            assert!(
+                e.history.messages[2].turn.is_none(),
+                "tail head is turnless"
+            );
+            let n = e.history.messages[3]
+                .turn
+                .expect("the tail's second message carries a turn");
+            let ack = &e.history.messages[1].content;
+            assert!(
+                ack.contains(&format!("before turn {n}.")),
+                "acknowledgement must name the first tail turn {n}: {ack}"
             );
         });
     }

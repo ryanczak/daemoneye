@@ -497,12 +497,20 @@ pub fn compact_with_epochs(
     environment: &str,
     host: &str,
     turn_end: usize,
-    tail_first_turn: usize,
     tail_start: usize,
 ) -> Vec<Message> {
     if tail_start < 2 || tail_start >= messages.len() {
         return messages;
     }
+
+    // The acknowledgement names the first turn the kept tail holds. Its head
+    // may be turnless (a history-sink notice is a `user` message with no
+    // turn, and it is a clean cut point), so search forward; with no turn in
+    // the tail at all, the tail starts right after the dropped span.
+    let tail_first_turn = messages[tail_start..]
+        .iter()
+        .find_map(|m| m.turn)
+        .unwrap_or(turn_end + 1);
 
     let slot0_content = format!(
         "[Session Context — regenerated at compaction; turns 1..{} summarized]\n\
@@ -829,7 +837,7 @@ mod tests {
             })
             .collect();
 
-        let result = compact_with_epochs(messages, "context", "env", "host", 0, 0, 16);
+        let result = compact_with_epochs(messages, "context", "env", "host", 0, 16);
 
         // First slot is synthetic user with [Session Context] header.
         assert_eq!(result[0].role, "user");
@@ -842,6 +850,51 @@ mod tests {
         assert_eq!(result[2].content, "msg-16");
         // Original msg0 is absent from the working set (D7 fix).
         assert!(!result.iter().any(|m| m.content == "msg-0"));
+    }
+
+    /// Every caller (background, ghost, synchronous) gets the acknowledgement
+    /// turn from here: the first tail message that has a turn, past a
+    /// turnless head (bug-07-1).
+    #[test]
+    fn compact_with_epochs_skips_a_turnless_tail_head() {
+        let mut messages: Vec<crate::ai::Message> = (0..32)
+            .map(|i| {
+                let role = if i % 2 == 0 { "user" } else { "assistant" };
+                make_msg(role, &format!("msg-{}", i))
+            })
+            .collect();
+        for (i, m) in messages.iter_mut().enumerate() {
+            m.turn = if i == 16 { None } else { Some(i) };
+        }
+
+        let result = compact_with_epochs(messages, "context", "env", "host", 15, 16);
+
+        assert_eq!(result[2].content, "msg-16", "the tail head is msg-16");
+        assert!(
+            result[1].content.contains("before turn 17."),
+            "the turnless head is skipped: {}",
+            result[1].content
+        );
+    }
+
+    /// With no turn anywhere in the tail, the acknowledgement names the turn
+    /// right after the dropped span — never a literal 0 (bug-07-1).
+    #[test]
+    fn compact_with_epochs_without_tail_turns_names_turn_end_plus_one() {
+        let messages: Vec<crate::ai::Message> = (0..32)
+            .map(|i| {
+                let role = if i % 2 == 0 { "user" } else { "assistant" };
+                make_msg(role, &format!("msg-{}", i))
+            })
+            .collect();
+
+        let result = compact_with_epochs(messages, "context", "env", "host", 11, 16);
+
+        assert!(
+            result[1].content.contains("before turn 12."),
+            "no tail turn → turn_end + 1: {}",
+            result[1].content
+        );
     }
 
     #[test]
