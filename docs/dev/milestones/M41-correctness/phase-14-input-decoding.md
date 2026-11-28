@@ -1,7 +1,7 @@
 # Phase 14 — input-decoding
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-27
 **Depends on:** 13
 **Estimated diff:** ~150 lines
@@ -316,3 +316,135 @@ comm-done
   ignored; 0 measured; 0 filtered out` (exactly 3307 + 6), and every other
   suite `ok` (2, 6, 19, 16, 45, 13, 8, 8, 0 passed; 0 failed).
 
+### Update — 2026-11-28 07:48 (complete, server-authored)
+
+**Summary:** Phase 14 (input-decoding) is implemented and committed as `3e7ebcf5`. The dead Latin-1 `AsyncStdin::read_line` is removed (C11); `read_sgr_mouse` now accumulates `cb`/`cx`/`cy` with `checked_mul`/`checked_add` and converts the button via `u8::try_from`, so overflow and codes above 255 yield the ignore value instead of panicking/truncating (C23c); `read_bracketed_paste` pushes every byte and checks for the six-byte `ESC[201~` suffix after each push, so inner escape sequences and bytes after a bare ESC are kept verbatim (C23c); and OSC 7501 `decode_field` uses a `const` `GeneralPurpose` engine with `DecodePaddingMode::Indifferent`, accepting unpadded base64 (C17). All six new tests were written first, run red (the `6 failed` run is pasted in the breakdown entry), then green after the fixes.
+
+**Notes for review**
+
+- The red run, the mutation run (`button: cb as u8` restored in both `M`/`m` arms → test failed; then reverted), the `comm` no-tests-removed check, and the closed-file-list diff are all pasted as captured output in the Update Log.
+- All four gates ran in separate tool calls and pass: fmt clean, build with zero warnings, clippy `-D warnings` clean, and the lib suite reports exactly **3313 passed** (3307 + 6), all other suites ok.
+- One environmental hiccup: `src/shell/program_status.rs` was repeatedly reverted on disk by something outside this session (external watcher), which cost several re-applies of the `STANDARD` import; the file is stable now (verified by md5 across a 20 s window) and the final import is `#[cfg(test)]`-gated since it's only used by `encode_test`. The test-helper `STANDARD.encode` usages are pre-existing and untouched.
+- Phase status remains `in-progress` per the contract — no completion entry or status flip was written by me; `git status` is clean.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.23s
+
+
+TEST
+_entry_format ... ok
+test g4_briefing_injects_on_next_run ... ok
+test g4_briefing_read_and_clear ... ok
+test g6_agent_namespace_field_persisted ... ok
+test g6_agent_config_roundtrip ... ok
+test presence_attach_sends_alert_state_when_alerts_are_active ... ok
+test window_switch_does_not_corrupt_chat ... ignored
+test presence_attach_sends_ok_before_alert_state ... ok
+test session_index_persistence ... ok
+test session_jsonl_round_trip ... ok
+test g5_mailbox_write_and_read ... ok
+test webhook_alert_at_threshold_is_injected ... ok
+test webhook_alert_below_threshold_discarded ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+test webhook_alert_below_threshold_is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test webhook_ports_differ_between_environments ... ok
+test held_port_cannot_be_rebound ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_boots_in_throwaway_root ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test default_server_unchanged ... ok
+test daemon_webhook_returns_200 ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-f34254dcb21e1c54)
+kill: (2125955): No such process
+kill: (-2126631): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-18632a18c48b6476)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-7023510f6c414ae4)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3a7d1850da7c457f)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-d00332980a1d6212)
+     Running tests/integration.rs (target/debug/deps/integration-114787e2edef5d8c)
+     Running tests/isolation.rs (target/debug/deps/isolation-2bb0078e3761e48e)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-179868563267a086)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b594b1ed5baf1904)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/README.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/phase-14-input-decoding.md` — +145 -1
+- `src/cli/input/tty.rs` — +94 -66
+- `src/shell/program_status.rs` — +20 -3
+
+**Commit:** 3e7ebcf56b4a5ec70edc8bdcc1617d318b441dca
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
