@@ -503,7 +503,10 @@ pub fn index_event_segment(segment: &str) -> Result<()> {
         return Ok(());
     };
     let mut conn = open_index()?;
-    let tx = conn.transaction().context("beginning transaction")?;
+    // IMMEDIATE, for the same reason as index_turn.
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .context("beginning transaction")?;
     let mut reader = std::io::BufReader::new(file);
     let mut offset: u64 = 0;
     let mut line = String::new();
@@ -546,7 +549,12 @@ pub fn index_event_segment(segment: &str) -> Result<()> {
 pub fn index_turn(session_id: &str, turn: usize, offset: u64, body: &str) -> Result<()> {
     let body = crate::ai::mask_sensitive(body);
     let mut conn = open_index()?;
-    let tx = conn.transaction().context("beginning transaction")?;
+    // IMMEDIATE: an FTS5 insert reads the shadow tables before it writes, so
+    // a deferred transaction's upgrade can get `database is locked` at once
+    // — the busy handler is not consulted on a read-to-write upgrade.
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .context("beginning transaction")?;
     tx.execute(
         "INSERT INTO turns_map (session_id, turn, offset) VALUES (?1, ?2, ?3)",
         (session_id, turn as i64, offset as i64),
@@ -565,7 +573,10 @@ pub fn index_turn(session_id: &str, turn: usize, offset: u64, body: &str) -> Res
 pub fn index_event(segment: &str, offset: u64, event: &str, body: &str) -> Result<()> {
     let body = crate::ai::mask_sensitive(body);
     let mut conn = open_index()?;
-    let tx = conn.transaction().context("beginning transaction")?;
+    // IMMEDIATE, for the same reason as index_turn.
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .context("beginning transaction")?;
     tx.execute(
         "INSERT INTO events_map (segment, offset) VALUES (?1, ?2)",
         (segment, offset as i64),
@@ -596,7 +607,10 @@ pub fn index_epoch(session_id: &str, seq: u32, kind: &str, body: &str) -> Result
 /// Best-effort.
 pub fn index_artifact(kind: &str, name: &str, tags: &str, body: &str) -> Result<()> {
     let mut conn = open_index()?;
-    let tx = conn.transaction().context("beginning transaction")?;
+    // IMMEDIATE, for the same reason as index_turn.
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .context("beginning transaction")?;
     tx.execute(
         "DELETE FROM artifacts WHERE kind = ?1 AND name = ?2",
         (kind, name),
@@ -625,7 +639,10 @@ pub fn remove_artifact(kind: &str, name: &str) -> Result<()> {
 /// before map rows so the subquery in the FTS delete still sees the ids.
 pub fn remove_session_turns(session_id: &str) -> Result<()> {
     let mut conn = open_index()?;
-    let tx = conn.transaction().context("beginning transaction")?;
+    // IMMEDIATE, for the same reason as index_turn.
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .context("beginning transaction")?;
     tx.execute(
         "DELETE FROM turns WHERE rowid IN (SELECT id FROM turns_map WHERE session_id = ?1)",
         (session_id,),
@@ -640,7 +657,10 @@ pub fn remove_session_turns(session_id: &str) -> Result<()> {
 /// before map rows so the subquery in the FTS delete still sees the ids.
 pub fn remove_event_segment(segment: &str) -> Result<()> {
     let mut conn = open_index()?;
-    let tx = conn.transaction().context("beginning transaction")?;
+    // IMMEDIATE, for the same reason as index_turn.
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .context("beginning transaction")?;
     tx.execute(
         "DELETE FROM events WHERE rowid IN (SELECT id FROM events_map WHERE segment = ?1)",
         (segment,),
@@ -701,7 +721,10 @@ pub fn index_memory_file(
     }
 
     let mut conn = open_index()?;
-    let tx = conn.transaction().context("beginning transaction")?;
+    // IMMEDIATE, for the same reason as index_turn.
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .context("beginning transaction")?;
     tx.execute(
         "DELETE FROM memories WHERE key = ?1 AND namespace = ?2 AND category = ?3",
         (&key, &namespace, &cat_name),

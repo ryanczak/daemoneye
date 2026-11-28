@@ -270,8 +270,11 @@ pub fn reconcile_corpus(corpus: Corpus) -> anyhow::Result<usize> {
     #[cfg(test)]
     super::corpus_slot().fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut conn = open_index()?;
+    // IMMEDIATE: the rebuild's first statement is a DELETE, but the FTS5
+    // delete reads the shadow tables first, so a deferred transaction's
+    // upgrade can get `database is locked` at once.
     let tx = conn
-        .transaction()
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .context("beginning corpus reconcile transaction")?;
 
     match corpus {
@@ -328,7 +331,7 @@ pub fn reconcile_index() -> anyhow::Result<ReconcileReport> {
         + count_table(&conn, "events");
 
     let tx = conn
-        .transaction()
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .context("beginning reconcile transaction")?;
 
     rebuild_memories(&tx)?;

@@ -518,3 +518,46 @@ existing test was removed (the diff shows only additions in
 `an_empty_corpus_is_reconciled_once_per_path`,
 `index_connection_is_opened_once_per_path`,
 `index_connection_follows_a_home_change`.
+
+### Update — 2026-11-28 23:42 (blocker fix: FTS deferred-transaction upgrades)
+
+The gate's `cargo test` run failed once, flakily, in a pre-existing test:
+`daemon::utils::event_log::tests::log_event_offsets_point_at_their_own_lines_under_concurrent_writers`
+reported `index never caught up: 47 rows for 48 lines`. The row was never
+lost — its `index_event` write had failed. Root cause, confirmed with a
+Python replica of the exact schema (contentless FTS5 with
+`contentless_delete=1` plus the plain `events_map` table): a **deferred**
+transaction whose statements write into an FTS5 table gets `database is
+locked` **immediately, without consulting the busy handler**, because the
+FTS5 write reads the shadow tables before it writes — the read-to-write
+upgrade inside the deferred transaction bypasses the busy handler. This is
+the exact WAL gotcha the phase doc warned about. With `busy_timeout=5000`
+set, the write still failed instantly; switching the same probe to
+`BEGIN IMMEDIATE` made it wait 330 ms and commit.
+
+Every write-transaction site in the index now begins `IMMEDIATE`:
+
+- `mod.rs` `index_event_segment` — first statement `INSERT INTO events_map`,
+  but the loop then writes into `events` (FTS5) → `Immediate`
+- `mod.rs` `index_turn` — `INSERT INTO turns_map` then `INSERT INTO turns`
+  (FTS5) → `Immediate`
+- `mod.rs` `index_event` — same shape → `Immediate`
+- `mod.rs` `index_artifact` — `DELETE FROM artifacts` (FTS5, reads shadow
+  tables) → `Immediate`
+- `mod.rs` `remove_session_turns` — `DELETE … WHERE rowid IN (SELECT … FROM
+  turns_map)` (FTS5) → `Immediate`
+- `mod.rs` `remove_event_segment` — same shape → `Immediate`
+- `mod.rs` `index_memory_file`'s memory upsert — `DELETE FROM memories`
+  (FTS5) → `Immediate`
+- `reconcile.rs` `reconcile_corpus` — `rebuild_*` deletes FTS5 rows →
+  `Immediate`
+- `reconcile.rs` `reconcile_index` — same → `Immediate`
+
+The failed gate run and three subsequent full `cargo test --lib` passes:
+
+```
+test result: FAILED. 3359 passed; 1 failed; 10 ignored; 0 measured; 0 filtered out; finished in 153.16s
+test result: ok. 3360 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 133.75s
+test result: ok. 3360 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 134.01s
+test result: ok. 3360 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 133.55s
+```
