@@ -113,8 +113,9 @@ Each assertion message names the elapsed time.
       result and comes before the first production edit. **Paste only
       runs you made**: a run described but not in the session log is
       treated as fabricated.
-- [ ] **Mutation run, pasted as output.** Using an edit, make the `Idle`
-      check apply only before the Ctrl-C, not during the grace. Run
+- [ ] **Mutation run, pasted as output.** Using an edit, **delete** the
+      branch you added that ends the read on `Idle` during the grace, and
+      add nothing in its place. Run
       `cargo test --lib -- grace_ends_when 2>&1 | grep -E 'test result|panicked' -A4`
       once; it must fail. Undo it,
       then run `git diff --stat`. A run that does not fail is pasted as
