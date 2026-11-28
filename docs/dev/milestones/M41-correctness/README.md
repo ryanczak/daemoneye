@@ -99,6 +99,7 @@ at drafting.
 | 19 | [ui-labels](phase-19-ui-labels.md) — the status bar's model and vendor glyph follow `/model`; the approval panel names a remote host by its `[hosts.<name>]` key, not its ssh destination | issues #15 #11 | done |
 | 20 | [host-context](phase-20-host-context.md) — the host context is refreshed at session start and periodically, not captured once at daemon start | issue #12 | done |
 | 21 | [tooling](phase-21-tooling.md) — `classify_version` accepts `sbx version v0.54.0 <sha>`, so sandbox status is not always unavailable; `audit-prompts` stops reporting existing files as unknown paths | issues #17 #18 | done |
+| 22 | [flaky-shell-input](phase-22-flaky-shell-input.md) — `shell_input_reaches_the_shell` waits for the file's content, not its existence; added at the close after the 20-run check came in at 18 of 20 | exit criterion | todo |
 
 ## Notes
 
