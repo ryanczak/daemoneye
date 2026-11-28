@@ -243,3 +243,119 @@ assertion `a failed removal keeps its stamp so the next pass tries again`
 panics (and the second pass then finds no stamp to retry, failing the same
 assertion again on the retry's `contains_key` — the `(x2)` tail is the
 test's two panics, not two runs).
+
+### Update — 2026-11-28 06:05 (end-to-end verification)
+
+**Mutation A** (reaper skips its check under the lock — `still_idle` forced
+to `true`), verbatim from the tool result:
+
+```
+running 2 tests
+test daemon::executor::chat_sandbox::tests::reap_skips_a_sandbox_a_shell_took_before_its_teardown ... FAILED
+test daemon::executor::chat_sandbox::tests::reap_skips_a_sandbox_restamped_before_its_teardown ... FAILED
+
+failures:
+
+---- daemon::executor::chat_sandbox::tests::reap_skips_a_sandbox_a_shell_took_before_its_teardown stdout ----
+
+thread 'daemon::executor::chat_sandbox::tests::reap_skips_a_sandbox_a_shell_took_before_its_teardown' (1983366) panicked at src/daemon/executor/chat_sandbox.rs:469:9:
+a sandbox a shell took under the reaper's lock is skipped: [ReapedSandbox { name: "de-chat-t-shell", egress: None, teardown: Removed }]
+
+---- daemon::executor::chat_sandbox::tests::reap_skips_a_sandbox_restamped_before_its_teardown stdout ----
+
+thread 'daemon::executor::chat_sandbox::tests::reap_skips_a_sandbox_restamped_before_its_teardown' (1983367) panicked at src/daemon/executor/chat_sandbox.rs:427:9:
+a sandbox restamped under the reaper's lock is skipped: [ReapedSandbox { name: "de-chat-t-restamp", egress: None, teardown: Removed }]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+ (x2)
+failures:
+    daemon::executor::chat_sandbox::tests::reap_skips_a_sandbox_a_shell_took_before_its_teardown
+    daemon::executor::chat_sandbox::tests::reap_skips_a_sandbox_restamped_before_its_teardown
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 3312 filtered out; finished in 0.11s
+```
+
+**Mutation B** (`ensure_chat_sandbox` stops taking the lock), verbatim from
+the tool result:
+
+```
+running 1 test
+test daemon::executor::chat_sandbox::tests::ensure_chat_sandbox_waits_for_the_lifecycle_lock ... FAILED
+
+failures:
+
+---- daemon::executor::chat_sandbox::tests::ensure_chat_sandbox_waits_for_the_lifecycle_lock stdout ----
+
+thread 'daemon::executor::chat_sandbox::tests::ensure_chat_sandbox_waits_for_the_lifecycle_lock' (1984531) panicked at src/daemon/executor/chat_sandbox.rs:511:9:
+the create waits for the lifecycle lock instead of stamping early
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+ (x2)
+failures:
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3313 filtered out; finished in 0.05s
+```
+
+Both mutations were undone; the check was restored and re-ran green before
+each subsequent command.
+
+**No test was removed** — the comm check prints nothing:
+
+```
+$ f=src/daemon/executor/chat_sandbox.rs; LC_ALL=C comm -23 <(git show $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-12b-sandbox-reaper.md):$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u)
+(no output)
+```
+
+**Closed file list:**
+
+```
+$ git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-12b-sandbox-reaper.md)
+ docs/dev/NEXT.md                                   |   2 +-
+ docs/dev/milestones/M41-correctness/README.md      |   2 +-
+ .../M41-correctness/phase-12b-sandbox-reaper.md    |  62 ++++-
+ src/daemon/executor/chat_sandbox.rs                | 283 +++++++++++++++++++--
+ 4 files changed, 318 insertions(+), 31 deletions(-)
+```
+
+Only `chat_sandbox.rs` and this doc, plus the README and NEXT status mirrors.
+
+**Counts:** the lib suite reports **3304 passed** (3300 + 4):
+
+```
+test result: ok. 3304 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 151.17s
+```
+
+**Gates** (each run once, four separate tool calls):
+
+- `cargo fmt --all` — clean (no output).
+- `cargo build`:
+  ```
+      Compiling daemoneye v2.12.0 (/home/matt/src/daemoneye)
+      Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.29s
+  ```
+  zero warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings`:
+  ```
+      Checking daemoneye v2.12.0 (/home/matt/src/daemoneye)
+      Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.67s
+  ```
+  (three `cloned_ref_to_slice_refs` lints in the new test code were fixed,
+  not silenced.)
+- `cargo test`:
+  ```
+  test result: ok. 3304 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 151.17s
+  ```
+
+**Implementation notes:**
+
+- The lifecycle lock is `CHAT_SANDBOX_LIFECYCLE`, exactly as the spec names
+  it. `ensure_chat_sandbox` holds it from before `ensure_sandbox` until
+  after the stamp; the reaper holds it per candidate across the check
+  (stamp age + probe), the egress read and the teardown. The stamp mutex is
+  never held across `.await`, and the probe (which takes the registry lock
+  via `with_shells`) never runs under it.
+- Stamps leave the map only on `Teardown::Removed`; `StoppedOnly` and
+  `Failed` keep the stamp for the next pass.
+- `reap_idle_chat_sandboxes`' signature and its `startup_tasks.rs` caller
+  are unchanged; `idle_chat_sandboxes` is unchanged.
+- One adaptation: the reaper's selection call now passes `&HashSet::new()`
+  as `idle_chat_sandboxes`' live argument (candidates are re-checked under
+  the lock instead), so the selection never uses a stale snapshot.
