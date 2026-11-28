@@ -1,7 +1,7 @@
 # Phase 10 — scheduler
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-27
 **Depends on:** 09
 **Estimated diff:** ~200 lines
@@ -291,3 +291,135 @@ and the two new-behaviour tests pass individually
 (`zero_interval_job_is_refused_by_add`, `failed_save_records_an_event`).
 
 Lib suite count: `cargo test --lib` reports **3275 passed** (3269 + 6).
+
+### Update — 2026-11-28 02:46 (complete, server-authored)
+
+**Summary:** Phase 10 (scheduler) is implemented and committed (`856af4a2`), with the phase doc's Update Log carrying the red run, the breakdown task list, and the end-to-end verification entry. `mark_done` now leaves a `Cancelled` job's status and schedule untouched (recording only the run's error); zero `Every` intervals are refused by `add`, failed at load with a message naming the interval, and `skip_to_future`/`advance` park a non-advancing step at `MAX_UTC` so they terminate; `save` is serialized behind a new private `save_lock: Mutex<()>`, writes a unique `tmp.<uuid>` file with `sync_all` before rename; and all four `let _ = self.save()` sites now log at `error` and record a `schedule_save_failed` event via `report_save_failure`.
+
+**Notes for review:**
+- The red run reported exactly `4 failed` with the concurrency failure matching the architect's probe verbatim (`renaming …de_test_….tmp → …de_test_….json: No such file or directory`) and the zero-interval skip test timing out at 5 s; the post-fix run reports `4 passed`.
+- The mutation run (`if false && job.status == JobStatus::Cancelled`) failed `mark_done_leaves_a_cancelled_job_cancelled` with `left: Pending / right: Cancelled`, then the guard was restored via edit and the test went green.
+- `advance` was also hardened (a zero step now parks at `MAX_UTC` via the same non-advancing-step rule), which the spec's defense-in-depth bullet required; `mark_failed_terminal`, the cron path and `recover_interrupted` were otherwise untouched.
+- All acceptance greps pass (`let _ = self.save()` = 0, `with_extension("tmp")` = 0, comm check empty), the lib suite reports **3275 passed**, and all four gates ran clean in separate calls. `git status --short` is clean; the diff touches only `scheduler.rs`, the phase doc, and the README/NEXT status mirrors.
+- Out-of-scope observation, not fixed: `recover_interrupted` still reschedules a recurring job that was left `Running` across a restart even if a user cancelled it mid-run only after restart — a corner the spec did not name.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.15s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+TEST
+t_log_entry_format ... ok
+test event_log_append_read ... ok
+test g4_briefing_injects_on_next_run ... ok
+test g6_agent_config_roundtrip ... ok
+test g6_agent_namespace_field_persisted ... ok
+test presence_attach_sends_alert_state_when_alerts_are_active ... ok
+test window_switch_does_not_corrupt_chat ... ignored
+test presence_attach_sends_ok_before_alert_state ... ok
+test session_index_persistence ... ok
+test session_jsonl_round_trip ... ok
+test g5_mailbox_write_and_read ... ok
+test webhook_alert_at_threshold_is_injected ... ok
+test webhook_alert_below_threshold_discarded ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+test webhook_alert_below_threshold_is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test daemon_boots_in_throwaway_root ... ok
+test config_contains_webhook_and_stub_url ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test default_server_unchanged ... ok
+test daemon_webhook_returns_200 ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-dd5d2da56408d044)
+kill: (1783276): No such process
+kill: (-1783997): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-3b490f7e2ac543bd)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-a6982dccdeeb8a33)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-841a3f3a9da563a7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-520ec95fc5dca130)
+     Running tests/integration.rs (target/debug/deps/integration-57568a692e2d61f7)
+     Running tests/isolation.rs (target/debug/deps/isolation-6ebb9273a140a81c)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-f322d1b546df6889)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-86e373785fc046fe)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/README.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/phase-10-scheduler.md` — +105 -1
+- `src/scheduler.rs` — +276 -13
+
+**Commit:** 856af4a2cbe7f087a7689fd74ebe158e92b0c3d7
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
