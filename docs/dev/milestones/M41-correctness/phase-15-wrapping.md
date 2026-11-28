@@ -1,7 +1,7 @@
 # Phase 15 — wrapping
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-27
 **Depends on:** 14
 **Estimated diff:** ~250 lines
@@ -330,3 +330,136 @@ Only the closed-list files plus the README and NEXT.md status mirrors.
 every pre-existing editor test passes under the new keep-whitespace rule
 (the old rule's dropped-whitespace behavior was never pinned by an
 assertion; the phase's two new whitespace tests pin the new behavior).
+
+### Update — 2026-11-28 09:02 (complete, server-authored)
+
+**Summary:** Phase 15 (wrapping) is implemented and committed (`8373fca3`), with the phase doc left at `in-progress` for the server's completion tail. C23a: `wrap_line` in `src/cli/render.rs` now checks the break condition per character rather than per non-empty span buffer, so spans break exactly at the width boundary and a single character wider than the width takes its own row (zero-width combining marks stay with their base character). C23b: `InputLine::visual_lines` measures in display cells via `UnicodeWidthChar::width(...).unwrap_or(0)`, never drops whitespace — spaces before a hard `\n` and trailing spaces that don't fit wrap to the next visual line like a word — and hard-breaks overlong words by cells; `cursor_visual_pos` returns a cell-based column and `visual_pos_to_cursor` takes one, with `move_up`/`move_down` unchanged on top of them.
+
+**Notes for review**
+
+- Followed the edit order: seven tests written first, the red run (7 failed) is pasted verbatim in the breakdown entry before any production edit; after the fixes the same filter reports 7 passed and the lib suite reports exactly **3320 passed** (3313 + 7). All four gates ran clean in four separate tool calls, each `test result:` line pasted.
+- Mutation evidence: mutating `hard_break!`'s width lookup to `1` made `visual_lines_measure_wide_chars_by_display_width` fail; a second mutation (accumulator sites plus the cursor's own cell sum) also failed both measuring tests. All mutated sites reverted — `git diff --stat` shows only the intended change.
+- The comm check (no test removed) printed nothing, and the closed-file-list diff names only `src/cli/render.rs`, `src/cli/input/editor.rs`, the phase doc, and the README/NEXT.md status mirrors.
+- Two implementation notes: the round-trip invariant required `cursor == buf_end` before a `\n` to map to `(row, line_cells)` rather than `(row+1, 0)` (mapping back from the next row's column 0 skips the `\n`); and no pre-existing editor test pinned the old whitespace-dropping behavior, so none needed updating. A test-only `seek` helper (`#[cfg(test)]`) was added to `InputLine` because `move_home` + `move_right` cannot reach cursor indices inside or before trailing whitespace.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+g_append_read ... ok
+test g4_briefing_injects_on_next_run ... ok
+test g4_briefing_read_and_clear ... ok
+test g6_agent_config_roundtrip ... ok
+test g6_agent_namespace_field_persisted ... ok
+test presence_attach_sends_alert_state_when_alerts_are_active ... ok
+test window_switch_does_not_corrupt_chat ... ignored
+test presence_attach_sends_ok_before_alert_state ... ok
+test session_index_persistence ... ok
+test session_jsonl_round_trip ... ok
+test g5_mailbox_write_and_read ... ok
+test webhook_alert_at_threshold_is_injected ... ok
+test webhook_alert_below_threshold_discarded ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+test webhook_alert_below_threshold_is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test daemon_boots_in_throwaway_root ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test default_server_unchanged ... ok
+test daemon_webhook_returns_200 ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-f34254dcb21e1c54)
+kill: (2215128): No such process
+kill: (-2215854): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-18632a18c48b6476)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-7023510f6c414ae4)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3a7d1850da7c457f)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-d00332980a1d6212)
+     Running tests/integration.rs (target/debug/deps/integration-114787e2edef5d8c)
+     Running tests/isolation.rs (target/debug/deps/isolation-2bb0078e3761e48e)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-179868563267a086)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b594b1ed5baf1904)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/README.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/phase-15-wrapping.md` — +147 -1
+- `src/cli/input/editor.rs` — +199 -79
+- `src/cli/render.rs` — +68 -3
+
+**Commit:** 8373fca3826cda713ccdaf447b6a8e53f0604565
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
