@@ -1,7 +1,7 @@
 # Phase 08 — recall
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-27
 **Depends on:** 07
 **Estimated diff:** ~80 lines
@@ -161,3 +161,133 @@ All tests are in the `recall.rs` test module.
 ## Update Log
 
 <!-- entries below this line -->
+
+### Update — 2026-11-28 01:10 (started)
+
+Work on phase 08 (recall) has begun: the three red tests are being added to
+`src/daemon/context/recall.rs`'s test module, per the edit order.
+
+### Update — 2026-11-28 01:15 (breakdown)
+
+Red run pasted below (step 2 of the edit order); all three tests fail for the
+expected reasons. Numbered task list:
+
+1. Add the three tests (`stemming_only_match_returns_a_bounded_head_excerpt`,
+   `build_excerpt_survives_case_folding_that_grows`,
+   `build_excerpt_window_is_in_original_chars`) to `recall.rs`'s test module.
+2. Run the three together, red: 3 failed (length, slice panic, window
+   equality). ✔ done 2026-11-28.
+3. Fix `build_excerpt`: lower-case char by char, mapping each lower-cased
+   char back to its original char index, so the window is computed in the
+   original's chars; a non-match still takes the head.
+4. Fix `choose_excerpt`'s stemming-only fallback: no query-as-content call;
+   excerpt the first `2 × EXCERPT_HALF` chars of the content, appending `…`
+   when the content is longer.
+5. Re-run the three tests: 3 passed.
+6. Mutation run: restore the query-as-content call once, run the fallback
+   test, confirm it fails, undo, `git diff --stat`.
+7. Acceptance-criteria greps (query-as-content count = 0, comm output empty,
+   lib suite 3260 passed, closed-file-list diff stat).
+8. Four gates, once each; end-to-end-verification Update Log entry; fmt;
+   commit.
+
+### Update — 2026-11-28 01:35 (end-to-end verification)
+
+**Red run** (step 2, before any production edit) — pasted verbatim from the
+tool result:
+
+```
+running 3 tests
+test daemon::context::recall::tests::build_excerpt_window_is_in_original_chars ... FAILED
+test daemon::context::recall::tests::build_excerpt_survives_case_folding_that_grows ... FAILED
+test daemon::context::recall::tests::stemming_only_match_returns_a_bounded_head_excerpt ... FAILED
+
+failures:
+
+---- daemon::context::recall::tests::build_excerpt_window_is_in_original_chars stdout ----
+
+thread 'daemon::context::recall::tests::build_excerpt_window_is_in_original_chars' (1655666) panicked at src/daemon/context/recall.rs:655:9:
+assertion `left == right` failed: window must be measured in the original's chars
+  left: "…zzzzzzzzzzz"
+ right: "…İİİİİneedlezzzzz…"
+
+---- daemon::context::recall::tests::build_excerpt_survives_case_folding_that_grows stdout ----
+
+thread 'daemon::context::recall::tests::build_excerpt_survives_case_folding_that_grows' (1656565) panicked at src/daemon/context/recall.rs:253:32:
+range start index 90 out of range for slice of length 56
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- daemon::context::recall::tests::stemming_only_match_returns_a_bounded_head_excerpt stdout ----
+
+thread 'daemon::context::recall::tests::stemming_only_match_returns_a_bounded_head_excerpt' (1655667) panicked at src/daemon/context/recall.rs:627:9:
+content longer than the window must be clipped: …Axxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+ (x2)
+failures:
+    daemon::context::recall::tests::build_excerpt_survives_case_folding_that_grows
+    daemon::context::recall::tests::build_excerpt_window_is_in_original_chars
+    daemon::context::recall::tests::stemming_only_match_returns_a_bounded_head_excerpt
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 3267 filtered out; finished in 0.00s
+```
+
+**Mutation run** — query-as-content call restored in `choose_excerpt`'s
+fallback with an edit, then:
+
+```
+running 1 test
+test daemon::context::recall::tests::stemming_only_match_returns_a_bounded_head_excerpt ... FAILED
+
+failures:
+
+---- daemon::context::recall::tests::stemming_only_match_returns_a_bounded_head_excerpt stdout ----
+
+thread 'daemon::context::recall::tests::stemming_only_match_returns_a_bounded_head_excerpt' (1657537) panicked at src/daemon/context/recall.rs:638:9:
+content longer than the window must be clipped: …Axxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+ (x2)
+failures:
+    daemon::context::recall::tests::stemming_only_match_returns_a_bounded_head_excerpt
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3269 filtered out; finished in 0.00s
+```
+
+Mutation undone with an edit. `git diff --stat` after the undo:
+
+```
+ docs/dev/NEXT.md                                   |  2 +-
+ docs/dev/milestones/M41-correctness/README.md      |  2 +-
+ .../milestones/M41-correctness/phase-08-recall.md  | 31 ++++++++-
+ src/daemon/context/recall.rs                       | 74 ++++++++++++++++++++--
+ 4 files changed, 100 insertions(+), 9 deletions(-)
+```
+
+**No query-as-content call** — `grep -c 'build_excerpt(&msg.content,
+&msg.content' src/daemon/context/recall.rs` printed `0`.
+
+**Existing excerpt tests pass unchanged** — the `comm -23` acceptance
+command printed nothing (empty output, `comm done` marker only).
+
+**Green run** (step 4):
+
+```
+running 3 tests
+test daemon::context::recall::tests::stemming_only_match_returns_a_bounded_head_excerpt ... ok
+test daemon::context::recall::tests::build_excerpt_window_is_in_original_chars ... ok
+test daemon::context::recall::tests::build_excerpt_survives_case_folding_that_grows ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 3267 filtered out; finished in 0.00s
+```
+
+**Counts** — lib suite: `test result: ok. 3260 passed; 0 failed; 10 ignored;
+0 measured; 0 filtered out` (3257 + 3).
+
+**Four gates**, each run once and separately:
+
+- `cargo fmt --all` — passed.
+- `cargo build` — `Finished \`dev\` profile [unoptimized + debuginfo]
+  target(s) in 11.43s`, zero warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings` — `Finished
+  \`dev\` profile ... in 14.56s`, zero warnings.
+- `cargo test` — all suites green; lib `test result: ok. 3260 passed;
+  0 failed; 10 ignored`, plus 0/13/16/19/2/45/6/8/8-passed integration
+  suites, `0 failed` everywhere.

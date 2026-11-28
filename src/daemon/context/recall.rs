@@ -208,7 +208,12 @@ fn choose_excerpt(msg: &Message, lower_terms: &[String]) -> (String, String) {
     }
 
     // Stemming-only match — no literal substring exists; excerpt from head of content
-    let excerpt = build_excerpt(&msg.content, &msg.content, EXCERPT_HALF);
+    let head: String = msg.content.chars().take(2 * EXCERPT_HALF).collect();
+    let excerpt = if msg.content.chars().count() > head.chars().count() {
+        format!("{head}…")
+    } else {
+        head
+    };
     (excerpt, String::new())
 }
 
@@ -238,12 +243,23 @@ fn build_excerpt(content: &str, lower_query: &str, half: usize) -> String {
         return content.to_string();
     }
 
-    // Locate the match, then convert its byte offset to a char index so the
-    // window below indexes `chars` consistently.
-    let content_lower = content.to_lowercase();
-    let match_byte = content_lower.find(lower_query).unwrap_or(0);
-    let match_char = content_lower[..match_byte].chars().count();
+    // Locate the match in char space. Lower-casing char by char keeps, for
+    // each lower-cased char, the index of the original char that produced it —
+    // case folding can change the char count ('İ' → 2 chars), so offsets in
+    // the lower-cased text do not align with the original's.
+    let lowered: Vec<char> = content.chars().flat_map(|c| c.to_lowercase()).collect();
+    let original_index_of_lower_char: Vec<usize> = content
+        .chars()
+        .enumerate()
+        .flat_map(|(i, c)| std::iter::repeat_n(i, c.to_lowercase().count()))
+        .collect();
     let query_chars = lower_query.chars().count();
+    let query_lower: Vec<char> = lower_query.chars().collect();
+    let match_char = lowered
+        .windows(query_chars)
+        .position(|w| w == query_lower.as_slice())
+        .and_then(|lower_pos| original_index_of_lower_char.get(lower_pos).copied())
+        .unwrap_or(0);
 
     let start = match_char.saturating_sub(half);
     let end = std::cmp::min(match_char + query_chars + half, len);
@@ -611,6 +627,52 @@ mod tests {
         assert!(excerpt.contains('é'), "multibyte context preserved");
         // Windowed, not the whole 606-char string.
         assert!(excerpt.chars().count() < content.chars().count());
+    }
+
+    #[test]
+    fn stemming_only_match_returns_a_bounded_head_excerpt() {
+        let content = format!("A{}", "x".repeat(2000));
+        let msg = make_msg("user", &content, Some(1));
+        let terms = vec!["zzz".to_string()];
+        let (excerpt, label) = choose_excerpt(&msg, &terms);
+        assert!(label.is_empty(), "no tool-result label expected: {label}");
+        assert!(
+            excerpt.starts_with("Axx"),
+            "fallback must excerpt from the head: {excerpt}"
+        );
+        assert!(
+            excerpt.ends_with('…'),
+            "content longer than the window must be clipped: …{}",
+            &excerpt[..excerpt.len().min(40)]
+        );
+        assert!(
+            excerpt.chars().count() <= 2 * EXCERPT_HALF + 1,
+            "excerpt must be bounded to ~2*EXCERPT_HALF, got {} chars",
+            excerpt.chars().count()
+        );
+    }
+
+    #[test]
+    fn build_excerpt_survives_case_folding_that_grows() {
+        // 'İ' (U+0130) lower-cases to two chars, so the lower-cased text is
+        // longer than the original; the match sits at the very end.
+        let content = "\u{130}".repeat(50) + "needle";
+        let excerpt = build_excerpt(&content, "needle", 10);
+        assert!(
+            excerpt.contains("needle"),
+            "excerpt must contain the match: {excerpt}"
+        );
+    }
+
+    #[test]
+    fn build_excerpt_window_is_in_original_chars() {
+        let content = "\u{130}".repeat(30) + "needle" + &"z".repeat(30);
+        let expected = format!("…{}needlezzzzz…", "\u{130}".repeat(5));
+        assert_eq!(
+            build_excerpt(&content, "needle", 5),
+            expected,
+            "window must be measured in the original's chars"
+        );
     }
 
     // -----------------------------------------------------------------------
