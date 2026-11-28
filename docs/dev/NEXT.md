@@ -1,14 +1,17 @@
 # NEXT
 
-**Active milestone:** none. M41 Correctness & reliability
+**Active milestone:** M42 Performance
+([`README.md`](milestones/M42-performance/README.md)), release `2.14.0`,
+signed off by the PE 2026-11-28 as scoped, phase 12 included. Then M43
+Architecture, then the MCP surface (M44) and Knowledge (M45).
+M41 Correctness & reliability
 ([`README.md`](milestones/M41-correctness/README.md)) closed 2026-11-28 as
-`2.13.0`, pushed 2026-11-28. M42 Performance
-([`README.md`](milestones/M42-performance/README.md)) is scoped and waiting
-on the PE's sign-off, then M43 Architecture, then the MCP surface (M44) and
-Knowledge (M45).
+`2.13.0`, pushed 2026-11-28.
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
-**Active phase:** none. M41's 27 phases are all done. The second 20-run
+**Active phase:** none yet; M42 phase 01 is next to draft.
+
+**M41 phases:** all 27 done. The second 20-run
 check, after phase 22, passed 20 of 20.
 - Phase 01, test-hazards: done (escalated). Closed Q9, Q10 and Q11.
 - Phase 02, gate-blind-spots: done (approved_after_1). Closed Q4 and Q5.

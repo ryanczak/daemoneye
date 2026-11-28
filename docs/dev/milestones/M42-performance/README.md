@@ -6,7 +6,7 @@ SQLite stops dropping writes under contention. Global locks are not held
 across disk I/O and are taken in one order. The hot paths stop rescanning
 from byte 0.
 
-**Status:** planning (scoped 2026-11-21, refreshed 2026-11-28 for PE sign-off)
+**Status:** active (scoped 2026-11-21, refreshed 2026-11-28, signed off by the PE 2026-11-28)
 
 **Release:** 2.14.0
 
@@ -28,10 +28,10 @@ each reproduced at drafting like a ledger row:
   that traps SIGINT and exits within a few ms of a quiet slice can read
   `Idle` before its end marker arrives, so it returns `interrupted: None`
   without an exit code. The shell is still freed. This is a correctness
-  bug, not a performance one, so it is proposed as phase 12 below; the PE
-  may move it to M43.
+  bug, not a performance one, so it was proposed as phase 12 below; the PE
+  kept it in M42 at sign-off (2026-11-28).
 
-**Decisions (architect proposals at scoping, for PE sign-off):**
+**Decisions (architect proposals at scoping, signed off by the PE 2026-11-28):**
 
 1. **A performance phase states its measurement.** Either a test that
    fails on the old shape (a contention test that saw `SQLITE_BUSY`, an
@@ -89,7 +89,7 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
 | 09 | blocking-io-offload — prompt assembly and the status, shell-list and ask handlers read disk off the workers, each file once; `persist_final_turn_history` clones only when compacting; the host context is collected off the runtime without the write lock held (M41 carry-forward) | P9 P10 | todo |
 | 10 | resource-leaks — bounded presence channel; no permanent reaper thread per shell; the `PtyBackend` pump holds a `Weak`; no sleep under the shell mutex; dead bus subscribers are pruned | P11 | todo |
 | 11 | hot-loops — the missing indexes, a `RegexSet` pre-filter for masking, the Gemini short-circuit order, `SseBuffer` without quadratic drain, a cached hostname | P12 | todo |
-| 12 | interrupt-drain — after the interrupt grace reads `Idle`, a short drain waits for the end marker, so a command that traps SIGINT keeps its exit code (proposed; M41 carry-forward) | — | todo |
+| 12 | interrupt-drain — after the interrupt grace reads `Idle`, a short drain waits for the end marker, so a command that traps SIGINT keeps its exit code (M41 carry-forward) | — | todo |
 
 ## Notes
 
