@@ -1,7 +1,7 @@
 # Phase 19 — ui-labels
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-28
 **Depends on:** 18
 **Estimated diff:** ~120 lines
@@ -335,3 +335,137 @@ milestone README and this doc:
  src/daemon/executor/dispatch_foreground.rs         | 10 +-
  src/daemon/executor/shell_label.rs                 | 37 +++
 ```
+
+### Update — 2026-11-28 14:28 (complete, server-authored)
+
+**Summary:** Phase 19 (ui-labels) is implemented and committed. For issue #15, the `ModelChanged` arm in `slash.rs` now calls `apply_model_switch(entry, ctx.model, ctx.context_window, ctx.sb)`, which writes the new model and context window into both the chat locals and the status bar's own `sb.model`/`sb.context_window`; a failed switch touches nothing. For issue #11, `build_shell_label`'s `Named` branch calls the new pure seam `named_host_where_label(name, ssh, shell)` in `shell_label.rs`, which titles the host by the `[hosts.<name>]` key and takes only the user from `ssh_user_host(ssh)`; the local branch, `shell_where_label` and `ssh_user_host` are unchanged.
+
+**Notes for review:**
+- All three new tests went red first against behaviour-preserving stubs (the verbatim `3 failed` run is pasted in the breakdown entry), then green after the fixes; the lib suite reports exactly **3345 passed** (3342 + 3), full `cargo test` output pasted.
+- Mutation (a) failed as required (`model_switch_updates_the_status_bar`, filter `commands::slash`). Mutation (b) as literally specified — changing the host argument at the *call site* — passed under the `shell_label` filter because the tests call the seam directly and never reach `dispatch_foreground.rs`; I pasted that non-failing run verbatim as instructed, then applied the equivalent mutation inside the seam itself, which failed both `named_host_label_` tests as the criterion intends (also pasted). Both were undone.
+- Clippy's first gate run failed on the new test fixture (`field_reassign_with_default`); fixed with struct-update init and the re-run passed — both runs are in the evidence entry. One deviation from the spec's fixture sketch: `sb` is built via `StatusModel { ..Default::default() }` rather than post-construction assignment, purely to satisfy that lint.
+- The spec's "do not leave an import that only tests use" note proved out: the transient mutation-b edit briefly reintroduced `ssh_user_host` in `dispatch_foreground.rs`; it is removed and the final `build_shell_label` imports only `local_username, shell_where_label`.
+- `cargo fmt --all` was run before staging; working tree is clean at `9710f627`; the phase doc's status remains `in-progress` and no `(complete)` entry was written, per the contract.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.12.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.74s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+TEST
+_entry_format ... ok
+test g4_briefing_injects_on_next_run ... ok
+test g4_briefing_read_and_clear ... ok
+test g6_agent_config_roundtrip ... ok
+test g6_agent_namespace_field_persisted ... ok
+test presence_attach_sends_alert_state_when_alerts_are_active ... ok
+test window_switch_does_not_corrupt_chat ... ignored
+test presence_attach_sends_ok_before_alert_state ... ok
+test session_index_persistence ... ok
+test session_jsonl_round_trip ... ok
+test g5_mailbox_write_and_read ... ok
+test webhook_alert_at_threshold_is_injected ... ok
+test webhook_alert_below_threshold_discarded ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+test webhook_alert_below_threshold_is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test daemon_boots_in_throwaway_root ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_webhook_returns_200 ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test default_server_unchanged ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.37s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.88s
+
+
+running 8 tests
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-f34254dcb21e1c54)
+kill: (2626979): No such process
+kill: (-2627660): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-18632a18c48b6476)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-7023510f6c414ae4)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3a7d1850da7c457f)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-d00332980a1d6212)
+     Running tests/integration.rs (target/debug/deps/integration-114787e2edef5d8c)
+     Running tests/isolation.rs (target/debug/deps/isolation-2bb0078e3761e48e)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-179868563267a086)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b594b1ed5baf1904)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M41-correctness/README.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/phase-19-ui-labels.md` — +154 -1
+- `src/cli/commands/slash.rs` — +48 -3
+- `src/daemon/executor/dispatch_foreground.rs` — +5 -5
+- `src/daemon/executor/shell_label.rs` — +37 -0
+
+**Commit:** 9710f627575539d9d58e32a1ef381b8a2c9d9187
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
