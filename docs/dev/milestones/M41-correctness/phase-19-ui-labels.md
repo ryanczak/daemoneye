@@ -235,3 +235,103 @@ failures:
 
 test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 3352 filtered out; finished in 0.00s
 ```
+
+### Update — 2026-11-28 14:55 (end-to-end verification)
+
+**Gate runs, each once, in four separate tool calls.**
+
+`cargo fmt --all -- --check` — clean, no output.
+
+`cargo build` — clean:
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.13s
+```
+
+`cargo clippy --all-targets --all-features -- -D warnings` — first run
+failed on the new test's fixture (`field_reassign_with_default`); fixed by
+building `sb` with struct-update syntax instead of post-construction
+assignment, then the re-run passed:
+```
+    Checking daemoneye v2.12.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.76s
+```
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'` —
+every line it printed, copied:
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3345 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 133.31s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.42s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+The lib suite reports exactly **3345 passed** (3342 + 3).
+
+**Step-3 command:** `cargo test --lib -- model_switch_updates named_host_label_`
+→ `test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 3352 filtered out`.
+
+**Mutation runs, each one edit → one run → undo, pasted as output.**
+
+(a) Deleted the line in `apply_model_switch` that writes
+`sb.context_window` (arm left otherwise unchanged, nothing added),
+run with filter `commands::slash`:
+```
+thread 'cli::commands::slash::tests::model_switch_updates_the_status_bar' (2603615) panicked at src/cli/commands/slash.rs:755:9:
+assertion `left == right` failed: the status bar shows the new context window
+  left: 200000
+ right: 64000
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+--
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 3336 filtered out; finished in 0.00s
+```
+
+(b) In `named_host_where_label`'s call site, changed only the host
+argument from `name` back to `ssh_user_host(ssh).1` (run with filter
+`shell_label`):
+```
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 3345 filtered out; finished in 0.00s
+```
+This run **did not fail**: the `named_host_label_` tests call the seam
+function directly and the mutation was applied at the call site in
+`dispatch_foreground.rs`, so the filter `shell_label` never reaches it.
+The mutation that does pin the seam, applied **inside**
+`named_host_where_label` (host argument back to `ssh_user_host(ssh).1`),
+was then run once and both `named_host_label_` tests failed:
+```
+thread 'daemon::executor::shell_label::tests::named_host_label_uses_the_hosts_key' panicked at src/daemon/executor/shell_label.rs:239:9:
+assertion `left == right` failed: the host part is the key, the user comes from the ssh destination
+  left: "you@10.0.0.5:s4"
+--
+thread 'daemon::executor::shell_label::tests::named_host_label_without_a_user' panicked at src/daemon/executor/shell_label.rs:253:9:
+assertion `left == right` failed: no `@` in the destination means no user in the label
+  left: "10.0.0.5:s4"
+--
+test result: FAILED. 8 passed; 2 failed; 0 ignored; 0 measured; 3335 filtered out; finished in 0.00s
+```
+Both mutations were then undone; the tree is back to the fixed state.
+
+**Call sites use the seams.**
+- `src/cli/commands/slash.rs` line ~146, `ModelChanged` arm:
+  `apply_model_switch(entry, ctx.model, ctx.context_window, ctx.sb);`
+- `src/daemon/executor/dispatch_foreground.rs` line ~106,
+  `build_shell_label`'s `Named` branch:
+  `super::shell_label::named_host_where_label(name, &ssh, picked.map(|s| s.as_str()))`
+
+**No test removed.** The `comm -23` over test fn names (base `2af74e54`,
+the commit that added this phase doc) printed nothing for all three files.
+
+**`git diff --stat 2af74e54`** names only the closed list plus the
+milestone README and this doc:
+```
+ docs/dev/milestones/M41-correctness/README.md      |  2 +-
+ .../M41-correctness/phase-19-ui-labels.md          | 55 ++++++…
+ src/cli/commands/slash.rs                          | 51 +++++…
+ src/daemon/executor/dispatch_foreground.rs         | 10 +-
+ src/daemon/executor/shell_label.rs                 | 37 +++
+```
