@@ -79,11 +79,11 @@ pub(super) async fn spawn_webhook_task(
             startup_config.webhook.port
         );
     }
-    tokio::spawn(crate::daemon::run_once("webhook", shutdown, async move {
-        if let Err(e) = crate::webhook::serve(listener, state).await {
-            log::error!("Webhook server exited: {}", e);
-        }
-    }));
+    tokio::spawn(crate::daemon::run_once(
+        "webhook",
+        shutdown,
+        crate::webhook::serve(listener, state),
+    ));
     Ok(())
 }
 

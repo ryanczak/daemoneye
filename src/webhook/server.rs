@@ -57,9 +57,9 @@ pub struct WebhookState {
     /// [`crate::bus::global`]; a test passes [`crate::daemon::notice_sinks::test_bus`]
     /// so its notices reach only its own sinks.
     pub bus: Arc<crate::bus::Bus>,
-    /// `(fingerprint, status)` → last-seen timestamp (seconds since UNIX
-    /// epoch). Status is part of the key so a status change is never a
-    /// duplicate.
+    /// Fingerprint → the latest status seen for it and when (seconds since
+    /// UNIX epoch). A repeat is a duplicate only with the same status inside
+    /// the window, so a status change is never one.
     pub dedup: Mutex<HashMap<String, (AlertStatus, u64)>>,
     /// Alert-name → last-analysis timestamp for rate-limiting AI analysis.
     pub rate_limit: Mutex<HashMap<String, u64>>,

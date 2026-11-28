@@ -46,12 +46,13 @@ pub(crate) fn now_secs_pub() -> u64 {
 }
 
 /// The dedup half of `process_alert`'s step 1 (M37 phase 01 extraction, for
-/// the function-length cap): clamp the window to 1–86400 s, discard an
-/// alert whose `(fingerprint, status)` pair was seen inside the window, and
-/// cap the map at 10,000 entries by evicting the oldest. The status is part
-/// of the key so a status change (firing → resolved, or back) is never a
-/// duplicate. Returns `true` when the alert is a duplicate (the caller
-/// returns immediately).
+/// the function-length cap): clamp the window to 1–86400 s, and discard an
+/// alert whose fingerprint was last seen inside the window **with the same
+/// status**. The map keeps each fingerprint's latest status and time, so a
+/// status change (firing → resolved, or back) is never a duplicate — keying
+/// on the pair would drop a re-fire after a resolve. The map is capped at
+/// 10,000 entries by evicting the oldest. Returns `true` when the alert is
+/// a duplicate (the caller returns immediately).
 fn is_duplicate(
     alert: &InternalAlert,
     dedup: &std::sync::Mutex<std::collections::HashMap<String, (AlertStatus, u64)>>,

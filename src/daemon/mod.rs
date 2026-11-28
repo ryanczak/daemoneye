@@ -205,53 +205,46 @@ where
 
 /// Run `fut` exactly once and never restart it (A3): the webhook task owns a
 /// listener that is consumed on the first run, so a restart would only log
-/// "listener was consumed" every 30 s forever. On an unexpected end (return,
-/// error, or panic) while the daemon is still up, log it at `error` and
-/// record one `task_exited` event naming the task and the reason. During
-/// shutdown, nothing is logged. A panic is captured, not propagated.
+/// "listener was consumed" every 30 s forever. When the task ends while the
+/// daemon is still up, log it once at `error` and record one `task_exited`
+/// event naming the task and the reason: `returned` for `Ok`, `error` for
+/// `Err` (with its message), `panic` for a panic (captured, not propagated).
+/// During shutdown, and for a task cancelled with the runtime, nothing is
+/// logged.
 pub async fn run_once(
     name: &'static str,
     shutdown: Arc<AtomicBool>,
-    fut: impl Future<Output = ()> + Send + 'static,
+    fut: impl Future<Output = anyhow::Result<()>> + Send + 'static,
 ) {
-    let handle = tokio::spawn(fut);
-    match handle.await {
-        Ok(()) => {
-            if !shutdown.load(Ordering::Relaxed) {
-                log::error!("Task '{}' returned unexpectedly — not restarting.", name);
-                log_event(
-                    "task_exited",
-                    serde_json::json!({ "task": name, "reason": "returned" }),
-                );
-            }
-        }
-        Err(e) if e.is_panic() => {
-            if !shutdown.load(Ordering::Relaxed) {
-                let payload = e.into_panic();
-                let msg = if let Some(s) = payload.downcast_ref::<&str>() {
-                    (*s).to_string()
-                } else if let Some(s) = payload.downcast_ref::<String>() {
-                    s.clone()
-                } else {
-                    "(non-string panic payload)".to_string()
-                };
-                log::error!("Task '{}' panicked: {} — not restarting.", name, msg);
-                log_event(
-                    "task_exited",
-                    serde_json::json!({ "task": name, "reason": "panic", "msg": msg }),
-                );
-            }
-        }
-        Err(e) => {
-            if !shutdown.load(Ordering::Relaxed) {
-                log::error!("Task '{}' failed: {} — not restarting.", name, e);
-                log_event(
-                    "task_exited",
-                    serde_json::json!({ "task": name, "reason": "error", "msg": e.to_string() }),
-                );
-            }
-        }
+    let outcome = tokio::spawn(fut).await;
+    if shutdown.load(Ordering::Relaxed) {
+        return;
     }
+    let (reason, msg) = match outcome {
+        Ok(Ok(())) => ("returned", None),
+        Ok(Err(e)) => ("error", Some(format!("{e:#}"))),
+        Err(e) if e.is_panic() => {
+            let payload = e.into_panic();
+            let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+                (*s).to_string()
+            } else if let Some(s) = payload.downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "(non-string panic payload)".to_string()
+            };
+            ("panic", Some(msg))
+        }
+        // Cancelled with the runtime: the daemon is going down.
+        Err(_) => return,
+    };
+    match &msg {
+        Some(m) => log::error!("Task '{name}' ended ({reason}): {m} — not restarting."),
+        None => log::error!("Task '{name}' ended ({reason}) — not restarting."),
+    }
+    log_event(
+        "task_exited",
+        serde_json::json!({ "task": name, "reason": reason, "msg": msg }),
+    );
 }
 
 /// Detect the tmux session the daemon is running in, without creating one.
@@ -564,6 +557,7 @@ mod tests {
         let sd = Arc::clone(&shutdown);
         run_once("test-returned", Arc::clone(&shutdown), async move {
             cc.fetch_add(1, Ordering::SeqCst);
+            Ok(())
         })
         .await;
 
@@ -591,7 +585,10 @@ mod tests {
         let cc = Arc::clone(&call_count);
         run_once("test-panic", Arc::clone(&shutdown), async move {
             cc.fetch_add(1, Ordering::SeqCst);
-            panic!("deliberate test panic");
+            if cc.load(Ordering::SeqCst) > 0 {
+                panic!("deliberate test panic");
+            }
+            Ok(())
         })
         .await;
 
@@ -602,6 +599,30 @@ mod tests {
             call_count.load(Ordering::SeqCst),
             1,
             "a panicked task is polled exactly once and never restarted"
+        );
+    }
+
+    /// A task that ends in an error, as a failed `serve` does, is recorded
+    /// once as `"reason": "error"`, not as a plain return (bug-09-1).
+    #[tokio::test(start_paused = true)]
+    async fn run_once_reports_an_error_as_error() {
+        let (_home, _dir) = crate::test_home();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        run_once("test-error", Arc::clone(&shutdown), async move {
+            Err(anyhow::anyhow!("accept failed"))
+        })
+        .await;
+
+        let mut reasons = Vec::new();
+        crate::daemon::utils::for_each_event_between(None, None, &mut |v| {
+            if v["event"] == "task_exited" && v["task"] == "test-error" {
+                reasons.push(v["reason"].as_str().unwrap_or("").to_string());
+            }
+        });
+        assert_eq!(
+            reasons,
+            vec!["error".to_string()],
+            "one task_exited record, reason error"
         );
     }
 
