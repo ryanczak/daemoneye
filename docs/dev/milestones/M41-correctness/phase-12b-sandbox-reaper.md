@@ -1,7 +1,7 @@
 # Phase 12b — sandbox-reaper
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-27
 **Depends on:** 12
 **Estimated diff:** ~170 lines
@@ -183,3 +183,63 @@ assertion. Only its call changes, to pass a probe that always answers
 ## Update Log
 
 <!-- entries below this line -->
+
+### Update — 2026-11-28 05:49 (started)
+
+Work on phase 12b has begun.
+
+**Breakdown (task 1):**
+
+1. Red: add `reap_keeps_a_failed_removal_for_the_next_pass` against today's
+   `reap_idle_in` signature (`&HashSet::new()`), run it once, paste the red
+   run here.
+2. Production fix in `chat_sandbox.rs`:
+   a. Add `static CHAT_SANDBOX_LIFECYCLE: tokio::sync::Mutex<()> =
+      tokio::sync::Mutex::const_new(());`.
+   b. Change `reap_idle_in`'s `live: &HashSet<String>` to
+      `in_use: &(dyn Fn(&str) -> bool + Send + Sync)`; the check moves under
+      the lifecycle lock, immediately before each teardown: stamp present and
+      at least `CHAT_SANDBOX_IDLE_GRACE_SECS` old, and the probe says not
+      in use. Stamps leave the map only on `Teardown::Removed`; on
+      `StoppedOnly`/`Failed` the stamp stays for the next pass.
+   c. `reap_idle_chat_sandboxes` passes a probe reading `reg` via
+      `with_shells`; its signature and its `startup_tasks.rs` caller stay.
+   d. `ensure_chat_sandbox` holds the lifecycle lock from before
+      `ensure_sandbox` until after the stamp is written.
+3. Update the first test to the new signature; add the three race tests
+   (`reap_skips_a_sandbox_restamped_before_its_teardown`,
+   `reap_skips_a_sandbox_a_shell_took_before_its_teardown`,
+   `ensure_chat_sandbox_waits_for_the_lifecycle_lock`); run
+   `cargo test --lib -- reap_ ensure_chat_sandbox` — all pass.
+4. Mutations A and B, each run once, pasted, undone.
+5. Acceptance-criteria commands (comm no-test-removed check, `git diff
+   --stat` closed-file check, lib suite = 3304 passed).
+6. Gates: fmt / build / clippy / test, four separate calls; evidence entry;
+   commit.
+
+**Red run (edit-order step 2, verbatim from the tool result):**
+
+```
+running 1 test
+test daemon::executor::chat_sandbox::tests::reap_keeps_a_failed_removal_for_the_next_pass ... FAILED
+
+failures:
+
+---- daemon::executor::chat_sandbox::tests::reap_keeps_a_failed_removal_for_the_next_pass stdout ----
+
+thread 'daemon::executor::chat_sandbox::tests::reap_keeps_a_failed_removal_for_the_next_pass' (1976697) panicked at src/daemon/executor/chat_sandbox.rs:352:9:
+a failed removal keeps its stamp so the next pass tries again
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+ (x2)
+failures:
+    daemon::executor::chat_sandbox::tests::reap_keeps_a_failed_removal_for_the_next_pass
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3310 filtered out; finished in 0.00s
+```
+
+The red is the dropped stamp: today's `reap_idle_in` removes the stamp in its
+selection critical section regardless of the teardown's outcome, so the
+assertion `a failed removal keeps its stamp so the next pass tries again`
+panics (and the second pass then finds no stamp to retry, failing the same
+assertion again on the retry's `contains_key` — the `(x2)` tail is the
+test's two panics, not two runs).
