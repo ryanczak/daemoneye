@@ -2,7 +2,7 @@ use super::catchup::is_valid_pane_id;
 use crate::agents::merge_runbook_ghost_config;
 use crate::config::Config;
 use crate::config::default_socket_path;
-use crate::daemon::ghost::{GhostManager, check_ghost_capacity, trigger_ghost_turn};
+use crate::daemon::ghost::{GhostManager, reserve_ghost_slot, trigger_ghost_turn};
 use crate::daemon::run::RunId;
 use crate::daemon::run::resume_plan;
 use crate::daemon::session::*;
@@ -563,14 +563,14 @@ where
             return send_response_split(tx, Response::Ok).await;
         }
     };
-    if !check_ghost_capacity(config) {
+    let Some(slot) = reserve_ghost_slot(config) else {
         send_response_split(
             tx,
             Response::SystemMsg("resume: ghost concurrency limit reached".to_string()),
         )
         .await?;
         return send_response_split(tx, Response::Ok).await;
-    }
+    };
     let rb = match load_runbook(&plan.runbook) {
         Ok(rb) => rb,
         Err(e) => {
@@ -590,6 +590,7 @@ where
         &plan.seed,
         crate::daemon::GhostTrigger::Interactive,
         config.approvals.ghost_commands,
+        slot,
     )
     .await
     {

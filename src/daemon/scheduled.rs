@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::daemon::ghost::{GhostManager, check_ghost_capacity, trigger_ghost_turn};
+use crate::daemon::ghost::{GhostManager, reserve_ghost_slot, trigger_ghost_turn};
 use crate::daemon::run::{Briefing, RunId, RunKind, RunLogGuard, RunState};
 use crate::daemon::session::*;
 use crate::daemon::utils::*;
@@ -380,7 +380,7 @@ async fn run_scheduled_ghost_job(
     cache: &Arc<crate::tmux::cache::SessionCache>,
     bus: &crate::bus::Bus,
 ) {
-    if !check_ghost_capacity(config) {
+    let Some(slot) = reserve_ghost_slot(config) else {
         log::warn!(
             "Scheduled ghost job '{}': skipped — concurrency limit ({}) reached",
             job.name,
@@ -401,7 +401,7 @@ async fn run_scheduled_ghost_job(
             Some("ghost concurrency limit reached".to_string()),
         );
         return;
-    }
+    };
 
     let alert_msg = format!(
         "Scheduled job '{}' fired ({})",
@@ -429,6 +429,7 @@ async fn run_scheduled_ghost_job(
         &alert_msg,
         crate::daemon::GhostTrigger::Scheduled,
         config.approvals.ghost_commands,
+        slot,
     )
     .await
     {

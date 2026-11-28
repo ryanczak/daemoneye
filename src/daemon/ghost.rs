@@ -131,16 +131,16 @@ async fn write_mailbox_on_exit(
     }
 }
 
-/// Return `true` if another ghost shell may be started without exceeding the
-/// configured concurrency limit.
-///
-/// A `max_concurrent_ghosts` of 0 disables the cap entirely (always returns `true`).
-pub fn check_ghost_capacity(config: &crate::config::Config) -> bool {
-    let max = config.ghost.max_concurrent_ghosts;
-    if max == 0 {
-        return true;
-    }
-    crate::daemon::stats::get_ghosts_active() < max
+/// Reserve a ghost concurrency slot on the process-wide metrics, honouring
+/// `max_concurrent_ghosts` (0 disables the cap). `None` means the cap is
+/// reached and the ghost must be skipped.
+pub fn reserve_ghost_slot(
+    config: &crate::config::Config,
+) -> Option<crate::daemon::stats::GhostSlot> {
+    crate::daemon::stats::GhostSlot::try_claim(
+        crate::daemon::stats::global().clone(),
+        config.ghost.max_concurrent_ghosts,
+    )
 }
 
 /// Resolve a ghost's `ssh_target` against `[hosts]` and record the outcome.
@@ -220,6 +220,7 @@ impl GhostManager {
         trigger: GhostTrigger,
         // Seed from config.approvals.ghost_commands — OR-ed with per-runbook frontmatter.
         ghost_commands_default: bool,
+        slot: crate::daemon::stats::GhostSlot,
     ) -> Result<String> {
         Self::start_session_with_config(
             sessions,
@@ -228,6 +229,7 @@ impl GhostManager {
             alert_msg,
             trigger,
             ghost_commands_default,
+            slot,
         )
         .await
     }
@@ -237,6 +239,13 @@ impl GhostManager {
     /// Used when an agent config or runbook `agent:` field overrides the
     /// runbook's own ghost config. The `ghost_config` parameter is the
     /// fully merged config (runbook + agent, with runbook winning conflicts).
+    ///
+    /// `slot` is the concurrency slot the caller reserved before calling; on
+    /// success it is committed to the started run (whose own `GhostSlot`
+    /// then releases it), and on error it is dropped, releasing the slot.
+    // The slot parameter makes the capacity reservation a compile-time
+    // requirement — dropping it would reintroduce the check-then-act race.
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_session_with_config(
         sessions: SessionStore,
         runbook: &Runbook,
@@ -244,6 +253,7 @@ impl GhostManager {
         alert_msg: &str,
         trigger: GhostTrigger,
         ghost_commands_default: bool,
+        slot: crate::daemon::stats::GhostSlot,
     ) -> Result<String> {
         let alert_name = &runbook.name;
 
@@ -299,7 +309,7 @@ impl GhostManager {
             store.insert(session_id.clone(), entry);
         });
 
-        crate::daemon::stats::inc_ghosts_launched();
+        slot.commit();
 
         log::info!(
             "Ghost Shell started: {} (alert: {}, trigger: {})",
@@ -1066,22 +1076,6 @@ mod tests {
     }
 
     #[test]
-    fn capacity_zero_disables_cap() {
-        let mut config = crate::config::Config::default();
-        config.ghost.max_concurrent_ghosts = 0;
-        // Even with many active ghosts, should always allow.
-        assert!(check_ghost_capacity(&config));
-    }
-
-    #[test]
-    fn capacity_allows_when_under_limit() {
-        let mut config = crate::config::Config::default();
-        config.ghost.max_concurrent_ghosts = 100; // very high ceiling
-        // Active count starts at 0, so we're well under the limit.
-        assert!(check_ghost_capacity(&config));
-    }
-
-    #[test]
     fn ghost_run_kind_names_the_runbook_and_a_webhook_trigger() {
         let kind = ghost_run_kind(Some("investigate-disk"), None, None, GhostTrigger::Webhook);
         assert_eq!(
@@ -1599,6 +1593,8 @@ mod tests {
             alert_msg,
             GhostTrigger::Webhook,
             false,
+            crate::daemon::stats::GhostSlot::try_claim(crate::daemon::stats::global().clone(), 0)
+                .unwrap(),
         )
         .await
         .expect("webhook ghost starts");
@@ -1608,6 +1604,8 @@ mod tests {
             alert_msg,
             GhostTrigger::Scheduled,
             false,
+            crate::daemon::stats::GhostSlot::try_claim(crate::daemon::stats::global().clone(), 0)
+                .unwrap(),
         )
         .await
         .expect("scheduled ghost starts");

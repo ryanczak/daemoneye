@@ -561,7 +561,7 @@ fn spawn_webhook_ghost(
     state: &WebhookState,
 ) -> bool {
     let snapshot = state.config.current();
-    if !crate::daemon::ghost::check_ghost_capacity(&snapshot) {
+    let Some(slot) = crate::daemon::ghost::reserve_ghost_slot(&snapshot) else {
         log::warn!(
             "Webhook: ghost shell skipped for '{}' — concurrency limit ({}) reached",
             alert_name,
@@ -577,7 +577,7 @@ fn spawn_webhook_ghost(
             ),
         );
         return false;
-    }
+    };
     log::info!("Webhook: triggering Ghost Shell for '{}'", alert_name);
     let sessions = state.sessions.clone();
     let alert_msg = alert_msg.to_string();
@@ -596,6 +596,7 @@ fn spawn_webhook_ghost(
             &alert_msg,
             crate::daemon::GhostTrigger::Webhook,
             config_clone.approvals.ghost_commands,
+            slot,
         )
         .await
         {

@@ -165,16 +165,16 @@ pub async fn spawn_ghost(
     spawn_depth: u8,
     parent_job_id: Option<&str>,
 ) -> anyhow::Result<ToolCallOutcome> {
-    use crate::daemon::ghost::check_ghost_capacity;
+    use crate::daemon::ghost::reserve_ghost_slot;
 
     let spawn_config = crate::config::current();
-    if !check_ghost_capacity(&spawn_config) {
+    let Some(slot) = reserve_ghost_slot(&spawn_config) else {
         return Ok(ToolCallOutcome::Result(format!(
             "Cannot spawn ghost shell: concurrency limit ({}) reached. \
              Wait for an active ghost to complete before spawning another.",
             spawn_config.ghost.max_concurrent_ghosts
         )));
-    }
+    };
 
     let rb = match crate::runbook::load_runbook(runbook) {
         Ok(rb) => rb,
@@ -247,12 +247,14 @@ pub async fn spawn_ghost(
         &spawn_config,
         rb.name.clone(),
         agent_name,
+        slot,
     )
     .await
 }
 
 /// Start the ghost session an already-validated spawn config describes: no
 /// policy decision happens here, only the session start and its bookkeeping.
+#[allow(clippy::too_many_arguments)]
 async fn start_spawn_session(
     rb: &crate::runbook::Runbook,
     ghost_config: crate::ipc::GhostConfig,
@@ -261,6 +263,7 @@ async fn start_spawn_session(
     spawn_config: &crate::config::Config,
     rb_name: String,
     agent_name: Option<&str>,
+    slot: crate::daemon::stats::GhostSlot,
 ) -> anyhow::Result<ToolCallOutcome> {
     use crate::daemon::ghost::GhostManager;
     use crate::webhook::{GhostEvent, publish_ghost_event};
@@ -277,6 +280,7 @@ async fn start_spawn_session(
         message,
         trigger,
         spawn_config.approvals.ghost_commands,
+        slot,
     )
     .await
     {

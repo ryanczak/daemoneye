@@ -1,7 +1,7 @@
 # Phase 13 — ghost-capacity
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-27
 **Depends on:** 12b
 **Estimated diff:** ~180 lines
@@ -194,3 +194,119 @@ errors.
 ## Update Log
 
 <!-- entries below this line -->
+
+### Update — 2026-11-28 06:50 (started)
+
+Work on phase 13 has begun: `Status:` flipped to `in-progress` and the
+milestone README row updated to match.
+
+**Task breakdown:**
+
+1. **stats.rs — atomic slot reservation.** Add `GhostSlot::try_claim(metrics,
+   max) -> Option<GhostSlot>` using a `fetch_update` loop on the `active`
+   counter (capped increment; `max == 0` always claims), `GhostSlot::commit`
+   (hands the slot to the run, releasing nothing), and `reserve_ghost_slot`
+   in `ghost.rs` (on process-wide metrics, replacing `check_ghost_capacity`).
+   Write the four `ghost_slot_*` tests (`refuses_past_the_cap`,
+   `zero_max_is_unlimited`, `is_atomic_under_contention`,
+   `commit_hands_the_slot_to_the_run`) on local metrics. Run
+   `cargo test --lib ghost_slot_` — all pass.
+2. **Signature change + compiler-guided call-site sweep.** Add the
+   `slot: GhostSlot` last parameter to `start_session_with_config` (removing
+   its `inc_ghosts_launched()` call; slot is moved into the run on success —
+   `commit` — and dropped on error) and to the `start_session` wrapper.
+   Follow compiler errors to each call site: `spawn_webhook_ghost` (move the
+   slot into the spawned task), `run_scheduled_ghost_job`, the resume
+   handler, and `spawn_ghost` → `start_spawn_session`. Each site reserves
+   where it checks today and keeps the skip message / event / `mark_done`
+   on `None`. Delete `check_ghost_capacity` and its two tests
+   (`capacity_zero_disables_cap`, `capacity_allows_when_under_limit`).
+   Update the CLAUDE.md "Concurrency cap" bullet.
+3. **Acceptance criteria.** Mutation A (`try_claim` ignores `max`) and
+   Mutation B (`commit` releases) each run once, pasted as output; both
+   greps print 0; comm test-removal check prints only the two expected
+   removals.
+4. **Gates + evidence.** `cargo fmt --all`, `cargo build`,
+   `cargo clippy --all-targets --all-features -- -D warnings`,
+   `cargo test`, each run once in a separate tool call; paste per-suite
+   `test result:` lines into a new Update Log entry; commit.
+
+### Update — 2026-11-28 07:10 (end-to-end verification)
+
+**All four tests pass:**
+
+```
+test daemon::stats::tests::ghost_slot_commit_hands_the_slot_to_the_run ... ok
+test daemon::stats::tests::ghost_slot_drop_unfinished_releases_as_failed ... ok
+test daemon::stats::tests::ghost_slot_finish_failed_releases_once ... ok
+test daemon::stats::tests::ghost_slot_try_claim_refuses_past_the_cap ... ok
+test daemon::stats::tests::ghost_slot_finish_completed_releases_once ... ok
+test daemon::stats::tests::ghost_slot_try_claim_zero_max_is_unlimited ... ok
+test daemon::stats::tests::ghost_slot_try_claim_is_atomic_under_contention ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 3310 filtered out; finished in 0.07s
+```
+
+**Mutation A** — `try_claim` made to ignore `max` (`let max = 0;` injected
+after the signature; the `max` parameter renamed `_max`):
+
+```
+thread 'daemon::stats::tests::ghost_slot_try_claim_refuses_past_the_cap' (2031536) panicked at src/daemon/stats.rs:837:9:
+a third claim is refused at the cap
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+ (x2)
+failures:
+    daemon::stats::tests::ghost_slot_try_claim_refuses_past_the_cap
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3316 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`
+```
+
+(Undoing it broke the build with the mutation's leftover rename still in
+place, which the compiler flagged as `cannot find value max`; fixed by
+restoring the original signature. Mutation undone — final code has the
+capped `fetch_update`.)
+
+**Mutation B** — `commit` made to release the slot
+(`self.finish(GhostEnd::Completed)` instead of `mem::forget`):
+
+```
+assertion `left == right` failed: commit releases nothing — the run holds the slot
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+ (x2)
+failures:
+    daemon::stats::tests::ghost_slot_commit_hands_the_slot_to_the_run
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3316 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`
+```
+
+Mutation undone; `git diff --stat` after the undo names only the closed
+file list plus the milestone README and this doc.
+
+**No check-then-act left:**
+
+```
+$ grep -rn 'check_ghost_capacity' src CLAUDE.md | wc -l
+0
+$ grep -rn 'inc_ghosts_launched()' src/daemon/ghost.rs | wc -l
+0
+```
+
+**Only the two expected tests removed:**
+
+```
+fn capacity_allows_when_under_limit
+fn capacity_zero_disables_cap
+```
+
+**Counts:** the lib suite reports exactly `3307 passed; 0 failed` (3305 + 4 − 2),
+with the other suites at 2/6/19/16/45/13/8/8/0 passed — all green.
+
+**Four gates** (each run once, separate tool calls): `cargo fmt --all` clean;
+`cargo build` `Finished dev profile`; `cargo clippy --all-targets
+--all-features -- -D warnings` `Finished dev profile`; `cargo test` all
+suites `ok` (lib `3307 passed; 0 failed; 10 ignored`).

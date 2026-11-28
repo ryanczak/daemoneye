@@ -439,6 +439,34 @@ impl GhostSlot {
         }
     }
 
+    /// Claim a new slot on `metrics` only if `active < max`, in one atomic
+    /// step. `max == 0` disables the cap and always claims.
+    pub fn try_claim(metrics: Arc<DaemonMetrics>, max: usize) -> Option<Self> {
+        if max == 0 {
+            metrics.ghosts.inc_launched();
+            return Some(Self {
+                metrics: Some(metrics),
+            });
+        }
+        metrics
+            .ghosts
+            .active
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+                (v < max).then_some(v + 1)
+            })
+            .ok()?;
+        metrics.ghosts.launched.fetch_add(1, Ordering::Relaxed);
+        Some(Self {
+            metrics: Some(metrics),
+        })
+    }
+
+    /// Hand the slot to the started run. Releases nothing — the run's own
+    /// `GhostSlot::held()` takes the slot over and releases it.
+    pub fn commit(self) {
+        std::mem::forget(self);
+    }
+
     /// Take ownership of an already-launched slot on `metrics`.
     pub fn for_metrics(metrics: Arc<DaemonMetrics>) -> Self {
         Self {
@@ -798,5 +826,78 @@ mod tests {
             1,
             "a slot dropped without finishing releases exactly once, as Failed"
         );
+    }
+
+    #[test]
+    fn ghost_slot_try_claim_refuses_past_the_cap() {
+        let m = Arc::new(DaemonMetrics::new());
+        let a = GhostSlot::try_claim(m.clone(), 2).expect("first claim under cap");
+        let b = GhostSlot::try_claim(m.clone(), 2).expect("second claim fills the cap");
+        assert!(
+            GhostSlot::try_claim(m.clone(), 2).is_none(),
+            "a third claim is refused at the cap"
+        );
+        assert_eq!(m.ghosts.active(), 2);
+        drop(a);
+        assert!(
+            GhostSlot::try_claim(m.clone(), 2).is_some(),
+            "a released slot frees capacity for a new claim"
+        );
+        drop(b);
+    }
+
+    #[test]
+    fn ghost_slot_try_claim_zero_max_is_unlimited() {
+        let m = Arc::new(DaemonMetrics::new());
+        let slots: Vec<_> = (0..5)
+            .map(|_| GhostSlot::try_claim(m.clone(), 0).expect("max == 0 always claims"))
+            .collect();
+        assert_eq!(m.ghosts.active(), 5, "max == 0 disables the cap entirely");
+        for slot in slots {
+            slot.finish(GhostEnd::Completed);
+        }
+    }
+
+    #[test]
+    fn ghost_slot_try_claim_is_atomic_under_contention() {
+        for _ in 0..200 {
+            let m = Arc::new(DaemonMetrics::new());
+            let barrier = Arc::new(std::sync::Barrier::new(16));
+            let mut handles = Vec::new();
+            for _ in 0..16 {
+                let m = m.clone();
+                let barrier = barrier.clone();
+                handles.push(std::thread::spawn(move || {
+                    barrier.wait();
+                    GhostSlot::try_claim(m, 3)
+                }));
+            }
+            let claimed: Vec<_> = handles
+                .into_iter()
+                .filter_map(|h| h.join().expect("claim thread does not panic"))
+                .collect();
+            assert_eq!(claimed.len(), 3, "exactly 3 of 16 contenders win");
+            assert_eq!(m.ghosts.active(), 3);
+            for slot in claimed {
+                slot.finish(GhostEnd::Completed);
+            }
+        }
+    }
+
+    #[test]
+    fn ghost_slot_commit_hands_the_slot_to_the_run() {
+        let m = Arc::new(DaemonMetrics::new());
+        let slot = GhostSlot::try_claim(m.clone(), 3).expect("claim under cap");
+        assert_eq!(m.ghosts.active(), 1);
+        slot.commit();
+        assert_eq!(
+            m.ghosts.active(),
+            1,
+            "commit releases nothing — the run holds the slot"
+        );
+        let run_slot = GhostSlot::for_metrics(m.clone());
+        run_slot.finish(GhostEnd::Completed);
+        assert_eq!(m.ghosts.active(), 0);
+        assert_eq!(m.ghosts.completed(), 1);
     }
 }
