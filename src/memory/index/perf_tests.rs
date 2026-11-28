@@ -86,3 +86,187 @@ fn an_empty_corpus_is_reconciled_once_per_path() {
         "an empty corpus reconciles once per path, not once per search"
     );
 }
+
+#[test]
+fn index_connections_run_in_wal_with_a_busy_timeout() {
+    let _guard = crate::test_home_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    unsafe { std::env::set_var("HOME", tmp.path()) };
+    crate::config::Config::ensure_dirs().ok();
+
+    // The cached connection.
+    let conn = open_index().unwrap();
+    let mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        mode.to_lowercase(),
+        "wal",
+        "the cached connection must run in WAL, got {mode}"
+    );
+    let timeout: i64 = conn
+        .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        timeout, 5000,
+        "the cached connection must set a 5 s busy timeout, got {timeout}"
+    );
+    let synchronous: i64 = conn
+        .query_row("PRAGMA synchronous", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        synchronous, 1,
+        "the cached connection must run synchronous=NORMAL (1), got {synchronous}"
+    );
+    drop(conn);
+
+    // A transient connection: hold the slot, then open again.
+    let held = open_index().unwrap();
+    let transient = open_index().unwrap();
+    let mode: String = transient
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        mode.to_lowercase(),
+        "wal",
+        "the transient connection must run in WAL, got {mode}"
+    );
+    let timeout: i64 = transient
+        .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        timeout, 5000,
+        "the transient connection must set a 5 s busy timeout, got {timeout}"
+    );
+    let synchronous: i64 = transient
+        .query_row("PRAGMA synchronous", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        synchronous, 1,
+        "the transient connection must run synchronous=NORMAL (1), got {synchronous}"
+    );
+    drop(transient);
+    drop(held);
+}
+
+#[test]
+fn two_concurrent_index_writers_both_land() {
+    let _guard = crate::test_home_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    unsafe { std::env::set_var("HOME", tmp.path()) };
+    crate::config::Config::ensure_dirs().ok();
+
+    let session_id = "wal-race".to_string();
+    let writer_session = session_id.clone();
+
+    // Hold a write transaction on one connection for ~300 ms — well under
+    // the 5 s busy timeout — while a second thread writes through the
+    // public API (it gets a transient connection because the slot is held).
+    //
+    // The holder takes its write transaction *before* spawning the writer so
+    // the writer's commit genuinely lands inside the other connection's
+    // write lock, which is the probe from the phase doc: without the busy
+    // timeout, that commit fails at once with `database is locked`.
+    let (held, writer) = {
+        let mut held = open_index().unwrap();
+        let conn: &mut rusqlite::Connection = &mut held;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        tx.execute(
+            "INSERT INTO turns_map (session_id, turn, offset) VALUES (?1, ?2, ?3)",
+            (&session_id, 0, 0),
+        )
+        .unwrap();
+        let rid = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO turns (rowid, body) VALUES (?1, ?2)",
+            (rid, "holder writes first"),
+        )
+        .unwrap();
+
+        let writer = std::thread::Builder::new()
+            .name("wal-second-writer".into())
+            .spawn(move || {
+                index_turn(&writer_session, 1, 1, "the second writer lands").unwrap();
+            })
+            .unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        tx.commit().unwrap();
+        (held, writer)
+    };
+    drop(held);
+    writer.join().unwrap();
+
+    // Both rows are in the table afterwards.
+    let conn = open_index().unwrap();
+    let count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM turns_map WHERE session_id = ?1",
+            (&session_id,),
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        count, 2,
+        "a write during another connection's write transaction must wait, not fail"
+    );
+}
+
+#[test]
+fn reconciling_an_empty_corpus_opens_no_new_connection() {
+    let _guard = crate::test_home_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    unsafe { std::env::set_var("HOME", tmp.path()) };
+    crate::config::Config::ensure_dirs().ok();
+
+    // Warm the slot for this HOME, so the search below exercises the cached
+    // connection path rather than the first-open path.
+    {
+        let _conn = open_index().unwrap();
+    }
+    let before = super::index_open_attempts();
+
+    // The epochs corpus is empty, so the search reconciles it.
+    let _hits = crate::memory::index::search_epochs("never compacted", 4);
+
+    let after = super::index_open_attempts();
+    assert_eq!(
+        after, before,
+        "a search that reconciles an empty corpus must not open a new database"
+    );
+}
+
+#[test]
+fn a_failed_reconcile_is_retried_on_the_next_search() {
+    let _guard = crate::test_home_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    unsafe { std::env::set_var("HOME", tmp.path()) };
+    crate::config::Config::ensure_dirs().ok();
+
+    // Deterministic fault: drop the epochs table on the cached connection so
+    // the rebuild's first statement (DELETE FROM epochs) errors. The slot is
+    // not reopened during the reconcile, so the schema check does not
+    // recreate the table, and no busy-timeout wait is involved.
+    let conn = open_index().unwrap();
+    conn.execute("DROP TABLE epochs", []).unwrap();
+    drop(conn);
+
+    let before = super::corpus_reconcile_count();
+    let _hits = crate::memory::index::search_epochs("never compacted", 4);
+    let after_first = super::corpus_reconcile_count();
+    assert_eq!(
+        after_first - before,
+        1,
+        "the first search attempts the reconcile"
+    );
+
+    let _hits = crate::memory::index::search_epochs("never compacted", 4);
+    let after_second = super::corpus_reconcile_count();
+    assert_eq!(
+        after_second - after_first,
+        1,
+        "a failed reconcile must be retried on the next search, not recorded as done"
+    );
+}

@@ -10,7 +10,7 @@ M41 Correctness & reliability
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
 **Active phase:** M42 phase 01, sqlite-wal
-([`phase-01-sqlite-wal.md`](milestones/M42-performance/phase-01-sqlite-wal.md)), todo.
+([`phase-01-sqlite-wal.md`](milestones/M42-performance/phase-01-sqlite-wal.md)), in-progress.
 
 **M41 phases:** all 27 done. The second 20-run
 check, after phase 22, passed 20 of 20.

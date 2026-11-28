@@ -159,14 +159,37 @@ pub fn open_index() -> Result<IndexConn> {
     Ok(IndexConn(Held::Cached(guard)))
 }
 
+/// The busy timeout every index connection waits on a locked database before
+/// giving up: long enough to ride out another connection's write transaction
+/// (the CLI's `daemoneye reindex` is one), short enough that a stuck writer
+/// does not hang a search.
+const INDEX_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Open the database at `path` and bring its schema to `SCHEMA_VERSION`.
 /// Every index database this process opens comes through here, which is
 /// what the test-only open counter counts.
+///
+/// The pragmas are set before the schema check and the busy timeout before
+/// the journal-mode switch, so switching to WAL waits for another
+/// connection's lock rather than failing at once.
 fn open_at(path: &std::path::Path) -> Result<rusqlite::Connection> {
     #[cfg(test)]
     attempts_slot().fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let conn = rusqlite::Connection::open(path)
         .with_context(|| format!("opening index database {}", path.display()))?;
+    conn.busy_timeout(INDEX_BUSY_TIMEOUT)
+        .with_context(|| "setting index busy timeout")?;
+    let mode: String = conn
+        .pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))
+        .with_context(|| "setting index journal_mode to WAL")?;
+    if !mode.eq_ignore_ascii_case("wal") {
+        anyhow::bail!(
+            "index database at {} runs in journal mode {mode:?}, not wal",
+            path.display()
+        );
+    }
+    conn.pragma_update(None, "synchronous", "NORMAL")
+        .with_context(|| "setting index synchronous to NORMAL")?;
     ensure_schema(&conn)?;
     Ok(conn)
 }
@@ -356,49 +379,57 @@ fn open_and_reconcile_if_empty(table: &str) -> Option<IndexConn> {
     if done {
         return open_index().ok();
     }
-    let conn = match open_index() {
-        Ok(c) => c,
+    let count_sql = format!("SELECT count(*) FROM {table}");
+    {
+        let conn = match open_index() {
+            Ok(c) => c,
+            Err(e) => {
+                log::warn!("memory index open failed: {e:#}");
+                return None;
+            }
+        };
+        let count: i64 = conn.query_row(&count_sql, [], |r| r.get(0)).unwrap_or(0);
+        if count != 0 {
+            return Some(conn);
+        }
+        // `conn` drops here, before the reconcile: `reconcile_corpus` opens
+        // its own, and holding this one would make that open transient (and
+        // double the schema check) for every search on an empty corpus.
+    }
+    let Some(corpus) = Corpus::from_table(table) else {
+        log::warn!(
+            "table '{}' is not a recognised corpus — skipping reconcile",
+            table
+        );
+        return open_index().ok();
+    };
+    let result = reconcile_corpus(corpus);
+    let reconcile_ok = result.is_ok();
+    if let Err(e) = result {
+        log::warn!("memory index reconcile failed: {e:#}");
+    }
+    // Re-open because reconcile may have dropped and recreated the DB
+    let reopened = match open_index() {
+        Ok(c) => Some(c),
         Err(e) => {
-            log::warn!("memory index open failed: {e:#}");
-            return None;
+            log::warn!("memory index re-open after reconcile failed: {e:#}");
+            None
         }
     };
-
-    let count_sql = format!("SELECT count(*) FROM {table}");
-    let count: i64 = conn.query_row(&count_sql, [], |r| r.get(0)).unwrap_or(0);
-    if count == 0 {
-        let Some(corpus) = Corpus::from_table(table) else {
-            log::warn!(
-                "table '{}' is not a recognised corpus — skipping reconcile",
-                table
-            );
-            return Some(conn);
-        };
-        if let Err(e) = reconcile_corpus(corpus) {
-            log::warn!("memory index reconcile failed: {e:#}");
+    // Still empty after a *successful* rebuild (never-compacted epochs):
+    // mark the (path, table) done so a later turn does not build it again.
+    // A failed reconcile is left unrecorded so the next search retries the
+    // rebuild.
+    if reconcile_ok && let Some(c) = reopened.as_ref() {
+        let still: i64 = c.query_row(&count_sql, [], |r| r.get(0)).unwrap_or(0);
+        if still == 0 {
+            reconciled_empty()
+                .lock()
+                .unwrap_or_log()
+                .insert((path, table.to_string()));
         }
-        // Re-open because reconcile may have dropped and recreated the DB
-        let reopened = match open_index() {
-            Ok(c) => Some(c),
-            Err(e) => {
-                log::warn!("memory index re-open after reconcile failed: {e:#}");
-                None
-            }
-        };
-        // Still empty after the rebuild (never-compacted epochs): mark the
-        // (path, table) done so a later turn does not build it again.
-        if let Some(c) = reopened.as_ref() {
-            let still: i64 = c.query_row(&count_sql, [], |r| r.get(0)).unwrap_or(0);
-            if still == 0 {
-                reconciled_empty()
-                    .lock()
-                    .unwrap_or_log()
-                    .insert((path, table.to_string()));
-            }
-        }
-        return reopened;
     }
-    Some(conn)
+    reopened
 }
 
 mod reconcile;
