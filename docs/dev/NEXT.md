@@ -6,8 +6,8 @@ signed off by the PE 2026-11-27. Then M42 Performance and M43
 Architecture, then the MCP surface (M44) and Knowledge (M45). M40 (Security
 hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
-**Active phase:** [phase 14 input-decoding](milestones/M41-correctness/phase-14-input-decoding.md)
-(C11 C17 C23c), `done`, drafted 2026-11-27.
+**Active phase:** [phase 15 wrapping](milestones/M41-correctness/phase-15-wrapping.md)
+(C23a C23b), `todo`, drafted 2026-11-27. Phase 15b, chat-reset (C23d C23e), is drafted next.
 - Phase 01, test-hazards: done (escalated). Closed Q9, Q10 and Q11.
 - Phase 02, gate-blind-spots: done (approved_after_1). Closed Q4 and Q5.
 - Phase 03, circuit-breaker: done (escalated after 2 bounces). Closed C7.
@@ -24,6 +24,7 @@ hardening) closed 2026-11-27 as `2.12.0`, pushed.
 - Phase 12, shell-leaks: done (approved_first_try). Closed C20.
 - Phase 12b, sandbox-reaper: done (escalated: a bounce taken over). Closed C19.
 - Phase 13, ghost-capacity: done (escalated: a minor bounce taken over). Closed A4a.
+- Phase 14, input-decoding: done (approved_first_try). Closed C11, C17 and C23c.
 
 **Flake for a later test-hazards fix:**
 `ai::filter::reinit_tests::masking_reinit_applies_a_new_extra_pattern`

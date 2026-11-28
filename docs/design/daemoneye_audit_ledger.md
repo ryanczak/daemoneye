@@ -71,8 +71,8 @@ check confirmed all ten rows marked `yes`.
 | C20 | PTY/sandbox shell leaks when `await_ready` / `spawn_command` fails | `executor/shell_exec.rs`, `executor/bg_shell.rs` | M41 12 | yes (structure): the `ShellTarget::New` `await_ready` `?` and the `finish_start` `spawn_command` `?` return with the record in place; the other three spawn-then-ready paths roll back | act: M41 phase-12 |
 | C21 | `save_session` wipes existing `tags` and `parent` | `session_store.rs` | M41 06 | yes: probed 2026-11-27 — a meta with `tags=["db"]`, `parent="base"` re-saved as an update came back `tags=[]`, `parent=None` | act: M41 phase-06 |
 | C22 | `index_memory_file` indexes already-expired memories | `memory/index/mod.rs` | M41 16 | | |
-| C23a | `wrap_line` overflows on multi-span lines | `cli/render.rs` | M41 15 | | |
-| C23b | `InputLine` wraps by char count, not display width; whitespace desync | `cli/input/editor.rs` | M41 15 | | |
+| C23a | `wrap_line` overflows on multi-span lines | `cli/render.rs` | M41 15 | yes (structure): the break needs `!current.is_empty()`, so a new span's first char is appended to a full row (`"abc"`+`"def"` at 3 → `"abcd"`) | act: M41 phase-15 |
+| C23b | `InputLine` wraps by char count, not display width; whitespace desync | `cli/input/editor.rs` | M41 15 | yes (structure): `visual_lines` counts chars, not cells, and drops whitespace before `\n` and trailing whitespace that does not fit; the cursor maps walk by line length, so they desync | act: M41 phase-15 |
 | C23c | unchecked `u16` SGR mouse math; bracketed paste drops `[` | `cli/input/tty.rs` | M41 14 | yes (structure): `cb * 10 + d` on `u16` is unchecked and `cb as u8` truncates; the paste end check never pushes the `[` and drops the byte after a bare ESC | act: M41 phase-14 |
 | C23d | `/clear` and `/new` leave status bar, transcript and `held_presence` stale | `cli/commands/chat_loop.rs` | M41 15 | | |
 | C23e | `top_tui_loop` has no panic restore and enables raw mode before the guard | `cli/commands/top_tui_loop.rs` | M41 15 | | |

@@ -90,7 +90,8 @@ at drafting.
 | 12b | [sandbox-reaper](phase-12b-sandbox-reaper.md) — the chat sandbox reaper re-checks use under a lifecycle lock shared with `ensure_chat_sandbox`, and keeps failed removals for the next pass | C19 | done |
 | 13 | [ghost-capacity](phase-13-ghost-capacity.md) — a ghost's slot is reserved at the capacity check, so concurrent spawns cannot exceed `max_concurrent_ghosts` | A4a | done |
 | 14 | [input-decoding](phase-14-input-decoding.md) — `AsyncStdin::read_line` (no callers; Latin-1) is removed; SGR mouse math is checked; bracketed paste keeps `[`; OSC 7501 accepts unpadded base64 | C11 C17 C23c | done |
-| 15 | cli-tui — `wrap_line` across spans, `InputLine` by display width, `/clear` and `/new` reset the status bar, transcript and presence, `top` restores the terminal on panic | C23a C23b C23d C23e | todo |
+| 15 | [wrapping](phase-15-wrapping.md) — `wrap_line` across spans; `InputLine` wraps and places the cursor by display width and drops no whitespace | C23a C23b | todo |
+| 15b | chat-reset — `/clear` and `/new` reset the status bar, transcript and presence; `top` restores the terminal on panic | C23d C23e | todo |
 | 16 | small-fixes — DST-safe day bounds; expired memories are not indexed; `finish_command` keeps evicted counters; current OpenAI model families get their real windows; log rotation and `pane_prefs` write atomically | C13 C22 C25 C26 Q3c | todo |
 | 17 | interrupt-grace — a timed-out command stopped by Ctrl-C ends its interrupt grace when the shell is back at its prompt, not after the full 5 s (the M39 live check: `timeout_secs: 5` returned after about 10 s) | M39 live finding | todo |
 | 18 | program-notices — a shell that reports `blocked` / `error` / `done` over OSC 7501 within its first 2 s probe still produces a notice (`ProgramWatcher`'s first-sight baseline) | issue #13 | todo |
