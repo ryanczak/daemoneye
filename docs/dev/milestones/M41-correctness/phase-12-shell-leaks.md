@@ -1,7 +1,7 @@
 # Phase 12 — shell-leaks
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-27
 **Depends on:** 11
 **Estimated diff:** ~150 lines
@@ -434,3 +434,106 @@ kill: (-1946004): No such process
 **Commit:** 726ffb19ba56e9d7680ae3a5673c1ef01bfecaed
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-27
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Gates, re-run once each in separate calls:**
+  - `cargo fmt --all -- --check`: exit 0.
+  - `cargo build`: `Finished`, no warnings.
+  - `cargo clippy --all-targets --all-features -- -D warnings`: `Finished`, exit 0.
+  - `cargo test`: exit 0, every target green. The lib suite reports
+    `test result: ok. 3300 passed; 0 failed; 10 ignored`. The other
+    targets report 2, 6, 19, 16, 45 (2 ignored), 13 (1 ignored), 8, 8
+    and 0 passed. `hygiene` and `doc_truth` are among them.
+- **Acceptance criteria, each command run:**
+  - The `comm` no-test-removed loop prints nothing.
+  - `git diff --stat 7c1171fb` names only the closed file list plus the
+    milestone README.
+  - The lib count is exactly 3300.
+- **Behaviour, checked against "Required behaviour":**
+  - **`ShellTarget::New`:** a failed `await_ready` now removes the
+    record before it returns. The error reads
+    `shell sN never became ready at … within …`.
+  - **`finish_start`:** a failed `spawn_command` sends a best-effort
+    `close_or_term` and ignores its result. It then removes the record
+    and returns `background command could not be sent to shell sN at …`.
+    `finish_start` is the one tail that `start_background_with` (line 86)
+    and `start_background_in_sandbox_with` (line 200) share, so the plain
+    and the sandboxed starts are both covered.
+  - **Locks:** no `with_shells` closure spans an `.await`.
+  - **Callers:** the only production caller of `resolve_target_shell`
+    (`run_in_shell_core`) passes `SHELL_READY_TIMEOUT`.
+  - **Unchanged:** `Reuse` and `Existing`, the three existing rollbacks
+    and the success paths. The diff has no other hunks.
+- **Test reality, probed:** a scratch `eprintln!` in the bg test showed
+  the error
+  `background command could not be sent to shell s0 at …: connecting to shell socket at …: Connection refused (os error 111)`.
+  So `await_ready` did succeed, and `spawn_command` failed at connect,
+  as the table requires. The probe was then restored, and
+  `git status` is clean.
+- **DoD greps on the added lines:** none of these appear:
+  - `allow(`, `TODO`, `FIXME`, `XXX`, `dbg!`, `println!`, `unsafe`,
+    `panic!`, `#[ignore]`;
+  - `unwrap` or `expect` in the production hunks.
+- **Provenance, from the session log:**
+  - **Red run:** the one red run is T46, `2 failed`. The first
+    production edit is T50, so the run comes before it. T43, before
+    T46, was a compile error, not a test run. The pasted header lines
+    match T46's preview. The pasted thread ids (1920868/9) differ from
+    T58's later run (1921910), which is consistent with T46 being the
+    source.
+  - **Breakdown entry:** the red run and the task list went into one
+    edit (T47).
+  - **Mutation:** removed by edit at T66. The run at T67 failed
+    (`1 failed`), matching the pasted text. The edit at T68 undid it,
+    and `git diff --stat` ran at T69. No residue is left.
+  - **Gates:** four separate calls, T77–T80.
+- **Claim discrepancies:**
+  1. **First tool call.** The spec said the first tool call is an edit.
+     It was a `read_file`, followed by 27 reads and searches. The first
+     edit was the status flip at T29, and the test edit came at T38.
+  2. **Test-gate lines.** The spec asked for each `test result:` line
+     to be pasted. The Update Log pastes only the lib line and sums the
+     rest as "117 passed". The sum is correct.
+  3. **"No deviations from the spec."** This is not quite true. The
+     `New` readiness error is now wrapped in `pre_write`, so
+     `RefusedBeforeWrite` is in its chain. The model-facing text
+     changes from the generic run-error caveat to "Nothing was written,
+     so it is safe to act…". This is accurate, since nothing was
+     written, and it matches how `Reuse` (`shell_for_owner`) already
+     maps its readiness failure. The change is benign, but it was not
+     declared.
+  4. **InstanceLock note.** The note says the test "follows
+     `InstanceLock::acquire(&lock_path(...))` rather than the spec
+     sketch's `socket_path(id.as_str())` path-argument form". The note
+     is confused. The spec's `socket_path` was for the socket, which the
+     test does use. The `&` was the executor's own compile fix (T42).
+     Also, the test never removes the socket file, though the spec's
+     facts said to. The dropped listener alone makes the connect fail,
+     with ECONNREFUSED (probed).
+- **Scope deviations:** the undeclared `pre_write` wrap in item 3
+  above, which is benign.
+- **Nits, left as they are:**
+  - **Cleanup timeout.** The rollback's `close_or_term` reuses
+    `BACKGROUND_CMD_TIMEOUT` (3600 s) as its reply timeout, where the
+    other call sites use 5 s or the signal timeout. In the worst case,
+    with the Close ack and then the TERM fallback, that is 2 × 3600 s.
+    It is not reachable in practice. `spawn_command` fails only at
+    connect, write or flush, and on a host that refuses or drops
+    connections `close_or_term` fails just as fast. A host wedged
+    enough to hang the ack would have accepted `spawn_command`'s
+    writes, and the start would not have failed. It would be tidier
+    with a short cleanup timeout.
+  - **Unused bash.** The bg test spawns a `PtyBackend` bash it never
+    serves and `mem::forget`s it. This is the file's existing in-process
+    host pattern, and the bash ends when the test binary exits.
+  - **Weak error assertion.** The bg test's check is
+    `msg.contains("bg-send-leak") || msg.contains("shell s")`. A
+    readiness rollback's error would pass it too. The registry assertion
+    and the red run at line 928 are what prove the path.
+- **Calibration:** when a spec names a "best-effort" cleanup call, it
+  should also name that call's timeout. A command's timeout constant is
+  the nearest one in scope, and it gets reused.
