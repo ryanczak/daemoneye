@@ -1,7 +1,7 @@
 # Phase 11 — turn-inbox
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** in-progress (bounced: [bug-11-1](bugs/bug-11-1.md))
 **Drafted:** 2026-11-27
 **Depends on:** 10b
 **Estimated diff:** ~180 lines
@@ -125,6 +125,7 @@ messages back, followed by the inbox, and closes the inbox.
 | `turn_inbox_guard_after_finish_turn_changes_nothing` | `session_tests.rs` | after `finish_turn`, dropping the guard leaves `messages` and `turn_inbox` (`None`) unchanged | new symbol |
 | `turn_inbox_guard_leaves_a_newer_turns_inbox_open` | `session_tests.rs` | turn A is begun and finished, then turn B is begun, then A's guard is dropped: B's inbox is still `Some` | new symbol |
 | `upsert_state_drop_closes_the_inbox` | `ask_helpers.rs` | the state returned by `upsert_ask_session_and_load_state` is dropped without `finish_turn`: the entry's `turn_inbox` is `None` | new behaviour |
+| `upsert_survives_an_eviction_race` (bug-11-1) | `ask_helpers.rs` | a remover thread loops `with_sessions` removing the session while an asker thread calls `upsert_ask_session_and_load_state` on it and drops the state, for at least 20 000 iterations: the asker thread does not panic (join is `Ok`) | red: the re-entrancy assertion fires from `TurnInboxGuard::drop` at `ask_helpers.rs:47` |
 
 ## Acceptance criteria
 
@@ -146,12 +147,23 @@ messages back, followed by the inbox, and closes the inbox.
       `grep -cE 'inbox_guard: _[,} ]' src/daemon/server/ask.rs`
 - [ ] **No test was removed.** This prints nothing:
       `for f in src/daemon/session_tests.rs src/daemon/server/ask_helpers.rs; do LC_ALL=C comm -23 <(git show $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-11-turn-inbox.md):$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u); done`
-- [ ] **Counts:** the lib suite reports exactly **3296 passed**
-      (3290 + 6).
+- [ ] **bug-11-1: no guard is dropped while the store is held.**
+      `upsert_survives_an_eviction_race` passes. This prints **1** (it
+      prints 0 at the bounce):
+      `grep -c 'fn upsert_survives_an_eviction_race' src/daemon/server/ask_helpers.rs`
+      Its red run comes before the fix, from a tool result, pasted as
+      output.
+- [ ] **bug-11-1 nit:** the breakdown entry's heading
+      `### Update — 2026-11-28 04:30 (started, breakdown)` is back above
+      its content. This prints **1** (it prints 0 at the bounce):
+      `grep -c '^### Update — 2026-11-28 04:30 (started, breakdown)' docs/dev/milestones/M41-correctness/phase-11-turn-inbox.md`
+- [ ] **Counts:** the lib suite reports exactly **3297 passed**
+      (3290 + 7).
 - [ ] **Closed file list:**
       `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-11-turn-inbox.md)`
       names only the files listed above, plus the milestone README and
-      `docs/dev/NEXT.md` status mirrors.
+      `docs/dev/NEXT.md` status mirrors, plus the architect-only
+      `bugs/bug-11-1.md`, which the executor does not touch.
 - [ ] **All four gates pass,** each run once, in four separate tool calls.
 
 ## Spec
@@ -469,3 +481,72 @@ kill: (-1894540): No such process
 **Commit:** f21ae56abdaf2df854d2c9762d7c035bc63af3f5
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-27 (bounced: bug-11-1)
+
+- **Gates.** The reviewer ran each gate once, in its own call:
+  - `cargo fmt --all -- --check`: exit 0.
+  - `cargo build`: `Finished`, no warnings.
+  - `cargo clippy --all-targets --all-features -- -D warnings`: exit 0.
+  - `cargo test`: exit 0. The lib suite reports
+    `test result: ok. 3296 passed; 0 failed; 10 ignored`, and every
+    other target is green. `hygiene` (16) and `doc_truth` (19) pass.
+- **Acceptance commands, re-run.**
+  - The guard grep prints `0`.
+  - The `comm` loop prints nothing.
+  - The closed-file `--stat` lists the 7 expected files.
+- **Provenance, checked against the session log.**
+  - The red run is turn 17. Its result has 1440 bytes, and it shows
+    both tests `FAILED`. It comes before the first production edit,
+    turn 38.
+  - It was pasted in the breakdown edit, turn 21. The turn-22 edit then
+    removed a line that turn 21 had duplicated while pasting.
+  - The step-3 run is turn 39: `2 passed`.
+  - Mutation 1 is the edit at turn 142 and the run at turn 143.
+    Threads 1870018 and 1870017 panic at `session_tests.rs:938` and
+    `ask_helpers.rs:533`, matching the paste. The edit at turn 144 undid
+    it, and turn 145 ran `git diff --stat`.
+  - Mutation 2 is the edit at turn 146 and the run at turn 147. Thread
+    1870723 panics at `session_tests.rs:1032`, matching the paste. The
+    edit at turn 148 undid it.
+  - The gates ran as four separate calls, turns 156 to 159. `cargo test`
+    was piped through `awk` into one total, `passed=3413`, and
+    `cargo test --lib` was then run again at turn 160.
+- **Discrepancies with the executor's claims.**
+  - Edit-order step 1 says the first tool call is an edit. The first
+    edit came at turn 16, after 15 reads and searches.
+  - The block labelled "Step-3 re-run" is the three-test run from turn
+    138. It is not the two-test step-3 command, which ran at turn 39.
+  - Spec step 4 asked for each `test result:` line. Only the lib line
+    was pasted, because the turn-159 `cargo test` was summed by `awk`.
+  - The turn-162 patch replaced the breakdown entry's
+    `### Update — 2026-11-28 04:30 (started, breakdown)` heading. That
+    entry now has no heading and sits under the end-to-end entry (the
+    bug-11-1 nit).
+- **Required behaviour holds.**
+  - A cold session ends up resident, with its inbox open and the disk
+    messages returned.
+  - A mid-turn event survives `finish_turn`.
+  - On drop, the guard sets the inbox to `None` and writes nothing back.
+  - It is a no-op after `finish_turn`, and the token check protects a
+    newer turn's inbox.
+  - The warm path calls `begin_turn` once.
+  - A request without a `session_id` gets no guard.
+  - `handle_ask` holds `_inbox_guard` across the tail
+    `run_conversation_loop(...).await`.
+  - The ghost loop does not call `take_turn_snapshot`, and the
+    signature change has no other caller.
+- **Finding: [bug-11-1](bugs/bug-11-1.md) (major).**
+  - `ask_helpers.rs:47` assigns a new guard inside the `with_sessions`
+    closure. If the warm snapshot already produced a guard and the
+    session is evicted before the `absent` check, the old guard's `Drop`
+    runs under the held store. The re-entrancy assertion then panics the
+    ask task.
+  - Reproduced with a scratch race test (since reverted). The backtrace
+    runs from `TurnInboxGuard::drop` through
+    `upsert_ask_session_and_load_state::{closure#1}` at
+    `ask_helpers.rs:47:17`.
+- **DoD greps.**
+  - No new `unwrap`/`expect`/`panic!` in production. The three
+    `expect`s are in the test module.
+  - No `#[allow]`, `TODO`, `dbg!`, `println!` or `unsafe` added.
