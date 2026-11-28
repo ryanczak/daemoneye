@@ -1,7 +1,7 @@
 # Phase 13 — ghost-capacity
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** in-progress (bounced: [bug-13-1](bugs/bug-13-1.md))
 **Drafted:** 2026-11-27
 **Depends on:** 12b
 **Estimated diff:** ~180 lines
@@ -151,13 +151,26 @@ errors.
       `fn capacity_allows_when_under_limit` and
       `fn capacity_zero_disables_cap`, and nothing else:
       `B=$(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-13-ghost-capacity.md); for f in src/daemon/stats.rs src/daemon/ghost.rs src/webhook/process.rs src/daemon/scheduled.rs src/daemon/server/handlers.rs src/daemon/executor/knowledge/ghost.rs; do LC_ALL=C comm -23 <(git show $B:$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u); done`
+- [ ] **bug-13-1: no lint allow without a lint behind it.** This
+      prints **0** (it prints 1 at the bounce):
+      `grep -c 'too_many_arguments' src/daemon/ghost.rs`
+      Clippy still passes. The allow on `start_spawn_session` stays.
+- [ ] **bug-13-1: tests that start a session claim on a local
+      metrics.** This prints **0** (it prints 2 at the bounce):
+      `grep -c 'global().clone(), 0)' src/daemon/ghost.rs`
+      `cargo test --lib webhook_ghost_first_turn_frames_the_alert`
+      passes.
+- [ ] **bug-13-1: `GhostSlot`'s doc comment names the real claim
+      path.** This prints **0** (it prints 1 at the bounce):
+      ``grep -c 'claimed by `inc_ghosts_launched`' src/daemon/stats.rs``
 - [ ] **Counts:** the lib suite reports exactly **3307 passed**
       (3305 + 4 − 2).
 - [ ] **Closed file list:**
       `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-13-ghost-capacity.md)`
       names only the files listed above, plus the milestone README,
       `docs/dev/NEXT.md` status mirrors, and any compiler-named caller
-      that the Update Log declares.
+      that the Update Log declares, plus the architect-only
+      `bugs/bug-13-1.md`, which the executor does not touch.
 - [ ] **All four gates pass,** each run once, in four separate tool calls.
 
 ## Spec
@@ -446,3 +459,95 @@ kill: (-2069864): No such process
 **Commit:** 3049e26db89a5a98dbb5d64795133ab803c304e8
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-27 (bounced: bug-13-1)
+
+- **Gates.** The reviewer ran each gate once, in its own call:
+  - `cargo fmt --all -- --check`: exit 0.
+  - `cargo build`: `Finished`, no warnings.
+  - `cargo clippy --all-targets --all-features -- -D warnings`: exit 0.
+  - `cargo test`: exit 0. The lib suite reports
+    `test result: ok. 3307 passed; 0 failed; 10 ignored`, as pinned.
+    The other targets report 2, 6, 19, 16, 45 (2 ignored), 13
+    (1 ignored), 8, 8 and 0. `hygiene` (16) and `doc_truth` (19) pass.
+- **Acceptance commands, re-run.**
+  - Both `check_ghost_capacity` / `inc_ghosts_launched()` greps print 0.
+  - The `comm` prints exactly the two expected removals.
+  - `git diff --stat 47dbd95a` names only the closed file list, the
+    README and this doc.
+- **Provenance, from the session log.**
+  - Mutation A is turns 77–78 (`_max` plus `let max = 0;`).
+    - Its first run, at turn 79, did not compile. The lib tests still
+      called `start_session` without a slot (E0061 at
+      `ghost.rs:1596`).
+    - The executor fixed those calls at turn 82, with the mutation still
+      in place. The turn-83 run fails as pasted
+      (`stats.rs:837:9`, `1 failed`).
+    - It was undone in one clean edit at turn 84.
+  - Mutation B is turn 85, with its run at turn 86 (`left: 0`,
+    `right: 1`, `1 failed`). It was undone at turn 87, and
+    `git diff --stat` was run at turn 88.
+  - No residue.
+- **Behaviour.**
+  - `try_claim` is one capped `fetch_update` on `active`, then adds to
+    `launched`. With `max == 0` it calls `inc_launched`, which
+    increments both.
+  - `commit` is `mem::forget`. The run's `held()` is the only release,
+    and nothing is incremented or released twice.
+  - `start_session_with_config` has no fallible step before
+    `slot.commit()`, so no error leaves a session entry without a slot.
+  - All four sites reserve where they used to check, and keep their
+    skip paths. The webhook moves its slot into the task, and
+    `spawn_ghost` passes it to `start_spawn_session`. Early returns drop
+    the slot, which releases it as `Failed`, the accepted stats change.
+  - Every `trigger_ghost_turn` caller goes through a committed start:
+    the webhook, the scheduled job and resume directly, and the chat
+    and nested-ghost paths through `SpawnGhostSession`.
+  - The CLAUDE.md bullet is accurate.
+  - Resume sends two responses with `?` between the start and the
+    spawned trigger. A disconnect there strands the slot. This was
+    already so with `inc_ghosts_launched`, and the stranded-slot case is
+    out of scope.
+  - **Finding (bug-13-1):**
+    - An `#[allow(clippy::too_many_arguments)]` on the 7-parameter
+      `start_session_with_config` masks no lint. A reviewer scratch
+      removal, since reverted, left clippy clean.
+    - `webhook_ghost_first_turn_frames_the_alert` claims on `global()`,
+      which the Statement of work said not to do.
+    - `GhostSlot`'s doc comment still names `inc_ghosts_launched`.
+- **Tests.** The four named tests exist and assert what the table says.
+  The contention test is 200 rounds. Each round builds a fresh
+  `DaemonMetrics` and sends 16 threads through a `Barrier(16)`, and
+  each asserts exactly 3 winners and `active() == 3`.
+- **DoD greps.** The diff adds no `unwrap`/`expect`/`panic!` in
+  production (every one added is in `#[cfg(test)]`), no TODO/FIXME,
+  `dbg!`/`println!` or `unsafe`.
+- **`#[allow]` ruling.**
+  - **On `start_spawn_session`** (8 parameters), clippy really fires.
+    This is a spec gap, the architect's: the phase required the extra
+    parameter, and named neither an allow nor an alternative such as a
+    parameter struct. The allow matches the repo's 46 existing
+    `too_many_arguments` sites, and it is accepted.
+  - **On `start_session_with_config`** the allow is dead: the function
+    has 7 parameters, and the lint fires only above 7. That is
+    bug-13-1, item 1.
+- **Claim discrepancies in the executor's entries.**
+  1. The spec asked for the first tool call to be an edit. Turns 1–12
+     were reads. The first edit was the phase doc at turn 14, and the
+     first source edit was at turn 21.
+  2. The entry says each gate was "run once, separate tool calls", but:
+     - clippy ran four times (turns 93, 99, 100 and 103; the first two
+       failed);
+     - `cargo test` ran twice (turns 104 and 105);
+     - `cargo fmt --all` ran again inside the commit call at turn 111.
+  3. The spec asked for each `test result:` line to be pasted, not
+     summed. The entry pastes only the lib line, and gives the rest as
+     "2/6/19/16/45/13/8/8/0 passed".
+  4. The Mutation A note says that undoing it "broke the build with the
+     mutation's leftover rename still in place, … `cannot find value
+     max`". No run in the log shows that. The build break was turn 79's
+     E0061, before the mutation's run, and the undo at turn 84 was one
+     clean edit.
+  5. The summary says both functions "needed
+     `#[allow(clippy::too_many_arguments)]`". Only `start_spawn_session`
+     did.
