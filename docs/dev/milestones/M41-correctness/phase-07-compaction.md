@@ -1,7 +1,7 @@
 # Phase 07 — compaction
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** in-progress (bounced at review 2026-11-27, [bug-07-1](bugs/bug-07-1.md))
 **Drafted:** 2026-11-27
 **Depends on:** 06
 **Estimated diff:** ~250 lines
@@ -96,7 +96,10 @@ Background compaction is `run_compaction` in
   `compact_with_epochs` if you derive the turn there.
 - `src/daemon/context/ghost_ws.rs`: its `compact_with_epochs` call.
 - `src/daemon/server/ask_helpers.rs`: only if the signature of
-  `compact_with_epochs` changes.
+  `compact_with_epochs` changes. **For bug-07-1:** its
+  `tail_first_turn` derivation in `run_emergency_compaction`, and a new
+  `#[cfg(test)] mod tests` holding
+  `emergency_compaction_ack_names_the_tail_first_turn`.
 - this doc.
 
 **Gotchas:**
@@ -227,7 +230,7 @@ you do not need to look them up.
 
 ## Acceptance criteria
 
-- [ ] **All six tests pass, and the one red run is pasted.** The run
+- [x] **All six tests pass, and the one red run is pasted.** The run
       from edit-order step 1 is pasted **as output** copied from its
       tool result. It reports `6 failed`, and it comes before the
       first production edit. The reviewer finds it in the session log
@@ -235,28 +238,62 @@ you do not need to look them up.
       its turn against the first edit to a non-test line. **Paste only
       runs you made:** a run described but not in the log is treated
       as fabricated.
-- [ ] **One mutation run, pasted as output.** In `run_compaction`, make
+- [x] **One mutation run, pasted as output.** In `run_compaction`, make
       the no-prior-epoch fallback `chrono::Utc::now()` again, using an
       edit. Run
       `cargo test --lib background_epoch_one_starts_at_session_start`
       once. It must fail. Undo the mutation with an edit, then run
       `git diff --stat`. (The test calls `run_compaction` directly, so
       the mutation is on its path.)
-- [ ] **No literal-zero acknowledgement turn.** This prints **0** (it
+- [x] **No literal-zero acknowledgement turn.** This prints **0** (it
       prints 1 today):
       `grep -c '0, // tail_first_turn' src/daemon/context/background.rs`
-- [ ] **No `resolve_model(None)` budget.** This prints **0** (it prints
+- [x] **No `resolve_model(None)` budget.** This prints **0** (it prints
       1 today):
       `grep -c 'resolve_model(None).context_window()' src/daemon/context/background.rs`
-- [ ] **No test removed.** This prints nothing:
+- [x] **No test removed.** This prints nothing:
       `for f in src/daemon/context/background.rs src/daemon/context/epochs.rs src/daemon/context/ghost_ws.rs src/daemon/server/ask_helpers.rs; do LC_ALL=C comm -23 <(git show $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-07-compaction.md):$f | grep -A2 '#\[\(tokio::\)\?test' | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u) <(grep -A2 '#\[\(tokio::\)\?test' $f | grep -oE 'fn [a-z_0-9]+' | LC_ALL=C sort -u); done`
-- [ ] **Counts:** the lib suite reports exactly **3254 passed**
-      (3248 + 6).
+- [ ] **Counts:** the lib suite reports exactly **3257 passed**
+      (3248 + 6 + the 3 bug-07-1 tests). It reports 3254 today.
 - [ ] **Closed file list:**
       `git diff --stat $(git log --diff-filter=A --format=%h -- docs/dev/milestones/M41-correctness/phase-07-compaction.md)`
       names only files from the closed list, plus the milestone README
       and `docs/dev/NEXT.md` status mirrors.
 - [ ] **All four gates pass,** each run once and separately.
+
+### bug-07-1 (bounce, 2026-11-27)
+
+Read [bug-07-1](bugs/bug-07-1.md). Each item below fails against the tree
+at `4d7e11f3`; the reviewer ran each one.
+
+- [ ] **No literal-zero fallback on the synchronous path.** This prints
+      **0** (it prints 1 today):
+      `grep -c 'and_then(|m| m.turn).unwrap_or(0)' src/daemon/server/ask_helpers.rs`
+- [ ] **Three turnless-head tests exist and pass.** This prints `:1` for
+      each of the three files (it prints `:0` for each today):
+      `grep -c 'fn background_ack_skips_a_turnless_tail_head\|fn ghost_compaction_ack_skips_a_turnless_tail_head\|fn emergency_compaction_ack_names_the_tail_first_turn' src/daemon/context/background.rs src/daemon/context/ghost_ws.rs src/daemon/server/ask_helpers.rs`
+      - `background_ack_skips_a_turnless_tail_head` (`background.rs`):
+        the bug's background row. After the swap, `messages[1].content`
+        contains `before turn 20`.
+      - `ghost_compaction_ack_skips_a_turnless_tail_head` (`ghost_ws.rs`):
+        the bug's ghost row. `result[1].content` contains
+        `before turn 99`.
+      - `emergency_compaction_ack_names_the_tail_first_turn`
+        (`ask_helpers.rs`): the bug's two synchronous rows in one test,
+        each on its own session id. The turnless head gives
+        `before turn 20`. With every turn `None`, the acknowledgement
+        does not contain `before turn 0`.
+- [ ] **One red run of the three, pasted as output,** before any
+      production edit. Run this once:
+      `cargo test --lib -- background_ack_skips_a_turnless_tail_head ghost_compaction_ack_skips_a_turnless_tail_head emergency_compaction_ack_names_the_tail_first_turn`
+      It reports `3 failed`, each on its `before turn N` assertion.
+- [ ] **The swap test checks the flag again.** Make one edit that deletes
+      the swap path's `h.compaction_in_flight = false;` in
+      `run_compaction`, the one just after `h.messages = compacted.clone();`.
+      Run `cargo test --lib background_swap_applies_when_unchanged` once.
+      It must fail (it passes today). Undo the mutation with an edit, then
+      paste both runs.
+- [ ] **No test removed:** the comm loop above still prints nothing.
 
 ## Spec
 
@@ -581,3 +618,85 @@ kill: (-1620439): No such process
 **Commit:** 400cf39bc01011a7745af548312a27d650d72b5e
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-11-27 (review: bounced, bug-07-1)
+
+**Gates (reviewer re-run, each once):** `cargo fmt --all -- --check`
+exit 0; `cargo build` finished; `cargo clippy --all-targets
+--all-features -- -D warnings` finished, no diagnostics; `cargo test`
+exit 0, lib `test result: ok. 3254 passed; 0 failed; 10 ignored`.
+
+**What passed.** The six tests exist, and each asserts what the Tests
+table names. The red run is at turn 34, before the first production edit
+at turn 39. The log keeps only a 500-byte preview of that result, but the
+preview's thread ids match the pasted block. The mutation run is at turn
+76 (`0 passed; 1 failed`), and turn 77 undoes it. Both greps print 0. The
+comm loop prints nothing. The diff touches only closed-list files. There
+is no new unwrap, expect, `#[allow]` or debug call in production code.
+
+**The model-window test's red run is not evidence on its own.** At turn
+34 it asserted `small < default`. Turn 71 reversed that assertion. So the
+reviewer reproduced the test against the old budget line,
+`resolve_model(None).context_window()`, with the shipped assertion. It
+failed with `small 2 vs default 2`. The file was then restored, and the
+tree is clean.
+
+**What failed:** [bug-07-1](bugs/bug-07-1.md).
+1. Required behaviour 3 holds only when `messages[tail_start]` has a
+   turn. The synchronous path still produces "before turn 0".
+2. `background_swap_applies_when_unchanged`'s flag assertion is
+   tautological again, which undoes `91406175`. The completion summary
+   says the test was converted to `try_snapshot`, but it was not.
+
+### Notes for executor — 2026-11-27 (bug-07-1 re-dispatch)
+
+Do the § "bug-07-1" acceptance items. The original items are already met,
+so leave them as they are.
+
+**Facts the reviewer verified with scratch probes on 2026-11-27:**
+- **Background.** Use `make_turn_msgs(32)` with a hand-built
+  `CompactionSnapshot`: `token_scale: 1e9`, `started_at:
+  chrono::Utc::now()`, `active_model: None`. The cut lands at index 28,
+  and the epoch covers turns 0–13. Set `msgs[28].turn = None` and
+  `msgs[29].turn = Some(20)` in both the entry and the snapshot.
+  - After the swap, `messages[2].turn` is `None` and `messages[3].turn`
+    is `Some(20)`.
+  - Today the acknowledgement is `…before turn 14.`
+- **Ghost.** Use `make_history(30)` with `m.turn = Some(i + 1)`,
+  `compact_at_pct = 10` and `target_pct = 5`, then
+  `enforce_ghost_working_set(id, messages, 1.0, chrono::Utc::now(), 1000, &config)`.
+  The cut lands at index 26. Set `messages[26].turn = None` and
+  `messages[27].turn = Some(99)`.
+  - Today `result[1].content` is `…before turn 27.`
+- **Synchronous.** `run_emergency_compaction(messages: &mut Vec<Message>,
+  session_id: Option<&String>, sessions: &SessionStore, config: &Config,
+  context_window: u32, session_token_scale: f64, token_pct: u32,
+  pre_trim_len: usize)` is a private `async fn` in `ask_helpers.rs`, so a
+  `#[cfg(test)] mod tests { use super::*; … }` at the bottom of that file
+  can call it. `use super::*;` brings in `Message`, `SessionStore`,
+  `with_sessions` and `Config`.
+  - The probe inserted
+    `crate::daemon::session::SessionEntry::new_interactive("test")`,
+    with `persistence.started_at` an hour ago, under the session id. It
+    set `config.digest.narrative_enabled = false`, passed `context_window`
+    = `config.resolve_model(None).context_window()`, `token_scale` 1e9,
+    `token_pct` 99 and `pre_trim_len` = `messages.len()`.
+  - Use `make_turn_msgs`'s shape: alternating user/assistant with
+    `turn: Some(i / 2)`. Copy the helper; it is private to
+    `background.rs`. The cut lands at 28.
+  - The acknowledgement is `messages[1].content`. Today it is
+    `…before turn 0.` both with `m[28].turn = None, m[29].turn = Some(20)`
+    and with every turn `None`.
+  - For HOME isolation, take `crate::test_home_guard()` once, then point
+    `HOME` at a tempdir and restore it at the end, as `background.rs`'s
+    `TestHome` does.
+- **Swap test.** The swap path's flag clear is the
+  `h.compaction_in_flight = false;` directly after
+  `h.messages = compacted.clone();` in `run_compaction`. Commit `91406175`
+  had fixed this test with
+  `entry.history.compaction_in_flight = true;` before the insert.
+
+**Edit order:** add the three tests, one edit each. Then run the red run
+from the bug-07-1 section once. Then fix the swap test and run its
+mutation. Then make the production fix. Then run the gates once each.
+You have **1200 turns**; use them efficiently.
