@@ -203,6 +203,57 @@ where
     }
 }
 
+/// Run `fut` exactly once and never restart it (A3): the webhook task owns a
+/// listener that is consumed on the first run, so a restart would only log
+/// "listener was consumed" every 30 s forever. On an unexpected end (return,
+/// error, or panic) while the daemon is still up, log it at `error` and
+/// record one `task_exited` event naming the task and the reason. During
+/// shutdown, nothing is logged. A panic is captured, not propagated.
+pub async fn run_once(
+    name: &'static str,
+    shutdown: Arc<AtomicBool>,
+    fut: impl Future<Output = ()> + Send + 'static,
+) {
+    let handle = tokio::spawn(fut);
+    match handle.await {
+        Ok(()) => {
+            if !shutdown.load(Ordering::Relaxed) {
+                log::error!("Task '{}' returned unexpectedly — not restarting.", name);
+                log_event(
+                    "task_exited",
+                    serde_json::json!({ "task": name, "reason": "returned" }),
+                );
+            }
+        }
+        Err(e) if e.is_panic() => {
+            if !shutdown.load(Ordering::Relaxed) {
+                let payload = e.into_panic();
+                let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+                    (*s).to_string()
+                } else if let Some(s) = payload.downcast_ref::<String>() {
+                    s.clone()
+                } else {
+                    "(non-string panic payload)".to_string()
+                };
+                log::error!("Task '{}' panicked: {} — not restarting.", name, msg);
+                log_event(
+                    "task_exited",
+                    serde_json::json!({ "task": name, "reason": "panic", "msg": msg }),
+                );
+            }
+        }
+        Err(e) => {
+            if !shutdown.load(Ordering::Relaxed) {
+                log::error!("Task '{}' failed: {} — not restarting.", name, e);
+                log_event(
+                    "task_exited",
+                    serde_json::json!({ "task": name, "reason": "error", "msg": e.to_string() }),
+                );
+            }
+        }
+    }
+}
+
 /// Detect the tmux session the daemon is running in, without creating one.
 ///
 /// Returns the session name when the process is already inside an active tmux
@@ -493,6 +544,64 @@ mod tests {
             call_count.load(Ordering::SeqCst),
             1,
             "factory should be called exactly once when shutdown is set"
+        );
+    }
+
+    // ---------------------------------------------------------------------------
+    // run_once — the webhook task's supervisor: run once, never restart (A3)
+    // ---------------------------------------------------------------------------
+
+    /// A future that returns at once is polled exactly once: the helper
+    /// returns, and does not loop, even after time is advanced past the 30 s
+    /// backoff `supervise` would have used.
+    #[tokio::test(start_paused = true)]
+    async fn run_once_does_not_restart_a_returned_task() {
+        let (_home, _dir) = crate::test_home();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let call_count = Arc::new(AtomicU32::new(0));
+
+        let cc = Arc::clone(&call_count);
+        let sd = Arc::clone(&shutdown);
+        run_once("test-returned", Arc::clone(&shutdown), async move {
+            cc.fetch_add(1, Ordering::SeqCst);
+        })
+        .await;
+
+        // Time is advanced past `supervise`'s 30 s backoff cap: a restart
+        // loop would have re-run the factory by now.
+        tokio::time::advance(Duration::from_secs(31)).await;
+        tokio::task::yield_now().await;
+
+        assert_eq!(
+            call_count.load(Ordering::SeqCst),
+            1,
+            "a returned task is run exactly once and never restarted"
+        );
+        assert!(!sd.load(Ordering::Relaxed));
+    }
+
+    /// A future that panics is polled exactly once, and the helper returns
+    /// without propagating the panic.
+    #[tokio::test(start_paused = true)]
+    async fn run_once_does_not_restart_a_panicked_task() {
+        let (_home, _dir) = crate::test_home();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let call_count = Arc::new(AtomicU32::new(0));
+
+        let cc = Arc::clone(&call_count);
+        run_once("test-panic", Arc::clone(&shutdown), async move {
+            cc.fetch_add(1, Ordering::SeqCst);
+            panic!("deliberate test panic");
+        })
+        .await;
+
+        tokio::time::advance(Duration::from_secs(31)).await;
+        tokio::task::yield_now().await;
+
+        assert_eq!(
+            call_count.load(Ordering::SeqCst),
+            1,
+            "a panicked task is polled exactly once and never restarted"
         );
     }
 

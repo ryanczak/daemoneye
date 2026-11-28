@@ -1,7 +1,7 @@
 # Phase 09 — webhook-lifecycle
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-27
 **Depends on:** 08
 **Estimated diff:** ~150 lines
@@ -190,3 +190,122 @@ You may also edit `src/webhook/trigger.rs`, but only if its
 ## Update Log
 
 <!-- entries below this line -->
+
+### Update — 2026-11-27 17:50 (started)
+
+Work on phase 09 has begun: dedup will key on `(fingerprint, status)`, and
+`spawn_webhook_task` will move to a run-once helper that never restarts the
+webhook server.
+
+### Update — 2026-11-27 17:55 (breakdown)
+
+Step 1 complete. The three dedup tests were written first and run red together
+(2 failed, 1 passed — the preservation test green), pasted in the evidence
+entry. Numbered task list:
+
+1. ✅ Write the three dedup tests in `process.rs`; run them red together
+   (2 failed / 1 passed).
+2. ✅ Add `Copy` to `AlertStatus` in `parse.rs`; change `WebhookState.dedup`
+   to `HashMap<String, (AlertStatus, u64)>` in `server.rs`; re-key
+   `is_duplicate` on the stored status so only a same-status repeat inside
+   the window is a duplicate; run the three tests green (3 passed).
+3. Add the two `run_once_*` tests to `daemon/mod.rs`'s test module
+   (they fail to compile until the helper exists — expected).
+4. Write `run_once` in `src/daemon/mod.rs` next to `supervise`: run a future
+   once, log `error` + one `task_exited` event (`returned`/`error`/`panic`)
+   on a non-shutdown daemon, never restart, never propagate a panic.
+5. Switch `spawn_webhook_task` in `startup_tasks.rs` from `supervise` to
+   `run_once`, dropping the listener `Option`/mutex wrapper; run
+   `cargo test --lib -- run_once_` for 2 passed.
+6. Mutation check on `is_duplicate`, then acceptance-criteria commands, four
+   gates, evidence entry, commit.
+
+### Update — 2026-11-27 18:10 (end-to-end verification)
+
+**Red run (before any production edit)** — `cargo test --lib -- a_resolve_inside_the_window_is_not_a_duplicate a_refire_after_a_resolve_is_not_a_duplicate a_repeated_status_inside_the_window_is_a_duplicate`:
+
+```
+running 3 tests
+test webhook::process::tests::a_refire_after_a_resolve_is_not_a_duplicate ... FAILED
+test webhook::process::tests::a_repeated_status_inside_the_window_is_a_duplicate ... ok
+test webhook::process::tests::a_resolve_inside_the_window_is_not_a_duplicate ... FAILED
+
+failures:
+
+---- webhook::process::tests::a_refire_after_a_resolve_is_not_a_duplicate stdout ----
+
+thread 'webhook::process::tests::a_refire_after_a_resolve_is_not_a_duplicate' (1704593) panicked at src/webhook/process.rs:1195:13:
+firing → resolved → firing inside one window: every step is a status change, not a duplicate
+
+---- webhook::process::tests::a_resolve_inside_the_window_is_not_a_duplicate stdout ----
+
+thread 'webhook::process::tests::a_resolve_inside_the_window_is_not_a_duplicate' (1704595) panicked at src/webhook/process.rs:1176:9:
+a resolve inside the window after a firing is a status change, not a duplicate
+ (x2)
+failures:
+    webhook::process::tests::a_refire_after_a_resolve_is_not_a_duplicate
+    webhook::process::tests::a_resolve_inside_the_window_is_not_a_duplicate
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 3273 filtered out; finished in 0.04s
+```
+
+**Step-3 run after the fix** — same command, `test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 3275 filtered out; finished in 0.03s`.
+
+**Step-5 run** — `cargo test --lib -- run_once_`:
+
+```
+running 3 tests
+test daemon::run::scorecard::tests::by_tag_counts_a_run_once_per_tag ... ok
+test daemon::tests::run_once_does_not_restart_a_returned_task ... ok
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 3275 filtered out; finished in 0.04s
+```
+
+**Mutation run** — `is_duplicate` edited to ignore the stored status
+(`if let Some(&(_, last_seen)) = dedup.get(...)`), then
+`cargo test --lib a_resolve_inside_the_window_is_not_a_duplicate`:
+
+```
+running 1 test
+test webhook::process::tests::a_resolve_inside_the_window_is_not_a_duplicate ... FAILED
+
+failures:
+
+---- webhook::process::tests::a_resolve_inside_the_window_is_not_a_duplicate stdout ----
+
+thread 'webhook::process::tests::a_resolve_inside_the_window_is_not_a_duplicate' (1710466) panicked at src/webhook/process.rs:1180:9:
+a resolve inside the window after a firing is a status change, not a duplicate
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3277 filtered out; finished in 0.03s
+```
+
+Mutation undone (status comparison restored); `git diff --stat` after undo
+names only the closed file list plus the README and NEXT.md mirrors:
+
+```
+ docs/dev/NEXT.md                                   |   2 +-
+ docs/dev/milestones/M41-correctness/README.md      |   2 +-
+ .../M41-correctness/phase-09-webhook-lifecycle.md  |  31 +++++-
+ src/daemon/mod.rs                                  | 109 +++++++++++++++++++
+ src/daemon/startup_tasks.rs                        |  22 +---
+ src/webhook/parse.rs                               |   2 +-
+ src/webhook/process.rs                             | 115 +++++++++++++++++++--
+ src/webhook/server.rs                              |   6 +-
+ 8 files changed, 256 insertions(+), 33 deletions(-)
+```
+
+**Acceptance-criteria commands:**
+- `grep -c 'supervise("webhook"' src/daemon/startup_tasks.rs` → `0`
+  (exit 1, i.e. zero matches).
+- The `comm` "no test was removed" check over `process.rs` and `daemon/mod.rs`
+  printed nothing (only the `first:` line from echoing the base commit).
+- Lib suite: `test result: ok. 3268 passed; 0 failed; 10 ignored; 0 measured;
+  0 filtered out; finished in 152.20s` — exactly 3268 (3263 + 5).
+
+**Four gates (each run once, separately):**
+- `cargo fmt --all` → clean; `cargo fmt --all -- --check` → clean.
+- `cargo build` → `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 4.49s`, zero warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings` → `Finished \`dev\` profile ... in 24.65s`
+  (one `clone_on_copy` hit on the new test fixed, then clean).
+- `cargo test` → all suites green, tail: `test result: ok. 3268 passed; 0 failed; 10 ignored` (lib).

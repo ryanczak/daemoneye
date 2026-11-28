@@ -79,25 +79,9 @@ pub(super) async fn spawn_webhook_task(
             startup_config.webhook.port
         );
     }
-    let listener = Arc::new(tokio::sync::Mutex::new(Some(listener)));
-    tokio::spawn(supervise("webhook", shutdown, move || {
-        let wh_state = Arc::clone(&state);
-        let listener = Arc::clone(&listener);
-        async move {
-            let listener = {
-                let mut guard = listener.lock().await;
-                guard.take()
-            };
-            match listener {
-                Some(l) => {
-                    if let Err(e) = crate::webhook::serve(l, wh_state).await {
-                        log::error!("Webhook server exited: {}", e);
-                    }
-                }
-                None => {
-                    log::error!("webhook listener was consumed; not restarting");
-                }
-            }
+    tokio::spawn(crate::daemon::run_once("webhook", shutdown, async move {
+        if let Err(e) = crate::webhook::serve(listener, state).await {
+            log::error!("Webhook server exited: {}", e);
         }
     }));
     Ok(())

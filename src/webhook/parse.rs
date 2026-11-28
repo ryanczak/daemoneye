@@ -24,7 +24,7 @@ pub struct InternalAlert {
     pub source: &'static str,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AlertStatus {
     Firing,
     Resolved,

@@ -7,6 +7,7 @@ use crate::daemon::session::{
 };
 use crate::daemon::utils::{UnpoisonExt, log_event};
 
+use super::parse::AlertStatus;
 use super::{parse::InternalAlert, server::WebhookState};
 
 // ---------------------------------------------------------------------------
@@ -45,13 +46,15 @@ pub(crate) fn now_secs_pub() -> u64 {
 }
 
 /// The dedup half of `process_alert`'s step 1 (M37 phase 01 extraction, for
-/// the function-length cap): clamp the window to 1–86400 s, discard a
-/// fingerprint seen inside the window, and cap the map at 10,000 entries by
-/// evicting the oldest. Returns `true` when the alert is a duplicate (the
-/// caller returns immediately).
+/// the function-length cap): clamp the window to 1–86400 s, discard an
+/// alert whose `(fingerprint, status)` pair was seen inside the window, and
+/// cap the map at 10,000 entries by evicting the oldest. The status is part
+/// of the key so a status change (firing → resolved, or back) is never a
+/// duplicate. Returns `true` when the alert is a duplicate (the caller
+/// returns immediately).
 fn is_duplicate(
     alert: &InternalAlert,
-    dedup: &std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    dedup: &std::sync::Mutex<std::collections::HashMap<String, (AlertStatus, u64)>>,
     window_cfg: u64,
 ) -> bool {
     // Clamp the window to a safe range: 1 s minimum (0 would disable dedup
@@ -60,7 +63,8 @@ fn is_duplicate(
     let window = window_cfg.clamp(1, 86400);
     let mut dedup = dedup.lock().unwrap_or_log();
     let now = now_secs();
-    if let Some(&last_seen) = dedup.get(&alert.fingerprint)
+    if let Some(&(last_status, last_seen)) = dedup.get(&alert.fingerprint)
+        && last_status == alert.status
         && now.saturating_sub(last_seen) < window
     {
         log::debug!(
@@ -85,12 +89,12 @@ fn is_duplicate(
     if dedup.len() >= DEDUP_MAP_CAP
         && let Some(oldest_key) = dedup
             .iter()
-            .min_by_key(|&(_, &ts)| ts)
+            .min_by_key(|(_, (_status, ts))| *ts)
             .map(|(k, _)| k.clone())
     {
         dedup.remove(&oldest_key);
     }
-    dedup.insert(alert.fingerprint.clone(), now);
+    dedup.insert(alert.fingerprint.clone(), (alert.status, now));
     false
 }
 
@@ -683,6 +687,7 @@ mod tests {
     use super::*;
     use crate::daemon::session::SessionEntry;
     use crate::ipc::Response;
+    use std::collections::HashMap;
 
     // ── Severity ranking ──────────────────────────────────────────────────
 
@@ -1143,5 +1148,99 @@ mod tests {
                 "session {id}'s message is the published string"
             );
         }
+    }
+
+    // ── dedup: a status change is never a duplicate (phase 09, C6) ────────
+
+    fn alert(status: crate::webhook::AlertStatus, fingerprint: &str) -> InternalAlert {
+        InternalAlert {
+            alert_name: "DiskFull".to_string(),
+            status,
+            severity: "warning".to_string(),
+            summary: "disk is full".to_string(),
+            description: String::new(),
+            labels: HashMap::from([("alertname".to_string(), "DiskFull".to_string())]),
+            fingerprint: fingerprint.to_string(),
+            source: "alertmanager",
+        }
+    }
+
+    #[test]
+    fn a_resolve_inside_the_window_is_not_a_duplicate() {
+        let (_home, _dir) = crate::test_home();
+        let dedup: std::sync::Mutex<HashMap<String, (AlertStatus, u64)>> =
+            std::sync::Mutex::new(HashMap::new());
+        assert!(
+            !is_duplicate(
+                &alert(crate::webhook::AlertStatus::Firing, "fp-a"),
+                &dedup,
+                300
+            ),
+            "the first firing for a fingerprint is never a duplicate"
+        );
+        assert!(
+            !is_duplicate(
+                &alert(crate::webhook::AlertStatus::Resolved, "fp-a"),
+                &dedup,
+                300
+            ),
+            "a resolve inside the window after a firing is a status change, not a duplicate"
+        );
+    }
+
+    #[test]
+    fn a_refire_after_a_resolve_is_not_a_duplicate() {
+        let (_home, _dir) = crate::test_home();
+        let dedup: std::sync::Mutex<HashMap<String, (AlertStatus, u64)>> =
+            std::sync::Mutex::new(HashMap::new());
+        for status in [
+            crate::webhook::AlertStatus::Firing,
+            crate::webhook::AlertStatus::Resolved,
+            crate::webhook::AlertStatus::Firing,
+        ] {
+            assert!(
+                !is_duplicate(&alert(status, "fp-a"), &dedup, 300),
+                "firing → resolved → firing inside one window: every step is a status change, not a duplicate"
+            );
+        }
+    }
+
+    #[test]
+    fn a_repeated_status_inside_the_window_is_a_duplicate() {
+        let (_home, _dir) = crate::test_home();
+        let dedup: std::sync::Mutex<HashMap<String, (AlertStatus, u64)>> =
+            std::sync::Mutex::new(HashMap::new());
+        assert!(
+            !is_duplicate(
+                &alert(crate::webhook::AlertStatus::Firing, "fp-a"),
+                &dedup,
+                300
+            ),
+            "the first firing for fp-a is not a duplicate"
+        );
+        assert!(
+            is_duplicate(
+                &alert(crate::webhook::AlertStatus::Firing, "fp-a"),
+                &dedup,
+                300
+            ),
+            "a second firing for fp-a inside the window is a duplicate"
+        );
+        assert!(
+            !is_duplicate(
+                &alert(crate::webhook::AlertStatus::Resolved, "fp-b"),
+                &dedup,
+                300
+            ),
+            "the first resolve for fp-b is not a duplicate"
+        );
+        assert!(
+            is_duplicate(
+                &alert(crate::webhook::AlertStatus::Resolved, "fp-b"),
+                &dedup,
+                300
+            ),
+            "a second resolve for fp-b inside the window is a duplicate"
+        );
     }
 }
