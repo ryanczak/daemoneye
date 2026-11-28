@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use uuid::Uuid;
@@ -95,10 +96,10 @@ impl ScheduleKind {
                 let now = Utc::now();
                 while *next_run <= now {
                     match checked_next_run(*next_run, *interval_secs) {
-                        Some(n) => *next_run = n,
-                        // The step overflows: park the job at MAX_UTC so it
-                        // never fires again instead of re-firing every tick.
-                        None => {
+                        // A zero step never moves: park the job at MAX_UTC so
+                        // the loop terminates, as an overflow already does.
+                        Some(n) if n > *next_run => *next_run = n,
+                        _ => {
                             *next_run = DateTime::<Utc>::MAX_UTC;
                             return;
                         }
@@ -267,12 +268,51 @@ impl ScheduledJob {
 // Store
 // ---------------------------------------------------------------------------
 
+/// A job with a zero `Every` interval can never fire: `skip_to_future` on a
+/// zero step never advances past `now`. Such a job (which can only arrive
+/// through a hand-edited `schedules.json`) is kept but failed so it never
+/// reaches `take_due`.
+fn fail_zero_interval_job(mut job: ScheduledJob) -> ScheduledJob {
+    if let ScheduleKind::Every {
+        interval_secs: 0, ..
+    } = job.kind
+    {
+        job.status = JobStatus::Failed(
+            "invalid schedule: interval must be greater than 0 (got 0)".to_string(),
+        );
+        log::warn!(
+            "Scheduled job '{}' ({}) has an interval of 0; it can never fire and is marked failed",
+            job.name,
+            &job.id[..8]
+        );
+    }
+    job
+}
+
+fn patch_zero_interval_jobs(jobs: Vec<ScheduledJob>) -> Vec<ScheduledJob> {
+    jobs.into_iter().map(fail_zero_interval_job).collect()
+}
+
+/// A save failure on a path whose caller only wants a best-effort persist:
+/// log it and record an event instead of dropping it.
+fn report_save_failure(operation: &str, e: anyhow::Error) {
+    log::error!("Scheduled store save failed during {operation}: {e:#}");
+    log_event(
+        "schedule_save_failed",
+        serde_json::json!({
+            "operation": operation,
+            "error": format!("{e:#}"),
+        }),
+    );
+}
+
 /// Thread-safe, file-backed store for scheduled jobs.
 ///
 /// Persistence is atomic: writes go to a `.tmp` file then rename over the target.
 pub struct ScheduleStore {
     path: PathBuf,
     pub jobs: RwLock<Vec<ScheduledJob>>,
+    save_lock: Mutex<()>,
 }
 
 impl ScheduleStore {
@@ -290,6 +330,7 @@ impl ScheduleStore {
         ScheduleStore {
             path,
             jobs: RwLock::new(Vec::new()),
+            save_lock: Mutex::new(()),
         }
     }
 
@@ -303,18 +344,27 @@ impl ScheduleStore {
         } else {
             Vec::new()
         };
+        let jobs = patch_zero_interval_jobs(jobs);
         Ok(ScheduleStore {
             path,
             jobs: RwLock::new(jobs),
+            save_lock: Mutex::new(()),
         })
     }
 
     /// Persist the current job list atomically.
     fn save(&self) -> Result<()> {
-        let jobs = self.jobs.read().unwrap_or_log();
-        let json = serde_json::to_string_pretty(&*jobs)?;
-        let tmp = self.path.with_extension("tmp");
+        let _guard = self.save_lock.lock().unwrap_or_log();
+        let json = {
+            let jobs = self.jobs.read().unwrap_or_log();
+            serde_json::to_string_pretty(&*jobs)?
+        };
+        let tmp = self.path.with_extension(format!("tmp.{}", Uuid::new_v4()));
         std::fs::write(&tmp, &json).with_context(|| format!("writing {}", tmp.display()))?;
+        if let Err(e) = std::fs::File::open(&tmp).and_then(|f| f.sync_all()) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e).with_context(|| format!("syncing {}", tmp.display()));
+        }
         std::fs::rename(&tmp, &self.path)
             .with_context(|| format!("renaming {} → {}", tmp.display(), self.path.display()))?;
         Ok(())
@@ -322,6 +372,14 @@ impl ScheduleStore {
 
     /// Add a new job and persist.
     pub fn add(&self, job: ScheduledJob) -> Result<String> {
+        if let ScheduleKind::Every {
+            interval_secs: 0, ..
+        } = job.kind
+        {
+            return Err(anyhow::anyhow!(
+                "invalid interval: interval must be greater than 0 (got 0)"
+            ));
+        }
         let id = job.id.clone();
         let name = job.name.clone();
         let kind = job.kind.describe();
@@ -416,8 +474,10 @@ impl ScheduleStore {
             }
         }
         // Persist the Running status so a restart doesn't re-fire these jobs.
-        if !due.is_empty() {
-            let _ = self.save();
+        if !due.is_empty()
+            && let Err(e) = self.save()
+        {
+            report_save_failure("take_due", e);
         }
         due
     }
@@ -430,7 +490,15 @@ impl ScheduleStore {
             let mut jobs = self.jobs.write().unwrap_or_log();
             if let Some(job) = jobs.iter_mut().find(|j| j.id == id) {
                 job_name = job.name.clone();
-                if success {
+                if job.status == JobStatus::Cancelled {
+                    // The user cancelled the job while it ran: the run's
+                    // outcome must not resurrect it, so record the error (if
+                    // any) and leave the status and schedule untouched.
+                    if !success {
+                        job.last_error =
+                            Some(error_msg.unwrap_or_else(|| "unknown error".to_string()));
+                    }
+                } else if success {
                     job.last_error = None;
                     match &mut job.kind {
                         ScheduleKind::Every { .. } | ScheduleKind::Cron { .. } => {
@@ -480,7 +548,9 @@ impl ScheduleStore {
             &id[..8.min(id.len())],
             new_status_str
         );
-        let _ = self.save();
+        if let Err(e) = self.save() {
+            report_save_failure("mark_done", e);
+        }
     }
 
     /// Mark a running job failed **terminally**: the job's status becomes
@@ -506,7 +576,9 @@ impl ScheduleStore {
             &id[..8.min(id.len())],
             msg
         );
-        let _ = self.save();
+        if let Err(e) = self.save() {
+            report_save_failure("mark_failed_terminal", e);
+        }
     }
 
     /// Reconcile jobs a daemon restart left `Running`: the interrupted run
@@ -549,7 +621,9 @@ impl ScheduleStore {
         if recovered.is_empty() {
             return Vec::new();
         }
-        let _ = self.save();
+        if let Err(e) = self.save() {
+            report_save_failure("recover_interrupted", e);
+        }
         for (name, kind, outcome) in &recovered {
             log::warn!(
                 "Recovered scheduled job '{}' ({}): {}",
@@ -1343,5 +1417,194 @@ mod tests {
         // Even when its slot passes, the status keeps it out of take_due.
         let due_after_slot = store.take_due();
         assert!(due_after_slot.is_empty());
+    }
+
+    #[test]
+    fn mark_done_leaves_a_cancelled_job_cancelled() {
+        let (_home, _dir) = crate::test_home();
+        let (store, _path) = tmp_store();
+
+        let past = Utc::now() - chrono::Duration::seconds(10);
+        let every = every_job("cancelled-every", 300, past);
+        let every_id = store.add(every).unwrap();
+        let once = once_job("cancelled-once", past);
+        let once_id = store.add(once).unwrap();
+
+        assert_eq!(store.take_due().len(), 2, "both jobs fire");
+
+        assert!(store.cancel(&every_id).unwrap());
+        assert!(store.cancel(&once_id).unwrap());
+
+        store.mark_done(&every_id, true, None);
+        store.mark_done(&once_id, true, None);
+
+        let jobs = store.list();
+        let every_out = jobs.iter().find(|j| j.id == every_id).unwrap();
+        let once_out = jobs.iter().find(|j| j.id == once_id).unwrap();
+        assert_eq!(
+            every_out.status,
+            JobStatus::Cancelled,
+            "a cancelled recurring job stays cancelled"
+        );
+        assert_eq!(
+            once_out.status,
+            JobStatus::Cancelled,
+            "a cancelled one-shot job stays cancelled"
+        );
+        assert_eq!(
+            every_next_run(every_out),
+            past,
+            "a cancelled job's next_run is not advanced"
+        );
+        assert!(
+            store.take_due().is_empty(),
+            "a cancelled recurring job never fires again"
+        );
+    }
+
+    #[test]
+    fn loaded_zero_interval_job_is_failed() {
+        let (_home, _dir) = crate::test_home();
+        let path = std::env::temp_dir().join(format!("de_test_{}.json", Uuid::new_v4()));
+        let now = Utc::now().to_rfc3339();
+        let text = format!(
+            r#"[{{
+                "id": "00000000-0000-0000-0000-000000000000",
+                "name": "zero-every",
+                "kind": {{"type": "Every", "interval_secs": 0, "next_run": "{now}"}},
+                "action": {{"type": "Alert"}},
+                "runbook": null,
+                "status": "Pending",
+                "created_at": "{now}",
+                "last_run": null
+            }}]"#
+        );
+        std::fs::write(&path, text).unwrap();
+
+        let store = ScheduleStore::load_or_create(path).unwrap();
+        let jobs = store.list();
+        assert_eq!(jobs.len(), 1, "the zero-interval job is kept");
+        assert_eq!(jobs[0].name, "zero-every");
+        match &jobs[0].status {
+            JobStatus::Failed(msg) => {
+                assert!(
+                    msg.contains("interval"),
+                    "message names the interval: {msg}"
+                );
+            }
+            other => panic!("expected Failed, got {other:?}"),
+        }
+        assert!(
+            store.take_due().is_empty(),
+            "a failed zero-interval job never fires"
+        );
+    }
+
+    #[test]
+    fn zero_interval_skip_terminates() {
+        let hour_ago = Utc::now() - chrono::Duration::hours(1);
+        let mut kind = ScheduleKind::Every {
+            interval_secs: 0,
+            next_run: hour_ago,
+        };
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            kind.skip_to_future();
+            let _ = tx.send(kind);
+        });
+        let finished = rx.recv_timeout(std::time::Duration::from_secs(5));
+        let kind = finished.expect("skip_to_future on a zero interval must terminate within 5s");
+        match &kind {
+            ScheduleKind::Every { next_run, .. } => {
+                assert!(
+                    *next_run > Utc::now(),
+                    "next_run is parked in the future (MAX_UTC)"
+                );
+            }
+            _ => panic!("expected Every"),
+        }
+    }
+
+    #[test]
+    fn concurrent_saves_all_succeed() {
+        let (store, path) = tmp_store();
+        let store = std::sync::Arc::new(store);
+
+        let past = Utc::now() - chrono::Duration::seconds(10);
+        let job = every_job("contended", 300, past);
+        let id = store.add(job).unwrap();
+        let id = std::sync::Arc::new(id);
+
+        let mut handles = Vec::new();
+        for _ in 0..32 {
+            let store = std::sync::Arc::clone(&store);
+            let id = std::sync::Arc::clone(&id);
+            handles.push(std::thread::spawn(move || {
+                for _ in 0..300 {
+                    store.cancel(&id)?;
+                }
+                Ok::<(), anyhow::Error>(())
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap().unwrap();
+        }
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        let parsed: Vec<ScheduledJob> = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].status, JobStatus::Cancelled);
+
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap();
+        let parent = path.parent().unwrap();
+        let stray = std::fs::read_dir(parent)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                name.starts_with(stem) && name.ends_with(".tmp")
+            })
+            .count();
+        assert_eq!(stray, 0, "no temp file is left next to the store");
+    }
+
+    #[test]
+    fn zero_interval_job_is_refused_by_add() {
+        let (_home, _dir) = crate::test_home();
+        let (store, _path) = tmp_store();
+
+        let now = Utc::now();
+        let err = store.add(every_job("z", 0, now)).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("interval") && msg.contains('0'),
+            "error names the zero interval: {msg}"
+        );
+        assert!(store.list().is_empty(), "the refused job is not stored");
+    }
+    #[test]
+    fn failed_save_records_an_event() {
+        let (_home, dir) = crate::test_home();
+        let gone_dir = dir.path().join("vanishing");
+        std::fs::create_dir_all(&gone_dir).unwrap();
+        let store = ScheduleStore::load_or_create(gone_dir.join("schedules.json")).unwrap();
+
+        let past = Utc::now() - chrono::Duration::seconds(10);
+        let job = every_job("doomed", 300, past);
+        let id = store.add(job).unwrap();
+        store.take_due();
+
+        std::fs::remove_dir_all(&gone_dir).unwrap();
+        store.mark_done(&id, true, None);
+
+        let mut found = false;
+        crate::daemon::utils::for_each_event_between(None, None, &mut |v| {
+            if v.get("event").and_then(|e| e.as_str()) == Some("schedule_save_failed") {
+                found = true;
+            }
+        });
+        assert!(found, "a failed save records a schedule_save_failed event");
     }
 }
