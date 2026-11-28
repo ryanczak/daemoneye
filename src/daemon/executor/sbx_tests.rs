@@ -451,6 +451,19 @@ fn classify_preflight_rejects_a_version_line_without_a_v_token() {
 }
 
 #[test]
+fn classify_preflight_reports_the_version_before_the_daemon() {
+    let version = probe(true, "sbx 0.46\n", "");
+    let daemon = probe(true, "Status: stopped\n", "");
+    assert_eq!(
+        classify_preflight(&version, &daemon),
+        Err(SbxUnavailable::UnrecognisedVersion {
+            output: "sbx 0.46".to_string()
+        }),
+        "both probes fail: the version probe is reported, as it is checked first"
+    );
+}
+
+#[test]
 fn classify_preflight_accepts_the_measured_outputs() {
     let version = probe(
         true,

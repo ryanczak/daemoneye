@@ -612,8 +612,10 @@ pub fn classify_preflight(version: &Probe, daemon: &Probe) -> Result<String, Sbx
             return Err(SbxUnavailable::NotAuthenticated);
         }
     }
+    let parsed = classify_version(version)
+        .map_err(|output| SbxUnavailable::UnrecognisedVersion { output })?;
     classify_daemon(daemon).map_err(|detail| SbxUnavailable::DaemonNotRunning { detail })?;
-    classify_version(version).map_err(|output| SbxUnavailable::UnrecognisedVersion { output })
+    Ok(parsed)
 }
 
 /// `Ok(version)` when stdout's first line is `sbx version[:] … <v…> …`, else
