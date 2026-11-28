@@ -1,7 +1,7 @@
 # Phase 20 — host-context
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** review
+**Status:** in-progress (bounced: [bug-20-1](bugs/bug-20-1.md), step-2 red run mislabelled)
 **Drafted:** 2026-11-28
 **Depends on:** 19
 **Estimated diff:** ~150 lines
@@ -145,6 +145,28 @@ Its callers:
       test's name,
       copied, not summed. A gate that fails and is re-run after a fix is
       pasted with both runs. Never chain a gate into another command.
+
+**Bounce round ([bug-20-1](bugs/bug-20-1.md)).** The code is correct and
+the gates pass. What is missing is a real stub-state red run, and the
+captions on the turn-46 paste are wrong. These criteria are outstanding:
+
+- [ ] **[bug-20-1](bugs/bug-20-1.md) §1: the stub-state red run is made
+      for real.** Edit only `src/sys_context.rs`. Delete the age
+      comparison in the cache's `get` so that it serves any cached entry,
+      **and** remove the `Captured:` line from `format_for_ai()`. Run
+      `cargo test --lib -- sys_context_cache_ format_for_ai_states 2>&1 | tail -30`
+      **once**. Paste its output verbatim into a new Update Log entry,
+      then undo both edits. After that,
+      `grep -c '1 passed; 2 failed; 0 ignored; 0 measured; 33[5]5 filtered out' docs/dev/milestones/M41-correctness/phase-20-host-context.md`
+      prints **1**. Today: `0`.
+- [ ] **[bug-20-1](bugs/bug-20-1.md) §1: the false captions are gone.**
+      `grep -cE 'the other two [a]re red|before any production [f]ix|stub run printed .2 failed; 1 [p]assed.' docs/dev/milestones/M41-correctness/phase-20-host-context.md`
+      prints **0**. Today: `3`. Re-caption the turn-46 paste for what it
+      is: one red test, run after the `Captured:` line was written.
+- [ ] **No source change in the bounce round.** After the undo,
+      `git diff HEAD -- src/` prints nothing.
+- [ ] **Counts unchanged:** the lib suite still reports exactly
+      **3348 passed**.
 
 ## Spec
 
@@ -425,3 +447,70 @@ kill: (-2680344): No such process
 **Commit:** e878ad3a6194976709e4c86bb07d45f0e1b90fc0
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-28 (bounced: bug-20-1)
+
+**Verdict:** bounced. See [bug-20-1](bugs/bug-20-1.md) (major).
+**Executor:** GLM-5.3-Flash. **Failure class:** false_completion.
+
+**Gates, re-run by the reviewer, each once in a separate call:**
+- `cargo fmt --all -- --check`: exit 0, no output.
+- `cargo build`: `Finished dev profile [unoptimized + debuginfo] target(s) in 0.16s`.
+- `cargo clippy --all-targets --all-features -- -D warnings`: exit 0, `Finished`.
+- `cargo test …`: lib `test result: ok. 3348 passed; 0 failed; 10 ignored`.
+  The nine other binaries are ok (2, 6, 19, 16, 45, 13, 8, 8 and 0
+  passed), and no line names a failure. This matches the executor's paste.
+
+**The code is right.**
+- **Behaviour 1.** `build_first_turn_prompt_in` calls
+  `refresh_sys_context()`. That runs `collect()` (`uname`, `uptime`, `ps`,
+  `free` and a history read, about 20–40 ms here) synchronously on the
+  async worker. The call path is `handle_ask` → `assemble_ask_prompts` →
+  `build_first_turn_prompt`, with no `spawn_blocking`. Before this phase,
+  the daemon's first chat turn already did the same through
+  `get_or_init_sys_context`, and `handle_refresh` still does. The phase
+  moves it to once per chat session. The spec required this, so it is not
+  a finding. It is a candidate for `off_runtime` in M42.
+- **Behaviour 2.** `get_or_init_sys_context` holds the `RwLock` **write**
+  lock across `cache.get`, so a stale read collects while it holds the
+  lock. Concurrent readers wait for that collection, and nothing is
+  collected twice. A cache hit also takes the write lock, so the `RwLock`
+  is now a mutex in effect. The clone is cheap, so that is acceptable.
+  `refresh_sys_context` collects outside the lock and then replaces the
+  entry with a fresh `Instant`, so `/refresh` and the per-session refresh
+  both restart the TTL window.
+- **Behaviour 3.** The first line is
+  `self.captured_at.format("%Y-%m-%dT%H:%M:%SZ")` on a `DateTime<Utc>`,
+  and the sections follow unchanged. The only production constructor is
+  `collect()` (`Utc::now()`). Every other `SystemContext` literal is in
+  the `sys_context.rs` tests. None exists outside the file.
+- **Tests.** Each test owns its cache and a local `u32` counter, and none
+  uses a `static`. The `'a` lifetime and `drop(collector)` are test-only.
+- **Doc comments.** "collected once at daemon startup", "Call this when
+  the user runs" and "Injected into the AI" all count 0. The two
+  remaining "first-turn prompt" mentions are the new, accurate comments.
+- **Hygiene.** The comm criterion prints nothing. The closed file list
+  holds. The DoD greps on the `src/` diff find only two `.unwrap()`
+  calls, both in `#[test]` code. They find no `#[allow]`, TODO, `dbg!`,
+  `println!` or `unsafe`. hygiene and doc_truth pass.
+
+**Provenance** (session `session-phase-20-6b0ae7b9.jsonl`).
+- **Real:**
+  - the turn-46 run;
+  - the mutation run (turn 69, 461 bytes, byte for byte, the edit at
+    turn 68 deletes only the age comparison);
+  - the green runs (turns 53 and 64);
+  - the four gates (turns 78–81).
+- **Arithmetic:** the lib target held 3358 (3348 + 10 ignored). Turn 46:
+  2 + 1 + 3355. Mutation: 13 + 1 + 3344. Green: 3 + 3355. All consistent.
+- **Mislabelled:** the step-2 paste. It reports one red test, not two.
+  The `Captured:` fix (turn 23), `captured_at` in `collect()` (turn 20)
+  and the cache scaffolding (turn 14) all came before the tests
+  (turn 35). The breakdown entry's captions and the completion entry
+  describe a two-red stub run that is in no tool result. See bug-20-1.
+- **Discrepancies:**
+  - The first tool call was a `read_file`, and the first edit to `src/`
+    came at turn 14 (the spec says turn 10).
+  - The build and clippy gates ran as `… 2>&1 | tail -20` (turns 79 and
+    80), not in the exact form.
+  - Every acceptance-criteria checkbox is left unticked.
