@@ -1,10 +1,12 @@
 use crate::util::UnpoisonExt;
+use chrono::{DateTime, Utc};
 use std::process::Command;
 use std::sync::RwLock;
+use std::time::Instant;
 
-/// A snapshot of the host system's runtime state, collected once at daemon
-/// startup and optionally refreshed on `/refresh`.  Injected into the AI's
-/// first-turn prompt so it has immediate situational awareness.
+/// A snapshot of the host system's runtime state, collected on demand and
+/// served through a TTL cache. Rendered into the chat first-turn prompt and
+/// the ghost prompt so the AI has immediate situational awareness.
 #[derive(Debug, Clone)]
 pub struct SystemContext {
     /// Output of `uname -a` (kernel version, architecture, hostname).
@@ -21,26 +23,56 @@ pub struct SystemContext {
     pub shell_env: String,
     /// Last 50 lines of the user's shell history file (bash or zsh).
     pub command_history: String,
+    /// When this snapshot was collected.
+    pub captured_at: DateTime<Utc>,
 }
 
-static SYS_CONTEXT: RwLock<Option<SystemContext>> = RwLock::new(None);
+/// How long a cached [`SystemContext`] is served before it is re-collected.
+pub const SYS_CONTEXT_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Return the cached system context, collecting it on first call.
-pub fn get_or_init_sys_context() -> SystemContext {
-    {
-        let lock = SYS_CONTEXT.read().unwrap_or_log();
-        if let Some(ref ctx) = *lock {
+/// TTL cache over an optionally collected [`SystemContext`].
+#[derive(Debug, Default)]
+pub struct SysContextCache {
+    entry: Option<(Instant, SystemContext)>,
+}
+
+impl SysContextCache {
+    /// Return the cached context if it is younger than `ttl`, otherwise
+    /// re-collect via `collector` and cache the result.
+    pub fn get(
+        &mut self,
+        now: Instant,
+        ttl: std::time::Duration,
+        collector: &mut impl FnMut() -> SystemContext,
+    ) -> SystemContext {
+        if let Some((at, ref ctx)) = self.entry
+            && now.duration_since(at) < ttl
+        {
             return ctx.clone();
         }
+        let ctx = collector();
+        self.entry = Some((now, ctx.clone()));
+        ctx
     }
-    refresh_sys_context()
 }
 
-/// Re-collect all system context fields and update the cache.
-/// Call this when the user runs `/refresh` in the chat interface.
+static SYS_CONTEXT: RwLock<SysContextCache> = RwLock::new(SysContextCache { entry: None });
+
+/// Return the cached system context, re-collecting it when the cache is
+/// older than [`SYS_CONTEXT_TTL`].
+pub fn get_or_init_sys_context() -> SystemContext {
+    let mut cache = SYS_CONTEXT.write().unwrap_or_log();
+    cache.get(Instant::now(), SYS_CONTEXT_TTL, &mut collect)
+}
+
+/// Re-collect all system context fields and update the cache. Used by the
+/// `/refresh` slash command and by each chat session's first-turn prompt,
+/// which always wants a freshly collected context.
 pub fn refresh_sys_context() -> SystemContext {
     let ctx = collect();
-    *SYS_CONTEXT.write().unwrap_or_log() = Some(ctx.clone());
+    *SYS_CONTEXT.write().unwrap_or_log() = SysContextCache {
+        entry: Some((Instant::now(), ctx.clone())),
+    };
     ctx
 }
 
@@ -59,6 +91,7 @@ fn collect() -> SystemContext {
             .join("\n"),
         shell_env: curated_env(),
         command_history: get_history(),
+        captured_at: Utc::now(),
     }
 }
 
@@ -136,7 +169,8 @@ impl SystemContext {
     /// injection into an AI system prompt.
     pub fn format_for_ai(&self) -> String {
         format!(
-            "OS Info:\n{}\n\nUptime:\n{}\n\nLoad Average:\n{}\n\nMemory:\n{}\n\nTop Processes:\n{}\n\nShell Env:\n{}\n\nRecent History:\n{}",
+            "Captured: {}\n\nOS Info:\n{}\n\nUptime:\n{}\n\nLoad Average:\n{}\n\nMemory:\n{}\n\nTop Processes:\n{}\n\nShell Env:\n{}\n\nRecent History:\n{}",
+            self.captured_at.format("%Y-%m-%dT%H:%M:%SZ"),
             self.os_info.trim(),
             self.uptime.trim(),
             self.load_avg.trim(),
@@ -235,6 +269,7 @@ mod tests {
             running_processes: "PID USER ...".to_string(),
             shell_env: "SHELL=/bin/bash".to_string(),
             command_history: "ls -la".to_string(),
+            captured_at: Utc::now(),
         };
         let text = ctx.format_for_ai();
         assert!(text.contains("OS Info:"));
@@ -256,6 +291,7 @@ mod tests {
             running_processes: String::new(),
             shell_env: String::new(),
             command_history: String::new(),
+            captured_at: Utc::now(),
         };
         let text = ctx.format_for_ai();
         assert!(text.contains("Linux"), "should trim OS info");
@@ -320,5 +356,96 @@ mod tests {
                 &line[..line.len().min(80)]
             );
         }
+    }
+
+    // ── SysContextCache TTL ───────────────────────────────────────────────────
+
+    use chrono::TimeZone;
+    use std::time::Duration;
+
+    fn make_collector<'a>(
+        values: &[&str],
+        counter: &'a mut u32,
+    ) -> impl FnMut() -> SystemContext + 'a {
+        let values = values.iter().map(|v| v.to_string()).collect::<Vec<_>>();
+        move || {
+            let v = values[*counter as usize].clone();
+            *counter += 1;
+            SystemContext {
+                os_info: v,
+                uptime: String::new(),
+                load_avg: String::new(),
+                memory: String::new(),
+                running_processes: String::new(),
+                shell_env: String::new(),
+                command_history: String::new(),
+                captured_at: Utc::now(),
+            }
+        }
+    }
+
+    #[test]
+    fn sys_context_cache_serves_within_the_ttl() {
+        let t0 = Instant::now();
+        let mut collections = 0u32;
+        let mut collector = make_collector(&["first", "second"], &mut collections);
+        let mut cache = SysContextCache::default();
+
+        let a = cache.get(t0, SYS_CONTEXT_TTL, &mut collector);
+        let t1 = t0 + Duration::from_secs(10);
+        let b = cache.get(t1, SYS_CONTEXT_TTL, &mut collector);
+        drop(collector);
+
+        assert_eq!(
+            collections, 1,
+            "collector should run exactly once within the TTL"
+        );
+        assert_eq!(a.os_info, "first");
+        assert_eq!(
+            b.os_info, "first",
+            "both calls should return the same context"
+        );
+    }
+
+    #[test]
+    fn sys_context_cache_recollects_after_the_ttl() {
+        let t0 = Instant::now();
+        let mut collections = 0u32;
+        let mut collector = make_collector(&["first", "second"], &mut collections);
+        let mut cache = SysContextCache::default();
+
+        let a = cache.get(t0, SYS_CONTEXT_TTL, &mut collector);
+        let t1 = t0 + Duration::from_secs(31);
+        let b = cache.get(t1, SYS_CONTEXT_TTL, &mut collector);
+        drop(collector);
+
+        assert_eq!(collections, 2, "collector should run once per TTL window");
+        assert_eq!(a.os_info, "first");
+        assert_eq!(
+            b.os_info, "second",
+            "the second call should return the second collection"
+        );
+    }
+
+    #[test]
+    fn format_for_ai_states_when_it_was_captured() {
+        let captured = Utc.with_ymd_and_hms(2026, 11, 28, 10, 0, 0).unwrap();
+        let ctx = SystemContext {
+            os_info: "Linux".to_string(),
+            uptime: String::new(),
+            load_avg: String::new(),
+            memory: String::new(),
+            running_processes: String::new(),
+            shell_env: String::new(),
+            command_history: String::new(),
+            captured_at: captured,
+        };
+        let text = ctx.format_for_ai();
+        let first = text.lines().next().unwrap();
+        assert_eq!(first, "Captured: 2026-11-28T10:00:00Z");
+        assert!(
+            text.contains("OS Info:"),
+            "the OS Info: section should still follow"
+        );
     }
 }

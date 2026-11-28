@@ -80,7 +80,7 @@ pub fn build_first_turn_prompt_in(ctx: &PromptCtx, shells: &crate::shell::ShellR
             &crate::shell::Owner::Chat(ctx.session_id.unwrap_or_default().to_string()),
         )
     };
-    let sys_ctx = crate::sys_context::get_or_init_sys_context().format_for_ai();
+    let sys_ctx = crate::sys_context::refresh_sys_context().format_for_ai();
     let daemon_host = crate::daemon::daemon_hostname();
     let environment = &ctx.config.context.environment;
     let pane_location = ctx
