@@ -38,6 +38,70 @@ enum QueryDispatch {
     Exit,
     Handled,
     SendToModel,
+    /// `/clear` or `/new`: the id, bar and transcript are already reset; the
+    /// loop replaces the presence connection and commits the result lines.
+    ResetSession,
+}
+
+/// Reset every per-session field of the status bar for a fresh session:
+/// the new id, turn 0, zero tokens and cost, no previous prompt, no last
+/// turn, a session start of now, and zeroed tool/background/shell counters
+/// with no name and no dirty mark. The model, context window, grants, glyph
+/// set, chat state, alerts, resolve flash and ghost count are daemon- or
+/// user-wide and stay.
+pub(crate) fn reset_status_bar_for_new_session(
+    sb: &mut crate::cli::status_bar::StatusModel,
+    session_id: &str,
+) {
+    sb.session_id = session_id.to_string();
+    sb.turn = 0;
+    sb.prompt_tokens = 0;
+    sb.cost_usd = 0.0;
+    sb.has_untracked = false;
+    sb.previous_prompt_tokens = None;
+    sb.last_output_tokens = 0;
+    sb.last_turn_duration = None;
+    sb.turn_started_at = None;
+    sb.session_started_at = std::time::Instant::now();
+    sb.session_start_unix = crate::shell::now_unix();
+    sb.tools_total = 0;
+    sb.background = 0;
+    sb.shells = 0;
+    sb.session_name = None;
+    sb.session_dirty = false;
+}
+
+/// The reset `/clear` and `/new` run before the loop re-attaches presence:
+/// the status bar's per-session fields for `session_id`, and an empty
+/// transcript.
+fn reset_for_new_session(
+    sb: &mut crate::cli::status_bar::StatusModel,
+    transcript: &mut crate::cli::transcript::Transcript,
+    session_id: &str,
+) {
+    reset_status_bar_for_new_session(sb, session_id);
+    transcript.clear();
+}
+
+/// `/clear` and `/new`'s presence step: attach the new session and park it,
+/// committing a failure line or the catch-up brief, then the fresh-session
+/// line. The caller assigns the
+/// result over its old hold, which drops it, ending that connection and
+/// stamping its detach daemon-side. A failed attach returns the detached
+/// placeholder, and the chat continues.
+async fn reattach_presence(
+    session_id: &str,
+    renderer: &mut RatatuiRendererStdout,
+) -> super::chat_presence::ParkedPresence {
+    let (brief, parked) = super::attach_and_park(session_id).await;
+    if parked.is_none() {
+        let _ = renderer.commit("  ✗ presence: attach failed — chat continues\n");
+    }
+    if let Some(b) = brief {
+        let _ = renderer.commit(&format!("\n⚙ {b}\n"));
+    }
+    let _ = renderer.commit("  ✓ started a fresh session\n");
+    super::chat_presence::chat_loop_setup(parked)
 }
 
 async fn handle_shell_open_slash(
@@ -148,14 +212,8 @@ async fn dispatch_local_or_slash(
     }
     if query == "/clear" || query == "/new" {
         *session_id = uuid::Uuid::new_v4().to_string();
-        sb.prompt_tokens = 0;
-        sb.cost_usd = 0.0;
-        sb.has_untracked = false;
-        sb.previous_prompt_tokens = None;
-        sb.session_name = None;
-        sb.session_dirty = false;
-        let _ = renderer.commit("  ✓ started a fresh session\n");
-        return QueryDispatch::Handled;
+        reset_for_new_session(sb, transcript, session_id);
+        return QueryDispatch::ResetSession;
     }
 
     if query.starts_with('/') {
@@ -307,7 +365,6 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
         parked: parked_presence,
     } = ctx;
     let mut held_presence = super::chat_presence::chat_loop_setup(parked_presence);
-    let pushes = held_presence.pushes();
     let mut last_ctrl_c: Option<std::time::Instant> = None;
     let mut transcript = crate::cli::transcript::Transcript::new();
     let config = Config::load().unwrap_or_default();
@@ -354,7 +411,7 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
                 sb: &mut sb,
                 last_ctrl_c: &mut last_ctrl_c,
                 transcript: &transcript,
-                pushes,
+                pushes: held_presence.pushes(),
             })
             .await?;
             let Some(line) = line_opt else { break };
@@ -383,6 +440,11 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
         {
             QueryDispatch::Exit => break,
             QueryDispatch::Handled => {
+                redraw_chat(&mut renderer, input_state, approval, &mut sb);
+                continue;
+            }
+            QueryDispatch::ResetSession => {
+                held_presence = reattach_presence(&session_id, &mut renderer).await;
                 redraw_chat(&mut renderer, input_state, approval, &mut sb);
                 continue;
             }
@@ -631,6 +693,119 @@ mod tests {
     use crate::cli::commands::stream::Typeahead;
     use crate::cli::input::{InputState, Key};
     use crate::ipc::{LimitsSummary, Response};
+
+    #[test]
+    fn new_session_resets_every_per_session_field() {
+        let mut sb = crate::cli::status_bar::StatusModel {
+            session_id: "oldid012345678".to_string(),
+            model: "kept-model".to_string(),
+            context_window: 123_456,
+            turn: 7,
+            prompt_tokens: 41_234,
+            previous_prompt_tokens: Some(38_100),
+            last_output_tokens: 1_140,
+            last_turn_duration: Some(std::time::Duration::from_secs(30)),
+            turn_started_at: Some(std::time::Instant::now()),
+            session_started_at: std::time::Instant::now() - std::time::Duration::from_secs(3600),
+            session_start_unix: 1_700_000_000,
+            cost_usd: 0.42,
+            has_untracked: true,
+            alerts: vec![crate::ipc::AlertBadge {
+                fingerprint: "fp".to_string(),
+                name: "DiskFull".to_string(),
+                severity: "warning".to_string(),
+                first_seen_unix: 1_700_000_000,
+                last_seen_unix: 1_700_000_000,
+            }],
+            resolved_flash: Some(crate::ipc::AlertBadge {
+                fingerprint: "fp2".to_string(),
+                name: "Gone".to_string(),
+                severity: "info".to_string(),
+                first_seen_unix: 1,
+                last_seen_unix: 2,
+            }),
+            background: 2,
+            ghosts: 3,
+            tools_total: 7,
+            shells: 1,
+            session_name: Some("incident-42".to_string()),
+            session_dirty: true,
+            glyphs: &crate::cli::status_glyphs::SYMBOLS,
+            ..Default::default()
+        };
+        super::reset_status_bar_for_new_session(&mut sb, "new-id");
+        assert_eq!(sb.session_id, "new-id", "session_id must hold the new id");
+        assert_eq!(sb.turn, 0, "turn must reset to 0");
+        assert_eq!(sb.prompt_tokens, 0, "prompt_tokens must reset to 0");
+        assert_eq!(sb.cost_usd, 0.0, "cost_usd must reset to 0");
+        assert!(!sb.has_untracked, "has_untracked must reset to false");
+        assert_eq!(
+            sb.previous_prompt_tokens, None,
+            "previous_prompt_tokens must reset to None"
+        );
+        assert_eq!(
+            sb.last_output_tokens, 0,
+            "last_output_tokens must reset to 0"
+        );
+        assert_eq!(
+            sb.last_turn_duration, None,
+            "last_turn_duration must reset to None"
+        );
+        assert_eq!(
+            sb.turn_started_at, None,
+            "turn_started_at must reset to None"
+        );
+        assert_eq!(sb.tools_total, 0, "tools_total must reset to 0");
+        assert_eq!(sb.background, 0, "background must reset to 0");
+        assert_eq!(sb.shells, 0, "shells must reset to 0");
+        assert_eq!(sb.session_name, None, "session_name must reset to None");
+        assert!(!sb.session_dirty, "session_dirty must reset to false");
+        let fresh = crate::cli::status_bar::StatusModel::default();
+        assert!(
+            sb.session_started_at
+                .duration_since(fresh.session_started_at)
+                < std::time::Duration::from_secs(5),
+            "session_started_at must reset to now"
+        );
+        assert!(
+            sb.session_start_unix
+                .saturating_sub(fresh.session_start_unix)
+                < 5,
+            "session_start_unix must reset to the current unix time"
+        );
+        assert_eq!(
+            sb.model, "kept-model",
+            "the model chosen with /model must stay"
+        );
+        assert_eq!(sb.context_window, 123_456, "the context window must stay");
+        assert_eq!(sb.alerts.len(), 1, "daemon-wide alerts must stay");
+        assert!(sb.resolved_flash.is_some(), "the resolve flash must stay");
+        assert_eq!(sb.ghosts, 3, "daemon-wide ghost counts must stay");
+        assert!(
+            std::ptr::eq(sb.glyphs, &crate::cli::status_glyphs::SYMBOLS),
+            "the glyph set must stay"
+        );
+    }
+
+    #[test]
+    fn new_session_clears_the_transcript() {
+        let mut transcript = crate::cli::transcript::Transcript::new();
+        transcript.push(crate::cli::transcript::Block::UserTurn {
+            label: "you".to_string(),
+            text: "first".to_string(),
+        });
+        transcript.push(crate::cli::transcript::Block::Assistant {
+            text: "second".to_string(),
+        });
+        assert_eq!(transcript.len(), 2, "the fixture holds two blocks");
+        let mut sb = crate::cli::status_bar::StatusModel::default();
+        super::reset_for_new_session(&mut sb, &mut transcript, "new-id");
+        assert_eq!(sb.session_id, "new-id", "the reset also sets the new id");
+        assert!(
+            transcript.is_empty(),
+            "the reset step /clear and /new use must leave the transcript empty"
+        );
+    }
 
     #[test]
     fn a_resumed_chat_seeds_its_turn_from_the_daemon() {

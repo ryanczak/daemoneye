@@ -31,6 +31,57 @@ async fn open_requested_attach(model: &mut TopModel) {
     }
 }
 
+/// The steps `top`'s terminal setup runs, injected so tests can count them
+/// and make one fail (a step `fn` reads its own static flag). Plain `fn`
+/// values: [`TerminalGuard::arm`] takes one, and the test counters are
+/// statics the `fn`s read.
+pub(crate) type TopTerminalStep = fn() -> std::io::Result<()>;
+
+/// `top`'s terminal setup, in one order the tests can pin: raw mode on, the
+/// restore duty armed (the guard and the panic hook) **before** the first
+/// fallible step after raw mode, then the alternate screen with a hidden
+/// cursor. A failure after raw mode succeeded returns the error; the armed
+/// guard restores on the way out, so the terminal is never left in raw mode.
+/// On success the caller holds the returned guard for its lifetime; dropping
+/// it runs `restore` once.
+pub(crate) fn setup_top_terminal(
+    enable_raw: TopTerminalStep,
+    enter_alt: TopTerminalStep,
+    restore: fn(),
+) -> std::io::Result<crate::cli::terminal_guard::TerminalGuard> {
+    enable_raw()?;
+    let guard = crate::cli::terminal_guard::TerminalGuard::arm(restore);
+    crate::cli::terminal_guard::install_panic_restore();
+    enter_alt()?;
+    Ok(guard)
+}
+
+/// The real crossterm steps [`run_tui`] wires into [`setup_top_terminal`]:
+/// raw mode on, the alternate screen entered with the cursor hidden, and the
+/// restore that leaves all three.
+fn real_top_steps() -> (TopTerminalStep, TopTerminalStep, fn()) {
+    fn enter_alt_screen() -> std::io::Result<()> {
+        crossterm::execute!(
+            std::io::stdout(),
+            crossterm::terminal::EnterAlternateScreen,
+            crossterm::cursor::Hide
+        )
+    }
+    fn restore() {
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            crossterm::terminal::LeaveAlternateScreen,
+            crossterm::cursor::Show
+        );
+        let _ = crossterm::terminal::disable_raw_mode();
+    }
+    (
+        crossterm::terminal::enable_raw_mode,
+        enter_alt_screen,
+        restore,
+    )
+}
+
 /// The live loop. Enters raw mode, the alternate screen and a hidden cursor;
 /// the `AltScreenGuard` teardown leaves all three, so `?` cannot strand the
 /// terminal. A thread reads keys into a channel; the tokio loop waits on it
@@ -41,22 +92,8 @@ pub(crate) async fn run_tui(
     filter: String,
     open_run: Option<crate::daemon::run::RunId>,
 ) -> Result<()> {
-    enable_raw_mode()?;
-    let teardown = || {
-        let _ = crossterm::execute!(
-            std::io::stdout(),
-            LeaveAlternateScreen,
-            crossterm::cursor::Show
-        );
-        let _ = disable_raw_mode();
-    };
-    crossterm::execute!(
-        std::io::stdout(),
-        EnterAlternateScreen,
-        crossterm::cursor::Hide
-    )?;
-    let _guard = AltScreenGuard::new(teardown);
-
+    let (enable_raw, enter_alt, restore) = real_top_steps();
+    let _guard = setup_top_terminal(enable_raw, enter_alt, restore)?;
     let backend = CrosstermBackend::new(std::io::stdout());
     let mut terminal = Terminal::new(backend)?;
 
@@ -170,4 +207,82 @@ pub(crate) async fn run_tui(
     running.store(false, Ordering::Relaxed);
     let _ = reader.join();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // Each test owns its counters: the two run in parallel, and shared
+    // statics let one test's steps count in the other's assertions.
+    static FAIL_RAW: AtomicUsize = AtomicUsize::new(0);
+    fn fail_case_raw() -> std::io::Result<()> {
+        FAIL_RAW.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    fn fail_case_alt() -> std::io::Result<()> {
+        Err(std::io::Error::other("alt screen refused"))
+    }
+    static FAIL_RESTORE: AtomicUsize = AtomicUsize::new(0);
+    fn fail_case_restore() {
+        FAIL_RESTORE.fetch_add(1, Ordering::SeqCst);
+    }
+
+    static OK_RAW: AtomicUsize = AtomicUsize::new(0);
+    fn ok_case_raw() -> std::io::Result<()> {
+        OK_RAW.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    static OK_ALT: AtomicUsize = AtomicUsize::new(0);
+    fn ok_case_alt() -> std::io::Result<()> {
+        OK_ALT.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    static OK_RESTORE: AtomicUsize = AtomicUsize::new(0);
+    fn ok_case_restore() {
+        OK_RESTORE.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn top_terminal_setup_restores_when_the_alt_screen_fails() {
+        let err = match setup_top_terminal(fail_case_raw, fail_case_alt, fail_case_restore) {
+            Ok(_) => panic!("a failed alt-screen enter must return the error"),
+            Err(e) => e,
+        };
+        assert_eq!(
+            err.to_string(),
+            "alt screen refused",
+            "the alt-screen failure must surface as the setup's error"
+        );
+        assert_eq!(FAIL_RAW.load(Ordering::SeqCst), 1, "raw mode ran once");
+        assert_eq!(
+            FAIL_RESTORE.load(Ordering::SeqCst),
+            1,
+            "the restore ran exactly once after the alt-screen failure"
+        );
+    }
+
+    #[test]
+    fn top_terminal_setup_arms_a_guard_that_restores_once() {
+        let guard = setup_top_terminal(ok_case_raw, ok_case_alt, ok_case_restore)
+            .expect("a successful setup returns the armed guard");
+        assert_eq!(OK_RAW.load(Ordering::SeqCst), 1, "raw mode ran once");
+        assert_eq!(
+            OK_ALT.load(Ordering::SeqCst),
+            1,
+            "entering the alternate screen ran once"
+        );
+        assert_eq!(
+            OK_RESTORE.load(Ordering::SeqCst),
+            0,
+            "the restore has not run while the guard is held"
+        );
+        drop(guard);
+        assert_eq!(
+            OK_RESTORE.load(Ordering::SeqCst),
+            1,
+            "dropping the guard runs the restore exactly once"
+        );
+    }
 }

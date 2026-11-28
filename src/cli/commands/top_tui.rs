@@ -12,9 +12,6 @@ use std::time::Duration;
 use anyhow::Result;
 use chrono::{DateTime, FixedOffset, Local, Utc};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use crossterm::terminal::{
-    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
-};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::style::{Color, Modifier, Style};
@@ -28,7 +25,6 @@ use crate::cli::commands::top::{
     shells_text,
     text_frame::{alerts_lines, format_age},
 };
-use crate::cli::viewer::AltScreenGuard;
 use crate::ipc::Response;
 /// Poll the disk fingerprint every this long.
 const TICK: Duration = Duration::from_millis(500);

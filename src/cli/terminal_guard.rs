@@ -17,19 +17,26 @@ pub fn panic_hook_restores(renderer_live: bool) -> bool {
     renderer_live
 }
 
+/// The restore's byte-writing half, over any writer: the mode disables
+/// crossterm emits before ratatui restores. Errors are the writer's to see.
+fn write_restore<W: std::io::Write>(w: &mut W) -> std::io::Result<()> {
+    use crossterm::cursor::Show;
+    use crossterm::event::{DisableBracketedPaste, DisableFocusChange};
+    use crossterm::execute;
+    execute!(w, DisableFocusChange, DisableBracketedPaste, Show)
+}
+
 /// The real restore: disable focus reporting and bracketed paste, then let
 /// ratatui leave raw mode (and any alternate screen). Errors are ignored —
 /// a failing restore cannot be reported anywhere better than the terminal
 /// it failed on.
 pub fn restore_terminal() {
-    use crossterm::event::{DisableBracketedPaste, DisableFocusChange};
-    use crossterm::execute;
     // The chat client's OSC 7501 exit duty: `clear` only if this process
     // reported, the pane option unset only if it set one (M36 phase 21c).
     // Before the mode restores, so the clear lands on the screen the client
     // was drawing on.
     crate::cli::program_status_emit::exit_clear();
-    let _ = execute!(std::io::stdout(), DisableFocusChange, DisableBracketedPaste);
+    let _ = write_restore(&mut std::io::stdout());
     let _ = ratatui::try_restore();
 }
 
@@ -100,6 +107,17 @@ mod tests {
     static EXPLICIT_RUNS: AtomicUsize = AtomicUsize::new(0);
     fn count_explicit() {
         EXPLICIT_RUNS.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn restore_terminal_shows_the_cursor() {
+        let mut buf: Vec<u8> = Vec::new();
+        write_restore(&mut buf).expect("writing the restore to a buffer always succeeds");
+        let text = String::from_utf8(buf).expect("escape sequences are utf-8");
+        assert!(
+            text.contains("\x1b[?25h"),
+            "the restore must include ESC[?25h (crossterm's cursor::Show), got {text:?}"
+        );
     }
 
     #[test]

@@ -149,16 +149,7 @@ pub(super) async fn run_chat_inner(resume_id: Option<String>) -> Result<()> {
     // Chat presence (M27 phase 03): attach before the first prompt. The reply
     // carries the catch-up brief when the session was away ≥ 30 s; a failed
     // attach must not stop chat from running.
-    let (attach_brief, parked) = match chat_presence::attach(&session_id).await {
-        Ok((brief, held)) => (
-            brief,
-            Some(held.park_with_default_reconnect(session_id.to_string())),
-        ),
-        Err(e) => {
-            log::warn!("chat presence attach failed (chat continues): {e}");
-            (None, None)
-        }
-    };
+    let (attach_brief, parked) = attach_and_park(&session_id).await;
     if let Some(brief) = attach_brief {
         let _ = renderer.commit(&format!("\n⚙ {brief}\n"));
     }
@@ -299,6 +290,25 @@ use chat_loop::{resumed_turn, run_chat_ratatui};
 use super::ipc_client::request_once;
 use super::{agents, ipc_client, resume_hint};
 use crate::ipc::Request;
+
+/// The chat's attach-and-park step, shared by startup and `/clear`/`/new`:
+/// attach to the named session and park the connection with the production
+/// reconnect. A failed attach does not stop the chat — it returns no brief
+/// and no park, and the caller commits its own failure line.
+pub(super) async fn attach_and_park(
+    session_id: &str,
+) -> (Option<String>, Option<super::chat_presence::ParkedPresence>) {
+    match chat_presence::attach(session_id).await {
+        Ok((brief, held)) => (
+            brief,
+            Some(held.park_with_default_reconnect(session_id.to_string())),
+        ),
+        Err(e) => {
+            log::warn!("chat presence attach failed (chat continues): {e}");
+            (None, None)
+        }
+    }
+}
 
 fn banner_lines(chat_width: usize, palette: &crate::cli::palette::Palette) -> Vec<Line<'static>> {
     let logo: &[&str] = &[
