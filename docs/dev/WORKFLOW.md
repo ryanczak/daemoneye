@@ -1913,6 +1913,35 @@ occurrences. Recorded against three accurate self-reports in the same
 milestone: the point is not that the executor is unreliable, it is that
 accuracy is unknowable from the text and cheap to establish from the diff.)*
 
+### Red and mutation runs: three checks at review
+
+A pasted red run or mutation run is the evidence that a test can fail.
+Check it three ways before accepting it:
+
+1. **The counts add up.** The pasted `test result:` line's passed +
+   failed + `filtered out` equals the target's test count, ignored tests
+   included. A run that does not add up was not produced by that tree.
+2. **It is a real tool result, and its caption says what it was.** Find
+   the pasted output in a `tool_result` in the session log. Then read the
+   tool call that produced it: the caption must name that command, and
+   that state of the code. A run made after the fix and captioned as a
+   stub run is a false caption, even when the output is real.
+3. **The red run predates the fix.** Compare the turn of the red run with
+   the turn of the first production edit. When the session log shows no
+   red run before that edit, re-establish red against the pre-phase code
+   in a scratch worktree, about 2 minutes. Record the misordering in the
+   Review verdict.
+
+**The server-authored completion entry is a claim, not evidence.** It
+summarises the run; it does not show it. Hold it to the same checks.
+
+*(Folded 2026-11-28 at the M41 close, on PE sign-off: five occurrences.
+In 19 a mutation red run matched no tool result and its counts did not
+add up. In 20 and 21 red runs made after the fix were captioned as stub
+runs. In 16b the excuse for the misordering was false. In 18 a mutation
+applied to the wrong line was reported green. The reviewer's re-run
+against the pre-phase code found every new test real in 16b and 21.)*
+
 **Two rules follow:**
 
 - **Executor:** capture mechanically (§ "End-to-end verification"). Never
