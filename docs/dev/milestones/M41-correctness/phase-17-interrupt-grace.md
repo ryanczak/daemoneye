@@ -1,7 +1,7 @@
 # Phase 17 — interrupt-grace
 
 **Milestone:** M41 — Correctness & reliability
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-28
 **Depends on:** 16b
 **Estimated diff:** ~150 lines
@@ -331,3 +331,137 @@ test result: ok. 3339 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; 
  src/shell/client_read.rs                           | 18 +++++++++
  5 files changed, 80 insertions(+), 6 deletions(-)
 ```
+
+### Update — 2026-11-28 13:03 (complete, server-authored)
+
+**Summary:** Phase 17 (interrupt-grace) is implemented and committed (`b1d9db22`). During the interrupt grace, `handle_read_timeout` now uses the quiet slice's existing `status()` probe: an answer of `ShellState::Idle` — the shell back at its prompt, nothing left that could print the end marker — ends the read at once with the same `CommandTimedOut { interrupted: None }` waiting out the grace returns. `Running`/`Paused`/no-answer keep the full 5 s grace; a marker arriving during the grace is still captured as `interrupted: Some(outcome)`. Doc comments on `INTERRUPT_GRACE` and `CommandTimedOut` were updated per the spec. Tests live in the new `src/shell/client_grace_tests.rs` (own fake `GraceBackend` per test, no shared statics), wired via the `mod grace_tests` line in `client.rs`; `client_tests.rs` was not touched.
+
+**Notes for review:**
+- **TDD evidence:** the step-2 red run (`1 passed; 1 failed`, failing at ~6.00 s) was pasted verbatim into the first Update Log entry *before* the production edit; the fix run reports `2 passed`; `cargo test --lib shell::client` reports 44 passed / 0 failed.
+- **Mutation run:** deleting the `Idle` branch (replaced only by `let _ = interrupted_until;`) made `grace_ends_when_the_shell_is_back_at_its_prompt` fail at 6.00 s — pasted as output; branch restored after.
+- **Gates:** all four ran once in four separate calls — fmt clean, build zero warnings, clippy `-D warnings` clean, full `cargo test` 0 failed. Lib suite reports exactly **3339 passed** (3337 + 2). Existing grace tests: 3 passed. No-test-removed `comm` check prints nothing.
+- **End-to-end scope note:** the acceptance criteria's verification is against the fake-host socket harness the spec prescribes (`ShellBackend` behind a real Unix socket) — no real PTY shell was exercised this phase; the spec's own tests define that seam.
+- One implementation detail worth a glance: the grace check performs a *second* `status()` probe on the quiet slice (the first call already handled Exited/Paused deadline extension) — cheap, and it keeps the deadline logic untouched.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+TEST
+_entry_format ... ok
+test g4_briefing_injects_on_next_run ... ok
+test g6_agent_config_roundtrip ... ok
+test g4_briefing_read_and_clear ... ok
+test g6_agent_namespace_field_persisted ... ok
+test presence_attach_sends_alert_state_when_alerts_are_active ... ok
+test window_switch_does_not_corrupt_chat ... ignored
+test presence_attach_sends_ok_before_alert_state ... ok
+test session_index_persistence ... ok
+test session_jsonl_round_trip ... ok
+test g5_mailbox_write_and_read ... ok
+test webhook_alert_at_threshold_is_injected ... ok
+test webhook_alert_below_threshold_discarded ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+test webhook_alert_below_threshold_is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test config_contains_webhook_and_stub_url ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test daemon_boots_in_throwaway_root ... ok
+test default_server_unchanged ... ok
+test daemon_webhook_returns_200 ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.89s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-f34254dcb21e1c54)
+kill: (2473260): No such process
+kill: (-2473938): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-18632a18c48b6476)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-7023510f6c414ae4)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3a7d1850da7c457f)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-d00332980a1d6212)
+     Running tests/integration.rs (target/debug/deps/integration-114787e2edef5d8c)
+     Running tests/isolation.rs (target/debug/deps/isolation-2bb0078e3761e48e)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-179868563267a086)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b594b1ed5baf1904)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/README.md` — +1 -1
+- `docs/dev/milestones/M41-correctness/phase-17-interrupt-grace.md` — +166 -1
+- `src/shell/client.rs` — +10 -3
+- `src/shell/client_grace_tests.rs` — +162 -0
+- `src/shell/client_read.rs` — +18 -0
+
+**Commit:** b1d9db2295cd506723875651468a4250fa6ec154
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
