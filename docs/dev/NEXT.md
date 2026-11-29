@@ -10,7 +10,7 @@ M41 Correctness & reliability
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
 **Active phase:** M42 phase 06b, shell-log-tail
-([`phase-06b-shell-log-tail.md`](milestones/M42-performance/phase-06b-shell-log-tail.md)), in-progress (started 2026-11-29).
+([`phase-06b-shell-log-tail.md`](milestones/M42-performance/phase-06b-shell-log-tail.md)), in-progress (started 2026-11-29; bounced 2026-11-29 on bug-06b-1, a trap test the cap hides).
 Phase 06, seek-and-caps
 ([`phase-06-seek-and-caps.md`](milestones/M42-performance/phase-06-seek-and-caps.md)),
 is done (bounced once on bug-06-1, a spec bug in the test's fake client; architect takeover).

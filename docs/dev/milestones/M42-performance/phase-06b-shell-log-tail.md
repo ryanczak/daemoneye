@@ -1,7 +1,7 @@
 # Phase 06b — shell-log-tail: read_shell_log reads only a large cast's tail
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** review
+**Status:** in-progress (bounced 2026-11-29 on [bug-06b-1](bugs/bug-06b-1.md): the "began before the tail" test passes with the pre-fill removed)
 **Drafted:** 2026-11-29
 **Depends on:** phase 06 (done)
 **Estimated diff:** about +150 lines (≈40 production)
@@ -178,6 +178,15 @@ under 150.
 
 - [ ] The Update Log records the red result, with the message this doc
       names, from a run made at that step.
+- [ ] **bug-06b-1: the trap test pins the pre-fill.** Delete the
+      `starts.resize_with(… take_while(|r| r.first_byte < tail.start) …)`
+      block from `read_shell_log`, and run
+      `cargo test --lib shell_log_read_drops_a_command_that_began_before_the_tail`
+      once. It must FAIL, with `early` in `commands`. Restore the block.
+      On the current tree it passes. Paste the failing run. On the
+      restored tree the test passes, asserts `log.truncated`, and asserts
+      that the cap dropped no event. `early`'s `end_byte` is at or before
+      `late`'s `first_byte`. The lib count stays exactly 3277.
 - [ ] All three new tests pass on the final tree, and so does every
       existing `shell_log_read_*` test, unchanged.
 - [ ] `grep -n 'read_to_string' src/daemon/server/shells.rs` prints no
