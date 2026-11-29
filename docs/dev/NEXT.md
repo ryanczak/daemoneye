@@ -15,6 +15,8 @@ tmux integration is re-evaluated: tmux was 1.x's dataplane, the PTY is
 2.x's, and code for unused tmux features is not to be carried. Phase 03's
 partial diff is kept in `git stash`. Phases 01 and 02 are done, both
 escalated.
+The proposal awaiting the PE's decision is
+[`docs/design/tmux-reevaluation.md`](../design/tmux-reevaluation.md).
 
 **M41 phases:** all 27 done. The second 20-run
 check, after phase 22, passed 20 of 20.
