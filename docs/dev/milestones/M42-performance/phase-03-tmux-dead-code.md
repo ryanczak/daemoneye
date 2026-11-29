@@ -119,14 +119,14 @@ under 100.
 ## Acceptance criteria
 
 - [ ] `grep -rn 'PaneSelect\|prompt_pane_select' src tests` prints
-      nothing, where today it prints 17 lines.
+      nothing, where today it prints 19 lines.
 - [ ] `grep -rnE 'shell_escape_arg|sanitize_cmd_for_window|extract_command_output' src tests`
       prints nothing, where today it prints about 40 lines.
 - [ ] `grep -rn 'Tmux Session\|tmux_session: &str' src/daemon/ghost/`
       prints nothing, where today it prints 2 lines.
 - [ ] `grep -rn 'run_sched_windows\|SchedCommands::Windows' src` prints
       nothing, and `grep -rn 'schedule windows' README.md CLAUDE.md docs/architecture.md tests/doc_truth.rs`
-      prints nothing. Today they print 3 and 5 lines.
+      prints nothing. Today they print 2 and 5 lines.
 - [ ] **No behaviour change:** the lib suite's passed count **drops**
       only by the tests you deleted. State both counts and the deleted
       test names. The suite was 3366 before this phase.
