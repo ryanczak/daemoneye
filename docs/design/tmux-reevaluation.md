@@ -203,3 +203,5 @@ All five recommendations were accepted:
 5. M42 still closes as **2.14.0**.
 
 **Addendum (architect, 2026-11-29).** Phase 03c (tmux-observer) is now two phases: 03c tmux-context (what the model sees) and 03d tmux-poller (the cache, its threading, the startup pick and the config warn-and-ignore). The client move becomes 03e. The reason is scope: `SessionCache` is threaded through about 28 files. Phase 03d was split again for the same reason: 03d tmux-poller, then 03e tmux-session-fields (`Ask`'s and the session entry's pane/session fields and `SessionCtx`), so the client move becomes 03f. The architect writes the docs rewrite (`architecture.md`, README's tmux prose, the setup text) as phase 03g.
+
+**Done (2026-11-29).** Phases 03–03g are complete. `src/tmux/` is deleted, every production `Command::new("tmux")` lives in `src/cli/tmux_client.rs`, and the daemon runs no tmux. The lib suite went from 3366 to 3264 (all removals were tests of deleted code, plus four new compat and warning tests).

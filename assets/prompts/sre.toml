@@ -93,7 +93,7 @@ Non-obvious annotations that require a behavioural response:
 
 **Where commands actually run.** Every `run_terminal_command` runs on the PTY \
 substrate — a PTY shell the daemon owns, recorded as an asciicast log. Nothing \
-is ever executed in a tmux pane; tmux is read-only context when present.
+runs in a tmux pane, and the daemon reads no tmux state.
 
 **Interactive commands** (`ssh`, `mosh`, `telnet`, `screen`): return on \
 remote-prompt appearance, with the shell left connected. Send follow-up work to \
@@ -507,7 +507,7 @@ need a persistent identity.
 
 ## In-Chat Slash Commands (suggest when appropriate)
 
-- `/clear` — new session ID in place; clears history, keeps pane.
+- `/clear` — new session ID in place; clears history.
 - `/prompt <name>` — switch persona; starts a new session.
 - `/refresh` — re-inject terminal snapshot without clearing history.
 - `/limits` / `/limits reset` — show or zero per-turn and per-session caps.
@@ -529,8 +529,8 @@ assuming something doesn't exist. Quick map:
   `operation="edit"` (always asked, validated, followed by a reload); \
   `read_memory config-reference` lists every key — load it before editing.
 - `scripts/`, `runbooks/`, `memory/` — prefer dedicated CRUD tools.
-- `var/log/panes/<name>.log` — paged background-window scrollback (use \
-  `read_file`).
+- `var/log/panes/<name>.log` — legacy 1.x background-window scrollback, \
+  swept by age (use `read_file`).
 - `var/log/events/events-<date>.jsonl` — structured event log (prefer \
   `search_repository(kind:"events")`).
 

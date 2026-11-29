@@ -12,7 +12,7 @@ I wrote DaemonEye after discovering OpenClaw and being completely blown away by 
 
 DaemonEye 1.x drove your tmux panes. 2.0 runs its own shells, reaches remote hosts directly, and can isolate agents in microVMs. Design of record: [`docs/design/daemoneye-2.0.md`](docs/design/daemoneye-2.0.md).
 
-- **Any terminal, no tmux.** `daemoneye chat` runs in any terminal, and nothing the daemon runs goes through tmux. Inside tmux the agent can still *read* your pane summaries for context. It never types into, creates, or changes a pane. See [Inside tmux (optional)](#-inside-tmux-optional).
+- **Any terminal, no tmux.** `daemoneye chat` runs in any terminal, and nothing the daemon runs goes through tmux. Inside tmux the chat client uses tmux only as its terminal; the daemon reads no tmux state. See [Inside tmux (optional)](#-inside-tmux-optional).
 - **Daemon-owned PTY shells.** Commands run in PTY shells hosted by detached `shell-host` processes, so they survive a daemon restart. A marker protocol reports each command's real exit code. Every shell is recorded byte for byte as an asciicast v2 log that you or the agent can replay later. See [PTY Shells & Remote Hosts](#-pty-shells--remote-hosts).
 - **Remote hosts as first-class targets.** Declare a host once in `[hosts.<name>]`. The AI can then open a shell there and run commands, read files and edit files on it with `host: "<name>"`. Connections reuse one SSH ControlMaster per host. Password, passphrase and remote `sudo` prompts are asked in the chat and never reach a log.
 - **Multi-agent orchestration.** A coordinator ghost can spawn specialist agents in parallel, on this host or on a remote one, and collect their results with `await_agent_result`. The daemon enforces each agent's model, memory namespace and tool policy, and caps delegation at two levels. See [Named Agents](#-named-agents--multi-agent-orchestration).
@@ -72,7 +72,7 @@ systemctl --user enable --now daemoneye
 | Rust 1.79+ | Required by Rust edition 2024 |
 | OpenSSH client | Optional. Needed only for `[hosts.<name>]` remote hosts |
 | Docker Sandboxes (`sbx`) | Optional. Needed only with `[sandbox] enabled = true`; `daemoneye sandbox status` checks it |
-| tmux 2.6+ | Optional. When you run `daemoneye` inside tmux, the prompt carries read-only pane summaries for your session (capture and list only). Without it everything else works the same. The daemon never creates a tmux session |
+| tmux 2.6+ | Optional. Inside tmux the chat client sizes itself to its pane, detects truecolor, passes OSC 7501 program status through, and the viewer's `y` copies to a tmux buffer. Without it everything works the same. The daemon never runs tmux |
 
 To install the binary into `~/.cargo/bin` instead of building in place: `cargo install --path .`
 
@@ -289,10 +289,12 @@ Every command the agent runs, in chat, in a ghost, or in a scheduled job, goes t
 
 ### 🪟 Inside tmux (optional)
 
-tmux is never required. When you do run `daemoneye chat` inside tmux, the daemon *reads* your session for context and never writes to it. A test gate in `tests/tmux_read_only.rs` rejects any tmux write verb in the source.
+tmux is never required, and the daemon never runs it. When you run `daemoneye chat` inside tmux, the chat client uses tmux as the terminal it runs in. Its tmux calls all live in `src/cli/tmux_client.rs`, and a test gate in `tests/tmux_read_only.rs` rejects any tmux write verb in the source.
 
-- **Pane awareness.** The context carries read-only summaries of your session's panes, each with a live status: `Running`, `Idle 4m`, `AwaitingInput`, `Bell`, `Dead(1)`. `[PANE MAP]` maps window-relative indices to pane IDs (`idx:0=%3* bash | idx:1=%7 vim`), so "what's in pane 1?" resolves. Panes in your other tmux sessions are listed too; their contents are fetched only when asked for.
-- **Bell recovery.** Bells raised in your windows while the daemon was down are noticed on the next poll and logged to `events.jsonl`.
+- **A client that fits its pane.** The chat sizes itself to its pane (and waits out the resize when a split opens it), and upgrades to truecolor when tmux reports the client supports it.
+- **Program status passes through.** While the chat runs it sets `allow-passthrough` on its own pane so its OSC 7501 status reaches the outer terminal, and restores the option on exit.
+- **Copy.** In the transcript viewer, `y` loads the focused block into a tmux buffer.
+- **No pane context since 2.14.** Before 2.14 the daemon polled your tmux session every 2 s and showed the model your panes (`/pane`, the pane map). The model now sees the daemon's own shells, inside tmux or not; `[daemon] tmux_session` and `daemon --session` load, warn, and are ignored.
 - **A chat key binding.** `daemoneye setup` prints one you can add to `~/.tmux.conf`:
 
   ```sh

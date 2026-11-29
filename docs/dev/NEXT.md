@@ -9,8 +9,12 @@ M41 Correctness & reliability
 `2.13.0`, pushed 2026-11-28.
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
-**Active phase:** M42 phase 03g, tmux-docs
-([`phase-03g-tmux-docs.md`](milestones/M42-performance/phase-03g-tmux-docs.md)), in-progress (architect-written).
+**Active phase:** M42 phase 04, lock-order-bus, not yet drafted.
+Phases 03–03g removed the tmux observer (PE decision 2026-11-29,
+[`tmux-reevaluation.md`](../design/tmux-reevaluation.md)): `src/tmux/` is gone and the
+daemon starts no tmux subprocess. Phase 03g, tmux-docs
+([`phase-03g-tmux-docs.md`](milestones/M42-performance/phase-03g-tmux-docs.md)),
+is done (architect-written).
 Phase 03f, tmux-client-move
 ([`phase-03f-tmux-client-move.md`](milestones/M42-performance/phase-03f-tmux-client-move.md)),
 is done (bounced once on bug-03f-1; architect takeover). `src/tmux/` is gone.

@@ -15,9 +15,9 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It
 runs in the background, reads the terminal context around the user, and lets the
 user converse with an LLM that can *see* that context and *act* on it by running
 commands in daemon-owned PTY shells, editing files, scheduling jobs, and
-delegating to autonomous "ghost shells." tmux is an optional read-only observer:
-when the user is inside a tmux session the daemon captures pane summaries from
-it, but tmux is never the place commands run.
+delegating to autonomous "ghost shells." The daemon reads no tmux
+state and runs nothing through tmux; a chat client inside tmux uses it only as
+its terminal.
 
 Its organizing principle is a **trust spectrum**: autonomy is not binary. The
 same engine operates across four levels of earned trust —
@@ -131,12 +131,15 @@ Models are configured as `[models.<name>]` TOML tables; `Config::resolve_model()
 resolves by key (falling back to `"default"`), and sessions can switch models at
 runtime via `/model`.
 
-### 1.4 tmux integration & persistence layer
+### 1.4 Persistence layer and the tmux client
 
-- **`src/tmux/`** — every `tmux` subprocess call (one function per operation),
-  the 2 s background poll (`cache.rs` → `SessionCache`, `PaneState`,
-  `get_labeled_context()`), and session-level helpers (`session.rs`). This is
-  the *only* place that shells out to `tmux`.
+- **`src/cli/tmux_client.rs`** — the chat client's only tmux calls, made when
+  the client runs inside tmux: its pane width, the session name for the
+  attach wait, truecolor detection, the OSC 7501 passthrough pane option, and
+  the transcript viewer's `y` copy (`load-buffer`). The daemon makes none:
+  M42 (2.14.0) removed its 2 s pane poller and the pane context
+  (`docs/design/tmux-reevaluation.md`). `tests/tmux_read_only.rs` rejects any
+  tmux write verb in the source.
 - **Persistence** — `scheduler.rs` (`ScheduleStore`, atomic JSON),
   `scripts.rs` (script CRUD, chmod 700, sudoers install), `runbook.rs` (TOML
   runbooks), `session_store.rs` (named-session persistence), `memory/` (CRUD + a SQLite
@@ -154,13 +157,13 @@ runtime via `/model`.
 
 ### 2.1 Interactive request/response
 
-1. The CLI client reads `$TMUX_PANE`, connects to the socket, and sends
-   `Request::Ask` (carrying `tmux_session` and a client-resolved `target_pane`).
-2. The daemon captures the user's pane, applies the masking filter, assembles
-   the system prompt + a `[SESSION TOPOLOGY]` / `[ACTIVE PANE]` / … context
-   snapshot, and streams tokens from the resolved model.
+1. The CLI client connects to the socket and sends `Request::Ask` (the query,
+   the session id, the chat width).
+2. The daemon applies the masking filter, assembles the system prompt + a
+   context snapshot of its own PTY shells (`[SHELLS]` / `[DEFAULT SHELL]`), and
+   streams tokens from the resolved model.
 3. On a tool call the daemon sends `Response::ToolCallPrompt`; the client shows
-   the target pane (highlighted) and prompts `[Y]es / [A]pprove session / [N]o /
+   the command and the shell it will run in (`user@host:sN`) and prompts `[Y]es / [A]pprove session / [N]o /
    or type a message to redirect`.
 4. Approved commands run in a PTY shell: the session's own by default, a
    dedicated one for `wait: false` (the session's sbx sandbox when
@@ -175,11 +178,10 @@ a synthetic tool error).
 
 ### 2.2 Event-driven / asynchronous flows
 
-- **tmux hooks → IPC notifications** keep the `SessionCache` fresh without
-  polling lag (focus, window-change, resize, client attach/detach, new session).
-- **Catch-up brief**: after a client is detached ≥ 30 s and events accumulate,
-  the next `Ask` emits a `Response::SystemMsg` summarizing what happened (built
-  by `build_catchup_brief()` scanning new event-prefixed messages).
+- **Catch-up brief**: after a chat client's presence connection has been gone
+  ≥ 30 s and notices accumulate, the next attach emits a `Response::SystemMsg`
+  summarizing what happened (built by `build_catchup_brief()` from the notice
+  journal).
 - **Webhook → watchdog → ghost**: an inbound alert is parsed, masked, and run
   past an AI watchdog (`use_tools=false`) whose final-line `GHOST_TRIGGER: YES`
   routes it into an autonomous ghost shell.
@@ -215,10 +217,10 @@ Tools fall into three classes by how they treat a remote:
 - **Managed-artifact tools** — `write_script` / `read_script` / `list_scripts` /
   `delete_script`, `write_runbook` / … / `delete_runbook`, `add_memory` / …
   These curate DaemonEye's own knowledge base and are **daemon-host only**; they
-  carry no `target_pane` and never write to a remote.
-- **Operator-filesystem tools** — `read_file`, `edit_file`. These act on whatever
-  host `target_pane` points at: editing a remote `/etc/...` through an existing
-  SSH/mosh pane is legitimate operator parity, not artifact storage.
+  take no `host` and never write to a remote.
+- **Operator-filesystem tools** — `read_file`, `edit_file`. These act on the daemon
+  host, or on a configured `[hosts.*]` host named with `host`: editing a remote
+  `/etc/...` that way is legitimate operator parity, not artifact storage.
 - **Execution tools** — `run_terminal_command`, remote *script execution*, and
   ghost `ssh_target` / runbook loops. These route *execution* to the remote. A
   daemon-host **script** is instantiated on the remote *transiently* and run; a
@@ -266,9 +268,9 @@ the highest-risk subsystem and carry the most guardrails:
 
 What DaemonEye explicitly does **not** do:
 
-- **No terminal multiplexer of its own.** It is a tmux *client*, not a
-  replacement. Everything visual is a tmux pane/window; DaemonEye never draws its
-  own UI surface.
+- **No terminal multiplexer of its own.** DaemonEye manages no panes or
+  windows: the chat client and `daemoneye top` run in whatever terminal the user
+  has, tmux included.
 - **No web UI.** DaemonEye is terminal-native by deliberate choice; the audit
   log is plain JSONL that existing tools (`grep`, `jq`, Grafana) consume.
 - **No unattended action without a gate, and no global approval-bypass.**
@@ -285,8 +287,8 @@ What DaemonEye explicitly does **not** do:
   output and artifact content; `read_file` is blocked from the credential files
   (`etc/config.toml`, `etc/prompts/sre.toml`) and `edit_file` from `~/.daemoneye/`.
 - **No DaemonEye agent on the far side, and no remote artifact storage.** A
-  single daemon serves the tmux sessions on its host; it acts on remote hosts by
-  routing *execution* there (through an existing SSH/mosh pane, or a ghost
+  single daemon serves the chat clients on its host; it acts on remote hosts by
+  routing *execution* there (a configured `[hosts.*]` host, or a ghost
   `ssh_target`), never by running a second DaemonEye on the remote and never by
   storing its managed artifacts (scripts, runbooks, memory) on the remote. Remote
   hosts are execution targets, not storage targets (see § 2.4). Operator parity —
@@ -452,10 +454,10 @@ four drift gates, and fixed three latent defects found along the way.
 `v1.0.0` (2026-09-03) is the last tmux-based release; M18/M19 (container
 sandbox) are merged. DaemonEye 2.0 — plan of record
 [`docs/design/daemoneye-2.0.md`](design/daemoneye-2.0.md) — replaces the
-tmux substrate of § 1.4. M20 delivers the **shell engine**: it shipped and is
+1.x tmux substrate. M20 delivers the **shell engine**: it shipped and is
 described below; the remaining 2.0 milestones (run/turn model, SSH transport,
-client UX) are not yet scoped here. Until M27 removes tmux (renumbered from M26 on 2026-10-05; M26, agent isolation on Docker Sandboxes, closed 2026-10-09: `docs/dev/milestones/M26-sbx-isolation/`), §§ 1–4 above
-describe the `tmux` backend and remain accurate.
+client UX) are not yet scoped here. M27 removed tmux execution and M42 the tmux observer; §§ 1–4 above describe
+the PTY substrate.
 
 **Agent sandbox (M26).** The M18/M19 docker container sandbox is replaced by
 Docker Sandboxes (`sbx`): with `[sandbox] enabled`, a ghost run gets its own
@@ -466,9 +468,8 @@ decisions are in `docs/design/daemoneye-2.0.md` § 2.9 and
 
 #### The shell engine as built (`src/shell/`, shipped)
 
-With `[execution] backend = "pty"` (opt-in; `"tmux"` remains the default and
-byte-for-byte unchanged) commands route to **daemon-owned PTY shells** instead
-of tmux panes:
+Commands route to **daemon-owned PTY shells** (`[execution] backend = "pty"`,
+the only substrate since 2.0):
 
 - **Shell hosts.** Each shell is owned by a small detached process,
   `daemoneye shell-host --id sN`, launched from `launch.rs` with its own

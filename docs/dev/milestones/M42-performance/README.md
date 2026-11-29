@@ -93,9 +93,9 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
 | 03d | tmux-poller — remove the 2 s poller, `SessionCache`, the startup session pick, the threaded `cache` parameters, `is_daemon_window` and `detect_session`; `[daemon] tmux_session` and `daemon --session` warn and are ignored | P1 | done |
 | 03e | tmux-session-fields — remove `Ask`'s `tmux_pane`/`chat_pane`/`tmux_session`, the session entry's `chat_pane`/`tmux_session`, `SessionCtx.session_name`/`chat_pane` and their threading | P1 | done (bounced once; takeover) |
 | 03f | tmux-client-move — the client's tmux calls move to `src/cli/tmux_client.rs` (pane width, session name, truecolor, OSC 7501 passthrough, attach wait, the viewer's `y` copy), `ansi.rs` moves to `src/shell/`, and `src/tmux/` is deleted | P1 | done (bounced once; takeover) |
-| 03g | tmux-docs — architect-written: `docs/architecture.md` §§ 1.4, 2.1, 2.2, 4 and the 2.0 note, README's tmux prose, `daemoneye setup` text, CLAUDE.md prose | P1 | in-progress (architect) |
+| 03g | tmux-docs — architect-written: `docs/architecture.md` §§ 1.4, 2.1, 2.2, 4 and the 2.0 note, README's tmux prose, `daemoneye setup` text, CLAUDE.md prose | P1 | done (architect) |
 | 04 | lock-order-bus — `Bus::publish` stops holding `publish_lock` and `subscribers` across inline sink I/O; the documented lock order is enforced | P4 | todo |
-| 05 | lock-scope-rest — `attach_brief_for`, `spend::LEDGER`, webhook dedup, `ShellRegistry` and `handle_set_pane` release their locks before disk I/O | P4 | todo |
+| 05 | lock-scope-rest — `attach_brief_for`, `spend::LEDGER`, webhook dedup, and `ShellRegistry` release their locks (`handle_set_pane` was deleted in phase 03b) before disk I/O | P4 | todo |
 | 06 | seek-and-caps — `read_line_at_offset` seeks; `PtyShell::run` scans only new bytes; `read_shell_log` caps before reading; the `ops*.rs` reads check `is_file` and a byte cap as `read.rs` does | P6 | todo |
 | 07 | screen-scrollback — `scrollback_rows(n)` visits at most `n` rows under the mutex | P7 | todo |
 | 08 | sbx-probe — the program-notices tick reads a sandbox shell's program status from the local backend without an `sbx exec`; `ProgramWatcher::prime` stores no unread baseline entries (M41 carry-forward) | P8 | todo |
