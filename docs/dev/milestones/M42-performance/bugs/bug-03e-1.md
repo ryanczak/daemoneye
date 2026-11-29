@@ -1,7 +1,7 @@
 # Bug 1 on phase-03e: an out-of-list file not logged, an inaccurate closed-list claim, and a doubled test comment
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (architect takeover, 2026-11-29)
 **Filed:** 2026-11-28
 
 The code change is sound. The fields, struct, params and function the
@@ -92,18 +92,18 @@ is leftover from two edit passes on the same test.
 
 ## Definition of done
 
-- [ ] `grep -c '^closed list. Nothing outside the list.$' docs/dev/milestones/M42-performance/phase-03e-tmux-session-fields.md`
+- [x] `grep -c '^closed list. Nothing outside the list.$' docs/dev/milestones/M42-performance/phase-03e-tmux-session-fields.md`
       prints `0`. Today it prints `1`.
-- [ ] `grep -n 'turn_helpers.rs' docs/dev/milestones/M42-performance/phase-03e-tmux-session-fields.md`
+- [x] `grep -n 'turn_helpers.rs' docs/dev/milestones/M42-performance/phase-03e-tmux-session-fields.md`
       includes a line in an Update Log entry, not the
       server-authored "Files changed" list and not the acceptance
       criterion that asks for it, that names `SessionCtx::new` as the
       reason. Today no such line exists.
-- [ ] `sed -n '/fn request_ask_backward_compat_ignores_removed_tmux_fields/,/^}/p' src/ipc_tests.rs | grep -c 'wire bytes'` prints `1`. Today it
+- [x] `sed -n '/fn request_ask_backward_compat_ignores_removed_tmux_fields/,/^}/p' src/ipc_tests.rs | grep -c 'wire bytes'` prints `1`. Today it
       prints `2`.
-- [ ] `grep -rnwE 'tmux_pane|chat_pane|client_tmux_session|AskTmuxCtx|notify_chat_panes' src tests`
+- [x] `grep -rnwE 'tmux_pane|chat_pane|client_tmux_session|AskTmuxCtx|notify_chat_panes' src tests`
       still prints nothing.
-- [ ] `cargo test --lib ipc::tests::request_ask_backward_compat_ignores_removed_tmux_fields`
+- [x] `cargo test --lib ipc::tests::request_ask_backward_compat_ignores_removed_tmux_fields`
       passes, and the four gates pass.
 
 ## Calibration (architect)

@@ -1,7 +1,7 @@
 # Phase 03e — tmux session fields: the daemon forgets the client's pane
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** in-progress (bounced — [bug-03e-1](bugs/bug-03e-1.md), minor, docs/comment only)
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 03d (done)
 **Estimated diff:** ~−250 lines (≈150 production)
@@ -203,18 +203,18 @@ under 250.
 **Bug-03e-1 criteria** (added at review, 2026-11-28; each fails on the
 tree at `8d22db07`):
 
-- [ ] `grep -c '^closed list. Nothing outside the list.$' docs/dev/milestones/M42-performance/phase-03e-tmux-session-fields.md`
+- [x] `grep -c '^closed list. Nothing outside the list.$' docs/dev/milestones/M42-performance/phase-03e-tmux-session-fields.md`
       prints `0`. Fix it with an appended correction entry. Do not edit
       the server-authored entry.
-- [ ] A new Update Log entry names `src/daemon/ghost/turn_helpers.rs`
+- [x] A new Update Log entry names `src/daemon/ghost/turn_helpers.rs`
       and gives the reason: a `SessionCtx::new` call site the compiler
       named. The server-authored "Files changed" list does not count.
-- [ ] The same correction entry says why the compat fixture is split
+- [x] The same correction entry says why the compat fixture is split
       with `concat!`: AC1's `-w` grep would match the JSON keys. AC1
       allows no exception.
-- [ ] `sed -n '/fn request_ask_backward_compat_ignores_removed_tmux_fields/,/^}/p' src/ipc_tests.rs | grep -c 'wire bytes'` prints `1`, so the compat
+- [x] `sed -n '/fn request_ask_backward_compat_ignores_removed_tmux_fields/,/^}/p' src/ipc_tests.rs | grep -c 'wire bytes'` prints `1`, so the compat
       test has one comment, not two that repeat each other.
-- [ ] AC1 still prints nothing, and
+- [x] AC1 still prints nothing, and
       `ipc::tests::request_ask_backward_compat_ignores_removed_tmux_fields`
       still passes.
 
@@ -319,7 +319,8 @@ variable `chat_pane` → `pane_id` (SIGWINCH UI test, no coverage change).
 **AC6 — closed file list:** `git diff --stat b917bd30` names only: `CLAUDE.md`
 (one row named `notify_chat_panes`), `docs/dev/NEXT.md` + the milestone README
 (status mirrors), this phase doc, and the source/test files from the spec's
-closed list. Nothing outside the list.
+closed list. Nothing outside the list. *(Retracted at review: see the
+correction entry below.)*
 
 **AC7** — no new `unwrap()`/`expect()`/`panic!`/`#[allow]` in production code:
 the phase only deleted code; clippy passes with `-D warnings`.
@@ -517,3 +518,52 @@ kill: (-564222): No such process
 **Commit:** 3961320628a92bf07c81536ee60315164fda7560
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-11-29 (correction, architect takeover: bug-03e-1)
+
+This entry corrects the verification entry above.
+
+**Files outside the closed file list:**
+- **`src/daemon/ghost/turn_helpers.rs`** (+0 −2) is outside the closed
+  list. The edit is correct. The compiler named it as a call site of
+  `SessionCtx::new`, which lost its `session_name` and `chat_pane`
+  arguments, at about line 468.
+- The verification entry's "Nothing outside the list" is **retracted**.
+  That line now carries a retraction note.
+
+**The compat test's fixture.** The fixture in
+`request_ask_backward_compat_ignores_removed_tmux_fields` is split with
+`concat!`. AC1 is a `grep -w` over `src tests`, so it would otherwise
+match the JSON keys. The server-authored note says the grep "only
+matches inside that test". That is wrong: AC1 prints nothing, and the
+split is the reason. For calibration, the spec wanted both an empty
+`-w` grep and a fixture that holds those keys. A future spec should
+exempt the fixture's file from such a grep.
+
+**The takeover's code edit** (`src/ipc_tests.rs`, test only):
+- the test's two overlapping comments are merged into one, which also
+  says why the literal is split;
+- the needless `raw.to_string()` is gone. `from_str(raw)` takes the
+  `&str` directly.
+
+**Criteria and gates on the final tree:**
+- The bug-03e-1 greps print `0` and `1`.
+- AC1 prints nothing.
+- The compat test passes.
+- The gates were each run once: `cargo fmt --all -- --check` clean,
+  `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings`
+  `Finished`, and `cargo test`:
+
+```
+test result: ok. 3264 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 136.40s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.39s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.36s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+

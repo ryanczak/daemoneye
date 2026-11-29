@@ -9,10 +9,11 @@ M41 Correctness & reliability
 `2.13.0`, pushed 2026-11-28.
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
-**Active phase:** M42 phase 03e, tmux-session-fields
-([`phase-03e-tmux-session-fields.md`](milestones/M42-performance/phase-03e-tmux-session-fields.md)), in-progress:
-bounced once at review with [bug-03e-1](milestones/M42-performance/bugs/bug-03e-1.md)
-(minor, docs/comment only, architect takeover recommended).
+**Active phase:** M42 phase 03f, tmux-client-move
+([`phase-03f-tmux-client-move.md`](milestones/M42-performance/phase-03f-tmux-client-move.md)), todo.
+Phase 03e, tmux-session-fields
+([`phase-03e-tmux-session-fields.md`](milestones/M42-performance/phase-03e-tmux-session-fields.md)),
+is done (bounced once on bug-03e-1; architect takeover).
 Phase 03d, tmux-poller
 ([`phase-03d-tmux-poller.md`](milestones/M42-performance/phase-03d-tmux-poller.md)),
 is done (approved_first_try); the daemon starts no tmux subprocess.

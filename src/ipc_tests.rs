@@ -113,19 +113,17 @@ fn request_ask_backward_compat_no_prompt_field() {
 
 #[test]
 fn request_ask_backward_compat_ignores_removed_tmux_fields() {
-    // An old client still sends the removed pane/session fields; serde must
-    // ignore the unknown fields and yield a plain Ask. The literal field names
-    // stay out of identifiers on purpose — they are wire bytes now.
-    // The removed field names live inside this string on purpose — they are
-    // wire bytes an old client still sends; serde must ignore them.
+    // An old client still sends the removed pane/session fields: wire bytes
+    // that serde must ignore, yielding a plain Ask. The literal is split with
+    // `concat!` so no whole field name appears in the source, which keeps the
+    // phase's `grep -w` gate for the retired names empty.
     let raw = concat!(
         r#"{"Ask":{"query":"hi","tmux_"#,
         r#"pane":"%3","session_id":"abc","chat_"#,
         r#"pane":"%4","tmux_"#,
         r#"session":"de-chat"}}"#
     );
-    let json = raw.to_string();
-    let parsed: Request = serde_json::from_str(&json).expect("old-client Ask must deserialize");
+    let parsed: Request = serde_json::from_str(raw).expect("old-client Ask must deserialize");
     match parsed {
         Request::Ask {
             query,
