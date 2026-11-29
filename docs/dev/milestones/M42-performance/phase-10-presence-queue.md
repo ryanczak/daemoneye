@@ -1,7 +1,7 @@
 # Phase 10 — presence-queue: a chat client's push queue is bounded, and a full one drops
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 09c (done)
 **Estimated diff:** about +70 lines (≈20 production)
@@ -156,25 +156,25 @@ under 100.
 
 ## Acceptance criteria
 
-- [ ] The Update Log records the red result (`left: 261` /
+- [x] The Update Log records the red result (`left: 261` /
       `right: 256`) from the step 2 run.
-- [ ] `a_full_presence_queue_drops_instead_of_growing` passes, and so
+- [x] `a_full_presence_queue_drops_instead_of_growing` passes, and so
       does every existing test. Existing tests change only their channel
       constructor (and `send` → `try_send` on such a sender).
-- [ ] `grep -rn 'UnboundedSender<String>' src/daemon/session/presence.rs`
+- [x] `grep -rn 'UnboundedSender<String>' src/daemon/session/presence.rs`
       prints nothing.
-- [ ] `grep -n 'unbounded_channel' src/daemon/server/chat_presence.rs`
+- [x] `grep -n 'unbounded_channel' src/daemon/server/chat_presence.rs`
       prints nothing.
-- [ ] `grep -c 'try_send' src/daemon/session/presence.rs src/daemon/counters.rs`
+- [x] `grep -c 'try_send' src/daemon/session/presence.rs src/daemon/counters.rs`
       prints at least `1` for each file.
-- [ ] **Behaviour preserved.** The lib count is the baseline plus 1. The
+- [x] **Behaviour preserved.** The lib count is the baseline plus 1. The
       baseline is phase 09c's final lib count, as recorded in its doc.
       Paste it.
-- [ ] **Closed file list.** `git diff --stat` against this doc's drafting
+- [x] **Closed file list.** `git diff --stat` against this doc's drafting
       commit names only the files above.
-- [ ] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
+- [x] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
       production code.
-- [ ] **All four gates pass.** Run each once, in four separate tool
+- [x] **All four gates pass.** Run each once, in four separate tool
       calls, each with `timeout_secs: 600`, exactly as:
       - `cargo fmt --all -- --check`
       - `cargo build`
@@ -188,7 +188,7 @@ under 100.
       1. paste it;
       2. re-run that one test by its exact name, and paste the result;
       3. run `cargo test --bins --tests` once, and paste that.
-- [ ] **Paste only runs you made.** Every pasted output must match a real
+- [x] **Paste only runs you made.** Every pasted output must match a real
       tool result in the session log.
 
 ## Spec
@@ -409,3 +409,45 @@ kill: (-1240054): No such process
 **Commit:** f5267f41a7939f63ab407996d13c7a0631196680
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (83 turns)
+- **Scope deviations:** none. `git diff --stat 1f75aa66..HEAD` names only the
+  five listed `.rs` files plus this doc, the milestone README and `NEXT.md`;
+  no re-export was needed.
+- **Calibration:** none.
+
+Reviewer checks, all run on the final tree:
+- Gates: `cargo fmt --all -- --check` exit 0; `cargo build` exit 0;
+  `cargo clippy --all-targets --all-features -- -D warnings` exit 0;
+  `cargo test`: lib `3289 passed; 0 failed; 10 ignored` (09c's 3288 + 1),
+  others 2, 6, 19, 16, 45, 13, 8, 8, 0, all green.
+- Red result: the turn-20 tool result in the session log shows `left: 261` /
+  `right: 256`. Reproduced by splicing unbounded semantics: the four other files
+  restored to their `1f75aa66` content, and in `presence.rs` the field put back
+  to `UnboundedSender<String>`, the send site put back to `.send(`, and
+  `test_conn` and the test's connection put back to `unbounded_channel()`.
+  `cargo test --lib a_full_presence_queue` then failed with `left: 261` /
+  `right: 256` (`3298 filtered out`). After the restore, `git diff` was empty.
+- Behaviour: the field is `tokio::sync::mpsc::Sender<String>`. The attach
+  handler uses `channel::<String>(PRESENCE_QUEUE)`, and `PRESENCE_QUEUE = 256`
+  has a doc comment. Both send sites are `try_send`: Full goes to `warn` naming
+  the size, and Closed keeps the `debug` line. The counts are unchanged.
+  `presence_unregister`'s `same_channel` and the hold loop's
+  `push_rx.recv()` are unchanged.
+- Existing tests: every hunk only swaps `unbounded_channel()` for
+  `channel(PRESENCE_QUEUE)`, or adds the import. No test needed
+  `send` → `try_send`.
+- Greps: `UnboundedSender<String>` in presence.rs and `unbounded_channel` in
+  chat_presence.rs print nothing. `try_send` counts 1 in each of presence.rs
+  and counters.rs. The only added `unwrap()` is in the new test. The
+  hygiene gate gives 16 passed, and the allowlist is unchanged.
+- Bus pruning holds: `Bus::publish`'s `TrySendError::Closed` arm pushes
+  the index to `removed`, and `subs.remove(i)` runs in reverse.
+  `bus_closed_subscriber_is_removed` and
+  `bus_removing_a_closed_subscriber_keeps_inline_order` both pass.
+- Nit, not bounced: the new test module repeats `use crate::ipc::Response;`,
+  which `super::*` already brings in.
