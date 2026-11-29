@@ -297,3 +297,71 @@ Two intermediate reds beyond the required one, both test bugs, both fixed
 in the test (never the production line): the `first1`/`end1` window was
 mis-measured (mark came out at the wrong event), and the first assertion
 run compared against a cap that kept every tail event.
+### Update — 2026-11-29 18:20 (end-to-end verification)
+
+All four gates on the final tree (after the last edit — a clippy fix in
+`log_tests.rs` replacing an `assert_eq!(…is_ok(), true, …)` with a typed
+parse — and after `cargo fmt --all`, before the commit):
+
+- `cargo fmt --all -- --check` → clean (`FMT_OK`).
+- `cargo build` → `Finished \`dev\` profile [unoptimized + debuginfo]
+  target(s) in 8.70s`, zero warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings` → clean after
+  the log_tests.rs fix above (initial run failed on that one test-only lint;
+  fixed in the test, production untouched).
+- `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`
+  → every line it printed:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3277 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 138.64s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.40s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.38s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+No failures line, no panic outside a test name. Neither pre-known flaky
+test (`ai::filter::reinit_tests::masking_reinit_applies_a_new_extra_pattern`,
+`daemon::executor::file_ops::ops::config_tests::a_root_edit_on_a_host_answers_the_password_prompt`)
+appeared, so no re-run was needed.
+
+**Lib count vs baseline:** baseline 3274 (phase 06's final count, recorded
+in its doc) + 3 new tests = 3277, as the full `cargo test --lib` run
+printed: `test result: ok. 3277 passed; 0 failed; 10 ignored`.
+
+**Behaviour preserved:** every existing `shell_log_read_*` test passes
+unchanged; `cargo test --test hygiene` passes with no allowlist addition —
+`shells.rs` is 799 lines, under the 800 cap.
+
+**Grep acceptance:** `grep -n 'read_to_string' src/daemon/server/shells.rs`
+prints nothing. `read_shell_log`'s first 20 lines:
+
+```rust
+fn read_shell_log(dir: &std::path::Path, id: &str, cap: usize) -> Result<ShellLogData, String> {
+    if crate::shell::parse_cast_name(&format!("{id}.cast")).is_none() {
+        return Err(format!(
+            "{id:?} is not a log id: a log id is a shell id plus its start time, \
+             like s3-1788470000 (see /logs)"
+        ));
+    }
+    let cast = dir.join(format!("{id}.cast"));
+    let tail = crate::shell::read_cast_tail(&cast, (cap as u64).saturating_mul(4).max(1 << 20))
+        .map_err(|e| format!("no recording named {id} ({e}); /logs lists them"))?;
+    let header: CastHeader = serde_json::from_str(&tail.header)
+        .map_err(|_| format!("recording {id} has no readable header"))?;
+    let records = crate::shell::MetaIndex::load(&meta_path_for(&cast))
+        .map(|m| m.commands)
+        .unwrap_or_default();
+```
+
+**Closed file list:** `git diff --stat` against this doc's drafting commit
+(4b529086) names only: `docs/dev/NEXT.md`, the M42 README (status mirrors),
+this doc, `src/shell/log.rs`, `src/shell/log_tests.rs`, `src/shell/mod.rs`,
+`src/daemon/server/shells.rs`, `src/daemon/server/shells_tests.rs`. No
+hygiene-allowlist edit was needed. Committed as f0dbe99c; tree clean.
