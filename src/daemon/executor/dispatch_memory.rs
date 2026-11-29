@@ -55,17 +55,40 @@ where
             knowledge::delete_memory(key, category, session_id, memory_namespaces),
         )),
 
-        PendingCall::ReadMemory { key, category, .. } => Ok(ToolCallOutcome::Result(
-            knowledge::read_memory(key, category, memory_namespaces),
-        )),
+        PendingCall::ReadMemory { key, category, .. } => {
+            let key = key.clone();
+            let category = category.clone();
+            let namespaces: Vec<String> =
+                memory_namespaces.iter().map(|ns| ns.to_string()).collect();
+            Ok(ToolCallOutcome::Result(
+                on_blocking_pool("read_memory", move || {
+                    let namespaces: Vec<&str> = namespaces.iter().map(String::as_str).collect();
+                    knowledge::read_memory(&key, &category, &namespaces)
+                })
+                .await,
+            ))
+        }
 
         PendingCall::ListMemories { category, .. } => {
             knowledge::list_memories(category.as_deref(), memory_namespaces, tx).await
         }
 
-        PendingCall::SearchRepository { query, kind, .. } => Ok(ToolCallOutcome::Result(
-            knowledge::search_repository(query, kind, artifact_ctx.namespaces),
-        )),
+        PendingCall::SearchRepository { query, kind, .. } => {
+            let query = query.clone();
+            let kind = kind.clone();
+            let namespaces: Vec<String> = artifact_ctx
+                .namespaces
+                .iter()
+                .map(|ns| ns.to_string())
+                .collect();
+            Ok(ToolCallOutcome::Result(
+                on_blocking_pool("search_repository", move || {
+                    let namespaces: Vec<&str> = namespaces.iter().map(String::as_str).collect();
+                    knowledge::search_repository(&query, &kind, &namespaces)
+                })
+                .await,
+            ))
+        }
 
         PendingCall::RecallContext {
             query,
@@ -80,7 +103,13 @@ where
                 turn_end: *turn_end,
                 scope: scope.clone(),
             };
-            Ok(ToolCallOutcome::Result(recall_context(session_id, &args)))
+            let session_id = session_id.map(str::to_string);
+            Ok(ToolCallOutcome::Result(
+                on_blocking_pool("recall_context", move || {
+                    recall_context(session_id.as_deref(), &args)
+                })
+                .await,
+            ))
         }
 
         PendingCall::AwaitAgentResult {
@@ -103,6 +132,18 @@ where
     }
 }
 
+/// Runs a read-only memory/recall operation on the blocking pool so it
+/// never stalls a tokio worker.
+async fn on_blocking_pool(
+    what: &'static str,
+    f: impl FnOnce() -> String + Send + 'static,
+) -> String {
+    match tokio::task::spawn_blocking(f).await {
+        Ok(text) => text,
+        Err(e) => format!("Error: {what} failed: {e}"),
+    }
+}
+
 /// `recall_context`'s result text: the session's archived turns through
 /// `recall`, capped by the configured `[limits]`.
 fn recall_context(
@@ -121,9 +162,39 @@ fn recall_context(
 
 #[cfg(test)]
 mod tests {
-    use super::recall_context;
+    use super::{on_blocking_pool, recall_context};
     use crate::ai::Message;
     use crate::daemon::context::recall::RecallArgs;
+
+    #[test]
+    fn on_blocking_pool_runs_off_the_calling_thread() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let test_thread = std::thread::current().id();
+        let seen = runtime.block_on(on_blocking_pool("t", move || {
+            format!("{:?}", std::thread::current().id())
+        }));
+        assert_ne!(
+            seen,
+            format!("{test_thread:?}"),
+            "the closure must not run on the calling thread"
+        );
+    }
+
+    #[test]
+    fn on_blocking_pool_reports_a_panic_as_an_error() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let seen = runtime.block_on(on_blocking_pool("t", || panic!("boom")));
+        assert!(
+            seen.starts_with("Error: t failed:"),
+            "unexpected result: {seen}"
+        );
+    }
 
     #[test]
     fn recall_context_uses_the_configured_tool_result_chars() {

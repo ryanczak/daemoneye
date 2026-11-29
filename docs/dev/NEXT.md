@@ -10,7 +10,7 @@ M41 Correctness & reliability
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
 **Active phase:** M42 phase 09c, memory-tools
-([`phase-09c-memory-tools.md`](milestones/M42-performance/phase-09c-memory-tools.md)), todo (drafted 2026-11-29).
+([`phase-09c-memory-tools.md`](milestones/M42-performance/phase-09c-memory-tools.md)), in-progress.
 Phase 09b, handler-reads
 ([`phase-09b-handler-reads.md`](milestones/M42-performance/phase-09b-handler-reads.md)),
 is done (approved_first_try).

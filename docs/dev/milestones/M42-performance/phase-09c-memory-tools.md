@@ -1,7 +1,7 @@
 # Phase 09c — memory-tools: the read-only memory and recall tools run on the blocking pool
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 09b (done)
 **Estimated diff:** about +90 lines (≈35 production)
@@ -174,3 +174,154 @@ under 80.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+
+### Update — 2026-11-29 20:35 (started)
+
+Work has begun. Status flipped `todo` → `in-progress`; README and
+`docs/dev/NEXT.md` mirrors updated.
+
+**Task breakdown (Spec item 1):**
+
+1. Break down — this entry. Write the numbered task list.
+2. Implement:
+   2a. Add `on_blocking_pool(what, f)` to `dispatch_memory.rs` with an
+       inline body (`f()`, `what` unused), plus the red test
+       `on_blocking_pool_runs_off_the_calling_thread` (plain `#[test]`,
+       current-thread runtime, assert the returned thread id differs
+       from the test thread's id).
+   2b. Run `cargo test --lib on_blocking_pool_runs_off` once; record the
+       red result (ids match on a current-thread runtime) in the Update
+       Log.
+   2c. Write the real body (`tokio::task::spawn_blocking`; `JoinError`
+       → `format!("Error: {what} failed: {e}")`), add
+       `on_blocking_pool_reports_a_panic_as_an_error`.
+   2d. Point the three read-only arms (`ReadMemory`, `SearchRepository`,
+       `RecallContext`) at the helper with owned arguments (collect
+       namespaces into `Vec<String>`, rebuild `Vec<&str>` inside the
+       closure; `RecallArgs` moved whole).
+   2e. Run `cargo test --lib dispatch_memory` and
+       `cargo test --lib daemon::executor`.
+3. Meet the acceptance criteria — run each acceptance command once on
+   the final tree; check off every item; paste the lib count (baseline
+   3286, phase 09b's final) plus 2 = 3288 expected; confirm the closed
+   file list via `git diff --stat` against the drafting commit
+   `96f74cbb`.
+4. Capture the evidence — run the four gates in four separate tool
+   calls with `timeout_secs: 600`, paste results into a new Update Log
+   entry; `cargo fmt --all` before staging; one conventional commit;
+   leave status `in-progress` (the server authors the completion tail).
+
+
+### Update — 2026-11-29 20:55 (red result and implementation)
+
+**Task breakdown (Spec item 1):** written in the started entry above.
+
+**Step 2b — red result.** `cargo test --lib on_blocking_pool_runs_off`
+with the inline body `f()` (no `spawn_blocking`):
+
+```
+running 1 test
+test daemon::executor::dispatch_memory::tests::on_blocking_pool_runs_off_the_calling_thread ... FAILED
+
+failures:
+
+---- daemon::executor::dispatch_memory::tests::on_blocking_pool_runs_off_the_calling_thread stdout ----
+
+thread 'daemon::executor::dispatch_memory::tests::on_blocking_pool_runs_off_the_calling_thread' (1161227) panicked at src/daemon/executor/dispatch_memory.rs:148:9:
+assertion `left != right` failed: the closure must not run on the calling thread
+  left: "ThreadId(2)"
+ right: "ThreadId(2)"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+ (x2)
+failures:
+    daemon::executor::dispatch_memory::tests::on_blocking_pool_runs_off_the_calling_thread
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3296 filtered out; finished in 0.00s
+```
+
+Exactly the predicted red: on a current-thread runtime the inline
+closure ran on the calling thread, so the ids matched.
+
+**Step 3 — implementation.** `on_blocking_pool` now runs `f` via
+`tokio::task::spawn_blocking` and formats a `JoinError` as
+`Error: {what} failed: {e}`. The three read-only arms (`ReadMemory`,
+`SearchRepository`, `RecallContext`) call it with owned arguments:
+`key`/`category`/`query`/`kind` cloned, namespaces collected to
+`Vec<String>` and rebuilt as `Vec<&str>` inside the closure,
+`session_id.map(str::to_string)`, and the owned `RecallArgs` moved in.
+The write arms, `ListMemories` and `AwaitAgentResult` are untouched.
+
+- `cargo test --lib dispatch_memory`:
+  `test result: ok. 3 passed; 0 failed; 0 ignored; ...`
+- `cargo test --lib daemon::executor`:
+  `test result: ok. 553 passed; 0 failed; 9 ignored; ...`
+
+**Acceptance checks:**
+
+- `grep -c 'on_blocking_pool(' src/daemon/executor/dispatch_memory.rs`
+  → `6` (definition, three arm calls, two test calls).
+- **Behaviour preserved.** Phase 09b's final lib count, recorded in its
+  doc, is 3286 (`test result: ok. 3286 passed; 0 failed; 10 ignored;`),
+  so the final lib count is 3286 + 2 = **3288**. The run on the final
+  tree: `test result: ok. 3288 passed; 0 failed; 10 ignored;
+  0 measured; 0 filtered out; finished in 136.43s`.
+- **Closed file list.** `git diff --stat` against the drafting commit
+  `96f74cbb` names only `dispatch_memory.rs`, this doc, the milestone
+  README and `docs/dev/NEXT.md`:
+  ```
+   docs/dev/NEXT.md                                   |  2 +-
+   docs/dev/milestones/M42-performance/README.md      |  2 +-
+   .../M42-performance/phase-09c-memory-tools.md      | 39 +++++++++-
+   src/daemon/executor/dispatch_memory.rs             | 87 ++++++++++++++++++++--
+   4 files changed, 119 insertions(+), 11 deletions(-)
+  ```
+- **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
+  production code: the only ones in `dispatch_memory.rs` are in the
+  test module (runtime build `unwrap()`s and the panic test's
+  `panic!("boom")`), plus pre-existing test `unwrap()`s in
+  `recall_context_uses_the_configured_tool_result_chars`.
+
+
+### Update — 2026-11-29 21:00 (end-to-end verification)
+
+The four gates, each run once in its own tool call with
+`timeout_secs: 600`, on the final tree (after `cargo fmt --all`):
+
+**Gate 1 — `cargo fmt --all -- --check`:** clean, no output, exit 0.
+
+**Gate 2 — `cargo build`:**
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.13s
+```
+Zero warnings (a fresh full build earlier in the session also finished
+with no warnings).
+
+**Gate 3 — `cargo clippy --all-targets --all-features -- -D warnings`:**
+```
+    Checking daemoneye v2.13.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.28s
+```
+
+**Gate 4 — `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`** — every line the command printed:
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3288 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 136.59s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.39s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.37s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+No `failures:` line. The lone non-`test result` line is a passing test
+name, not a panic. Every `test result:` line says `0 failed`.
+
+**Positive control for the phase's headline claim:** the red result in
+the previous entry is the control — with the inline body the same test
+failed with `left: "ThreadId(2)" / right: "ThreadId(2)"`; with the
+`spawn_blocking` body it passes with a differing id, so the test can
+fail and the fix is what made it pass.
