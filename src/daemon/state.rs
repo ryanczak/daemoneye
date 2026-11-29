@@ -31,6 +31,7 @@ pub struct DaemonState {
 
 impl DaemonState {
     /// Construct a `DaemonState` from the daemon's initialized subsystems.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         config: Arc<ConfigHandle>,
         sessions: SessionStore,
