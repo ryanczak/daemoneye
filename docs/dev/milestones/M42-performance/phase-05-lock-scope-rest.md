@@ -1,7 +1,7 @@
 # Phase 05 — lock-scope-rest: no disk I/O under the session, dedup or shell locks
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-29
 **Depends on:** phase 04 (done)
 **Estimated diff:** about +150 lines (≈60 production)
@@ -478,3 +478,134 @@ fn is_duplicate(
   test-module code; the two `unwrap()`s in the new registry test are test
   code, which is exempt.)
 - `spend::LEDGER` untouched, per the rejection above.
+
+### Update — 2026-11-29 16:43 (complete, server-authored)
+
+**Summary:** Phase 05 (lock-scope-rest) is implemented. `build_catchup_brief` now begins with the rule-1 `debug_assert!` against `sessions_lock_held()`; `attach_brief_for` takes and clears the detach state inside the `with_sessions` closure and builds the brief after the guard drops. `is_duplicate` computes the duplicate decision and updates the map inside a scoped block, then drops the guard before `log::debug!` and the `webhook_discarded` `log_event` append. `reap_exited` delegates to a new `reap_exited_with(reg, retention, now, probe)` that collects keys in one `with_shells`, probes unlocked, and applies outcomes in a second pass, skipping keys removed in between. Both red results were recorded in the Update Log with the exact messages (8 attach tests panicking with the rule-1 message; the registry probe test observing `[false, false]` before the fix), then re-run green. `spend::LEDGER` was left untouched per the architect's rejection.
+
+**Notes for review:** The map-key collection in `reap_exited_with` uses `String` rather than `ShellId` — `ShellId` implements neither `Eq` nor `Hash`, so the probe-outcome lookup keys on the store's actual key type; behavior is identical. The new registry test clones `reg.0`'s `Arc` into the probe closure to observe `try_lock()` from the child module, as the doc anticipated. Closed file list held: only the five code files plus this doc and the two status mirrors changed. End-to-end verification on the final tree: `cargo fmt --all -- --check` clean, `cargo build` clean, `cargo clippy --all-targets --all-features -- -D warnings` clean, and `cargo test` fully green — lib count 3269 (baseline 3268 + 1), zero failures across all suites. Working tree is clean; commit `perf:` landed with everything included.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+og_entry_format ... ok
+test g4_briefing_injects_on_next_run ... ok
+test g4_briefing_read_and_clear ... ok
+test g6_agent_config_roundtrip ... ok
+test g6_agent_namespace_field_persisted ... ok
+test presence_attach_sends_alert_state_when_alerts_are_active ... ok
+test window_switch_does_not_corrupt_chat ... ignored
+test presence_attach_sends_ok_before_alert_state ... ok
+test session_index_persistence ... ok
+test session_jsonl_round_trip ... ok
+test g5_mailbox_write_and_read ... ok
+test webhook_alert_at_threshold_is_injected ... ok
+test webhook_alert_below_threshold_discarded ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+test webhook_alert_below_threshold_is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test daemon_boots_in_throwaway_root ... ok
+test config_contains_webhook_and_stub_url ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test daemon_webhook_returns_200 ... ok
+test default_server_unchanged ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+
+
+running 8 tests
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.72s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-e787dc9e2bf6c450)
+kill: (771828): No such process
+kill: (-772567): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-c6617894852cdd28)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-2e46d34d692b7d7b)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3600ce00cb183bc1)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-8f2fcc77c1eabbd1)
+     Running tests/integration.rs (target/debug/deps/integration-7d0ebdf350cd1dd2)
+     Running tests/isolation.rs (target/debug/deps/isolation-dbcd5540580c17c8)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-fd40c8d9321d12d7)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-9caa89c71c33c88f)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M42-performance/README.md` — +1 -1
+- `docs/dev/milestones/M42-performance/phase-05-lock-scope-rest.md` — +261 -1
+- `src/daemon/server/catchup.rs` — +4 -0
+- `src/daemon/server/chat_presence.rs` — +7 -6
+- `src/shell/registry.rs` — +21 -2
+- `src/shell/registry_tests.rs` — +34 -0
+- `src/webhook/process.rs` — +27 -19
+
+**Commit:** 311be0f21a592e3179b3dd2231336e59d7687f63
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
