@@ -5,8 +5,8 @@
 
 use super::catchup::build_catchup_brief;
 use crate::daemon::session::{
-    PresenceConnection, SessionEntry, SessionStore, presence_register, presence_unregister,
-    record_chat_detach, with_sessions,
+    PRESENCE_QUEUE, PresenceConnection, SessionEntry, SessionStore, presence_register,
+    presence_unregister, record_chat_detach, with_sessions,
 };
 use crate::daemon::utils::send_response_split;
 use crate::ipc::Response;
@@ -69,7 +69,7 @@ where
     R: AsyncBufRead + Unpin,
     W: AsyncWriteExt + Unpin,
 {
-    let (push_tx, mut push_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (push_tx, mut push_rx) = tokio::sync::mpsc::channel::<String>(PRESENCE_QUEUE);
     let conn = PresenceConnection { push: push_tx };
     presence_register(&session_id, conn.clone());
     // The attach makes the session resident (M29 phase 05): load its disk
@@ -212,8 +212,8 @@ mod tests {
     use super::*;
     use crate::ai::Message;
     use crate::daemon::session::{
-        SessionEntry, presence_broadcast, presence_broadcast_frame_in, presence_broadcast_in,
-        presence_count,
+        PRESENCE_QUEUE, SessionEntry, presence_broadcast, presence_broadcast_frame_in,
+        presence_broadcast_in, presence_count,
     };
     use std::collections::HashMap;
     use std::io::Write;
@@ -509,8 +509,8 @@ mod tests {
     #[tokio::test]
     async fn presence_broadcast_frame_reaches_every_connection() {
         let map: Mutex<HashMap<String, Vec<PresenceConnection>>> = Mutex::new(HashMap::new());
-        let (tx1, mut rx1) = tokio::sync::mpsc::unbounded_channel();
-        let (tx2, mut rx2) = tokio::sync::mpsc::unbounded_channel();
+        let (tx1, mut rx1) = tokio::sync::mpsc::channel(PRESENCE_QUEUE);
+        let (tx2, mut rx2) = tokio::sync::mpsc::channel(PRESENCE_QUEUE);
         map.lock().unwrap().insert(
             "frame-sess".to_string(),
             vec![
@@ -850,7 +850,7 @@ mod tests {
         // The chat re-attached after a daemon restart. The attach made it
         // resident with its disk history; then it quit, stamping the detach
         // fields on the entry.
-        let (push_tx, _push_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (push_tx, _push_rx) = tokio::sync::mpsc::channel(PRESENCE_QUEUE);
         let conn = crate::daemon::session::PresenceConnection { push: push_tx };
         assert_eq!(
             crate::daemon::session::presence_register(sid, conn.clone()),
@@ -944,7 +944,7 @@ mod tests {
             &msg("[Background Task Completed] deploy finished (exit 0)"),
         );
 
-        let (push_tx, _push_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (push_tx, _push_rx) = tokio::sync::mpsc::channel(PRESENCE_QUEUE);
         let conn = crate::daemon::session::PresenceConnection { push: push_tx };
         crate::daemon::session::presence_register(sid, conn.clone());
         with_sessions(&sessions, |store| {
@@ -995,7 +995,7 @@ mod tests {
 
         // The chat re-attached after a restart, which made it resident with
         // its disk history; then it quit, stamping the detach fields.
-        let (push_tx, _push_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (push_tx, _push_rx) = tokio::sync::mpsc::channel(PRESENCE_QUEUE);
         let conn = crate::daemon::session::PresenceConnection { push: push_tx };
         assert_eq!(
             crate::daemon::session::presence_register(sid, conn.clone()),
@@ -1089,7 +1089,7 @@ mod tests {
         let sid = "restart-seq-alert-ask";
         crate::daemon::session::append_session_message(sid, &msg("user question"));
 
-        let (push_tx, _push_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (push_tx, _push_rx) = tokio::sync::mpsc::channel(PRESENCE_QUEUE);
         let conn = crate::daemon::session::PresenceConnection { push: push_tx };
         assert_eq!(
             crate::daemon::session::presence_register(sid, conn.clone()),
@@ -1148,7 +1148,7 @@ mod tests {
         crate::daemon::session::append_session_message(sid, &msg("user question"));
 
         // Attach (resident now), quit.
-        let (push_tx, _push_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (push_tx, _push_rx) = tokio::sync::mpsc::channel(PRESENCE_QUEUE);
         let conn = crate::daemon::session::PresenceConnection { push: push_tx };
         assert_eq!(
             crate::daemon::session::presence_register(sid, conn.clone()),
@@ -1184,7 +1184,7 @@ mod tests {
         seed_notice_record(&alert, detach + chrono::Duration::seconds(5));
 
         // Re-attach ≥ 60 s later: the catch-up brief names the alert.
-        let (tx2, _rx2) = tokio::sync::mpsc::unbounded_channel();
+        let (tx2, _rx2) = tokio::sync::mpsc::channel(PRESENCE_QUEUE);
         let conn2 = crate::daemon::session::PresenceConnection { push: tx2 };
         assert_eq!(
             crate::daemon::session::presence_register(sid, conn2.clone()),
@@ -1232,7 +1232,7 @@ mod tests {
             },
         );
 
-        let (push_tx, _push_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (push_tx, _push_rx) = tokio::sync::mpsc::channel(PRESENCE_QUEUE);
         let conn = crate::daemon::session::PresenceConnection { push: push_tx };
         assert_eq!(
             crate::daemon::session::presence_register(sid, conn.clone()),

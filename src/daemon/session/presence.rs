@@ -8,6 +8,9 @@ use super::{SessionStore, with_sessions};
 use crate::ipc::Response;
 use crate::util::UnpoisonExt;
 
+/// Frames queued per client before pushes drop.
+pub const PRESENCE_QUEUE: usize = 256;
+
 /// One live presence connection's push channel (M27 phase 03b).
 ///
 /// The attach handler clones the sender into the registry and keeps the
@@ -16,13 +19,13 @@ use crate::util::UnpoisonExt;
 /// the others still get the message.
 #[derive(Clone)]
 pub struct PresenceConnection {
-    pub push: tokio::sync::mpsc::UnboundedSender<String>,
+    pub push: tokio::sync::mpsc::Sender<String>,
 }
 
 #[cfg(test)]
 impl PresenceConnection {
     pub fn test_conn() -> Self {
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let (tx, _rx) = tokio::sync::mpsc::channel::<String>(PRESENCE_QUEUE);
         PresenceConnection { push: tx }
     }
 }
@@ -166,10 +169,16 @@ pub fn presence_broadcast_frame_in(
     };
     for conns in map.values() {
         for conn in conns {
-            if conn.push.send(line.clone()).is_ok() {
-                pushed += 1;
-            } else {
-                log::debug!("chat presence push dropped: connection closed");
+            match conn.push.try_send(line.clone()) {
+                Ok(()) => pushed += 1,
+                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                    log::warn!(
+                        "chat presence push dropped: connection queue full ({PRESENCE_QUEUE} frames)"
+                    );
+                }
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                    log::debug!("chat presence push dropped: connection closed");
+                }
             }
         }
     }
@@ -196,4 +205,30 @@ pub fn record_chat_detach(session_id: &str, sessions: &SessionStore) {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::ipc::Response;
+
+    #[test]
+    fn a_full_presence_queue_drops_instead_of_growing() {
+        let map: Mutex<HashMap<String, Vec<PresenceConnection>>> = Mutex::new(HashMap::new());
+        let (push_tx, _push_rx) = tokio::sync::mpsc::channel::<String>(PRESENCE_QUEUE);
+        map.lock().unwrap().insert(
+            "full-queue-sess".to_string(),
+            vec![PresenceConnection { push: push_tx }],
+        );
+
+        let pushed: usize = (0..PRESENCE_QUEUE + 5)
+            .map(|_| presence_broadcast_frame_in(&map, &Response::Ok))
+            .sum();
+
+        assert_eq!(
+            pushed, PRESENCE_QUEUE,
+            "a full queue drops the frames past PRESENCE_QUEUE instead of growing"
+        );
+    }
 }

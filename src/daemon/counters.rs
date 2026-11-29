@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use crate::daemon::session::PRESENCE_QUEUE;
 use crate::ipc::Response;
 use crate::shell::{Owner, ShellRegistry, with_shells};
 use crate::util::UnpoisonExt;
@@ -101,10 +102,16 @@ pub fn presence_push_to_session(
     };
     if let Some(conns) = map.get(session_id) {
         for conn in conns {
-            if conn.push.send(line.clone()).is_ok() {
-                pushed += 1;
-            } else {
-                log::debug!("chat presence push dropped: connection closed");
+            match conn.push.try_send(line.clone()) {
+                Ok(()) => pushed += 1,
+                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                    log::warn!(
+                        "chat presence push dropped: connection queue full ({PRESENCE_QUEUE} frames)"
+                    );
+                }
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                    log::debug!("chat presence push dropped: connection closed");
+                }
             }
         }
     }
@@ -305,9 +312,9 @@ mod tests {
     #[test]
     fn presence_push_to_session_reaches_only_that_sessions_connections() {
         let presence = crate::daemon::session::PresenceRegistry::new();
-        let (tx_a, mut rx_a) = tokio::sync::mpsc::unbounded_channel();
-        let (tx_b, mut rx_b) = tokio::sync::mpsc::unbounded_channel();
-        let (tx_c, mut rx_c) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_a, mut rx_a) = tokio::sync::mpsc::channel(PRESENCE_QUEUE);
+        let (tx_b, mut rx_b) = tokio::sync::mpsc::channel(PRESENCE_QUEUE);
+        let (tx_c, mut rx_c) = tokio::sync::mpsc::channel(PRESENCE_QUEUE);
         presence.register("sess-a", PresenceConnection { push: tx_a });
         presence.register("sess-a", PresenceConnection { push: tx_b });
         presence.register("sess-b", PresenceConnection { push: tx_c });

@@ -1109,7 +1109,7 @@ async fn a_reattach_within_the_grace_keeps_the_shells() {
 
     // The session re-attaches before the grace ends: the presence count is
     // positive when the grace expires, so nothing is closed.
-    let (push_tx, _push_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (push_tx, _push_rx) = tokio::sync::mpsc::channel(crate::daemon::session::PRESENCE_QUEUE);
     let conn = crate::daemon::session::PresenceConnection { push: push_tx };
     crate::daemon::session::presence_register("detach-2", conn.clone());
     assert_eq!(crate::daemon::session::presence_count("detach-2"), 1);

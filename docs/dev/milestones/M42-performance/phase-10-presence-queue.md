@@ -1,7 +1,7 @@
 # Phase 10 — presence-queue: a chat client's push queue is bounded, and a full one drops
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 09c (done)
 **Estimated diff:** about +70 lines (≈20 production)
@@ -218,3 +218,59 @@ under 100.
 ## Update Log
 
 <!-- entries appended below this line -->
+### Update — 2026-11-29 (started)
+
+Work has begun on phase 10 (presence-queue).
+
+Task breakdown:
+1. Add `PRESENCE_QUEUE = 256` and the new test module to `src/daemon/session/presence.rs`, with `a_full_presence_queue_drops_instead_of_growing` still on `unbounded_channel()` (red test).
+2. Run `cargo test --lib a_full_presence_queue` once; record the `left: 261` / `right: 256` red result.
+3. Change the field to `tokio::sync::mpsc::Sender<String>`, the attach handler to `channel::<String>(PRESENCE_QUEUE)`, and both send sites to `try_send` with `Full` → `warn` (naming the queue size) and `Closed` → today's `debug`.
+4. Switch `test_conn` and every listed test constructor to `channel(PRESENCE_QUEUE)` (and `send` → `try_send` where a test sends on such a sender itself): `chat_presence.rs` (~512–518, 853, 947, 998, 1092, 1151, 1187, 1235), `counters.rs` (308–313), `src/webhook/process.rs:900`, `shell_lifecycle_tests.rs:1112`.
+5. Run `cargo build`, then `cargo test --lib presence`, `--lib counters`, `--lib webhook`.
+6. Verify the acceptance-criteria greps and the lib count against phase 09c's baseline; run the four gates on the final tree, each once with `timeout_secs: 600`.
+7. Paste gate + verification evidence into a new Update Log entry, `cargo fmt --all`, commit.
+### Update — 2026-11-29 (red result, spec step 2)
+
+`cargo test --lib a_full_presence_queue` on the still-unbounded field:
+
+```
+thread 'daemon::session::presence::tests::a_full_presence_queue_drops_instead_of_growing' panicked at src/daemon/session/presence.rs:223:9:
+assertion `left == right` failed: the unbounded queue accepts every frame; the bounded one drops past PRESENCE_QUEUE
+  left: 261
+ right: 256
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3298 filtered out
+```
+
+Exactly the predicted `left: 261` / `right: 256` — the unbounded queue accepted all `PRESENCE_QUEUE + 5` frames. Proceeding to the bounded field, the attach handler, and the two `try_send` sites.
+### Update — 2026-11-29 (end-to-end verification)
+
+All four gates run once each, in separate tool calls, on the final tree:
+
+- `cargo fmt --all -- --check` — clean (no output, exit 0).
+- `cargo build` — `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 0.17s`, exit 0.
+- `cargo clippy --all-targets --all-features -- -D warnings` — `Finished \`dev\` profile ... in 15.54s`, exit 0, no warnings.
+- `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3289 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 137.20s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.40s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.37s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+**Behaviour preserved:** lib count 3289 = phase 09c's final 3288 (recorded in `phase-09c-memory-tools.md`: `test result: ok. 3288 passed; ...`) plus 1 (`a_full_presence_queue_drops_instead_of_growing`).
+
+**Acceptance greps:**
+- `grep -rn 'UnboundedSender<String>' src/daemon/session/presence.rs` → no matches (exit 1).
+- `grep -n 'unbounded_channel' src/daemon/server/chat_presence.rs` → no matches (exit 1).
+- `grep -c 'try_send' src/daemon/session/presence.rs src/daemon/counters.rs` → `presence.rs:1`, `counters.rs:1` (at least 1 each).
+
+**Closed file list:** `git diff --stat 1f75aa66 -- '*.rs'` names exactly `src/daemon/counters.rs`, `src/daemon/executor/knowledge/shell_lifecycle_tests.rs`, `src/daemon/server/chat_presence.rs`, `src/daemon/session/presence.rs`, `src/webhook/process.rs` (72 insertions, 29 deletions across the five) — all on the list. No `unwrap()`/`expect()`/`panic!`/`#[allow]` added to production code (the only `unwrap()` in `presence.rs` is the test's `map.lock().unwrap()`). No re-export was needed: `chat_presence.rs` and `counters.rs` import `PRESENCE_QUEUE` from `crate::daemon::session` directly, so `src/daemon/session.rs`/`mod.rs` is untouched.

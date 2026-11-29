@@ -897,7 +897,8 @@ mod tests {
         std::fs::create_dir_all(crate::config::sessions_dir()).unwrap();
         let sessions = SessionStore::new();
 
-        let (push_tx, mut push_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (push_tx, mut push_rx) =
+            tokio::sync::mpsc::channel(crate::daemon::session::PRESENCE_QUEUE);
         let conn = crate::daemon::session::PresenceConnection {
             push: push_tx.clone(),
         };

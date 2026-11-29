@@ -10,7 +10,7 @@ M41 Correctness & reliability
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
 **Active phase:** M42 phase 10, presence-queue
-([`phase-10-presence-queue.md`](milestones/M42-performance/phase-10-presence-queue.md)), todo (drafted 2026-11-29).
+([`phase-10-presence-queue.md`](milestones/M42-performance/phase-10-presence-queue.md)), in-progress (drafted 2026-11-29).
 Phase 09c, memory-tools
 ([`phase-09c-memory-tools.md`](milestones/M42-performance/phase-09c-memory-tools.md)),
 is done (approved_first_try).
