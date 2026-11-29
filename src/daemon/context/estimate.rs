@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn update_token_scale_converges_and_clamps() {
-        let mut entry = crate::daemon::session::SessionEntry::new_interactive("test");
+        let mut entry = crate::daemon::session::SessionEntry::new_interactive();
 
         // Feed a constant observed/estimated ratio of 2.0 repeatedly.
         // We simulate by setting last_prompt_tokens to 2 * estimated.
@@ -148,7 +148,7 @@ mod tests {
 
     #[test]
     fn update_token_scale_noop_when_no_observation() {
-        let mut entry = crate::daemon::session::SessionEntry::new_interactive("test");
+        let mut entry = crate::daemon::session::SessionEntry::new_interactive();
 
         let original_scale = entry.ledger.token_scale;
 

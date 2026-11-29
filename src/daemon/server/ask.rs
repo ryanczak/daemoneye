@@ -21,10 +21,8 @@ use helpers::*;
 pub(super) struct AskRequest {
     pub query: String,
     pub session_id: Option<String>,
-    pub chat_pane: Option<String>,
     pub prompt_override: Option<String>,
     pub chat_width: Option<usize>,
-    pub client_tmux_session: Option<String>,
 }
 
 pub(super) struct AskContext<'a> {
@@ -49,13 +47,6 @@ where
         config,
     } = ctx;
 
-    let session_name: String = req
-        .client_tmux_session
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .unwrap_or_default();
-
     let AskSessionState {
         mut messages,
         session_cost_usd,
@@ -64,12 +55,7 @@ where
         effective_prompt_tokens,
         session_token_scale,
         inbox_guard,
-    } = upsert_ask_session_and_load_state(
-        req.session_id.as_ref(),
-        &session_name,
-        &req.chat_pane,
-        sessions,
-    );
+    } = upsert_ask_session_and_load_state(req.session_id.as_ref(), sessions);
     let _inbox_guard = inbox_guard;
 
     let compaction = apply_turn_compaction_ladder(
@@ -159,8 +145,6 @@ where
 
     let ctx = stream::ConversationLoopCtx {
         session_id: req.session_id,
-        session_name: &session_name,
-        chat_pane: req.chat_pane,
         messages,
         sys_prompt,
         session_active_model,

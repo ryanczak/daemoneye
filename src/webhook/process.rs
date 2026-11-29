@@ -243,7 +243,7 @@ pub(crate) fn inject_into_sessions(sessions: &SessionStore, msg: &Message) {
 
 /// Push a one-line alert notification to every chat attached over the
 /// presence connection (M27 phase 03b).
-pub(crate) fn notify_chat_panes(_sessions: &SessionStore, msg: &str) {
+pub(crate) fn notify_chats(msg: &str) {
     presence_broadcast(msg);
 }
 
@@ -858,7 +858,7 @@ mod tests {
     fn inject_into_sessions_updates_resident_history() {
         let sessions = SessionStore::new();
         with_sessions(&sessions, |store| {
-            let mut e = SessionEntry::new_interactive("test");
+            let mut e = SessionEntry::new_interactive();
             e.history.messages = vec![msg("first"), msg("second")];
             store.insert("resident-1".to_string(), e);
         });
@@ -920,7 +920,7 @@ mod tests {
         );
         assert!(
             push_rx.try_recv().is_err(),
-            "inject_into_sessions does not push over presence; notify_chat_panes does"
+            "inject_into_sessions does not push over presence; notify_chats does"
         );
 
         assert!(
@@ -934,7 +934,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn notify_chat_panes_pushes_over_presence() {
+    async fn notify_chats_pushes_over_presence() {
         let (_home, _dir) = crate::test_home();
         let sessions = SessionStore::new();
         let (mut rx, _client_w, task) = drive_presence(sessions.clone(), "webhook-notify-1").await;
@@ -944,7 +944,7 @@ mod tests {
             "no detach state → Ok alone, got {replies:?}"
         );
 
-        notify_chat_panes(&sessions, "WEBHOOK ALERT: disk usage at 95%");
+        notify_chats("WEBHOOK ALERT: disk usage at 95%");
 
         let pushed = read_until_text(&mut rx, "WEBHOOK ALERT: disk usage at 95%").await;
         assert!(
@@ -1038,7 +1038,7 @@ mod tests {
     // ── ghost notice builder (M38 phase 05) ──────────────────────────────
 
     fn resident_entry() -> SessionEntry {
-        SessionEntry::new_interactive("")
+        SessionEntry::new_interactive()
     }
 
     #[test]

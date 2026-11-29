@@ -7,15 +7,11 @@ use super::*;
 impl<'a> SessionCtx<'a> {
     pub fn new(
         session_id: Option<&'a str>,
-        session_name: &'a str,
-        chat_pane: Option<&'a str>,
         sessions: &'a SessionStore,
         shells: &'a crate::shell::ShellRegistry,
     ) -> Self {
         Self {
             session_id,
-            session_name,
-            chat_pane,
             sessions,
             shells,
         }
@@ -70,7 +66,6 @@ where
 {
     let SessionCtx {
         session_id,
-        chat_pane: _,
         sessions,
         ..
     } = ctx;

@@ -186,13 +186,11 @@ fn deliver_history(sessions: &SessionStore, notice: &Notice) {
     }
 }
 
-/// The chat-notice sink's queued delivery: the presence push
-/// `notify_chat_panes` does.
-async fn deliver_chat_notice(sessions: SessionStore, line: String) {
-    let _ = crate::process::off_runtime("notify-chat-panes", move || {
-        crate::webhook::notify_chat_panes(&sessions, &line)
-    })
-    .await;
+/// The chat-notice sink's queued delivery: the presence push `notify_chats` does.
+async fn deliver_chat_notice(line: String) {
+    let _ =
+        crate::process::off_runtime("notify-chats", move || crate::webhook::notify_chats(&line))
+            .await;
 }
 
 /// A route command's environment, in pair form so the test asserts
@@ -331,7 +329,6 @@ pub fn register_default_sinks(bus: &Bus, sessions: SessionStore, routes: SinkRou
     });
 
     let chat_rx = bus.subscribe("chat_notice", Filter::default(), 256);
-    let chat_sessions = sessions.clone();
     let chat_routes = routes.chat_notice.clone();
     tokio::spawn(async move {
         let mut rx = chat_rx;
@@ -344,7 +341,7 @@ pub fn register_default_sinks(bus: &Bus, sessions: SessionStore, routes: SinkRou
                 &notice,
             ) {
                 let line = notice.line().to_string();
-                deliver_chat_notice(chat_sessions.clone(), line).await;
+                deliver_chat_notice(line).await;
             }
         }
     });
@@ -510,7 +507,7 @@ mod tests {
     }
 
     fn resident_entry() -> SessionEntry {
-        SessionEntry::new_interactive("")
+        SessionEntry::new_interactive()
     }
 
     fn insert_resident(sessions: &SessionStore, id: &str) {

@@ -33,11 +33,7 @@ impl GhostTrigger {
 /// Mode-specific state for an interactive chat session.
 #[derive(Debug, Clone, Default)]
 pub struct InteractiveSession {
-    /// The tmux pane where the chat is occurring.
-    pub chat_pane: Option<String>,
-    /// The tmux session name this AI session is attached to.
-    pub tmux_session: String,
-    /// When the tmux client last detached from this session (`client-detached` hook, N15).
+    /// When the chat client last detached (chat presence, N15).
     pub last_detach: Option<Instant>,
     /// UTC wall-clock time of the last detach.
     pub detach_time_utc: Option<chrono::DateTime<chrono::Utc>>,
@@ -424,18 +420,15 @@ pub fn read_session_file(id: &str, cap: Option<usize>) -> Vec<Message> {
 }
 
 impl SessionEntry {
-    /// Construct a fresh interactive chat session attached to `tmux_session`.
-    pub fn new_interactive(tmux_session: impl Into<String>) -> Self {
+    /// Construct a fresh interactive chat session.
+    pub fn new_interactive() -> Self {
         Self {
             history: ConversationHistory::default(),
             ledger: SessionLedger::default(),
             persistence: SessionPersistence::default(),
             active_model: None,
             loaded_tools: HashSet::new(),
-            mode: SessionMode::Interactive(InteractiveSession {
-                tmux_session: tmux_session.into(),
-                ..InteractiveSession::default()
-            }),
+            mode: SessionMode::Interactive(InteractiveSession::default()),
         }
     }
 
@@ -459,7 +452,7 @@ impl SessionEntry {
                 trigger,
                 task_message: None,
             })),
-            ..Self::new_interactive(String::new())
+            ..Self::new_interactive()
         }
     }
 
@@ -499,17 +492,13 @@ impl SessionEntry {
         self.as_ghost().map(|g| &g.config)
     }
 
-    pub fn chat_pane(&self) -> Option<&str> {
-        self.as_interactive().and_then(|i| i.chat_pane.as_deref())
-    }
-
     pub fn last_accessed(&self) -> std::time::Instant {
         self.persistence.last_accessed
     }
 
     /// Build the resident entry for `id` from its disk state (history + persisted meta).
     pub fn from_disk(id: &str) -> SessionEntry {
-        let mut entry = Self::new_interactive(String::new());
+        let mut entry = Self::new_interactive();
         entry.history.messages = read_session_file(id, None);
         if let Some(m) = read_session_meta(id) {
             entry.persistence.started_at = m.started_at;

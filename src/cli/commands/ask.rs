@@ -14,7 +14,7 @@ use crate::ipc::{Request, Response};
 
 use super::approval::SessionApproval;
 use super::ipc_client::{connect, recv, send_request};
-use super::stream::{AskTmuxCtx, QueryArgs, RatatuiQueryCtx, Typeahead, ask_with_session_ratatui};
+use super::stream::{QueryArgs, RatatuiQueryCtx, Typeahead, ask_with_session_ratatui};
 
 pub async fn run_ask(query: String, raw: bool) -> Result<()> {
     if raw {
@@ -47,9 +47,6 @@ pub async fn run_ask(query: String, raw: bool) -> Result<()> {
         },
         None,
         &mut approval,
-        AskTmuxCtx {
-            session: crate::tmux::current_session_name().as_deref(),
-        },
         RatatuiQueryCtx {
             chat_width: Some(terminal_width()),
             renderer: &mut renderer,
@@ -119,10 +116,6 @@ fn auto_deny_raw_prompt(msg: &Response) -> Option<Request> {
 async fn run_ask_raw(query: String) -> Result<()> {
     use std::{io::Write as _, time::Duration};
 
-    let tmux_session = crate::tmux::current_session_name();
-    let tmux_pane = std::env::var("TMUX_PANE").ok();
-    let chat_pane = tmux_pane.clone();
-
     let stream = connect().await?;
     let (rx, mut tx) = stream.into_split();
     let mut rx = BufReader::new(rx);
@@ -131,12 +124,9 @@ async fn run_ask_raw(query: String) -> Result<()> {
         &mut tx,
         Request::Ask {
             query,
-            tmux_pane,
             session_id: None,
-            chat_pane,
             prompt: None,
             chat_width: None,
-            tmux_session: tmux_session.map(|s| s.to_string()),
             model: None,
         },
     )

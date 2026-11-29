@@ -78,15 +78,11 @@ pub enum Request {
     },
     /// Ask the daemon to shut down cleanly.
     Shutdown,
-    /// Send an ask request with the invoking tmux pane (if in tmux).
-    /// `session_id` is set by `run_chat` to maintain conversational memory across turns.
-    /// `chat_pane` is the pane ID of the AI chat pane itself (i.e. `$TMUX_PANE` inside
-    /// `daemoneye chat`) so the daemon can switch focus back to it after a foreground sudo command.
+    /// Ask the daemon a question, continuing an existing conversation when
+    /// `session_id` is set.
     Ask {
         query: String,
-        tmux_pane: Option<String>,
         session_id: Option<String>,
-        chat_pane: Option<String>,
         /// Optional prompt override — name of a prompt in ~/.daemoneye/prompts/.
         /// When set, the daemon uses this instead of the configured default.
         prompt: Option<String>,
@@ -94,11 +90,6 @@ pub enum Request {
         /// Passed to the AI so it formats prose for the actual display width.
         #[serde(default)]
         chat_width: Option<usize>,
-        /// The tmux session the client is running in, resolved by the client before
-        /// connecting. Used by the daemon to adopt (or confirm) the correct session
-        /// when started by systemd before any user session existed.
-        #[serde(default)]
-        tmux_session: Option<String>,
         /// Optional model override for this session.  When set on the first turn, the
         /// daemon pins this model for the lifetime of the session.  Later turns with a
         /// different or absent value have no effect once the session model is pinned.

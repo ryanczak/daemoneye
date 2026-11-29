@@ -298,8 +298,6 @@ mod tests {
             },
             SessionCtx {
                 session_id,
-                session_name: "de-test",
-                chat_pane: None,
                 sessions,
                 shells: crate::shell::registry(),
             },
@@ -415,7 +413,6 @@ mod refusal_gate_tests {
     /// isolated `HOME`, because refusals write to the event segment.
     async fn drive_run_background_refusal(
         session_id: &str,
-        session_name: &str,
         sessions: &SessionStore,
         policy: &crate::daemon::policy::GhostPolicy,
         cmd: &str,
@@ -423,8 +420,6 @@ mod refusal_gate_tests {
     ) -> String {
         let ctx = SessionCtx {
             session_id: Some(session_id),
-            session_name,
-            chat_pane: None,
             sessions,
             shells: crate::shell::registry(),
         };
@@ -480,15 +475,8 @@ mod refusal_gate_tests {
             .build()
             .expect("build runtime");
         let text = rt.block_on(async {
-            drive_run_background_refusal(
-                session_id,
-                "de-elevation-refused",
-                &sessions,
-                &policy,
-                "sudo other.sh",
-                None,
-            )
-            .await
+            drive_run_background_refusal(session_id, &sessions, &policy, "sudo other.sh", None)
+                .await
         });
 
         assert!(
@@ -538,15 +526,7 @@ mod refusal_gate_tests {
             .build()
             .expect("build runtime");
         let text = rt.block_on(async {
-            drive_run_background_refusal(
-                session_id,
-                "de-unconfigured-target",
-                &sessions,
-                &policy,
-                "uptime",
-                None,
-            )
-            .await
+            drive_run_background_refusal(session_id, &sessions, &policy, "uptime", None).await
         });
 
         assert!(
@@ -605,15 +585,8 @@ mod refusal_gate_tests {
             .build()
             .expect("build runtime");
         let text = rt.block_on(async {
-            drive_run_background_refusal(
-                session_id,
-                "de-command-host-unlisted",
-                &sessions,
-                &policy,
-                "echo hi",
-                Some("db02"),
-            )
-            .await
+            drive_run_background_refusal(session_id, &sessions, &policy, "echo hi", Some("db02"))
+                .await
         });
 
         assert!(
@@ -655,15 +628,8 @@ mod refusal_gate_tests {
             .build()
             .expect("build runtime");
         let text = rt.block_on(async {
-            drive_run_background_refusal(
-                session_id,
-                "de-command-host-unconfigured",
-                &sessions,
-                &policy,
-                "echo hi",
-                Some("nope"),
-            )
-            .await
+            drive_run_background_refusal(session_id, &sessions, &policy, "echo hi", Some("nope"))
+                .await
         });
 
         assert!(

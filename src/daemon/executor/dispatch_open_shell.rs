@@ -168,8 +168,6 @@ pub(super) mod harness {
             &mut rx,
             SessionCtx {
                 session_id: Some(session_id),
-                session_name: session_id,
-                chat_pane: None,
                 sessions: store,
                 shells: reg,
             },

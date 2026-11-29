@@ -155,10 +155,6 @@ pub(super) struct QueryArgs<'a> {
     pub(super) prompt_override: Option<&'a str>,
 }
 
-pub(super) struct AskTmuxCtx<'a> {
-    pub(super) session: Option<&'a str>,
-}
-
 /// Context for the ratatui-path query function.
 pub(super) struct RatatuiQueryCtx<'a> {
     pub(super) chat_width: Option<usize>,

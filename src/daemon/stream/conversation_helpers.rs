@@ -184,11 +184,6 @@ fn persist_final_turn_history(ctx: &ConversationLoopCtx<'_>, id: &str, usage: &T
                 usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens;
             crate::daemon::context::estimate::update_token_scale(entry, &ctx.messages);
             entry.persistence.dirty = true;
-            if ctx.chat_pane.is_some()
-                && let Some(i) = entry.as_interactive_mut()
-            {
-                i.chat_pane = ctx.chat_pane.clone();
-            }
         }
     });
     if ctx.needs_compaction {
@@ -507,8 +502,6 @@ where
             rx,
             SessionCtx::new(
                 ctx.session_id.as_deref(),
-                ctx.session_name,
-                ctx.chat_pane.as_deref(),
                 &ctx.sessions,
                 crate::shell::registry(),
             ),

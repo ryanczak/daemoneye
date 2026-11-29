@@ -468,8 +468,6 @@ pub(super) async fn execute_ghost_tool_batch(
             &mut rx,
             crate::daemon::executor::SessionCtx::new(
                 Some(session_id),
-                "",
-                None,
                 sessions,
                 crate::shell::registry(),
             ),

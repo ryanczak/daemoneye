@@ -353,7 +353,7 @@ mod tests {
     }
 
     fn make_test_entry() -> SessionEntry {
-        SessionEntry::new_interactive("test")
+        SessionEntry::new_interactive()
     }
 
     #[tokio::test(start_paused = true)]

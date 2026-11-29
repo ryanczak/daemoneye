@@ -627,7 +627,7 @@ mod tests {
     /// with every field the struct requires (there is no `Default`).
     fn store_with_entry(session_id: &str) -> SessionStore {
         let sessions = SessionStore::new();
-        let entry = SessionEntry::new_interactive("test");
+        let entry = SessionEntry::new_interactive();
         with_sessions(&sessions, |store| {
             store.insert(session_id.to_string(), entry);
         });
@@ -1510,7 +1510,7 @@ mod tests {
         let other = "bg-other-session".to_string();
         let sessions = store_with_entry(&session_id);
         with_sessions(&sessions, |store| {
-            store.insert(other.clone(), SessionEntry::new_interactive(""));
+            store.insert(other.clone(), SessionEntry::new_interactive());
         });
         let reg = ShellRegistry::default();
         let (start, handle) = start_background_with(

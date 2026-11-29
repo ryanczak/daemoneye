@@ -11,7 +11,7 @@ use super::approval::SessionApproval;
 use super::chat_presence;
 use super::ipc_client::new_session_id;
 use super::slash;
-use super::stream::{AskTmuxCtx, QueryArgs, RatatuiQueryCtx, Typeahead, ask_with_session_ratatui};
+use super::stream::{QueryArgs, RatatuiQueryCtx, Typeahead, ask_with_session_ratatui};
 
 /// `/log` and its log id: `Some(Some(id))` for `/log <id>`, `Some(None)` for a
 /// bare `/log`, `None` for anything else — `/logs` included.

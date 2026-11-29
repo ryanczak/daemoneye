@@ -530,21 +530,14 @@ async fn send_initial_ask_request(
     qa: QueryArgs<'_>,
     session_id: Option<&str>,
     chat_width: Option<usize>,
-    tmux: AskTmuxCtx<'_>,
 ) -> Result<()> {
-    let chat_pane = std::env::var("TMUX_PANE").ok();
-    let tmux_pane = std::env::var("TMUX_PANE").ok();
-
     send_request(
         tx,
         Request::Ask {
             query: qa.query,
-            tmux_pane,
             session_id: session_id.map(|s| s.to_string()),
-            chat_pane,
             prompt: qa.prompt_override.map(|s| s.to_string()),
             chat_width,
-            tmux_session: tmux.session.map(|s| s.to_string()),
             model: None,
         },
     )
@@ -556,7 +549,6 @@ pub(in super::super) async fn ask_with_session_ratatui(
     qa: QueryArgs<'_>,
     session_id: Option<&str>,
     approval: &mut SessionApproval,
-    tmux: AskTmuxCtx<'_>,
     ctx: RatatuiQueryCtx<'_>,
 ) -> Result<()> {
     let RatatuiQueryCtx {
@@ -576,7 +568,7 @@ pub(in super::super) async fn ask_with_session_ratatui(
 
     status.working();
     let _idle_guard = status.idle_on_drop();
-    send_initial_ask_request(&mut tx, qa, session_id, chat_width, tmux).await?;
+    send_initial_ask_request(&mut tx, qa, session_id, chat_width).await?;
 
     let verb_offset = (std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

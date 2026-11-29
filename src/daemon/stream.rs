@@ -72,8 +72,6 @@ fn is_budget_exempt(call: &PendingCall) -> bool {
 /// - Auto-name suggestion for unnamed sessions
 pub struct ConversationLoopCtx<'a> {
     pub session_id: Option<String>,
-    pub session_name: &'a str,
-    pub chat_pane: Option<String>,
     pub messages: Vec<Message>,
     pub sys_prompt: String,
     pub session_active_model: Option<String>,

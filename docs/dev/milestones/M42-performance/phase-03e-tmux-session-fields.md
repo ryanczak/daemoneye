@@ -1,7 +1,7 @@
 # Phase 03e — tmux session fields: the daemon forgets the client's pane
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 03d (done)
 **Estimated diff:** ~−250 lines (≈150 production)
@@ -231,3 +231,109 @@ under 250.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-28 23:29 (started)
+
+Work on phase 03e has begun.
+
+**Task breakdown (Spec item 1):**
+1. Break down. — done (this entry).
+2. Implement. — delete `SessionCtx.session_name`/`chat_pane` first (done), then in
+   order: `ConversationLoopCtx` + conversation_helpers (done), `AskRequest` +
+   `ask_helpers` (done), the wire `Ask` fields + `AskTmuxCtx` (done), the session
+   entry's `chat_pane`/`tmux_session` + `new_interactive()` (done),
+   `notify_chat_panes` → `notify_chats` (done), the old-client `Ask` compat test
+   (done: `request_ask_backward_compat_ignores_removed_tmux_fields` in
+   `src/ipc_tests.rs`).
+3. Meet the acceptance criteria. — pending; greps + counts on the final tree.
+4. Capture the evidence. — pending; four gates in four separate tool calls.
+
+**Notes so far:**
+- `tests/integration.rs` ~:2929 named a local `chat_pane` (a tmux pane id the
+  SIGWINCH test reuses to capture the pane); renamed to `pane_id` — the test
+  covers code that stays, so it was updated, not deleted.
+- The ghost refusal-gate test helper `drive_run_background_refusal` took an
+  unused `session_name` argument; dropped it and its four call-site string args
+  (test-only change, no coverage change).
+- `SessionEntry::new_interactive` lost its parameter; all callers across
+  `webhook/process.rs`, `session_tests.rs`, `context/estimate.rs`,
+  `context/background.rs`, `server/chat_presence.rs`, `notice_sinks.rs` and
+  `executor/bg_shell.rs` updated to `new_interactive()`.
+- `deliver_chat_notice` dropped its `sessions` param (nothing else read it);
+  `register_default_sinks` no longer clones the store for the chat-notice task.
+- `CLAUDE.md` row for `notice_sinks.rs` named the deleted `notify_chat_panes`;
+  updated to `notify_chats`. No other CLAUDE.md row named a deleted field.
+
+### Update — 2026-11-28 23:45 (end-to-end verification)
+
+All acceptance criteria run once, on the final tree, after the last edit.
+
+**AC1** — `grep -rnwE 'tmux_pane|chat_pane|client_tmux_session|AskTmuxCtx|notify_chat_panes' src tests`:
+prints nothing (exit 1, zero matches).
+
+**AC2** — `grep -rnw 'tmux_session' src tests`: only the expected kinds remain —
+`src/config/types.rs` + `src/config/tests.rs` (the phase-03d warn-and-ignore
+field and its warning test), `src/cli/commands/reload.rs:92,94` (the
+`daemon.tmux_session` key-name string in a test), and the client-local value in
+`src/cli/commands/chat.rs` (fed to `TmuxCtx`/`RatatuiCtx`, which the loop uses
+for `wait_for_tmux_attachment`) and `src/cli/commands/chat_loop.rs:16,17,355,367`
+(the `wait_for_tmux_attachment` parameter and its one call). 22 lines, all of
+those kinds.
+
+**AC3** — `grep -rn 'session_name' src/daemon/executor src/daemon/stream.rs src/daemon/stream src/daemon/server/ask.rs src/daemon/server/ask_helpers.rs | grep -v 'suggest_session_name\|validate_session_name'`:
+prints nothing (exit 1, zero matches).
+
+**AC4** — the new old-client compat test is
+`ipc::tests::request_ask_backward_compat_ignores_removed_tmux_fields`
+(`src/ipc_tests.rs`); it parses an `Ask` JSON frame carrying all three removed
+fields and asserts a plain `Request::Ask` comes back. Passes.
+
+**AC5 — no behaviour change:** the lib suite passed **3264**, baseline 3263 =
++1 (the new compat test), −0 deleted tests: no test was deleted; the round-trip
+tests that exercised the removed fields (`request_ask_roundtrip`,
+`request_ask_optional_fields_none`, `request_ask_backward_compat_no_prompt_field`,
+`ipc_ask_round_trip`, ingress's `ask` helper) were updated in place to the new
+field set, not removed. One test was renamed for its now-stale doc
+(`get_shell_context_without_chat_pane_is_shells_only` →
+`get_shell_context_without_a_pane_is_shells_only`); one integration-test local
+variable `chat_pane` → `pane_id` (SIGWINCH UI test, no coverage change).
+
+**AC6 — closed file list:** `git diff --stat b917bd30` names only: `CLAUDE.md`
+(one row named `notify_chat_panes`), `docs/dev/NEXT.md` + the milestone README
+(status mirrors), this phase doc, and the source/test files from the spec's
+closed list. Nothing outside the list.
+
+**AC7** — no new `unwrap()`/`expect()`/`panic!`/`#[allow]` in production code:
+the phase only deleted code; clippy passes with `-D warnings`.
+
+**AC8 — the four gates, each run once, separate tool calls, `timeout_secs: 600`:**
+
+`cargo fmt --all -- --check` — exit 0, no output.
+
+`cargo build` —
+```
+   Compiling daemoneye v2.13.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.99s
+```
+
+`cargo clippy --all-targets --all-features -- -D warnings` —
+```
+    Checking daemoneye v2.13.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 18.30s
+```
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'` —
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3264 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 136.69s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.39s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.29s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.82s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+No failures; neither known-flaky test failed, so no re-run was needed.

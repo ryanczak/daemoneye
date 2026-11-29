@@ -47,8 +47,6 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy)]
 pub struct SessionCtx<'a> {
     pub session_id: Option<&'a str>,
-    pub session_name: &'a str,
-    pub chat_pane: Option<&'a str>,
     pub sessions: &'a SessionStore,
     pub shells: &'a crate::shell::ShellRegistry,
 }
@@ -1139,9 +1137,9 @@ mod tests {
     /// PE decision 1, at the tool: a caller outside tmux gets the daemon's own
     /// shells only — no pane blocks, no pane map, no foreground-target line
     /// naming a pane it is not in. Drives the GetShellContext arm of
-    /// `execute_tool_call` with `chat_pane: None` over a fixture registry.
+    /// `execute_tool_call` over a fixture registry.
     #[tokio::test]
-    async fn get_shell_context_without_chat_pane_is_shells_only() {
+    async fn get_shell_context_without_a_pane_is_shells_only() {
         let _guard = crate::test_home_guard();
         let dir = tempfile::tempdir().unwrap();
         unsafe { std::env::set_var("HOME", dir.path()) };
@@ -1178,8 +1176,6 @@ mod tests {
             &mut daemon_rx,
             SessionCtx {
                 session_id: Some("sess-a"),
-                session_name: "sess-a",
-                chat_pane: None,
                 sessions: &store,
                 shells: &reg,
             },
@@ -1236,8 +1232,6 @@ mod tests {
             &mut daemon_rx,
             SessionCtx {
                 session_id: Some("sess-a"),
-                session_name: "sess-a",
-                chat_pane: None,
                 sessions: &store,
                 shells: &reg,
             },

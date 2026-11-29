@@ -221,7 +221,7 @@ mod tests {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
     fn entry(messages: Vec<Message>) -> SessionEntry {
-        let mut e = SessionEntry::new_interactive("test");
+        let mut e = SessionEntry::new_interactive();
         e.history.messages = messages;
         e
     }

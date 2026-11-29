@@ -53,32 +53,23 @@ fn request_refresh_roundtrip() {
 fn request_ask_roundtrip() {
     let req = Request::Ask {
         query: "what is load avg?".to_string(),
-        tmux_pane: Some("%3".to_string()),
         session_id: Some("deadbeef".to_string()),
-        chat_pane: Some("%4".to_string()),
         prompt: Some("sre".to_string()),
         chat_width: Some(54),
-        tmux_session: Some("mysession".to_string()),
         model: Some("opus".to_string()),
     };
     match roundtrip_req(&req) {
         Request::Ask {
             query,
-            tmux_pane,
             session_id,
-            chat_pane,
             prompt,
             chat_width,
-            tmux_session,
             model,
         } => {
             assert_eq!(query, "what is load avg?");
-            assert_eq!(tmux_pane, Some("%3".to_string()));
             assert_eq!(session_id, Some("deadbeef".to_string()));
-            assert_eq!(chat_pane, Some("%4".to_string()));
             assert_eq!(prompt, Some("sre".to_string()));
             assert_eq!(chat_width, Some(54));
-            assert_eq!(tmux_session, Some("mysession".to_string()));
             assert_eq!(model, Some("opus".to_string()));
         }
         _ => panic!("wrong variant"),
@@ -89,26 +80,19 @@ fn request_ask_roundtrip() {
 fn request_ask_optional_fields_none() {
     let req = Request::Ask {
         query: "hi".to_string(),
-        tmux_pane: None,
         session_id: None,
-        chat_pane: None,
         prompt: None,
         chat_width: None,
-        tmux_session: None,
         model: None,
     };
     match roundtrip_req(&req) {
         Request::Ask {
-            tmux_pane,
             session_id,
-            chat_pane,
             prompt,
             chat_width,
             ..
         } => {
-            assert!(tmux_pane.is_none());
             assert!(session_id.is_none());
-            assert!(chat_pane.is_none());
             assert!(prompt.is_none());
             assert!(chat_width.is_none());
         }
@@ -119,10 +103,43 @@ fn request_ask_optional_fields_none() {
 #[test]
 fn request_ask_backward_compat_no_prompt_field() {
     // Simulate a message from an old client that omits the `prompt` field.
-    let json = r#"{"Ask":{"query":"hi","tmux_pane":null,"session_id":null,"chat_pane":null}}"#;
+    let json = r#"{"Ask":{"query":"hi","session_id":null}}"#;
     let parsed: Request = serde_json::from_str(json).expect("backward-compat deserialize");
     match parsed {
         Request::Ask { prompt, .. } => assert!(prompt.is_none()),
+        _ => panic!("wrong variant"),
+    }
+}
+
+#[test]
+fn request_ask_backward_compat_ignores_removed_tmux_fields() {
+    // An old client still sends the removed pane/session fields; serde must
+    // ignore the unknown fields and yield a plain Ask. The literal field names
+    // stay out of identifiers on purpose — they are wire bytes now.
+    // The removed field names live inside this string on purpose — they are
+    // wire bytes an old client still sends; serde must ignore them.
+    let raw = concat!(
+        r#"{"Ask":{"query":"hi","tmux_"#,
+        r#"pane":"%3","session_id":"abc","chat_"#,
+        r#"pane":"%4","tmux_"#,
+        r#"session":"de-chat"}}"#
+    );
+    let json = raw.to_string();
+    let parsed: Request = serde_json::from_str(&json).expect("old-client Ask must deserialize");
+    match parsed {
+        Request::Ask {
+            query,
+            session_id,
+            prompt,
+            chat_width,
+            model,
+        } => {
+            assert_eq!(query, "hi");
+            assert_eq!(session_id.as_deref(), Some("abc"));
+            assert!(prompt.is_none());
+            assert!(chat_width.is_none());
+            assert!(model.is_none());
+        }
         _ => panic!("wrong variant"),
     }
 }

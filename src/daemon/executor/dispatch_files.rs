@@ -181,8 +181,6 @@ mod tests {
             &mut daemon_rx,
             crate::daemon::executor::SessionCtx {
                 session_id: Some("sess-79"),
-                session_name: "sess-79",
-                chat_pane: None,
                 sessions: &store,
                 shells: crate::shell::registry(),
             },

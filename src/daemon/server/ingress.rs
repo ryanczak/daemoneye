@@ -52,12 +52,9 @@ mod tests {
     fn ask(session_id: Option<&str>, prompt: Option<&str>) -> Request {
         Request::Ask {
             query: "q".into(),
-            tmux_pane: None,
             session_id: session_id.map(str::to_string),
-            chat_pane: None,
             prompt: prompt.map(str::to_string),
             chat_width: None,
-            tmux_session: None,
             model: None,
         }
     }

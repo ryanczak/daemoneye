@@ -705,8 +705,6 @@ mod approved_path_tests {
             &mut daemon_rx,
             SessionCtx {
                 session_id: Some(sid),
-                session_name: sid,
-                chat_pane: None,
                 sessions: &store,
                 shells: crate::shell::registry(),
             },

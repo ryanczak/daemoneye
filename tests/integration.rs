@@ -69,12 +69,9 @@ fn find_daemoneye_binary() -> PathBuf {
 fn ipc_ask_round_trip() {
     let req = Request::Ask {
         query: "check disk usage".to_string(),
-        tmux_pane: Some("%3".to_string()),
         session_id: Some("abc123".to_string()),
-        chat_pane: Some("%2".to_string()),
         prompt: None,
         chat_width: Some(120),
-        tmux_session: Some("de-chat".to_string()),
         model: None,
     };
 
@@ -84,19 +81,13 @@ fn ipc_ask_round_trip() {
     match back {
         Request::Ask {
             query,
-            tmux_pane,
             session_id,
-            chat_pane,
             chat_width,
-            tmux_session,
             ..
         } => {
             assert_eq!(query, "check disk usage");
-            assert_eq!(tmux_pane.as_deref(), Some("%3"));
             assert_eq!(session_id.as_deref(), Some("abc123"));
-            assert_eq!(chat_pane.as_deref(), Some("%2"));
             assert_eq!(chat_width, Some(120));
-            assert_eq!(tmux_session.as_deref(), Some("de-chat"));
         }
         _ => panic!("expected Ask variant"),
     }
@@ -2925,7 +2916,7 @@ fn window_switch_does_not_corrupt_chat() {
     std::thread::sleep(Duration::from_millis(1500));
 
     // Record the initial chat pane id so we can switch back to it.
-    let chat_pane_output = Command::new("tmux")
+    let pane_id_output = Command::new("tmux")
         .args([
             "display-message",
             "-t",
@@ -2935,7 +2926,7 @@ fn window_switch_does_not_corrupt_chat() {
         ])
         .output()
         .expect("tmux display-message pane_id");
-    let chat_pane = String::from_utf8_lossy(&chat_pane_output.stdout)
+    let pane_id = String::from_utf8_lossy(&pane_id_output.stdout)
         .trim()
         .to_string();
 
@@ -2958,7 +2949,7 @@ fn window_switch_does_not_corrupt_chat() {
 
     // ── Capture pane and assert UI integrity ─────────────────────────────────
     let capture = Command::new("tmux")
-        .args(["capture-pane", "-p", "-t", &chat_pane])
+        .args(["capture-pane", "-p", "-t", &pane_id])
         .output()
         .expect("tmux capture-pane");
     let screen = String::from_utf8_lossy(&capture.stdout);

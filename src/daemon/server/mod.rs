@@ -321,21 +321,16 @@ where
         }
         Request::Ask {
             query,
-            tmux_pane: _tmux_pane,
             session_id,
-            chat_pane,
             prompt,
             chat_width,
-            tmux_session,
-            model: _ask_model,
+            ..
         } => {
             let req = ask::AskRequest {
                 query,
                 session_id,
-                chat_pane,
                 prompt_override: prompt,
                 chat_width,
-                client_tmux_session: tmux_session,
             };
             let ctx = ask::AskContext {
                 sessions,

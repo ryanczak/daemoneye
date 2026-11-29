@@ -94,14 +94,14 @@ fn session_file_roundtrip() {
 #[test]
 fn auto_name_suggested_starts_false() {
     // auto_name_suggested must default to false so the first suggestion fires.
-    let entry = SessionEntry::new_interactive("test");
+    let entry = SessionEntry::new_interactive();
     assert!(!entry.as_interactive().unwrap().auto_name_suggested);
     assert!(entry.persistence.saved_name.is_none());
 }
 
 #[test]
 fn session_entry_accumulates_cost_across_turns() {
-    let mut entry = SessionEntry::new_interactive("test");
+    let mut entry = SessionEntry::new_interactive();
 
     // Simulate three turns of cost accumulation.
     entry.ledger.cost_usd += 0.10;
@@ -130,7 +130,7 @@ fn session_entry_accumulates_cost_across_turns() {
 
 #[test]
 fn session_entry_per_agent_split() {
-    let mut entry = SessionEntry::new_interactive("test");
+    let mut entry = SessionEntry::new_interactive();
 
     // Simulate /agent switch mid-flow.
     entry.ledger.cost_usd += 0.30;
@@ -154,7 +154,7 @@ fn session_entry_per_agent_split() {
 
 #[test]
 fn unknown_pricing_sets_has_untracked_cost() {
-    let mut entry = SessionEntry::new_interactive("test");
+    let mut entry = SessionEntry::new_interactive();
 
     // Known pricing call.
     entry.ledger.cost_usd += 0.10;
@@ -415,7 +415,7 @@ fn entry_recreation_seeds_from_meta() {
 
     // Simulate entry recreation by reading meta and building a fresh entry.
     let loaded_meta = read_session_meta(id).expect("meta should exist");
-    let mut entry = SessionEntry::new_interactive("");
+    let mut entry = SessionEntry::new_interactive();
     entry.persistence.started_at = loaded_meta.started_at;
     entry.history.turn_count = loaded_meta.turn_count;
     entry.ledger.last_prompt_tokens = loaded_meta.last_prompt_tokens;
@@ -538,7 +538,7 @@ fn read_session_file_repairs_when_no_boundary() {
 }
 
 fn entry_with(last_accessed: Instant) -> SessionEntry {
-    let mut entry = SessionEntry::new_interactive("test");
+    let mut entry = SessionEntry::new_interactive();
     entry.persistence.last_accessed = last_accessed;
     entry
 }

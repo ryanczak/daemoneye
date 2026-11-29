@@ -17,8 +17,6 @@ pub(super) struct AskSessionState {
 
 pub(super) fn upsert_ask_session_and_load_state(
     session_id: Option<&String>,
-    session_name: &str,
-    chat_pane: &Option<String>,
     sessions: &SessionStore,
 ) -> AskSessionState {
     let mut inbox_guard: Option<TurnInboxGuard> = None;
@@ -49,10 +47,6 @@ pub(super) fn upsert_ask_session_and_load_state(
             let Some(entry) = store.get_mut(id.as_str()) else {
                 return (cold_token, (0.0, false));
             };
-            if let Some(i) = entry.as_interactive_mut() {
-                i.chat_pane = chat_pane.clone();
-                i.tmux_session = session_name.to_string();
-            }
             (
                 cold_token,
                 (entry.ledger.cost_usd, entry.ledger.has_untracked_cost),
@@ -461,7 +455,7 @@ mod tests {
         crate::daemon::session::write_session_file(&id, &[make_msg("user", "hello")]);
         let sessions = SessionStore::new();
         {
-            let state = upsert_ask_session_and_load_state(Some(&id), "s", &None, &sessions);
+            let state = upsert_ask_session_and_load_state(Some(&id), &sessions);
             let open = with_sessions(&sessions, |store| {
                 store
                     .get(id.as_str())
@@ -507,12 +501,7 @@ mod tests {
             let (sessions, id) = (sessions.clone(), id.clone());
             std::thread::spawn(move || {
                 for _ in 0..20_000 {
-                    drop(upsert_ask_session_and_load_state(
-                        Some(&id),
-                        "s",
-                        &None,
-                        &sessions,
-                    ));
+                    drop(upsert_ask_session_and_load_state(Some(&id), &sessions));
                 }
             })
         };
@@ -531,7 +520,7 @@ mod tests {
         let id = "cold-inbox-opens".to_string();
         crate::daemon::session::write_session_file(&id, &[make_msg("user", "hello")]);
         let sessions = SessionStore::new();
-        let state = upsert_ask_session_and_load_state(Some(&id), "s", &None, &sessions);
+        let state = upsert_ask_session_and_load_state(Some(&id), &sessions);
         let resident = with_sessions(&sessions, |store| store.contains_key(id.as_str()));
         assert!(resident, "the cold session is resident after the upsert");
         let inbox_open = with_sessions(&sessions, |store| {
@@ -561,7 +550,7 @@ mod tests {
         let id = "cold-inbox-event".to_string();
         crate::daemon::session::write_session_file(&id, &[make_msg("user", "hello")]);
         let sessions = SessionStore::new();
-        let state = upsert_ask_session_and_load_state(Some(&id), "s", &None, &sessions);
+        let state = upsert_ask_session_and_load_state(Some(&id), &sessions);
         with_sessions(&sessions, |store| {
             store
                 .get_mut(id.as_str())

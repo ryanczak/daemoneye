@@ -279,7 +279,6 @@ async fn run_greeting_turn(
     session_id: &str,
     current_prompt: Option<&str>,
     approval: &mut SessionApproval,
-    tmux_session: Option<&str>,
     chat_width: usize,
     renderer: &mut RatatuiRendererStdout,
     stdin: &AsyncStdin,
@@ -297,9 +296,6 @@ async fn run_greeting_turn(
         },
         Some(session_id),
         approval,
-        AskTmuxCtx {
-            session: tmux_session,
-        },
         RatatuiQueryCtx {
             chat_width: Some(chat_width),
             renderer,
@@ -378,7 +374,6 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
         &session_id,
         current_prompt.as_deref(),
         approval,
-        tmux_session.as_deref(),
         chat_width,
         &mut renderer,
         stdin,
@@ -459,9 +454,6 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
             },
             Some(&session_id),
             approval,
-            AskTmuxCtx {
-                session: tmux_session.as_deref(),
-            },
             RatatuiQueryCtx {
                 chat_width: Some(chat_width),
                 renderer: &mut renderer,

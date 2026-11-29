@@ -208,8 +208,6 @@ mod tests {
             &mut daemon_rx,
             SessionCtx {
                 session_id: Some("sess-03"),
-                session_name: "sess-03",
-                chat_pane: None,
                 sessions: &store,
                 shells: crate::shell::registry(),
             },
@@ -272,8 +270,6 @@ mod tests {
             &mut daemon_rx,
             SessionCtx {
                 session_id: Some("sess-03"),
-                session_name: "sess-03",
-                chat_pane: None,
                 sessions: &store,
                 shells: crate::shell::registry(),
             },
@@ -358,8 +354,6 @@ mod tests {
             &mut daemon_rx,
             SessionCtx {
                 session_id: Some("sess-03"),
-                session_name: "sess-03",
-                chat_pane: None,
                 sessions: &store,
                 shells: crate::shell::registry(),
             },
