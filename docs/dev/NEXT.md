@@ -9,9 +9,10 @@ M41 Correctness & reliability
 `2.13.0`, pushed 2026-11-28.
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
-**Active phase:** none drafted. Phases 01 (sqlite-wal) and 02
-(event-log-writer) are done, both escalated. Next: phase 03,
-tmux-cache-offload.
+**Active phase:** M42 phase 03, tmux-cache-offload
+([`phase-03-tmux-cache-offload.md`](milestones/M42-performance/phase-03-tmux-cache-offload.md)), todo.
+Phases 01 and 02 are done, both escalated. Phase 03 split at drafting:
+03b (bounded-output-wait) follows.
 
 **M41 phases:** all 27 done. The second 20-run
 check, after phase 22, passed 20 of 20.

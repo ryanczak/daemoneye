@@ -80,7 +80,8 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
 |----|-------|--------|--------|
 | 01 | sqlite-wal — WAL, `synchronous=NORMAL`, `busy_timeout`; `open_and_reconcile_if_empty` drops its connection before reconciling, and a failed reconcile can retry | P2 | done (escalated) |
 | 02 | event-log-writer — `log_event` and the FTS writes go through one background writer; `append_archive_message` takes its offset from the write, not a prior `metadata()` | P3 | done (escalated) |
-| 03 | tmux-cache-offload — `SessionCache::refresh` runs off the workers and skips `capture_pane` for an unchanged pane; `get_pane_remote_host` reads the cache; `bounded_output` waits without spawning a thread pair per call | P1 | todo |
+| 03 | tmux-cache-offload — `SessionCache::refresh` runs off the workers and skips `capture_pane` for an idle pane (`#{window_activity}`); `get_pane_remote_host` reads the cache | P1 | todo (drafted) |
+| 03b | bounded-output-wait — `bounded_output` waits without spawning a thread pair per call or sleeping in a `try_wait` loop | P1 | todo |
 | 04 | lock-order-bus — `Bus::publish` stops holding `publish_lock` and `subscribers` across inline sink I/O; the documented lock order is enforced | P4 | todo |
 | 05 | lock-scope-rest — `attach_brief_for`, `spend::LEDGER`, webhook dedup, `ShellRegistry` and `handle_set_pane` release their locks before disk I/O | P4 | todo |
 | 06 | seek-and-caps — `read_line_at_offset` seeks; `PtyShell::run` scans only new bytes; `read_shell_log` caps before reading; the `ops*.rs` reads check `is_file` and a byte cap as `read.rs` does | P6 | todo |
@@ -117,6 +118,11 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
   `a_root_edit_on_a_host_answers_the_password_prompt` failed once in
   70 full-suite runs at M41's close, and its cause is unknown. If it
   fails in a phase's gates, its output goes into a bug.
+- **Found at phase 03 drafting (2026-11-28), not scheduled:** on tmux 3.6
+  `#{pane_activity}` prints nothing, so `RichPaneInfo.last_activity` is
+  always `0` and `classify` reports every idle pane as `Idle(0)`. The
+  window's activity would fix it but changes idle reporting; PE to
+  decide.
 - **Not carried:** `classify_text_in` resolving `..` (M41 phase 21) only
   affects classification, and nothing is read. It goes to M43 if anyone
   wants it.
