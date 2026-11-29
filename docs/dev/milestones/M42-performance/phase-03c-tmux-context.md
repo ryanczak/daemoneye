@@ -314,3 +314,94 @@ Task breakdown (Spec item 1):
 4. Capture the evidence — run the four gates in four separate tool calls
    with `timeout_secs: 600`, paste outputs into a new Update Log entry,
    run `cargo fmt --all` before staging, commit.
+### Update — 2026-11-28 22:12 (end-to-end verification)
+
+All four gates ran once each, in four separate tool calls, with
+`timeout_secs: 600`. Pasted outputs are from those runs.
+
+1. `cargo fmt --all -- --check` — no output, exit 0.
+2. `cargo build` — tail:
+   ```
+   Compiling daemoneye v2.13.0 (/home/matt/src/daemoneye)
+   Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.31s
+   ```
+3. `cargo clippy --all-targets --all-features -- -D warnings` — tail:
+   ```
+   Checking daemoneye v2.13.0 (/home/matt/src/daemoneye)
+   Finished `dev` profile [unoptimized + debuginfo] target(s) in 26.13s
+   ```
+4. `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'` —
+   every line it printed:
+   ```
+   test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+   test result: ok. 3270 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 136.45s
+   test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+   test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+   test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.40s
+   test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.27s
+   test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+   test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+   test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+   test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   ```
+
+Acceptance-criterion checks:
+
+- Symbol grep
+  (`get_labeled_context|get_labeled_context_scoped|pane_map_summary|format_peer_pane_line|ContextScope|window_in_scope|other_sessions_context|format_other_sessions|capture_pane_with_escapes|ContextBreadth|resolve_context_scope|cache_with_one_pane`
+  over `src tests`): no output.
+- `ls src/tmux/cache_format.rs assets/memory/session/pane-referencing-convention.md`:
+  both "No such file or directory"; `grep -rn
+  'pane-referencing-convention\|PANE_REFERENCING' src`: no matches.
+- `grep -n 'PANE MAP\|Pane targeting\|get_shell_context(scope'
+  assets/prompts/sre.toml`: no matches. `list_shells(scope?)` (line 121) and
+  `find_in_shells(pattern, scope?)` (line 169) kept their `scope`.
+- `grep -n 'cache\|chat_pane\|client_pane' src/daemon/prompt.rs` — full output
+  (both lines are inside test-function names, not comments):
+  ```
+  290:    fn first_turn_prompt_without_chat_pane_carries_shells_only() {
+  338:    fn subsequent_turn_snapshot_without_chat_pane_carries_shells_only() {
+  ```
+- `get_shell_context`'s `ToolDef` (src/ai/tools/defs.rs:768) carries
+  `params: &[]`, quoted:
+  ```rust
+  ToolDef {
+      name: "get_shell_context",
+      description: "Report the open PTY shells and which one commands land in \
+                    by default. Call this when you need to know which shells \
+                    exist or where output will land. The snapshot is NOT \
+                    automatically included in every message — call this tool \
+                    to get it on demand.",
+      params: &[],
+      deferred_group: None,
+      category: Category::Read,
+  },
+  ```
+- New unknown-scope test: `get_shell_context_accepts_a_retired_scope_argument`
+  (src/ai/tools/dispatch_tests.rs) — dispatches `{"scope":"all"}` and asserts a
+  `PendingCall::GetShellContext` with id `tc_1`. It passes in the lib run above.
+- Lib passed count: **3270** (baseline 3312 → delta −42). Deleted tests, by
+  group: 25 in `tmux/cache_tests.rs` (the `get_labeled_context*` /
+  `pane_map_summary` / `window_in_scope` / active-pane-labelling suites;
+  `is_home_pane_rejects_foreign_session_pane` and the two `evict_missing*`
+  tests kept); 14 `format_other_sessions*` tests in `tmux/session.rs`; 4
+  `context_scope_*` tests in `knowledge/shell_tests.rs`; 2 prompt tests in
+  `daemon/prompt.rs` (`first_turn_prompt_with_chat_pane_keeps_tmux_context`
+  plus the rewrite of
+  `first_turn_prompt_without_chat_pane_carries_shells_only`); 1
+  `get_shell_context_without_chat_pane_is_shells_only` in
+  `daemon/executor/mod.rs`. Added: 1 (`get_shell_context_accepts_a_retired_scope_argument`).
+  −42 = −25 −14 −4 −2 −1 +1. One pre-existing seed-count assertion in
+  `memory::index::tests::fresh_index_is_reconciled_on_first_search` was
+  updated 10→9 rows for the retired seed (a count of the seed list, not a
+  deleted test — it still runs and passes).
+- Closed file list: `git diff --stat d404abd2` names 35 files — every file on
+  the phase's closed list, plus `src/memory/index/tests.rs` (the seed-count
+  assertion above) and `tests/doc_truth.rs` (the seeded asset-walk pin 16→15,
+  asserted by `e2e_seeded_asset_tool_hygiene`, which fails otherwise because
+  the phase deletes one seeded asset). `docs/dev/NEXT.md` and the milestone
+  README are the status mirrors. No file outside the list was touched.
+- No new `unwrap()`/`expect()`/`panic!`/`#[allow]` in production code: the
+  only additions are in test code (`dispatch_tests.rs` uses `expect`/`panic!`
+  in a `#[test]`).
