@@ -1,7 +1,7 @@
 # Phase 06 — seek-and-caps: an offset read seeks; edit_file's reads are capped
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-29
 **Depends on:** phase 05 (done)
 **Estimated diff:** about +200 lines (≈60 production)
@@ -349,3 +349,141 @@ name containing "panicked", not a failure.)
    `read_line_at_offset` to `src/memory/index/offset.rs`).
 5. Run the four gates in four separate tool calls on the final tree; paste all
    output into an end-to-end verification Update Log entry; commit.
+
+### Update — 2026-11-29 17:19 (complete, server-authored)
+
+**Summary:** Phase 06 (seek-and-caps) is implemented and committed (`b699e5d7`), tree clean. `read_line_at_offset` now seeks to `offset-1`, requires a `\n` there, and reads one line with `read_until` (stripping `\n` then `\r`) instead of scanning from byte 0 — so a line after an invalid-UTF-8 line now resolves, and every recall/search hit costs one seek, not a full archive scan. Added `pub(super) read_text_capped` to `read.rs` (stat → non-regular-file refusal before open; `.take(READ_BYTE_CAP + 1)` → over-cap refusal naming `8388608` and `run_terminal_command`; UTF-8 and I/O errors as text) and switched all three local `edit_file` read sites (`ops.rs`, `ops_copy.rs`, `ops_delete.rs`) onto it. Five new tests pass; both reds were recorded as made (red #1: `left: ""` vs `right: "second"`; red #2 failed on the 30 s `tokio::time::timeout` wrapper — `Elapsed(())` — rather than the `8388608` assertion the doc predicted, same root cause, noted in the doc).
+
+**Notes for review:**
+- **Adaptation 1:** `read_text_capped` lives in `read.rs` but the ops files are sibling `#[path]`-submodules of `ops.rs`, so the call sites resolve it as `super::read::read_text_capped` / `super::super::read::read_text_capped` — the doc's `super::read_text_capped` sketch didn't match the module tree.
+- **Adaptation 2:** `read_line_at_offset` stayed in `mod.rs` (now 856 lines) because the hygiene gate still passes (`cargo test --test hygiene`: 16/16) — the move-to-`offset.rs` contingency wasn't triggered.
+- **Red #2 caveat:** the doc said the over-cap red "must come from the assertion on `8388608`", but the timeout guard fired first on the old blocking read; recorded verbatim in the doc's How-to-work note 2 rather than adjusted to match.
+- E2E: all four gates pass on the final tree; `cargo test --lib` = 3274 (baseline 3269 + 5), both acceptance greps return nothing.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+og_entry_format ... ok
+test g4_briefing_injects_on_next_run ... ok
+test g6_agent_config_roundtrip ... ok
+test g4_briefing_read_and_clear ... ok
+test g6_agent_namespace_field_persisted ... ok
+test presence_attach_sends_alert_state_when_alerts_are_active ... ok
+test window_switch_does_not_corrupt_chat ... ignored
+test presence_attach_sends_ok_before_alert_state ... ok
+test session_index_persistence ... ok
+test session_jsonl_round_trip ... ok
+test g5_mailbox_write_and_read ... ok
+test webhook_alert_at_threshold_is_injected ... ok
+test webhook_alert_below_threshold_discarded ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+test webhook_alert_below_threshold_is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test daemon_boots_in_throwaway_root ... ok
+test config_contains_webhook_and_stub_url ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test daemon_webhook_returns_200 ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test default_server_unchanged ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+
+
+running 8 tests
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-e787dc9e2bf6c450)
+kill: (839735): No such process
+kill: (-840483): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-c6617894852cdd28)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-2e46d34d692b7d7b)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3600ce00cb183bc1)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-8f2fcc77c1eabbd1)
+     Running tests/integration.rs (target/debug/deps/integration-7d0ebdf350cd1dd2)
+     Running tests/isolation.rs (target/debug/deps/isolation-dbcd5540580c17c8)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-fd40c8d9321d12d7)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-9caa89c71c33c88f)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M42-performance/README.md` — +1 -1
+- `docs/dev/milestones/M42-performance/phase-06-seek-and-caps.md` — +98 -4
+- `src/daemon/executor/file_ops/ops.rs` — +1 -1
+- `src/daemon/executor/file_ops/ops_copy.rs` — +1 -1
+- `src/daemon/executor/file_ops/ops_delete.rs` — +1 -1
+- `src/daemon/executor/file_ops/ops_tests.rs` — +59 -0
+- `src/daemon/executor/file_ops/read.rs` — +24 -0
+- `src/daemon/executor/file_ops/read_tests.rs` — +40 -0
+- `src/memory/index/mod.rs` — +23 -11
+- `src/memory/index/tests.rs` — +49 -0
+
+**Commit:** b699e5d75c567b85be81536e0d6f0418467ae113
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
