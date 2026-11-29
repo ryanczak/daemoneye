@@ -1,7 +1,7 @@
 # Phase 03e — tmux session fields: the daemon forgets the client's pane
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** review
+**Status:** in-progress (bounced — [bug-03e-1](bugs/bug-03e-1.md), minor, docs/comment only)
 **Drafted:** 2026-11-29
 **Depends on:** phase 03d (done)
 **Estimated diff:** ~−250 lines (≈150 production)
@@ -199,6 +199,24 @@ under 250.
       3. run `cargo test --bins --tests` once, and paste that.
 - [ ] **Paste only runs you made.** Every pasted output must match a real
       tool result in the session log.
+
+**Bug-03e-1 criteria** (added at review, 2026-11-28; each fails on the
+tree at `8d22db07`):
+
+- [ ] `grep -c '^closed list. Nothing outside the list.$' docs/dev/milestones/M42-performance/phase-03e-tmux-session-fields.md`
+      prints `0`. Fix it with an appended correction entry. Do not edit
+      the server-authored entry.
+- [ ] A new Update Log entry names `src/daemon/ghost/turn_helpers.rs`
+      and gives the reason: a `SessionCtx::new` call site the compiler
+      named. The server-authored "Files changed" list does not count.
+- [ ] The same correction entry says why the compat fixture is split
+      with `concat!`: AC1's `-w` grep would match the JSON keys. AC1
+      allows no exception.
+- [ ] `sed -n '/fn request_ask_backward_compat_ignores_removed_tmux_fields/,/^}/p' src/ipc_tests.rs | grep -c 'wire bytes'` prints `1`, so the compat
+      test has one comment, not two that repeat each other.
+- [ ] AC1 still prints nothing, and
+      `ipc::tests::request_ask_backward_compat_ignores_removed_tmux_fields`
+      still passes.
 
 ## Spec
 
