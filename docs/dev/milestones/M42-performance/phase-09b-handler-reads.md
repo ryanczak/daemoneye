@@ -65,6 +65,21 @@ Phase 09c covers the memory tools.
     `<id>.cast` and `<id>.meta.json` under `crate::config::shell_logs_dir()`;
   - `shell_list_reports_every_shell_with_its_last_command` pins the
     shell list's rows.
+- **A `spawn_blocking` thread does not hold the test HOME lock.** Under
+  test, `log_event` panics with "from a test that does not hold the HOME
+  lock" when its thread has not set the thread-local
+  `crate::HOLDS_HOME_GUARD`, and a blocking-pool thread never has. Phase
+  09 hit this. If a test drives a handler whose closure logs an event:
+  1. keep the test's `crate::test_home()` guard;
+  2. make the test a plain `#[test]`;
+  3. build a current-thread runtime with
+     `.on_thread_start(|| crate::HOLDS_HOME_GUARD.with(|c| c.set(true)))`
+     and `block_on` the handler. See
+     `assemble_off_runtime_matches_the_inline_assembly` in
+     `ask_helpers.rs`.
+
+  Production is unaffected: the check is `#[cfg(test)]`. A test that
+  panics there is a test-setup problem, not a fault in your change.
 - **Use `tokio::task::spawn_blocking`, not `process::off_runtime`.** The
   latter has a tmux timeout and tmux wording.
 
