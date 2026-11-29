@@ -9,7 +9,8 @@ M41 Correctness & reliability
 `2.13.0`, pushed 2026-11-28.
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
-**Active phase:** M42 phase 04, lock-order-bus, not yet drafted.
+**Active phase:** M42 phase 04, lock-order-bus
+([`phase-04-lock-order-bus.md`](milestones/M42-performance/phase-04-lock-order-bus.md)), todo (drafted 2026-11-29).
 Phases 03–03g removed the tmux observer (PE decision 2026-11-29,
 [`tmux-reevaluation.md`](../design/tmux-reevaluation.md)): `src/tmux/` is gone and the
 daemon starts no tmux subprocess. Phase 03g, tmux-docs
