@@ -1,6 +1,6 @@
 # tmux in DaemonEye 2.x — re-evaluation and proposal
 
-**Status:** proposal, awaiting a PE decision
+**Status:** decided. The PE accepted every recommendation on 2026-11-29 (option A; keep and move F8, drop F7; replace M42 03/03b; warn-and-ignore for one release; minor release 2.14.0).
 **Drafted:** 2026-11-29, against `3a09d4fd`
 **Prompted by:** the PE, 2026-11-29: "in 1.x tmux was the dataplane; in 2.x
 the PTY is. We need to re-evaluate how daemoneye integrates with tmux, and
@@ -183,3 +183,22 @@ running through the 2.14.0 release.
 5. **Version:** removing the pane context changes what in-tmux users
    see. Per `REXYMCP.md` the milestone still closes as a minor
    (2.14.0) unless the PE calls it a major.
+
+## 8. Decision (PE, 2026-11-29)
+
+All five recommendations were accepted:
+1. **Option A.** The observer is removed.
+2. **F8 is kept** and moved out of `src/tmux/`. **F7 is dropped.**
+3. **The work replaces M42 phases 03/03b**, as four phases:
+   - 03 tmux-dead-code;
+   - 03b tmux-target-pane (F4, F6, F7);
+   - 03c tmux-observer (F1, F2, the config warn-and-ignore);
+   - 03d tmux-client-move (F8, `ansi.rs`, deleting `src/tmux/`, the
+     docs).
+
+   § 6's three phases became four, because F4, F6 and F7 are one
+   removal of their own.
+4. `[daemon] tmux_session` and `daemon --session` become
+   **warn-and-ignore** for one release.
+5. M42 still closes as **2.14.0**.
+

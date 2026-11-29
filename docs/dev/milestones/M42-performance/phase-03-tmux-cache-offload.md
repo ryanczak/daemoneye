@@ -1,7 +1,7 @@
 # Phase 03 — The tmux poller leaves the runtime
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** held (PE 2026-11-29: tmux integration under re-evaluation)
+**Status:** superseded (PE 2026-11-29: the tmux observer is removed, not optimized; see `docs/design/tmux-reevaluation.md`)
 **Drafted:** 2026-11-28
 **Depends on:** phase 02
 **Estimated diff:** ~300 lines (about 120 production, the rest tests)

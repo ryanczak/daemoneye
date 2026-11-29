@@ -52,6 +52,11 @@ each reproduced at drafting like a ledger row:
 5. **Every repeated-run check keeps each run's full output** in a file,
    and summarises from it. This came from the M41 close, where a lost
    failure message could not be diagnosed.
+6. **tmux is reduced to a terminal the chat client runs in** (PE
+   2026-11-29, [`tmux-reevaluation.md`](../../../design/tmux-reevaluation.md)).
+   The daemon stops observing tmux. Phases 03–03d replace the drafted
+   tmux-cache-offload and bounded-output-wait phases. The P1 performance
+   finding closes by removing the code, not by optimizing it.
 
 **Exit criteria:**
 
@@ -63,6 +68,8 @@ each reproduced at drafting like a ledger row:
 - Two concurrent memory-index writers both land (a test).
 - `cargo test` passes 20 runs in a row with no failure, each run's full
   output kept.
+- `src/tmux/` no longer exists, and the daemon starts no `tmux`
+  subprocess (decision 6).
 - `cargo test`, `tests/hygiene.rs` and `tests/doc_truth.rs` pass.
   `2.14.0` is released per `REXYMCP.md` § Versioning.
 
@@ -80,8 +87,10 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
 |----|-------|--------|--------|
 | 01 | sqlite-wal — WAL, `synchronous=NORMAL`, `busy_timeout`; `open_and_reconcile_if_empty` drops its connection before reconciling, and a failed reconcile can retry | P2 | done (escalated) |
 | 02 | event-log-writer — `log_event` and the FTS writes go through one background writer; `append_archive_message` takes its offset from the write, not a prior `metadata()` | P3 | done (escalated) |
-| 03 | tmux-cache-offload — `SessionCache::refresh` runs off the workers and skips `capture_pane` for an idle pane (`#{window_activity}`); `get_pane_remote_host` reads the cache | P1 | held (PE 2026-11-29, tmux re-evaluation) |
-| 03b | bounded-output-wait — `bounded_output` waits without spawning a thread pair per call or sleeping in a `try_wait` loop | P1 | held (PE 2026-11-29, tmux re-evaluation) |
+| 03 | tmux-dead-code — remove the never-sent `PaneSelectPrompt`/`PaneSelectResponse`, the empty ghost "Tmux Session:" line, the dead helpers (`shell_escape_arg`, `sanitize_cmd_for_window`, `extract_command_output`, `SessionCtx.session_name`) and `daemoneye schedule windows` | P1 | todo |
+| 03b | tmux-target-pane — remove the target pane (`pane_prefs`, `SetPane`, `ListPanesForSession`, `/pane`, `/panes`, the startup pane prompt, `Ask`'s pane-pin fields), the remote-host prompt line and the alert overlay | P1 | todo |
+| 03c | tmux-observer — remove the 2 s poller, `SessionCache`, `cache_format.rs` and the startup session pick; the prompt and `get_shell_context` use the daemon's shells only; `[daemon] tmux_session` and `daemon --session` warn and are ignored | P1 | todo |
+| 03d | tmux-client-move — the client extras (OSC 7501 passthrough, pane width, truecolor, `y` copy) move to `src/cli/`, `ansi.rs` moves next to `shell/status.rs`, `src/tmux/` is deleted, and the docs are rewritten | P1 | todo |
 | 04 | lock-order-bus — `Bus::publish` stops holding `publish_lock` and `subscribers` across inline sink I/O; the documented lock order is enforced | P4 | todo |
 | 05 | lock-scope-rest — `attach_brief_for`, `spend::LEDGER`, webhook dedup, `ShellRegistry` and `handle_set_pane` release their locks before disk I/O | P4 | todo |
 | 06 | seek-and-caps — `read_line_at_offset` seeks; `PtyShell::run` scans only new bytes; `read_shell_log` caps before reading; the `ops*.rs` reads check `is_file` and a byte cap as `read.rs` does | P6 | todo |
