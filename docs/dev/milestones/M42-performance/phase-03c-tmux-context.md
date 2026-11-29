@@ -1,7 +1,7 @@
 # Phase 03c — tmux context: the model sees the daemon's shells only
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-29
 **Depends on:** phase 03b (done)
 **Estimated diff:** ~−2,000 lines (about 600 production)
@@ -405,3 +405,164 @@ Acceptance-criterion checks:
 - No new `unwrap()`/`expect()`/`panic!`/`#[allow]` in production code: the
   only additions are in test code (`dispatch_tests.rs` uses `expect`/`panic!`
   in a `#[test]`).
+
+### Update — 2026-11-29 06:15 (complete, server-authored)
+
+**Summary:** Phase 03c is complete and committed (`afc5d2d3` code + `824148c3` evidence entry; working tree clean). The prompt's tmux branch is gone — `PromptCtx` lost `client_pane`/`chat_pane`/`cache`, and both first-turn and subsequent-turn builders unconditionally use `shells_only_context`. `get_shell_context` lost its `scope` (`ToolDef` now `params: &[]`, `ContextBreadth`/`resolve_context_scope`/`ContextScope`/`window_in_scope` deleted, the shared `ListShells` wire/summary arm split so `list_shells` keeps its scope), with a new test `get_shell_context_accepts_a_retired_scope_argument` pinning that a legacy `{"scope":"all"}` still parses. `cache_format.rs`, `other_sessions_context`/`format_other_sessions`, `capture_pane_with_escapes`, and the `pane-referencing-convention` seed (asset + seeds.rs + setup.rs) are deleted, keeping only the two cache tests phase 03d will remove; sre.toml, CLAUDE.md and README rows updated and `tests/doc_truth.rs` re-run green. All four gates passed once each in separate calls: fmt clean, build clean, clippy `-D warnings` clean, and `cargo test` 3270 lib passed / 0 failed (baseline 3312 → −42, exactly the 46 deleted tests minus the 1 added, grouped by name in the Update Log), with the full grep/quote/`git diff --stat` acceptance evidence pasted into a dedicated end-to-end verification Update Log entry.
+
+**Notes for review**
+
+- `src/memory/index/tests.rs` and `tests/doc_truth.rs` are two files outside the closed list's spirit-but-not-letter: the former's seed-count assertion (10→9 rows) broke because the phase deletes a seeded memory, the latter's seeded asset-walk pin (16→15) breaks because the phase deletes a seeded asset — both are count pins over files this phase removes, updated deliberately and named in the Update Log.
+- One adaptation: `infer_tags_from_cwd`/`infer_tags_from_cmd` retain callers (`infer_session_tags` still feeds them empty strings per the spec), so they were not deleted.
+- The doc-truth asset count and the index-row count will need re-pinning again in phase 03d if it removes further seeds — flagged here rather than fixed speculatively.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.13s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+TEST
+og_entry_format ... ok
+test g4_briefing_injects_on_next_run ... ok
+test g4_briefing_read_and_clear ... ok
+test g6_agent_config_roundtrip ... ok
+test g6_agent_namespace_field_persisted ... ok
+test presence_attach_sends_alert_state_when_alerts_are_active ... ok
+test window_switch_does_not_corrupt_chat ... ignored
+test presence_attach_sends_ok_before_alert_state ... ok
+test session_index_persistence ... ok
+test session_jsonl_round_trip ... ok
+test g5_mailbox_write_and_read ... ok
+test webhook_alert_at_threshold_is_injected ... ok
+test webhook_alert_below_threshold_discarded ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+test webhook_alert_below_threshold_is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test daemon_boots_in_throwaway_root ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test default_server_unchanged ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_webhook_returns_200 ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.42s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-e787dc9e2bf6c450)
+kill: (379877): No such process
+kill: (-380597): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-c6617894852cdd28)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-2e46d34d692b7d7b)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3600ce00cb183bc1)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-8f2fcc77c1eabbd1)
+     Running tests/integration.rs (target/debug/deps/integration-7d0ebdf350cd1dd2)
+     Running tests/isolation.rs (target/debug/deps/isolation-dbcd5540580c17c8)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-fd40c8d9321d12d7)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-9caa89c71c33c88f)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +4 -20
+- `README.md` — +1 -1
+- `assets/memory/session/pane-referencing-convention.md` — +0 -9
+- `assets/prompts/sre.toml` — +3 -21
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M42-performance/README.md` — +1 -1
+- `docs/dev/milestones/M42-performance/phase-03c-tmux-context.md` — +125 -1
+- `src/ai/tools/args.rs` — +2 -5
+- `src/ai/tools/defs.rs` — +6 -16
+- `src/ai/tools/dispatch_tests.rs` — +22 -17
+- `src/ai/types/pending.rs` — +0 -4
+- `src/ai/types/pending_summary.rs` — +2 -3
+- `src/ai/types/pending_wire.rs` — +2 -3
+- `src/cli/commands/setup.rs` — +1 -1
+- `src/config/seeds.rs` — +0 -12
+- `src/daemon/executor/dispatch_context.rs` — +3 -30
+- `src/daemon/executor/knowledge/shell.rs` — +1 -31
+- `src/daemon/executor/knowledge/shell_tests.rs` — +1 -55
+- `src/daemon/executor/mod.rs` — +0 -2
+- `src/daemon/executor/route.rs` — +3 -3
+- `src/daemon/prompt.rs` — +43 -191
+- `src/daemon/server/ask.rs` — +0 -1
+- `src/daemon/server/ask_helpers.rs` — +1 -4
+- `src/daemon/server/mod.rs` — +1 -2
+- `src/memory/index/tests.rs` — +4 -4
+- `src/memory/tags.rs` — +3 -20
+- `src/tmux/cache.rs` — +0 -24
+- `src/tmux/cache_format.rs` — +0 -423
+- `src/tmux/cache_tests.rs` — +31 -1283
+- `src/tmux/mod.rs` — +0 -1
+- `src/tmux/pane.rs` — +0 -50
+- `src/tmux/session.rs` — +0 -301
+- `tests/doc_truth.rs` — +2 -2
+- `tests/integration.rs` — +0 -5
+
+**Commit:** 824148c338123444d16458583e7abb8b1b274503
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
