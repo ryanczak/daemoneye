@@ -126,7 +126,7 @@ min_severity = "warning"
 
 | Key | Type | Range | Default | Takes effect |
 |---|---|---|---|---|
-| `daemon.tmux_session` | string | any | `daemoneye` | restart |
+| `daemon.tmux_session` | string | any | unset — **ignored** (deprecated in 2.14: the daemon no longer observes tmux; a set value logs a warning) | restart |
 
 ## `[digest]`
 

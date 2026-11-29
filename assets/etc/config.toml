@@ -339,8 +339,8 @@ prompt = "sre"
 # ── Daemon ───────────────────────────────────────────────────────────────────
 
 # [daemon]
-# tmux_session = "daemoneye"   # existing tmux session the daemon observes when launched outside tmux (never created); "" = no tmux
-#                              # (default is "daemoneye"; override to use a different name)
+# tmux_session = "…"           # deprecated and ignored: the daemon no longer observes tmux;
+#                              # a set value logs a warning at startup. Delete the line.
 
 # ── Digest ───────────────────────────────────────────────────────────────────
 
