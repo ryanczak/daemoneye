@@ -10,7 +10,7 @@ M41 Correctness & reliability
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
 **Active phase:** M42 phase 08, sbx-probe
-([`phase-08-sbx-probe.md`](milestones/M42-performance/phase-08-sbx-probe.md)), todo (drafted 2026-11-29).
+([`phase-08-sbx-probe.md`](milestones/M42-performance/phase-08-sbx-probe.md)), in-progress (drafted 2026-11-29).
 Phase 07, screen-scrollback
 ([`phase-07-screen-scrollback.md`](milestones/M42-performance/phase-07-screen-scrollback.md)),
 is done (approved_first_try).

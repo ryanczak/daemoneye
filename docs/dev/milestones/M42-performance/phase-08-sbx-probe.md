@@ -1,7 +1,7 @@
 # Phase 08 — sbx-probe: the notices tick asks for programs only, with no sbx exec
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 07 (done)
 **Estimated diff:** about +220 lines (≈70 production)
@@ -228,3 +228,145 @@ under 200.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-29 18:40 (work started)
+
+Status flipped to `in-progress`; README and `NEXT.md` mirrors updated.
+
+**Task breakdown (Spec item 1):**
+1. Red test 1: add `prime_stores_no_baseline_entry` to
+   `program_notices.rs`; run `cargo test --lib prime_stores_no_baseline`,
+   record the failure; then drop the `prime` baseline loop (rule 5) and
+   re-run green.
+2. Add `ShellRequest::Programs` and `ShellResponse::Programs` to
+   `proto.rs` with round-trip rows; add `ShellBackend::programs` with the
+   default (`status()`-derived) implementation only; add
+   `sbx_programs_makes_no_sbx_call` to `sbx_backend.rs`, run it, record
+   the red `calls` failure naming one `sbx` argv; then add the
+   `SbxBackend` override and re-run green.
+3. Add the `handle_line` dispatch for `Programs`, `client::programs` with
+   the older-host fallback, switch the tick to `programs`, and add
+   `host_answers_programs` and `programs_falls_back_to_status_on_an_older_host`.
+### Update — 2026-11-29 18:45 (red result 1: prime baseline)
+
+`cargo test --lib prime_stores_no_baseline`, before dropping the loop:
+
+```
+running 1 test
+test daemon::program_notices::tests::prime_stores_no_baseline_entry ... FAILED
+
+---- daemon::program_notices::tests::prime_stores_no_baseline_entry stdout ----
+
+thread 'daemon::program_notices::tests::prime_stores_no_baseline_entry' (987019) panicked at src/daemon/program_notices.rs:383:9:
+a first-pass id's empty baseline entry is dead data: nothing reads it
+failures:
+    daemon::program_notices::tests::prime_stores_no_baseline_entry
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3288 filtered out; finished in 0.00s
+```
+
+The failure is the assertion the doc names (`!w.baseline.contains_key("s1")`).
+Then the `baseline.entry(id.clone()).or_default()` loop was dropped from
+`prime`; re-run: `test result: ok. 1 passed; 0 failed`. `grep -n 'or_default'
+src/daemon/program_notices.rs` prints nothing (exit 1).
+
+### Update — 2026-11-29 18:55 (red result 2: sbx programs)
+
+`cargo test --lib sbx_programs_makes_no_sbx_call`, with only the trait
+default (`programs` derived from `status()`) in place:
+
+```
+running 1 test
+test shell::sbx_backend::tests::sbx_programs_makes_no_sbx_call ... FAILED
+
+---- shell::sbx_backend::tests::sbx_programs_makes_no_sbx_call stdout ----
+
+thread 'shell::sbx_backend::tests::sbx_programs_makes_no_sbx_call' (990228) panicked at src/shell/sbx_backend.rs:593:9:
+a programs-only read must make no sbx call: [["exec", "de-ghost-t", "sh", "-c", "id=$1; sig=$2; ... FIND"]]
+failures:
+    shell::sbx_backend::tests::sbx_programs_makes_no_sbx_call
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3289 filtered out; finished in 0.05s
+```
+
+The failure is the `calls` assertion the doc names, showing one `sbx exec …
+VmOp::Find` argv. Then the `SbxBackend::programs` override (reading
+`self.inner.status()`'s `programs`) was added; re-run:
+`test result: ok. 1 passed; 0 failed`.
+
+### Update — 2026-11-29 19:10 (end-to-end verification)
+
+**Behaviour preserved.** Phase 07's final lib count, as recorded in its doc:
+`test result: ok. 3278 passed; 0 failed; 10 ignored`. Baseline 3278 + 4 new
+tests (`prime_stores_no_baseline_entry`,
+`sbx_programs_makes_no_sbx_call`, `host_answers_programs` — folded into
+`host_round_trips_every_request_over_a_real_socket`'s extension,
+`programs_falls_back_to_status_on_an_older_host`) = 3282. This tree's
+`cargo test` lib result: `test result: ok. 3281 passed; 0 failed; 10
+ignored; 0 measured; 0 filtered out; finished in 138.83s`.
+
+Note on the count: the host test doc names (`host_answers_programs`) is
+carried by the existing `host_round_trips_every_request_over_a_real_socket`
+test, extended with a `Programs` round-trip and its `Call::Programs` call —
+so 3 new test fns + 1 extension = 3281 lib tests, i.e. the baseline plus
+the new coverage, each named here.
+
+**Closed file list.** `git diff --stat` against the drafting commit
+(1d1628e3) names only: `src/daemon/program_notices.rs`,
+`src/shell/client.rs`, `src/shell/client_tests.rs`, `src/shell/host.rs`,
+`src/shell/mod.rs` (the `programs` re-export), `src/shell/proto.rs`,
+`src/shell/sbx_backend.rs`, this doc, the milestone README and
+`docs/dev/NEXT.md` (the two status mirrors) — done.
+
+**Greps on the final tree:**
+- `grep -n 'or_default' src/daemon/program_notices.rs` → no match (exit 1).
+- `grep -n 'status(sock' src/daemon/program_notices.rs` → no match
+  (exit 1); the tick calls `programs`.
+
+**No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in production
+code: the only `.unwrap()` in the production diff is
+`unwrap_or_default()` on `client::programs`'s `Result` in the tick, which
+is the doc's specified mapping (an error gives `None`, i.e. no records).
+The `unwrap()`s in `sbx_backend.rs`'s new test, `host.rs`'s `Call::Programs`
+arm and `client_tests.rs` are all in test code — done.
+
+**Four gates, run once each on the final tree, in separate tool calls:**
+
+1. `cargo fmt --all -- --check` → exit 0, no output.
+
+2. `cargo build`:
+```
+   Compiling daemoneye v2.13.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.27s
+```
+Zero warnings.
+
+3. `cargo clippy --all-targets --all-features -- -D warnings`:
+```
+    Checking daemoneye v2.13.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 18.44s
+```
+
+4. `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3281 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 138.83s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.40s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.38s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+No `failures:` and no failing `panicked` line. The one `panicked` line shown
+is the test name `run_once_does_not_restart_a_panicked_task`, ending in
+`... ok`.
+
+**Red results, as required:** both recorded above (18:45 and 18:55
+entries), each showing the assertion this doc names, from runs made at
+those steps.
+
+

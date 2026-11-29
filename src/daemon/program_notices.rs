@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use crate::bus::{Notice, Severity, Source};
 use crate::shell::program_status::{Record, State};
-use crate::shell::{Owner, ShellRegistry, socket_path, status, with_shells};
+use crate::shell::{Owner, ShellRegistry, programs, socket_path, with_shells};
 
 use crate::daemon::executor::knowledge::program_line;
 
@@ -87,9 +87,6 @@ impl ProgramWatcher {
     pub fn prime(&mut self, ids: impl IntoIterator<Item = String>) {
         self.primed = true;
         self.first_pass.extend(ids);
-        for id in &self.first_pass {
-            self.baseline.entry(id.clone()).or_default();
-        }
     }
 
     /// Drop every shell not in `live`. A shell seen again afterwards is a
@@ -168,7 +165,7 @@ const PROGRAM_PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// One tick: collect the live shells, probe their hosts all at once with no
 /// lock held (a 1 s timeout each, as `refresh_programs` does; a
-/// non-`Status` reply or an error is `None`), then publish what
+/// non-`Programs` reply or an error is `None`), then publish what
 /// [`collect_notices`] returns.
 async fn program_notices_tick(reg: &ShellRegistry, watcher: &mut ProgramWatcher) {
     let targets: Vec<(String, Owner, std::path::PathBuf)> = with_shells(reg, |store| {
@@ -191,10 +188,9 @@ async fn program_notices_tick(reg: &ShellRegistry, watcher: &mut ProgramWatcher)
         Vec::new()
     } else {
         futures_util::future::join_all(targets.iter().map(|(id, owner, sock)| async {
-            let programs = match status(sock, PROGRAM_PROBE_TIMEOUT).await {
-                Ok(crate::shell::ShellResponse::Status { programs, .. }) => Some(programs),
-                _ => None,
-            };
+            let programs = programs(sock, PROGRAM_PROBE_TIMEOUT)
+                .await
+                .unwrap_or_default();
             (id.clone(), owner.clone(), programs)
         }))
         .await
@@ -373,6 +369,20 @@ mod tests {
             named.title.starts_with("[Shell s7] Program cargo (done)"),
             "the title carries the shell id and program_line: {}",
             named.title
+        );
+    }
+
+    #[test]
+    fn prime_stores_no_baseline_entry() {
+        let mut w = ProgramWatcher::default();
+        w.prime(["s1".to_string()]);
+        assert!(
+            !w.baseline.contains_key("s1"),
+            "a first-pass id's empty baseline entry is dead data: nothing reads it"
+        );
+        assert!(
+            w.first_pass.contains("s1"),
+            "priming still marks first pass"
         );
     }
 

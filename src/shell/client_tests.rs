@@ -1880,3 +1880,90 @@ fn prompt_reply_debug_hides_the_answer() {
         "the Debug names the answer's length instead: {text}"
     );
 }
+
+/// An older host (a binary from before `ShellRequest::Programs`) answers an
+/// unknown request with `ShellResponse::Error { message: "malformed frame:
+/// …" }` and keeps the connection open; `programs` must then fall back to a
+/// full `Status` probe and take the records from its `Status` frame.
+#[tokio::test]
+async fn programs_falls_back_to_status_on_an_older_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy.sock");
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    let host = tokio::spawn(async move {
+        for expect_programs in [true, false] {
+            let (stream, _) = listener.accept().await.expect("the client connects");
+            let (reader_half, mut writer) = stream.into_split();
+            let mut reader = BufReader::new(reader_half);
+            let mut line = Vec::new();
+            reader
+                .read_until(b'\n', &mut line)
+                .await
+                .expect("read the request");
+            let request: ShellRequest =
+                serde_json::from_slice(trim_client_frame(&line)).expect("parse the request");
+            let reply = if expect_programs {
+                assert!(
+                    matches!(request, ShellRequest::Programs),
+                    "the first frame is the Programs probe"
+                );
+                ShellResponse::Error {
+                    message: "malformed frame: unknown variant `Programs`".into(),
+                }
+            } else {
+                assert!(
+                    matches!(request, ShellRequest::Status),
+                    "the fallback re-probes with Status"
+                );
+                ShellResponse::Status {
+                    state: crate::shell::proto::ShellState::Idle,
+                    rows: 24,
+                    cols: 80,
+                    pid: 4242,
+                    raw_mode: None,
+                    alt_screen: None,
+                    foreground: None,
+                    programs: vec![legacy_record()],
+                }
+            };
+            let wire = encode(&reply).expect("encode the reply");
+            writer
+                .write_all(wire.as_bytes())
+                .await
+                .expect("write the reply");
+        }
+    });
+
+    let answered = programs(&path, Duration::from_secs(1))
+        .await
+        .expect("the fallback completes");
+    assert_eq!(
+        answered,
+        Some(vec![legacy_record()]),
+        "the records come from the older host's Status frame"
+    );
+    host.await.expect("the host task joins");
+}
+
+/// The record the legacy host answers with; a distinct id so the assertion
+/// proves the bytes crossed the socket rather than matching a default.
+fn legacy_record() -> crate::shell::program_status::Record {
+    crate::shell::program_status::Record {
+        id: Some("legacy-1".to_string()),
+        state: crate::shell::program_status::State::Done,
+        kind: None,
+        progress: None,
+        app: None,
+        title: Some("legacy record".to_string()),
+        msg: None,
+    }
+}
+
+/// Strip the trailing newline the frame protocol uses, as the host does.
+fn trim_client_frame(buf: &[u8]) -> &[u8] {
+    let end = buf.iter().rposition(|b| !b.is_ascii_whitespace());
+    match end {
+        Some(i) => &buf[..=i],
+        None => buf,
+    }
+}

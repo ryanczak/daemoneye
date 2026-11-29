@@ -23,6 +23,16 @@ pub trait ShellBackend: Send + Sync + 'static {
     async fn resize(&self, rows: u16, cols: u16) -> anyhow::Result<()>;
     async fn signal(&self, sig: ShellSignal) -> anyhow::Result<()>;
     async fn status(&self) -> ShellResponse;
+
+    /// The terminal's OSC 7501 program records, from the host's own state.
+    /// The default takes them from `status()`; a backend whose status needs
+    /// an external probe overrides this so a programs-only read makes none.
+    async fn programs(&self) -> Vec<crate::shell::program_status::Record> {
+        match self.status().await {
+            ShellResponse::Status { programs, .. } => programs,
+            _ => Vec::new(),
+        }
+    }
     /// A receiver of output chunks for one subscriber.
     fn subscribe(&self) -> broadcast::Receiver<Vec<u8>>;
     /// The current screen as `ShellScreen::snapshot` bytes, plus a receiver
@@ -269,6 +279,9 @@ async fn handle_line<B: ShellBackend>(
             },
         },
         ShellRequest::Status => backend.status().await,
+        ShellRequest::Programs => ShellResponse::Programs {
+            programs: backend.programs().await,
+        },
         ShellRequest::Screen {
             annotated,
             scrollback,
@@ -322,6 +335,7 @@ mod tests {
         Resize(u16, u16),
         Signal(ShellSignal),
         Status,
+        Programs,
     }
 
     struct FakeBackend {
@@ -380,6 +394,10 @@ mod tests {
                 foreground: None,
                 programs: Vec::new(),
             }
+        }
+        async fn programs(&self) -> Vec<crate::shell::program_status::Record> {
+            self.calls.lock().unwrap().push(Call::Programs);
+            Vec::new()
         }
         fn subscribe(&self) -> broadcast::Receiver<Vec<u8>> {
             self.tx.subscribe()
@@ -476,6 +494,14 @@ mod tests {
             }
         );
 
+        write_request(&mut writer, &ShellRequest::Programs).await;
+        assert_eq!(
+            read_response(&mut reader).await,
+            ShellResponse::Programs {
+                programs: Vec::new()
+            }
+        );
+
         assert_eq!(
             server.backend.calls(),
             vec![
@@ -483,6 +509,7 @@ mod tests {
                 Call::Resize(40, 120),
                 Call::Signal(ShellSignal::Term),
                 Call::Status,
+                Call::Programs,
             ]
         );
     }

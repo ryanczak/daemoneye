@@ -225,6 +225,42 @@ pub async fn status(sock: &Path, timeout: Duration) -> anyhow::Result<ShellRespo
     read_one(sock, &mut reader, timeout).await
 }
 
+/// Ask the host for only its terminal's program records
+/// (`ShellRequest::Programs`), falling back to a full `Status` probe when the
+/// host is from a binary that predates the request. `Some` carries the
+/// records; `None` means the read failed or the host answered with
+/// something else — a caller that only wants notices proceeds without them.
+pub async fn programs(
+    sock: &Path,
+    timeout: Duration,
+) -> anyhow::Result<Option<Vec<crate::shell::program_status::Record>>> {
+    let stream = UnixStream::connect(sock)
+        .await
+        .with_context(|| format!("connecting to shell socket at {}", sock.display()))?;
+    let (reader, mut writer) = stream.into_split();
+    let mut reader = BufReader::new(reader);
+
+    let wire = encode(ShellRequest::Programs).context("encoding Programs frame")?;
+    writer
+        .write_all(wire.as_bytes())
+        .await
+        .context("sending Programs frame")?;
+    writer.flush().await.context("flushing Programs frame")?;
+
+    match read_one(sock, &mut reader, timeout).await {
+        Ok(ShellResponse::Programs { programs }) => Ok(Some(programs)),
+        Ok(ShellResponse::Error { message }) if message.starts_with("malformed frame") => {
+            let status = status(sock, timeout).await?;
+            Ok(match status {
+                ShellResponse::Status { programs, .. } => Some(programs),
+                _ => None,
+            })
+        }
+        Ok(_) => Ok(None),
+        Err(_) => Ok(None),
+    }
+}
+
 /// Read the shell's rendered screen from the host at `sock`: the last
 /// `scrollback` rows that scrolled off the top prepended to the visible
 /// screen, inverse-video runs marked `[SEL: …]`, and — when `annotated` —

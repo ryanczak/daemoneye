@@ -99,7 +99,7 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
 | 06 | seek-and-caps — `read_line_at_offset` seeks; the `edit_file` `edit`/`copy`/`delete` reads refuse a non-regular or over-cap file as `read.rs` does (`PtyShell::run`'s rescan rejected: no production caller) | P6 | done (bounced once; takeover) |
 | 06b | shell-log-tail — `read_shell_log` reads only the tail of a large cast before capping | P6 | done (bounced once; takeover) |
 | 07 | screen-scrollback — `scrollback_rows(n)` visits at most `n` rows under the mutex | P7 | done |
-| 08 | sbx-probe — the program-notices tick reads a sandbox shell's program status from the local backend without an `sbx exec`; `ProgramWatcher::prime` stores no unread baseline entries (M41 carry-forward) | P8 | todo (drafted) |
+| 08 | sbx-probe — the program-notices tick reads a sandbox shell's program status from the local backend without an `sbx exec`; `ProgramWatcher::prime` stores no unread baseline entries (M41 carry-forward) | P8 | in-progress |
 | 09 | blocking-io-offload — prompt assembly and the status, shell-list and ask handlers read disk off the workers, each file once; `persist_final_turn_history` clones only when compacting; the host context is collected off the runtime without the write lock held (M41 carry-forward) | P9 P10 | todo |
 | 10 | resource-leaks — bounded presence channel; no permanent reaper thread per shell; the `PtyBackend` pump holds a `Weak`; no sleep under the shell mutex; dead bus subscribers are pruned | P11 | todo |
 | 11 | hot-loops — the missing indexes, a `RegexSet` pre-filter for masking, the Gemini short-circuit order, `SseBuffer` without quadratic drain, a cached hostname | P12 | todo |

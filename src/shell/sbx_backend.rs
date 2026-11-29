@@ -136,6 +136,15 @@ impl<B: ShellBackend> ShellBackend for SbxBackend<B> {
         }
     }
 
+    /// Reads the inner PTY's own records and makes no `sbx` call: the tick
+    /// that consumes them needs nothing the VM probe would add.
+    async fn programs(&self) -> Vec<crate::shell::program_status::Record> {
+        match self.inner.status().await {
+            ShellResponse::Status { programs, .. } => programs,
+            _ => Vec::new(),
+        }
+    }
+
     /// Never calls `sbx`: the host client's own liveness is the answer, and
     /// the client exits when the VM shell ends (measured: after `HUP`, after
     /// `sbx rm`). The 250 ms exit watch in `serve_until_exit` polls this.
@@ -554,6 +563,46 @@ mod tests {
         assert!(
             err.to_string().contains("boom"),
             "the error must carry the vm detail: {err}"
+        );
+    }
+
+    #[test]
+    fn sbx_programs_makes_no_sbx_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let inner = spawn_inner(&dir);
+        let rt = runtime();
+        rt.block_on(
+            inner.input(b"printf 'MC''RK\\n'; printf '\\033]7501;state=done:id=sbx22\\007'\n"),
+        )
+        .expect("feed the inner host a done report");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let inner_programs = loop {
+            if let ShellResponse::Status { programs, .. } = rt.block_on(inner.status())
+                && programs.iter().any(|r| r.id.as_deref() == Some("sbx22"))
+            {
+                break programs;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the inner host's done record must be readable on its own frame"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let backend = SbxBackend::new(
+            Arc::clone(&inner),
+            target(),
+            fake_runner(Arc::new(Mutex::new(Vec::new())), Arc::clone(&calls)),
+        );
+        let got = rt.block_on(backend.programs());
+        assert_eq!(
+            got, inner_programs,
+            "programs reads the inner host's own records: {got:?} vs {inner_programs:?}"
+        );
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "a programs-only read must make no sbx call: {:?}",
+            calls.lock().unwrap()
         );
     }
 

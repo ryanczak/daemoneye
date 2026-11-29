@@ -45,6 +45,9 @@ pub enum ShellRequest {
         signal: ShellSignal,
     },
     Status,
+    /// Answer with only the terminal's OSC 7501 program records, from the
+    /// host's own state — a sandbox host needs no VM probe for them.
+    Programs,
     /// Render the current screen: the last `scrollback` rows that scrolled
     /// off the top prepended to the visible screen, with inverse-video runs
     /// marked `[SEL: …]` and — when `annotated` — the colour runs marked.
@@ -116,6 +119,11 @@ pub enum ShellResponse {
         #[serde(default)]
         programs: Vec<crate::shell::program_status::Record>,
     },
+    /// The answer to `ShellRequest::Programs`: only the terminal's program
+    /// records, without the state a VM probe would cost.
+    Programs {
+        programs: Vec<crate::shell::program_status::Record>,
+    },
     Exited {
         code: i32,
     },
@@ -161,6 +169,7 @@ mod tests {
                 json!({"type": "Signal", "signal": "INT"}),
             ),
             (ShellRequest::Status, json!({"type": "Status"})),
+            (ShellRequest::Programs, json!({"type": "Programs"})),
         ];
         for (frame, expected) in cases {
             let wire = encode(&frame).unwrap();
@@ -211,6 +220,12 @@ mod tests {
                     "foreground": "vim",
                     "programs": []
                 }),
+            ),
+            (
+                ShellResponse::Programs {
+                    programs: Vec::new(),
+                },
+                json!({"type": "Programs", "programs": []}),
             ),
             (
                 // A host from before this milestone sends no foreground
