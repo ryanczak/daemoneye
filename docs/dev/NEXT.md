@@ -10,7 +10,7 @@ M41 Correctness & reliability
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
 **Active phase:** M42 phase 07, screen-scrollback
-([`phase-07-screen-scrollback.md`](milestones/M42-performance/phase-07-screen-scrollback.md)), todo (drafted 2026-11-29).
+([`phase-07-screen-scrollback.md`](milestones/M42-performance/phase-07-screen-scrollback.md)), in-progress (started 2026-11-29).
 Phase 06b, shell-log-tail
 ([`phase-06b-shell-log-tail.md`](milestones/M42-performance/phase-06b-shell-log-tail.md)),
 is done (bounced once on bug-06b-1, a trap test that could not fail; architect takeover).

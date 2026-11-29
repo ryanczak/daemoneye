@@ -1,7 +1,7 @@
 # Phase 07 — screen-scrollback: scrollback_rows(n) visits at most n rows
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 06b (done)
 **Estimated diff:** about +60 lines (≈15 production)
@@ -160,3 +160,101 @@ under 80.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-29 18:35 (end-to-end verification)
+
+**Red result (recorded at the step that made it).** With the counter in
+place but the walk still unbounded, `cargo test --lib
+scrollback_rows_visits_only` printed:
+
+```
+assertion `left == right` failed: must visit one row per returned row, visited 498
+  left: 498
+ right: 5
+```
+
+(An earlier assertion in the same first run also failed because I had the
+expected window one line off — 500 lines on a 3-row screen keep 497
+scrollback rows plus 3 viewport rows, so the last five are line494–line498;
+I fixed the test's expectation before the counter assertion, which is the
+red this phase names.)
+
+**After bounding the walk:**
+
+- `cargo test --lib scrollback_rows_visits_only` → `ok` (same run as below).
+- `cargo test --lib shell::screen`: `test result: ok. 20 passed; 0 failed;`
+  including `scrollback_rows_return_what_scrolled_off` and
+  `scrollback_rows_visits_only_the_rows_it_returns`.
+- `cargo test --lib backend_screen_text`:
+  `test result: ok. 3 passed; 0 failed;` including
+  `backend_screen_text_prepends_scrollback_rows`.
+
+**Acceptance criteria:**
+
+- Update Log records the red `left:` / `right:` above — done.
+- New test passes; the three existing tests that call `scrollback_rows`
+  (`scrollback_rows_return_what_scrolled_off`, the resize test at
+  `screen.rs`, `backend_screen_text_prepends_scrollback_rows`) pass — done.
+- `grep -n '(1..=kept)' src/shell/screen.rs` → no match (exit 1), output:
+  `no match (exit 1)` — done.
+- **Behaviour preserved.** Phase 06b's final lib count, as recorded in its
+  doc: `test result: ok. 3277 passed; 0 failed; 10 ignored`. Baseline 3277
+  + 1 new test = 3278. This tree's `cargo test` lib result:
+  `test result: ok. 3278 passed; 0 failed; 10 ignored; 0 measured;
+  0 filtered out; finished in 136.52s` — done.
+- **Closed file list.** `git diff --stat` names only `src/shell/screen.rs`,
+  this doc, the milestone README and `docs/dev/NEXT.md` (the two status
+  mirrors) — done.
+- **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in production
+  code; grep over `src/shell/screen.rs` finds none — done.
+
+**Four gates, run once each on the final tree, in separate tool calls:**
+
+1. `cargo fmt --all -- --check` → exit 0 (after `cargo fmt --all`), no
+   output.
+2. `cargo build` → `Finished \`dev\` profile [unoptimized + debuginfo]
+   target(s) in 9.52s`, zero warnings.
+3. `cargo clippy --all-targets --all-features -- -D warnings` →
+   `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in
+   14.44s`, no diagnostics.
+4. `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`
+   printed exactly:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3278 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 136.52s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.38s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.37s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+No `failures:` block, no `panicked` line anywhere.
+
+### Update — 2026-11-29 18:22 (started)
+
+Work on phase 07 has begun. Status flipped to `in-progress` here and in the
+milestone README and `docs/dev/NEXT.md`.
+
+Task breakdown:
+
+1. Add the `#[cfg(test)]` thread-local `SCROLLBACK_ROWS_VISITED: Cell<usize>`
+   counter beside `scrollback_rows`, bump it in today's loop via a
+   `#[cfg(test)]` statement, and add the new test
+   `scrollback_rows_visits_only_the_rows_it_returns`. Run
+   `cargo test --lib scrollback_rows_visits_only` and record the red
+   `left:` / `right:` the first counter assertion prints.
+2. Bound the walk to `(1..=kept.min(n)).rev()` and drop the final
+   `lines[start..]` slice. Run `cargo test --lib shell::screen` and
+   `cargo test --lib backend_screen_text` until they pass.
+3. Meet the acceptance criteria: grep out the old range, lib count =
+   baseline 3277 + 1 = 3278, closed file list via `git diff --stat`, no new
+   `unwrap()`/`expect()`/`panic!`/`#[allow]` in production code.
+4. Run the four gates once each on the final tree, in four separate tool
+   calls with `timeout_secs: 600`, and capture the evidence in a new Update
+   Log entry. Commit.

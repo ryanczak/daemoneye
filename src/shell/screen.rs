@@ -203,7 +203,9 @@ impl ShellScreen {
         screen.set_scrollback(usize::MAX);
         let kept = screen.scrollback();
         let mut lines: Vec<String> = Vec::with_capacity(kept);
-        for offset in (1..=kept).rev() {
+        for offset in (1..=kept.min(n)).rev() {
+            #[cfg(test)]
+            SCROLLBACK_ROWS_VISITED.with(|c| c.set(c.get() + 1));
             screen.set_scrollback(offset);
             if let Some(line) = screen
                 .rows(0, cols)
@@ -214,8 +216,7 @@ impl ShellScreen {
             }
         }
         screen.set_scrollback(0);
-        let start = lines.len().saturating_sub(n);
-        lines[start..].join("\n")
+        lines.join("\n")
     }
 
     fn marked_row(&self, row: u16, cols: u16, annotated: bool) -> String {
@@ -303,6 +304,12 @@ impl ShellScreen {
         );
         crate::shell::status::summarize(status, &self.contents())
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static SCROLLBACK_ROWS_VISITED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -500,6 +507,40 @@ mod tests {
         assert_eq!(s.scrollback_rows(0), "", "no scrollback rows requested");
         assert_eq!(s.contents(), "line7\nline8", "viewport untouched");
         assert_eq!(s.contents(), "line7\nline8", "still untouched");
+    }
+
+    #[test]
+    fn scrollback_rows_visits_only_the_rows_it_returns() {
+        let mut s = ShellScreen::new(3, 20, 1000);
+        for i in 1..=500 {
+            let line = format!("line{i}\r\n");
+            s.feed(line.as_bytes());
+        }
+        SCROLLBACK_ROWS_VISITED.with(|c| c.set(0));
+        let five = s.scrollback_rows(5);
+        assert_eq!(
+            five, "line494\nline495\nline496\nline497\nline498",
+            "last five: {five:?}"
+        );
+        SCROLLBACK_ROWS_VISITED.with(|c| {
+            assert_eq!(
+                c.get(),
+                5,
+                "must visit one row per returned row, visited {}",
+                c.get()
+            )
+        });
+        SCROLLBACK_ROWS_VISITED.with(|c| c.set(0));
+        let all = s.scrollback_rows(10_000);
+        let kept = all.lines().count();
+        SCROLLBACK_ROWS_VISITED.with(|c| {
+            assert_eq!(
+                c.get(),
+                kept,
+                "must visit every kept row exactly once, visited {} of {kept}",
+                c.get()
+            )
+        });
     }
 
     #[test]
