@@ -1,7 +1,7 @@
 # Phase 03 — The tmux poller leaves the runtime
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** held (PE 2026-11-29: tmux integration under re-evaluation)
 **Drafted:** 2026-11-28
 **Depends on:** phase 02
 **Estimated diff:** ~300 lines (about 120 production, the rest tests)
@@ -250,3 +250,20 @@ under 150. Don't re-read a file you already have.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-29 (held by PE decision)
+
+The PE asked for a re-evaluation of how DaemonEye integrates with tmux. In
+1.x tmux was the dataplane; in 2.x the PTY is. Code for tmux features that
+will not be used should not be carried. Optimizing the poller first could
+be wasted work, so the architect stopped the run at turn 115, on the PE's
+instruction. Its partial diff is kept in `git stash` as "M42 phase-03
+partial (stopped 2026-11-29 for tmux re-evaluation)". The stash holds:
+- the offload marker and test-only record in `process.rs`;
+- `window_activity` in `pane.rs`;
+- the capture-second map and a stubbed `should_capture_pane` in
+  `cache.rs`.
+
+It has no tests and no gates. Phases 03 and 03b are held until the PE
+decides the tmux scope.
+
