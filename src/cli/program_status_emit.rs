@@ -278,7 +278,7 @@ fn arm_pane_option() {
     let Some(pane) = pane else {
         return;
     };
-    if crate::tmux::set_pane_passthrough(&pane, None, true) {
+    if crate::cli::tmux_client::set_pane_passthrough(&pane, None, true) {
         PANE_ARMED.store(true, Ordering::SeqCst);
         let _ = PANE.set(pane);
     }
@@ -297,7 +297,7 @@ pub fn exit_clear() {
     if PANE_ARMED.swap(false, Ordering::SeqCst)
         && let Some(pane) = PANE.get()
     {
-        crate::tmux::unset_pane_passthrough(pane, None);
+        crate::cli::tmux_client::unset_pane_passthrough(pane, None);
     }
 }
 

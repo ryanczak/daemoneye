@@ -1,7 +1,7 @@
 # Phase 03f — tmux client move: `src/tmux/` is deleted
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 03e (done)
 **Estimated diff:** about ±600 lines, moves only (net ≈ 0)
@@ -187,3 +187,79 @@ under 150.
 ## Update Log
 
 <!-- entries appended below this line -->
+### Update — 2026-11-28 23:55 (started)
+
+Work has begun. Task breakdown:
+
+1. Move `src/tmux/ansi.rs` to `src/shell/ansi.rs` with `git mv`, add
+   `pub(crate) mod ansi;` to `src/shell/mod.rs`, repoint `src/process.rs:4`.
+2. Create `src/cli/tmux_client.rs`; move `pane.rs` then `session.rs` (bodies and
+   tests unchanged), repoint the callers
+   (`process.rs`, `palette.rs`, `program_status_emit.rs`,
+   `program_status_emit_tests.rs`, `commands/chat.rs`), add the module to
+   `src/cli/mod.rs`, delete `src/tmux/` and the `pub(crate) mod tmux;` line in
+   `src/lib.rs`.
+3. Move `wait_for_tmux_attachment` from `chat_loop.rs` into `tmux_client.rs` as
+   `pub(crate) async fn`.
+4. Move the viewer's `y` copy into `tmux_client.rs` as
+   `pub(crate) fn tmux_load_buffer(text: &str) -> bool`; keep key handling and
+   messages in `viewer.rs`.
+5. Update the CLAUDE.md key-files table rows; check `tests/hygiene.rs` for an
+   allowlist entry naming a deleted path.
+6. Verify: acceptance greps, test-count check (lib suite exactly 3264), the four
+   gates in four separate tool calls, `git diff -M --stat` rename check, closed
+   file list, commit.
+### Update — 2026-11-29 00:20 (end-to-end verification)
+
+All four gates, run once each on the final tree, in four separate tool calls:
+
+1. `cargo fmt --all -- --check` — clean (no output, exit 0).
+2. `cargo build` —
+   ```
+   Finished `dev` profile [unoptimized + debuginfo] target(s) in 17.48s
+   ```
+   zero warnings.
+3. `cargo clippy --all-targets --all-features -- -D warnings` —
+   ```
+   Finished `dev` profile [unoptimized + debuginfo] target(s) in 24.76s
+   ```
+4. `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'` —
+   ```
+   test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+   test result: ok. 3264 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 138.35s
+   test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+   test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+   test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.38s
+   test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.26s
+   test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.38s
+   test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s
+   test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.72s
+   test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   ```
+
+Acceptance-criterion evidence:
+
+- `ls src/tmux` → `ls: cannot access 'src/tmux': No such file or directory`.
+- `grep -rn 'crate::tmux\|mod tmux;' src tests` → no matches (exit 1).
+- `grep -rln 'Command::new("tmux")' src | grep -v '_tests\.rs$'` → exactly
+  `src/cli/tmux_client.rs` (all nine production spawn sites; the two remaining
+  greps in the output are `program_status_emit_tests.rs`, excluded by the filter
+  and unchanged in behaviour).
+- `git diff -M --stat c37db918 -- src/tmux/ansi.rs src/shell/ansi.rs` →
+  `src/{tmux => shell}/ansi.rs | 0` — detected as a pure rename, contents byte-identical.
+- Test counts vs the phase-03e evidence: the lib suite is exactly **3264 passed**
+  and every other binary matches phase 03e (2, 6, 19, 16, 45, 13, 8, 8, 0) —
+  moved tests still run.
+- Closed file list: `git diff --stat c37db918` names only files the phase doc
+  lists (plus `src/cli/tmux_client.rs`, the new module, which the doc's list
+  names as "(new)") — CLAUDE.md, docs/dev/NEXT.md, the milestone README, this
+  doc, the nine `src/cli` files, `src/lib.rs`, `src/process.rs`,
+  `src/shell/mod.rs`, and the `src/tmux/` deletions/rename.
+- No new `unwrap()`/`expect()`/`panic!`/`#[allow]` in production code: the moved
+  function bodies are unchanged (the pre-existing `.unwrap_or((s, ""))`,
+  `.unwrap_or(1)`, `.unwrap_or(false)` are upstream calls, not
+  error-suppressing idioms on `Result`s introduced here).
+- `tests/hygiene.rs` (`cargo test --test hygiene`): 16 passed, 0 failed — no
+  allowlist edit was needed; no stale-entry complaint for the deleted
+  `src/tmux/` paths.

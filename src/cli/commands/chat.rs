@@ -99,11 +99,12 @@ pub(super) async fn run_chat_inner(resume_id: Option<String>) -> Result<()> {
     };
 
     // Resolve the tmux session name before any terminal setup.
-    let tmux_session = crate::tmux::current_session_name();
+    let tmux_session = crate::cli::tmux_client::current_session_name();
     let pane_id_opt = std::env::var("TMUX_PANE").ok();
     let mut chat_width: usize;
     if let Some(ref pane_id) = pane_id_opt {
-        chat_width = crate::tmux::query_pane_width(pane_id).unwrap_or_else(|_| terminal_width());
+        chat_width =
+            crate::cli::tmux_client::query_pane_width(pane_id).unwrap_or_else(|_| terminal_width());
     } else {
         chat_width = terminal_width();
     }
@@ -121,9 +122,8 @@ pub(super) async fn run_chat_inner(resume_id: Option<String>) -> Result<()> {
         {
             // Another resize — update dims and restart the quiet timer.
             chat_width = match &pane_id_opt {
-                Some(pid) => {
-                    crate::tmux::query_pane_width(pid).unwrap_or_else(|_| terminal_width())
-                }
+                Some(pid) => crate::cli::tmux_client::query_pane_width(pid)
+                    .unwrap_or_else(|_| terminal_width()),
                 None => terminal_width(),
             };
         } // stable for SETTLE_MS — proceed

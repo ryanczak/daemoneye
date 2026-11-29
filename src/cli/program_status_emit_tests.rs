@@ -144,7 +144,7 @@ fn program_status_emit_empty_tmux_var_means_bare() {
 
 #[test]
 fn program_status_emit_tmux_pane_option_argv() {
-    let (start, exit) = crate::tmux::pane_option_argv(Some("%7"));
+    let (start, exit) = crate::cli::tmux_client::pane_option_argv(Some("%7"));
     assert_eq!(
         start,
         vec![
@@ -171,7 +171,7 @@ fn program_status_emit_tmux_pane_option_argv() {
 
     // Without `$TMUX_PANE` there is no call at all.
     assert_eq!(
-        crate::tmux::pane_option_argv(None),
+        crate::cli::tmux_client::pane_option_argv(None),
         (Vec::new(), Vec::new())
     );
 }
@@ -257,7 +257,7 @@ fn program_status_emit_tmux_pane_option_set_and_unset_live() {
 
     let sock = Some(tmux.sock.as_path());
     assert!(
-        crate::tmux::set_pane_passthrough(&pane, sock, true),
+        crate::cli::tmux_client::set_pane_passthrough(&pane, sock, true),
         "the start call succeeds against the private server"
     );
     assert_eq!(
@@ -277,7 +277,7 @@ fn program_status_emit_tmux_pane_option_set_and_unset_live() {
     );
 
     assert!(
-        crate::tmux::unset_pane_passthrough(&pane, sock),
+        crate::cli::tmux_client::unset_pane_passthrough(&pane, sock),
         "the exit call succeeds against the private server"
     );
     assert_eq!(

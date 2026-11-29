@@ -1,4 +1,23 @@
+use anyhow::Result;
 use std::process::Command;
+
+/// Query the current width of a pane in columns.
+pub(crate) fn query_pane_width(pane_id: &str) -> Result<usize> {
+    let output = crate::process::bounded_output(Command::new("tmux").args([
+        "display-message",
+        "-t",
+        pane_id,
+        "-p",
+        "#{pane_width}",
+    ]))?;
+    if !output.status.success() {
+        anyhow::bail!("Failed to query pane width for '{}'", pane_id);
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<usize>()
+        .map_err(|e| anyhow::anyhow!("Could not parse pane width: {}", e))
+}
 
 /// The client-side "am I in tmux / which session" decision, gated on the
 /// `$TMUX` environment value rather than on a tmux binary or server.
@@ -11,7 +30,7 @@ use std::process::Command;
 /// Pure over its parameter, so a test can drive it without touching the real
 /// environment. [`current_session_name`] is the caller-side entry point that
 /// reads `$TMUX` and delegates here.
-pub fn session_name_from_tmux_env(tmux_env: Option<&str>) -> Option<String> {
+pub(crate) fn session_name_from_tmux_env(tmux_env: Option<&str>) -> Option<String> {
     let value = tmux_env?;
     if value.is_empty() {
         return None;
@@ -28,7 +47,7 @@ pub fn session_name_from_tmux_env(tmux_env: Option<&str>) -> Option<String> {
 /// Gated on `$TMUX`: outside tmux this returns `None` without touching the
 /// tmux server, even when one is running — `display-message` outside tmux
 /// would name *some other* session, which is not this client's session.
-pub fn current_session_name() -> Option<String> {
+pub(crate) fn current_session_name() -> Option<String> {
     session_name_from_tmux_env(std::env::var("TMUX").ok().as_deref())
 }
 
@@ -52,7 +71,7 @@ pub fn current_session_name() -> Option<String> {
 /// On any failure or on an older tmux report `false` so callers fall back to
 /// 256-color output, which tmux always handles (reducing further for the
 /// client if needed).
-pub fn client_supports_rgb() -> bool {
+pub(crate) fn client_supports_rgb() -> bool {
     let features = crate::process::bounded_output(Command::new("tmux").args([
         "display-message",
         "-p",
@@ -125,7 +144,7 @@ fn terminfo_advertises_rgb(infocmp_output: &str) -> bool {
 /// chat client's emit side turns passthrough on for its own pane for its
 /// lifetime and unsets it at exit (M36 phase 21c). Returns whether the call
 /// succeeded; a failure is advisory, not fatal, for the caller.
-pub fn set_pane_passthrough(pane: &str, socket: Option<&std::path::Path>, on: bool) -> bool {
+pub(crate) fn set_pane_passthrough(pane: &str, socket: Option<&std::path::Path>, on: bool) -> bool {
     let (start, exit) = pane_option_argv(Some(pane));
     let mut cmd = Command::new("tmux");
     if let Some(sock) = socket {
@@ -140,7 +159,7 @@ pub fn set_pane_passthrough(pane: &str, socket: Option<&std::path::Path>, on: bo
 /// Unset the pane-local `allow-passthrough` option: the exit call. A pane
 /// value that is not set stays not set; the window's and the global value
 /// are never touched. See [`set_pane_passthrough`].
-pub fn unset_pane_passthrough(pane: &str, socket: Option<&std::path::Path>) -> bool {
+pub(crate) fn unset_pane_passthrough(pane: &str, socket: Option<&std::path::Path>) -> bool {
     set_pane_passthrough(pane, socket, false)
 }
 
@@ -149,7 +168,7 @@ pub fn unset_pane_passthrough(pane: &str, socket: Option<&std::path::Path>) -> b
 /// allow-passthrough on` and the exit call `set -pu -t <pane>
 /// allow-passthrough`. `None` when `$TMUX_PANE` is absent — no call at all.
 /// Pure, so the argv shape is pinned without a tmux server (M36 phase 21c).
-pub fn pane_option_argv(pane: Option<&str>) -> (Vec<String>, Vec<String>) {
+pub(crate) fn pane_option_argv(pane: Option<&str>) -> (Vec<String>, Vec<String>) {
     let Some(pane) = pane else {
         return (Vec::new(), Vec::new());
     };
@@ -170,6 +189,56 @@ pub fn pane_option_argv(pane: Option<&str>) -> (Vec<String>, Vec<String>) {
             "allow-passthrough".into(),
         ],
     )
+}
+
+/// Wait until the chat client's tmux session has an attached client. Outside
+/// tmux (`tmux_session` is `None`) this returns immediately. The chat loop
+/// calls it before taking over the terminal, so the pane width it queries and
+/// the passthrough it arms land on the pane the user is actually watching
+/// rather than on a detached session's default.
+pub(crate) async fn wait_for_tmux_attachment(tmux_session: Option<&str>) {
+    if tmux_session.is_none() {
+        return;
+    }
+    loop {
+        let attached = crate::process::bounded_output(std::process::Command::new("tmux").args([
+            "display-message",
+            "-p",
+            "#{session_attached}",
+        ]))
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .unwrap_or(1);
+        if attached > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+}
+
+/// Load `text` into a tmux buffer, and into the system clipboard where the
+/// terminal supports it (`-w` uses OSC 52; tmux >= 3.2).
+pub(crate) fn tmux_load_buffer(text: &str) -> anyhow::Result<()> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new("tmux")
+        .args(["load-buffer", "-w", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .ok_or_else(|| anyhow::anyhow!("tmux load-buffer: no stdin"))?
+        .write_all(text.as_bytes())?;
+    let status = child.wait()?;
+    if !status.success() {
+        anyhow::bail!("tmux load-buffer exited with {status}");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -24,7 +24,6 @@ pub(crate) mod memory;
 pub(crate) mod runbook;
 pub(crate) mod search;
 pub(crate) mod sys_context;
-pub(crate) mod tmux;
 pub(crate) mod util;
 
 /// Single global lock used by tests that mutate the HOME environment variable.

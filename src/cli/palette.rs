@@ -85,7 +85,7 @@ pub fn detect_from_env() -> ColorDepth {
 
 fn tmux_rgb_cached() -> bool {
     static TMUX_RGB: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *TMUX_RGB.get_or_init(crate::tmux::client_supports_rgb)
+    *TMUX_RGB.get_or_init(crate::cli::tmux_client::client_supports_rgb)
 }
 
 #[derive(Clone, Copy, Debug)]

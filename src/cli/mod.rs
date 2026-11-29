@@ -16,6 +16,7 @@ pub mod status_bar;
 pub mod status_glyphs;
 pub mod tail;
 pub(crate) mod terminal_guard;
+pub(crate) mod tmux_client;
 pub mod transcript;
 pub mod viewer;
 

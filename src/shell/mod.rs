@@ -4,6 +4,7 @@
 //! shell spawned through `portable-pty`, and the marker protocol that returns a
 //! command's real exit code and its exact output bytes.
 
+pub(crate) mod ansi;
 mod backend;
 mod client;
 mod foreground;

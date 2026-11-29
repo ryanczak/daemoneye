@@ -13,27 +13,6 @@ fn redraw_chat(
     let _ = renderer.draw(input_state.current_line(), sb);
 }
 
-async fn wait_for_tmux_attachment(tmux_session: Option<&str>) {
-    if tmux_session.is_none() {
-        return;
-    }
-    loop {
-        let attached = crate::process::bounded_output(std::process::Command::new("tmux").args([
-            "display-message",
-            "-p",
-            "#{session_attached}",
-        ]))
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .and_then(|s| s.trim().parse::<u32>().ok())
-        .unwrap_or(1);
-        if attached > 0 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    }
-}
-
 enum QueryDispatch {
     Exit,
     Handled,
@@ -364,7 +343,7 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
     let mut queued_message: Option<String> = None;
     let emit_status = crate::cli::program_status_emit::Emitter::for_stdout();
 
-    wait_for_tmux_attachment(tmux_session.as_deref()).await;
+    crate::cli::tmux_client::wait_for_tmux_attachment(tmux_session.as_deref()).await;
     redraw_chat(&mut renderer, input_state, approval, &mut sb);
     let _ = renderer.commit_styled(&banner_lines(
         chat_width,

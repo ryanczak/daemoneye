@@ -134,30 +134,6 @@ pub fn copy_text(block: &crate::cli::transcript::Block) -> String {
     }
 }
 
-/// Load `text` into a tmux buffer, and into the system clipboard where the
-/// terminal supports it (`-w` uses OSC 52; tmux >= 3.2).
-fn copy_to_tmux_buffer(text: &str) -> anyhow::Result<()> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
-    let mut child = Command::new("tmux")
-        .args(["load-buffer", "-w", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    child
-        .stdin
-        .take()
-        .ok_or_else(|| anyhow::anyhow!("tmux load-buffer: no stdin"))?
-        .write_all(text.as_bytes())?;
-    let status = child.wait()?;
-    if !status.success() {
-        anyhow::bail!("tmux load-buffer exited with {status}");
-    }
-    Ok(())
-}
-
 /// Row indices whose text contains `query`, case-insensitively.
 /// An empty query matches nothing.
 pub fn find_matches(rows: &[ViewRow], query: &str) -> Vec<usize> {
@@ -572,7 +548,7 @@ fn apply_viewer_action(
         ViewerAction::Copy => {
             if let Some(block) = transcript.blocks().get(state.focus) {
                 let text = copy_text(block);
-                match copy_to_tmux_buffer(&text) {
+                match crate::cli::tmux_client::tmux_load_buffer(&text) {
                     Ok(()) => {
                         state.note = Some(format!(
                             "copied {} lines to tmux buffer",
