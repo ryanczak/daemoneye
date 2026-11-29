@@ -1,7 +1,7 @@
 # Phase 11b — mask-and-sse: a `RegexSet` pre-filter for masking, and an `SseBuffer` that never shifts per line
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 11 (done)
 **Estimated diff:** about +120 lines (≈40 production)
@@ -146,20 +146,20 @@ under 120.
 
 ## Acceptance criteria
 
-- [ ] The Update Log records both red results, from runs made at those
+- [x] The Update Log records both red results, from runs made at those
       steps.
-- [ ] Both new tests pass, and so does every existing test in `ai::`,
+- [x] Both new tests pass, and so does every existing test in `ai::`,
       unchanged.
-- [ ] `grep -n 'RegexSet' src/ai/filter.rs` prints the new lines.
-- [ ] `grep -n 'self.buf.drain(..=pos)' src/ai/mod.rs` prints nothing.
-- [ ] **Behaviour preserved.** The lib count is the baseline plus 2. The
+- [x] `grep -n 'RegexSet' src/ai/filter.rs` prints the new lines.
+- [x] `grep -n 'self.buf.drain(..=pos)' src/ai/mod.rs` prints nothing.
+- [x] **Behaviour preserved.** The lib count is the baseline plus 2. The
       baseline is phase 11's final lib count, as recorded in its doc.
       Paste it.
-- [ ] **Closed file list.** `git diff --stat` against this doc's drafting
+- [x] **Closed file list.** `git diff --stat` against this doc's drafting
       commit names only the files above.
-- [ ] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
+- [x] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
       production code, and no new dependency.
-- [ ] **All four gates pass.** Run each once, in four separate tool
+- [x] **All four gates pass.** Run each once, in four separate tool
       calls, each with `timeout_secs: 600`, exactly as:
       - `cargo fmt --all -- --check`
       - `cargo build`
@@ -173,7 +173,7 @@ under 120.
       1. paste it;
       2. re-run that one test by its exact name, and paste the result;
       3. run `cargo test --bins --tests` once, and paste that.
-- [ ] **Paste only runs you made.** Every pasted output must match a real
+- [x] **Paste only runs you made.** Every pasted output must match a real
       tool result in the session log.
 
 ## Spec
@@ -463,3 +463,45 @@ kill: (-1339935): No such process
 **Commit:** 882ba3eb299d984ed7ce4320db75bf2613090924
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (102 turns)
+- **Scope deviations:** none. `compile_patterns` returns `Masker`, so three
+  existing tests iterate `masker.pats`, the same semantics, in the closed file.
+  `Masker` is `pub struct` where the spec said `struct`, with private fields
+  and no constructor: a nit, not bounced.
+- **Calibration:**
+  - **Red ordering.** Red 1 was run before the fix: the red at turn 36,
+    `Masker` at turns 39–42. Red 2 was not. The cursor fix was written
+    first (turn 53). `next_data` was then reverted to the per-line drain
+    for the red run (turns 61/63, red `got 3996000` at turn 67), and the
+    fix was restored at turn 68. The red is still valid: the `push`
+    compaction it kept never fires on a fresh buffer. This is the same
+    pattern as phase 11.
+  - **A wrong explanation.** The Update Log explains `left: 19` as "18
+    built-ins plus one pattern that failed to compile". That is wrong:
+    `builtin_defs` has 19 entries, and a skipped pattern never reaches
+    the loop. The number is right, and the explanation does not change
+    the verdict.
+  - **The reinit flake predates this phase.** It races on the global
+    `PATTERNS`, and the phase did not widen it. Over 40 runs of
+    `cargo test --lib ai::filter` it failed 10/40 on HEAD, against
+    25/40 with the pre-phase `filter.rs` spliced in. Under that filter
+    it fails often, so it is worth a test-hazards fix: the lazy init in
+    `patterns()` is check-then-write, and the test at `filter.rs:748`
+    calls `init_masking(&[])`.
+- **Reviewer evidence:**
+  - All four gates were re-run: fmt, build and clippy are clean, and the
+    lib count is 3293. The other binaries are 2/6/19/16/45/13/8/8/0.
+  - Both reds were reproduced on splices and restored, with `git diff`
+    clean:
+    - no pre-filter early return gives `left: 19 right: 0`;
+    - the per-line drain gives `got 3996000`.
+  - A scratch SSE probe was run, then removed. It covered a partial tail
+    after consumed lines across pushes, a split UTF-8 character after a
+    compaction, and an overflow that counts only unread bytes.
+  - Passing: `ai::filter::reinit_tests`, `ai::` (224), `backends` (49),
+    and the `sse_` tests (8).
