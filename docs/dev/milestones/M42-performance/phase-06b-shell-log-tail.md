@@ -1,7 +1,7 @@
 # Phase 06b — shell-log-tail: read_shell_log reads only a large cast's tail
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** in-progress (bounced 2026-11-29 on [bug-06b-1](bugs/bug-06b-1.md): the "began before the tail" test passes with the pre-fill removed)
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 06 (done)
 **Estimated diff:** about +150 lines (≈40 production)
@@ -176,9 +176,9 @@ under 150.
 
 ## Acceptance criteria
 
-- [ ] The Update Log records the red result, with the message this doc
+- [x] The Update Log records the red result, with the message this doc
       names, from a run made at that step.
-- [ ] **bug-06b-1: the trap test pins the pre-fill.** Delete the
+- [x] **bug-06b-1: the trap test pins the pre-fill.** Delete the
       `starts.resize_with(… take_while(|r| r.first_byte < tail.start) …)`
       block from `read_shell_log`, and run
       `cargo test --lib shell_log_read_drops_a_command_that_began_before_the_tail`
@@ -187,19 +187,19 @@ under 150.
       restored tree the test passes, asserts `log.truncated`, and asserts
       that the cap dropped no event. `early`'s `end_byte` is at or before
       `late`'s `first_byte`. The lib count stays exactly 3277.
-- [ ] All three new tests pass on the final tree, and so does every
+- [x] All three new tests pass on the final tree, and so does every
       existing `shell_log_read_*` test, unchanged.
-- [ ] `grep -n 'read_to_string' src/daemon/server/shells.rs` prints no
+- [x] `grep -n 'read_to_string' src/daemon/server/shells.rs` prints no
       line inside `read_shell_log`. Paste the function's first 20 lines.
-- [ ] **Behaviour preserved.** The lib count is the baseline plus 3. The
+- [x] **Behaviour preserved.** The lib count is the baseline plus 3. The
       baseline is phase 06's final lib count, as recorded in its doc.
       Paste it.
-- [ ] `cargo test --test hygiene` passes.
-- [ ] **Closed file list.** `git diff --stat` against this doc's drafting
+- [x] `cargo test --test hygiene` passes.
+- [x] **Closed file list.** `git diff --stat` against this doc's drafting
       commit names only the files above.
-- [ ] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
+- [x] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
       production code.
-- [ ] **All four gates pass.** Run each once, in four separate tool
+- [x] **All four gates pass.** Run each once, in four separate tool
       calls, each with `timeout_secs: 600`, exactly as:
       - `cargo fmt --all -- --check`
       - `cargo build`
@@ -213,7 +213,7 @@ under 150.
       1. paste it;
       2. re-run that one test by its exact name, and paste the result;
       3. run `cargo test --bins --tests` once, and paste that.
-- [ ] **Paste only runs you made.** Every pasted output must match a real
+- [x] **Paste only runs you made.** Every pasted output must match a real
       tool result in the session log.
 
 ## Spec
@@ -505,3 +505,58 @@ kill: (-916132): No such process
 **Commit:** b4f20d52bb60d43b110bdc34b3130f231eef3471
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-11-29 (takeover, architect: bug-06b-1)
+
+The architect took over the bounce. It is a test-only fix: production
+code is unchanged from `f0dbe99c`, as the reviewer accepted it.
+
+**The bug.** The trap test, `shell_log_read_drops_a_command_that_began_before_the_tail`,
+passed even with the pre-fill removed. With `cap = 256`, the cap dropped
+event 0, so the wrongly opened `early` record went away anyway. The
+spec's sketch was also faulty: a ~1.4 MB body with `LOG_READ_CAP` never
+skips the tail.
+
+**The rewrite** uses the reviewer's probe fixture:
+- 100 `"early"` `"o"` lines;
+- 12 000 `"m"` filler lines, about 1.3 MB, which parse but make no
+  events;
+- then `A`, `B` and `LAST`.
+
+The two record windows are disjoint. The test asserts three things:
+`truncated` is set, the events are exactly `["A", "B", "LAST"]` (the cap
+dropped nothing), and the marks are `[(0, "late")]`.
+
+**The mutation run.** I deleted the `starts.resize_with(…take_while(|r| r.first_byte < tail.start)…, || None)`
+pre-fill from `read_shell_log`, ran the test once, and restored
+`shells.rs` from a copy:
+
+```
+thread 'daemon::server::shells::tests::shell_log_read_drops_a_command_that_began_before_the_tail' (932473) panicked at src/daemon/server/shells_tests.rs:416:5:
+  left: [(0, "early"), (0, "late")]
+ right: [(0, "late")]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3286 filtered out; finished in 0.02s
+```
+
+On the restored tree it passes. After the restore, `git diff --stat`
+named only `shells_tests.rs`.
+
+**Gates** on the final tree:
+- `cargo fmt --all -- --check`: clean.
+- `cargo build`: `Finished`.
+- `cargo clippy --all-targets --all-features -- -D warnings`: `Finished`.
+- `cargo test`: lib 3277; every other binary is at baseline.
+
+```
+test result: ok. 3277 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 137.45s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.42s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+

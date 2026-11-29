@@ -352,8 +352,14 @@ fn shell_log_read_reads_only_the_tail_of_a_large_cast() {
 }
 
 /// A command whose window began in the bytes the tail skipped has no
-/// readable start: it goes with the dropped output, and only the command
-/// whose window is inside the tail keeps a mark, at its first line's event.
+/// readable start: it goes, and only the command whose window is inside the
+/// tail keeps a mark, at its first line's event.
+///
+/// The body is long in bytes but short in output: about 1.3 MB of `"m"`
+/// lines (which parse but make no events) push the early command's window
+/// past the 1 MiB tail floor, while the tail's few `"o"` events stay under
+/// the cap. So the cap drops nothing, and only the pre-walk `None` fill can
+/// keep `early` from opening at event 0 on the walk's first line.
 #[test]
 fn shell_log_read_drops_a_command_that_began_before_the_tail() {
     use crate::shell::{CommandRecord, MetaIndex, meta_path_for};
@@ -361,18 +367,19 @@ fn shell_log_read_drops_a_command_that_began_before_the_tail() {
     let cast = dir.path().join("s6-4.cast");
     let mut body: Vec<u8> = Vec::new();
     body.extend_from_slice(b"{\"version\":2,\"width\":80,\"height\":24}\n");
-    let line = format!("[0.5, \"o\", \"{}\"]\n", "y".repeat(60));
-    // cap = LOG_READ_CAP gives a 16 MiB tail bound; the body must exceed it
-    // for the tail to skip.
-    for _ in 0..250_000 {
-        body.extend_from_slice(line.as_bytes());
+    let early_first = body.len() as u64;
+    for _ in 0..100 {
+        body.extend_from_slice(b"[0.1, \"o\", \"early\"]\n");
     }
-    let early_first = 100u64;
-    body.extend_from_slice(b"[8.0, \"o\", \"A\"]\n");
-    let first1 = body.len() as u64;
-    body.extend_from_slice(b"[8.1, \"o\", \"B\"]\n");
-    let end1 = body.len() as u64;
     let early_end = body.len() as u64;
+    let filler = format!("[1.0, \"m\", \"{}\"]\n", "z".repeat(100));
+    for _ in 0..12_000 {
+        body.extend_from_slice(filler.as_bytes());
+    }
+    let late_first = body.len() as u64;
+    body.extend_from_slice(b"[8.0, \"o\", \"A\"]\n");
+    body.extend_from_slice(b"[8.1, \"o\", \"B\"]\n");
+    let late_end = body.len() as u64;
     body.extend_from_slice(b"[9.0, \"o\", \"LAST\"]\n");
     std::fs::write(&cast, &body).unwrap();
     let record = |command: &str, exit_code, first_byte, end_byte| CommandRecord {
@@ -390,18 +397,17 @@ fn shell_log_read_drops_a_command_that_began_before_the_tail() {
         started_unix: 4,
         commands: vec![
             record("early", 0, early_first, early_end),
-            record("late", 1, first1, end1),
+            record("late", 1, late_first, late_end),
         ],
         owner: None,
         host: None,
     };
     meta.save(&meta_path_for(&cast)).unwrap();
 
-    // The cap (256, far below LOG_READ_CAP's tail bound) drops the tail's
-    // oldest events; `late`'s mark shifts with them, landing on its first
-    // line ("A", the 6th event the tail kept), and the "early" command began
-    // in the skipped bytes so it is gone.
     let log = read_shell_log(dir.path(), "s6-4", 256).unwrap();
+    assert!(log.truncated, "the tail skipped the early bytes");
+    let data: Vec<&str> = log.events.iter().map(|e| e.data.as_str()).collect();
+    assert_eq!(data, ["A", "B", "LAST"], "the cap dropped nothing");
     let marks: Vec<(usize, &str)> = log
         .commands
         .iter()
@@ -409,13 +415,8 @@ fn shell_log_read_drops_a_command_that_began_before_the_tail() {
         .collect();
     assert_eq!(
         marks,
-        [(5, "late")],
-        "only the in-tail command keeps a mark, at its first line: {marks:?}"
-    );
-    assert_eq!(
-        log.events.last().map(|e| e.data.as_str()),
-        Some("LAST"),
-        "the last event survives the cap"
+        [(0, "late")],
+        "only the in-tail command keeps a mark, at its first line"
     );
 }
 

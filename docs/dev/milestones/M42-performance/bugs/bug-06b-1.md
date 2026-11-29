@@ -1,7 +1,7 @@
 # Bug 1 on phase-06b: the "began before the tail" test passes with the pre-fill removed
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-11-29)
 **Filed:** 2026-11-29
 
 The production code is correct, and all four gates pass. At review they
@@ -111,17 +111,17 @@ The lib count stays 3277.
 
 ## Definition of done
 
-- [ ] With the pre-fill block above deleted from `read_shell_log`,
+- [x] With the pre-fill block above deleted from `read_shell_log`,
       `cargo test --lib shell_log_read_drops_a_command_that_began_before_the_tail`
       FAILS, showing `early` in `commands`. Restore the block afterwards.
       This passes on the current tree, which is the bug. Paste the failing
       run.
-- [ ] On the restored tree the test passes. It asserts `log.truncated`,
+- [x] On the restored tree the test passes. It asserts `log.truncated`,
       and that no event was dropped by the cap.
-- [ ] `early`'s `end_byte` is at or before `late`'s `first_byte`.
-- [ ] Lib count is exactly 3277. Every other binary is unchanged: 2, 6,
+- [x] `early`'s `end_byte` is at or before `late`'s `first_byte`.
+- [x] Lib count is exactly 3277. Every other binary is unchanged: 2, 6,
       19, 16, 45, 13, 8, 8, 0.
-- [ ] `git diff --stat` against the bounce commit names only
+- [x] `git diff --stat` against the bounce commit names only
       `src/daemon/server/shells_tests.rs`, this bug, the phase doc and the
       status mirrors.
-- [ ] All four gates pass.
+- [x] All four gates pass.
