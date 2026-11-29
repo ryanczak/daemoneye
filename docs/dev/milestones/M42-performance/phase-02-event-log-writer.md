@@ -277,6 +277,66 @@ have.
 
 <!-- entries appended below this line -->
 
+### Notes for executor — 2026-11-28 (refined re-dispatch)
+
+The first run stopped on a no-progress stall: 60 read-only calls in a
+row, with no source edit by turn 72. The task breakdown in the
+`(started)` entry below is fine. **Do not rewrite it, and do not re-read
+the files it lists.** The facts you went reading for are here.
+
+**Your first edit is due by turn 5.** Create `src/memory/index/writer.rs`
+with the `IndexWriter` type, the job enum and an inline `submit`, and add
+`mod writer;` plus a `pub use` to `src/memory/index/mod.rs`. Then build.
+Read nothing before that edit except this note.
+
+**Facts, verified on the tree at `8271e4d7`:**
+- `open_index()` (`src/memory/index/mod.rs`) does five things:
+  1. sets `path = crate::config::memory_index_path()`;
+  2. sets `dir = crate::config::var_index_dir()` and calls
+     `create_dir_all(dir)`;
+  3. fills the `INDEX_CONN` `OnceLock<Mutex<IndexSlot>>` with
+     `open_at(&path)` on first use;
+  4. calls `try_lock()` on the slot. `WouldBlock` returns
+     `IndexConn(Held::Own(open_at(&path)?))`, and a poisoned lock is
+     recovered;
+  5. re-keys the slot when `guard.path != path`, and returns
+     `IndexConn(Held::Cached(guard))`.
+
+  **The split:** `pub(crate) fn open_index_at(path: &Path) -> Result<IndexConn>`
+  does steps 2–5, with `dir = path.parent()`, and `open_index()` becomes
+  `open_index_at(&crate::config::memory_index_path())`. `IndexConn`
+  derefs to `rusqlite::Connection`.
+- `index_event(segment, offset, event, body)` and
+  `index_turn(session_id, turn, offset, body)` each do three things:
+  mask the body with `crate::ai::mask_sensitive`, call `open_index()`,
+  and run an `IMMEDIATE` transaction with two inserts. Add
+  `index_event_at(db: &Path, …)` and `index_turn_at(db: &Path, …)`,
+  which call `open_index_at(db)`, and make the old two delegate with
+  `memory_index_path()`. Keep their signatures: tests call them.
+- `index_archive_file(conn: &rusqlite::Connection, session_id, path)`
+  already takes a connection. The writer's archive job calls
+  `open_index_at(db)` and passes it.
+- The install pattern (`src/config/handle.rs`) is a process-wide
+  `static`, an `install(…)` and an `installed()`. For the writer, a
+  `static WRITER: std::sync::OnceLock<IndexWriter>` with
+  `install_index_writer()` and an `installed_index_writer() -> Option<&'static IndexWriter>`
+  is enough.
+- `crate::test_home()` returns `(TestHomeGuard, tempfile::TempDir)`, so
+  bind both: `let (_home, _dir) = crate::test_home();`. The index path
+  inside it is `crate::config::memory_index_path()`.
+- `src/daemon/startup.rs`:
+  - `run_daemon` calls `crate::config::install(Arc::clone(&config_handle));`.
+    Install the writer right after that line.
+  - In `bind_and_serve_ipc`, the `_ = sigterm.recv() => { … }` arm calls
+    `log_event("daemon_stop", …)`, and so does the SIGINT arm after it.
+    Put the 2 s flush right after each `log_event`.
+- **Do not open** `tests/hygiene.rs`, `tests/doc_truth.rs` or the hygiene
+  allowlist. The gates run them. In `CLAUDE.md`, read only the two
+  key-files rows you edit (`grep -n 'src/memory/index' CLAUDE.md`).
+- After the first edit, follow the edit order exactly: tests, red run,
+  thread, green run, mutation run, docs, gates. Make a file edit at
+  least every 10 turns.
+
 ### Update — 2026-11-28 16:06 (started)
 
 Work begun: status flipped to in-progress, README and NEXT.md mirrors updated.
@@ -293,3 +353,10 @@ Work begun: status flipped to in-progress, README and NEXT.md mirrors updated.
 9. Capture evidence (task 4): four gates in four separate calls, paste `test result:` lines into an end-to-end verification Update Log entry; run `cargo fmt --all` (write form) before staging; commit.
 
 Final names will be recorded in the completion notes.
+
+### Update — 2026-11-28 (escalation)
+
+**Chosen lever:** refined re-dispatch
+**Rationale:** the stall was read paralysis before any edit, a spec-shape
+problem; the Notes block pre-injects the facts it read for and moves the
+first edit to turn 5.
