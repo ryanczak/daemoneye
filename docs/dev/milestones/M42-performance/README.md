@@ -106,7 +106,7 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
 | 10 | [presence-queue](phase-10-presence-queue.md) — a chat client's presence push queue is bounded (`PRESENCE_QUEUE`) and a full one drops; P11's bus-subscriber pruning already holds; its three shell-host items are rejected (not production leaks; see the phase doc) | P11 | done |
 | 11 | [hot-loops](phase-11-hot-loops.md) — indexes on `turns_map(session_id)` and `events_map(segment)`; the Gemini first-token check short-circuits; the hostname is read once per process | P12 | done        |
 | 11b | [mask-and-sse](phase-11b-mask-and-sse.md) — a `RegexSet` pre-filter lets clean text skip the per-pattern masking scans; `SseBuffer` reads through a cursor instead of shifting per line | P12 | done        |
-| 12 | interrupt-drain — after the interrupt grace reads `Idle`, a short drain waits for the end marker, so a command that traps SIGINT keeps its exit code (M41 carry-forward) | — | todo |
+| 12 | [interrupt-drain](phase-12-interrupt-drain.md) — after the interrupt grace reads `Idle`, a short drain waits for the end marker, so a command that traps SIGINT keeps its exit code (M41 carry-forward) | — | todo (drafted) |
 
 ## Notes
 
@@ -130,6 +130,14 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
   **One claim did not hold:** P3's "fsync" is not in `event_log.rs`,
   which opens, appends and closes with no `sync_all`. Phase 02 re-checks
   where the time goes before it moves anything.
+- **Masking-reinit flake, measured at phase 11b's review (2026-11-29).**
+  `ai::filter::reinit_tests::masking_reinit_applies_a_new_extra_pattern`
+  fails often under `cargo test --lib ai::filter`: 10 of 40 runs at
+  11b's HEAD, 25 of 40 with the pre-11b `filter.rs`. It passes alone.
+  The likely cause is `patterns()`'s lazy init, which checks under one
+  lock and writes under another. A test that calls `init_masking(&[])`
+  can then race it (`filter.rs:~748`). It is a candidate for a
+  test-hazards phase, for the PE to decide at the close.
 - **Watch item, not a phase:**
   `a_root_edit_on_a_host_answers_the_password_prompt` failed once in
   70 full-suite runs at M41's close, and its cause is unknown. If it
