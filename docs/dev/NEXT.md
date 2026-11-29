@@ -9,7 +9,8 @@ M41 Correctness & reliability
 `2.13.0`, pushed 2026-11-28.
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
-**Active phase:** M42 phase 03c, tmux-observer, not yet drafted.
+**Active phase:** M42 phase 03c, tmux-context
+([`phase-03c-tmux-context.md`](milestones/M42-performance/phase-03c-tmux-context.md)), todo.
 Phase 03b, tmux-target-pane
 ([`phase-03b-tmux-target-pane.md`](milestones/M42-performance/phase-03b-tmux-target-pane.md)),
 is done (takeover).
