@@ -21,7 +21,6 @@ use helpers::*;
 
 pub(super) struct AskRequest {
     pub query: String,
-    pub client_pane: Option<String>,
     pub session_id: Option<String>,
     pub chat_pane: Option<String>,
     pub prompt_override: Option<String>,

@@ -1170,7 +1170,6 @@ mod tests {
         let call = PendingCall::GetShellContext {
             id: "t1".to_string(),
             thought_signature: None,
-            scope: None,
         };
         let (mut daemon_tx, _client_rx) = tokio::io::duplex(64 * 1024);
         let (_client_tx, daemon_rx) = tokio::io::duplex(64 * 1024);
@@ -1230,7 +1229,6 @@ mod tests {
         let call = PendingCall::GetShellContext {
             id: "t1".to_string(),
             thought_signature: None,
-            scope: None,
         };
         let (mut daemon_tx, mut client_rx) = tokio::io::duplex(64 * 1024);
         let (_client_tx, daemon_rx) = tokio::io::duplex(64 * 1024);

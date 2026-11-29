@@ -161,22 +161,10 @@ fn e2e_shell_context_tool_surface() {
         .iter()
         .find(|t| t.name == "get_shell_context")
         .expect("get_shell_context must exist in TOOLS");
-    let scope_desc = def
-        .params
-        .iter()
-        .find(|p| p.name == "scope")
-        .map(|p| p.description)
-        .unwrap_or_default();
-    let scopes = ["shells", "session", "all"]
-        .iter()
-        .filter(|v| scope_desc.contains(&format!("\"{v}\"")))
-        .copied()
-        .collect::<Vec<_>>()
-        .join("|");
     let retired_absent = !names.contains(&"get_terminal_context");
-    assert_eq!(
-        scopes, "shells|session|all",
-        "scope description: {scope_desc}"
+    assert!(
+        def.params.is_empty(),
+        "get_shell_context takes no parameters after phase 03c"
     );
     assert!(
         retired_absent,
@@ -196,7 +184,7 @@ fn e2e_shell_context_tool_surface() {
         "the new name must be present in the Gemini render: {blob:.400}"
     );
     println!(
-        "PASTE MATCH >>>\ntool=get_shell_context scopes={scopes} retired_absent={retired_absent} tools={} core={core}\n<<<",
+        "PASTE MATCH >>>\ntool=get_shell_context params=0 retired_absent={retired_absent} tools={} core={core}\n<<<",
         TOOLS.len(),
     );
 }
@@ -321,7 +309,7 @@ fn dispatch_roundtrip_all_tools() {
             "read_memory" => json!({"key": "k", "category": "knowledge"}),
             "list_memories" => json!({}),
             "search_repository" => json!({"query": "x", "kind": "all"}),
-            "get_shell_context" => json!({"scope": "session"}),
+            "get_shell_context" => json!({}),
             "list_shells" => json!({"scope": "mine"}),
             "read_shell" => {
                 json!({"shell": "s3", "lines": 10, "since_command": 0, "filter": "."})
@@ -362,6 +350,23 @@ fn dispatch_roundtrip_all_tools() {
             tool.name
         );
     }
+}
+
+/// An older transcript, or a model habit, may still send `{"scope": "all"}`.
+/// `GetShellContextArgs` has no `deny_unknown_fields`, so serde ignores it
+/// and the call goes through — the scope is simply not a thing any more.
+#[test]
+fn get_shell_context_accepts_a_retired_scope_argument() {
+    let ev = dispatch_tool_event("tc_1", "get_shell_context", &json!({"scope": "all"}), None);
+    let ev = ev.expect("a legacy scope argument must not reject the call");
+    let AiEvent::Tool(call) = ev else {
+        panic!("expected a Tool event, got: {ev:?}");
+    };
+    assert!(
+        matches!(call, PendingCall::GetShellContext { .. }),
+        "the legacy call must parse as GetShellContext, got: {call:?}"
+    );
+    assert_eq!(call.id(), "tc_1");
 }
 
 /// The model must not be able to inject a namespace into a read tool.

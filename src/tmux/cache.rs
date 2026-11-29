@@ -54,30 +54,6 @@ pub struct PaneState {
     pub status: crate::shell::status::PaneStatus,
 }
 
-/// Breadth of a `get_labeled_context` snapshot (M12 D4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContextScope {
-    /// Only panes sharing the chat pane's window.
-    Window,
-    /// The user's own tmux session — today's behavior, and the default.
-    Session,
-    /// The home session plus a metadata-only listing of foreign-session panes.
-    All,
-}
-
-/// True when a pane's window is inside `scope`. Pure, so it is testable
-/// without a cache.
-pub(crate) fn window_in_scope(
-    scope: ContextScope,
-    pane_window: &str,
-    chat_window: Option<&str>,
-) -> bool {
-    match scope {
-        ContextScope::Window => chat_window.is_none_or(|w| w == pane_window), // window scope keeps only the chat window
-        _ => true,
-    }
-}
-
 /// Shared, periodically-refreshed view of all panes in a tmux session.
 ///
 /// The daemon spawns a background task that calls [`SessionCache::refresh`]

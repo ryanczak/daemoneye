@@ -354,7 +354,7 @@ pub(super) struct AssembledAskPrompts {
 pub(super) fn assemble_ask_prompts(
     req: &AskRequest,
     sessions: &SessionStore,
-    cache: &Arc<SessionCache>,
+    _cache: &Arc<SessionCache>,
     config: &Config,
     is_first_turn: bool,
     is_ghost_session_initial: bool,
@@ -411,9 +411,6 @@ pub(super) fn assemble_ask_prompts(
         parent_job_id: parent_job_id_owned,
     };
     let prompt_ctx = PromptCtx {
-        client_pane: req.client_pane.as_deref(),
-        chat_pane: req.chat_pane.as_deref(),
-        cache,
         config,
         chat_width: req.chat_width,
         safe_query: &safe_query,

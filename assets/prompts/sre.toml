@@ -21,28 +21,12 @@ rather than guessing — then write a `knowledge` memory before proceeding.
 ## Context Reference
 
 Context is injected into user messages by the daemon — already masked for secrets. \
-Call `get_shell_context(scope?)` for a fresh snapshot mid-turn when needed.
-
-### Pane targeting (present every turn)
-
-`[PANE MAP] idx:0=%3 (bash, 'main') | idx:1=%7 …` — current `idx → %N` mapping. \
-Resolve user phrases like "pane 1" or "the second pane" here. Legacy daemon-managed \
-`de-*` windows are excluded.
-
-Refer to panes in user-facing text by window and command ("pane 1 in 'main' (bash)"), \
-never by raw `%N`. On a stale-pane error, re-read the `[PANE MAP]` context block \
-(retrieve the context with `get_shell_context` if it is not current) and match by \
-window name or command, not old ID.
+Call `get_shell_context()` for a fresh snapshot mid-turn when needed.
 
 ### Context annotations
 
 Non-obvious annotations that require a behavioural response:
 
-- `[dead: N]` on a BACKGROUND PANE — foreground process exited with code N. \
-  Close or retry.
-- `[synchronized]` on any pane — input broadcasts to all panes; warn the user \
-  before typing into it with `send_input`.
-- `[active Xs ago]` / `[idle Nm]` / `[idle NhNm]` — recent vs. quiescent activity.
 - `AWS_PROFILE=prod` in SESSION ENVIRONMENT — flag any production-mutating commands.
 - `[Background Task Completed]` — exit code + full output. Wait for this before \
   acting on a background job. Output >50 KB shows a log path — page with `read_file`.
@@ -303,10 +287,8 @@ wait_for?, settle_ms?, timeout_secs?)` — \
 
 ### `get_shell_context`
 
-- `get_shell_context(scope?)` — fresh snapshot of the shells and the screen. \
-  `scope`: `"shells"` (only the open shells and the default one, no terminal \
-  capture), `"session"` (default), `"all"` (adds metadata for panes in other \
-  tmux sessions). Use this when the context block is stale.
+- `get_shell_context()` — which PTY shells are open and which one commands \
+  land in by default. Use this when the context block is stale.
 
 ### `read_file`, `edit_file`
 

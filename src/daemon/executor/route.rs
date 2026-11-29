@@ -61,7 +61,7 @@ pub(super) async fn route<W, R>(
     tx: &mut W,
     rx: &mut R,
     ctx: SessionCtx<'_>,
-    cache: &Arc<SessionCache>,
+    _cache: &Arc<SessionCache>,
     schedule_store: &Arc<ScheduleStore>,
     snap: DispatchSnapshot,
 ) -> anyhow::Result<ToolCallOutcome>
@@ -71,7 +71,7 @@ where
 {
     let SessionCtx {
         session_id,
-        chat_pane,
+        chat_pane: _,
         sessions,
         ..
     } = ctx;
@@ -153,7 +153,7 @@ where
             dispatch_memory::dispatch(call, tx, session_id, &artifact_ctx, &memory_namespaces).await
         }
         PendingCall::GetShellContext { .. } => {
-            dispatch_context::dispatch(call, session_id, chat_pane, cache, ctx.shells, is_ghost)
+            dispatch_context::dispatch(call, session_id, ctx.shells, is_ghost)
         }
         PendingCall::ListShells { .. }
         | PendingCall::ReadShell { .. }

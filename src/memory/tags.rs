@@ -180,26 +180,9 @@ pub fn extract_recent_keywords(turn_history: &[String]) -> Vec<String> {
 }
 
 /// Infer session tags from pane state and cache.
-pub fn infer_session_tags(
-    client_pane: Option<&str>,
-    cache: &crate::tmux::cache::SessionCache,
-    recent_turns: &[String],
-) -> SessionTags {
-    use crate::util::UnpoisonExt;
-
-    let (cwd, cmd) = if let Some(pane_id) = client_pane {
-        let panes = cache.panes.read().unwrap_or_log();
-        if let Some(pane) = panes.get(pane_id) {
-            (pane.current_path.clone(), pane.current_cmd.clone())
-        } else {
-            (String::new(), String::new())
-        }
-    } else {
-        (String::new(), String::new())
-    };
-
-    let cwd_tags = infer_tags_from_cwd(&cwd);
-    let cmd_tags = infer_tags_from_cmd(&cmd);
+pub fn infer_session_tags(recent_turns: &[String]) -> SessionTags {
+    let cwd_tags = infer_tags_from_cwd("");
+    let cmd_tags = infer_tags_from_cmd("");
 
     // Host tags from sys context
     let host_tags = {

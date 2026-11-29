@@ -330,7 +330,7 @@ where
         }
         Request::Ask {
             query,
-            tmux_pane,
+            tmux_pane: _tmux_pane,
             session_id,
             chat_pane,
             prompt,
@@ -340,7 +340,6 @@ where
         } => {
             let req = ask::AskRequest {
                 query,
-                client_pane: tmux_pane,
                 session_id,
                 chat_pane,
                 prompt_override: prompt,

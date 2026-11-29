@@ -58,7 +58,7 @@ fn report_seeded_memories_and_agents(dir: &Path, overwrite_memory: bool) {
         "agent-runtime-layout",
         "config-reference",
     ];
-    let seeded_session = ["pane-referencing-convention", "unicode-decoration-pref"];
+    let seeded_session = ["unicode-decoration-pref"];
     if overwrite_memory {
         println!("Overwriting built-in memories:");
         match crate::config::overwrite_knowledge_memories() {

@@ -479,37 +479,7 @@ pub fn hosts_context_block(config: &crate::config::Config) -> String {
     format_hosts_context(&config.hosts, &rows)
 }
 
-/// The breadth a `get_shell_context` call asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContextBreadth {
-    /// The `[SHELLS]` / `[DEFAULT SHELL]` block only — no tmux call.
-    ShellsOnly,
-    /// The user's session: today's default snapshot.
-    Session,
-    /// The session plus foreign-session pane metadata.
-    All,
-}
-
-/// Pure: the breadth a `scope` argument names, or the operator-facing error
-/// for one it does not. `"window"` and `"run"` are named explicitly because
-/// both were real vocabulary — `"window"` on this tool until M22 phase-08b,
-/// `"run"` in the 2.0 design — and a model that learned either deserves to be
-/// told what replaced it rather than silently getting a session snapshot.
-pub fn resolve_context_scope(scope: Option<&str>) -> Result<ContextBreadth, String> {
-    match scope {
-        None | Some("session") => Ok(ContextBreadth::Session),
-        Some("shells") => Ok(ContextBreadth::ShellsOnly),
-        Some("all") => Ok(ContextBreadth::All),
-        Some(other) => Err(format!(
-            "Error: unknown get_shell_context scope {other:?}. Accepted values: \
-             \"shells\" (the open shells and the default one, no terminal \
-             capture), \"session\" (the default, this session's terminal \
-             context) or \"all\" (adds pane metadata for other tmux sessions)."
-        )),
-    }
-}
-
-/// The `scope: "shells"` result: 08a's ambient block, or a sentence saying
+/// The shells-only result: 08a's ambient block, or a sentence saying
 /// there is nothing, because a tool result of `""` reads to the model as a
 /// failed call.
 pub fn shells_only_context(reg: &ShellRegistry, caller: &Owner) -> String {

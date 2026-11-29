@@ -294,9 +294,8 @@ impl PendingCall {
                 "lines": lines,
                 "filter": filter,
             }),
-            PendingCall::GetShellContext { scope, .. } | PendingCall::ListShells { scope, .. } => {
-                json!({ "scope": scope })
-            }
+            PendingCall::GetShellContext { .. } => json!({}),
+            PendingCall::ListShells { scope, .. } => json!({ "scope": scope }),
             PendingCall::ReadShell {
                 shell,
                 lines,

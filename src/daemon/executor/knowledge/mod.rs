@@ -39,10 +39,7 @@ pub(crate) use shell::read_shell_screen_in;
 pub(crate) use shell::{screen_text, wait_screen_change};
 // Wider than the group above on purpose: the prompt builders reach it from
 // `daemon`, and a `pub(super)` binding cannot be widened on re-export.
-pub use shell::{
-    ContextBreadth, hosts_context_block, open_shell_id, resolve_context_scope, shell_context_block,
-    shells_only_context,
-};
+pub use shell::{hosts_context_block, open_shell_id, shell_context_block, shells_only_context};
 
 /// `close_shell_with` is `pub(crate)` in `shell.rs`; the sandboxed chat
 /// background path (07) and the read-file live test (07a) reach it through

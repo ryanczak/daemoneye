@@ -123,56 +123,6 @@ pub fn capture_pane(pane_id: &str, depth: usize) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// Capture the content of a specific pane, preserving ANSI escape sequences (R2).
-///
-/// Like [`capture_pane`] but passes `-e` to `tmux capture-pane`, which makes
-/// tmux retain colour and attribute escape codes in the output.  Used for
-/// semantic annotation when no pipe log is available.
-pub fn capture_pane_with_escapes(pane_id: &str, depth: usize) -> Result<String> {
-    let output = crate::process::bounded_output(Command::new("tmux").args([
-        "capture-pane",
-        "-p",
-        "-e",
-        "-t",
-        pane_id,
-        "-S",
-        &format!("-{}", depth),
-    ]))?;
-    if !output.status.success() {
-        anyhow::bail!("Failed to capture pane '{}' with escapes", pane_id);
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-/// Capture pane content at a scroll position, preserving ANSI escapes (R2/R3).
-pub fn capture_pane_at_scroll_with_escapes(
-    pane_id: &str,
-    scroll_pos: usize,
-    depth: usize,
-) -> Result<String> {
-    let end: i64 = -(scroll_pos as i64);
-    let start: i64 = end - depth as i64;
-    let output = crate::process::bounded_output(Command::new("tmux").args([
-        "capture-pane",
-        "-p",
-        "-e",
-        "-t",
-        pane_id,
-        "-S",
-        &start.to_string(),
-        "-E",
-        &end.to_string(),
-    ]))?;
-    if !output.status.success() {
-        anyhow::bail!(
-            "Failed to capture pane '{}' at scroll {} with escapes",
-            pane_id,
-            scroll_pos
-        );
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
 /// Query the current width of a pane in columns.
 pub fn query_pane_width(pane_id: &str) -> Result<usize> {
     let output = crate::process::bounded_output(Command::new("tmux").args([

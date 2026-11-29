@@ -185,10 +185,7 @@ pub(super) struct FindInShellsArgs {
 }
 
 #[derive(Deserialize)]
-pub(super) struct GetShellContextArgs {
-    #[serde(default)]
-    scope: Option<String>,
-}
+pub(super) struct GetShellContextArgs {}
 
 #[derive(Deserialize)]
 pub(super) struct ListShellsArgs {
@@ -576,7 +573,7 @@ impl_tool_args!(ReadShellScreenArgs => ReadShellScreen {
     settle_ms,
     timeout_secs,
 });
-impl_tool_args!(GetShellContextArgs => GetShellContext { scope });
+impl_tool_args!(GetShellContextArgs => GetShellContext {});
 impl_tool_args!(ListShellsArgs => ListShells { scope });
 impl_tool_args!(FindInShellsArgs => FindInShells { pattern, scope });
 impl_tool_args!(OpenShellArgs => OpenShell { host, rows, cols });

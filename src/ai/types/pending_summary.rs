@@ -100,9 +100,8 @@ impl PendingCall {
                     format!("{shell} {timeout_secs}s")
                 }
             }
-            PendingCall::GetShellContext { scope, .. } | PendingCall::ListShells { scope, .. } => {
-                scope.clone().unwrap_or_default()
-            }
+            PendingCall::GetShellContext { .. } => String::new(),
+            PendingCall::ListShells { scope, .. } => scope.clone().unwrap_or_default(),
             // A close shows which shell; an open shows which host, when one
             // was named — the ordinary case is local, i.e. nothing to show.
             PendingCall::OpenShell {

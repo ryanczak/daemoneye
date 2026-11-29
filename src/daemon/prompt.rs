@@ -1,5 +1,3 @@
-use crate::tmux::cache::SessionCache;
-
 /// Build an `## Available Agents` block for the system prompt.
 ///
 /// Lists all registered agents with their description and model.
@@ -28,9 +26,6 @@ pub fn format_available_agents() -> String {
 /// Context passed to prompt builder functions.
 /// Follows the `SessionCtx<'a>` pattern — borrow-only, no clones.
 pub struct PromptCtx<'a> {
-    pub client_pane: Option<&'a str>,
-    pub chat_pane: Option<&'a str>,
-    pub cache: &'a SessionCache,
     pub config: &'a crate::config::Config,
     pub chat_width: Option<usize>,
     pub safe_query: &'a str,
@@ -71,15 +66,10 @@ pub fn build_first_turn_prompt(ctx: &PromptCtx) -> String {
 }
 
 pub fn build_first_turn_prompt_in(ctx: &PromptCtx, shells: &crate::shell::ShellRegistry) -> String {
-    let in_tmux = ctx.chat_pane.is_some();
-    let session_summary = if in_tmux {
-        ctx.cache.get_labeled_context(ctx.chat_pane)
-    } else {
-        crate::daemon::executor::knowledge::shells_only_context(
-            shells,
-            &crate::shell::Owner::Chat(ctx.session_id.unwrap_or_default().to_string()),
-        )
-    };
+    let session_summary = crate::daemon::executor::knowledge::shells_only_context(
+        shells,
+        &crate::shell::Owner::Chat(ctx.session_id.unwrap_or_default().to_string()),
+    );
     let sys_ctx = crate::sys_context::refresh_sys_context().format_for_ai();
     let daemon_host = crate::daemon::daemon_hostname();
     let environment = &ctx.config.context.environment;
@@ -100,11 +90,6 @@ pub fn build_first_turn_prompt_in(ctx: &PromptCtx, shells: &crate::shell::ShellR
         .map(|content| format!("## Previous Session Summary\n{}\n\n", content))
         .unwrap_or_default();
     let current_time_line = format_current_time_line();
-    let pane_map = if in_tmux {
-        ctx.cache.pane_map_summary(ctx.chat_pane)
-    } else {
-        String::new()
-    };
     let shell_block = crate::daemon::executor::knowledge::shell_context_block(
         shells,
         &crate::shell::Owner::Chat(ctx.session_id.unwrap_or_default().to_string()),
@@ -127,7 +112,7 @@ pub fn build_first_turn_prompt_in(ctx: &PromptCtx, shells: &crate::shell::ShellR
          {auto_search_block}\
          {hosts_block}{shell_block}\
          ## Terminal Session\n```\n{session_summary}\n```\n\n\
-         {pane_map}{current_time_line}User: {}",
+         {current_time_line}User: {}",
         ctx.safe_query
     )
 }
@@ -192,11 +177,6 @@ pub fn build_subsequent_turn_prompt_in(
     let budget_note = format!("[BUDGET] {}{}\n\n", parts.join(" · "), warning);
 
     let current_time_line = format_current_time_line();
-    let pane_map = if ctx.chat_pane.is_some() {
-        ctx.cache.pane_map_summary(ctx.chat_pane)
-    } else {
-        String::new()
-    };
     let shell_block = crate::daemon::executor::knowledge::shell_context_block(
         shells,
         &crate::shell::Owner::Chat(ctx.session_id.unwrap_or_default().to_string()),
@@ -210,8 +190,7 @@ pub fn build_subsequent_turn_prompt_in(
         .take(5)
         .map(|s| s.to_lowercase())
         .collect();
-    let session_tags =
-        crate::memory::tags::infer_session_tags(ctx.client_pane, ctx.cache, &recent_keywords);
+    let session_tags = crate::memory::tags::infer_session_tags(&recent_keywords);
 
     // Dynamic turn-relevant memory block (namespace-aware).
     let dynamic_memory = crate::daemon::memory_prompt::assemble_turn_relevant_memory(
@@ -236,23 +215,19 @@ pub fn build_subsequent_turn_prompt_in(
         .unwrap_or_default();
 
     if ctx.inject_snapshot {
-        let session_summary = if ctx.chat_pane.is_some() {
-            ctx.cache.get_labeled_context(ctx.chat_pane)
-        } else {
-            crate::daemon::executor::knowledge::shells_only_context(
-                shells,
-                &crate::shell::Owner::Chat(ctx.session_id.unwrap_or_default().to_string()),
-            )
-        };
+        let session_summary = crate::daemon::executor::knowledge::shells_only_context(
+            shells,
+            &crate::shell::Owner::Chat(ctx.session_id.unwrap_or_default().to_string()),
+        );
         format!(
-            "{budget_note}{hosts_block}{shell_block}{tool_restriction_block}{dynamic_memory}{situational}{pane_map}{current_time_line}\
+            "{budget_note}{hosts_block}{shell_block}{tool_restriction_block}{dynamic_memory}{situational}{current_time_line}\
              [Terminal snapshot — auto-refreshed (pane activity detected)]\n\
              ```\n{session_summary}\n```\n\nUser: {}",
             ctx.safe_query
         )
     } else {
         format!(
-            "{budget_note}{hosts_block}{shell_block}{tool_restriction_block}{dynamic_memory}{situational}{pane_map}{current_time_line}User: {}",
+            "{budget_note}{hosts_block}{shell_block}{tool_restriction_block}{dynamic_memory}{situational}{current_time_line}User: {}",
             ctx.safe_query
         )
     }
@@ -261,62 +236,13 @@ pub fn build_subsequent_turn_prompt_in(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tmux::cache::PaneState;
-    use crate::util::UnpoisonExt;
-
-    /// A prompt fixture cache that holds one pane the way a live refresh
-    /// would: a user shell in the adopted session, enough for
-    /// `get_labeled_context` to emit a pane block and `pane_map_summary` a
-    /// `[PANE MAP]` line. The buffer is non-empty so the pane's summary is
-    /// real text, not a fallback.
-    fn cache_with_one_pane(session: &str) -> SessionCache {
-        let c = SessionCache::new(session);
-        let mut pane = PaneState {
-            buffer: String::new(),
-            summary: String::new(),
-            current_cmd: String::new(),
-            current_path: String::new(),
-            pane_title: String::new(),
-            last_updated: std::time::Instant::now(),
-            scroll_position: 0,
-            history_size: 0,
-            in_copy_mode: false,
-            synchronized: false,
-            window_name: String::new(),
-            session_name: session.to_string(),
-            dead: false,
-            dead_status: None,
-            last_activity: 0,
-            start_cmd: String::new(),
-            pane_index: 0,
-            shell_pid: 0,
-            status: crate::shell::status::PaneStatus::Idle(0),
-        };
-        pane.buffer = "make build".to_string();
-        pane.summary = "running make".to_string();
-        pane.current_cmd = "bash".to_string();
-        pane.current_path = "/home/user".to_string();
-        pane.window_name = "editor".to_string();
-        pane.pane_index = 0;
-        c.panes
-            .write()
-            .unwrap_or_log()
-            .insert("%1".to_string(), pane);
-        c
-    }
 
     fn ctx_with<'a>(
-        cache: &'a SessionCache,
         config: &'a crate::config::Config,
-        chat_pane: Option<&'a str>,
-        client_pane: Option<&'a str>,
         session_id: Option<&'a str>,
         inject_snapshot: bool,
     ) -> PromptCtx<'a> {
         PromptCtx {
-            client_pane,
-            chat_pane,
-            cache,
             config,
             chat_width: None,
             safe_query: "hello",
@@ -336,14 +262,7 @@ mod tests {
         crate::config::Config::default()
     }
 
-    /// PE decision 1, first turn: a chat outside tmux must see the daemon's
-    /// own shells, not the panes of a tmux session the user is not in.
-    #[test]
-    fn first_turn_prompt_without_chat_pane_carries_shells_only() {
-        let _home = crate::test_home_guard();
-        let dir = tempfile::tempdir().unwrap();
-        unsafe { std::env::set_var("HOME", dir.path()) };
-        crate::config::Config::ensure_dirs().ok();
+    fn registry_with_one_fixture_shell() -> crate::shell::ShellRegistry {
         let reg = crate::shell::ShellRegistry::default();
         crate::shell::with_shells(&reg, |store| {
             store.insert(
@@ -362,89 +281,45 @@ mod tests {
                 },
             );
         });
-        let cache = cache_with_one_pane("home");
-        let prompt = build_first_turn_prompt_in(
-            &ctx_with(&cache, &plain_config(), None, None, Some("sess-a"), false),
-            &reg,
-        );
+        reg
+    }
+
+    /// PE decision 1: every chat sees the daemon's own shells — there is no
+    /// tmux branch left to fall into.
+    #[test]
+    fn first_turn_prompt_without_chat_pane_carries_shells_only() {
+        let _home = crate::test_home_guard();
+        let dir = tempfile::tempdir().unwrap();
+        unsafe { std::env::set_var("HOME", dir.path()) };
+        crate::config::Config::ensure_dirs().ok();
+        let reg = registry_with_one_fixture_shell();
+        let prompt =
+            build_first_turn_prompt_in(&ctx_with(&plain_config(), Some("sess-a"), false), &reg);
         assert!(
             prompt.contains("[SHELLS] 1"),
             "the shells block must count the fixture shell: {prompt}"
         );
         assert!(
             !prompt.contains("PANE %"),
-            "no pane block may reach a pane-less chat: {prompt}"
+            "no pane block may reach the prompt: {prompt}"
         );
-        // sre.toml's guidance prose names `[PANE MAP]` and `[SESSION TOPOLOGY]`
-        // in plain words, so the tags themselves cannot be asserted absent.
-        // Assert on the fixture's rendered pane data instead: pane `%1`, index
-        // 0, summary "running make", window 'editor' — none of it may appear.
         assert!(
             !prompt.contains("idx:0=%1"),
-            "no pane map entry may reach a pane-less chat: {prompt}"
-        );
-        assert!(
-            !prompt.contains("running make"),
-            "no fixture pane summary may reach a pane-less chat: {prompt}"
-        );
-        assert!(
-            !prompt.contains("[SESSION TOPOLOGY] 1 windows"),
-            "the fixture's window must not render as topology: {prompt}"
-        );
-    }
-
-    /// Preservation: with a chat pane, everything M12 built still ships.
-    #[test]
-    fn first_turn_prompt_with_chat_pane_keeps_tmux_context() {
-        let _home = crate::test_home_guard();
-        let dir = tempfile::tempdir().unwrap();
-        unsafe { std::env::set_var("HOME", dir.path()) };
-        crate::config::Config::ensure_dirs().ok();
-        let cache = cache_with_one_pane("home");
-        let prompt = build_first_turn_prompt(&ctx_with(
-            &cache,
-            &plain_config(),
-            Some("%2"),
-            Some("%2"),
-            Some("sess-a"),
-            false,
-        ));
-        assert!(
-            prompt.contains("PANE %1"),
-            "the pane snapshot is still there with a chat pane: {prompt}"
-        );
-        assert!(
-            prompt.contains("[PANE MAP]"),
-            "the pane map is still there with a chat pane: {prompt}"
+            "no pane map entry may reach the prompt: {prompt}"
         );
     }
 
     /// The model is never told to pass a `target_pane`: commands run in
-    /// daemon-owned PTY shells, so there is no foreground pane to name, even
-    /// when a pane context is present.
+    /// daemon-owned PTY shells, so there is no foreground pane to name.
     #[test]
     fn no_prompt_names_a_foreground_target() {
         let _home = crate::test_home_guard();
         let dir = tempfile::tempdir().unwrap();
         unsafe { std::env::set_var("HOME", dir.path()) };
         crate::config::Config::ensure_dirs().ok();
-        let cache = cache_with_one_pane("home");
-        let first = build_first_turn_prompt(&ctx_with(
-            &cache,
-            &plain_config(),
-            Some("%2"),
-            Some("%2"),
-            Some("sess-a"),
-            false,
-        ));
-        let subsequent = build_subsequent_turn_prompt(&ctx_with(
-            &cache,
-            &plain_config(),
-            Some("%2"),
-            Some("%2"),
-            Some("sess-a"),
-            true,
-        ));
+        let first = build_first_turn_prompt(&ctx_with(&plain_config(), Some("sess-a"), false));
+        let subsequent =
+            build_subsequent_turn_prompt(&ctx_with(&plain_config(), Some("sess-a"), true));
         for (label, prompt) in [("first turn", first), ("subsequent turn", subsequent)] {
             assert!(
                 !prompt.contains("FOREGROUND TARGET"),
@@ -457,63 +332,41 @@ mod tests {
         }
     }
 
-    /// PE decision 1, subsequent turns: the auto-refreshed snapshot obeys the
-    /// same rule as the first turn.
+    /// PE decision 1: the auto-refreshed snapshot obeys the same rule as the
+    /// first turn.
     #[test]
     fn subsequent_turn_snapshot_without_chat_pane_carries_shells_only() {
         let _home = crate::test_home_guard();
         let dir = tempfile::tempdir().unwrap();
         unsafe { std::env::set_var("HOME", dir.path()) };
         crate::config::Config::ensure_dirs().ok();
-        let reg = crate::shell::ShellRegistry::default();
-        crate::shell::with_shells(&reg, |store| {
-            store.insert(
-                "s0".to_string(),
-                crate::shell::ShellRecord {
-                    id: crate::shell::ShellId::from_index(0),
-                    owner: crate::shell::Owner::Chat("sess-a".to_string()),
-                    host: crate::host::HostId::Local,
-                    sandbox: None,
-                    started_unix: 1_788_470_000,
-                    dedicated: false,
-                    exited_unix: None,
-                    last_foreground: None,
-                    in_flight: None,
-                    last_programs: Vec::new(),
-                },
-            );
-        });
-        let cache = cache_with_one_pane("home");
-        let prompt = build_subsequent_turn_prompt_in(
-            &ctx_with(&cache, &plain_config(), None, None, Some("sess-a"), true),
-            &reg,
-        );
+        let reg = registry_with_one_fixture_shell();
+        let prompt =
+            build_subsequent_turn_prompt_in(&ctx_with(&plain_config(), Some("sess-a"), true), &reg);
         assert!(
             prompt.contains("[SHELLS]"),
             "the shells block replaces the pane snapshot: {prompt}"
         );
         assert!(
             !prompt.contains("PANE %"),
-            "no pane block may reach a pane-less chat: {prompt}"
+            "no pane block may reach the prompt: {prompt}"
         );
         assert!(
             !prompt.contains("[PANE MAP]"),
-            "no pane map may reach a pane-less chat: {prompt}"
+            "no pane map may reach the prompt: {prompt}"
         );
         assert!(
             !prompt.contains("[FOREGROUND TARGET]"),
-            "no foreground-target line may reach a pane-less chat: {prompt}"
+            "no foreground-target line may reach the prompt: {prompt}"
         );
     }
 
-    /// The pre-existing fixture: unchanged behavior for the hosts block,
-    /// driven through a dedicated `PromptCtx` built with a bare cache.
+    /// The pre-existing fixture: unchanged behavior for the hosts block.
     #[test]
     fn prompts_carry_the_hosts_block() {
         let _home = crate::test_home_guard();
         let dir = tempfile::tempdir().unwrap();
         unsafe { std::env::set_var("HOME", dir.path()) };
-        let cache = SessionCache::new("t");
         let mut config = crate::config::Config::default();
         config.hosts.insert(
             "pinky".to_string(),
@@ -522,7 +375,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let mut base = ctx_with(&cache, &config, None, None, None, false);
+        let mut base = ctx_with(&config, None, false);
         base.safe_query = "hello";
         let prompt = build_subsequent_turn_prompt(&base);
         assert!(prompt.contains("[HOSTS] local ("), "{prompt}");
@@ -536,8 +389,7 @@ mod tests {
         assert!(first.contains("pinky (ssh pinky, "), "{first}");
 
         let plain = crate::config::Config::default();
-        let without =
-            build_subsequent_turn_prompt(&ctx_with(&cache, &plain, None, None, None, false));
+        let without = build_subsequent_turn_prompt(&ctx_with(&plain, None, false));
         assert!(
             !without.contains("[HOSTS]"),
             "no hosts, no block: {without}"

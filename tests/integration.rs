@@ -2466,7 +2466,6 @@ fn g4_briefing_injection_block_format() {
 fn g4_briefing_injects_on_next_run() {
     use daemoneye::agents;
     use daemoneye::config::Config;
-    use daemoneye::daemon::SessionCache;
     use daemoneye::daemon::prompt::{PromptCtx, build_first_turn_prompt};
 
     let _lock = daemoneye::test_home_guard();
@@ -2483,13 +2482,9 @@ fn g4_briefing_injects_on_next_run() {
     std::fs::write(&path, briefing_content).unwrap();
 
     // Build a minimal PromptCtx with agent_name set.
-    let cache = SessionCache::new("test-session");
     let config = Config::default();
     let memory_namespaces: Vec<&str> = vec!["global"];
     let ctx = PromptCtx {
-        client_pane: None,
-        chat_pane: None,
-        cache: &cache,
         config: &config,
         chat_width: None,
         safe_query: "check disk usage",

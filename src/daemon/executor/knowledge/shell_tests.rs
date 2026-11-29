@@ -475,61 +475,7 @@ async fn e2e_shell_context_block_names_a_real_hosts_shell() {
     );
 }
 
-// -- resolve_context_scope / shells_only_context (phase-08b) ------------
-
-#[test]
-fn context_scope_defaults_to_session() {
-    assert_eq!(
-        resolve_context_scope(None),
-        Ok(ContextBreadth::Session),
-        "an absent scope is the default breadth, session"
-    );
-}
-
-#[test]
-fn context_scope_accepts_the_three_values() {
-    assert_eq!(
-        resolve_context_scope(Some("shells")),
-        Ok(ContextBreadth::ShellsOnly)
-    );
-    assert_eq!(
-        resolve_context_scope(Some("session")),
-        Ok(ContextBreadth::Session)
-    );
-    assert_eq!(resolve_context_scope(Some("all")), Ok(ContextBreadth::All));
-}
-
-#[test]
-fn context_scope_rejects_retired_window_and_run() {
-    for retired in ["window", "run"] {
-        let err = resolve_context_scope(Some(retired))
-            .expect_err("a retired vocabulary must not resolve to a breadth");
-        assert!(
-            err.starts_with("Error:"),
-            "the refusal must read as a tool-result error: {err}"
-        );
-        assert!(
-            err.contains(retired),
-            "the refusal must name the rejected value: {err}"
-        );
-        for accepted in ["shells", "session", "all"] {
-            assert!(
-                err.contains(accepted),
-                "the refusal must name the accepted value {accepted:?}: {err}"
-            );
-        }
-    }
-}
-
-#[test]
-fn context_scope_rejects_unknown_value() {
-    let err =
-        resolve_context_scope(Some("banana")).expect_err("an arbitrary string is not a breadth");
-    assert!(
-        err.contains("banana"),
-        "the error must echo the input: {err}"
-    );
-}
+// -- shells_only_context (phase-08b) ------------------------------------
 
 #[test]
 fn shells_only_context_without_shells_is_not_empty() {

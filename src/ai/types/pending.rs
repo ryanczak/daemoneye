@@ -186,7 +186,6 @@ pub enum PendingCall {
     GetShellContext {
         id: String,
         thought_signature: Option<String>,
-        scope: Option<String>,
     },
     ListShells {
         id: String,
@@ -634,7 +633,6 @@ mod tests {
             PendingCall::GetShellContext {
                 id: "x".to_string(),
                 thought_signature: None,
-                scope: None,
             },
             PendingCall::ListShells {
                 id: "x".to_string(),
@@ -912,7 +910,6 @@ mod tests {
         let call = PendingCall::GetShellContext {
             id: "x".to_string(),
             thought_signature: None,
-            scope: None,
         };
         assert!(call.summary().is_empty());
     }
@@ -1207,7 +1204,6 @@ mod tests {
             PendingCall::GetShellContext {
                 id: x(),
                 thought_signature: None,
-                scope: None,
             },
             PendingCall::ListShells {
                 id: x(),

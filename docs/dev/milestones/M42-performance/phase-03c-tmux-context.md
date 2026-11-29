@@ -1,7 +1,7 @@
 # Phase 03c — tmux context: the model sees the daemon's shells only
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 03b (done)
 **Estimated diff:** ~−2,000 lines (about 600 production)
@@ -281,3 +281,36 @@ under 250.
 ## Update Log
 
 <!-- entries appended below this line -->
+### Update — 2026-11-28 21:28 (started)
+
+Work has begun: status flipped to in-progress in this doc, the milestone
+README and `docs/dev/NEXT.md`.
+
+Task breakdown (Spec item 1):
+
+1. Break down — this entry (task list).
+2. Implement, in the "How to work" order:
+   2a. Delete `src/tmux/cache_format.rs` and its `mod` line; fix consumers
+       (prompt.rs keeping the shells branch, then dispatch_context.rs, then
+       tags.rs), building after each.
+   2b. Remove `get_shell_context`'s `scope` (defs.rs, args.rs, pending.rs,
+       pending_wire.rs — splitting the shared `ListShells` arm,
+       pending_summary.rs, dispatch_context.rs/route.rs, knowledge/shell.rs,
+       knowledge/mod.rs, knowledge/shell_tests.rs); add the unknown-scope
+       dispatch test.
+   2c. Delete `other_sessions_context`/`format_other_sessions` (session.rs,
+       14 tests) and `capture_pane_with_escapes` (pane.rs).
+   2d. Delete `ContextScope`/`window_in_scope` (cache.rs) and the 26 cache
+       tests that use the deleted context API, keeping
+       `is_home_pane_rejects_foreign_session_pane` and
+       `evict_missing_removes_closed_panes`.
+   2e. Delete the `pane-referencing-convention` seed (seeds.rs, setup.rs,
+       the asset file).
+   2f. Docs: `assets/prompts/sre.toml`, `CLAUDE.md`, `README.md`, then
+       `tests/doc_truth.rs`.
+3. Meet the acceptance criteria — run each listed grep/quote check once;
+   verify the lib passed-count delta is only the deleted tests plus the one
+   added; verify the closed file list via `git diff --stat`.
+4. Capture the evidence — run the four gates in four separate tool calls
+   with `timeout_secs: 600`, paste outputs into a new Update Log entry,
+   run `cargo fmt --all` before staging, commit.

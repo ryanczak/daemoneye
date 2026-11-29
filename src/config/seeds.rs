@@ -68,10 +68,6 @@ impl Config {
         seed_knowledge_memory("config-reference", CONFIG_REFERENCE_MEMORY)?;
 
         // Seed built-in session memories if they don't already exist.
-        seed_session_memory(
-            "pane-referencing-convention",
-            PANE_REFERENCING_CONVENTION_MEMORY,
-        )?;
         seed_session_memory("unicode-decoration-pref", UNICODE_DECORATION_PREF_MEMORY)?;
 
         // Seed example named agents if they don't already exist.
@@ -201,12 +197,6 @@ pub fn overwrite_knowledge_memories() -> Result<()> {
     )?;
     seed_memory_inner(
         "session",
-        "pane-referencing-convention",
-        PANE_REFERENCING_CONVENTION_MEMORY,
-        true,
-    )?;
-    seed_memory_inner(
-        "session",
         "unicode-decoration-pref",
         UNICODE_DECORATION_PREF_MEMORY,
         true,
@@ -253,8 +243,6 @@ pub(crate) const CONFIG_REFERENCE_MEMORY: &str =
 // Seeded session memories (written to ~/.daemoneye/memory/session/ on first run)
 // ---------------------------------------------------------------------------
 
-const PANE_REFERENCING_CONVENTION_MEMORY: &str =
-    include_str!("../../assets/memory/session/pane-referencing-convention.md");
 const UNICODE_DECORATION_PREF_MEMORY: &str =
     include_str!("../../assets/memory/session/unicode-decoration-pref.md");
 
