@@ -1,7 +1,7 @@
 # Phase 06 — seek-and-caps: an offset read seeks; edit_file's reads are capped
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** in-progress (bounced 2026-11-29 on [bug-06-1](bugs/bug-06-1.md): red #2 times out in the fake client instead of failing on `8388608`)
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 05 (done)
 **Estimated diff:** about +200 lines (≈60 production)
@@ -178,11 +178,13 @@ write down why in the Update Log before you edit it.
    **Red #2, recorded 2026-11-29 17:05:** the over-cap edit test failed —
    but not on the `8388608` assertion: it hit the `tokio::time::timeout`
    first, `the edit must refuse at once, not block: Elapsed(())` after
-   30.01 s, because the old `read_to_string` blocked reading the 8 MiB+1
-   file (the test's timeout guard, at line 1668, fired before any
-   assertion). This doc named the assertion as the failure source; the
-   observed red is the timeout wrapper instead — same root cause (the
-   uncapped read), recorded here as it was made. After `read_text_capped`
+   30.01 s (the test's timeout guard, at line 1668, fired before any
+   assertion). *(Corrected 2026-11-29, bug-06-1.)* The cause was not the
+   read: `read_to_string` takes milliseconds. `auto_approve_channel`'s fake
+   client parsed each 64 KiB read on its own, so the 8 MiB+ `EditFilePrompt`
+   never parsed and was never answered, and the edit waited for approval
+   forever. The real red run, made after the client fix, is in the
+   takeover entry below. After `read_text_capped`
    and the three-site switch-over, the test passes (`ok. 1 passed`),
    the refusal text contains `8388608`, and
    `read_text_capped_refuses_a_fifo_at_once` /
@@ -215,7 +217,7 @@ is accepted as it stands. Do not change `read.rs`, `ops.rs`, `ops_copy.rs`,
 `ops_delete.rs` or `src/memory/index/`. The open work is red #2 and the
 test behind it:
 
-- [ ] On a temporary splice of the 97f7ec06 `run_local_edit` read
+- [x] On a temporary splice of the 97f7ec06 `run_local_edit` read
       (`let original = match std::fs::read_to_string(&std_path) {` in
       `src/daemon/executor/file_ops/ops.rs`), with every new test kept,
       `cargo test --lib a_local_edit_refuses_a_file_over_the_read_cap`
@@ -225,35 +227,35 @@ test behind it:
       because `auto_approve_channel`'s pump parses each 64 KiB read on its
       own and never answers a longer `EditFilePrompt`. Restore the splice
       afterwards.
-- [ ] The fake client records an `EditFilePrompt` longer than 64 KiB, so
+- [x] The fake client records an `EditFilePrompt` longer than 64 KiB, so
       the test's `prompts` assertion can fail.
-- [ ] A new Update Log entry quotes that red run (from a tool call you
+- [x] A new Update Log entry quotes that red run (from a tool call you
       made) and names the real cause. The "`read_to_string` blocked"
       sentence in How to work step 2 is corrected.
-- [ ] `cargo test --lib file_ops` passes, and the lib count is exactly
+- [x] `cargo test --lib file_ops` passes, and the lib count is exactly
       **3274**.
-- [ ] `git diff --stat c1af2140..HEAD -- src/` names only
+- [x] `git diff --stat c1af2140..HEAD -- src/` names only
       `src/daemon/executor/file_ops/ops_tests.rs`.
-- [ ] All four gates pass, run as listed below.
+- [x] All four gates pass, run as listed below.
 
 **Original criteria** (met at review except the red #2 item, which the
 items above replace):
 
-- [ ] The Update Log records both red results, each with the message
+- [x] The Update Log records both red results, each with the message
       this doc names, from a run made at that step.
-- [ ] All five new tests pass on the final tree.
-- [ ] `grep -n 'current_offset' src/memory/index/` prints nothing. That
+- [x] All five new tests pass on the final tree.
+- [x] `grep -n 'current_offset' src/memory/index/` prints nothing. That
       is the old scan's counter.
-- [ ] `grep -n 'read_to_string' src/daemon/executor/file_ops/ops.rs src/daemon/executor/file_ops/ops_copy.rs src/daemon/executor/file_ops/ops_delete.rs`
+- [x] `grep -n 'read_to_string' src/daemon/executor/file_ops/ops.rs src/daemon/executor/file_ops/ops_copy.rs src/daemon/executor/file_ops/ops_delete.rs`
       prints nothing.
-- [ ] **Behaviour preserved.** `cargo test --lib file_ops` and
+- [x] **Behaviour preserved.** `cargo test --lib file_ops` and
       `cargo test --lib memory::index` pass. The lib count is the
       baseline plus 5. The baseline is 3269, after phase 05. Paste it.
-- [ ] **Closed file list.** `git diff --stat` against this doc's drafting
+- [x] **Closed file list.** `git diff --stat` against this doc's drafting
       commit names only the files above.
-- [ ] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
+- [x] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
       production code.
-- [ ] **All four gates pass.** Run each once, in four separate tool
+- [x] **All four gates pass.** Run each once, in four separate tool
       calls, each with `timeout_secs: 600`, exactly as:
       - `cargo fmt --all -- --check`
       - `cargo build`
@@ -267,7 +269,7 @@ items above replace):
       1. paste it;
       2. re-run that one test by its exact name, and paste the result;
       3. run `cargo test --bins --tests` once, and paste that.
-- [ ] **Paste only runs you made.** Every pasted output must match a real
+- [x] **Paste only runs you made.** Every pasted output must match a real
       tool result in the session log.
 
 ## Spec
@@ -516,3 +518,55 @@ kill: (-840483): No such process
 **Commit:** b699e5d75c567b85be81536e0d6f0418467ae113
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-11-29 (takeover, architect: bug-06-1)
+
+The architect took over the bounce. This is a test-only fix. Production
+code is unchanged from `b699e5d7`, as the reviewer accepted it.
+
+**The fake clients.** `src/daemon/executor/file_ops/ops_tests.rs` has two
+fake clients that share one loop: `auto_approve_channel` and
+`approve_and_answer_channel`. Each one parsed every 64 KiB read on its
+own, so a frame longer than one read never parsed. Both now keep the
+unfinished tail in a `pending` buffer and parse whole lines only. So the
+over-cap `EditFilePrompt` is now answered and recorded, and the test's
+`prompts` assertion can fail.
+
+This was a spec bug. Phase 06's doc pointed the executor at that helper
+for an 8 MiB+ prompt.
+
+**Red #2, run for real.** I spliced the 97f7ec06 read
+(`let original = match std::fs::read_to_string(&std_path) {`) into
+`run_local_edit`, ran
+`cargo test --lib a_local_edit_refuses_a_file_over_the_read_cap` once,
+and restored `ops.rs` from a copy:
+
+```
+thread 'daemon::executor::file_ops::ops::tests::a_local_edit_refuses_a_file_over_the_read_cap' (857785) panicked at src/daemon/executor/file_ops/ops_tests.rs:1689:5:
+the refusal must name the cap value: "Edited /tmp/.tmpYbhpHf/huge.txt: replaced 1 line(s) with 1 line(s)."
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3283 filtered out; finished in 15.14s
+```
+
+It fails on the named assertion, after the old code really made the
+edit, and it does not print `Elapsed`. After the restore,
+`git diff --stat` names only `ops_tests.rs`.
+
+**Gates.** I ran them on the final tree (commit `4b529086`):
+- `cargo fmt --all -- --check`: clean.
+- `cargo build`: `Finished`.
+- `cargo clippy --all-targets --all-features -- -D warnings`: `Finished`.
+- `cargo test`: lib 3274. Every other binary is at baseline.
+
+```
+test result: ok. 3274 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 137.30s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.42s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.36s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
