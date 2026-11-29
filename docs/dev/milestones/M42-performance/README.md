@@ -94,7 +94,7 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
 | 03e | tmux-session-fields — remove `Ask`'s `tmux_pane`/`chat_pane`/`tmux_session`, the session entry's `chat_pane`/`tmux_session`, `SessionCtx.session_name`/`chat_pane` and their threading | P1 | done (bounced once; takeover) |
 | 03f | tmux-client-move — the client's tmux calls move to `src/cli/tmux_client.rs` (pane width, session name, truecolor, OSC 7501 passthrough, attach wait, the viewer's `y` copy), `ansi.rs` moves to `src/shell/`, and `src/tmux/` is deleted | P1 | done (bounced once; takeover) |
 | 03g | tmux-docs — architect-written: `docs/architecture.md` §§ 1.4, 2.1, 2.2, 4 and the 2.0 note, README's tmux prose, `daemoneye setup` text, CLAUDE.md prose | P1 | done (architect) |
-| 04 | lock-order-bus — `Bus::publish` stops holding `publish_lock` and `subscribers` across inline sink I/O; the documented lock order is enforced | P4 | todo (drafted) |
+| 04 | lock-order-bus — `Bus::publish` stops holding `publish_lock` and `subscribers` across inline sink I/O; the documented lock order is enforced | P4 | done (hard_fail; takeover) |
 | 05 | lock-scope-rest — `attach_brief_for`, `spend::LEDGER`, webhook dedup, and `ShellRegistry` release their locks (`handle_set_pane` was deleted in phase 03b) before disk I/O | P4 | todo |
 | 06 | seek-and-caps — `read_line_at_offset` seeks; `PtyShell::run` scans only new bytes; `read_shell_log` caps before reading; the `ops*.rs` reads check `is_file` and a byte cap as `read.rs` does | P6 | todo |
 | 07 | screen-scrollback — `scrollback_rows(n)` visits at most `n` rows under the mutex | P7 | todo |

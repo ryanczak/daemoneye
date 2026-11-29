@@ -97,6 +97,23 @@ The brain: turns a `Request::Ask` into an AI conversation that can act.
   accounting (input / output / cache-read / cache-write), per-model pricing, and
   cost attribution to chat vs ghost vs agent. Drives the status-bar cost
   readout, `daemoneye status`, and the `daemoneye costs` CLI.
+- **Lock order** (M42 phase 04). The daemon's `std::sync` locks are taken in
+  this order, never the reverse:
+  - **The bus.** `Bus::publish` takes `publish_lock`, then the `subscribers`
+    lock, for the journal append and the queued `try_send`s only. It releases
+    both before any inline sink runs. A ticket keeps inline delivery in
+    journal order.
+  - **`SessionStore` before `PresenceRegistry`.** `cleanup_pass` checks
+    presence inside its `with_sessions` closure. `PresenceRegistry` is a leaf:
+    none of its critical sections takes another lock.
+  - **The alert map before `PresenceRegistry`, never both.** The
+    `alert_registry` sink releases the alert map before it broadcasts.
+  - **Never publish while holding the `SessionStore`.** The `history` sink
+    takes that lock, so `Bus::publish` panics when the calling thread holds it
+    (`sessions_lock_held`).
+  - **`with_sessions` and `with_shells` are the only ways** to lock those two
+    maps. A nested `with_sessions` panics.
+  - **No `std::sync` guard is held across an `.await`.**
 
 ### 1.3 AI provider layer (`src/ai/`)
 

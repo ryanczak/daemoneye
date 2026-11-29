@@ -7,13 +7,18 @@
 //! durable, ordered record — a full queue drops a notice for one subscriber
 //! only, and the journal is the replay.
 //!
-//! **Two kinds of consumer.** *Inline* subscribers run inside `publish`
-//! (after the journal) and must be cheap and non-blocking. *Queued*
-//! subscribers get a bounded mpsc queue each; a full queue drops and counts
-//! for that subscriber only. Publishes are serialized under one lock, so
-//! the journal and every subscriber see the same order.
+//! **Two kinds of consumer.** *Inline* subscribers run outside the bus
+//! locks, in journal order (a ticket + condvar serializes inline delivery
+//! after the lock is released), and must be cheap and non-blocking.
+//! *Queued* subscribers get a bounded mpsc queue each; a full queue drops
+//! and counts for that subscriber only. `publish` holds its locks only for
+//! the journal append and the queued `try_send`s, so a slow inline sink
+//! never blocks unrelated publishes, `subscribe` or `stats`.
+//!
+//! **Never publish while holding the `SessionStore`.** The inline history
+//! sink takes that lock; `publish` panics when called with it held.
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use serde_json::json;
 
@@ -39,12 +44,16 @@ pub struct SubscriberStats {
     pub dropped: u64,
 }
 
+/// An inline subscriber's callback, shared so `publish` can run it after
+/// releasing the `subscribers` lock.
+type InlineFn = Arc<dyn Fn(&Notice) + Send + Sync>;
+
 /// What a subscriber is: an inline callback or a queued sender.
 enum Subscriber {
     Inline {
         name: String,
         filter: Filter,
-        f: Box<dyn Fn(&Notice) + Send + Sync>,
+        f: InlineFn,
         delivered: u64,
     },
     Queued {
@@ -92,14 +101,28 @@ impl Subscriber {
 
 /// The bus. Create with [`Bus::new`] (journals through `log_event`) or
 /// [`Bus::with_journal`] (tests inject a recording journal). Publishes are
-/// serialized under one lock.
+/// serialized for the journal and queued delivery; inline callbacks run
+/// outside the bus locks, in journal order.
 pub struct Bus {
-    /// Serializes publishes so the journal and every subscriber see the same
-    /// order. Re-entry is detected per thread by [`IN_PUBLISH`], not by lock
-    /// contention.
-    publish_lock: Mutex<()>,
+    /// Serializes publishes: the journal append, the `subscribers` scan, and
+    /// the queued `try_send`s all happen under it. Re-entry is detected per
+    /// thread by [`IN_PUBLISH`], not by lock contention.
+    publish_lock: Mutex<PublishTicket>,
     subscribers: Mutex<Vec<Subscriber>>,
     journal: Box<dyn Fn(&Notice) + Send + Sync>,
+    /// The ticket of the publish currently delivering its inline callbacks.
+    /// Inline delivery runs after `publish_lock` is released, so this pair
+    /// serializes inline delivery into the journal's order.
+    serving: Mutex<u64>,
+    /// Wakes waiters whenever `serving` advances.
+    serving_cv: Condvar,
+}
+
+/// The ticket counter inside `publish_lock`: each publish takes the next
+/// number while holding the lock.
+#[derive(Default)]
+struct PublishTicket {
+    next: u64,
 }
 
 thread_local! {
@@ -128,6 +151,21 @@ impl Drop for PublishGuard {
     }
 }
 
+/// Advances the bus's "now serving" counter past `ticket` on drop, so the
+/// next publish's inline delivery runs even when a callback of this one
+/// panicked.
+struct ServingTurn<'a> {
+    bus: &'a Bus,
+    ticket: u64,
+}
+
+impl Drop for ServingTurn<'_> {
+    fn drop(&mut self) {
+        *self.bus.serving.lock().unwrap_or_log() = self.ticket + 1;
+        self.bus.serving_cv.notify_all();
+    }
+}
+
 impl Bus {
     /// A bus that journals through `log_event("notice", …)`.
     pub fn new() -> Self {
@@ -141,14 +179,17 @@ impl Bus {
     /// the event log.
     pub fn with_journal(f: impl Fn(&Notice) + Send + Sync + 'static) -> Self {
         Self {
-            publish_lock: Mutex::new(()),
+            publish_lock: Mutex::new(PublishTicket::default()),
             subscribers: Mutex::new(Vec::new()),
             journal: Box::new(f),
+            serving: Mutex::new(0),
+            serving_cv: Condvar::new(),
         }
     }
 
-    /// Register an inline subscriber: `f` runs inside `publish`, after the
-    /// journal, in subscription order. Must be cheap and non-blocking.
+    /// Register an inline subscriber: `f` runs after `publish` has released
+    /// the bus locks, in journal order (see [`Bus::publish`]). Must be cheap
+    /// and non-blocking.
     pub fn subscribe_inline(
         &self,
         name: impl Into<String>,
@@ -159,7 +200,7 @@ impl Bus {
         subs.push(Subscriber::Inline {
             name: name.into(),
             filter,
-            f: Box::new(f),
+            f: Arc::new(f),
             delivered: 0,
         });
     }
@@ -186,13 +227,33 @@ impl Bus {
         rx
     }
 
-    /// Mask, journal, then deliver to every matching subscriber — in that
-    /// order, under one lock.
+    /// Mask, journal, then deliver to every matching subscriber.
+    ///
+    /// The locks cover only the journal append and the queued `try_send`s:
+    /// under `publish_lock` the publish takes its ticket, then under
+    /// `subscribers` it checks filters, bumps counters, clones the matching
+    /// inline callbacks, does the queued sends, and removes closed queued
+    /// subscribers. Both locks are then released, and the inline callbacks
+    /// run with no bus lock held.
+    ///
+    /// Inline delivery is serialized in journal order: the publish waits
+    /// until the bus's "now serving" counter reaches its ticket, runs the
+    /// callbacks, then advances the counter (from a guard's `Drop`, so a
+    /// panicking callback cannot stall later publishes).
     ///
     /// A publish from inside an inline subscriber on the same thread must
     /// not deadlock: it logs at `error`, skips the journal and delivery, and
-    /// returns the masked notice.
+    /// returns the masked notice. A publish made while the thread holds the
+    /// `SessionStore` panics: the inline history sink takes that lock, and
+    /// it cannot run under a lock another thread already holds.
     pub fn publish(&self, notice: Notice) -> Arc<Notice> {
+        assert!(
+            !crate::daemon::session::sessions_lock_held(),
+            "publish while holding the SessionStore: the inline history sink \
+             takes that lock, so this deadlocks the daemon. Collect what you \
+             need inside the with_sessions closure and publish after it \
+             returns."
+        );
         let masked = Notice {
             title: mask_sensitive(&notice.title),
             body: mask_sensitive(&notice.body),
@@ -210,41 +271,58 @@ impl Bus {
         }
         let _guard = PublishGuard::enter();
 
-        let _lock = self.publish_lock.lock().unwrap_or_log();
+        let mut pending: Vec<InlineFn> = Vec::new();
+        let ticket = {
+            let mut lock = self.publish_lock.lock().unwrap_or_log();
+            let ticket = lock.next;
+            lock.next += 1;
+            (self.journal)(&masked);
 
-        (self.journal)(&masked);
-
-        let mut subs = self.subscribers.lock().unwrap_or_log();
-        let mut removed: Vec<usize> = Vec::new();
-        for (i, s) in subs.iter_mut().enumerate() {
-            if !s.matches(&masked) {
-                continue;
-            }
-            match s {
-                Subscriber::Inline { f, delivered, .. } => {
-                    *delivered += 1;
-                    f(&masked);
+            let mut subs = self.subscribers.lock().unwrap_or_log();
+            let mut removed: Vec<usize> = Vec::new();
+            for (i, s) in subs.iter_mut().enumerate() {
+                if !s.matches(&masked) {
+                    continue;
                 }
-                Subscriber::Queued {
-                    tx,
-                    delivered,
-                    dropped,
-                    ..
-                } => match tx.try_send(Arc::clone(&masked)) {
-                    Ok(()) => *delivered += 1,
-                    Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
-                        removed.push(i);
+                match s {
+                    Subscriber::Inline { f, delivered, .. } => {
+                        *delivered += 1;
+                        pending.push(Arc::clone(f));
                     }
-                    Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
-                        *dropped += 1;
-                    }
-                },
+                    Subscriber::Queued {
+                        tx,
+                        delivered,
+                        dropped,
+                        ..
+                    } => match tx.try_send(Arc::clone(&masked)) {
+                        Ok(()) => *delivered += 1,
+                        Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                            removed.push(i);
+                        }
+                        Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                            *dropped += 1;
+                        }
+                    },
+                }
             }
+            // `remove`, not `swap_remove`: inline subscribers run in
+            // subscription order, and a swap would move the last one forward.
+            for i in removed.into_iter().rev() {
+                subs.remove(i);
+            }
+            drop(subs);
+            drop(lock);
+            ticket
+        };
+
+        let mut serving = self.serving.lock().unwrap_or_log();
+        while *serving != ticket {
+            serving = self.serving_cv.wait(serving).unwrap_or_log();
         }
-        // `remove`, not `swap_remove`: inline subscribers run in
-        // subscription order, and a swap would move the last one forward.
-        for i in removed.into_iter().rev() {
-            subs.remove(i);
+        drop(serving);
+        let _turn = ServingTurn { bus: self, ticket };
+        for f in &pending {
+            f(&masked);
         }
         masked
     }
@@ -284,6 +362,7 @@ mod tests {
 
     use super::{Bus, Filter, Notice, Severity, Source, SubscriberStats};
     use crate::bus::severity::Severity as Sev;
+    use crate::daemon::session::{SessionStore, with_sessions};
 
     fn notice() -> Notice {
         Notice::new(Severity::Warning, Source::Webhook, "HighCPU", "CPU high")
@@ -593,6 +672,164 @@ mod tests {
     #[test]
     fn severity_alias_smoke() {
         assert_eq!(Sev::parse("warn"), Some(Sev::Warning));
+    }
+
+    #[test]
+    fn inline_subscriber_can_call_stats_and_subscribe() {
+        let bus = Arc::new(Bus::with_journal(|_| {}));
+        let bus_for_cb = Arc::clone(&bus);
+        bus.subscribe_inline("curious", Filter::default(), move |_| {
+            let _ = bus_for_cb.stats();
+            bus_for_cb.subscribe("late", Filter::default(), 1);
+        });
+        let (send_done, recv_done) = std::sync::mpsc::channel();
+        let bus_for_thread = Arc::clone(&bus);
+        thread::spawn(move || {
+            bus_for_thread.publish(notice());
+            let _ = send_done.send(());
+        });
+        assert!(
+            recv_done
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .is_ok(),
+            "publish with an inline subscriber calling stats+subscribe must \
+             return; it deadlocked on the old bus locks"
+        );
+    }
+
+    #[test]
+    fn a_blocked_inline_subscriber_does_not_block_another_threads_journal() {
+        let rec = Recorded::new();
+        let bus = Arc::new(Bus::with_journal(rec.journal()));
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let release = Arc::new(Mutex::new(release_rx));
+        let release_for_cb = Arc::clone(&release);
+        bus.subscribe_inline("blocker", Filter::default(), move |n| {
+            let first = {
+                let mut ids = sink.lock().unwrap();
+                ids.push(n.id.clone());
+                ids.len() == 1
+            };
+            // Block with no test lock held, so the watcher can see A entered.
+            if first {
+                let _ = release_for_cb.lock().unwrap().recv();
+            }
+        });
+        let mut rx = bus.subscribe("queued", Filter::default(), 10);
+
+        let bus_a = Arc::clone(&bus);
+        let n1 = notice();
+        let n1_id = n1.id.clone();
+        let a = thread::spawn(move || {
+            bus_a.publish(n1);
+        });
+        // Wait until thread A is parked inside the blocking callback.
+        let (parked_tx, parked_rx) = std::sync::mpsc::channel();
+        let watcher = Arc::clone(&seen);
+        thread::spawn(move || {
+            loop {
+                let entered = !watcher.lock().unwrap().is_empty();
+                if entered {
+                    let _ = parked_tx.send(());
+                    break;
+                }
+                thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        assert!(
+            parked_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .is_ok(),
+            "thread A never entered the blocking callback"
+        );
+
+        let bus_b = Arc::clone(&bus);
+        let n2 = notice();
+        let n2_id = n2.id.clone();
+        // B's publish journals and queues at once, then waits its inline
+        // turn behind A, so it returns only after A is released.
+        let b = thread::spawn(move || {
+            bus_b.publish(n2);
+        });
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !rec.ids().contains(&n2_id) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "thread B's notice never reached the journal while A was blocked"
+            );
+            thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let mut queued = Vec::new();
+        while !queued.contains(&n2_id) {
+            queued.extend(take_ids(&mut rx));
+            assert!(
+                std::time::Instant::now() < deadline,
+                "thread B's notice never reached the queued subscriber"
+            );
+            thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // Queued delivery happens under `publish_lock`, before A's inline
+        // callback, so the queue already holds both, in journal order.
+        assert_eq!(queued, vec![n1_id.clone(), n2_id.clone()]);
+        assert_eq!(
+            seen.lock().unwrap().clone(),
+            vec![n1_id.clone()],
+            "B's inline delivery waits its turn behind A"
+        );
+
+        let _ = release_tx.send(());
+        a.join().expect("thread A finishes");
+        b.join().expect("thread B finishes");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![n1_id, n2_id],
+            "the inline subscriber saw both notices in journal order"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "publish while holding the SessionStore")]
+    fn publish_while_holding_the_session_store_panics() {
+        let bus = Bus::with_journal(|_| {});
+        with_sessions(&SessionStore::new(), |_| {
+            bus.publish(notice());
+        });
+    }
+
+    #[test]
+    fn a_panicking_inline_subscriber_does_not_stall_later_publishes() {
+        let bus = Arc::new(Bus::with_journal(|_| {}));
+        bus.subscribe_inline("bomb", Filter::default(), |n| {
+            if n.name == "HighCPU" {
+                panic!("sink explodes");
+            }
+        });
+        let first = notice();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            bus.publish(first);
+        }));
+        assert!(result.is_err(), "the first publish propagates the panic");
+
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let bus_later = Arc::clone(&bus);
+        thread::spawn(move || {
+            bus_later.publish(Notice::new(
+                Severity::Info,
+                Source::Daemon,
+                "Later",
+                "still works",
+            ));
+            let _ = done_tx.send(());
+        });
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .is_ok(),
+            "a later publish from another thread must return after a sink panic"
+        );
     }
 
     #[test]

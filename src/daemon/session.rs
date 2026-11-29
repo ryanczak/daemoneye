@@ -590,6 +590,12 @@ impl Drop for SessionsLockDepth {
     }
 }
 
+/// True when this thread is inside a `with_sessions` closure — i.e. holds the
+/// `SessionStore` lock. `Bus::publish` refuses to run in that state.
+pub(crate) fn sessions_lock_held() -> bool {
+    SESSIONS_LOCK_DEPTH.with(std::cell::Cell::get) > 0
+}
+
 /// Run `f` with exclusive access to the session map.
 ///
 /// This is the intended way to touch `SessionStore`. The guard's lifetime is the
@@ -650,8 +656,8 @@ impl Drop for TurnInboxGuard {
 /// report which sessions remain.
 ///
 /// The lock is acquired **once** and released before this returns. Evicted
-/// entries are handed back by value so the caller can run their teardown —
-/// which spawns tmux subprocesses — outside the critical section.
+/// entries are handed back by value so the caller can run their teardown,
+/// and its I/O, outside the critical section.
 ///
 /// Do not add a second `sessions.lock()` to this function or to its caller's
 /// iteration. `std::sync::Mutex` is not reentrant; a second acquisition while

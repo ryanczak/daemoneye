@@ -169,8 +169,8 @@ fn history_message(notice: &Notice) -> Message {
 /// the background-completion delivery uses.
 ///
 /// **A producer must not publish while holding the `SessionStore` lock.**
-/// This sink takes that lock, and the bus lock is held across inline
-/// delivery — the two would deadlock.
+/// This sink takes that lock, so `Bus::publish` panics when it is called
+/// with the lock held, instead of deadlocking.
 fn deliver_history(sessions: &SessionStore, notice: &Notice) {
     let msg = history_message(notice);
     match &notice.session {
