@@ -1,0 +1,203 @@
+# Phase 11b — mask-and-sse: a `RegexSet` pre-filter for masking, and an `SseBuffer` that never shifts per line
+
+**Milestone:** M42 — Performance & concurrency
+**Status:** todo
+**Drafted:** 2026-11-29
+**Depends on:** phase 11 (done)
+**Estimated diff:** about +120 lines (≈40 production)
+**Tags:** language=rust, kind=performance, size=s
+
+## Goal
+
+This phase covers the last two items of ledger row P12.
+
+1. **Sequential masking.** `mask_sensitive` (`src/ai/filter.rs:191`)
+   runs every pattern's `is_match` over the text in turn. That is 18 or
+   more built-ins plus the user's `extra_patterns`, so on clean text,
+   the common case, the text is scanned 18 or more times. Everything
+   the daemon sends to a model goes through it.
+2. **A quadratic SSE drain.** `SseBuffer::next_data` (`src/ai/mod.rs:~185`)
+   takes each line with `self.buf.drain(..=pos)`. That moves every
+   unread byte to the front, once per line. A network chunk holding `L`
+   lines moves O(L²) bytes.
+
+After this phase:
+- clean text costs one `RegexSet` pass, with no per-pattern scans;
+- text that does match runs exactly today's sequential loop, so the
+  output and the redaction counts are unchanged;
+- `SseBuffer` reads through a cursor, and moves only the unread tail,
+  once per `push`.
+
+## Facts (pre-verified 2026-11-29; do not re-derive)
+
+- **The pattern store.**
+  - It is `static PATTERNS: RwLock<Option<Vec<(Regex, String, bool)>>>`
+    (`filter.rs:10`), written only by `init_masking` (`:173`) and by
+    `patterns()`'s lazy default (`:181`), and read only by
+    `mask_sensitive`.
+  - `compile_patterns(extra) -> Vec<(Regex, String, bool)>` (`:153`)
+    compiles each pattern on its own and logs and skips a bad one.
+  - `regex = "1.13.1"` is already a dependency, and `regex::RegexSet` is
+    in it.
+- **The pre-filter is exact.** If no pattern matches the *original* text,
+  the sequential loop replaces nothing, so the result is the text
+  unchanged and no counter moves. If any pattern matches, run the loop
+  exactly as today. A later pattern matching text that an earlier
+  replacement created stays covered, because the loop is unchanged.
+- **The masking tests** live in `filter.rs`. They include
+  `reinit_tests::masking_reinit_applies_a_new_extra_pattern`, a known
+  rare flake, which swaps `PATTERNS` through `init_masking`.
+- **`SseBuffer { buf: Vec<u8> }`** (`ai/mod.rs:158`).
+  - `push` extends `buf` and bails when `buf.len() > MAX_SSE_BUFFER_BYTES`.
+  - `next_data` loops: find a `\n`, drain that line, decode it with
+    `from_utf8_lossy`, trim it, and return the text after `data:`.
+    A line without `data:` is skipped.
+  - Its tests are at `ai/mod.rs:733` and following
+    (`reassembles_lines_split_across_chunks` and `sse_utf8_*`), and in
+    `src/ai/backends/mod.rs:~362–421`.
+
+## Required behaviour
+
+1. **`Masker`.**
+   - In `filter.rs`, add `struct Masker { set: Option<regex::RegexSet>, pats: Vec<(Regex, String, bool)> }`.
+   - `PATTERNS` becomes `RwLock<Option<Masker>>`.
+   - `compile_patterns` builds `pats` as today, then builds
+     `set = RegexSet::new(pats.iter().map(|(re, _, _)| re.as_str())).ok()`.
+     On an `Err`, log at `warn` and use `None`: masking still works, only
+     without the pre-filter.
+   - Both writers install one `Masker`, so the set and the patterns
+     always come from the same `compile_patterns` call. Never use two
+     locks.
+2. **`mask_sensitive`.** If the set is `Some` and
+   `!set.is_match(text)`, return `text.to_string()` straight away.
+   Otherwise run today's loop over `pats`, unchanged.
+3. **`SseBuffer`.** It becomes `{ buf: Vec<u8>, start: usize }`, where
+   `start` is the first unread byte.
+   - **`push`:** when `start > 0`, first drain `..start` and set
+     `start = 0`, which moves only the unread tail. Then extend, and bail
+     when `buf.len() > MAX_SSE_BUFFER_BYTES`, with the same message.
+   - **`next_data`:** find the `\n` in `buf[start..]`, decode the line
+     slice `buf[start..start + rel + 1]` as today, and advance `start`
+     past it. The returned text and the skip rule are unchanged.
+4. **Test counters.** Add two `#[cfg(test)]` thread-local
+   `Cell<usize>` counters, each bumped by a `#[cfg(test)]` statement.
+   Thread-local means each test owns its own count.
+   - `MASK_PATTERN_SCANS` counts each per-pattern `is_match` call in
+     `mask_sensitive`'s loop.
+   - `SSE_BYTES_MOVED` counts the bytes each drain moves: the bytes
+     after the drained range.
+
+## Statement of work
+
+**Closed file list.** If the compiler or a test names another file,
+write down why in the Update Log before you edit it.
+- `src/ai/filter.rs`: `Masker`, `compile_patterns`, the two writers,
+  `mask_sensitive`, the counter and the test.
+- `src/ai/mod.rs`: `SseBuffer`, the counter and the test.
+- This doc, plus the status mirrors in the milestone README and
+  `docs/dev/NEXT.md`.
+
+**New tests:**
+- **`filter.rs`: `clean_text_runs_no_pattern_scan`.** This is red test 1.
+  1. Reset `MASK_PATTERN_SCANS`.
+  2. Call `mask_sensitive("an ordinary sentence with nothing secret in it")`.
+  3. Assert that the result is unchanged and the counter reads `0`.
+
+  On today's loop the counter equals the pattern count.
+- **`ai/mod.rs`: `sse_lines_in_one_chunk_move_no_bytes_per_line`.** This
+  is red test 2.
+  1. Push one chunk of 1000 `"data: x\n"` lines, which is 8000 bytes.
+  2. Reset `SSE_BYTES_MOVED`.
+  3. Call `next_data` 1000 times. Each call returns `Some("x")`, and the
+     1001st returns `None`.
+  4. Assert that `SSE_BYTES_MOVED` is at most `8000`.
+
+  On today's per-line drain it is about four million.
+
+**How to work:**
+1. **First edit by turn 5:** add `MASK_PATTERN_SCANS`, bumped in today's
+   loop, and `clean_text_runs_no_pattern_scan`. Run
+   `cargo test --lib clean_text_runs_no_pattern_scan` once. Record the
+   counter assertion's `left:` / `right: 0`. Then apply rules 1–2 and
+   re-run.
+2. Add `SSE_BYTES_MOVED`, bumped by today's drain, and the SSE test. Run
+   `cargo test --lib sse_lines_in_one_chunk` once, and record the
+   `left:` value. Then apply rule 3 and re-run.
+3. Run `cargo test --lib ai::filter`, `cargo test --lib ai::` and
+   `cargo test --lib backends`.
+4. Make a file edit at least every 10 turns.
+
+**Running commands** (lessons from phases 02–11):
+- The bash tool kills a command after **30 s** unless you pass
+  `timeout_secs`. Pass `timeout_secs: 600` for every `cargo build`,
+  `cargo test` and `cargo clippy`.
+- **Never** background a command (`nohup … &`) and then poll it.
+- **Check why a red test fails, not only that it fails.** Never re-run
+  an unchanged test hoping for a different result.
+- **Paste a red result only from a run you made**, at the step that
+  makes it.
+- The post-write lint hook can delete an import that only tests use. Put
+  a test-only `use` inside the `#[cfg(test)]` item.
+- **Run every acceptance command on the final tree**, after your last
+  edit.
+
+**Budget:** you have **1200 turns** (`max_turns`). This phase needs well
+under 120.
+
+## Acceptance criteria
+
+- [ ] The Update Log records both red results, from runs made at those
+      steps.
+- [ ] Both new tests pass, and so does every existing test in `ai::`,
+      unchanged.
+- [ ] `grep -n 'RegexSet' src/ai/filter.rs` prints the new lines.
+- [ ] `grep -n 'self.buf.drain(..=pos)' src/ai/mod.rs` prints nothing.
+- [ ] **Behaviour preserved.** The lib count is the baseline plus 2. The
+      baseline is phase 11's final lib count, as recorded in its doc.
+      Paste it.
+- [ ] **Closed file list.** `git diff --stat` against this doc's drafting
+      commit names only the files above.
+- [ ] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
+      production code, and no new dependency.
+- [ ] **All four gates pass.** Run each once, in four separate tool
+      calls, each with `timeout_secs: 600`, exactly as:
+      - `cargo fmt --all -- --check`
+      - `cargo build`
+      - `cargo clippy --all-targets --all-features -- -D warnings`
+      - `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`
+
+      Paste **every** line the last command prints. A line containing
+      `panicked` that ends in `... ok` is a test name, not a failure. If
+      the only failure is `ai::filter::reinit_tests::masking_reinit_applies_a_new_extra_pattern`
+      or `daemon::executor::file_ops::ops::config_tests::a_root_edit_on_a_host_answers_the_password_prompt`:
+      1. paste it;
+      2. re-run that one test by its exact name, and paste the result;
+      3. run `cargo test --bins --tests` once, and paste that.
+- [ ] **Paste only runs you made.** Every pasted output must match a real
+      tool result in the session log.
+
+## Spec
+
+1. **Break down.** Write a numbered task list into one Update Log entry.
+   Done when that entry is written.
+2. **Implement.** Work in the "How to work" order, recording both red
+   results. Done when the step 3 commands pass.
+3. **Meet the acceptance criteria.** Check off every item, running each
+   command **once**, on the final tree.
+4. **Capture the evidence.** Run the four gates in four separate tool
+   calls, and paste their results into a new Update Log entry. Done when
+   that entry is written and the tree is committed.
+
+## Authorizations
+
+- `Masker`, the pre-filter, the `SseBuffer` cursor, and the two
+  `#[cfg(test)]` counters.
+
+## Out of scope
+
+- Changing any masking pattern, its replacement, or its order.
+- `MAX_SSE_BUFFER_BYTES` and the overflow message.
+
+## Update Log
+
+<!-- entries appended below this line -->
