@@ -68,11 +68,19 @@ pub(super) async fn auto_approve_channel() -> anyhow::Result<(
         use tokio::io::AsyncWriteExt;
         let mut pump_out = pump_out;
         let mut buf = vec![0u8; 64 * 1024];
+        // A frame can span many reads (an `EditFilePrompt` carrying a
+        // large file): keep the unfinished tail and parse whole lines only.
+        let mut pending: Vec<u8> = Vec::new();
         loop {
             match tokio::io::AsyncReadExt::read(&mut to_pump, &mut buf).await {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                    pending.extend_from_slice(&buf[..n]);
+                    let Some(last_nl) = pending.iter().rposition(|&b| b == b'\n') else {
+                        continue;
+                    };
+                    let whole: Vec<u8> = pending.drain(..=last_nl).collect();
+                    let text = String::from_utf8_lossy(&whole).to_string();
                     for line in text.lines() {
                         if let Ok(Response::EditFilePrompt {
                             id,
@@ -125,11 +133,19 @@ pub(super) async fn approve_and_answer_channel(
         use tokio::io::AsyncWriteExt;
         let mut pump_out = pump_out;
         let mut buf = vec![0u8; 64 * 1024];
+        // A frame can span many reads (an `EditFilePrompt` carrying a
+        // large file): keep the unfinished tail and parse whole lines only.
+        let mut pending: Vec<u8> = Vec::new();
         loop {
             match tokio::io::AsyncReadExt::read(&mut to_pump, &mut buf).await {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                    pending.extend_from_slice(&buf[..n]);
+                    let Some(last_nl) = pending.iter().rposition(|&b| b == b'\n') else {
+                        continue;
+                    };
+                    let whole: Vec<u8> = pending.drain(..=last_nl).collect();
+                    let text = String::from_utf8_lossy(&whole).to_string();
                     for line in text.lines() {
                         if let Ok(Response::EditFilePrompt {
                             id,
