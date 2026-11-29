@@ -300,7 +300,6 @@ tmux is never required. When you do run `daemoneye chat` inside tmux, the daemon
   ```
 
   It uses the full path, so it works even when `~/.cargo/bin` is not on the `PATH` tmux inherits.
-- **Outside tmux,** `[daemon] tmux_session` can name an existing session for the daemon to observe. The daemon never creates one.
 
 ---
 
@@ -428,7 +427,7 @@ Built-in rates cover Anthropic (Sonnet, Opus, Haiku), OpenAI (GPT-4o, o1, o3-min
 | `daemoneye daemon` | Start the background daemon |
 | `daemoneye daemon --console` | Log to the console instead of a file (troubleshooting; required for `Type=simple` systemd) |
 | `daemoneye daemon --log-file FILE` | Write the daemon log to `FILE` instead of `~/.daemoneye/var/log/daemon.log` |
-| `daemoneye daemon --session NAME` | Name the existing tmux session to observe read-only, overriding `[daemon] tmux_session` |
+| `daemoneye daemon --session NAME` | Ignored (deprecated): the daemon no longer observes tmux |
 | `daemoneye stop` | Stop the daemon gracefully |
 | `daemoneye sandbox status` | Show the sandbox runtime (the `sbx` version, or why it is unusable) and the daemon's own sandboxes |
 | `daemoneye ping` | Check whether the daemon is running |
@@ -692,7 +691,7 @@ On first run all seeded files (binary, memories, prompt) are written automatical
 
 `daemoneye setup` writes `~/.config/systemd/user/daemoneye.service` — a user-scoped service that runs `~/.daemoneye/bin/daemoneye daemon --console` automatically on login. The `--console` flag is required for `Type=simple` systemd services: without it the daemon forks, the parent exits, and systemd loses track of the process.
 
-The service needs no terminal and no tmux. Every command, whether from chat, a ghost, a scheduled job or webhook automation, runs in daemon-owned PTY shells. Alerts reach chat clients over IPC whenever one connects. To give the service read-only pane context from an existing tmux session, name it in `[daemon] tmux_session`. The daemon never creates that session.
+The service needs no terminal and no tmux. Every command, whether from chat, a ghost, a scheduled job or webhook automation, runs in daemon-owned PTY shells. Alerts reach chat clients over IPC whenever one connects.
 
 ```sh
 systemctl --user daemon-reload
@@ -795,7 +794,7 @@ model    = "claude-sonnet-4-6"
 # mailbox_retention_days  = 7   # delete agents/*/mailbox/*.json older than this (0 = keep forever)
 
 # [daemon]
-# tmux_session = "daemoneye"   # existing tmux session the daemon observes when launched outside tmux (never created); "" = no tmux
+# tmux_session = "x"          # ignored (deprecated): the daemon no longer observes tmux — delete the line
 
 # [webhook]
 # enabled = false
@@ -1150,7 +1149,7 @@ Controls daemon startup and session ownership. Use this when running DaemonEye a
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `tmux_session` | string | `"daemoneye"` | Name of an existing tmux session the daemon observes when launched **outside** tmux. The daemon never creates it. When launched inside tmux, the current session is used and this setting is ignored. `""` means no tmux at all. |
+| `tmux_session` | string | *(none)* | **Ignored (deprecated):** the daemon no longer observes tmux. A set value loads, logs one warning, and changes nothing. Delete the line. |
 
 `daemoneye chat` runs in place and never attaches to a tmux window.
 

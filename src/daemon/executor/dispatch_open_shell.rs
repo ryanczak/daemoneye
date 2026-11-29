@@ -173,7 +173,6 @@ pub(super) mod harness {
                 sessions: store,
                 shells: reg,
             },
-            &Arc::new(SessionCache::new("home")),
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
         .await

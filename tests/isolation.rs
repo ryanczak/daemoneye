@@ -379,7 +379,6 @@ max_ghost_turns: 1
     // `warning` severity so the alert is admitted.
 
     let sessions = daemoneye::daemon::session::SessionStore::default();
-    let cache = std::sync::Arc::new(daemoneye::daemon::SessionCache::new("test"));
     let schedule_store = std::sync::Arc::new(daemoneye::scheduler::ScheduleStore::new_empty());
     let bus = daemoneye::daemon::notice_sinks::test_bus(
         sessions.clone(),
@@ -388,7 +387,6 @@ max_ghost_turns: 1
     let state = std::sync::Arc::new(WebhookState {
         config: std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config.clone())),
         sessions,
-        cache,
         schedule_store,
         bus: bus.clone(),
         dedup: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -642,7 +640,6 @@ ssh_target: e2e-host
     // pipeline, so the payload carries a rankable `warning` severity.
 
     let sessions = daemoneye::daemon::session::SessionStore::default();
-    let cache = std::sync::Arc::new(daemoneye::daemon::SessionCache::new("test"));
     let schedule_store = std::sync::Arc::new(daemoneye::scheduler::ScheduleStore::new_empty());
     let bus = daemoneye::daemon::notice_sinks::test_bus(
         sessions.clone(),
@@ -651,7 +648,6 @@ ssh_target: e2e-host
     let state = std::sync::Arc::new(WebhookState {
         config: std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config.clone())),
         sessions,
-        cache,
         schedule_store,
         bus: bus.clone(),
         dedup: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -939,11 +935,11 @@ fn an_empty_session_starts_no_tmux_server() {
         "an empty session name must not start a tmux server, found {tmux_dirs:?}"
     );
 
-    // The startup path logged that it adopted nothing.
+    // The startup path no longer mentions tmux at all.
     let log = env.daemon_log();
     assert!(
-        log.contains("No tmux session to adopt"),
-        "daemon.log should say no tmux session was adopted:\n{log}"
+        !log.contains("tmux"),
+        "daemon.log must not mention tmux with no session configured:\n{log}"
     );
 }
 

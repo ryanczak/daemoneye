@@ -105,7 +105,6 @@ mod tests {
         Arc::new(WebhookState {
             config: Arc::new(crate::config::ConfigHandle::new(config)),
             sessions: SessionStore::new(),
-            cache: Arc::new(crate::tmux::cache::SessionCache::new("test")),
             schedule_store: Arc::new(crate::scheduler::ScheduleStore::new_empty()),
             bus,
             dedup: Mutex::new(std::collections::HashMap::new()),

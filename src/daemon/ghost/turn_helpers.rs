@@ -451,7 +451,6 @@ pub(super) async fn execute_ghost_tool_batch(
     pending_calls: &[PendingCall],
     sessions: &SessionStore,
     config: &Config,
-    cache: &Arc<SessionCache>,
     schedule_store: &Arc<ScheduleStore>,
     metrics: &mut RunMetrics,
 ) -> Result<Vec<ToolResult>> {
@@ -474,7 +473,6 @@ pub(super) async fn execute_ghost_tool_batch(
                 sessions,
                 crate::shell::registry(),
             ),
-            cache,
             schedule_store,
         )
         .await?;
@@ -496,11 +494,10 @@ pub(super) async fn execute_ghost_tool_batch(
                 job_id: _,
             } => {
                 let sessions2 = sessions.clone();
-                let cache2 = Arc::clone(cache);
                 let store2 = Arc::clone(schedule_store);
                 let config2 = config.clone();
                 if let Err(e) = Box::pin(trigger_ghost_turn(
-                    &ghost_sid, &sessions2, &config2, &cache2, &store2,
+                    &ghost_sid, &sessions2, &config2, &store2,
                 ))
                 .await
                 {

@@ -429,7 +429,6 @@ fn check_tool_call_budgets(
 
 fn spawn_chat_ghost_session(ctx: &ConversationLoopCtx<'_>, ghost_sid: String, ghost_rb: String) {
     let ghost_sessions = ctx.sessions.clone();
-    let ghost_cache = Arc::clone(&ctx.cache);
     let ghost_store = Arc::clone(&ctx.schedule_store);
     let ghost_config = ctx.config.clone();
     tokio::spawn(async move {
@@ -440,7 +439,6 @@ fn spawn_chat_ghost_session(ctx: &ConversationLoopCtx<'_>, ghost_sid: String, gh
             &ghost_sid,
             &ghost_sessions,
             &ghost_config,
-            &ghost_cache,
             &ghost_store,
         )
         .await
@@ -514,7 +512,6 @@ where
                 &ctx.sessions,
                 crate::shell::registry(),
             ),
-            &ctx.cache,
             &ctx.schedule_store,
         )
         .await

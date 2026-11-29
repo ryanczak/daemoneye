@@ -266,7 +266,7 @@ where
     if dispatch_shell_or_bus_request(&request, state, config, rx, tx).await? {
         return Ok(());
     }
-    let (cache, sessions, schedule_store) = (&state.tmux_cache, &state.sessions, &state.schedules);
+    let (sessions, schedule_store) = (&state.sessions, &state.schedules);
 
     match request {
         Request::Cancel { session_id } => {
@@ -278,16 +278,7 @@ where
             send_response_split(tx, Response::Ok).await?;
         }
         Request::ResumeRun { run_id, directive } => {
-            handle_resume_run(
-                tx,
-                cache,
-                sessions,
-                schedule_store,
-                config,
-                &run_id,
-                &directive,
-            )
-            .await?;
+            handle_resume_run(tx, sessions, schedule_store, config, &run_id, &directive).await?;
         }
         Request::SetModel {
             session_id,
@@ -347,7 +338,6 @@ where
                 client_tmux_session: tmux_session,
             };
             let ctx = ask::AskContext {
-                cache: Arc::clone(cache),
                 sessions,
                 schedule_store: Arc::clone(schedule_store),
                 config,

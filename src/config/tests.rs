@@ -1814,3 +1814,53 @@ fn model_entry_and_webhook_debug_hide_their_secrets() {
         "an empty api key shows as \"\", not the placeholder: {model_text}"
     );
 }
+
+#[test]
+fn tmux_session_warning_warns_on_some_and_stays_silent_on_none() {
+    let mut cfg = DaemonConfig::default();
+    assert_eq!(
+        tmux_session_warning(&cfg),
+        None,
+        "no configured tmux_session means no warning"
+    );
+
+    cfg.tmux_session = Some("leftover".to_string());
+    assert_eq!(
+        tmux_session_warning(&cfg),
+        Some(
+            "[daemon] tmux_session is ignored: the daemon no longer observes tmux. \
+             Delete the line."
+                .to_string()
+        ),
+        "a configured tmux_session yields exactly one warning message"
+    );
+
+    cfg.tmux_session = Some(String::new());
+    assert!(
+        tmux_session_warning(&cfg).is_some(),
+        "even an empty configured value warns — the line itself is the problem"
+    );
+}
+
+#[test]
+fn daemon_config_defaults_to_no_tmux_session() {
+    let cfg = DaemonConfig::default();
+    assert_eq!(
+        cfg.tmux_session, None,
+        "the default DaemonConfig must not name a tmux session"
+    );
+}
+
+#[test]
+fn daemon_config_loads_a_configured_tmux_session_as_ignored() {
+    let cfg: Config = toml::from_str("[daemon]\ntmux_session = \"x\"").expect("parse config");
+    assert_eq!(
+        cfg.daemon.tmux_session.as_deref(),
+        Some("x"),
+        "the deprecated key must still load without error"
+    );
+    assert!(
+        tmux_session_warning(&cfg.daemon).is_some(),
+        "a loaded tmux_session produces the warning"
+    );
+}

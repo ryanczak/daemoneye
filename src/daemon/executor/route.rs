@@ -61,7 +61,6 @@ pub(super) async fn route<W, R>(
     tx: &mut W,
     rx: &mut R,
     ctx: SessionCtx<'_>,
-    _cache: &Arc<SessionCache>,
     schedule_store: &Arc<ScheduleStore>,
     snap: DispatchSnapshot,
 ) -> anyhow::Result<ToolCallOutcome>

@@ -570,7 +570,6 @@ fn spawn_webhook_ghost(
     let alert_msg = alert_msg.to_string();
     let rb_clone = rb.clone();
     let config_clone = state.config.current();
-    let cache_clone = state.cache.clone();
     let schedule_store_clone = state.schedule_store.clone();
     let bus = state.bus.clone();
 
@@ -605,7 +604,6 @@ fn spawn_webhook_ghost(
                     &sid,
                     &sessions,
                     &config_clone,
-                    &cache_clone,
                     &schedule_store_clone,
                 )
                 .await

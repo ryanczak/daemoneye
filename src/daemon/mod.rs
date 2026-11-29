@@ -1,6 +1,5 @@
 use crate::config::default_socket_path;
 use crate::ipc::{Request, Response};
-pub use crate::tmux::cache::SessionCache;
 pub use crate::util::UnpoisonExt;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,52 +48,9 @@ pub mod utils;
 pub use startup::run_daemon;
 pub use state::DaemonState;
 
-/// Shared prefix for all daemon-managed tmux windows.  Used by the CLI to
-/// filter windows from `tmux list-windows` output.
-pub const DAEMON_WINDOW_PREFIX: &str = "de-";
-/// Window-name prefix for background execution windows.
-/// Format: `de-bg-<pane_num>-<unix_ts>-<cmd_slug>`, e.g. `de-bg-42-1712937600-cargo-build`.
-const BG_WINDOW_PREFIX: &str = "de-bg-";
-/// Window-name prefix for regular scheduled-job windows.
-/// Format: `de-sj-<pane_num>-<unix_ts>-<cmd_slug>`, e.g. `de-sj-43-1712937600-backup.sh`.
-const SCHED_WINDOW_PREFIX: &str = "de-sj-";
-/// Window-name prefix for ghost-shell background execution windows.
-/// Format: `de-gs-bg-<pane_num>-<unix_ts>-<cmd_slug>`.
-/// Used when a ghost is triggered by a webhook or interactive `spawn_ghost_shell`.
-const GS_BG_WINDOW_PREFIX: &str = "de-gs-bg-";
-/// Window-name prefix for ghost-shell scheduled-job windows.
-/// Format: `de-gs-sj-<pane_num>-<unix_ts>-<cmd_slug>`.
-/// Used when a ghost is triggered by a scheduled job (`ActionOn::Ghost`).
-const GS_SCHED_WINDOW_PREFIX: &str = "de-gs-sj-";
-/// Window-name prefix for ghost-shell incident-response (main session) windows (`de-gs-ir-<ts>-<id>`).
-const INCIDENT_WINDOW_PREFIX: &str = "de-gs-ir-";
-
-/// True when `window_name` is a window this daemon created and manages.
-///
-/// The single source of truth for that question (M12 D6). Note it deliberately
-/// does **not** use `DAEMON_WINDOW_PREFIX` (`"de-"`): that would also match a
-/// user's own window called `de-icing`.
-pub fn is_daemon_window(window_name: &str) -> bool {
-    window_name.starts_with(BG_WINDOW_PREFIX)
-        || window_name.starts_with(SCHED_WINDOW_PREFIX)
-        || window_name.starts_with(GS_BG_WINDOW_PREFIX)
-        || window_name.starts_with(GS_SCHED_WINDOW_PREFIX)
-        || window_name.starts_with(INCIDENT_WINDOW_PREFIX) // all five daemon prefixes
-}
-
-/// True when `window_name` belongs to a Ghost Shell specifically — a strict
-/// subset of [`is_daemon_window`]. `de-bg-` and `de-sj-` are daemon windows but
-/// not ghost windows.
-pub fn is_ghost_window(window_name: &str) -> bool {
-    window_name.starts_with(GS_BG_WINDOW_PREFIX)
-        || window_name.starts_with(GS_SCHED_WINDOW_PREFIX)
-        || window_name.starts_with(INCIDENT_WINDOW_PREFIX)
-}
-
 /// True when `session_id` names a Ghost Shell session. Ghost session ids are
 /// built as `ghost-<alert>-<uuid>` (`daemon/ghost.rs`). This is the *session*
-/// namespace, unrelated to the `de-gs-*` window prefixes [`is_ghost_window`]
-/// matches.
+/// namespace for ghost session ids.
 pub fn is_ghost_session_id(session_id: &str) -> bool {
     session_id.starts_with("ghost-")
 }
@@ -108,12 +64,6 @@ pub fn resolve_is_ghost(session_id: Option<&str>, entry_is_ghost: Option<bool>) 
         Some(known) => known,
         None => session_id.is_some_and(is_ghost_session_id),
     }
-}
-
-/// True when a pane may be offered to the user or the agent as a target: not
-/// daemon-managed, and not the chat pane itself.
-pub fn is_targetable_pane(window_name: &str, pane_id: &str, chat_pane: Option<&str>) -> bool {
-    !is_daemon_window(window_name) && chat_pane != Some(pane_id) // never target the chat pane
 }
 
 pub use ghost::GhostTrigger;
@@ -247,30 +197,6 @@ pub async fn run_once(
     );
 }
 
-/// Detect the tmux session the daemon is running in, without creating one.
-///
-/// Returns the session name when the process is already inside an active tmux
-/// session (e.g. the daemon was started manually from within tmux).  Returns
-/// `None` when launched from outside tmux — the normal case for a systemd
-/// user service that starts before the user logs in.
-pub fn detect_session() -> Option<String> {
-    if std::env::var("TMUX").is_err() {
-        return None;
-    }
-    let out = match std::process::Command::new("tmux")
-        .args(["display-message", "-p", "#S"])
-        .output()
-    {
-        Ok(o) => o,
-        Err(e) => {
-            log::error!("detect_session: $TMUX is set but `tmux display-message` failed: {e}");
-            return None;
-        }
-    };
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if s.is_empty() { None } else { Some(s) }
-}
-
 /// What a liveness probe against the daemon socket found.
 ///
 /// This is a *report*, never an authorization. Nothing may unlink a socket,
@@ -321,70 +247,7 @@ pub async fn daemon_liveness() -> DaemonLiveness {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::daemon::startup::tmux_wanted;
     use std::sync::atomic::AtomicU32;
-
-    // ---------------------------------------------------------------------------
-    // D6 predicate tests — pure, no tmux or cache
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn an_empty_session_name_means_no_tmux() {
-        assert!(
-            !tmux_wanted(None, ""),
-            "an empty configured session name means no tmux"
-        );
-        assert!(
-            !tmux_wanted(None, "   "),
-            "an all-whitespace configured session name means no tmux"
-        );
-        assert!(
-            !tmux_wanted(Some(""), "daemoneye"),
-            "an empty --session override wins over a non-empty configured name"
-        );
-        assert!(
-            tmux_wanted(None, "daemoneye"),
-            "the configured default session name still wants tmux"
-        );
-        assert!(
-            tmux_wanted(Some("work"), ""),
-            "a non-empty --session override wants tmux even with an empty config"
-        );
-    }
-
-    #[test]
-    fn is_daemon_window_matches_all_five_prefixes() {
-        assert!(is_daemon_window("de-bg-1-abc"), "de-bg- prefix");
-        assert!(is_daemon_window("de-sj-1-abc"), "de-sj- prefix");
-        assert!(is_daemon_window("de-gs-bg-1-abc"), "de-gs-bg- prefix");
-        assert!(is_daemon_window("de-gs-sj-1-abc"), "de-gs-sj- prefix");
-        assert!(is_daemon_window("de-gs-ir-1-abc"), "de-gs-ir- prefix");
-    }
-
-    #[test]
-    fn is_daemon_window_rejects_user_windows() {
-        assert!(!is_daemon_window("main"), "user window 'main'");
-        assert!(!is_daemon_window("editor"), "user window 'editor'");
-        assert!(
-            !is_daemon_window("de-icing"),
-            "user window 'de-icing' (starts with DAEMON_WINDOW_PREFIX)"
-        );
-    }
-
-    #[test]
-    fn is_ghost_window_matches_only_ghost_prefixes() {
-        assert!(is_ghost_window("de-gs-bg-1-abc"), "de-gs-bg- is ghost");
-        assert!(is_ghost_window("de-gs-sj-1-abc"), "de-gs-sj- is ghost");
-        assert!(is_ghost_window("de-gs-ir-1-abc"), "de-gs-ir- is ghost");
-        assert!(
-            !is_ghost_window("de-bg-1-abc"),
-            "de-bg- is daemon but not ghost"
-        );
-        assert!(
-            !is_ghost_window("de-sj-1-abc"),
-            "de-sj- is daemon but not ghost"
-        );
-    }
 
     #[test]
     fn is_ghost_session_id_matches_ghost_session_ids() {
@@ -433,33 +296,6 @@ mod tests {
         assert!(
             !resolve_is_ghost(None, None),
             "no session id and no entry is not ghost"
-        );
-    }
-
-    #[test]
-    fn is_targetable_pane_excludes_daemon_and_chat() {
-        // User window, non-chat pane → targetable
-        assert!(
-            is_targetable_pane("editor", "pane-1", Some("pane-2")),
-            "user window non-chat pane is targetable"
-        );
-        // User window, chat pane → not targetable
-        assert!(
-            !is_targetable_pane("editor", "pane-1", Some("pane-1")),
-            "chat pane is never targetable"
-        );
-        // Daemon window, not chat → not targetable
-        assert!(
-            !is_targetable_pane("de-bg-1-abc", "pane-3", Some("pane-1")),
-            "daemon window is never targetable"
-        );
-    }
-
-    #[test]
-    fn is_targetable_pane_with_no_chat_pane() {
-        assert!(
-            is_targetable_pane("editor", "pane-1", None),
-            "user window with no chat pane is targetable"
         );
     }
 

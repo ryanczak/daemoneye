@@ -131,7 +131,6 @@ mod tests {
     use crate::daemon::executor::ToolCallOutcome;
     use crate::daemon::session::SessionStore;
     use crate::ipc::Response;
-    use crate::tmux::cache::SessionCache;
     use std::sync::Arc;
     use tokio::io::AsyncReadExt as _;
 
@@ -187,7 +186,6 @@ mod tests {
                 sessions: &store,
                 shells: crate::shell::registry(),
             },
-            &Arc::new(SessionCache::new("home")),
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
         .await

@@ -213,7 +213,6 @@ mod tests {
                 sessions: &store,
                 shells: crate::shell::registry(),
             },
-            &Arc::new(SessionCache::new("home")),
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
         .await;
@@ -278,7 +277,6 @@ mod tests {
                 sessions: &store,
                 shells: crate::shell::registry(),
             },
-            &Arc::new(SessionCache::new("home")),
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
         .await;
@@ -365,7 +363,6 @@ mod tests {
                 sessions: &store,
                 shells: crate::shell::registry(),
             },
-            &Arc::new(SessionCache::new("home")),
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
         .await;

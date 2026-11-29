@@ -354,7 +354,6 @@ pub(super) struct AssembledAskPrompts {
 pub(super) fn assemble_ask_prompts(
     req: &AskRequest,
     sessions: &SessionStore,
-    _cache: &Arc<SessionCache>,
     config: &Config,
     is_first_turn: bool,
     is_ghost_session_initial: bool,

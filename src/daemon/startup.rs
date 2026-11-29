@@ -1,4 +1,4 @@
-//! Daemon startup: `run_daemon` and the tmux-session choice it makes.
+//! Daemon startup: `run_daemon` and the background tasks it spawns.
 
 #[path = "startup_tasks.rs"]
 mod tasks;
@@ -6,10 +6,9 @@ mod tasks;
 use super::server::handle_client;
 use super::session::SessionStore;
 use super::utils::log_event;
-use super::{DAEMON_START, DaemonState, detect_session, instance, ready};
+use super::{DAEMON_START, DaemonState, instance, ready};
 use crate::config::{Config, default_socket_path};
 use crate::scheduler::ScheduleStore;
-use crate::tmux::cache::SessionCache;
 use anyhow::{Context, Result};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,8 +17,8 @@ use std::time::Instant;
 use tokio::net::UnixListener;
 
 use tasks::{
-    spawn_cache_poller_task, spawn_program_notices_task, spawn_scheduler_task,
-    spawn_session_cleanup_task, spawn_session_counters_task, spawn_webhook_task,
+    spawn_program_notices_task, spawn_scheduler_task, spawn_session_cleanup_task,
+    spawn_session_counters_task, spawn_webhook_task,
 };
 
 /// The startup host warnings (M37 phase-06): each `[hosts.<name>]` problem
@@ -138,6 +137,7 @@ fn validate_and_init_config(startup_config: &Config) -> Result<()> {
     startup_config.sandbox.validate();
     startup_config.execution.validate();
     startup_config.chat.validate();
+    startup_config.daemon.validate();
     warn_host_problems(startup_config);
 
     for warn in crate::daemon::utils::retention_warnings(startup_config) {
@@ -192,31 +192,6 @@ fn validate_and_init_config(startup_config: &Config) -> Result<()> {
     Ok(())
 }
 
-async fn resolve_initial_tmux_session(
-    startup_config: &Config,
-    session_override: Option<&str>,
-) -> Option<String> {
-    let inside_session = crate::process::off_runtime("detect-session", detect_session)
-        .await
-        .flatten();
-    let configured: String = session_override
-        .map(str::to_string)
-        .unwrap_or_else(|| startup_config.daemon.tmux_session.clone());
-    let exists = if inside_session.is_none() && tmux_wanted(session_override, &configured) {
-        let n = configured.clone();
-        crate::process::off_runtime("session-exists", move || crate::tmux::session_exists(&n))
-            .await
-            .unwrap_or(false)
-    } else {
-        false
-    };
-    let initial_session = startup_session(inside_session, &configured, exists);
-    if initial_session.is_none() {
-        log::info!("No tmux session to adopt; the daemon starts tmux-free.");
-    }
-    initial_session
-}
-
 fn adopt_shells_and_sandboxes(sandbox_enabled: bool) -> crate::shell::ShellRegistry {
     let swept = crate::shell::sweep_stale(&crate::config::shells_dir());
     if !swept.is_empty() {
@@ -262,26 +237,6 @@ fn adopt_shells_and_sandboxes(sandbox_enabled: bool) -> crate::shell::ShellRegis
         });
     }
     reg
-}
-
-async fn seed_initial_viewport(cache: &SessionCache, initial_session: &Option<String>) {
-    if let Some(sn) = initial_session {
-        let s = sn.to_string();
-        let (w, h) = crate::process::off_runtime("client-dimensions", move || {
-            crate::tmux::client_dimensions(&s)
-        })
-        .await
-        .unwrap_or((0, 0));
-        if w > 0 && h > 0 {
-            cache.set_client_size(w, h);
-            log::info!(
-                "N7: initial client viewport {}x{} for session '{}'",
-                w,
-                h,
-                sn
-            );
-        }
-    }
 }
 
 async fn bind_and_serve_ipc(state: Arc<DaemonState>, shutdown: Arc<AtomicBool>) -> Result<()> {
@@ -373,15 +328,7 @@ async fn bind_and_serve_ipc(state: Arc<DaemonState>, shutdown: Arc<AtomicBool>) 
     Ok(())
 }
 
-/// Start the daemon process.
-///
-/// Lifecycle:
-/// 1. Redirect stdout/stderr to `log_file` (if provided).
-/// 2. Validate the configured AI API key; bail immediately if absent.
-/// 3. Detect or adopt an existing tmux session to monitor.
-/// 4. Spawn background supervisor tasks (cache, scheduler, webhook, counters, cleanup).
-/// 5. Bind the Unix domain socket and enter the accept loop until SIGTERM/SIGINT.
-pub async fn run_daemon(log_file: Option<PathBuf>, session_override: Option<String>) -> Result<()> {
+pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
     let started_at = *DAEMON_START.get_or_init(Instant::now);
     init_logging_and_stdio(&log_file)?;
 
@@ -412,23 +359,17 @@ pub async fn run_daemon(log_file: Option<PathBuf>, session_override: Option<Stri
     crate::memory::index::install_index_writer();
     validate_and_init_config(&startup_config)?;
 
-    let initial_session =
-        resolve_initial_tmux_session(&startup_config, session_override.as_deref()).await;
     log_event(
         "daemon_start",
         serde_json::json!({
             "version": env!("CARGO_PKG_VERSION"),
-            "session": initial_session.as_deref().unwrap_or(""),
             "socket":  default_socket_path().display().to_string(),
         }),
     );
 
-    let cache = Arc::new(SessionCache::new(initial_session.as_deref().unwrap_or("")));
     let shells = adopt_shells_and_sandboxes(startup_config.sandbox.enabled);
-    seed_initial_viewport(&cache, &initial_session).await;
 
     let shutdown: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-    spawn_cache_poller_task(Arc::clone(&shutdown), Arc::clone(&cache));
 
     let sessions: SessionStore = SessionStore::new();
     crate::daemon::notice_sinks::replay_alert_registry(crate::webhook::alert_registry());
@@ -452,74 +393,17 @@ pub async fn run_daemon(log_file: Option<PathBuf>, session_override: Option<Stri
         crate::daemon::session::global_presence().clone(),
         shells,
         schedule_store,
-        cache,
         crate::bus::global().clone(),
         crate::webhook::alert_registry().clone(),
         crate::daemon::stats::global().clone(),
         started_at,
     );
 
-    spawn_scheduler_task(
-        Arc::clone(&shutdown),
-        Arc::clone(&state),
-        initial_session.unwrap_or_default(),
-    );
+    spawn_scheduler_task(Arc::clone(&shutdown), Arc::clone(&state));
     spawn_webhook_task(Arc::clone(&shutdown), Arc::clone(&state), &startup_config).await?;
     spawn_session_counters_task(Arc::clone(&shutdown), Arc::clone(&state));
     spawn_program_notices_task(Arc::clone(&shutdown));
     spawn_session_cleanup_task(Arc::clone(&shutdown), Arc::clone(&state), log_file);
 
     bind_and_serve_ipc(state, shutdown).await
-}
-
-/// Whether the daemon should use tmux when launched outside it: an empty
-/// (or all-whitespace) session name, from `--session` or `[daemon]
-/// tmux_session`, means no tmux at all.
-pub(super) fn tmux_wanted(session_override: Option<&str>, configured: &str) -> bool {
-    !session_override.unwrap_or(configured).trim().is_empty()
-}
-
-/// Resolve the session the daemon adopts at startup — never creates one.
-fn startup_session(inside: Option<String>, configured: &str, exists: bool) -> Option<String> {
-    if let Some(name) = inside {
-        return Some(name);
-    }
-    if !configured.trim().is_empty() && exists {
-        return Some(configured.trim().to_string());
-    }
-    None
-}
-
-#[cfg(test)]
-mod startup_session_tests {
-    use super::startup_session;
-
-    #[test]
-    fn startup_session_never_creates() {
-        assert_eq!(
-            startup_session(Some("dev".to_string()), "other", false),
-            Some("dev".to_string()),
-            "inside tmux must adopt that session"
-        );
-        assert_eq!(
-            startup_session(None, "work", true),
-            Some("work".to_string()),
-            "a configured name that exists must be adopted"
-        );
-        assert_eq!(
-            startup_session(None, "work", false),
-            None,
-            "a configured name that does not exist must not be created"
-        );
-        assert_eq!(
-            startup_session(None, "", true),
-            None,
-            "an empty configured name means no tmux"
-        );
-        assert_eq!(
-            startup_session(None, "   ", true),
-            None,
-            "a whitespace-only configured name means no tmux"
-        );
-    }
 }

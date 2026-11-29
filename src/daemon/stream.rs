@@ -10,7 +10,6 @@ use crate::daemon::session::{
 use crate::daemon::utils::{log_event, send_response_split};
 use crate::ipc::Response;
 use crate::scheduler::ScheduleStore;
-use crate::tmux::cache::SessionCache;
 use anyhow::Result;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -84,7 +83,6 @@ pub struct ConversationLoopCtx<'a> {
     pub needs_compaction: bool,
     pub wants_background_compaction: bool,
     pub config: &'a Config,
-    pub cache: Arc<SessionCache>,
     pub sessions: SessionStore,
     pub schedule_store: Arc<ScheduleStore>,
     pub cost_attribution: CostAttribution,

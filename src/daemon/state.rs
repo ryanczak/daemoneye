@@ -9,7 +9,6 @@ use crate::daemon::session::{PresenceRegistry, SessionStore};
 use crate::daemon::stats::DaemonMetrics;
 use crate::scheduler::ScheduleStore;
 use crate::shell::ShellRegistry;
-use crate::tmux::cache::SessionCache;
 use crate::webhook::AlertRegistry;
 
 /// Consolidated runtime state for a DaemonEye daemon instance.
@@ -24,7 +23,6 @@ pub struct DaemonState {
     pub presence: PresenceRegistry,
     pub shells: ShellRegistry,
     pub schedules: Arc<ScheduleStore>,
-    pub tmux_cache: Arc<SessionCache>,
     pub bus: Arc<Bus>,
     pub alerts: AlertRegistry,
     pub metrics: Arc<DaemonMetrics>,
@@ -33,14 +31,12 @@ pub struct DaemonState {
 
 impl DaemonState {
     /// Construct a `DaemonState` from the daemon's initialized subsystems.
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         config: Arc<ConfigHandle>,
         sessions: SessionStore,
         presence: PresenceRegistry,
         shells: ShellRegistry,
         schedules: Arc<ScheduleStore>,
-        tmux_cache: Arc<SessionCache>,
         bus: Arc<Bus>,
         alerts: AlertRegistry,
         metrics: Arc<DaemonMetrics>,
@@ -52,7 +48,6 @@ impl DaemonState {
             presence,
             shells,
             schedules,
-            tmux_cache,
             bus,
             alerts,
             metrics,
@@ -69,7 +64,6 @@ impl DaemonState {
             presence: PresenceRegistry::new(),
             shells: ShellRegistry::default(),
             schedules: Arc::new(ScheduleStore::new_empty()),
-            tmux_cache: Arc::new(SessionCache::new("")),
             bus: Arc::new(Bus::new()),
             alerts: AlertRegistry::new(),
             metrics: Arc::new(DaemonMetrics::new()),

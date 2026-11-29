@@ -1,85 +1,4 @@
-use anyhow::Result;
-use std::collections::HashMap;
 use std::process::Command;
-
-/// Fetch the tmux session environment and return high-signal variables.
-///
-/// Only variables on the allowlist are returned.  Values are passed back
-/// as-is; callers should run them through `mask_sensitive` before sending to
-/// the AI.  Lines prefixed with `-` (unset variables) are skipped.
-pub fn session_environment(session: &str) -> Result<HashMap<String, String>> {
-    const ALLOWLIST: &[&str] = &[
-        // Cloud / infra
-        "AWS_PROFILE",
-        "AWS_DEFAULT_REGION",
-        "AWS_REGION",
-        "KUBECONFIG",
-        "KUBE_CONTEXT",
-        "KUBECTL_CONTEXT",
-        "VAULT_ADDR",
-        "DOCKER_HOST",
-        "DOCKER_CONTEXT",
-        // App environment tier
-        "ENVIRONMENT",
-        "APP_ENV",
-        "NODE_ENV",
-        "RAILS_ENV",
-        "RACK_ENV",
-        // Language runtimes
-        "VIRTUAL_ENV",
-        "CONDA_DEFAULT_ENV",
-        "GOPATH",
-        "GOENV",
-        "JAVA_HOME",
-        // Locale
-        "LANG",
-        "LC_ALL",
-    ];
-
-    let output = crate::process::bounded_output(Command::new("tmux").args([
-        "show-environment",
-        "-t",
-        session,
-    ]))?;
-
-    // Not a hard error if unavailable (e.g. session not found).
-    if !output.status.success() {
-        return Ok(HashMap::new());
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut env = HashMap::new();
-    for line in stdout.lines() {
-        if line.starts_with('-') {
-            continue; // variable unset in this session
-        }
-        if let Some(eq) = line.find('=') {
-            let key = &line[..eq];
-            let val = &line[eq + 1..];
-            if ALLOWLIST.contains(&key) {
-                env.insert(key.to_string(), val.to_string());
-            }
-        }
-    }
-    Ok(env)
-}
-
-/// Get the active pane ID in `#{pane_id}` format (e.g. `%5`).
-pub fn get_active_pane(session_name: &str) -> Result<String> {
-    let output = crate::process::bounded_output(Command::new("tmux").args([
-        "display-message",
-        "-t",
-        session_name,
-        "-p",
-        "#{pane_id}",
-    ]))?;
-
-    if !output.status.success() {
-        anyhow::bail!("Failed to get active pane for session '{}'", session_name);
-    }
-
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
 
 /// The client-side "am I in tmux / which session" decision, gated on the
 /// `$TMUX` environment value rather than on a tmux binary or server.
@@ -111,31 +30,6 @@ pub fn session_name_from_tmux_env(tmux_env: Option<&str>) -> Option<String> {
 /// would name *some other* session, which is not this client's session.
 pub fn current_session_name() -> Option<String> {
     session_name_from_tmux_env(std::env::var("TMUX").ok().as_deref())
-}
-
-/// Query the dimensions of the terminal client currently attached to `session`.
-///
-/// Returns `(width, height)` in columns × rows.  Returns `(0, 0)` when no
-/// client is attached or when tmux is unavailable — callers should treat
-/// `(0, 0)` as "unknown" and skip viewport-sensitive formatting.
-pub fn client_dimensions(session_name: &str) -> (u16, u16) {
-    let out = crate::process::bounded_output(Command::new("tmux").args([
-        "display-message",
-        "-t",
-        session_name,
-        "-p",
-        "#{client_width}\t#{client_height}",
-    ]));
-    let out = match out {
-        Ok(o) if o.status.success() => o,
-        _ => return (0, 0),
-    };
-    let s = String::from_utf8_lossy(&out.stdout);
-    let s = s.trim();
-    let mut parts = s.splitn(2, '\t');
-    let w = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-    let h = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-    (w, h)
 }
 
 /// Whether the attached tmux client can receive 24-bit color escapes.
@@ -222,13 +116,6 @@ fn terminfo_advertises_rgb(infocmp_output: &str) -> bool {
     infocmp_output.split([',', '\n']).map(str::trim).any(|cap| {
         cap == "Tc" || cap == "RGB" || cap.starts_with("setrgbf") || cap.starts_with("setrgbb")
     })
-}
-
-/// Return `true` if a tmux session with this name currently exists.
-pub fn session_exists(name: &str) -> bool {
-    crate::process::bounded_output(Command::new("tmux").args(["has-session", "-t", name]))
-        .map(|o| o.status.success())
-        .unwrap_or(false)
 }
 
 /// Set the pane-local `allow-passthrough` option, or unset it when `on` is

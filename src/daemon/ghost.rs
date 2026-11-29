@@ -16,7 +16,6 @@ use crate::daemon::utils::daemon_hostname;
 use crate::runbook::Runbook;
 use crate::scheduler::ScheduleStore;
 use crate::sys_context::get_or_init_sys_context;
-use crate::tmux::cache::SessionCache;
 
 mod prompt;
 mod turn;
@@ -454,7 +453,6 @@ pub async fn trigger_ghost_turn(
     session_id: &str,
     sessions: &SessionStore,
     config: &Config,
-    cache: &Arc<SessionCache>,
     schedule_store: &Arc<ScheduleStore>,
 ) -> Result<()> {
     // The concurrency slot `start_session_with_config` claimed is held from
@@ -496,7 +494,6 @@ pub async fn trigger_ghost_turn(
         session_id,
         sessions,
         config,
-        cache,
         schedule_store,
         &run_id,
         &cancel_signal,

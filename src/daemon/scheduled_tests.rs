@@ -570,7 +570,7 @@ fn test_job(name: &str, action: ActionOn, id: &str) -> ScheduledJob {
 }
 
 #[test]
-fn due_jobs_for_tick_ignores_an_empty_session() {
+fn due_jobs_for_tick_returns_due_jobs() {
     let job = test_job(
         "tick-job",
         ActionOn::Script("noop".to_string()),
@@ -578,12 +578,8 @@ fn due_jobs_for_tick_ignores_an_empty_session() {
     );
     let store = ScheduleStore::new_empty();
     store.add(job.clone()).expect("the store accepts the job");
-    let due = due_jobs_for_tick(&store, "");
-    assert_eq!(
-        due.len(),
-        1,
-        "an empty session name must not hold jobs back"
-    );
+    let due = due_jobs_for_tick(&store);
+    assert_eq!(due.len(), 1, "the due job must come back from the tick");
     assert_eq!(due[0].id, "job-due-1");
 }
 
@@ -821,16 +817,8 @@ async fn run_scheduled_job_inner_propagates_watchdog_budget_refusal() {
 
     let _spend = crate::daemon::spend::TestSpendGuard::set(3.0);
     let (bus, _journal) = recording_bus();
-    let refusal = run_scheduled_job_inner(
-        job,
-        Arc::clone(&store),
-        String::new(),
-        SessionStore::new(),
-        config,
-        Arc::new(crate::tmux::cache::SessionCache::new("")),
-        &bus,
-    )
-    .await;
+    let refusal =
+        run_scheduled_job_inner(job, Arc::clone(&store), SessionStore::new(), config, &bus).await;
 
     let expected = crate::daemon::spend::refusal_message(3.0, 2.0);
     assert_eq!(

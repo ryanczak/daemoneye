@@ -17,7 +17,6 @@ pub(super) async fn do_ghost_turn(
     session_id: &str,
     sessions: &SessionStore,
     config: &Config,
-    cache: &Arc<SessionCache>,
     schedule_store: &Arc<ScheduleStore>,
     run_id: &RunId,
     cancel: &crate::daemon::run::RunCancelSignal,
@@ -121,7 +120,6 @@ pub(super) async fn do_ghost_turn(
             &pending_calls,
             sessions,
             config,
-            cache,
             schedule_store,
             metrics,
         )

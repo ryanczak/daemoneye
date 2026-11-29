@@ -10,7 +10,7 @@ M41 Correctness & reliability
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
 **Active phase:** M42 phase 03d, tmux-poller
-([`phase-03d-tmux-poller.md`](milestones/M42-performance/phase-03d-tmux-poller.md)), todo.
+([`phase-03d-tmux-poller.md`](milestones/M42-performance/phase-03d-tmux-poller.md)), in-progress.
 Phase 03c, tmux-context
 ([`phase-03c-tmux-context.md`](milestones/M42-performance/phase-03c-tmux-context.md)),
 is done (bounced once on bug-03c-1; architect takeover).

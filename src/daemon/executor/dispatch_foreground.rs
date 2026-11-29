@@ -710,7 +710,6 @@ mod approved_path_tests {
                 sessions: &store,
                 shells: crate::shell::registry(),
             },
-            &Arc::new(SessionCache::new("home")),
             &Arc::new(ScheduleStore::new_empty()),
         )
         .await

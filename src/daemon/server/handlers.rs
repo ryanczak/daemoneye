@@ -9,7 +9,6 @@ use crate::daemon::utils::*;
 use crate::ipc::Response;
 use crate::runbook::load_runbook;
 use crate::scheduler::ScheduleStore;
-use crate::tmux::cache::SessionCache;
 use anyhow::Result;
 use libc;
 use std::sync::Arc;
@@ -387,7 +386,6 @@ where
 /// its `Ok`, so the reply must not sit behind it.
 pub(super) async fn handle_resume_run<W>(
     tx: &mut W,
-    cache: &Arc<SessionCache>,
     sessions: &SessionStore,
     schedule_store: &Arc<ScheduleStore>,
     config: &Config,
@@ -467,13 +465,11 @@ where
             )
             .await?;
             send_response_split(tx, Response::Ok).await?;
-            let cache = Arc::clone(cache);
             let schedule_store = Arc::clone(schedule_store);
             let sessions = sessions.clone();
             let config = config.clone();
             tokio::spawn(async move {
-                if let Err(e) =
-                    trigger_ghost_turn(&sid, &sessions, &config, &cache, &schedule_store).await
+                if let Err(e) = trigger_ghost_turn(&sid, &sessions, &config, &schedule_store).await
                 {
                     log::error!("resumed ghost turn failed for {sid}: {e}");
                 }

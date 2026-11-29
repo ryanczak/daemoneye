@@ -8,7 +8,6 @@ use crate::daemon::stream;
 use crate::daemon::utils::*;
 use crate::ipc::Response;
 use crate::scheduler::ScheduleStore;
-use crate::tmux::cache::SessionCache;
 use anyhow::Result;
 use std::sync::Arc;
 use tokio::io::{AsyncBufRead, AsyncWrite};
@@ -29,7 +28,6 @@ pub(super) struct AskRequest {
 }
 
 pub(super) struct AskContext<'a> {
-    pub cache: Arc<SessionCache>,
     pub sessions: &'a SessionStore,
     pub schedule_store: Arc<ScheduleStore>,
     pub config: &'a Config,
@@ -46,7 +44,6 @@ where
     R: AsyncBufRead + Unpin,
 {
     let AskContext {
-        cache,
         sessions,
         schedule_store,
         config,
@@ -57,7 +54,7 @@ where
         .as_deref()
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
-        .unwrap_or_else(|| config.daemon.tmux_session.clone());
+        .unwrap_or_default();
 
     let AskSessionState {
         mut messages,
@@ -132,7 +129,6 @@ where
     } = assemble_ask_prompts(
         &req,
         sessions,
-        &cache,
         config,
         is_first_turn,
         is_ghost_session,
@@ -174,7 +170,6 @@ where
         needs_compaction: compaction.needs_compaction,
         wants_background_compaction: compaction.wants_background_compaction,
         config,
-        cache,
         sessions: sessions.clone(),
         schedule_store,
         cost_attribution,

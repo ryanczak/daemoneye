@@ -20,8 +20,7 @@ enum Commands {
         /// Log to the console instead of a file (useful for troubleshooting)
         #[arg(long)]
         console: bool,
-        /// Override the tmux session name from config.toml [daemon] tmux_session.
-        /// Useful for testing or running multiple daemon instances.
+        /// Ignored (deprecated): the daemon no longer observes tmux
         #[arg(long, value_name = "NAME")]
         session: Option<String>,
     },
@@ -427,7 +426,12 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
             } else {
                 Some(log_file.unwrap_or_else(config::default_log_path))
             };
-            if let Err(e) = daemon::run_daemon(log_file, session).await {
+            if session.is_some() {
+                eprintln!(
+                    "daemoneye: --session is ignored (deprecated): the daemon no longer observes tmux"
+                );
+            }
+            if let Err(e) = daemon::run_daemon(log_file).await {
                 daemon::ready::report_failure(&e.to_string());
                 return Err(e);
             }

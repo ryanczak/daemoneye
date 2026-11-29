@@ -476,30 +476,34 @@ impl Default for ApprovalsConfig {
     }
 }
 
-/// Daemon startup and session management configuration.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+/// Daemon startup configuration.
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
 pub struct DaemonConfig {
-    /// Name of an existing tmux session the daemon observes when launched
-    /// outside tmux. The daemon never creates it.
-    ///
-    /// When launched inside tmux, the current session is used and this setting
-    /// is ignored. `""` means no tmux at all.
-    ///
-    /// Default: `"daemoneye"`.
-    #[serde(default = "default_tmux_session")]
-    pub tmux_session: String,
+    /// Deprecated and ignored: the daemon no longer observes tmux. Kept for
+    /// one release so existing `config.toml` files still load; a set value
+    /// logs one warning.
+    #[serde(default)]
+    pub tmux_session: Option<String>,
 }
 
-fn default_tmux_session() -> String {
-    "daemoneye".to_string()
-}
-
-impl Default for DaemonConfig {
-    fn default() -> Self {
-        Self {
-            tmux_session: default_tmux_session(),
+impl DaemonConfig {
+    /// Warn about the ignored tmux session setting. Never panics and never
+    /// returns a value; the pure [`tmux_session_warning`] carries the text.
+    pub fn validate(&self) {
+        if let Some(warning) = tmux_session_warning(self) {
+            log::warn!("{warning}");
         }
     }
+}
+
+/// The one-line warning for a configured `[daemon] tmux_session`, or `None`
+/// when nothing is configured. Pure, so a test can assert on it.
+pub fn tmux_session_warning(config: &DaemonConfig) -> Option<String> {
+    config.tmux_session.as_ref().map(|_| {
+        "[daemon] tmux_session is ignored: the daemon no longer observes tmux. \
+         Delete the line."
+            .to_string()
+    })
 }
 
 /// Daemon-wide limits for autonomous Ghost Shells.

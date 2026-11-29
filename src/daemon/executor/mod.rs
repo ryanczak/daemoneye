@@ -40,7 +40,6 @@ use crate::daemon::utils::send_response_split;
 use crate::ipc::{APPROVAL_TIMEOUT, Request, Response};
 use crate::scheduler::ScheduleStore;
 use crate::shell::Owner;
-use crate::tmux::cache::SessionCache;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -406,7 +405,6 @@ pub async fn execute_tool_call<W, R>(
     tx: &mut W,
     rx: &mut R,
     ctx: SessionCtx<'_>,
-    cache: &Arc<SessionCache>,
     schedule_store: &Arc<ScheduleStore>,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -464,7 +462,7 @@ where
     }
     let tool_start = Instant::now();
 
-    let outcome = route::route(call, tx, rx, ctx, cache, schedule_store, snap).await?;
+    let outcome = route::route(call, tx, rx, ctx, schedule_store, snap).await?;
 
     if emit_feedback {
         let (ok, detail) = tool_outcome_detail(&outcome);
@@ -1185,7 +1183,6 @@ mod tests {
                 sessions: &store,
                 shells: &reg,
             },
-            &Arc::new(SessionCache::new("home")),
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
         .await
@@ -1244,7 +1241,6 @@ mod tests {
                 sessions: &store,
                 shells: &reg,
             },
-            &Arc::new(SessionCache::new("home")),
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
         .await

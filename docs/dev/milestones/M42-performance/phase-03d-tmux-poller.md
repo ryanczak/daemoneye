@@ -1,7 +1,7 @@
 # Phase 03d — tmux poller: the daemon stops polling tmux
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 03c (done)
 **Estimated diff:** ~−900 lines (about 600 of them production)
@@ -272,3 +272,108 @@ under 300.
 ## Update Log
 
 <!-- entries appended below this line -->
+### Update — 2026-11-29 06:30 (started)
+
+Status flipped to `in-progress` in this doc, the milestone README and `docs/dev/NEXT.md`.
+
+**Task breakdown:**
+
+1. **Break down.** This entry.
+2. **Delete the threaded cache.** Remove `tmux_cache` from `DaemonState`
+   (`src/daemon/state.rs`), then run `cargo build --all-targets` and remove each
+   `cache` parameter it names and its callers' arguments, working outward from
+   `state.rs` (executor route/dispatch, ghost, ghost/turn*, scheduled,
+   scheduled_tests, webhook server/trigger, server handlers/ask/ask_helpers/
+   stream) and deleting each `SessionCache::new` fixture site
+   (tests/integration.rs ×4, tests/isolation.rs ×2, scheduled_tests, the rest).
+3. **Delete the startup pick and the poller.** `resolve_initial_tmux_session`,
+   `seed_initial_viewport`, `tmux_wanted`, `startup_session` (+ their tests) in
+   `src/daemon/startup.rs`; `spawn_cache_poller_task` in
+   `src/daemon/startup_tasks.rs`; fix startup's module doc and `run_daemon`'s
+   step list.
+4. **Delete the cache sources.** `src/tmux/cache.rs`, `cache_tests.rs`,
+   `window.rs` and their `mod` lines; the dead helpers in `pane.rs`
+   (`RichPaneInfo`, `list_panes_detailed`) and `session.rs`
+   (`session_exists`, `client_dimensions`).
+5. **Delete the daemon predicates.** `detect_session`, the four
+   `*_WINDOW_PREFIX` constants, `is_daemon_window`, `is_ghost_window`,
+   `is_targetable_pane` (+ their tests) in `src/daemon/mod.rs`.
+6. **Warn-and-ignore config.** `[daemon] tmux_session` → `Option<String>`
+   defaulting to `None`, with `DaemonConfig::validate()` modelled on
+   `ExecutionConfig::validate`, called beside `startup_config.execution.validate()`;
+   pure `tmux_session_warning(&DaemonConfig) -> Option<String>` helper plus a
+   test (warns on `Some`, silent on `None`); `ask.rs` falls back to
+   `.unwrap_or_default()`; `--session` help text changed, `session_override`
+   dropped, one `warn!` in `main`; setup.rs comment line removed.
+7. **Docs.** CLAUDE.md (invariants bullet, key-files rows, ghost-conventions
+   bullet), README.md (CLI row, config-table row, commented config line,
+   "Outside tmux" bullet).
+8. **Meet the acceptance criteria.** Run each acceptance-command once; check off
+   every item.
+9. **Capture the evidence.** Four gates in four separate tool calls, pasted into
+   a new Update Log entry; commit.
+### Update — 2026-11-29 07:00 (end-to-end verification)
+
+**Gates** (each run once, four separate tool calls):
+
+`cargo fmt --all` — ran before staging; clean.
+
+`cargo build`:
+```
+   Compiling daemoneye v2.13.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 20.53s
+```
+
+`cargo clippy --all-targets --all-features -- -D warnings`:
+```
+    Checking daemoneye v2.13.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 26.01s
+```
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+```
+test result: ok. 3263 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 137.28s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.36s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.37s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+**Acceptance criteria:**
+
+- Dead-symbol grep prints nothing (exit 1, no lines):
+  `grep -rnwE 'SessionCache|PaneState|RichPaneInfo|list_panes_detailed|tmux_cache|spawn_cache_poller_task|resolve_initial_tmux_session|seed_initial_viewport|tmux_wanted|startup_session|detect_session|is_daemon_window|is_ghost_window|is_targetable_pane|client_dimensions|set_client_size|bell_recovery' src tests`
+- `ls src/tmux/`: exactly `ansi.rs mod.rs pane.rs session.rs`.
+- **Exit criterion** — grep prints nothing (exit 1):
+  `grep -rn 'Command::new("tmux")\|crate::tmux::' src/daemon src/webhook src/scheduler.rs src/shell`
+  The daemon starts no tmux subprocess.
+- New warning tests pass:
+  - `config::tests::tmux_session_warning_warns_on_some_and_stays_silent_on_none`
+  - `config::tests::daemon_config_defaults_to_no_tmux_session`
+  - `config::tests::daemon_config_loads_a_configured_tmux_session_as_ignored`
+- **Test-count delta:** lib suite 3270 → 3263 (−7 net). Deleted-by-group:
+  - `startup_session_never_creates` (1);
+  - the D6 window-predicate group `an_empty_session_name_means_no_tmux`,
+    `is_daemon_window_matches_all_five_prefixes`,
+    `is_daemon_window_rejects_user_windows`,
+    `is_ghost_window_matches_only_ghost_prefixes`,
+    `is_targetable_pane_excludes_daemon_and_chat`,
+    `is_targetable_pane_with_no_chat_pane` (6);
+  - the `SessionCache` unit group `is_home_pane_rejects_foreign_session_pane`,
+    `evict_missing_removes_closed_panes`,
+    `evict_missing_ignores_empty_snapshot` (3, lived in the deleted
+    `src/tmux/cache_tests.rs`);
+  - renamed, not deleted: `due_jobs_for_tick_ignores_an_empty_session` →
+    `due_jobs_for_tick_returns_due_jobs`.
+  Added: the three tmux_session-warning tests above.
+  Reconciled: 3270 − 1 − 6 − 3 + 3 = 3263. ✔
+- `tests/isolation.rs`: 13 passed (unchanged count), `tests/integration.rs`:
+  45 passed (unchanged count). `tests/tmux_read_only.rs`: 8 passed; it named
+  no deleted item, so it was not edited.
+- `git diff --stat` names only the phase doc's closed file list.
+- No new `unwrap()` / `expect()` / `panic!` / `#[allow]` in production code.

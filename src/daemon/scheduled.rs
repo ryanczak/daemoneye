@@ -208,12 +208,8 @@ async fn fail_job_terminal(
     notify_job_result(bus, failure_notice(job, &reason)).await;
 }
 
-/// Jobs due this tick, whatever the daemon's adopted session name is.
-///
-/// An empty session name is normal: the daemon can run without any chat
-/// client connected, and script/ghost jobs fire anyway (a live rehearsal on
-/// pinky proved the webhook ghost path does).
-pub(crate) fn due_jobs_for_tick(store: &ScheduleStore, _session: &str) -> Vec<ScheduledJob> {
+/// Jobs due this tick.
+pub(crate) fn due_jobs_for_tick(store: &ScheduleStore) -> Vec<ScheduledJob> {
     store.take_due()
 }
 
@@ -255,7 +251,6 @@ fn scheduled_finished_record(
 ///   refuses to fire, with a logged reason and a failure notification.
 pub async fn run_scheduled_job(
     job: ScheduledJob,
-    session: String,
     state: &Arc<crate::daemon::DaemonState>,
 ) -> Result<(), String> {
     let job_id = job.id.clone();
@@ -273,10 +268,8 @@ pub async fn run_scheduled_job(
     let refusal = run_scheduled_job_inner(
         job,
         Arc::clone(&state.schedules),
-        session,
         state.sessions.clone(),
         config,
-        Arc::clone(&state.tmux_cache),
         &state.bus,
     )
     .await;
@@ -300,17 +293,15 @@ pub async fn run_scheduled_job(
 async fn run_scheduled_job_inner(
     job: ScheduledJob,
     store: Arc<ScheduleStore>,
-    _session: String,
     sessions: SessionStore,
     config: Config,
-    cache: Arc<crate::tmux::cache::SessionCache>,
     bus: &crate::bus::Bus,
 ) -> Option<String> {
     crate::daemon::stats::inc_schedules_executed();
 
     // Ghost-mode: hand off entirely to the ghost shell infrastructure.
     if let ActionOn::Ghost { runbook: rb_name } = &job.action {
-        run_scheduled_ghost_job(&job, rb_name, &store, &sessions, &config, &cache, bus).await;
+        run_scheduled_ghost_job(&job, rb_name, &store, &sessions, &config, bus).await;
         return None;
     }
 
@@ -377,7 +368,6 @@ async fn run_scheduled_ghost_job(
     store: &Arc<ScheduleStore>,
     sessions: &SessionStore,
     config: &Config,
-    cache: &Arc<crate::tmux::cache::SessionCache>,
     bus: &crate::bus::Bus,
 ) {
     let Some(slot) = reserve_ghost_slot(config) else {
@@ -466,7 +456,7 @@ async fn run_scheduled_ghost_job(
             job.name, session_log
         ),
     );
-    match trigger_ghost_turn(&sid, sessions, config, cache, &Arc::clone(store)).await {
+    match trigger_ghost_turn(&sid, sessions, config, &Arc::clone(store)).await {
         Ok(()) => {
             publish_ghost_event(
                 bus,

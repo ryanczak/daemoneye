@@ -1,6 +1,6 @@
-//! Background supervisor tasks spawned by `run_daemon`: cache polling,
-//! scheduler ticks, webhook server, session counters, OSC 7501 program
-//! notices, and periodic session/artifact/sandbox cleanup.
+//! Background supervisor tasks spawned by `run_daemon`: scheduler ticks,
+//! webhook server, session counters, OSC 7501 program notices, and periodic
+//! session/artifact/sandbox cleanup.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -11,47 +11,20 @@ use anyhow::Result;
 
 use crate::config::Config;
 use crate::daemon::scheduled::run_scheduled_job;
-use crate::daemon::utils::log_event;
 use crate::daemon::{DaemonState, scheduled, supervise};
-use crate::tmux::cache::SessionCache;
 
-pub(super) fn spawn_cache_poller_task(shutdown: Arc<AtomicBool>, cache: Arc<SessionCache>) {
-    log::info!("Cache poller started");
-    tokio::spawn(supervise("cache-poller", shutdown, move || {
-        let c = Arc::clone(&cache);
-        async move {
-            loop {
-                if let Err(e) = c.refresh() {
-                    log::warn!("Failed to refresh tmux cache: {}", e);
-                    log_event(
-                        "cache_refresh_error",
-                        serde_json::json!({ "error": e.to_string() }),
-                    );
-                }
-                tokio::time::sleep(Duration::from_secs(2)).await;
-            }
-        }
-    }));
-}
-
-pub(super) fn spawn_scheduler_task(
-    shutdown: Arc<AtomicBool>,
-    state: Arc<DaemonState>,
-    initial_session: String,
-) {
+pub(super) fn spawn_scheduler_task(shutdown: Arc<AtomicBool>, state: Arc<DaemonState>) {
     tokio::spawn(supervise("scheduler", shutdown, move || {
         let state_sched = Arc::clone(&state);
-        let sn = initial_session.clone();
         async move {
             let mut tick = tokio::time::interval(Duration::from_secs(1));
             loop {
                 tick.tick().await;
-                let due = scheduled::due_jobs_for_tick(&state_sched.schedules, &sn);
+                let due = scheduled::due_jobs_for_tick(&state_sched.schedules);
                 for job in due {
                     let state2 = Arc::clone(&state_sched);
-                    let sn2 = sn.clone();
                     tokio::spawn(async move {
-                        let _ = run_scheduled_job(job, sn2, &state2).await;
+                        let _ = run_scheduled_job(job, &state2).await;
                     });
                 }
             }

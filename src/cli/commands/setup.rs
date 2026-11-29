@@ -200,16 +200,6 @@ WantedBy=default.target
     println!("# If you already have a bind-key that uses the bare name 'daemoneye',");
     println!("# replace it with the full path above — the tmux session may not");
     println!("# inherit ~/.cargo/bin in its PATH.");
-
-    println!();
-    println!("# ── Server / systemd use ────────────────────────────────────────────────────");
-    println!("# When running as a systemd user service, add to ~/.daemoneye/etc/config.toml:");
-    println!("#");
-    println!("#   [daemon]");
-    println!("#   tmux_session = \"daemoneye\"   # session the daemon creates at startup");
-    println!("#");
-    println!("# The daemon will create the session automatically and `daemoneye chat`");
-    println!("# will attach to it when run from outside tmux.");
 }
 
 /// Run `daemoneye setup`.

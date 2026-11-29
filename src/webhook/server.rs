@@ -51,7 +51,6 @@ pub struct WebhookState {
     /// through `current()` and take one snapshot per code path.
     pub config: Arc<crate::config::ConfigHandle>,
     pub sessions: SessionStore,
-    pub cache: Arc<crate::tmux::cache::SessionCache>,
     pub schedule_store: Arc<crate::scheduler::ScheduleStore>,
     /// The notice bus the producers publish on. Production passes
     /// [`crate::bus::global`]; a test passes [`crate::daemon::notice_sinks::test_bus`]
@@ -287,7 +286,6 @@ pub async fn serve(
     let state = Arc::new(WebhookState {
         config: Arc::clone(&daemon.config),
         sessions: daemon.sessions.clone(),
-        cache: Arc::clone(&daemon.tmux_cache),
         schedule_store: Arc::clone(&daemon.schedules),
         bus: Arc::clone(&daemon.bus),
         dedup: Mutex::new(HashMap::new()),
@@ -586,7 +584,6 @@ mod tests {
         WebhookState {
             config: std::sync::Arc::new(crate::config::ConfigHandle::new(Config::default())),
             sessions: SessionStore::new(),
-            cache: Arc::new(crate::tmux::cache::SessionCache::new("unused")), // unused in these tests
             schedule_store: Arc::new(crate::scheduler::ScheduleStore::new_empty()),
             bus: crate::bus::global().clone(),
             dedup: Mutex::new(HashMap::new()),
@@ -601,7 +598,6 @@ mod tests {
         WebhookState {
             config,
             sessions: SessionStore::new(),
-            cache: Arc::new(crate::tmux::cache::SessionCache::new("unused")),
             schedule_store: Arc::new(crate::scheduler::ScheduleStore::new_empty()),
             bus: crate::bus::global().clone(),
             dedup: Mutex::new(HashMap::new()),
