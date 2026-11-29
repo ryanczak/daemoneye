@@ -79,7 +79,7 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
 | #  | Phase | Ledger | Status |
 |----|-------|--------|--------|
 | 01 | sqlite-wal — WAL, `synchronous=NORMAL`, `busy_timeout`; `open_and_reconcile_if_empty` drops its connection before reconciling, and a failed reconcile can retry | P2 | done (escalated) |
-| 02 | event-log-writer — `log_event` and the FTS writes go through one background writer; `append_archive_message` takes its offset from the write, not a prior `metadata()` | P3 | todo |
+| 02 | event-log-writer — `log_event` and the FTS writes go through one background writer; `append_archive_message` takes its offset from the write, not a prior `metadata()` | P3 | todo (drafted) |
 | 03 | tmux-cache-offload — `SessionCache::refresh` runs off the workers and skips `capture_pane` for an unchanged pane; `get_pane_remote_host` reads the cache; `bounded_output` waits without spawning a thread pair per call | P1 | todo |
 | 04 | lock-order-bus — `Bus::publish` stops holding `publish_lock` and `subscribers` across inline sink I/O; the documented lock order is enforced | P4 | todo |
 | 05 | lock-scope-rest — `attach_brief_for`, `spend::LEDGER`, webhook dedup, `ShellRegistry` and `handle_set_pane` release their locks before disk I/O | P4 | todo |
