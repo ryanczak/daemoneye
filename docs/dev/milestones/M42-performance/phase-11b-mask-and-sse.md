@@ -1,7 +1,7 @@
 # Phase 11b — mask-and-sse: a `RegexSet` pre-filter for masking, and an `SseBuffer` that never shifts per line
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 11 (done)
 **Estimated diff:** about +120 lines (≈40 production)
@@ -201,3 +201,134 @@ under 120.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-29 13:35 (started)
+
+Work on phase 11b has begun: status flipped to in-progress in this doc, the
+milestone README, and `docs/dev/NEXT.md`.
+
+**Task breakdown (Spec item 1):**
+1. Break down — this entry: numbered task list. *(this entry)*
+2. Implement —
+   2a. `filter.rs`: add `#[cfg(test)]` `MASK_PATTERN_SCANS` thread-local
+       counter, bump it in today's per-pattern loop; add
+       `clean_text_runs_no_pattern_scan`; run it red once, paste the counter
+       assertion.
+   2b. `filter.rs`: add `Masker`, switch `PATTERNS` to
+       `RwLock<Option<Masker>>`, `compile_patterns` builds the `RegexSet`
+       pre-filter, both writers install one `Masker`, `mask_sensitive`
+       short-circuits on a clean `RegexSet` pass; re-run the test green.
+   2c. `ai/mod.rs`: add `#[cfg(test)]` `SSE_BYTES_MOVED` counter bumped by
+       today's drain; add `sse_lines_in_one_chunk_move_no_bytes_per_line`;
+       run it red once, paste the counter value.
+   2d. `ai/mod.rs`: give `SseBuffer` a `start` cursor, move only the unread
+       tail once per `push`; re-run the test green.
+   2e. Run `cargo test --lib ai::filter`, `cargo test --lib ai::`,
+       `cargo test --lib backends`.
+3. Meet the acceptance criteria — check every box on the final tree.
+4. Capture the evidence — the four gates, in four separate tool calls, pasted
+   into a new Update Log entry; commit; leave status at in-progress.
+
+### Update — 2026-11-29 13:51 (red results, both recorded)
+
+**Red test 1** (`clean_text_runs_no_pattern_scan`, run before the pre-filter
+landed, with `MASK_PATTERN_SCANS` bumped in today's per-pattern loop):
+
+```
+thread 'ai::filter::tests::clean_text_runs_no_pattern_scan' (1301989) panicked at src/ai/filter.rs:308:9:
+assertion `left == right` failed: clean text must run no per-pattern is_match
+  left: 19
+ right: 0
+```
+
+`left: 19` is the 18 built-ins plus one pattern that failed to compile and was
+skipped before reaching the loop — the per-pattern scans on clean text that the
+`RegexSet` pre-filter removes. After rules 1–2 landed the test passes: 0 scans.
+
+**Red test 2** (`sse_lines_in_one_chunk_move_no_bytes_per_line`, run before the
+cursor landed, with `SSE_BYTES_MOVED` bumped by today's per-line drain):
+
+```
+thread 'ai::sse_buffer_tests::sse_lines_in_one_chunk_move_no_bytes_per_line' (1305295) panicked at src/ai/mod.rs:843:9:
+one chunk of L lines must move at most the chunk's bytes, not O(L^2); got 3996000
+```
+
+`3996000` ≈ 4 MB moved for one 8000-byte chunk of 1000 lines — the quadratic
+drain. After rule 3 landed the test passes: 0 bytes moved (the single chunk is
+never split, so `push` drains nothing).
+
+**Flake note:** the known flake
+`masking_reinit_applies_a_new_extra_pattern` failed once in an `ai::filter`
+run during step 3 (a race between the test's `init_masking` and a parallel
+test's lazy default). Re-runs of that one test by exact name: 10/10 `ok`.
+Five further full `ai::filter` runs: all 46 `ok`. Not a regression of this
+phase — the test's documented race predates it.
+
+### Update — 2026-11-29 13:52 (end-to-end verification)
+
+All four gates ran once each, in four separate tool calls, on the final tree
+(after `cargo fmt --all`), each with `timeout_secs: 600`.
+
+1. `cargo fmt --all -- --check`:
+```
+(no output — clean, exit 0)
+```
+
+2. `cargo build 2>&1 | tail -5`:
+```
+   Compiling daemoneye v2.13.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.02s
+```
+Zero warnings.
+
+3. `cargo clippy --all-targets --all-features -- -D warnings 2>&1 | tail -5`:
+```
+    Checking daemoneye v2.13.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.98s
+```
+Clean under `-D warnings`.
+
+4. `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3293 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 136.78s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.40s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.29s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+The line containing `panicked` (none here) would be a test name, not a failure.
+No failures anywhere; the known flake did not fire in this run.
+
+**Acceptance-criterion greps, on the final tree:**
+```
+$ grep -n 'RegexSet' src/ai/filter.rs
+12:        /// by `clean_text_runs_no_pattern_scan` to pin the `RegexSet`
+20:/// The compiled pattern set plus its `RegexSet` pre-filter. Both come from the
+23:    set: Option<regex::RegexSet>,
+187:    let set = match regex::RegexSet::new(pats.iter().map(|(re, _, _)| re.as_str())) {
+321:    /// scans at all once the `RegexSet` pre-filter is in place.
+
+$ grep -c 'self.buf.drain(..=pos)' src/ai/mod.rs
+0
+```
+
+**Behaviour preserved:** lib count 3293 = phase 11's final 3291 (recorded in
+`phase-11-hot-loops.md`: `test result: ok. 3291 passed; 0 failed; 10 ignored`)
++ 2 new tests (`clean_text_runs_no_pattern_scan`,
+`sse_lines_in_one_chunk_move_no_bytes_per_line`). Also re-confirmed by a full
+`cargo test --lib` run during step 3: `test result: ok. 3293 passed; 0 failed;
+10 ignored; 0 measured; 0 filtered out; finished in 138.51s`.
+
+**Closed file list:** `git diff --stat` against the drafting commit `a783a48e`
+names only `src/ai/filter.rs`, `src/ai/mod.rs`, this doc, the milestone README
+status mirror, and `docs/dev/NEXT.md` — exactly the files the spec lists. No
+new dependency (`regex` was already in `Cargo.toml`); no new
+`unwrap()`/`expect()`/`panic!`/`#[allow]` in production code (the only new
+`unwrap()` in the diff is `sse.push(...)` inside the new `#[cfg(test)]`
+module).

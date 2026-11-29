@@ -4,10 +4,30 @@ use std::borrow::Cow;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[cfg(test)]
+mod mask_counters {
+    use std::cell::Cell;
+    thread_local! {
+        /// Counts per-pattern `is_match` calls in `mask_sensitive`'s loop; used
+        /// by `clean_text_runs_no_pattern_scan` to pin the `RegexSet`
+        /// pre-filter.
+        pub static MASK_PATTERN_SCANS: Cell<usize> = const { Cell::new(0) };
+    }
+}
+#[cfg(test)]
+use mask_counters::MASK_PATTERN_SCANS;
+
+/// The compiled pattern set plus its `RegexSet` pre-filter. Both come from the
+/// same `compile_patterns` call, so the set can never disagree with `pats`.
+pub struct Masker {
+    set: Option<regex::RegexSet>,
+    pats: Vec<(Regex, String, bool)>,
+}
+
 /// The compiled pattern set. An empty list means "not initialised yet" and
 /// `mask_sensitive` builds the built-ins on first use; `init_masking`
 /// replaces the whole list on every call, so a reload can re-apply it.
-static PATTERNS: RwLock<Option<Vec<(Regex, String, bool)>>> = RwLock::new(None);
+static PATTERNS: RwLock<Option<Masker>> = RwLock::new(None);
 
 // Per-type redaction counters (lifetime of the daemon process).
 static REDACT_AWS_KEY: AtomicUsize = AtomicUsize::new(0);
@@ -150,35 +170,42 @@ fn builtin_defs() -> &'static [(&'static str, &'static str)] {
 
 /// Compile built-in patterns plus any caller-supplied extras into a pattern list.
 /// Each entry is `(regex, replacement, is_user)` where `is_user` marks user-config patterns.
-fn compile_patterns(extra: &[String]) -> Vec<(Regex, String, bool)> {
-    let mut result = Vec::new();
+fn compile_patterns(extra: &[String]) -> Masker {
+    let mut pats: Vec<(Regex, String, bool)> = Vec::new();
     for (pat, rep) in builtin_defs() {
         match Regex::new(pat) {
-            Ok(re) => result.push((re, rep.to_string(), false)),
+            Ok(re) => pats.push((re, rep.to_string(), false)),
             Err(e) => log::warn!("Built-in masking pattern failed to compile: {e}"),
         }
     }
     for pat in extra {
         match Regex::new(pat) {
-            Ok(re) => result.push((re, "<REDACTED>".to_string(), true)),
+            Ok(re) => pats.push((re, "<REDACTED>".to_string(), true)),
             Err(e) => log::warn!("Invalid masking pattern ignored ({pat}): {e}"),
         }
     }
-    result
+    let set = match regex::RegexSet::new(pats.iter().map(|(re, _, _)| re.as_str())) {
+        Ok(set) => Some(set),
+        Err(e) => {
+            log::warn!("Masking pre-filter failed to build; masking without it: {e}");
+            None
+        }
+    };
+    Masker { set, pats }
 }
 
 /// Initialise the global pattern set with built-in patterns plus `extra_patterns`
 /// from the user's config. Callable on every reload: a later call replaces the
 /// whole set. If never called, only built-in patterns are used.
 pub fn init_masking(extra_patterns: &[String]) {
-    let compiled = compile_patterns(extra_patterns);
-    *PATTERNS.write().unwrap_or_log() = Some(compiled);
+    let masker = compile_patterns(extra_patterns);
+    *PATTERNS.write().unwrap_or_log() = Some(masker);
 }
 
 /// The live pattern set: whatever `init_masking` installed last, or the
 /// built-ins alone when it has never run. The read lock is dropped before any
 /// replacement runs, because matching does no I/O and cannot block the writer.
-fn patterns() -> std::sync::RwLockReadGuard<'static, Option<Vec<(Regex, String, bool)>>> {
+fn patterns() -> std::sync::RwLockReadGuard<'static, Option<Masker>> {
     // A never-initialised handle still masks with the built-ins, as the
     // OnceLock's `get_or_init` did. `init_masking` is what installs extras.
     if PATTERNS.read().unwrap_or_log().is_none() {
@@ -190,10 +217,18 @@ fn patterns() -> std::sync::RwLockReadGuard<'static, Option<Vec<(Regex, String, 
 /// Mask all known-sensitive patterns in `text` before it is sent to an AI API.
 pub fn mask_sensitive(text: &str) -> String {
     let guard = patterns();
-    let empty = Vec::new();
-    let pats = guard.as_ref().unwrap_or(&empty);
+    let Some(masker) = guard.as_ref() else {
+        return text.to_string();
+    };
+    if let Some(set) = &masker.set
+        && !set.is_match(text)
+    {
+        return text.to_string();
+    }
     let mut result: Cow<str> = Cow::Borrowed(text);
-    for (re, rep, is_user) in pats {
+    for (re, rep, is_user) in &masker.pats {
+        #[cfg(test)]
+        MASK_PATTERN_SCANS.with(|c| c.set(c.get() + 1));
         if re.is_match(&result) {
             let rep_str = rep.as_str();
             let counter = if *is_user {
@@ -255,17 +290,19 @@ pub fn mask_json_value(v: &mut serde_json::Value) {
 #[cfg(test)]
 mod tests {
     use super::{
-        REDACT_USER, compile_patterns, counter_for, mask_json_value, replace_all_expanding,
+        MASK_PATTERN_SCANS, REDACT_USER, compile_patterns, counter_for, mask_json_value,
+        mask_sensitive, replace_all_expanding,
     };
+    use std::cell::Cell;
     use std::sync::atomic::Ordering;
 
     /// Run the production replacement path over patterns compiled fresh
     /// (bypasses the global lock) so tests are isolated and can be run in any
     /// order without interfering with each other.
     fn mask(text: &str) -> String {
-        let pats = compile_patterns(&[]);
+        let masker = compile_patterns(&[]);
         let mut result: std::borrow::Cow<str> = std::borrow::Cow::Borrowed(text);
-        for (re, rep, is_user) in &pats {
+        for (re, rep, is_user) in &masker.pats {
             if re.is_match(&result) {
                 let rep_str = rep.as_str();
                 let counter = if *is_user {
@@ -278,6 +315,21 @@ mod tests {
             }
         }
         result.into_owned()
+    }
+
+    /// M42 phase-11b red test 1: clean text must not run the per-pattern
+    /// scans at all once the `RegexSet` pre-filter is in place.
+    #[test]
+    fn clean_text_runs_no_pattern_scan() {
+        MASK_PATTERN_SCANS.with(|c| c.set(0));
+        let text = "an ordinary sentence with nothing secret in it";
+        let out = mask_sensitive(text);
+        assert_eq!(out, text);
+        assert_eq!(
+            MASK_PATTERN_SCANS.with(Cell::get),
+            0,
+            "clean text must run no per-pattern is_match"
+        );
     }
 
     #[test]
@@ -359,10 +411,10 @@ mod tests {
 
     #[test]
     fn extra_user_pattern() {
-        let pats = compile_patterns(&["MYCO-[A-Z0-9]{8}".to_string()]);
+        let masker = compile_patterns(&["MYCO-[A-Z0-9]{8}".to_string()]);
         let mut result: std::borrow::Cow<str> =
             std::borrow::Cow::Borrowed("deploy key: MYCO-ABCD1234");
-        for (re, rep, _) in &pats {
+        for (re, rep, _) in &masker.pats {
             if re.is_match(&result) {
                 result =
                     std::borrow::Cow::Owned(re.replace_all(&result, rep.as_str()).into_owned());
@@ -374,9 +426,9 @@ mod tests {
     #[test]
     fn invalid_extra_pattern_is_ignored() {
         // Should not panic; just skips the bad pattern.
-        let pats = compile_patterns(&["[invalid".to_string()]);
+        let masker = compile_patterns(&["[invalid".to_string()]);
         // Built-in patterns should still be present.
-        assert!(!pats.is_empty());
+        assert!(!masker.pats.is_empty());
     }
 
     #[test]

@@ -12,6 +12,18 @@ use std::sync::{OnceLock, RwLock};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 
+#[cfg(test)]
+mod sse_counters {
+    use std::cell::Cell;
+    thread_local! {
+        /// Counts bytes moved by `SseBuffer`'s drains; used by
+        /// `sse_lines_in_one_chunk_move_no_bytes_per_line`.
+        pub static SSE_BYTES_MOVED: Cell<usize> = const { Cell::new(0) };
+    }
+}
+#[cfg(test)]
+use sse_counters::SSE_BYTES_MOVED;
+
 pub use filter::{mask_json_value, mask_sensitive};
 pub use types::{AiEvent, Message, PendingCall, TokenBreakdown, ToolResult};
 
@@ -157,16 +169,28 @@ pub(crate) fn stream_retry_backoff(attempt: u32) -> Duration {
 /// and skips `event:` lines, comments, and blanks.
 pub(crate) struct SseBuffer {
     buf: Vec<u8>,
+    /// First byte not yet consumed. Bytes before it are dead and are moved out
+    /// (once) by the next `push`, never per line.
+    start: usize,
 }
 
 impl SseBuffer {
     pub fn new() -> Self {
-        SseBuffer { buf: Vec::new() }
+        SseBuffer {
+            buf: Vec::new(),
+            start: 0,
+        }
     }
 
     /// Append one network chunk.  Errors if the buffer exceeds
     /// [`MAX_SSE_BUFFER_BYTES`] without a newline.
     pub fn push(&mut self, bytes: &[u8]) -> Result<()> {
+        if self.start > 0 {
+            self.buf.drain(..self.start);
+            #[cfg(test)]
+            SSE_BYTES_MOVED.with(|c| c.set(c.get() + self.start));
+            self.start = 0;
+        }
         self.buf.extend_from_slice(bytes);
         if self.buf.len() > MAX_SSE_BUFFER_BYTES {
             anyhow::bail!(
@@ -184,9 +208,9 @@ impl SseBuffer {
     /// split across two network chunks never becomes two U+FFFDs (B5).
     pub fn next_data(&mut self) -> Option<String> {
         loop {
-            let pos = self.buf.iter().position(|b| *b == b'\n')?;
-            let line_bytes: Vec<u8> = self.buf.drain(..=pos).collect();
-            let line = String::from_utf8_lossy(&line_bytes);
+            let rel = self.buf[self.start..].iter().position(|b| *b == b'\n')?;
+            let line = String::from_utf8_lossy(&self.buf[self.start..=self.start + rel]);
+            self.start += rel + 1;
             let line = line.trim();
             if let Some(rest) = line.strip_prefix("data:") {
                 return Some(rest.trim_start().to_string());
@@ -796,6 +820,27 @@ mod sse_buffer_tests {
         assert!(
             line.contains('\u{FFFD}'),
             "an invalid byte decodes to U+FFFD: {line:?}"
+        );
+    }
+
+    /// M42 phase-11b red test 2: one chunk of many lines must not move bytes
+    /// per line — with the old per-line drain this was about four million.
+    #[test]
+    fn sse_lines_in_one_chunk_move_no_bytes_per_line() {
+        use super::sse_counters::SSE_BYTES_MOVED;
+        let mut sse = SseBuffer::new();
+        let chunk = "data: x\n".repeat(1000);
+        assert_eq!(chunk.len(), 8000);
+        sse.push(chunk.as_bytes()).unwrap();
+        SSE_BYTES_MOVED.with(|c| c.set(0));
+        for _ in 0..1000 {
+            assert_eq!(sse.next_data().as_deref(), Some("x"));
+        }
+        assert!(sse.next_data().is_none(), "the 1001st call returns None");
+        let moved = SSE_BYTES_MOVED.with(std::cell::Cell::get);
+        assert!(
+            moved <= 8000,
+            "one chunk of L lines must move at most the chunk's bytes, not O(L^2); got {moved}"
         );
     }
 }
