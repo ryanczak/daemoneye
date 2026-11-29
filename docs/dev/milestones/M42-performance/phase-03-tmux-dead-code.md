@@ -1,7 +1,7 @@
 # Phase 03 — tmux dead code
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** the PE's tmux decision ([`tmux-reevaluation.md`](../../../design/tmux-reevaluation.md) § 8)
 **Estimated diff:** ~−400 lines (deletions; about 150 production)
@@ -441,3 +441,48 @@ kill: (-203423): No such process
 **Commit:** f9dc3371b76fbac677a53b61a54d0e88df74bfd8
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-28
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (155 turns)
+- **Scope deviations:** one file outside the closed list,
+  `tests/hygiene_allowlist.txt`: the `stream_prompts.rs 810` entry went
+  stale once `prompt_pane_select_ratatui` was deleted, and
+  `allowlist_has_no_stale_entries` named it. It is recorded in the start
+  entry, so it is accepted. Nit, left for phase 03b: the entry's
+  two-line `# M40 phase-07` comment is still in the file with no entry
+  under it.
+- **Reviewer re-runs:** `cargo fmt --all -- --check` clean, `cargo build`
+  and `cargo clippy --all-targets --all-features -- -D warnings` clean,
+  `cargo test` green:
+  `test result: ok. 3336 passed; 0 failed; 10 ignored` (lib), then 2, 6,
+  19, 16 (hygiene), 45, 13, 8, 8 and 0 passed with 0 failed. All five
+  grep criteria print nothing.
+- **Deletion check:** 30 `#[test]` lines removed, none added:
+  2 ipc round-trips, 8 `shell_escape_arg_*`, 16 `sanitize_*` and 4
+  `extract_*`, each exercising only a deleted item. 3366 − 30 = 3336,
+  which is the lib count. The `program_status_emit_frame_mapping` change
+  drops one `PaneSelectPrompt` table row; the test itself stays. The
+  ghost prompt loses only `Tmux Session: {}\n` and its argument.
+  `PaneInfo`, `Response::PaneList` and `/panes` are still there. The
+  docs edits are the four the phase lists, and nothing else.
+- **Evidence audit:** every pasted output matches a real tool result
+  (turns 132, 141, 146). Three labels are wrong, but no output was
+  made up:
+  - The "re-run by its exact name" was really
+    `cargo test --test hygiene | grep …` (turn 141), which is why it
+    shows `16 passed; 0 filtered out`.
+  - The format gate ran in its writing form, `cargo fmt --all`
+    (turn 129), not with `-- --check`.
+  - The breakdown of deleted tests says "13 sanitize" in one place and
+    "12 sanitize + 8 extract" in another. The real split is 16 + 4,
+    and the 30 total is correct.
+
+  The executor did not re-run the full suite after fixing the
+  allowlist; the reviewer's re-run covers that.
+- **Calibration:** a deletion that brings a file under the hygiene cap
+  makes the allowlist entry stale, so `tests/hygiene_allowlist.txt`
+  belongs on the closed file list of any deletion phase that touches an
+  allowlisted file.
