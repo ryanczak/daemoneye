@@ -1,7 +1,7 @@
 # Phase 03d — tmux poller: the daemon stops polling tmux
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 03c (done)
 **Estimated diff:** ~−900 lines (about 600 of them production)
@@ -547,3 +547,26 @@ kill: (-484299): No such process
 **Commit:** 95cd5870ceba106348c9893b9c81e089cb679e4d
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Reviewer re-run (44d187ba..HEAD):** `cargo fmt --all -- --check` clean; `cargo build` clean;
+  `cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test`: lib
+  `3263 passed; 0 failed; 10 ignored`, integration `45 passed; 2 ignored`, isolation
+  `13 passed; 1 ignored`, every other binary ok. Exit-criterion grep and dead-symbol grep print
+  nothing on the final tree; `ls src/tmux/` = `ansi.rs mod.rs pane.rs session.rs`. The deleted
+  tests (10: 6 in `daemon/mod.rs`, 1 in `startup.rs`, 3 in `tmux/cache_tests.rs`) each covered
+  deleted code only; 3 added in `config/tests.rs`; 3270 − 10 + 3 = 3263. The net diff adds no
+  `#[allow]`; `DaemonState::new` still takes 9 arguments, so its pre-existing allow is live.
+- **Scope deviations:** `src/daemon/stream/conversation_helpers.rs` and `src/webhook/process.rs`
+  were edited outside the closed file list without a note, and the Update Log's "`git diff
+  --stat` names only the closed file list" claim is false. Both edits only drop the threaded
+  `cache` argument the compiler named, so they are accepted. The format gate ran as
+  `cargo fmt --all`, not `-- --check` (the reviewer's `--check` run is clean).
+- **Calibration:** the drafter's closed file list missed the two compiler-forced files above, and
+  the docs list missed the seeded assets that still describe `[daemon] tmux_session` as live:
+  `assets/etc/config.toml:341–342` and `assets/memory/knowledge/config-reference.md:129`
+  (default `daemoneye`, restart). A small docs fix for the architect, not this phase's executor.
