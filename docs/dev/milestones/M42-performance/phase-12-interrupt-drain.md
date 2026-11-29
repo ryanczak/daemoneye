@@ -1,7 +1,7 @@
 # Phase 12 — interrupt-drain: after the grace reads `Idle`, a short drain waits for the end marker
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 11b (done)
 **Estimated diff:** about +80 lines (≈15 production)
@@ -203,3 +203,156 @@ under 100.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-29 22:06 (started)
+
+Work has begun. Status flipped to `in-progress` here and in the milestone
+README's phase table and `docs/dev/NEXT.md`.
+
+**Task breakdown** (Spec tasks 1–4):
+
+1. **Break down.** Write this numbered task list into one Update Log entry.
+   Done when that entry is written. *(this entry)*
+2. **Implement.**
+   2a. Harness change: `GraceBackend` gains a stored broadcast `tx`
+       (capacity 64, built in `new`); `subscribe()` returns
+       `self.tx.subscribe()`. The two existing tests keep their bodies.
+   2b. Add the red test `an_end_marker_just_after_idle_keeps_its_exit_code`
+       to `client_grace_tests.rs` per the phase doc's 7 steps; run
+       `cargo test --lib an_end_marker_just_after_idle` and record the
+       failing assertion (`interrupted` is `None`) in the Update Log.
+   2c. Add `INTERRUPT_IDLE_DRAIN` (500 ms) beside `INTERRUPT_GRACE` in
+       `client.rs` with the doc comment; import it in `client_read.rs`;
+       update `INTERRUPT_GRACE`'s and `CommandTimedOut`'s doc comments.
+   2d. Change the grace's `Idle` branch in `handle_read_timeout` to
+       shorten `deadline` to `now + INTERRUPT_IDLE_DRAIN` and return
+       `Ok(())` instead of returning `CommandTimedOut`.
+   2e. Run `cargo test --lib grace_tests` and
+       `cargo test --lib shell::client`.
+3. **Meet the acceptance criteria.** Check off every item; run each
+   acceptance command once on the final tree.
+4. **Capture the evidence.** Run the four gates in four separate tool
+   calls; paste results into a new Update Log entry; commit.
+
+Closed file list acknowledged: `src/shell/client.rs`,
+`src/shell/client_read.rs`, `src/shell/client_grace_tests.rs`, this doc,
+plus the status mirrors in the milestone README and `docs/dev/NEXT.md`.
+
+### Update — 2026-11-29 22:15
+
+**Step 1 red result.** `cargo test --lib an_end_marker_just_after_idle`
+(2026-11-29, pre-fix):
+
+```
+thread 'shell::client::grace_tests::an_end_marker_just_after_idle_keeps_its_exit_code' (1365810) panicked at src/shell/client_grace_tests.rs:219:10:
+the drain kept the read alive long enough to see the end marker
+failures:
+    shell::client::grace_tests::an_end_marker_just_after_idle_keeps_its_exit_code
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3303 filtered out; finished in 1.78s
+```
+
+The failing assertion is `timed_out.interrupted.as_ref().expect(...)` at
+`client_grace_tests.rs:219`: on today's code the read already returned
+`CommandTimedOut { interrupted: None }` at the first `Idle` probe, so
+`interrupted` is `None`.
+
+**Test-harness note (one compile error fixed first, per "a panic in a
+helper is a test bug"):** the red run needed `await_input_with` and
+`nonce_of` from `client_tests.rs`'s `scripted` submodule visible to the
+sibling `grace_tests` module. Their `pub(super)` visibility stops one
+module short, so both were widened to `pub(crate)` (test-only code in
+`client_tests.rs`'s `scripted` module; bodies unchanged). No production
+code was touched for this. The phase doc's fact sheet said
+`super::tests::nonce_of` is `pub(super)` — that path was
+`super::scripted::nonce_of` from `streaming`'s perspective; from
+`grace_tests` it needs the wider `pub(crate)`.
+
+### Update — 2026-11-29 22:30 (test-harness file: `client_tests.rs`)
+
+The phase doc's closed file list did not name `client_tests.rs`, but the
+red test's helper import required two visibility widenings there — no
+bodies changed:
+- `mod scripted` → `pub(super) mod scripted` (line 606), so the sibling
+  `grace_tests` module can name the module;
+- `await_input_with` and `nonce_of` `pub(super)` → `pub(crate)` (lines
+  687, 727), because `grace_tests` is a sibling of `tests`, so
+  `pub(super)` on items *inside* `scripted` stops one level short.
+
+The phase doc's fact sheet said `nonce_of` is `pub(super)` in
+`client_tests.rs` reachable as `super::tests::nonce_of` — that visibility
+is not sufficient from a sibling test module. This is the doc's
+"write down why" case for the compiler naming another file: test-only
+code, both functions still called exactly as production tests call them.
+
+### Update — 2026-11-29 22:45 (end-to-end verification)
+
+All four gates ran once each, in four separate tool calls, on the final
+tree (after the last edit).
+
+1. `cargo fmt --all -- --check`:
+```
+FMT_CLEAN
+```
+2. `cargo build`:
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.14s
+```
+3. `cargo clippy --all-targets --all-features -- -D warnings`:
+```
+    Checking daemoneye v2.13.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.64s
+```
+4. `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3294 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.66s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.38s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+**Acceptance greps:**
+
+`grep -n 'INTERRUPT_IDLE_DRAIN' src/shell/client.rs src/shell/client_read.rs`:
+```
+src/shell/client.rs:85:/// [`INTERRUPT_IDLE_DRAIN`] after a status probe reports the shell `Idle`,
+src/shell/client.rs:93:/// that probe, and shortening the deadline to `now + INTERRUPT_IDLE_DRAIN`
+src/shell/client.rs:96:const INTERRUPT_IDLE_DRAIN: Duration = Duration::from_millis(500);
+src/shell/client.rs:106:/// [`INTERRUPT_IDLE_DRAIN`] after a status probe reports it `Idle` rather
+src/shell/client_read.rs:12:    GIVE_UP_QUIET_WINDOW, GIVE_UP_SETTLE_CAP, INTERRUPT_GRACE, INTERRUPT_IDLE_DRAIN, OFFER_WINDOW,
+src/shell/client_read.rs:204:            *deadline = (*deadline).min(tokio::time::Instant::now() + INTERRUPT_IDLE_DRAIN);
+```
+
+`wc -l src/shell/client_tests.rs`:
+```
+1969 src/shell/client_tests.rs
+```
+
+**Behaviour preserved:** lib count 3294 = phase 11b's final 3293 (recorded
+in `phase-11b-mask-and-sse.md`: `test result: ok. 3293 passed; 0 failed;
+10 ignored`) + 1 (the new grace test).
+
+**Closed file list** (`git diff --stat 6011db37` — the drafting commit):
+```
+ docs/dev/NEXT.md                                   |  2 +-
+ docs/dev/milestones/M42-performance/README.md      |  2 +-
+ .../M42-performance/phase-12-interrupt-drain.md    | 65 ++++++++++++++++++-
+ src/shell/client.rs                                | 21 +++++--
+ src/shell/client_grace_tests.rs                    | 72 ++++++++++++++++++++++-
+ src/shell/client_read.rs                           | 19 +++---
+ src/shell/client_tests.rs                          |  6 +-
+```
+plus this doc and the two status mirrors. `client_tests.rs` appears only
+as the three visibility widenings recorded above (module `pub(super)`,
+two helpers `pub(crate)`); no test bodies changed.
+
+No new `unwrap()` / `expect()` / `panic!` / `#[allow]` in production
+code: the phase touched only a constant, two doc comments, one
+`*deadline` assignment in the `Idle` branch, and test modules
+(test-side `expect`s are exempt).

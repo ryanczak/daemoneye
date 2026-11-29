@@ -106,7 +106,7 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
 | 10 | [presence-queue](phase-10-presence-queue.md) — a chat client's presence push queue is bounded (`PRESENCE_QUEUE`) and a full one drops; P11's bus-subscriber pruning already holds; its three shell-host items are rejected (not production leaks; see the phase doc) | P11 | done |
 | 11 | [hot-loops](phase-11-hot-loops.md) — indexes on `turns_map(session_id)` and `events_map(segment)`; the Gemini first-token check short-circuits; the hostname is read once per process | P12 | done        |
 | 11b | [mask-and-sse](phase-11b-mask-and-sse.md) — a `RegexSet` pre-filter lets clean text skip the per-pattern masking scans; `SseBuffer` reads through a cursor instead of shifting per line | P12 | done        |
-| 12 | [interrupt-drain](phase-12-interrupt-drain.md) — after the interrupt grace reads `Idle`, a short drain waits for the end marker, so a command that traps SIGINT keeps its exit code (M41 carry-forward) | — | todo (drafted) |
+| 12 | [interrupt-drain](phase-12-interrupt-drain.md) — after the interrupt grace reads `Idle`, a short drain waits for the end marker, so a command that traps SIGINT keeps its exit code (M41 carry-forward) | — | in-progress |
 
 ## Notes
 

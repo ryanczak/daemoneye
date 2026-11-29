@@ -81,11 +81,19 @@ impl std::error::Error for ShellExited {}
 /// still prints its end marker, and that real outcome must be captured
 /// instead of reported as a bare timeout. In the usual bash case nothing
 /// answers the Ctrl-C — the wrapped list is aborted whole and the shell is
-/// back at its prompt within milliseconds — so the grace ends early, as soon
-/// as a status probe reports the shell `Idle`; only a shell still holding the
-/// terminal waits out the full duration before the typed [`CommandTimedOut`]
-/// is returned.
+/// back at its prompt within milliseconds — so the grace ends
+/// [`INTERRUPT_IDLE_DRAIN`] after a status probe reports the shell `Idle`,
+/// not at once; only a shell still holding the terminal waits out the full
+/// duration before the typed [`CommandTimedOut`] is returned.
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
+
+/// After the interrupt grace's status probe reads `Idle`, how long the read
+/// still waits for an end marker already on its way: a command that traps
+/// SIGINT can print its end marker and exit within a few milliseconds of
+/// that probe, and shortening the deadline to `now + INTERRUPT_IDLE_DRAIN`
+/// lets the read catch it — with its real exit code — instead of returning
+/// a bare [`CommandTimedOut`] at once.
+const INTERRUPT_IDLE_DRAIN: Duration = Duration::from_millis(500);
 
 /// A command's own timeout passed while reading its output. Ctrl-C was typed
 /// into the shell (as input bytes, never a signal frame) to free it.
@@ -94,8 +102,9 @@ const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 /// [`INTERRUPT_GRACE`] of the interrupt — the command handled SIGINT and
 /// exited on its own. `None` is the usual case under bash: Ctrl-C aborts the
 /// whole wrapped list, so no end marker ever prints; the shell is at its
-/// prompt again and free for the next command, and the read ends as soon as
-/// a status probe reports it `Idle` rather than waiting out the whole grace.
+/// prompt again and free for the next command, and the read ends
+/// [`INTERRUPT_IDLE_DRAIN`] after a status probe reports it `Idle` rather
+/// than waiting out the whole grace.
 #[derive(Debug)]
 pub struct CommandTimedOut {
     /// The caller's original timeout — not the extended post-interrupt

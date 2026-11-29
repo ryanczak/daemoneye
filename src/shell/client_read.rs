@@ -9,8 +9,8 @@ use zeroize::Zeroize;
 
 use super::{
     CommandTimedOut, EXIT_DRAIN_WINDOW, EXIT_POLL_INTERVAL, EXIT_STATUS_TIMEOUT, GIVE_UP_BYTES,
-    GIVE_UP_QUIET_WINDOW, GIVE_UP_SETTLE_CAP, INTERRUPT_GRACE, OFFER_WINDOW, OUTPUT_CAP,
-    PROMPT_ROUND_TIMEOUT, PromptGivenUp, PromptReply, ShellExited, status,
+    GIVE_UP_QUIET_WINDOW, GIVE_UP_SETTLE_CAP, INTERRUPT_GRACE, INTERRUPT_IDLE_DRAIN, OFFER_WINDOW,
+    OUTPUT_CAP, PROMPT_ROUND_TIMEOUT, PromptGivenUp, PromptReply, ShellExited, status,
 };
 use crate::shell::proto::{ShellRequest, ShellResponse, ShellState, encode};
 use crate::shell::pty::{
@@ -190,19 +190,18 @@ where
         // Inside the interrupt grace: the read only waits because the
         // command might still answer the Ctrl-C with its end marker.
         // A status of `Idle` means the shell owns its terminal again —
-        // it is at its prompt, and nothing is left that could print the
-        // marker — so waiting the rest of the grace out is wasted.
+        // but a command that traps SIGINT can print its end marker and
+        // exit within a few milliseconds of this probe, so the marker may
+        // already be on its way. Shorten the deadline to a short drain
+        // instead of ending the read at once; if no marker arrives by
+        // then, the deadline's `Some(_)` arm ends the read with the bare
+        // timeout.
         if let Ok(ShellResponse::Status {
             state: ShellState::Idle,
             ..
         }) = status(sock, EXIT_STATUS_TIMEOUT).await
         {
-            return Err(CommandTimedOut {
-                timeout,
-                cmd: cmd.to_string(),
-                interrupted: None,
-            }
-            .into());
+            *deadline = (*deadline).min(tokio::time::Instant::now() + INTERRUPT_IDLE_DRAIN);
         }
     }
     Ok(())

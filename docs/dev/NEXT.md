@@ -10,7 +10,7 @@ M41 Correctness & reliability
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
 **Active phase:** M42 phase 12, interrupt-drain
-([`phase-12-interrupt-drain.md`](milestones/M42-performance/phase-12-interrupt-drain.md)), todo (drafted 2026-11-29).
+([`phase-12-interrupt-drain.md`](milestones/M42-performance/phase-12-interrupt-drain.md)), in-progress (drafted 2026-11-29).
 Phase 11b, mask-and-sse
 ([`phase-11b-mask-and-sse.md`](milestones/M42-performance/phase-11b-mask-and-sse.md)),
 is done (approved_first_try).

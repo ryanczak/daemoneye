@@ -603,7 +603,7 @@ mod oneshot {
 /// client writes on the same connection. This is what lets a test put a
 /// sudo-shaped prompt in front of `run_command_with_prompts` and watch
 /// the answer arrive as an `Input` frame.
-mod scripted {
+pub(super) mod scripted {
     use super::*;
     use crate::shell::host::{ShellBackend, bind, serve};
     use std::sync::Mutex;
@@ -684,7 +684,7 @@ mod scripted {
     /// recorded writes, for hosts whose backend is not a `ScriptedHost`'s.
     /// Generic over the recorded-write getter so a stream host with its own
     /// backend shape can use the same wait.
-    pub(super) async fn await_input_with(read_writes: impl Fn() -> Vec<Vec<u8>>) -> Vec<u8> {
+    pub(crate) async fn await_input_with(read_writes: impl Fn() -> Vec<Vec<u8>>) -> Vec<u8> {
         for _ in 0..500 {
             {
                 if let Some(bytes) = read_writes().first() {
@@ -724,7 +724,7 @@ mod scripted {
     /// quoted `DE_''BEG` spelling in the recorded command text, keeping it
     /// test-private. Public to this module: the stream host builds markers
     /// from it directly.
-    pub(super) fn nonce_of(wrapped: &[u8]) -> Nonce {
+    pub(crate) fn nonce_of(wrapped: &[u8]) -> Nonce {
         let text = String::from_utf8_lossy(wrapped);
         let nonce = text
             .split("DE_''BEG ")
