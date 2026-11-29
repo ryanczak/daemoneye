@@ -1,7 +1,7 @@
 # Phase 08 — sbx-probe: the notices tick asks for programs only, with no sbx exec
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** review
+**Status:** in-progress (bounced on [bug-08-1](bugs/bug-08-1.md))
 **Drafted:** 2026-11-29
 **Depends on:** phase 07 (done)
 **Estimated diff:** about +220 lines (≈70 production)
@@ -200,6 +200,29 @@ under 200.
       3. run `cargo test --bins --tests` once, and paste that.
 - [ ] **Paste only runs you made.** Every pasted output must match a real
       tool result in the session log.
+
+**Bug-08-1 (bounce, 2026-11-29).** Each of these fails on the tree at
+3b3da18a. Run each one on the final tree, after your last edit:
+
+- [ ] `grep -n 'or_default' src/daemon/program_notices.rs` prints nothing.
+      Today it prints `193:                .unwrap_or_default();`.
+- [ ] The existing round-trip test is unchanged from the drafting commit.
+      This command prints nothing:
+      `bash -c 'diff <(git show 1d1628e3:src/shell/host.rs | sed -n "/async fn host_round_trips_every_request_over_a_real_socket/,/^    }\$/p") <(sed -n "/async fn host_round_trips_every_request_over_a_real_socket/,/^    }\$/p" src/shell/host.rs)'`
+- [ ] `cargo test --lib host_answers_programs 2>&1 | grep 'test result'`
+      shows `1 passed`. The test is a new function. It sends `Programs`
+      through `serve` to a backend that uses the trait's default `programs`,
+      and whose `status()` carries one record. It asserts that the
+      `Programs` frame carries that record. Note that `start_server` builds a
+      `FakeBackend`, not a `PtyBackend`; the Facts above were wrong about that.
+- [ ] Red result for `host_answers_programs`: make the default `programs`
+      body return `Vec::new()`, run the test once, and paste the failing
+      assertion. Then restore the body.
+- [ ] Lib count `3282 passed` (3278 + 4: `prime_stores_no_baseline_entry`,
+      `sbx_programs_makes_no_sbx_call`,
+      `programs_falls_back_to_status_on_an_older_host`,
+      `host_answers_programs`). The other binaries stay at 2, 6, 19, 16, 45,
+      13, 8, 8, 0.
 
 ## Spec
 
@@ -503,3 +526,14 @@ kill: (-1020858): No such process
 **Commit:** 8be714430ebc5cfa902c297d0f35f8b07554ec19
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-29 (bounced: bug-08-1)
+
+Gates re-run by the reviewer: fmt clean, build clean, clippy clean, lib
+`3281 passed; 0 failed; 10 ignored`, other binaries 2, 6, 19, 16, 45, 13, 8,
+8, 0. Both red results were reproduced on splices, and the tree was
+restored. Bounced on [bug-08-1](bugs/bug-08-1.md), for three reasons. The
+`or_default` grep prints `193: .unwrap_or_default();`, though the 19:10
+entry says it printed nothing on the final tree. `host_answers_programs` was
+folded into the existing round-trip test, which is no longer unchanged. And
+the trait's default `programs` has no test.
