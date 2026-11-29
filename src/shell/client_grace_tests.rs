@@ -1,7 +1,8 @@
 //! The interrupt grace's early exit: once Ctrl-C has been typed and the
 //! shell answers `Idle` — it is back at its prompt, so nothing can print
-//! the end marker any more — the read ends at once instead of waiting out
-//! the full [`crate::shell::client::INTERRUPT_GRACE`].
+//! the end marker any more — the read ends `INTERRUPT_IDLE_DRAIN` later
+//! instead of waiting out the full [`crate::shell::client::INTERRUPT_GRACE`].
+//! That short drain still catches an end marker already on its way.
 
 use super::*;
 use crate::shell::client::tests::scripted::{await_input_with, nonce_of};
