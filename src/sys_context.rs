@@ -37,6 +37,12 @@ pub struct SysContextCache {
 }
 
 impl SysContextCache {
+    /// Return the cached context if it is younger than `ttl`.
+    fn fresh(&self, now: Instant, ttl: std::time::Duration) -> Option<SystemContext> {
+        let (at, ctx) = self.entry.as_ref()?;
+        (now.duration_since(*at) < ttl).then(|| ctx.clone())
+    }
+
     /// Return the cached context if it is younger than `ttl`, otherwise
     /// re-collect via `collector` and cache the result.
     pub fn get(
@@ -58,11 +64,43 @@ impl SysContextCache {
 
 static SYS_CONTEXT: RwLock<SysContextCache> = RwLock::new(SysContextCache { entry: None });
 
+static SYS_COLLECT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Serve the cached context when it is fresh; otherwise collect and store.
+/// The collection runs with no `RwLock` guard held, one thread at a time:
+/// a thread that waited on the gate re-checks under the read lock and is
+/// served by the other thread's collection.
+pub fn cached_or_collect(
+    lock: &RwLock<SysContextCache>,
+    gate: &std::sync::Mutex<()>,
+    now: Instant,
+    ttl: std::time::Duration,
+    collector: &mut impl FnMut() -> SystemContext,
+) -> SystemContext {
+    if let Some(ctx) = lock.read().unwrap_or_log().fresh(now, ttl) {
+        return ctx;
+    }
+    let _gated = gate.lock().unwrap_or_log();
+    if let Some(ctx) = lock.read().unwrap_or_log().fresh(now, ttl) {
+        return ctx;
+    }
+    let ctx = collector();
+    let mut cache = lock.write().unwrap_or_log();
+    // If a gated thread stored while we collected, `get` serves its entry;
+    // otherwise it stores ours.
+    cache.get(now, ttl, &mut || ctx.clone())
+}
+
 /// Return the cached system context, re-collecting it when the cache is
 /// older than [`SYS_CONTEXT_TTL`].
 pub fn get_or_init_sys_context() -> SystemContext {
-    let mut cache = SYS_CONTEXT.write().unwrap_or_log();
-    cache.get(Instant::now(), SYS_CONTEXT_TTL, &mut collect)
+    cached_or_collect(
+        &SYS_CONTEXT,
+        &SYS_COLLECT,
+        Instant::now(),
+        SYS_CONTEXT_TTL,
+        &mut collect,
+    )
 }
 
 /// Re-collect all system context fields and update the cache. Used by the
@@ -447,5 +485,82 @@ mod tests {
             text.contains("OS Info:"),
             "the OS Info: section should still follow"
         );
+    }
+}
+
+#[cfg(test)]
+mod cached_or_collect_tests {
+    use super::*;
+    use std::sync::Mutex;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn plain_context(os_info: &str) -> SystemContext {
+        SystemContext {
+            os_info: os_info.to_string(),
+            uptime: String::new(),
+            load_avg: String::new(),
+            memory: String::new(),
+            running_processes: String::new(),
+            shell_env: String::new(),
+            command_history: String::new(),
+            captured_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn a_stale_read_collects_with_no_lock_held() {
+        let lock = RwLock::new(SysContextCache::default());
+        let gate = Mutex::new(());
+        let mut read_ok = false;
+        let mut write_ok = false;
+        let mut collector = || {
+            read_ok = lock.try_read().is_ok();
+            write_ok = lock.try_write().is_ok();
+            plain_context("collected")
+        };
+        let ctx = cached_or_collect(
+            &lock,
+            &gate,
+            Instant::now(),
+            SYS_CONTEXT_TTL,
+            &mut collector,
+        );
+        assert_eq!(ctx.os_info, "collected");
+        assert!(read_ok, "the collector must run with the read lock free");
+        assert!(write_ok, "the collector must run with the write lock free");
+    }
+
+    #[test]
+    fn a_cache_hit_takes_no_write_lock() {
+        let lock = RwLock::new(SysContextCache::default());
+        let gate = Mutex::new(());
+        let now = Instant::now();
+        let mut seed = || plain_context("seeded");
+        let seeded = cached_or_collect(&lock, &gate, now, SYS_CONTEXT_TTL, &mut seed);
+
+        std::thread::scope(|scope| {
+            let (tx, rx) = mpsc::channel();
+            // Held before the reader thread exists, so a write-lock hit
+            // blocks on it whatever order the threads run in.
+            let r = lock.read().unwrap_or_log();
+            scope.spawn({
+                let lock = &lock;
+                let gate = &gate;
+                move || {
+                    let mut never = || panic!("a hit must not collect");
+                    let hit = cached_or_collect(lock, gate, now, SYS_CONTEXT_TTL, &mut never);
+                    let _ = tx.send(hit.os_info);
+                }
+            });
+            let got = rx.recv_timeout(Duration::from_secs(2));
+            drop(r);
+            assert_eq!(
+                got,
+                Ok("seeded".to_string()),
+                "a fresh hit must be served while another thread holds the read lock"
+            );
+            assert_eq!(seeded.os_info, "seeded");
+        });
     }
 }

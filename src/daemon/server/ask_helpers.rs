@@ -345,6 +345,34 @@ pub(super) struct AssembledAskPrompts {
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(super) async fn assemble_ask_prompts_off_runtime(
+    req: &AskRequest,
+    sessions: &SessionStore,
+    config: &Config,
+    is_first_turn: bool,
+    is_ghost_session_initial: bool,
+    effective_prompt_tokens: u32,
+    history_count: usize,
+    this_turn_count: usize,
+) -> Result<AssembledAskPrompts> {
+    let (req, sessions, config) = (req.clone(), sessions.clone(), config.clone());
+    tokio::task::spawn_blocking(move || {
+        assemble_ask_prompts(
+            &req,
+            &sessions,
+            &config,
+            is_first_turn,
+            is_ghost_session_initial,
+            effective_prompt_tokens,
+            history_count,
+            this_turn_count,
+        )
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("prompt assembly failed: {e}"))
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn assemble_ask_prompts(
     req: &AskRequest,
     sessions: &SessionStore,
@@ -579,6 +607,44 @@ mod tests {
             contents.contains(&"[notice] disk 95%".to_string()),
             "the mid-turn event survives finish_turn: {:?}",
             contents
+        );
+    }
+}
+
+#[cfg(test)]
+mod off_runtime_tests {
+    use super::*;
+
+    /// The assembly logs events, and under test `log_event` demands the
+    /// HOME lock on its own thread: this test holds it, and the runtime marks
+    /// every thread it starts — the blocking pool included — as holding it.
+    #[test]
+    fn assemble_off_runtime_matches_the_inline_assembly() {
+        let (_home, _dir) = crate::test_home();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .on_thread_start(|| crate::HOLDS_HOME_GUARD.with(|c| c.set(true)))
+            .build()
+            .unwrap();
+        let sessions = SessionStore::new();
+        let config = Config::default();
+        let req = AskRequest {
+            query: "what changed".to_string(),
+            session_id: Some("off-runtime".to_string()),
+            prompt_override: None,
+            chat_width: None,
+        };
+        let inline = assemble_ask_prompts(&req, &sessions, &config, false, false, 1000, 2, 3);
+        let off = rt
+            .block_on(assemble_ask_prompts_off_runtime(
+                &req, &sessions, &config, false, false, 1000, 2, 3,
+            ))
+            .expect("off-runtime assembly succeeds in tests");
+        assert_eq!(off.user_prompt, inline.user_prompt, "user prompt matches");
+        assert_eq!(off.sys_prompt, inline.sys_prompt, "system prompt matches");
+        assert_eq!(
+            off.is_ghost_session, inline.is_ghost_session,
+            "ghost flag matches"
         );
     }
 }

@@ -56,8 +56,12 @@ pub(super) async fn handle_refresh<W>(tx: &mut W) -> Result<()>
 where
     W: tokio::io::AsyncWriteExt + Unpin,
 {
-    crate::sys_context::refresh_sys_context();
-    send_response_split(tx, Response::Ok).await?;
+    match tokio::task::spawn_blocking(crate::sys_context::refresh_sys_context).await {
+        Ok(_) => send_response_split(tx, Response::Ok).await?,
+        Err(e) => {
+            send_response_split(tx, Response::Error(format!("refresh failed: {e}"))).await?;
+        }
+    }
     Ok(())
 }
 

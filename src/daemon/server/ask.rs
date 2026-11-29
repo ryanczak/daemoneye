@@ -18,6 +18,7 @@ use helpers::*;
 
 // ── Ask handler ──────────────────────────────────────────────────────────────
 
+#[derive(Clone)]
 pub(super) struct AskRequest {
     pub query: String,
     pub session_id: Option<String>,
@@ -112,7 +113,7 @@ where
         sys_prompt,
         is_ghost_session,
         cost_attribution,
-    } = assemble_ask_prompts(
+    } = match assemble_ask_prompts_off_runtime(
         &req,
         sessions,
         config,
@@ -121,7 +122,15 @@ where
         effective_prompt_tokens,
         history_count,
         this_turn_count,
-    );
+    )
+    .await
+    {
+        Ok(prompts) => prompts,
+        Err(e) => {
+            send_response_split(tx, Response::Error(e.to_string())).await?;
+            return Ok(());
+        }
+    };
 
     messages.push(Message {
         role: "user".to_string(),
