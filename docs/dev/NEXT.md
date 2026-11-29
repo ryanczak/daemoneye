@@ -9,7 +9,8 @@ M41 Correctness & reliability
 `2.13.0`, pushed 2026-11-28.
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
-**Active phase:** M42 phase 03e, tmux-session-fields, not yet drafted.
+**Active phase:** M42 phase 03e, tmux-session-fields
+([`phase-03e-tmux-session-fields.md`](milestones/M42-performance/phase-03e-tmux-session-fields.md)), todo.
 Phase 03d, tmux-poller
 ([`phase-03d-tmux-poller.md`](milestones/M42-performance/phase-03d-tmux-poller.md)),
 is done (approved_first_try); the daemon starts no tmux subprocess.
