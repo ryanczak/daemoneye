@@ -569,7 +569,7 @@ fn read_shell_log(dir: &std::path::Path, id: &str, cap: usize) -> Result<ShellLo
     });
     let mut starts: Vec<Option<usize>> = Vec::new();
     // A record whose window began in the bytes the tail skipped has no
-    // readable start: its command began in dropped output, so it goes.
+    // readable start: its command began in dropped output, so it goes with
     // it, like a command dropped past the cap below.
     starts.resize_with(
         records
