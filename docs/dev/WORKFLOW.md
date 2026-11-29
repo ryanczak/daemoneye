@@ -238,6 +238,32 @@ Before dispatch, with the finished Spec in front of you:
    it can check, not an instruction it can agree with" applied at drafting
    time: a requirement nothing in the executor's loop evaluates is a
    requirement the executor can honestly miss.
+8. **Classify every hit of an absence or count grep against the pre-phase
+   tree.**
+   1. Run each "prints nothing", `grep -c` or `-w` criterion on the tree
+      as it stands at drafting.
+   2. Label every line it prints: either **removed by this phase** or
+      **stays**.
+   3. Any hit that stays makes the criterion unreachable. So does a
+      symbol the phase itself adds that the pattern also matches. Narrow
+      the pattern, or switch to a `grep -c` with the count reasoned from
+      what stays.
+
+   Before the phase is dispatched, the stays column must be empty, or the
+   criterion's expected output must name the lines that stay.
+
+*(Rule 8 folded 2026-11-29 at the M42 close, on PE sign-off. There were
+five occurrences in one milestone, each a substring or word grep that also
+matched code the phase kept or added:
+- 03b: `PaneInfo\b` matched `RichPaneInfo`;
+- 03c: `scope?`;
+- 03e: `-w` against a fixture;
+- 08: `or_default` matched the new `unwrap_or_default`;
+- 09b: a `spawn_blocking` grep matched one that already existed.
+
+The M13 and M20 folds already require each criterion to be run against
+the tree. What was missing is the step that reads each hit, so this is a
+drafting-time trigger for those folds, not new content.)*
 
 *(Rules 6 and 7 folded 2026-10-25 at M30 close, on PE sign-off. Rule 6:
 four occurrences (bug-07-1, bug-09-1, phase 12's two bounces with seven
