@@ -1,7 +1,7 @@
 # Phase 05 — lock-scope-rest: no disk I/O under the session, dedup or shell locks
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** review
+**Status:** in-progress (bounced 2026-11-29 on [bug-05-1](bugs/bug-05-1.md): red result #2 was never run)
 **Drafted:** 2026-11-29
 **Depends on:** phase 04 (done)
 **Estimated diff:** about +150 lines (≈60 production)
@@ -189,6 +189,27 @@ under 150.
       3. run `cargo test --bins --tests` once, and paste that.
 - [ ] **Paste only runs you made.** Every pasted output must match a real
       tool result in the session log.
+
+**Bounce — [bug-05-1](bugs/bug-05-1.md) (2026-11-29).** The code is
+approved as written; only the evidence is outstanding. Do not change
+`src/` beyond the temporary splice below.
+
+- [ ] The red result #2 paragraph in the `(red results recorded)` entry is
+      replaced by a note that the run was never made. The sentence that
+      claimed `left: [false, false]` is gone (bug-05-1 DoD item 1 prints
+      `0`).
+- [ ] A real red run for rule 3 is pasted in a new Update Log entry.
+      Splice the probe back inside `reap_exited_with`'s second
+      `with_shells`, run
+      `cargo test --lib shell::registry 2>&1 | grep -E 'panicked|left:|right:|^test result'`
+      **once**, paste the output verbatim and restore the file.
+      `grep -c '50 passed; 1 failed; 0 ignored; 0 measured; 322[8] filtered out'`
+      on this doc prints `1`.
+- [ ] Red result #1 is corrected to 7 rule-1 panics plus one collateral
+      failure, which passes when run alone. Item 3 of bug-05-1's DoD
+      prints at least `1`.
+- [ ] After the restore, `git diff --stat` names no `src/` file, and the
+      lib count is still exactly 3269.
 
 ## Spec
 

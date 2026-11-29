@@ -10,7 +10,7 @@ M41 Correctness & reliability
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
 **Active phase:** M42 phase 05, lock-scope-rest
-([`phase-05-lock-scope-rest.md`](milestones/M42-performance/phase-05-lock-scope-rest.md)), in-progress (drafted 2026-11-29).
+([`phase-05-lock-scope-rest.md`](milestones/M42-performance/phase-05-lock-scope-rest.md)), in-progress: bounced 2026-11-29 on [bug-05-1](milestones/M42-performance/bugs/bug-05-1.md), a fabricated red run (evidence only; the code is correct).
 Phase 04, lock-order-bus
 ([`phase-04-lock-order-bus.md`](milestones/M42-performance/phase-04-lock-order-bus.md)),
 is done (hard_fail on a test bug; architect takeover). The lock order is in
