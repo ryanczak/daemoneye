@@ -7,7 +7,23 @@
 /// as a `serde_json::Value` object and merged in.
 ///
 /// Errors are silently discarded — logging must never crash the daemon.
-pub fn log_event(event: &str, mut fields: serde_json::Value) {
+pub fn log_event(event: &str, fields: serde_json::Value) {
+    log_event_via(
+        crate::memory::index::installed_index_writer(),
+        event,
+        fields,
+    );
+}
+
+/// `log_event` through an explicit writer: `Some` submits the index job to
+/// that writer, `None` runs it inline on this thread. The daemon's writer is
+/// process-wide and installed at startup, so production calls `log_event`;
+/// the seam exists so a test can drive a writer it owns.
+pub(crate) fn log_event_via(
+    writer: Option<&crate::memory::index::IndexWriter>,
+    event: &str,
+    mut fields: serde_json::Value,
+) {
     #[cfg(test)]
     assert!(
         crate::HOLDS_HOME_GUARD.with(|c| c.get()),
@@ -83,15 +99,23 @@ pub fn log_event(event: &str, mut fields: serde_json::Value) {
             }
             let after = f.stream_position().ok().unwrap_or(0);
             if wrote && after >= line.len() as u64 {
-                // Best-effort index the event.
+                // Best-effort index the event. With the daemon's writer
+                // installed this hands the job to the background thread and
+                // returns at once; inline (CLI, tests) it indexes on this
+                // thread, as before.
                 let body = crate::search::json_to_readable(line.trim_end());
-                if let Err(e) = crate::memory::index::index_event(
-                    &segment_label,
-                    after - line.len() as u64,
-                    event,
-                    &body,
-                ) {
-                    log::warn!("event index update failed: {e:#}");
+                let offset = after - line.len() as u64;
+                let db = crate::config::memory_index_path();
+                let job = crate::memory::index::IndexJob::Event {
+                    db,
+                    segment: segment_label,
+                    offset,
+                    event: event.to_string(),
+                    body,
+                };
+                match writer {
+                    Some(writer) => writer.submit(job),
+                    None => job.run(),
                 }
             }
         }

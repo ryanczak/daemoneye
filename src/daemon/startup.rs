@@ -338,12 +338,16 @@ async fn bind_and_serve_ipc(state: Arc<DaemonState>, shutdown: Arc<AtomicBool>) 
             _ = sigterm.recv() => {
                 log::info!("Received SIGTERM, shutting down.");
                 log_event("daemon_stop", serde_json::json!({ "reason": "SIGTERM" }));
+                crate::memory::index::installed_index_writer()
+                    .map(|w| w.flush(std::time::Duration::from_secs(2)));
                 shutdown.store(true, Ordering::Relaxed);
                 break;
             }
             _ = sigint.recv() => {
                 log::info!("Received SIGINT, shutting down.");
                 log_event("daemon_stop", serde_json::json!({ "reason": "SIGINT" }));
+                crate::memory::index::installed_index_writer()
+                    .map(|w| w.flush(std::time::Duration::from_secs(2)));
                 shutdown.store(true, Ordering::Relaxed);
                 break;
             }
@@ -405,6 +409,7 @@ pub async fn run_daemon(log_file: Option<PathBuf>, session_override: Option<Stri
     let startup_config = load_startup_config()?;
     let config_handle = Arc::new(crate::config::ConfigHandle::new(startup_config.clone()));
     crate::config::install(Arc::clone(&config_handle));
+    crate::memory::index::install_index_writer();
     validate_and_init_config(&startup_config)?;
 
     let initial_session =

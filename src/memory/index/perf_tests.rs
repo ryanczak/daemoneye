@@ -325,3 +325,40 @@ fn a_failed_reconcile_is_retried_on_the_next_search() {
         "a failed reconcile must be retried on the next search, not recorded as done"
     );
 }
+
+#[test]
+fn concurrent_first_opens_of_a_fresh_index_all_succeed() {
+    let _guard = crate::test_home_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    unsafe { std::env::set_var("HOME", tmp.path()) };
+    crate::config::Config::ensure_dirs().ok();
+
+    // A fresh database starts in the `DELETE` journal. Every connection that
+    // opens it races to switch it to WAL, and the switch needs an exclusive
+    // lock that SQLite does not wait on: the losers got `database is locked`
+    // from the pragma, failed the open, and dropped their index write.
+    // Ten fresh files per run, so one run sees the race nearly every time.
+    let dir = crate::config::var_index_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let openers = 8;
+    let mut failures: Vec<String> = Vec::new();
+    for round in 0..10 {
+        let path = dir.join(format!("fresh-{round}.db"));
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(openers));
+        let handles: Vec<_> = (0..openers)
+            .map(|_| {
+                let path = path.clone();
+                let barrier = std::sync::Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    open_at(&path).map(drop).map_err(|e| format!("{e:#}"))
+                })
+            })
+            .collect();
+        failures.extend(handles.into_iter().filter_map(|h| h.join().unwrap().err()));
+    }
+    assert!(
+        failures.is_empty(),
+        "concurrent first opens of a fresh index must all succeed: {failures:?}"
+    );
+}

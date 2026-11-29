@@ -1,7 +1,7 @@
 # Phase 02 — The index writer and the archive offset
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-11-28
 **Depends on:** phase 01 (WAL, busy timeout, `BEGIN IMMEDIATE`)
 **Estimated diff:** ~350 lines (about 150 production, the rest tests)
@@ -360,3 +360,166 @@ Final names will be recorded in the completion notes.
 **Rationale:** the stall was read paralysis before any edit, a spec-shape
 problem; the Notes block pre-injects the facts it read for and moves the
 first edit to turn 5.
+
+### Update — 2026-11-28 (escalation)
+
+**Chosen lever:** resume (`continue_phase`), after the architect stopped
+the run at turn 341 on the PE's instruction.
+**Rationale:** the design is written and close. Every writer test hung
+on one bug (`Drop` joined the thread while `self.sender` was still
+alive), and the executor spent about 20 turns raising `timeout` bounds
+and adding debug probes. The resume carries the diagnosis.
+
+### Update — 2026-11-28 (architect takeover)
+
+The resumed run (136 turns) fixed the `Drop` hang, added the
+`log_event_via` seam and removed the debug probes, then hard-failed on
+`IdenticalToolCallRepetition`. It had pushed `cargo test` into the
+background and polled it with six identical `sleep 28; tail` calls. That
+background run had **failed**:
+`log_event_offsets_point_at_their_own_lines_under_concurrent_writers`,
+`index never caught up: 47 rows for 48 lines`. The architect took over
+(assist 3 of 3) and finished the phase.
+
+**The failure predates this phase and is phase 01's gap.** Run alone, the
+test failed 13 of 30 times on `02cbd32a` (in a worktree; every run's
+output kept) and 23 of 30 on the executor's tree. With the inline error
+surfaced, the dropped write was
+`setting index journal_mode to WAL: database is locked`. A fresh
+`memory.db` starts in the `DELETE` journal. Every connection that opens
+it races to switch it to WAL, and SQLite refuses the losers at once
+instead of calling the busy handler. Phase 01's `IMMEDIATE` change did
+not touch this, so it was not, as its Update Log claimed, the fix for
+this test. In production it bites only on the first open of a new index,
+but every test uses a fresh one.
+
+**The fix, in `src/memory/index/mod.rs`:** `open_at` now calls
+`switch_to_wal`, which reads `PRAGMA journal_mode` first (WAL persists,
+so an index already in WAL is not touched) and retries the switch on
+`DatabaseBusy` every 5 ms, up to the busy timeout. **New test**
+`concurrent_first_opens_of_a_fresh_index_all_succeed`
+(`src/memory/index/perf_tests.rs`) races 8 openers on each of 10 fresh
+files. Its red run, five single-file runs before the fix (the test was
+then strengthened to 10 files):
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3375 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3375 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3375 filtered out; finished in 0.01s
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3375 filtered out; finished in 0.01s
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3375 filtered out; finished in 0.01s
+```
+
+Its mutation run, three runs of the 10-file test with the old
+single-shot pragma restored in `open_at`, then restored (`cmp` against the
+saved file matched):
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3375 filtered out; finished in 0.09s
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3375 filtered out; finished in 0.14s
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3375 filtered out; finished in 0.15s
+```
+
+With the fix, the formerly flaky concurrent-offsets test passed **30 of
+30** runs alone (each run's output kept, decision 5).
+
+**Other architect changes:**
+- `writer::submit_or_run(job)` is now the one "installed writer, or
+  inline" decision. `append_archive_message` calls it for the turn and
+  seed jobs, and `log_event_via`'s `None` arm runs `job.run()`. This
+  deletes the producers' two duplicate inline paths
+  (`submit_archive_index_job`, `submit_index_event_inline`), and with
+  them the producer-side `index_*` / `open_index` calls the acceptance
+  greps forbid.
+- `CLAUDE.md`: the index row names `switch_to_wal`, and the writer row
+  names `submit_or_run`.
+- Ledger P3 reads `act: M42 phase-02`.
+
+**The red-run criterion is unmet, as recorded.** No red run was made
+before the thread existed: the refined run wrote the thread straight
+away. The mutation run below stands as the polarity check for the
+latency test. `concurrent_archive_appends_index_their_own_lines` has no
+red or mutation run, so its power against the old offset code is
+unverified.
+
+**Green run** of the writer tests (one run, before the consolidation):
+
+```
+test memory::index::writer_tests::concurrent_archive_appends_index_their_own_lines ... ok
+test memory::index::writer_tests::flush_reports_a_timeout ... ok
+test memory::index::writer_tests::a_full_queue_drops_and_counts ... ok
+test memory::index::writer_tests::log_event_returns_while_the_index_is_held ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 3372 filtered out; finished in 3.17s
+```
+
+After the consolidation, the `memory::index::` and
+`daemon::utils::event_log` modules (one run):
+
+```
+test result: ok. 104 passed; 0 failed; 0 ignored; 0 measured; 3272 filtered out; finished in 4.02s
+```
+
+**Mutation run** (edit-order step 5, one run): `submit`'s body was
+replaced by `job.run();`, which runs the job inline, then restored from a
+saved copy (`git diff --no-index` against it was empty):
+
+```
+thread 'memory::index::writer_tests::log_event_returns_while_the_index_is_held' (132501) panicked at src/memory/index/writer_tests.rs:68:5:
+log_event blocked 962.02587ms on a held index
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3375 filtered out; finished in 1.07s
+```
+
+**Acceptance greps:**
+- producer `index::index_*(` calls: none;
+- `metadata(&archive_path)`: `0`;
+- `open_index` in `session.rs`: `0`;
+- `mask_sensitive`: `4` in `mod.rs`;
+- `install_index_writer|flush(` in `startup.rs`: `3`.
+
+The closed file list grew by `perf_tests.rs`, for the WAL test above.
+
+**Gates**, each run once in its own call: `cargo fmt --all -- --check`
+clean, `cargo build` clean, and
+`cargo clippy --all-targets --all-features -- -D warnings` clean.
+`cargo test`:
+
+```
+  test result: ok. 3366 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 136.46s
+  test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+  test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+  test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+  test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.50s
+  test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.23s
+  test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.38s
+  test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.90s
+  test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+  test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+3366 = 3361 + 5 (four writer tests and the fresh-index test). No test
+was removed.
+
+### Review verdict — 2026-11-28
+
+- **Verdict:** escalated
+- **Bounces:** none filed; 3 assists:
+  1. a refined re-dispatch after a 60-read stall;
+  2. a stop-and-resume after a `Drop` hang loop (PE-approved stop);
+  3. a takeover after `IdenticalToolCallRepetition`.
+- **Executor:** GLM-5.3-Flash; the finish by Claude (direct)
+- **Scope deviations:**
+  - phase 01's WAL first-open race, fixed here, with its test in
+    `perf_tests.rs`;
+  - `submit_or_run` consolidation.
+- **Calibration:**
+  1. A thread joined on drop needs the field-drop-order gotcha in the
+     spec.
+  2. Tell the executor that a run ending at exactly its `timeout` is a
+     hang.
+  3. The executor's bash tool kills at 30 s unless `timeout_secs` is
+     given, so GLM backgrounds and polls. Every spec's gate line should
+     name `timeout_secs: 600` for `cargo test`.
+  4. Re-run a claimed flake fix many times at review: phase 01's
+     "`IMMEDIATE` fixed the concurrent-writers flake" was false, and the
+     30-run loop found it in minutes.
+

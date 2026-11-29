@@ -3,6 +3,7 @@
 use anyhow::{Context, Result};
 use std::io::BufRead;
 use std::ops::{Deref, DerefMut};
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use crate::util::UnpoisonExt;
@@ -120,9 +121,14 @@ impl DerefMut for IndexConn {
 /// across an `.await` would hand every other index caller a transient
 /// connection, with the schema check re-run for each.
 pub fn open_index() -> Result<IndexConn> {
-    let path = crate::config::memory_index_path();
-    let dir = crate::config::var_index_dir();
-    std::fs::create_dir_all(&dir)
+    open_index_at(&crate::config::memory_index_path())
+}
+
+/// `open_index` for an explicit database path: the same checkout of the
+/// process's cached connection slot, re-keyed when the path changed.
+pub(crate) fn open_index_at(path: &Path) -> Result<IndexConn> {
+    let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    std::fs::create_dir_all(dir)
         .with_context(|| format!("creating index directory {}", dir.display()))?;
     let slot = match INDEX_CONN.get() {
         Some(slot) => slot,
@@ -131,10 +137,10 @@ pub fn open_index() -> Result<IndexConn> {
             // a failure is this call's error rather than an empty slot; if
             // another thread filled the slot meanwhile, its connection stays
             // and this one closes.
-            let conn = open_at(&path)?;
+            let conn = open_at(path)?;
             INDEX_CONN.get_or_init(|| {
                 Mutex::new(IndexSlot {
-                    path: path.clone(),
+                    path: path.to_path_buf(),
                     conn,
                 })
             })
@@ -147,13 +153,13 @@ pub fn open_index() -> Result<IndexConn> {
             poisoned.into_inner()
         }
         Err(std::sync::TryLockError::WouldBlock) => {
-            return Ok(IndexConn(Held::Own(open_at(&path)?)));
+            return Ok(IndexConn(Held::Own(open_at(path)?)));
         }
     };
-    if guard.path != path {
+    if guard.path != *path {
         *guard = IndexSlot {
-            path: path.clone(),
-            conn: open_at(&path)?,
+            path: path.to_path_buf(),
+            conn: open_at(path)?,
         };
     }
     Ok(IndexConn(Held::Cached(guard)))
@@ -179,9 +185,7 @@ fn open_at(path: &std::path::Path) -> Result<rusqlite::Connection> {
         .with_context(|| format!("opening index database {}", path.display()))?;
     conn.busy_timeout(INDEX_BUSY_TIMEOUT)
         .with_context(|| "setting index busy timeout")?;
-    let mode: String = conn
-        .pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))
-        .with_context(|| "setting index journal_mode to WAL")?;
+    let mode = switch_to_wal(&conn)?;
     if !mode.eq_ignore_ascii_case("wal") {
         anyhow::bail!(
             "index database at {} runs in journal mode {mode:?}, not wal",
@@ -192,6 +196,34 @@ fn open_at(path: &std::path::Path) -> Result<rusqlite::Connection> {
         .with_context(|| "setting index synchronous to NORMAL")?;
     ensure_schema(&conn)?;
     Ok(conn)
+}
+
+/// Put the connection's database in WAL and return the mode it reports.
+/// WAL persists in the file, so an index already in WAL needs only the read.
+/// The switch from a fresh file's `DELETE` journal needs an exclusive lock,
+/// and SQLite answers `database is locked` at once rather than calling the
+/// busy handler, so connections racing to open a fresh index retry it here,
+/// up to the busy timeout.
+fn switch_to_wal(conn: &rusqlite::Connection) -> Result<String> {
+    let mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .with_context(|| "reading index journal_mode")?;
+    if mode.eq_ignore_ascii_case("wal") {
+        return Ok(mode);
+    }
+    let deadline = std::time::Instant::now() + INDEX_BUSY_TIMEOUT;
+    loop {
+        match conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0)) {
+            Ok(mode) => return Ok(mode),
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if e.code == rusqlite::ErrorCode::DatabaseBusy
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(e) => return Err(e).with_context(|| "setting index journal_mode to WAL"),
+        }
+    }
 }
 
 /// Apply the schema to an already-open connection, dropping and recreating
@@ -434,8 +466,12 @@ fn open_and_reconcile_if_empty(table: &str) -> Option<IndexConn> {
 
 mod reconcile;
 mod search;
+mod writer;
 pub use reconcile::*;
 pub use search::*;
+pub use writer::{
+    IndexJob, IndexWriter, install_index_writer, installed_index_writer, submit_or_run,
+};
 // `reconcile` reaches these memory items as `super::…`, through this import.
 use super::{memory_dir_for_namespace, parse_memory_frontmatter};
 
@@ -545,10 +581,31 @@ pub fn index_event_segment(segment: &str) -> Result<()> {
 }
 
 /// Index a single archived turn message. Best-effort: any failure is logged
-/// and returned as `Err` so the caller can swallow it.
+/// and returned as `Err` so the caller can swallow it. Tests call this with
+/// the process's index path directly; production goes through the writer,
+/// whose jobs carry their own path (`index_turn_at`).
+#[cfg(test)]
 pub fn index_turn(session_id: &str, turn: usize, offset: u64, body: &str) -> Result<()> {
+    index_turn_at(
+        &crate::config::memory_index_path(),
+        session_id,
+        turn,
+        offset,
+        body,
+    )
+}
+
+/// `index_turn` against an explicit database path: what the index writer
+/// runs, with the path resolved at submit time.
+pub fn index_turn_at(
+    db: &Path,
+    session_id: &str,
+    turn: usize,
+    offset: u64,
+    body: &str,
+) -> Result<()> {
     let body = crate::ai::mask_sensitive(body);
-    let mut conn = open_index()?;
+    let mut conn = open_index_at(db)?;
     // IMMEDIATE: an FTS5 insert reads the shadow tables before it writes, so
     // a deferred transaction's upgrade can get `database is locked` at once
     // — the busy handler is not consulted on a read-to-write upgrade.
@@ -569,10 +626,31 @@ pub fn index_turn(session_id: &str, turn: usize, offset: u64, body: &str) -> Res
     tx.commit().context("committing turn index transaction")
 }
 
-/// Index a single event log entry. Best-effort.
+/// Index a single event log entry. Best-effort. Tests call this directly;
+/// production goes through the writer, whose jobs carry their own path
+/// (`index_event_at`).
+#[cfg(test)]
 pub fn index_event(segment: &str, offset: u64, event: &str, body: &str) -> Result<()> {
+    index_event_at(
+        &crate::config::memory_index_path(),
+        segment,
+        offset,
+        event,
+        body,
+    )
+}
+
+/// `index_event` against an explicit database path: what the index writer
+/// runs, with the path resolved at submit time.
+pub fn index_event_at(
+    db: &Path,
+    segment: &str,
+    offset: u64,
+    event: &str,
+    body: &str,
+) -> Result<()> {
     let body = crate::ai::mask_sensitive(body);
-    let mut conn = open_index()?;
+    let mut conn = open_index_at(db)?;
     // IMMEDIATE, for the same reason as index_turn.
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -762,3 +840,5 @@ mod incremental_tests;
 mod perf_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod writer_tests;

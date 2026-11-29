@@ -286,33 +286,32 @@ pub fn append_archive_message(id: &str, msg: &crate::ai::Message) {
         && std::fs::copy(&working_path, &archive_path).is_ok()
     {
         // Index the entire seeded file so copied lines are searchable.
-        if let Ok(conn) = crate::memory::index::open_index() {
-            if let Err(e) = crate::memory::index::index_archive_file(&conn, id, &archive_path) {
-                log::warn!("indexing seeded archive for session {}: {e:#}", id);
-            }
-        } else {
-            log::warn!("index open failed for seed, skipping");
-        }
+        crate::memory::index::submit_or_run(crate::memory::index::IndexJob::Archive {
+            db: crate::config::memory_index_path(),
+            session_id: id.to_string(),
+            path: archive_path.clone(),
+        });
     }
 
-    // Compute the byte offset of the line about to be appended.
-    // Must be computed after any seed (which writes the file) and before the append.
-    let offset = std::fs::metadata(&archive_path)
-        .ok()
-        .map(|m| m.len())
-        .or(Some(0));
-
+    // The offset comes from the write itself: one `write_all` of
+    // `line + "\n"`, then `stream_position()` minus the buffer length — the
+    // pattern `log_event` uses. Taking it from `metadata` before the write
+    // lets two concurrent appenders record the same offset, and interleaving
+    // between two writes could split a line.
     let line = serde_json::to_string(msg).unwrap_or_default();
+    let mut buffer = line;
+    buffer.push('\n');
     match std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&archive_path)
         .and_then(|mut f| {
-            use std::io::Write;
-            f.write_all(line.as_bytes())?;
-            f.write_all(b"\n")
+            use std::io::{Seek, Write};
+            f.write_all(buffer.as_bytes())?;
+            let after = f.stream_position()?;
+            Ok(after - buffer.len() as u64)
         }) {
-        Ok(()) => {
+        Ok(offset) => {
             // Index the appended turn if it has a turn number.
             if let Some(turn) = msg.turn {
                 let mut body = msg.content.clone();
@@ -322,15 +321,13 @@ pub fn append_archive_message(id: &str, msg: &crate::ai::Message) {
                         body.push_str(&tr.content);
                     }
                 }
-                if let Some(off) = offset
-                    && let Err(e) = crate::memory::index::index_turn(id, turn, off, &body)
-                {
-                    log::warn!(
-                        "memory index update failed for turn {} in session {}: {e:#}",
-                        turn,
-                        id
-                    );
-                }
+                crate::memory::index::submit_or_run(crate::memory::index::IndexJob::Turn {
+                    db: crate::config::memory_index_path(),
+                    session_id: id.to_string(),
+                    turn,
+                    offset,
+                    body,
+                });
             }
         }
         Err(e) => {
