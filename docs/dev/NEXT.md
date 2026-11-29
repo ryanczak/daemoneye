@@ -9,7 +9,7 @@ M41 Correctness & reliability
 `2.13.0`, pushed 2026-11-28.
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
-**Active phase:** none — M42's in-scope phases are all done; the milestone close (retrospective, release 2.14.0) is the PE's gate.
+**Active phase:** none. Every M42 phase is done, and the retrospective is written (the README's Retrospective section). Release 2.14.0 waits on the PE's sign-off.
 Phase 12, interrupt-drain
 ([`phase-12-interrupt-drain.md`](milestones/M42-performance/phase-12-interrupt-drain.md)),
 is done (approved_first_try).

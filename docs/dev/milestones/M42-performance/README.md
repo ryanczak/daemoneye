@@ -6,7 +6,7 @@ SQLite stops dropping writes under contention. Global locks are not held
 across disk I/O and are taken in one order. The hot paths stop rescanning
 from byte 0.
 
-**Status:** active (scoped 2026-11-21, refreshed 2026-11-28, signed off by the PE 2026-11-28)
+**Status:** closing — every phase is done, and the retrospective was written 2026-11-29. The release waits on the PE's sign-off. (Scoped 2026-11-21, refreshed 2026-11-28, signed off by the PE 2026-11-28.)
 
 **Release:** 2.14.0
 
@@ -149,3 +149,144 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
 - **Not carried:** `classify_text_in` resolving `..` (M41 phase 21) only
   affects classification, and nothing is read. It goes to M43 if anyone
   wants it.
+
+## Retrospective (2026-11-29)
+
+**Exit criteria.**
+- **Ledger: met.** All 11 rows targeted at M42 are triaged: P1–P4 and
+  P6–P12. P5 went to M41 as a data-integrity race.
+  - The Verified and Triage cells for P4 and P6–P12 were empty and were
+    filled at the close. Each cites its red tests.
+  - P1's row had a stray empty column, which was fixed.
+  - Five items are rejected, for the PE to confirm:
+    - `spend::LEDGER` (phase 05): it is held across its one write by
+      design.
+    - `PtyShell::run`'s rescan (phase 06): it has no production caller.
+    - P11's pump `Arc` cycle, reaper thread and sleep under the shell
+      mutex (phase 10): each lives in a per-shell `shell-host` process.
+- **No `tmux` from a worker: met, and more than met.** The daemon starts
+  no `tmux` subprocess at all (see the live check).
+- **Two concurrent memory-index writers both land: met** by
+  `memory::index::perf_tests::two_concurrent_index_writers_both_land`
+  (phase 01).
+- **20 consecutive runs: met at the first attempt, 20 of 20.**
+  - The runs were made at `4c8d74fe`. The only uncommitted change was
+    the docs-only ledger edit.
+  - Every run exited 0. Each lib run was
+    `3294 passed; 0 failed; 10 ignored`, all 10 test binaries reported,
+    and each took 139–141 s.
+  - Every run's full output is kept in `~/.local/share/de42-close/twenty/`
+    (decision 5).
+  - Both known flakes passed in all 20 runs.**
+- **`src/tmux/` is gone: met.** Outside the CLI, the only `"tmux"`
+  literals left in `src/` are the config parser's `[execution] backend`
+  value and its tests. The client's tmux calls live in
+  `src/cli/tmux_client.rs`.
+- **Gates and release:** `cargo test`, `tests/hygiene.rs` and
+  `tests/doc_truth.rs` pass. `2.14.0` waits on the PE's sign-off.
+
+**Live check, 2026-11-29.**
+- **Setup.**
+  - The debug binary was built at `4c8d74fe` and run with
+    `HOME=/tmp/de42-live` and a minimal config: GLM-5.3-Flash at
+    `brain:8000`, webhook off.
+  - A private tmux (`-S /tmp/de42-live/emu.sock`) had four panes.
+  - The daemon was started from pane `%0` under
+    `strace -f -tt -e trace=execve`. Its `TMUX` pointed at the private
+    server, so a stray `tmux` call would have found one.
+- **The run.**
+  - At 14:46:13 local, pane `%1` ran one `ask` turn, and the model
+    answered `ready`.
+  - At 14:48:54, pane `%2` opened a `chat`, which greeted and was then
+    left idle.
+  - All four panes then sat idle for 90 s, from 14:49:19 to 14:50:49.
+- **Result.**
+  - `strace` recorded 17 `execve`s and **0 `tmux`**:
+    - 1 was the daemon itself.
+    - 8 at each new session were the host-context collection: `uname`,
+      `uptime`, `free` and `ps`, each tried in `/usr/local/bin` first.
+  - There were 0 execs in the 90 s idle window. 2.13.0's poller spawned
+    `tmux` every 2 s.
+  - The trace and both pane captures are in
+    `~/.local/share/de42-close/live/`.
+  - Every process with that `HOME` was killed afterwards, and none was
+    left.
+
+**Outcomes.** 22 phases: 01, 02, 03 and 03b–03g, 04, 05, 06, 06b, 07, 08,
+09, 09b, 09c, 10, 11, 11b and 12. The drafted `phase-03-tmux-cache-offload`
+was superseded by decision 6 and never ran.
+- **9 `approved_first_try`:** 03, 03d, 07, 09b, 09c, 10, 11, 11b, 12.
+- **12 `escalated`:** 01, 02, 03b, 03c, 03e, 03f, 04, 05, 06, 06b, 08, 09.
+  The architect took over each one rather than re-dispatching. Eight bugs
+  were filed.
+- **1 architect-written:** 03g, the docs.
+- **The final failure classes of the 12 escalations:**
+  - `spec_bug` 7;
+  - `oscillation_stall` 3;
+  - `false_completion` 3;
+  - `scope_deviation` 2.
+
+  Some phases carry two classes.
+- **The last six phases were approved first try in a row:** 09b, 09c,
+  10, 11, 11b and 12. All six used statement-of-work docs with a closed
+  file list, pre-verified Facts and named gotchas, as did the escalated
+  phases before them.
+- **Size.** `src/` and `tests/` changed by +3632 / −6882 lines since
+  `v2.13.0`. `#[test]` / `#[tokio::test]` attributes went from 3503 to
+  3441, because the tmux tests went with the tmux code. The lib suite
+  runs 3294.
+
+**Calibration (proposals for the PE; nothing is folded without
+sign-off).**
+1. **Most bounces were the architect's spec errors.** Seven of the 12
+   escalations were `spec_bug`, so the spec was the weak link, not the
+   executor. These are the recurring kinds:
+   - **An acceptance grep that collides with code that stays.** This
+     happened five times:
+     - 03b: `PaneInfo\b` also matched `RichPaneInfo`;
+     - 03c: `scope?`;
+     - 03e: `-w` against a fixture;
+     - 08: `or_default` also matched `unwrap_or_default`;
+     - 09b: a `spawn_blocking` that already existed.
+
+     Five occurrences is past the "three is a fix" line. **Proposed
+     fold** to `WORKFLOW.md` § "Acceptance criteria": every
+     "prints nothing" or count grep is run against the pre-phase tree
+     at drafting, and the expected post-phase result is reasoned from
+     what stays.
+   - **A red test that cannot fail.** 06b's trap test passed on the old
+     code. The folded M41 review check caught it at review, not at
+     drafting.
+   - **Fact-sheet errors that cost turns.** Two examples:
+     - 12: a helper path that did not exist cost about 50 turns;
+     - 09: a `log_event` HOME guard on blocking-pool threads.
+
+     This is data. Both are in the architect's memory notes.
+2. **The executor writes the fix before the red run.** In 11 and 11b it
+   wrote the fix first, then went back to the stub to produce the red
+   result. The reviewer's splice re-run showed both reds were genuine.
+   That is two occurrences, which is a trend, not a fold. Watch it in
+   M43.
+3. **The executor stalled three times** (`oscillation_stall`: 03b, 04,
+   09). Each run was close to done when it stalled:
+   - **03b:** all three deletions built cleanly. It then read around
+     `SessionMode` for its last ~25 turns over a clippy
+     `large_enum_variant`, and never edited.
+   - **04:** a test callback held its own lock, so the red test hung,
+     and the run re-ran it about 45 times.
+   - **09:** a `log_event` HOME-guard panic fired on a blocking-pool
+     thread.
+
+   This matches the existing memory notes on GLM read paralysis. Taking
+   over a near-done stall stayed cheaper than re-dispatching it.
+
+**Carried forward.**
+- **The dead pane classifier goes to M43.** It is in M43's README notes.
+- **Masking-reinit flake, for the PE to decide.**
+  `masking_reinit_applies_a_new_extra_pattern` fails 10 of 40 times
+  under `cargo test --lib ai::filter`. It passes alone, and it did not
+  fail in the 20 full-suite runs (see above). The likely cause is
+  `patterns()`'s lazy check-then-write across two lock acquisitions.
+- **Watch item:** `a_root_edit_on_a_host_answers_the_password_prompt`
+  (M41). It passed in all 20 close runs, and has not
+  failed since M41's one failure.
