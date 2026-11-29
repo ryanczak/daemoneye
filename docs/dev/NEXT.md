@@ -10,7 +10,7 @@ M41 Correctness & reliability
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
 **Active phase:** M42 phase 02, event-log-writer
-([`phase-02-event-log-writer.md`](milestones/M42-performance/phase-02-event-log-writer.md)), todo.
+([`phase-02-event-log-writer.md`](milestones/M42-performance/phase-02-event-log-writer.md)), in-progress.
 Phase 01, sqlite-wal, is done (escalated: bug-01-1 taken over).
 
 **M41 phases:** all 27 done. The second 20-run

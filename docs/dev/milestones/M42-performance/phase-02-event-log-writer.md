@@ -1,7 +1,7 @@
 # Phase 02 — The index writer and the archive offset
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-28
 **Depends on:** phase 01 (WAL, busy timeout, `BEGIN IMMEDIATE`)
 **Estimated diff:** ~350 lines (about 150 production, the rest tests)
@@ -276,3 +276,20 @@ have.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-28 16:06 (started)
+
+Work begun: status flipped to in-progress, README and NEXT.md mirrors updated.
+
+**Task breakdown:**
+1. Break down. Write this numbered task list. (this entry)
+2. Read the current code: `event_log.rs` (log_event offset pattern), `session.rs` (append_archive_message), `index/mod.rs` (open_index, index_event, index_turn, index_archive_file, read_line_at_offset), `config/handle.rs` (install/current slot pattern), `startup.rs` (SIGTERM/SIGINT arms).
+3. Implement, edit-order step 1: create `src/memory/index/writer.rs` with `IndexWriter`, jobs, process-wide slot, `submit` (inline body), `flush`; split `open_index_at(path)` out of `open_index()`; add path-taking variants `index_event_at` / `index_turn_at` / archive seed path form; add the seam in `log_event` (private function taking `Option<&IndexWriter>`); tests in `writer_tests.rs` and the archive test.
+4. Red run (edit-order step 2): run the new tests with the inline submit; paste output.
+5. Implement, edit-order step 3: the dedicated thread in `writer.rs` (FIFO `sync_channel`, capacity 4096, `index-writer` thread name, Drop joins); archive offset from write in `session.rs`; install at startup + two shutdown flushes in `startup.rs`.
+6. Green run (step 4) and mutation run (step 5); restore the mutation.
+7. `CLAUDE.md` key-files row update.
+8. Meet the acceptance criteria (task 3): run each grep once, verify preserved tests, counts.
+9. Capture evidence (task 4): four gates in four separate calls, paste `test result:` lines into an end-to-end verification Update Log entry; run `cargo fmt --all` (write form) before staging; commit.
+
+Final names will be recorded in the completion notes.
