@@ -9,8 +9,10 @@ M41 Correctness & reliability
 `2.13.0`, pushed 2026-11-28.
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
-**Active phase:** M42 phase 12, interrupt-drain
-([`phase-12-interrupt-drain.md`](milestones/M42-performance/phase-12-interrupt-drain.md)), in-progress (drafted 2026-11-29).
+**Active phase:** none — M42's in-scope phases are all done; the milestone close (retrospective, release 2.14.0) is the PE's gate.
+Phase 12, interrupt-drain
+([`phase-12-interrupt-drain.md`](milestones/M42-performance/phase-12-interrupt-drain.md)),
+is done (approved_first_try).
 Phase 11b, mask-and-sse
 ([`phase-11b-mask-and-sse.md`](milestones/M42-performance/phase-11b-mask-and-sse.md)),
 is done (approved_first_try).

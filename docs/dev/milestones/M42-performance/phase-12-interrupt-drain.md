@@ -1,7 +1,7 @@
 # Phase 12 — interrupt-drain: after the grace reads `Idle`, a short drain waits for the end marker
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 11b (done)
 **Estimated diff:** about +80 lines (≈15 production)
@@ -146,22 +146,22 @@ under 100.
 
 ## Acceptance criteria
 
-- [ ] The Update Log records the red result (`interrupted` is `None`)
+- [x] The Update Log records the red result (`interrupted` is `None`)
       from the step 1 run.
-- [ ] The new test passes. The two existing grace tests pass with their
+- [x] The new test passes. The two existing grace tests pass with their
       bodies unchanged; only the `GraceBackend` harness gains `tx`.
       Every `shell::client` test passes too.
-- [ ] `grep -n 'INTERRUPT_IDLE_DRAIN' src/shell/client.rs src/shell/client_read.rs`
+- [x] `grep -n 'INTERRUPT_IDLE_DRAIN' src/shell/client.rs src/shell/client_read.rs`
       prints the constant, the import and the use.
-- [ ] `wc -l src/shell/client_tests.rs` still prints `1969`.
-- [ ] **Behaviour preserved.** The lib count is the baseline plus 1. The
+- [x] `wc -l src/shell/client_tests.rs` still prints `1969`.
+- [x] **Behaviour preserved.** The lib count is the baseline plus 1. The
       baseline is phase 11b's final lib count, as recorded in its doc.
       Paste it.
-- [ ] **Closed file list.** `git diff --stat` against this doc's drafting
+- [x] **Closed file list.** `git diff --stat` against this doc's drafting
       commit names only the files above.
-- [ ] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
+- [x] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
       production code.
-- [ ] **All four gates pass.** Run each once, in four separate tool
+- [x] **All four gates pass.** Run each once, in four separate tool
       calls, each with `timeout_secs: 600`, exactly as:
       - `cargo fmt --all -- --check`
       - `cargo build`
@@ -175,7 +175,7 @@ under 100.
       1. paste it;
       2. re-run that one test by its exact name, and paste the result;
       3. run `cargo test --bins --tests` once, and paste that.
-- [ ] **Paste only runs you made.** Every pasted output must match a real
+- [x] **Paste only runs you made.** Every pasted output must match a real
       tool result in the session log.
 
 ## Spec
@@ -491,3 +491,41 @@ kill: (-1401191): No such process
 **Commit:** c1c5bd75e9091ea00bac957461c411375a4c39a3
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (135 turns)
+- **Scope deviations:** `src/shell/client_tests.rs` was edited although the
+  closed file list did not name it: three visibility changes only
+  (`mod scripted` → `pub(super) mod scripted`, `await_input_with` and
+  `nonce_of` `pub(super)` → `pub(crate)`), no body changes, still 1969 lines.
+  The compiler forced it — the fact sheet's `super::tests::nonce_of` path was
+  wrong, both helpers live inside `mod scripted` — and the Update Log records
+  why (the entry was written after the edit rather than before). Accepted.
+- **Calibration:** the drafting fact sheet named a helper path that did not
+  exist (`super::tests::nonce_of`; the real path is
+  `tests::scripted::nonce_of`), which cost the executor about 50 turns of
+  visibility probing (turns 41–113). A path stated as a fact needs a probe at
+  drafting. Nit, not bounced: `client_grace_tests.rs`'s module doc (lines
+  1–4) still says the read "ends at once" on `Idle`; it now ends
+  `INTERRUPT_IDLE_DRAIN` later.
+
+Reviewer checks, all run on the final tree:
+- Gates: fmt clean, build clean, clippy `-D warnings` clean, `cargo test`
+  green — lib `3294 passed; 0 failed; 10 ignored` (phase 11b's 3293 + 1);
+  other binaries 2, 6, 19, 16, 45, 13, 8, 8, 0, unchanged.
+- Red evidence: the session log shows the new test `FAILED` at turn 97,
+  before any production edit (turns 101–106). A splice restoring the old
+  `Idle` branch (`return Err(CommandTimedOut { interrupted: None })`)
+  reproduces the pasted panic exactly: `client_grace_tests.rs:219:10: the
+  drain kept the read alive long enough to see the end marker`.
+- Determinism: 10/10 pass on HEAD; 10/10 fail on the splice, each on the
+  `interrupted` `None` expect. The tree was restored and `git diff` is empty.
+- `grace_ends_when_the_shell_is_back_at_its_prompt` finishes in 2.01 s
+  (three runs) against its 2500 ms bound, about 490 ms of margin. All 46
+  `shell::client` tests pass.
+- `cargo test --test hygiene` 16 passed; `tests/hygiene_allowlist.txt`
+  unchanged; no new `unwrap`/`expect`/`panic!`/`#[allow]` in production lines.
+
