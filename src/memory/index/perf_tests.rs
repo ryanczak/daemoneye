@@ -165,8 +165,10 @@ fn two_concurrent_index_writers_both_land() {
     //
     // The holder takes its write transaction *before* spawning the writer so
     // the writer's commit genuinely lands inside the other connection's
-    // write lock, which is the probe from the phase doc: without the busy
-    // timeout, that commit fails at once with `database is locked`.
+    // write lock. The writer waits on its busy timeout and lands once the
+    // holder commits. rusqlite's `Connection::open` already sets a 5 s busy
+    // timeout, so this passes with or without `open_at`'s explicit one: it
+    // guards the waiting, and the read-transaction test below guards WAL.
     let (held, writer) = {
         let mut held = open_index().unwrap();
         let conn: &mut rusqlite::Connection = &mut held;
@@ -212,6 +214,59 @@ fn two_concurrent_index_writers_both_land() {
         count, 2,
         "a write during another connection's write transaction must wait, not fail"
     );
+}
+
+#[test]
+fn a_write_lands_while_another_connection_holds_a_read_transaction() {
+    let _guard = crate::test_home_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    unsafe { std::env::set_var("HOME", tmp.path()) };
+    crate::config::Config::ensure_dirs().ok();
+
+    let session_id = "wal-reader".to_string();
+    let writer_session = session_id.clone();
+
+    // The holder opens a read transaction and keeps it open until the
+    // writer reports back, bounded at 2 s (well under the 5 s busy timeout).
+    // Under WAL the writer commits beside the open read. Under the old
+    // `DELETE` journal it cannot commit until the reader's lock clears, so
+    // the bounded wait times out first.
+    let mut held = open_index().unwrap();
+    let conn: &mut rusqlite::Connection = &mut held;
+    let tx = conn.transaction().unwrap();
+    let before: i64 = tx
+        .query_row("SELECT count(*) FROM turns_map", [], |r| r.get(0))
+        .unwrap();
+
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let writer = std::thread::Builder::new()
+        .name("wal-reader-writer".into())
+        .spawn(move || {
+            let r = index_turn(&writer_session, 1, 1, "lands beside a reader")
+                .map_err(|e| format!("{e:#}"));
+            let _ = done_tx.send(r);
+        })
+        .unwrap();
+
+    let outcome = done_rx.recv_timeout(std::time::Duration::from_secs(2));
+    tx.commit().unwrap();
+    drop(held);
+    writer.join().unwrap();
+
+    assert!(
+        matches!(outcome, Ok(Ok(()))),
+        "the write must land while another connection holds a read transaction: {outcome:?}"
+    );
+    let conn = open_index().unwrap();
+    let count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM turns_map WHERE session_id = ?1",
+            (&session_id,),
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(before, 0, "the fresh index starts empty");
+    assert_eq!(count, 1, "the writer's row is in the table afterwards");
 }
 
 #[test]
