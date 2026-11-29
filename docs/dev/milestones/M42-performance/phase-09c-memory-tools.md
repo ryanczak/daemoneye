@@ -1,7 +1,7 @@
 # Phase 09c — memory-tools: the read-only memory and recall tools run on the blocking pool
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 09b (done)
 **Estimated diff:** about +90 lines (≈35 production)
@@ -115,20 +115,20 @@ under 80.
 
 ## Acceptance criteria
 
-- [ ] The Update Log records the red result from the step 2 run.
-- [ ] Both new tests pass, and so does every existing test in
+- [x] The Update Log records the red result from the step 2 run.
+- [x] Both new tests pass, and so does every existing test in
       `daemon::executor`, unchanged.
-- [ ] `grep -c 'on_blocking_pool(' src/daemon/executor/dispatch_memory.rs`
+- [x] `grep -c 'on_blocking_pool(' src/daemon/executor/dispatch_memory.rs`
       prints at least `6`. That is the definition, three arm calls, and
       the two tests' calls.
-- [ ] **Behaviour preserved.** The lib count is the baseline plus 2. The
+- [x] **Behaviour preserved.** The lib count is the baseline plus 2. The
       baseline is phase 09b's final lib count, as recorded in its doc.
       Paste it.
-- [ ] **Closed file list.** `git diff --stat` against this doc's drafting
+- [x] **Closed file list.** `git diff --stat` against this doc's drafting
       commit names only the files above.
-- [ ] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
+- [x] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
       production code. The panic test's `panic!` is test code.
-- [ ] **All four gates pass.** Run each once, in four separate tool
+- [x] **All four gates pass.** Run each once, in four separate tool
       calls, each with `timeout_secs: 600`, exactly as:
       - `cargo fmt --all -- --check`
       - `cargo build`
@@ -146,7 +146,7 @@ under 80.
       1. paste it;
       2. re-run that one test by its exact name, and paste the result;
       3. run `cargo test --bins --tests` once, and paste that.
-- [ ] **Paste only runs you made.** Every pasted output must match a real
+- [x] **Paste only runs you made.** Every pasted output must match a real
       tool result in the session log.
 
 ## Spec
@@ -452,3 +452,33 @@ kill: (-1196431): No such process
 **Commit:** e1ff117f89fe41175a90ef0791ae8377833fb57a
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (54 turns)
+- **Scope deviations:** none
+- **Calibration:** none
+
+Reviewer checks (all run on HEAD `8bcef74c`):
+- Red evidence real: session jsonl turn 28, `cargo test --lib
+  on_blocking_pool_runs_off` → `... FAILED` (preview truncated after the
+  panic line). Reproduced on a temporary splice making
+  `on_blocking_pool`'s body `let _ = what; f()`: the `left != right`
+  assertion failed, `left: "ThreadId(2)"` / `right: "ThreadId(2)"`, `3297
+  filtered out`; file restored, `git diff HEAD` empty.
+- Behaviour: `on_blocking_pool` runs `f` through
+  `tokio::task::spawn_blocking`; a `JoinError` becomes `Error: {what}
+  failed: {e}`. `ReadMemory` passes `memory_namespaces`,
+  `SearchRepository` `artifact_ctx.namespaces`, `RecallContext`
+  `session_id`, each as owned clones, into the same callee as before; no
+  other arm is in the diff. The existing test changed only its `use`
+  line.
+- Gates: fmt exit 0; build exit 0; clippy exit 0; `cargo test` lib
+  `3288 passed; 0 failed; 10 ignored` (09b: 3286), others 2, 6, 19, 16,
+  45, 13, 8, 8, 0. `cargo test --lib daemon::executor` 553 passed, 9
+  ignored. Hygiene 16 passed; allowlist diff empty.
+- `grep -c 'on_blocking_pool('` → 6. The diff's only new `unwrap()` and
+  `panic!` lines are in the test module. `git diff --stat` names only
+  the closed file list.
