@@ -258,7 +258,7 @@ the highest-risk subsystem and carry the most guardrails:
   injected into all sessions for catch-up visibility, and a mailbox carries the
   final result back to a delegating coordinator.
 - **Legacy window filter**: `de-*` windows left behind by an older daemon are
-  filtered out of context and listed by `daemoneye schedule windows`.
+  filtered out of context.
 
 ---
 

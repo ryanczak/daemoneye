@@ -490,35 +490,6 @@ pub(super) async fn prompt_credential_ratatui(
     credential
 }
 
-pub(super) async fn prompt_pane_select_ratatui(
-    renderer: &mut crate::cli::render_ratatui::RatatuiRendererStdout,
-    stdin: &AsyncStdin,
-    status: &crate::cli::status_bar::StatusModel,
-    panes: &[crate::ipc::PaneInfo],
-) -> String {
-    let _ = renderer.commit("\n  ⚙ Which pane should receive this command?\n");
-    for (i, pane) in panes.iter().enumerate() {
-        let _ = renderer.commit(&format!(
-            "  [{}]  {} — {} — {}\n",
-            i + 1,
-            pane.id,
-            pane.cmd,
-            pane.preview
-        ));
-    }
-    let prompt_text = "  Select pane › ";
-    let deadline = tokio::time::Instant::now() + CLIENT_APPROVAL_TIMEOUT;
-    let input = read_approval_input(renderer, stdin, prompt_text, status, deadline)
-        .await
-        .unwrap_or_default();
-    input
-        .trim()
-        .parse::<usize>()
-        .ok()
-        .and_then(|n| panes.get(n.saturating_sub(1)).map(|p| p.id.clone()))
-        .unwrap_or_else(|| panes.first().map(|p| p.id.clone()).unwrap_or_default())
-}
-
 pub(super) async fn prompt_yes_no_ratatui(
     renderer: &mut crate::cli::render_ratatui::RatatuiRendererStdout,
     stdin: &AsyncStdin,

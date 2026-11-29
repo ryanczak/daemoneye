@@ -126,11 +126,6 @@ pub enum Request {
         id: String,
         credential: Credential,
     },
-    /// User's pane selection in response to `Response::PaneSelectPrompt`.
-    PaneSelectResponse {
-        id: String,
-        pane_id: String,
-    },
     /// Re-collect the system context (OS info, memory, processes, history).
     /// Daemon responds with Response::Ok when done.
     Refresh,
@@ -481,9 +476,6 @@ pub enum Response {
         #[serde(default)]
         detail: Option<String>,
     },
-    /// Daemon cannot determine the target pane and needs the user to choose.
-    /// Client displays the list and returns a `Request::PaneSelectResponse`.
-    PaneSelectPrompt { id: String, panes: Vec<PaneInfo> },
     /// The AI wants to delete a script; the client MUST confirm with the user,
     /// then return `Request::ScriptDeleteResponse`. `agent: true` marks the
     /// frame as an agent delete (`delete_agent`), so the client answers it

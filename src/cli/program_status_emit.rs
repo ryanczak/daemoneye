@@ -99,8 +99,7 @@ pub fn frame_state(frame: &crate::ipc::Response) -> Option<crate::shell::program
         | R::GhostSpawnPrompt { .. }
         | R::RunbookWritePrompt { .. }
         | R::RunbookDeletePrompt { .. }
-        | R::CredentialPrompt { .. }
-        | R::PaneSelectPrompt { .. } => Some(State::Blocked),
+        | R::CredentialPrompt { .. } => Some(State::Blocked),
         R::Token(_) | R::ToolStarted { .. } | R::ToolResult { .. } => Some(State::Working),
         _ => None,
     }
@@ -113,7 +112,6 @@ pub fn frame_kind(frame: &crate::ipc::Response) -> Option<crate::shell::program_
     use crate::shell::program_status::Kind;
     match frame {
         R::CredentialPrompt { .. } => Some(Kind::Auth),
-        R::PaneSelectPrompt { .. } => Some(Kind::Question),
         R::ToolCallPrompt { .. }
         | R::EditFilePrompt { .. }
         | R::ScriptWritePrompt { .. }

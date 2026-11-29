@@ -240,9 +240,8 @@ asymmetry**: for scripts, runbooks and memory the *write* side is core while the
   what authorizes unlinking a socket at `default_socket_path()`.
 - All mutex lock sites use `.unwrap_or_log()` (the `UnpoisonExt` trait from `src/util.rs`) to recover from poisoned locks — do not change these to `.unwrap()`. The trait logs an ERROR before returning the inner value so poison events are visible in `daemon.log`.
 - Legacy `de-*` tmux windows (e.g. from a daemon older than 2.0) are still
-  filtered out of context by `is_daemon_window` (`src/daemon/mod.rs`), and
-  `daemoneye schedule windows` lists the leftovers. The daemon creates no
-  windows of its own.
+  filtered out of context by `is_daemon_window` (`src/daemon/mod.rs`). The
+  daemon creates no windows of its own.
 - Liveness probes (`daemon_liveness()`) are reports, never authorizations. No
   code may unlink a socket or remove a file based on a `DaemonLiveness` variant
   — instance ownership is decided only by the `InstanceLock` flock.

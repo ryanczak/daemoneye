@@ -785,8 +785,7 @@ fn walk_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
 /// that still use one describe a system that no longer exists: commands run in
 /// PTY shells, tmux is an optional read-only observer, and there is no daemon
 /// hook, background window or notify path to document. The generic `de-*`
-/// (the legacy-window filter and `schedule windows`) is deliberately NOT on
-/// this list.
+/// (the legacy-window filter, still live) is deliberately NOT on this list.
 const RETIRED_TMUX_EXECUTION_TERMS: &[&str] = &[
     "send-keys",
     "send_keys",

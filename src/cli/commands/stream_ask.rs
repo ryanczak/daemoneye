@@ -106,10 +106,6 @@ async fn handle_tool_or_cred_prompt(
             )
             .await?;
         }
-        Response::PaneSelectPrompt { id, panes } => {
-            let pane_id = prompt_pane_select_ratatui(renderer, stdin, sb, &panes).await;
-            send_request(tx, Request::PaneSelectResponse { id, pane_id }).await?;
-        }
         _ => {}
     }
     status.reply();
@@ -485,9 +481,7 @@ async fn handle_stream_frame(
             transcript.push(crate::cli::transcript::Block::System { text: msg });
             Ok(false)
         }
-        Response::ToolCallPrompt { .. }
-        | Response::CredentialPrompt { .. }
-        | Response::PaneSelectPrompt { .. } => {
+        Response::ToolCallPrompt { .. } | Response::CredentialPrompt { .. } => {
             handle_tool_or_cred_prompt(msg, tx, renderer, stdin, sb, approval, status).await?;
             Ok(false)
         }

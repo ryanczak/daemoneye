@@ -300,7 +300,6 @@ impl Response {
             Response::ToolResult { .. } => "ToolResult",
             Response::ToolStarted { .. } => "ToolStarted",
             Response::ToolFinished { .. } => "ToolFinished",
-            Response::PaneSelectPrompt { .. } => "PaneSelectPrompt",
             Response::ScriptDeletePrompt { .. } => "ScriptDeletePrompt",
             Response::ScriptWritePrompt { .. } => "ScriptWritePrompt",
             Response::ScheduleWritePrompt { .. } => "ScheduleWritePrompt",

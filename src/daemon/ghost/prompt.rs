@@ -16,7 +16,6 @@ pub(super) fn build_ghost_prompt(
     session_id: &str,
     sessions: &SessionStore,
     config: &Config,
-    tmux_session: &str,
 ) -> GhostPrompt {
     let prompt_name = config.ai.prompt.clone();
     let system_base = load_named_prompt(&prompt_name).system;
@@ -109,7 +108,6 @@ pub(super) fn build_ghost_prompt(
         "{}\n\n\
          ## Ghost Shell Execution Context\n\
          Daemon Host: {}\n\
-         Tmux Session: {}\n\
          {}Command Policy: non-sudo commands run freely (OS permissions are the boundary){}. \
          {}\n\
          Pre-approved Sudo Scripts: {}{}\n\
@@ -119,7 +117,6 @@ pub(super) fn build_ghost_prompt(
          {}{}",
         system_base,
         daemon_hostname(),
-        tmux_session,
         remote_line,
         if auto_approve_commands {
             " — explicitly approved for investigation commands"

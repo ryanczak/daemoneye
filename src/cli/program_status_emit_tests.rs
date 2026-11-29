@@ -492,13 +492,6 @@ fn program_status_emit_frame_mapping() {
             },
             Kind::Auth,
         ),
-        (
-            R::PaneSelectPrompt {
-                id: String::new(),
-                panes: Vec::new(),
-            },
-            Kind::Question,
-        ),
     ];
     for (frame, want) in prompts {
         assert_eq!(

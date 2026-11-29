@@ -514,67 +514,6 @@ fn response_tool_result_roundtrip() {
 }
 
 #[test]
-fn request_pane_select_response_roundtrip() {
-    let req = Request::PaneSelectResponse {
-        id: "ps_1".to_string(),
-        pane_id: "%3".to_string(),
-    };
-    match roundtrip_req(&req) {
-        Request::PaneSelectResponse { id, pane_id } => {
-            assert_eq!(id, "ps_1");
-            assert_eq!(pane_id, "%3");
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
-fn response_pane_select_prompt_roundtrip() {
-    let resp = Response::PaneSelectPrompt {
-        id: "ps_2".to_string(),
-        panes: vec![
-            PaneInfo {
-                id: "%1".to_string(),
-                idx: 0,
-                window: "main".to_string(),
-                session: "de".to_string(),
-                cmd: "bash".to_string(),
-                cwd: "/home/user".to_string(),
-                title: String::new(),
-                status: "idle".to_string(),
-                activity_age_secs: None,
-                is_target: false,
-                preview: "idle shell".to_string(),
-            },
-            PaneInfo {
-                id: "%3".to_string(),
-                idx: 1,
-                window: "main".to_string(),
-                session: "de".to_string(),
-                cmd: "vim".to_string(),
-                cwd: "/home/user".to_string(),
-                title: String::new(),
-                status: "running".to_string(),
-                activity_age_secs: None,
-                is_target: false,
-                preview: "editing file".to_string(),
-            },
-        ],
-    };
-    match roundtrip_resp(&resp) {
-        Response::PaneSelectPrompt { id, panes } => {
-            assert_eq!(id, "ps_2");
-            assert_eq!(panes.len(), 2);
-            assert_eq!(panes[0].id, "%1");
-            assert_eq!(panes[0].cmd, "bash");
-            assert_eq!(panes[1].id, "%3");
-            assert_eq!(panes[1].cmd, "vim");
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
 fn request_script_write_response_roundtrip() {
     let req = Request::ScriptWriteResponse {
         id: "sw_1".to_string(),

@@ -323,8 +323,6 @@ enum SchedCommands {
     Cancel { id: String },
     /// Permanently delete a scheduled job by UUID
     Delete { id: String },
-    /// List leftover de-* tmux windows from failed scheduled jobs
-    Windows,
 }
 
 // main() is a plain synchronous function so we can fork() before the tokio
@@ -482,7 +480,6 @@ async fn dispatch_subcommand_group(command: Commands) -> anyhow::Result<()> {
             SchedCommands::List => cli::run_sched_list()?,
             SchedCommands::Cancel { id } => cli::run_sched_cancel(id)?,
             SchedCommands::Delete { id } => cli::run_sched_delete(id)?,
-            SchedCommands::Windows => cli::run_sched_windows()?,
         },
         Commands::Sandbox { cmd } => match cmd {
             SandboxCommands::Status => cli::run_sandbox_status().await?,

@@ -36,7 +36,7 @@ pub(super) async fn do_ghost_turn(
         system,
         max_ghost_turns,
         steps,
-    } = prompt::build_ghost_prompt(session_id, sessions, config, "");
+    } = prompt::build_ghost_prompt(session_id, sessions, config);
 
     let model_entry = config.resolve_model(ghost_active_model.as_deref());
     metrics.set_model(model_entry.provider.clone(), model_entry.model.clone());

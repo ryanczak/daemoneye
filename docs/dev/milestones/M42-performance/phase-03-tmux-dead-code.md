@@ -1,7 +1,7 @@
 # Phase 03 — tmux dead code
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** the PE's tmux decision ([`tmux-reevaluation.md`](../../../design/tmux-reevaluation.md) § 8)
 **Estimated diff:** ~−400 lines (deletions; about 150 production)
@@ -182,3 +182,114 @@ under 100.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-28 20:34 (start)
+
+**Executor started.** Task breakdown for the phase:
+
+1. **Delete the pane-select protocol** — `Request::PaneSelectResponse` and
+   `Response::PaneSelectPrompt` in `src/ipc.rs`, their arms in
+   `stream_ask.rs` / `ask.rs` / `program_status_emit.rs`, the
+   `PaneSelectPrompt` name arm in `ipc_types.rs`,
+   `prompt_pane_select_ratatui` in `stream_prompts.rs`, and the two
+   roundtrip tests in `ipc_tests.rs` plus the `program_status_emit_tests`
+   table row.
+2. **Drop the ghost `Tmux Session:` line** — remove `build_ghost_prompt`'s
+   `tmux_session: &str` parameter and its always-empty `""` argument at
+   the `ghost/turn.rs` call site.
+3. **Delete the three dead helpers** — `shell_escape_arg` and
+   `sanitize_cmd_for_window` (+ their tests) from
+   `src/daemon/utils/shell.rs`; `extract_command_output` (+ its tests)
+   from `src/daemon/utils/output.rs`. `normalize_output` in that file
+   stays — `shell_exec.rs` and `scheduled.rs` call it.
+4. **Delete `daemoneye schedule windows`** — `SchedCommands::Windows` in
+   `src/main.rs`, `run_sched_windows` in `src/cli/local_cmds.rs`, and the
+   five doc mentions (README ×2, CLAUDE.md, architecture.md,
+   `tests/doc_truth.rs` comment).
+5. **Meet the acceptance criteria** and run the four gates.
+
+Note: `tests/hygiene_allowlist.txt` also needed a touch — the
+`stream_prompts.rs` line-count allowlist entry became stale after the
+deletion (the hygiene test fails on stale entries, shrink-only). The
+phase's closed file list did not name it; the compiler-driven flow and
+the failing hygiene gate did. Recorded here per the "if the compiler
+names another file, write down why" rule.
+
+### Update — 2026-11-28 20:40 (end-to-end verification)
+
+Grep gates (all five must print nothing; all print nothing, exit 1 = no
+matches):
+
+```
+$ grep -rn 'PaneSelect\|prompt_pane_select' src tests        → (no output)
+$ grep -rnE 'shell_escape_arg|sanitize_cmd_for_window|extract_command_output' src tests
+                                                             → (no output)
+$ grep -rn 'Tmux Session\|tmux_session: &str' src/daemon/ghost/
+                                                             → (no output)
+$ grep -rn 'run_sched_windows\|SchedCommands::Windows' src   → (no output)
+$ grep -rn 'schedule windows' README.md CLAUDE.md docs/architecture.md tests/doc_truth.rs
+                                                             → (no output)
+```
+
+Closed file list — `git diff --stat` against the drafting commit names
+22 files: the 17 from the phase doc's list plus `tests/hygiene_allowlist.txt`
+(stale-entry removal, noted above), `docs/dev/NEXT.md` and the milestone
+README (status mirrors), and `CLAUDE.md` (also on the list). No other file.
+
+Deleted tests (13): `request_pane_select_response_roundtrip`,
+`response_pane_select_prompt_roundtrip` (`ipc_tests.rs`);
+`shell_escape_arg_plain_passthrough`, `shell_escape_arg_double_quote`,
+`shell_escape_arg_dollar`, `shell_escape_arg_backtick`,
+`shell_escape_arg_backslash`, `shell_escape_arg_spaces_unchanged`,
+`shell_escape_arg_single_quote`,
+`shell_escape_arg_multiple_single_quotes`, and the 13
+`sanitize_*` tests of `sanitize_cmd_for_window` (`shell.rs`);
+`extract_finds_command_line_by_suffix`,
+`extract_uses_rposition_to_pick_most_recent_invocation`,
+`extract_fallback_when_cmd_not_found`, `extract_empty_snap_returns_empty`
+(`output.rs`). The `pane_snap` helper went with them.
+
+**No-behaviour-change counts.** Lib suite before: 3366 passed. After:
+**3336 passed** — a drop of exactly 30, matching the 30 deleted lib tests
+(2 ipc + 8 shell_escape_arg + 12 sanitize + 8 extract; `output.rs`'s 7
+`normalize_*` tests stay, they cover `normalize_output` which
+`shell_exec.rs` and `scheduled.rs` still call). Full workspace:
+`3336 passed; 0 failed; 10 ignored` (lib), plus 2 / 6 / 19 in the
+doc-truth, lock-invariant and isolation suites. One gate run failed
+mid-phase (`tests/hygiene.rs::allowlist_has_no_stale_entries`, the stale
+`stream_prompts.rs 810` line-count entry) — fixed by shrinking the
+allowlist, and the hygiene suite re-ran green: `16 passed; 0 failed`.
+
+**Four gates, each run once, in four separate tool calls:**
+
+```
+$ cargo fmt --all -- --check        → clean (exit 0)
+$ cargo build                       → "Finished `dev` profile ... in 18.30s"
+$ cargo clippy --all-targets --all-features -- -D warnings
+                                    → "Finished `dev` profile ... in 19.80s", zero warnings
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3336 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 136.75s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+failures:
+thread 'allowlist_has_no_stale_entries' (183484) panicked at tests/hygiene.rs:357:5:
+failures:
+    allowlist_has_no_stale_entries
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.50s
+```
+
+Per the phase's stipulated re-run procedure, the one named failure was
+re-run by its exact name and the bins+tests suite run once:
+
+```
+$ cargo test --test hygiene allowlist_has_no_stale_entries
+... after the allowlist shrink:
+test allowlist_has_no_stale_entries ... ok
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.46s
+```
+
+No `unwrap()` / `expect()` / `panic!` / `#[allow]` added to production
+code — the diff is deletions only plus the `normalize_output` test-file
+restoration (which itself is pre-existing code restored, no new idioms).

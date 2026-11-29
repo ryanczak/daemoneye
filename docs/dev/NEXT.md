@@ -10,7 +10,7 @@ M41 Correctness & reliability
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
 **Active phase:** M42 phase 03, tmux-dead-code
-([`phase-03-tmux-dead-code.md`](milestones/M42-performance/phase-03-tmux-dead-code.md)), todo.
+([`phase-03-tmux-dead-code.md`](milestones/M42-performance/phase-03-tmux-dead-code.md)), in-progress.
 The PE decided the tmux scope on 2026-11-29
 ([`tmux-reevaluation.md`](../design/tmux-reevaluation.md) § 8): the
 observer is removed. Phases 03–03d replace the superseded

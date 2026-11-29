@@ -27,7 +27,6 @@ DaemonEye 1.x drove your tmux panes. 2.0 runs its own shells, reaches remote hos
 **Upgrading from 1.x.**
 - `[execution] backend = "tmux"` still loads, with a startup warning, and commands run in PTY shells.
 - A scheduled job with the retired `Command` action is refused with a logged reason. Recreate it as a script job.
-- `daemoneye schedule windows` lists any `de-*` tmux windows 1.x left behind.
 
 ---
 
@@ -452,7 +451,6 @@ Built-in rates cover Anthropic (Sonnet, Opus, Haiku), OpenAI (GPT-4o, o1, o3-min
 | `daemoneye schedule list` | List scheduled jobs and their status |
 | `daemoneye schedule cancel <id>` | Cancel a scheduled job by UUID |
 | `daemoneye schedule delete <id>` | Permanently delete a scheduled job by UUID |
-| `daemoneye schedule windows` | List leftover `de-*` tmux windows from 1.x scheduled jobs (2.0 creates none) |
 | `daemoneye session import <id> --name <name>` | Import an orphaned ephemeral session log into the named session store (no daemon required) |
 | `daemoneye costs` | Show AI spend from the event log (no daemon required) |
 | `daemoneye costs --since DATE --until DATE --by agent` | Filter and group the cost report; `--agent NAME`, `--json` also available |

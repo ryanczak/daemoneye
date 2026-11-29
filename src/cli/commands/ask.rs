@@ -77,13 +77,6 @@ fn auto_deny_raw_prompt(msg: &Response) -> Option<Request> {
             id: id.clone(),
             credential: String::new().into(),
         }),
-        Response::PaneSelectPrompt { id, panes } => {
-            let pane_id = panes.first().map(|p| p.id.clone()).unwrap_or_default();
-            Some(Request::PaneSelectResponse {
-                id: id.clone(),
-                pane_id,
-            })
-        }
         Response::ScriptDeletePrompt { id, .. } => Some(Request::ScriptDeleteResponse {
             id: id.clone(),
             approved: false,
