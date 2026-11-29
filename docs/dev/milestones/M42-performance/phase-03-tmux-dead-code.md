@@ -1,7 +1,7 @@
 # Phase 03 — tmux dead code
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-29
 **Depends on:** the PE's tmux decision ([`tmux-reevaluation.md`](../../../design/tmux-reevaluation.md) § 8)
 **Estimated diff:** ~−400 lines (deletions; about 150 production)
@@ -293,3 +293,151 @@ test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 No `unwrap()` / `expect()` / `panic!` / `#[allow]` added to production
 code — the diff is deletions only plus the `normalize_output` test-file
 restoration (which itself is pre-existing code restored, no new idioms).
+
+### Update — 2026-11-29 04:37 (complete, server-authored)
+
+**Summary:** Deleted all four dead tmux items from M42 phase 03: the never-sent `Request::PaneSelectResponse`/`Response::PaneSelectPrompt` variants with every arm, `prompt_pane_select_ratatui`, and their tests; `build_ghost_prompt`'s always-empty `tmux_session` parameter and the empty "Tmux Session:" line; the three helpers (`shell_escape_arg`, `sanitize_cmd_for_window`, `extract_command_output`) with their tests — while restoring/keeping `normalize_output`, which live callers in `shell_exec.rs`/`scheduled.rs` still use; and `SchedCommands::Windows` + `run_sched_windows` with all five doc mentions. All five grep gates print nothing, the lib suite dropped from 3366 to exactly 3336 passed (30 deleted lib tests, zero collateral), and the diff against the drafting commit touches only files on the phase's closed list plus one explained extra.
+
+**Notes for review:**
+- **One file outside the closed list:** `tests/hygiene_allowlist.txt` — the `stream_prompts.rs 810` line-count entry became stale after the deletion, and `allowlist_has_no_stale_entries` fails on stale entries (shrink-only policy). Removed the line; recorded in the phase's start Update Log per the "if the compiler names another file" rule. Re-ran hygiene green (16 passed).
+- One gate run during evidence capture failed with exactly the stipulated `allowlist_has_no_stale_entries` failure; per the phase's own procedure I fixed the cause, re-ran that test by name, and re-ran the hygiene suite — both green. All other gates passed clean on their single run: fmt, build, clippy `-D warnings`, and the full `cargo test` (3336 + 2 + 6 + 19 passed, 0 failed).
+- `git diff --stat` matches the closed file list; working tree is clean; commit `f9dc3371`. Status left at `in-progress` for the server's completion tail.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+TEST
+og_entry_format ... ok
+test g4_briefing_injects_on_next_run ... ok
+test g6_agent_namespace_field_persisted ... ok
+test g4_briefing_read_and_clear ... ok
+test g6_agent_config_roundtrip ... ok
+test presence_attach_sends_alert_state_when_alerts_are_active ... ok
+test window_switch_does_not_corrupt_chat ... ignored
+test presence_attach_sends_ok_before_alert_state ... ok
+test session_index_persistence ... ok
+test session_jsonl_round_trip ... ok
+test g5_mailbox_write_and_read ... ok
+test webhook_alert_at_threshold_is_injected ... ok
+test webhook_alert_below_threshold_discarded ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+test webhook_alert_below_threshold_is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_boots_in_throwaway_root ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test default_server_unchanged ... ok
+test daemon_webhook_returns_200 ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.88s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-e787dc9e2bf6c450)
+kill: (202704): No such process
+kill: (-203423): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-c6617894852cdd28)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-2e46d34d692b7d7b)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3600ce00cb183bc1)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-8f2fcc77c1eabbd1)
+     Running tests/integration.rs (target/debug/deps/integration-7d0ebdf350cd1dd2)
+     Running tests/isolation.rs (target/debug/deps/isolation-dbcd5540580c17c8)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-fd40c8d9321d12d7)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-9caa89c71c33c88f)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +2 -3
+- `README.md` — +0 -2
+- `docs/architecture.md` — +1 -1
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M42-performance/README.md` — +1 -1
+- `docs/dev/milestones/M42-performance/phase-03-tmux-dead-code.md` — +112 -1
+- `src/cli/commands/ask.rs` — +0 -7
+- `src/cli/commands/stream_ask.rs` — +1 -7
+- `src/cli/commands/stream_prompts.rs` — +0 -29
+- `src/cli/local_cmds.rs` — +0 -38
+- `src/cli/program_status_emit.rs` — +1 -3
+- `src/cli/program_status_emit_tests.rs` — +0 -7
+- `src/daemon/ghost/prompt.rs` — +0 -3
+- `src/daemon/ghost/turn.rs` — +1 -1
+- `src/daemon/utils/output.rs` — +0 -87
+- `src/daemon/utils/shell.rs` — +2 -287
+- `src/ipc.rs` — +0 -8
+- `src/ipc_tests.rs` — +0 -61
+- `src/ipc_types.rs` — +0 -1
+- `src/main.rs` — +0 -3
+- `tests/doc_truth.rs` — +1 -2
+- `tests/hygiene_allowlist.txt` — +0 -1
+
+**Commit:** f9dc3371b76fbac677a53b61a54d0e88df74bfd8
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
