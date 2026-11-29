@@ -8,6 +8,80 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
 
 ## [Unreleased]
 
+## [2.14.0] — 2026-11-29 — M42 Performance & concurrency
+
+This release stops the daemon's async runtime from doing blocking work, and
+removes the daemon's observation of tmux. The 2.10.0 audit's performance
+rows are all triaged. Each change came with a test that failed on the old
+code. The retrospective, live check and audit ledger are in
+`docs/dev/milestones/M42-performance/README.md` and
+`docs/design/daemoneye_audit_ledger.md`.
+
+> **Behaviour change — the daemon no longer observes tmux.** Commands
+> already ran in daemon-owned PTY shells; now the daemon starts no `tmux`
+> subprocess at all, where 2.13.0 polled tmux every 2 s. tmux is only the
+> terminal a chat client may run in, and the client's calls live in
+> `src/cli/tmux_client.rs`.
+> - **Removed:** the target pane (`/pane`, `/panes`, the startup pane
+>   prompt), the `[PANE MAP]` and `[OTHER SESSIONS]` prompt blocks, the
+>   alert overlay, the remote-host prompt line and
+>   `daemoneye schedule windows`.
+> - **Ignored with a warning:** `[daemon] tmux_session` and
+>   `daemon --session`.
+> - **`get_shell_context`** takes no parameters. It lists the daemon's
+>   own shells only.
+> - **Wire protocol:** `PaneSelectPrompt`/`PaneSelectResponse`, `SetPane`
+>   and `ListPanesForSession` are removed, along with `Ask`'s pane and
+>   tmux-session fields. A 2.14 daemon ignores a 2.13 client's extra
+>   `Ask` fields, but answers its `/pane` and `/panes` requests with an
+>   error. Upgrade the client and the daemon together.
+
+> **Behaviour change — the hostname is read once per process.** A host
+> renamed while the daemon runs is picked up at the next restart.
+
+**Performance**
+- **SQLite:** the memory index runs in WAL mode with `synchronous=NORMAL`
+  and a 5 s busy timeout, so two concurrent writers both land. A failed
+  reconcile can be retried.
+- **Event log:** `log_event`'s index writes go through one background
+  writer instead of blocking a worker. The archive takes its offset from
+  the write itself.
+- **Locks:** `Bus::publish` no longer holds its locks across inline sink
+  I/O. The daemon's lock order is written in `docs/architecture.md` § 1.2
+  and held by a test. The catch-up brief, webhook dedup and the shell
+  registry release their locks before disk I/O.
+- **Reads that seek:**
+  - `read_line_at_offset` seeks instead of scanning from byte 0.
+  - `read_shell_log` reads only the tail of a large cast.
+  - `scrollback_rows(n)` visits only the `n` rows it returns.
+- **Off the workers:** these now run on the blocking pool:
+  - prompt assembly, `handle_refresh` and the ghost prompt;
+  - `handle_status` and the shell list, each shell's index loaded once;
+  - `read_memory`, `search_repository` and `recall_context`.
+
+  A host-context cache hit takes only the read lock.
+- **Sandboxes:** the program-notices tick reads a sandbox shell's program
+  status locally, without an `sbx exec` every 2 s.
+- **Hot loops:**
+  - `turns_map` and `events_map` have indexes for their deletes.
+  - The Gemini first-token check short-circuits.
+  - Clean text skips the per-pattern masking scans through a `RegexSet`
+    pre-filter. Text that matches is masked exactly as before.
+  - `SseBuffer` reads through a cursor instead of shifting its buffer for
+    every line.
+  - `persist_final_turn_history` clones the history only when it
+    compacts.
+
+**Fixes**
+- **Interrupt grace:** a command that traps SIGINT and exits just after
+  the grace sees the shell `Idle` now keeps its real exit code. A 500 ms
+  drain still reads an end marker already on its way.
+- **File edits:** `edit_file`'s `edit`, `copy` and `delete` refuse a
+  non-regular file, or one over the read cap, as `read_file` does.
+- **Presence:** a chat client's presence push queue is bounded at 256
+  frames. A client that stops reading drops its pushes instead of
+  growing the daemon's memory.
+
 ## [2.13.0] — 2026-11-28 — M41 Correctness & reliability
 
 This release fixes the 2.10.0 audit's remaining correctness rows, starting

@@ -6,7 +6,7 @@ SQLite stops dropping writes under contention. Global locks are not held
 across disk I/O and are taken in one order. The hot paths stop rescanning
 from byte 0.
 
-**Status:** closing — every phase is done, and the retrospective was written 2026-11-29. The release waits on the PE's sign-off. (Scoped 2026-11-21, refreshed 2026-11-28, signed off by the PE 2026-11-28.)
+**Status:** done — the PE signed off on 2026-11-29, and it was released as `2.14.0`. (Scoped 2026-11-21, refreshed 2026-11-28, signed off by the PE 2026-11-28.)
 
 **Release:** 2.14.0
 
@@ -158,7 +158,7 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
   - The Verified and Triage cells for P4 and P6–P12 were empty and were
     filled at the close. Each cites its red tests.
   - P1's row had a stray empty column, which was fixed.
-  - Five items are rejected, for the PE to confirm:
+  - Five items are rejected, and the PE confirmed them on 2026-11-29:
     - `spend::LEDGER` (phase 05): it is held across its one write by
       design.
     - `PtyShell::run`'s rescan (phase 06): it has no production caller.
@@ -183,7 +183,7 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
   value and its tests. The client's tmux calls live in
   `src/cli/tmux_client.rs`.
 - **Gates and release:** `cargo test`, `tests/hygiene.rs` and
-  `tests/doc_truth.rs` pass. `2.14.0` waits on the PE's sign-off.
+  `tests/doc_truth.rs` pass. `2.14.0` is released.
 
 **Live check, 2026-11-29.**
 - **Setup.**
@@ -236,8 +236,7 @@ was superseded by decision 6 and never ran.
   3441, because the tmux tests went with the tmux code. The lib suite
   runs 3294.
 
-**Calibration (proposals for the PE; nothing is folded without
-sign-off).**
+**Calibration.**
 1. **Most bounces were the architect's spec errors.** Seven of the 12
    escalations were `spec_bug`, so the spec was the weak link, not the
    executor. These are the recurring kinds:
@@ -249,11 +248,11 @@ sign-off).**
      - 08: `or_default` also matched `unwrap_or_default`;
      - 09b: a `spawn_blocking` that already existed.
 
-     Five occurrences is past the "three is a fix" line. **Proposed
-     fold** to `WORKFLOW.md` § "Acceptance criteria": every
-     "prints nothing" or count grep is run against the pre-phase tree
-     at drafting, and the expected post-phase result is reasoned from
-     what stays.
+     Five occurrences is past the "three is a fix" line. **Folded on PE
+     sign-off (2026-11-29)** as rule 8 of `WORKFLOW.md` § "Acceptance
+     criteria": every hit of an absence or count grep is labelled
+     *removed by this phase* or *stays* at drafting, and any hit that
+     stays makes the criterion unreachable.
    - **A red test that cannot fail.** 06b's trap test passed on the old
      code. The folded M41 review check caught it at review, not at
      drafting.
@@ -282,7 +281,7 @@ sign-off).**
 
 **Carried forward.**
 - **The dead pane classifier goes to M43.** It is in M43's README notes.
-- **Masking-reinit flake, for the PE to decide.**
+- **Masking-reinit flake, carried to M43** (PE, 2026-11-29).
   `masking_reinit_applies_a_new_extra_pattern` fails 10 of 40 times
   under `cargo test --lib ai::filter`. It passes alone, and it did not
   fail in the 20 full-suite runs (see above). The likely cause is

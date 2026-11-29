@@ -1,15 +1,16 @@
 # NEXT
 
-**Active milestone:** M42 Performance
-([`README.md`](milestones/M42-performance/README.md)), release `2.14.0`,
-signed off by the PE 2026-11-28 as scoped, phase 12 included. Then M43
-Architecture, then the MCP surface (M44) and Knowledge (M45).
-M41 Correctness & reliability
-([`README.md`](milestones/M41-correctness/README.md)) closed 2026-11-28 as
-`2.13.0`, pushed 2026-11-28.
-M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
+**Active milestone:** none. M43 Architecture
+([`README.md`](milestones/M43-architecture/README.md)) is next. It was
+scoped 2026-11-21 and needs a refresh against the 2.14.0 tree and the
+PE's sign-off before phase 01 is drafted. After it come the MCP surface
+(M44) and Knowledge (M45).
+M42 Performance & concurrency
+([`README.md`](milestones/M42-performance/README.md)) closed 2026-11-29 as
+`2.14.0`. It is not pushed yet.
+M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** none. Every M42 phase is done, and the retrospective is written (the README's Retrospective section). Release 2.14.0 waits on the PE's sign-off.
+**Active phase:** none (milestone boundary).
 Phase 12, interrupt-drain
 ([`phase-12-interrupt-drain.md`](milestones/M42-performance/phase-12-interrupt-drain.md)),
 is done (approved_first_try).

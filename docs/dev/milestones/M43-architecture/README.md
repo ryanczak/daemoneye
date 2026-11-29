@@ -81,3 +81,14 @@ at the M42 boundary)
   checking that nothing else uses `PaneStatus`. It fits phase 02 (deps
   and dead code) or phase 01 (doc-drift), since CLAUDE.md's
   `src/shell/status.rs` row still describes them.
+- **Carried from M42 (PE, 2026-11-29): the masking-reinit flake.**
+  `ai::filter::reinit_tests::masking_reinit_applies_a_new_extra_pattern`
+  fails 10 of 40 times under `cargo test --lib ai::filter`. It passes
+  alone, and it passed all 20 M42 close runs.
+  - The likely cause is that `patterns()` checks for an initialised set
+    under one acquisition and installs the default under another, so a
+    test that calls `init_masking` can land between the two.
+  - A fix holds one write lock across the check and the install, or uses
+    a `OnceLock` default.
+  - The red test is the filtered `ai::filter` run, repeated with every
+    run's output kept.
