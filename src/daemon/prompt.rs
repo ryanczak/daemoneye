@@ -83,11 +83,6 @@ pub fn build_first_turn_prompt_in(ctx: &PromptCtx, shells: &crate::shell::ShellR
     let sys_ctx = crate::sys_context::refresh_sys_context().format_for_ai();
     let daemon_host = crate::daemon::daemon_hostname();
     let environment = &ctx.config.context.environment;
-    let pane_location = ctx
-        .client_pane
-        .and_then(crate::daemon::get_pane_remote_host)
-        .map(|h| format!("REMOTE — {}", h))
-        .unwrap_or_else(|| format!("LOCAL — same host as daemon ({})", daemon_host));
     let width_hint = ctx.chat_width
         .map(|w| format!("\n- Chat display width: {w} columns (write prose as continuous paragraphs; the terminal word-wraps automatically — do not insert hard line breaks within paragraphs)"))
         .unwrap_or_default();
@@ -120,8 +115,7 @@ pub fn build_first_turn_prompt_in(ctx: &PromptCtx, shells: &crate::shell::ShellR
         "## Host Context\n```\n{sys_ctx}\n```\n\n\
          ## Execution Context\
          - Environment: {environment}\n\
-         - Daemon host: {daemon_host}\n\
-         - User's terminal pane: {pane_location}\
+         - Daemon host: {daemon_host}\
          {width_hint}\n\
          - Commands run in daemon-owned PTY shells on the daemon host. \
          `wait: false` returns at once. `host` runs the command on a configured \

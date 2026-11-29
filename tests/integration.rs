@@ -75,7 +75,6 @@ fn ipc_ask_round_trip() {
         prompt: None,
         chat_width: Some(120),
         tmux_session: Some("de-chat".to_string()),
-        target_pane: Some("%4".to_string()),
         model: None,
     };
 
@@ -90,7 +89,6 @@ fn ipc_ask_round_trip() {
             chat_pane,
             chat_width,
             tmux_session,
-            target_pane,
             ..
         } => {
             assert_eq!(query, "check disk usage");
@@ -99,7 +97,6 @@ fn ipc_ask_round_trip() {
             assert_eq!(chat_pane.as_deref(), Some("%2"));
             assert_eq!(chat_width, Some(120));
             assert_eq!(tmux_session.as_deref(), Some("de-chat"));
-            assert_eq!(target_pane.as_deref(), Some("%4"));
         }
         _ => panic!("expected Ask variant"),
     }

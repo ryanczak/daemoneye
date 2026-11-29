@@ -59,7 +59,6 @@ fn request_ask_roundtrip() {
         prompt: Some("sre".to_string()),
         chat_width: Some(54),
         tmux_session: Some("mysession".to_string()),
-        target_pane: Some("%1".to_string()),
         model: Some("opus".to_string()),
     };
     match roundtrip_req(&req) {
@@ -71,7 +70,6 @@ fn request_ask_roundtrip() {
             prompt,
             chat_width,
             tmux_session,
-            target_pane,
             model,
         } => {
             assert_eq!(query, "what is load avg?");
@@ -81,7 +79,6 @@ fn request_ask_roundtrip() {
             assert_eq!(prompt, Some("sre".to_string()));
             assert_eq!(chat_width, Some(54));
             assert_eq!(tmux_session, Some("mysession".to_string()));
-            assert_eq!(target_pane, Some("%1".to_string()));
             assert_eq!(model, Some("opus".to_string()));
         }
         _ => panic!("wrong variant"),
@@ -98,7 +95,6 @@ fn request_ask_optional_fields_none() {
         prompt: None,
         chat_width: None,
         tmux_session: None,
-        target_pane: None,
         model: None,
     };
     match roundtrip_req(&req) {
@@ -296,7 +292,6 @@ fn response_tool_call_prompt_roundtrip() {
         id: "tc_3".to_string(),
         command: "ls -la".to_string(),
         background: false,
-        target_pane: Some("%5".to_string()),
         classification: Classification::default(),
         interactive: false,
         shell_label: Some("matt@pinky:s3".to_string()),
@@ -307,7 +302,6 @@ fn response_tool_call_prompt_roundtrip() {
             id,
             command,
             background,
-            target_pane,
             classification,
             interactive,
             shell_label,
@@ -317,7 +311,6 @@ fn response_tool_call_prompt_roundtrip() {
             assert_eq!(command, "ls -la");
             assert!(!background);
             assert!(!interactive);
-            assert_eq!(target_pane, Some("%5".to_string()));
             assert_eq!(
                 shell_label.as_deref(),
                 Some("matt@pinky:s3"),
@@ -334,23 +327,11 @@ fn response_tool_call_prompt_roundtrip() {
 }
 
 #[test]
-fn response_tool_call_prompt_no_target_pane_roundtrip() {
-    // Older daemons omit target_pane; default should be None.
-    let json = r#"{"ToolCallPrompt":{"id":"tc_3","command":"ls -la","background":false}}"#;
-    let parsed: Response = serde_json::from_str(json).expect("backward-compat deserialize");
-    match parsed {
-        Response::ToolCallPrompt { target_pane, .. } => assert!(target_pane.is_none()),
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
 fn tool_call_prompt_round_trips_its_classification() {
     let resp = Response::ToolCallPrompt {
         id: "tc_3".to_string(),
         command: "uptime".to_string(),
         background: false,
-        target_pane: None,
         classification: Classification::NewHost {
             host: "nope".to_string(),
         },
@@ -363,7 +344,6 @@ fn tool_call_prompt_round_trips_its_classification() {
             id,
             command,
             background,
-            target_pane,
             classification,
             interactive,
             ..
@@ -372,7 +352,6 @@ fn tool_call_prompt_round_trips_its_classification() {
             assert_eq!(command, "uptime");
             assert!(!interactive);
             assert!(!background);
-            assert!(target_pane.is_none());
             assert_eq!(
                 classification,
                 Classification::NewHost {
@@ -387,22 +366,17 @@ fn tool_call_prompt_round_trips_its_classification() {
 
 #[test]
 fn tool_call_prompt_without_a_classification_defaults_to_command() {
-    // An older client's frame: no `classification`, no `target_pane`. The
-    // `#[serde(default)]` on both fields is what keeps it deserialising.
+    // An older client's frame: no `classification`. The `#[serde(default)]`
+    // is what keeps it deserialising.
     let json = r#"{"ToolCallPrompt":{"id":"tc_3","command":"ls -la","background":false}}"#;
     let parsed: Response = serde_json::from_str(json).expect("backward-compat deserialize");
     match parsed {
-        Response::ToolCallPrompt {
-            classification,
-            target_pane,
-            ..
-        } => {
+        Response::ToolCallPrompt { classification, .. } => {
             assert_eq!(
                 classification,
                 Classification::Command,
                 "an unclassified frame is by definition an ordinary local command"
             );
-            assert!(target_pane.is_none());
         }
         _ => panic!("wrong variant"),
     }

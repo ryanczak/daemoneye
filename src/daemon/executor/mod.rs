@@ -65,7 +65,6 @@ struct ApprovalRequest<'a> {
     id: &'a str,
     cmd: &'a str,
     background: bool,
-    target_pane_hint: Option<&'a str>,
     /// The `host` argument the call names, verbatim — `None` means the daemon
     /// host. Carried only so the prompt can classify and name the
     /// destination; the call's own host resolution is untouched.
@@ -100,7 +99,6 @@ fn tool_call_prompt_frame(
         id: req.id.to_string(),
         command: req.cmd.to_string(),
         background: req.background,
-        target_pane: req.target_pane_hint.map(|s| s.to_string()),
         classification: prompt_classification(req.host, is_ghost, known_hosts, req.user_shell),
         interactive: req.interactive,
         shell_label: req.shell_label.clone(),
@@ -664,7 +662,6 @@ mod approval_oversize_tests {
             id: "t-1",
             cmd: "ls",
             background: false,
-            target_pane_hint: None,
             host: None,
             user_shell: None,
             interactive: false,

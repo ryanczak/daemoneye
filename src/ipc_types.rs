@@ -37,31 +37,6 @@ pub struct ContainerStatusReport {
     pub containers: Vec<ContainerInfo>,
 }
 
-/// A snapshot of a single tmux pane (M12 D7). A named struct rather than a
-/// widening tuple — the tuple had already reached five positional fields.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
-pub struct PaneInfo {
-    pub id: String,
-    /// Window-relative pane index — the number `ctrl+a q` shows.
-    pub idx: usize,
-    pub window: String,
-    /// Owning tmux session. Equal to the user's own session for every row this
-    /// phase produces; carried because the cache is multi-session (D1) and the
-    /// renderer must not assume otherwise.
-    pub session: String,
-    pub cmd: String,
-    pub cwd: String,
-    pub title: String,
-    /// `PaneStatus` rendered through its `Display` impl.
-    pub status: String,
-    /// Seconds since the pane last produced output; `None` when unknown.
-    pub activity_age_secs: Option<u64>,
-    /// True when this pane is the session's pinned foreground target.
-    pub is_target: bool,
-    /// One-line preview of the pane's buffer, masked.
-    pub preview: String,
-}
-
 /// Summary of a scheduled job for the `ScheduleList` response.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct ScheduleListItem {
@@ -317,8 +292,6 @@ impl Response {
             Response::KeepAlive => "KeepAlive",
             Response::ModelChanged { .. } => "ModelChanged",
             Response::ModelList { .. } => "ModelList",
-            Response::PaneChanged { .. } => "PaneChanged",
-            Response::PaneList { .. } => "PaneList",
             Response::ContainerStatus { .. } => "ContainerStatus",
             Response::DaemonStatus { .. } => "DaemonStatus",
             Response::SessionSaved { .. } => "SessionSaved",

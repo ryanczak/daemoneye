@@ -371,7 +371,6 @@ pub(super) async fn prompt_tool_call_ratatui(
     approval: &mut super::approval::SessionApproval,
     command: &str,
     background: bool,
-    target_pane: Option<&str>,
     classification: &crate::ipc::Classification,
     interactive: bool,
     shell_label: Option<&str>,
@@ -380,13 +379,7 @@ pub(super) async fn prompt_tool_call_ratatui(
     use crate::daemon::utils::command_has_sudo;
 
     let where_label = tool_call_panel_label(background, shell_label);
-    let body = tool_call_panel_body(
-        command,
-        background,
-        target_pane,
-        classification,
-        interactive,
-    );
+    let body = tool_call_panel_body(command, background, classification, interactive);
     let _ = renderer.commit_panel(&where_label, &body, false);
 
     // The sudo fact: a send_input prompt carries it from the daemon (decided

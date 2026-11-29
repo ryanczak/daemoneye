@@ -1,7 +1,7 @@
 # Phase 03b — tmux target pane, remote-host line and alert overlay
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 03 (done)
 **Estimated diff:** ~−1,000 lines (deletions; ~450 production)
@@ -233,3 +233,120 @@ are given in brackets.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-28 20:44 (progress)
+
+Phase started: status flipped to `in-progress` here, in the milestone README
+and in `docs/dev/NEXT.md`. Task breakdown for this deletion phase:
+
+1. **Wire first.** Delete `Request::SetPane`, `Request::ListPanesForSession`,
+   `Response::PaneList`, `Response::PaneChanged`, `PaneInfo` from
+   `src/ipc.rs` / `src/ipc_types.rs` (and round-trip tests in
+   `src/ipc_tests.rs` / `tests/integration.rs`); run
+   `cargo build --all-targets` and fix what each error names.
+2. Delete `src/pane_prefs.rs` and `src/cli/commands/pane.rs` plus their
+   `mod` lines; fix fall-out (chat, slash, chat_loop, config runtime tree,
+   README/CLAUDE.md).
+3. Delete `Ask.target_pane`, `AskTmuxCtx.pane`,
+   `SessionEntry`/`InteractiveState.default_target_pane`,
+   `client_target_pane`, `last_snapshot_activity`,
+   `is_valid_pane_id`, and the never-set `ToolCallPrompt.target_pane`
+   (with `target_pane_hint: None` sites).
+4. Replace `compute_inject_snapshot` with `is_first_turn` (drop its `cache`
+   argument); delete the tests that pin the activity rule.
+5. Delete the `User's terminal pane:` prompt line and `get_pane_remote_host`
+   (with `src/daemon/utils/host.rs` re-exports).
+6. Delete `show_overlay` and its call in `webhook/process.rs`
+   (`presence_broadcast` stays); fix `notice_sinks.rs` doc comment.
+7. Docs: README `/pane` bullet + table row + `pane_prefs.json` tree line,
+   CLAUDE.md `/panes` clause, `assets/prompts/sre.toml` target-pane clause,
+   `tests/hygiene_allowlist.txt` orphaned `# M40 phase-07` block.
+8. Run the acceptance-criteria greps and the four gates; capture evidence
+   in a final Update Log entry; commit.
+
+Working in the "How to work" order with a `cargo build --all-targets` after
+each item. Expected lib-suite delta: only tests deleted, baseline 3336.
+
+### Update — 2026-11-29 (takeover, architect)
+
+**The run.** The executor (GLM-5.3-Flash) hard-failed at turn 318 with
+`NoProgressStall` (60 consecutive read-only calls).
+- By then all three deletions were in the tree and
+  `cargo build --all-targets` was clean.
+- Clippy's `large_enum_variant` blocked it. Removing
+  `default_target_pane` and `last_snapshot_activity` shrank
+  `InteractiveSession` to about 88 bytes, against `GhostSession`'s 312.
+- The executor read around `SessionMode` for its last ~25 turns and
+  never edited.
+
+The architect took over. The work was otherwise finished, so a
+re-dispatch would cost more than it saves.
+
+**The takeover's edits:**
+- **`src/daemon/session.rs`:** `SessionMode::Ghost(Box<GhostSession>)`,
+  as clippy suggests, with `Box::new` at the one constructor.
+  - It is a plain variant box, with no `#[allow]`.
+  - Pattern matches auto-deref, so nothing else changed.
+- **`/pane` leftovers the executor missed:**
+  - `HELP_TEXT`'s `/pane` line and its `/panes` alias;
+  - the `/panes` entry in `help_text_documents_aliases_and_behaviors`'s
+    alias list;
+  - the empty `// ── /pane ──` section comment in `slash.rs`;
+  - `/pane` in `ipc_client.rs`'s doc comment.
+- **`assets/memory/knowledge/agent-runtime-layout.md`:** deleted the
+  `pane_prefs.json` tree line.
+  - `config::runtime_tree::tests::render_matches_shipped_asset` pins
+    that asset to `RUNTIME_TREE`, and the executor had already removed
+    the node there.
+  - This file is outside the closed list; the test named it.
+
+**Files outside the closed list, and why:**
+- `src/daemon/executor/file_ops/ops_tests.rs`: it deletes
+  `get_pane_remote_host_still_has_its_callers`, which asserted that the
+  deleted helper exists.
+- `src/cli/commands/ipc_client.rs`: a doc comment.
+- `assets/memory/knowledge/agent-runtime-layout.md`: as above.
+
+**Acceptance:**
+- **The four greps:**
+  - Grep 1 prints only 5 `RichPaneInfo` lines (`src/tmux/cache.rs`,
+    `src/tmux/pane.rs`). That is the poller's struct, which belongs to
+    phase 03c. The spec's `PaneInfo\b` pattern also matches it; that's
+    a spec bug, not leftover work.
+  - Greps 2, 3 and 4 print nothing.
+- **`compute_inject_snapshot` is gone.** The call site is now
+  `let inject_snapshot = is_first_turn;` (`src/daemon/server/ask_helpers.rs`).
+- **Lib count:** 3336 → 3312. That is exactly the 24 deleted `#[test]`s
+  (24 removed, 0 added in `src/`):
+  - `render_pane_inspector_*` ×4;
+  - `get_pane_remote_host_still_has_its_callers`;
+  - `valid_pane_ids_accepted` and `invalid_pane_ids_rejected`;
+  - `response_tool_call_prompt_no_target_pane_roundtrip`;
+  - the `pane_prefs` suite ×11;
+  - `format_literal_*` ×4 and `overlay_argv_ends_with_double_dash_then_the_escaped_message`
+    (`show_overlay`'s helpers).
+- **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in the
+  added production lines; checked with a grep.
+
+**Gates.** Each was run once, after the takeover edits:
+- `cargo fmt --all -- --check`: clean.
+- `cargo build`: `Finished`.
+- `cargo clippy --all-targets --all-features -- -D warnings`: `Finished`.
+- `cargo test`:
+```
+test result: ok. 3312 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 137.11s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.44s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+The first `cargo test` run failed only
+`render_matches_shipped_asset`, before the asset fix above. The run
+shown is the re-run.
+

@@ -34,7 +34,6 @@ where
                         id,
                         cmd,
                         background: true,
-                        target_pane_hint: None,
                         host: None,
                         user_shell: None,
                         interactive: false,

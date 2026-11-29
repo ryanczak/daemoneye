@@ -252,12 +252,6 @@ pub static RUNTIME_TREE: TreeNode = TreeNode {
                             children: &[],
                         },
                         TreeNode {
-                            name: "pane_prefs.json",
-                            note: Some("per-session foreground pane preferences"),
-                            blank_before: false,
-                            children: &[],
-                        },
-                        TreeNode {
                             name: "shells/",
                             note: Some("per-shell runtime state (survives daemon restart)"),
                             blank_before: false,

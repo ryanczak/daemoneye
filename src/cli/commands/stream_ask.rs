@@ -65,7 +65,6 @@ async fn handle_tool_or_cred_prompt(
             id,
             command,
             background,
-            target_pane,
             classification,
             interactive,
             shell_label,
@@ -78,7 +77,6 @@ async fn handle_tool_or_cred_prompt(
                 approval,
                 &command,
                 background,
-                target_pane.as_deref(),
                 &classification,
                 interactive,
                 shell_label.as_deref(),
@@ -535,10 +533,7 @@ async fn send_initial_ask_request(
     tmux: AskTmuxCtx<'_>,
 ) -> Result<()> {
     let chat_pane = std::env::var("TMUX_PANE").ok();
-    let tmux_pane = tmux
-        .pane
-        .map(|s| s.to_string())
-        .or_else(|| std::env::var("TMUX_PANE").ok());
+    let tmux_pane = std::env::var("TMUX_PANE").ok();
 
     send_request(
         tx,
@@ -550,7 +545,6 @@ async fn send_initial_ask_request(
             prompt: qa.prompt_override.map(|s| s.to_string()),
             chat_width,
             tmux_session: tmux.session.map(|s| s.to_string()),
-            target_pane: tmux.pane.map(|s| s.to_string()),
             model: None,
         },
     )

@@ -27,7 +27,6 @@ pub(super) struct AskRequest {
     pub prompt_override: Option<String>,
     pub chat_width: Option<usize>,
     pub client_tmux_session: Option<String>,
-    pub client_target_pane: Option<String>,
 }
 
 pub(super) struct AskContext<'a> {
@@ -73,7 +72,6 @@ where
         req.session_id.as_ref(),
         &session_name,
         &req.chat_pane,
-        &req.client_target_pane,
         sessions,
     );
     let _inbox_guard = inbox_guard;

@@ -298,15 +298,6 @@ where
         Request::ListModels { session_id } => {
             handle_list_models(tx, sessions, config, session_id).await?;
         }
-        Request::SetPane {
-            session_id,
-            pane_id,
-        } => {
-            handle_set_pane(tx, sessions, cache, session_id, pane_id).await?;
-        }
-        Request::ListPanesForSession { session_id } => {
-            handle_list_panes(tx, sessions, cache, session_id).await?;
-        }
         Request::QueryLimits { session_id: sid } => {
             handle_query_limits(tx, sessions, config, sid).await?;
         }
@@ -345,7 +336,6 @@ where
             prompt,
             chat_width,
             tmux_session,
-            target_pane,
             model: _ask_model,
         } => {
             let req = ask::AskRequest {
@@ -356,7 +346,6 @@ where
                 prompt_override: prompt,
                 chat_width,
                 client_tmux_session: tmux_session,
-                client_target_pane: target_pane,
             };
             let ctx = ask::AskContext {
                 cache: Arc::clone(cache),

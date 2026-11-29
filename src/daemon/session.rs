@@ -35,8 +35,6 @@ impl GhostTrigger {
 pub struct InteractiveSession {
     /// The tmux pane where the chat is occurring.
     pub chat_pane: Option<String>,
-    /// User-selected default pane for foreground execution when the AI doesn't specify one.
-    pub default_target_pane: Option<String>,
     /// The tmux session name this AI session is attached to.
     pub tmux_session: String,
     /// When the tmux client last detached from this session (`client-detached` hook, N15).
@@ -45,8 +43,6 @@ pub struct InteractiveSession {
     pub detach_time_utc: Option<chrono::DateTime<chrono::Utc>>,
     /// Number of messages in `messages` at the time of `last_detach`.
     pub messages_at_detach: usize,
-    /// Unix timestamp (`#{pane_activity}`) when a terminal snapshot was last injected.
-    pub last_snapshot_activity: u64,
     /// True after the auto-name suggestion has been sent once this session.
     pub auto_name_suggested: bool,
 }
@@ -68,7 +64,7 @@ pub struct GhostSession {
 #[derive(Debug, Clone)]
 pub enum SessionMode {
     Interactive(InteractiveSession),
-    Ghost(GhostSession),
+    Ghost(Box<GhostSession>),
 }
 
 /// Conversation message history, turn counter, and background compaction state.
@@ -457,12 +453,12 @@ impl SessionEntry {
                 ..ConversationHistory::default()
             },
             active_model,
-            mode: SessionMode::Ghost(GhostSession {
+            mode: SessionMode::Ghost(Box::new(GhostSession {
                 config,
                 runbook_name: runbook_name.into(),
                 trigger,
                 task_message: None,
-            }),
+            })),
             ..Self::new_interactive(String::new())
         }
     }
@@ -505,11 +501,6 @@ impl SessionEntry {
 
     pub fn chat_pane(&self) -> Option<&str> {
         self.as_interactive().and_then(|i| i.chat_pane.as_deref())
-    }
-
-    pub fn default_target_pane(&self) -> Option<&str> {
-        self.as_interactive()
-            .and_then(|i| i.default_target_pane.as_deref())
     }
 
     pub fn last_accessed(&self) -> std::time::Instant {

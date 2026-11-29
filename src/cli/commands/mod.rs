@@ -11,7 +11,6 @@ mod interrupt;
 pub(crate) mod ipc_client;
 mod lifecycle;
 mod notices;
-mod pane;
 mod profile;
 mod reindex;
 mod reload;

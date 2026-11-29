@@ -399,7 +399,6 @@ fn program_status_emit_frame_mapping() {
                 id: String::new(),
                 command: String::new(),
                 background: false,
-                target_pane: None,
                 classification: crate::ipc::Classification::Command,
                 interactive: false,
                 shell_label: None,

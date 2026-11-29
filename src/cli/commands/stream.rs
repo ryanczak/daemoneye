@@ -44,16 +44,12 @@ pub(super) fn approval_session_label(
 pub(super) fn tool_call_panel_body(
     command: &str,
     _background: bool,
-    target_pane: Option<&str>,
     classification: &crate::ipc::Classification,
     interactive: bool,
 ) -> Vec<String> {
     let mut body = vec![format!("$ {}", command)];
     if interactive {
         body.push("→ interactive: the command keeps the shell; nothing waits for it".to_string());
-    }
-    if let Some(tp) = target_pane {
-        body.push(format!("→ target: {}", tp));
     }
     match classification {
         crate::ipc::Classification::Command => {}
@@ -161,7 +157,6 @@ pub(super) struct QueryArgs<'a> {
 
 pub(super) struct AskTmuxCtx<'a> {
     pub(super) session: Option<&'a str>,
-    pub(super) pane: Option<&'a str>,
 }
 
 /// Context for the ratatui-path query function.
@@ -1255,7 +1250,7 @@ mod tool_call_panel_tests {
     fn the_user_shell_panel_names_the_shell_and_is_always_asked() {
         let class = crate::ipc::Classification::UserShell { shell: "s7".into() };
         assert_eq!(
-            tool_call_panel_body("uptime", false, None, &class, false),
+            tool_call_panel_body("uptime", false, &class, false),
             vec![
                 "$ uptime".to_string(),
                 "→ your shell s7 (opened with /shell)".to_string()
@@ -1269,17 +1264,12 @@ mod tool_call_panel_tests {
 
     #[test]
     fn the_local_command_panel_is_unchanged() {
-        let body = tool_call_panel_body(
-            "uptime",
-            false,
-            Some("%5"),
-            &crate::ipc::Classification::Command,
-            false,
-        );
+        let body =
+            tool_call_panel_body("uptime", false, &crate::ipc::Classification::Command, false);
         assert_eq!(
             body,
-            vec!["$ uptime".to_string(), "→ target: %5".to_string()],
-            "a Command classification adds nothing to the pre-phase panel body"
+            vec!["$ uptime".to_string()],
+            "a Command classification adds nothing to the panel body"
         );
         assert_eq!(
             tool_call_panel_label(false, None),
@@ -1309,7 +1299,7 @@ mod tool_call_panel_tests {
     #[test]
     fn the_launch_panel_says_the_command_keeps_the_shell() {
         let class = crate::ipc::Classification::Command;
-        let body = tool_call_panel_body("claude", false, None, &class, true);
+        let body = tool_call_panel_body("claude", false, &class, true);
         assert_eq!(
             body,
             vec![
@@ -1322,7 +1312,6 @@ mod tool_call_panel_tests {
         let body = tool_call_panel_body(
             "ssh zoidberg",
             false,
-            None,
             &crate::ipc::Classification::RemoteShell {
                 host: "zoidberg".into(),
             },
@@ -1338,7 +1327,7 @@ mod tool_call_panel_tests {
             "the launch line comes before the classification line"
         );
 
-        let body = tool_call_panel_body("uptime", false, None, &class, false);
+        let body = tool_call_panel_body("uptime", false, &class, false);
         assert!(
             !body.iter().any(|l| l.contains("interactive")),
             "a non-launch's body has no interactive line: {body:?}"
@@ -1361,11 +1350,11 @@ mod tool_call_panel_tests {
             "a sudo Command under the shipped default is still asked, as before this phase"
         );
 
-        let body = tool_call_panel_body(command, false, Some("%5"), &class, false);
+        let body = tool_call_panel_body(command, false, &class, false);
         assert_eq!(
             body,
-            vec!["$ uptime".to_string(), "→ target: %5".to_string()],
-            "the Command panel body is byte-identical to the pre-phase wording"
+            vec!["$ uptime".to_string()],
+            "the Command panel body is the command line alone"
         );
         assert_eq!(
             approval_session_label(&class, false),

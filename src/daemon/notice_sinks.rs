@@ -186,8 +186,7 @@ fn deliver_history(sessions: &SessionStore, notice: &Notice) {
     }
 }
 
-/// The chat-notice sink's queued delivery: one overlay line to every chat
-/// pane, the same tmux display-message + presence push
+/// The chat-notice sink's queued delivery: the presence push
 /// `notify_chat_panes` does.
 async fn deliver_chat_notice(sessions: SessionStore, line: String) {
     let _ = crate::process::off_runtime("notify-chat-panes", move || {

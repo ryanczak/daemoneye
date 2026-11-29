@@ -21,7 +21,6 @@ pub mod webhook;
 pub(crate) mod header;
 pub(crate) mod manifest;
 pub(crate) mod memory;
-pub(crate) mod pane_prefs;
 pub(crate) mod runbook;
 pub(crate) mod search;
 pub(crate) mod sys_context;

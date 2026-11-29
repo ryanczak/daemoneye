@@ -1,11 +1,3 @@
-/// Validate that a pane_id received from an external hook matches the tmux
-/// format `%<digits>` (e.g. `%0`, `%23`).  Rejects anything else so that
-/// crafted hook payloads cannot inject escape sequences or unexpected strings
-/// into the cache or broadcast channels.
-pub(crate) fn is_valid_pane_id(id: &str) -> bool {
-    id.starts_with('%') && id.len() > 1 && id[1..].bytes().all(|b| b.is_ascii_digit())
-}
-
 /// The notice lines the catch-up brief lists, in journal order: a notice
 /// survives when it is addressed to this session (or to every session) and
 /// either the history sink or the chat-notice sink routes it under the
@@ -766,25 +758,5 @@ mod tests {
             summary.total_cost_usd
         );
         assert_eq!(summary.call_count, 1, "should have exactly 1 call");
-    }
-
-    // ── is_valid_pane_id ──────────────────────────────────────────────────────
-
-    #[test]
-    fn valid_pane_ids_accepted() {
-        assert!(is_valid_pane_id("%0"));
-        assert!(is_valid_pane_id("%1"));
-        assert!(is_valid_pane_id("%23"));
-        assert!(is_valid_pane_id("%999"));
-    }
-
-    #[test]
-    fn invalid_pane_ids_rejected() {
-        assert!(!is_valid_pane_id(""));
-        assert!(!is_valid_pane_id("%")); // no digits
-        assert!(!is_valid_pane_id("0")); // no leading %
-        assert!(!is_valid_pane_id("%0a")); // non-digit character
-        assert!(!is_valid_pane_id("%23\x1b[31m")); // ANSI escape injection
-        assert!(!is_valid_pane_id("%;rm -rf /")); // shell injection attempt
     }
 }

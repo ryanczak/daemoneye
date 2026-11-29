@@ -204,7 +204,6 @@ where
                         id,
                         cmd,
                         background: false,
-                        target_pane_hint: None,
                         host: Some(host.as_str()),
                         user_shell: shell
                             .as_deref()

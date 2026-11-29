@@ -241,22 +241,9 @@ pub(crate) fn inject_into_sessions(sessions: &SessionStore, msg: &Message) {
     });
 }
 
-/// Send a one-line alert notification to every active chat pane, and push the
-/// same line to every chat attached over the presence connection (M27 phase
-/// 03b). The tmux overlay stays as the optional extra — an attached chat
-/// without tmux still sees the alert.
-pub(crate) fn notify_chat_panes(sessions: &SessionStore, msg: &str) {
-    let panes: Vec<String> = with_sessions(sessions, |store| {
-        store
-            .values()
-            .filter_map(|e| e.chat_pane().map(str::to_string))
-            .collect()
-    });
-
-    // Unlocked phase: everything blocking happens out here.
-    for pane in &panes {
-        crate::tmux::show_overlay(pane, msg);
-    }
+/// Push a one-line alert notification to every chat attached over the
+/// presence connection (M27 phase 03b).
+pub(crate) fn notify_chat_panes(_sessions: &SessionStore, msg: &str) {
     presence_broadcast(msg);
 }
 

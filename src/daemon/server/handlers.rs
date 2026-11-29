@@ -1,4 +1,3 @@
-use super::catchup::is_valid_pane_id;
 use crate::agents::merge_runbook_ghost_config;
 use crate::config::Config;
 use crate::config::default_socket_path;
@@ -7,7 +6,7 @@ use crate::daemon::run::RunId;
 use crate::daemon::run::resume_plan;
 use crate::daemon::session::*;
 use crate::daemon::utils::*;
-use crate::ipc::{PaneInfo, Response};
+use crate::ipc::Response;
 use crate::runbook::load_runbook;
 use crate::scheduler::ScheduleStore;
 use crate::tmux::cache::SessionCache;
@@ -123,153 +122,6 @@ where
         }
     });
     send_response_split(tx, Response::ModelList { models, active }).await?;
-    Ok(())
-}
-
-// ── Pane management handlers ─────────────────────────────────────────────────
-
-pub(super) async fn handle_set_pane<W>(
-    tx: &mut W,
-    sessions: &SessionStore,
-    cache: &SessionCache,
-    session_id: String,
-    pane_id: String,
-) -> Result<()>
-where
-    W: tokio::io::AsyncWriteExt + Unpin,
-{
-    if !is_valid_pane_id(&pane_id) {
-        send_response_split(
-            tx,
-            Response::Error(format!(
-                "Invalid pane ID '{}'. Use the format %N (e.g. %3).",
-                pane_id
-            )),
-        )
-        .await?;
-        return Ok(());
-    }
-    with_sessions(sessions, |store| {
-        if let Some(i) = store
-            .get_mut(&session_id)
-            .and_then(|e| e.as_interactive_mut())
-        {
-            i.default_target_pane = Some(pane_id.clone());
-            crate::pane_prefs::save(&i.tmux_session, &pane_id);
-        }
-    });
-    let (cmd, window) = {
-        let panes = cache.panes.read().unwrap_or_log();
-        panes
-            .get(&pane_id)
-            .map(|p| (p.current_cmd.clone(), p.window_name.clone()))
-            .unwrap_or_default()
-    };
-    let description = if !cmd.is_empty() && !window.is_empty() {
-        format!("{} ({})", pane_id, cmd)
-    } else {
-        pane_id.clone()
-    };
-    send_response_split(
-        tx,
-        Response::PaneChanged {
-            pane_id,
-            description,
-        },
-    )
-    .await?;
-    Ok(())
-}
-
-pub(super) async fn handle_list_panes<W>(
-    tx: &mut W,
-    sessions: &SessionStore,
-    cache: &SessionCache,
-    session_id: String,
-) -> Result<()>
-where
-    W: tokio::io::AsyncWriteExt + Unpin,
-{
-    let (current_target, chat_pane_id) = with_sessions(sessions, |store| {
-        let entry = store.get(&session_id);
-        (
-            entry.and_then(|e| e.default_target_pane().map(str::to_string)),
-            entry.and_then(|e| e.chat_pane().map(str::to_string)),
-        )
-    });
-    // Phase 1 (locked): snapshot the candidates. No blocking work under the
-    // read guard — `pane_exists` spawns a tmux subprocess per pane and used to
-    // run here, holding the cache lock for the whole sweep.
-    let panes_snapshot: Vec<PaneInfo> = {
-        // Read session_name before the panes guard (M12 lock ordering).
-        let home = cache.session_name.read().unwrap_or_log().clone();
-        let panes = cache.panes.read().unwrap_or_log();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        panes
-            .iter()
-            .filter(|(_, s)| s.session_name == home)
-            .filter(|(id, s)| {
-                crate::daemon::is_targetable_pane(&s.window_name, id, chat_pane_id.as_deref())
-            })
-            .map(|(id, s)| {
-                let is_target = current_target.as_deref() == Some(id.as_str());
-                let activity_age_secs = if s.last_activity > 0 {
-                    Some(now.saturating_sub(s.last_activity))
-                } else {
-                    None
-                };
-                let title = if !s.pane_title.is_empty() && s.pane_title != s.current_cmd {
-                    crate::ai::filter::mask_sensitive(&s.pane_title)
-                } else {
-                    String::new()
-                };
-                let preview = crate::ai::filter::mask_sensitive(&crate::shell::status::summarize(
-                    s.status, &s.buffer,
-                ));
-                PaneInfo {
-                    id: id.clone(),
-                    idx: s.pane_index,
-                    window: s.window_name.clone(),
-                    session: s.session_name.clone(),
-                    cmd: s.current_cmd.clone(),
-                    cwd: s.current_path.clone(),
-                    title,
-                    status: s.status.to_string(),
-                    activity_age_secs,
-                    is_target,
-                    preview,
-                }
-            })
-            .collect()
-    };
-
-    // Phase 2 (unlocked): the liveness probe, one bounded tmux call per
-    // candidate, off the runtime.
-    let mut panes_snapshot = {
-        let mut live = Vec::with_capacity(panes_snapshot.len());
-        for candidate in panes_snapshot {
-            let id = candidate.id.clone();
-            let exists =
-                crate::process::off_runtime("pane-exists", move || crate::tmux::pane_exists(&id))
-                    .await
-                    .unwrap_or(false);
-            if exists {
-                live.push(candidate);
-            }
-        }
-        live
-    };
-    panes_snapshot.sort_by_key(|p: &PaneInfo| (p.window.clone(), p.idx));
-    send_response_split(
-        tx,
-        Response::PaneList {
-            panes: panes_snapshot,
-        },
-    )
-    .await?;
     Ok(())
 }
 

@@ -49,7 +49,6 @@ pub async fn run_ask(query: String, raw: bool) -> Result<()> {
         &mut approval,
         AskTmuxCtx {
             session: crate::tmux::current_session_name().as_deref(),
-            pane: None,
         },
         RatatuiQueryCtx {
             chat_width: Some(terminal_width()),
@@ -138,7 +137,6 @@ async fn run_ask_raw(query: String) -> Result<()> {
             prompt: None,
             chat_width: None,
             tmux_session: tmux_session.map(|s| s.to_string()),
-            target_pane: None,
             model: None,
         },
     )

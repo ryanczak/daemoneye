@@ -99,10 +99,6 @@ pub enum Request {
         /// when started by systemd before any user session existed.
         #[serde(default)]
         tmux_session: Option<String>,
-        /// The target pane for foreground commands, resolved client-side by sibling
-        /// detection or user prompt. Eliminates mid-conversation pane picker prompts.
-        #[serde(default)]
-        target_pane: Option<String>,
         /// Optional model override for this session.  When set on the first turn, the
         /// daemon pins this model for the lifetime of the session.  Later turns with a
         /// different or absent value have no effect once the session model is pinned.
@@ -188,18 +184,6 @@ pub enum Request {
     /// Separate from `Status` because collecting it spawns the container
     /// runtime, which `Status` must not wait on.
     ContainerStatus,
-    /// Pin the foreground target pane for the given session.
-    /// The daemon updates `default_target_pane`, persists to `pane_prefs.json`,
-    /// and responds with `Response::PaneChanged`.
-    SetPane {
-        session_id: String,
-        pane_id: String,
-    },
-    /// List targetable panes known to the daemon for the given session.
-    /// The daemon responds with `Response::PaneList`.
-    ListPanesForSession {
-        session_id: String,
-    },
     /// Query the effective limits config and this session's live counters.
     /// The daemon responds with `Response::LimitsInfo`.
     QueryLimits {
@@ -415,12 +399,6 @@ pub enum Response {
         id: String,
         command: String,
         background: bool,
-        /// The pane ID (`%N`) that will receive the command (foreground only).
-        /// `None` for background commands (which run in a daemon-managed window).
-        /// The client uses this to show the window-relative index and to
-        /// visually highlight the pane during the approval window.
-        #[serde(default)]
-        target_pane: Option<String>,
         /// What kind of approval this is — ordinary, remote, a new host, or a
         /// ghost reaching outside its sandbox. Defaulted so an older client
         /// still deserialises a newer daemon's frame.
@@ -628,13 +606,6 @@ pub enum Response {
         models: Vec<(String, String)>,
         active: String,
     },
-    /// Confirmation that the session's foreground target pane was changed (response to `SetPane`).
-    PaneChanged {
-        pane_id: String,
-        description: String,
-    },
-    /// List of targetable panes (response to `ListPanesForSession`).
-    PaneList { panes: Vec<PaneInfo> },
     /// Sandbox status snapshot (response to `Request::ContainerStatus`).
     ContainerStatus { report: ContainerStatusReport },
     /// Daemon status snapshot returned in response to `Request::Status` (F1).

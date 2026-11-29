@@ -62,7 +62,7 @@ pub async fn recv(rx: &mut BufReader<OwnedReadHalf>) -> Result<Response> {
 
 /// Send a single request, read a single response, then drop the connection.
 ///
-/// Used by the synchronous slash commands (`/refresh`, `/model`, `/pane`,
+/// Used by the synchronous slash commands (`/refresh`, `/model`,
 /// `/limits`, `/session …`) which each map to one request/response round-trip
 /// — unlike `Request::Ask`, which streams many responses on one connection —
 /// and by `cli::tail`'s `/log` viewer, hence `pub(crate)`.

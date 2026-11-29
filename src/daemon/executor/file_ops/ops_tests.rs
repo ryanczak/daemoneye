@@ -1439,25 +1439,6 @@ async fn resolve_edit_host_consults_the_self_host_refusal() {
     assert!(!path.exists(), "nothing was written on a refused self host");
 }
 
-/// `get_pane_remote_host` keeps its one live caller, the read-only tmux
-/// context in `prompt.rs`.
-#[test]
-fn get_pane_remote_host_still_has_its_callers() {
-    assert!(
-        include_str!("../../prompt.rs").contains("get_pane_remote_host"),
-        "prompt.rs keeps its live caller"
-    );
-    assert!(
-        !include_str!("../../executor/ghost_exec.rs").contains("get_pane_remote_host"),
-        "the tmux foreground caller was deleted in M27 phase 05"
-    );
-    let helper = include_str!("../../utils/host.rs");
-    assert!(
-        helper.contains("pub fn get_pane_remote_host"),
-        "the helper itself still exists — deleting it was never this row's job"
-    );
-}
-
 #[tokio::test]
 #[ignore = "requires the configured host `pinky` reachable over ssh"]
 async fn edit_file_on_pinky_end_to_end() {

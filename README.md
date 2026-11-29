@@ -292,7 +292,6 @@ Every command the agent runs, in chat, in a ghost, or in a scheduled job, goes t
 tmux is never required. When you do run `daemoneye chat` inside tmux, the daemon *reads* your session for context and never writes to it. A test gate in `tests/tmux_read_only.rs` rejects any tmux write verb in the source.
 
 - **Pane awareness.** The context carries read-only summaries of your session's panes, each with a live status: `Running`, `Idle 4m`, `AwaitingInput`, `Bell`, `Dead(1)`. `[PANE MAP]` maps window-relative indices to pane IDs (`idx:0=%3* bash | idx:1=%7 vim`), so "what's in pane 1?" resolves. Panes in your other tmux sessions are listed too; their contents are fetched only when asked for.
-- **`/pane`.** A window-grouped inspector: cwd, status, activity age and a preview line per pane. `/pane %N` pins the pane whose new activity refreshes the context snapshot. The pin is saved to `pane_prefs.json` and survives a daemon restart.
 - **Bell recovery.** Bells raised in your windows while the daemon was down are noticed on the next poll and logged to `events.jsonl`.
 - **A chat key binding.** `daemoneye setup` prints one you can add to `~/.tmux.conf`:
 
@@ -482,7 +481,6 @@ Both `reindex` and `audit-prompts` run without a daemon. `reindex` is safe to ru
 | `/refresh` | Resync host context |
 | `/model` | List or switch the active model (alias: `/models`) |
 | `/prompt` | List or switch the system prompt |
-| `/pane` | Window-grouped pane inspector — cwd, status, activity age and a preview line per pane; `/pane %N` or `/pane <n>` pins the pane whose activity refreshes the context snapshot (alias: `/panes`) |
 | `/approvals` | List every approval category with its state (`commands`, `sudo`, `scripts`, `runbooks`, `files`, `schedules`, `agents`, `deletes`), the per-host grants and the always-asked kinds; `<category> on\|off` toggles one, `all on\|off` all but sudo / everything, `revoke [category]` gates again (alias: `/approval`) |
 | `/limits` | Show active limits and live session counters; `/limits reset` |
 | `/session` | `save`/`load`/`list`/`delete`/`rename`/`diff`/`tag` (alias: `/sessions`) |
@@ -684,7 +682,6 @@ On first run all seeded files (binary, memories, prompt) are written automatical
       panes/              ← legacy; swept at startup (nothing writes here now)
     run/
       daemoneye.sock      ← Unix domain socket (created when the daemon starts)
-      pane_prefs.json     ← per-session target-pane preferences
       schedules.json      ← scheduled job store
     sessions/             ← named session store, <name>/meta.toml + messages.jsonl (on first use)
     index/

@@ -143,7 +143,6 @@ async fn dispatch_local_or_slash(
     model: &mut String,
     context_window: &mut u32,
     current_prompt: &mut Option<String>,
-    target_pane: &mut Option<String>,
     transcript: &mut crate::cli::transcript::Transcript,
     sb: &mut crate::cli::status_bar::StatusModel,
 ) -> QueryDispatch {
@@ -225,7 +224,6 @@ async fn dispatch_local_or_slash(
                 model,
                 context_window,
                 current_prompt,
-                target_pane,
                 transcript,
                 sb,
             },
@@ -282,7 +280,6 @@ async fn run_greeting_turn(
     current_prompt: Option<&str>,
     approval: &mut SessionApproval,
     tmux_session: Option<&str>,
-    target_pane: Option<&str>,
     chat_width: usize,
     renderer: &mut RatatuiRendererStdout,
     stdin: &AsyncStdin,
@@ -302,7 +299,6 @@ async fn run_greeting_turn(
         approval,
         AskTmuxCtx {
             session: tmux_session,
-            pane: target_pane,
         },
         RatatuiQueryCtx {
             chat_width: Some(chat_width),
@@ -361,7 +357,6 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
         turn_seed,
         approval,
         tmux_session,
-        mut target_pane,
         parked: parked_presence,
     } = ctx;
     let mut held_presence = super::chat_presence::chat_loop_setup(parked_presence);
@@ -384,7 +379,6 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
         current_prompt.as_deref(),
         approval,
         tmux_session.as_deref(),
-        target_pane.as_deref(),
         chat_width,
         &mut renderer,
         stdin,
@@ -432,7 +426,6 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
             &mut model,
             &mut context_window,
             &mut current_prompt,
-            &mut target_pane,
             &mut transcript,
             &mut sb,
         )
@@ -468,7 +461,6 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
             approval,
             AskTmuxCtx {
                 session: tmux_session.as_deref(),
-                pane: target_pane.as_deref(),
             },
             RatatuiQueryCtx {
                 chat_width: Some(chat_width),

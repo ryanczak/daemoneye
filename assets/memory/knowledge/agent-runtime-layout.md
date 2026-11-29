@@ -44,7 +44,6 @@ automation, configuration, and logs live under it.
     run/
       daemoneye.sock         ← Unix domain socket (IPC)
       schedules.json         ← scheduled job store (atomic JSON)
-      pane_prefs.json        ← per-session foreground pane preferences
       shells/                ← per-shell runtime state (survives daemon restart)
       ssh/                   ← SSH ControlMaster control sockets, clear at startup
 

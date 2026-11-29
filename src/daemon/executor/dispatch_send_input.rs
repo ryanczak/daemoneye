@@ -143,15 +143,12 @@ where
             // 6. Approval. `ghost_policy` is `None` on purpose: the gates
             //    above already made the ghost decisions, and passing the live
             //    policy here would re-enter the helper's auto-approve branch.
-            //    `target_pane_hint` is `None` because this is a PTY shell, not
-            //    a tmux pane.
             let panel = knowledge::input_panel(shell, text, &input, &fg, screen_text.as_deref());
             match prompt_and_await_approval(
                 ApprovalRequest {
                     id: id.as_str(),
                     cmd: &panel,
                     background: false,
-                    target_pane_hint: None,
                     host: Some(shell_host.as_str()),
                     user_shell: crate::shell::is_user_shell(crate::shell::registry(), shell)
                         .then_some(shell.as_str()),

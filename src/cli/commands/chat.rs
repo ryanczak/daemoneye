@@ -10,7 +10,6 @@ use crate::config::Config;
 use super::approval::SessionApproval;
 use super::chat_presence;
 use super::ipc_client::new_session_id;
-use super::pane::resolve_target_pane;
 use super::slash;
 use super::stream::{AskTmuxCtx, QueryArgs, RatatuiQueryCtx, Typeahead, ask_with_session_ratatui};
 
@@ -58,7 +57,7 @@ const HELP_TEXT: &str = "\
 Commands:
   /help      show this list           /exit      quit
   /clear     reset session            /refresh   resync host context
-  /model     list or switch model     /pane      list or pin target pane
+  /model     list or switch model
   /approvals <category>|all on|off, host <name> [sudo] on|off,
              revoke [category]   /prompt    list or switch system prompt
   /limits    show active limits       /session   save/load/list/delete/rename
@@ -70,7 +69,7 @@ Commands:
   /shell     open your own shell      (/shell [host]; attaches; agents see it)
   /agents    pick a shell to attach   (alias: a bare /attach; ↑↓ enter esc)
 
-Aliases: /models /panes /sessions /approval /new /quit (and help, ? open help).
+Aliases: /models /sessions /approval /new /quit (and help, ? open help).
 
 At a tool-approval prompt, type a message instead of Y/A/N to redirect the agent.
 Tool output is capped at 10 lines on screen (… N more lines · ctrl+o opens the full transcript).
@@ -99,15 +98,9 @@ pub(super) async fn run_chat_inner(resume_id: Option<String>) -> Result<()> {
         signal(SignalKind::window_change())?
     };
 
-    // Resolve the tmux session name and target pane for foreground commands
-    // before any terminal setup.  This may prompt the user once if the window
-    // has no sibling pane and they opt to split or pick from another window.
+    // Resolve the tmux session name before any terminal setup.
     let tmux_session = crate::tmux::current_session_name();
     let pane_id_opt = std::env::var("TMUX_PANE").ok();
-    let target_pane: Option<String> = match (&pane_id_opt, &tmux_session) {
-        (Some(my_pane), Some(session)) => resolve_target_pane(my_pane, session),
-        _ => None,
-    };
     let mut chat_width: usize;
     if let Some(ref pane_id) = pane_id_opt {
         chat_width = crate::tmux::query_pane_width(pane_id).unwrap_or_else(|_| terminal_width());
@@ -181,7 +174,6 @@ pub(super) async fn run_chat_inner(resume_id: Option<String>) -> Result<()> {
             approval: &mut approval,
             tmux: TmuxCtx {
                 session: tmux_session,
-                pane: target_pane,
             },
             renderer,
             parked,
@@ -204,7 +196,6 @@ struct TerminalCtx {
 
 struct TmuxCtx {
     session: Option<String>,
-    pane: Option<String>,
 }
 
 struct RatatuiCtx<'a> {
@@ -220,7 +211,6 @@ struct RatatuiCtx<'a> {
     turn_seed: usize,
     approval: &'a mut SessionApproval,
     tmux_session: Option<String>,
-    target_pane: Option<String>,
     /// The parked presence connection (M27 phase 03b): its background task
     /// forwards every pushed `Response::SystemMsg` onto the channel; the chat
     /// loop selects on it and renders each push through the renderer it owns.
@@ -264,7 +254,6 @@ async fn run_chat_inner_raw(
     let TerminalCtx { chat_width } = term;
     let TmuxCtx {
         session: tmux_session,
-        pane: target_pane,
     } = tmux;
 
     run_chat_ratatui(RatatuiCtx {
@@ -278,7 +267,6 @@ async fn run_chat_inner_raw(
         turn_seed,
         approval,
         tmux_session,
-        target_pane,
         parked,
     })
     .await
@@ -575,14 +563,7 @@ mod tests {
     #[test]
     fn help_text_documents_aliases_and_behaviors() {
         // Aliases
-        for alias in [
-            "/models",
-            "/panes",
-            "/sessions",
-            "/approval",
-            "/new",
-            "/quit",
-        ] {
+        for alias in ["/models", "/sessions", "/approval", "/new", "/quit"] {
             assert!(
                 HELP_TEXT.contains(alias),
                 "HELP_TEXT must contain alias '{alias}'"

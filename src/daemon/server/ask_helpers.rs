@@ -19,7 +19,6 @@ pub(super) fn upsert_ask_session_and_load_state(
     session_id: Option<&String>,
     session_name: &str,
     chat_pane: &Option<String>,
-    client_target_pane: &Option<String>,
     sessions: &SessionStore,
 ) -> AskSessionState {
     let mut inbox_guard: Option<TurnInboxGuard> = None;
@@ -53,15 +52,6 @@ pub(super) fn upsert_ask_session_and_load_state(
             if let Some(i) = entry.as_interactive_mut() {
                 i.chat_pane = chat_pane.clone();
                 i.tmux_session = session_name.to_string();
-                match (&i.default_target_pane, client_target_pane) {
-                    (Some(old), Some(new)) if old != new => {
-                        i.default_target_pane = Some(new.clone());
-                    }
-                    (None, Some(new)) => {
-                        i.default_target_pane = Some(new.clone());
-                    }
-                    _ => {}
-                };
             }
             (
                 cold_token,
@@ -289,54 +279,6 @@ pub(super) async fn apply_turn_compaction_ladder(
     }
 }
 
-pub(super) fn compute_inject_snapshot(
-    session_id: Option<&String>,
-    sessions: &SessionStore,
-    cache: &Arc<SessionCache>,
-    is_first_turn: bool,
-) -> bool {
-    let default_target_pane: Option<String> = session_id.and_then(|id| {
-        with_sessions(sessions, |store| {
-            store.get(id)?.default_target_pane().map(str::to_string)
-        })
-    });
-    let pane_activity: u64 = default_target_pane
-        .as_deref()
-        .and_then(|tp| {
-            cache
-                .panes
-                .read()
-                .unwrap_or_log()
-                .get(tp)
-                .map(|s| s.last_activity)
-        })
-        .unwrap_or(0);
-    let last_snapshot_activity: u64 = session_id
-        .and_then(|id| {
-            with_sessions(sessions, |store| {
-                store
-                    .get(id)
-                    .and_then(|e| e.as_interactive())
-                    .map(|i| i.last_snapshot_activity)
-            })
-        })
-        .unwrap_or(0);
-    let inject_snapshot =
-        is_first_turn || (pane_activity > 0 && pane_activity > last_snapshot_activity);
-
-    if inject_snapshot
-        && pane_activity > 0
-        && let Some(id) = session_id
-    {
-        with_sessions(sessions, |store| {
-            if let Some(i) = store.get_mut(id).and_then(|e| e.as_interactive_mut()) {
-                i.last_snapshot_activity = pane_activity;
-            }
-        });
-    }
-    inject_snapshot
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn send_pre_turn_session_notices<W: AsyncWrite + Unpin>(
     tx: &mut W,
@@ -421,8 +363,7 @@ pub(super) fn assemble_ask_prompts(
     this_turn_count: usize,
 ) -> AssembledAskPrompts {
     let safe_query = mask_sensitive(&req.query);
-    let inject_snapshot =
-        compute_inject_snapshot(req.session_id.as_ref(), sessions, cache, is_first_turn);
+    let inject_snapshot = is_first_turn;
 
     let ghost_turn_limit: Option<usize> = req.session_id.as_ref().and_then(|id| {
         with_sessions(sessions, |store| {
@@ -524,7 +465,7 @@ mod tests {
         crate::daemon::session::write_session_file(&id, &[make_msg("user", "hello")]);
         let sessions = SessionStore::new();
         {
-            let state = upsert_ask_session_and_load_state(Some(&id), "s", &None, &None, &sessions);
+            let state = upsert_ask_session_and_load_state(Some(&id), "s", &None, &sessions);
             let open = with_sessions(&sessions, |store| {
                 store
                     .get(id.as_str())
@@ -574,7 +515,6 @@ mod tests {
                         Some(&id),
                         "s",
                         &None,
-                        &None,
                         &sessions,
                     ));
                 }
@@ -595,7 +535,7 @@ mod tests {
         let id = "cold-inbox-opens".to_string();
         crate::daemon::session::write_session_file(&id, &[make_msg("user", "hello")]);
         let sessions = SessionStore::new();
-        let state = upsert_ask_session_and_load_state(Some(&id), "s", &None, &None, &sessions);
+        let state = upsert_ask_session_and_load_state(Some(&id), "s", &None, &sessions);
         let resident = with_sessions(&sessions, |store| store.contains_key(id.as_str()));
         assert!(resident, "the cold session is resident after the upsert");
         let inbox_open = with_sessions(&sessions, |store| {
@@ -625,7 +565,7 @@ mod tests {
         let id = "cold-inbox-event".to_string();
         crate::daemon::session::write_session_file(&id, &[make_msg("user", "hello")]);
         let sessions = SessionStore::new();
-        let state = upsert_ask_session_and_load_state(Some(&id), "s", &None, &None, &sessions);
+        let state = upsert_ask_session_and_load_state(Some(&id), "s", &None, &sessions);
         with_sessions(&sessions, |store| {
             store
                 .get_mut(id.as_str())

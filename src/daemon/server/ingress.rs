@@ -36,8 +36,6 @@ pub fn ingress_name_error(req: &Request) -> Option<String> {
         } => check("session id", session_id).or_else(|| check("session id", name)),
         Request::SetModel { session_id, .. }
         | Request::ListModels { session_id }
-        | Request::SetPane { session_id, .. }
-        | Request::ListPanesForSession { session_id }
         | Request::QueryLimits { session_id }
         | Request::ResetSessionToolCount { session_id }
         | Request::Cancel { session_id }
@@ -60,7 +58,6 @@ mod tests {
             prompt: prompt.map(str::to_string),
             chat_width: None,
             tmux_session: None,
-            target_pane: None,
             model: None,
         }
     }
