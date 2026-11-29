@@ -1,7 +1,7 @@
 # Phase 03f — tmux client move: `src/tmux/` is deleted
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** review
+**Status:** in-progress (bounced on [bug-03f-1](bugs/bug-03f-1.md): a false doc comment on the moved `wait_for_tmux_attachment`; architect takeover recommended)
 **Drafted:** 2026-11-29
 **Depends on:** phase 03e (done)
 **Estimated diff:** about ±600 lines, moves only (net ≈ 0)
@@ -154,6 +154,9 @@ under 150.
       1. paste it;
       2. re-run that one test by its exact name, and paste the result;
       3. run `cargo test --bins --tests` once, and paste that.
+- [ ] **No false rationale on moved code** (bug-03f-1):
+      `grep -c 'pane width it queries\|passthrough it arms\|before taking over the terminal' src/cli/tmux_client.rs`
+      prints `0`.
 - [ ] **Paste only runs you made.** Every pasted output must match a real
       tool result in the session log.
 
@@ -406,3 +409,12 @@ kill: (-645946): No such process
 **Commit:** d9ad26d7962fd360caca893d2da48e85e401a279
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-29 (bounced)
+
+Bounced on [bug-03f-1](bugs/bug-03f-1.md) (minor). The doc comment added to
+`wait_for_tmux_attachment` (`src/cli/tmux_client.rs:194–198`) gives a reason
+that the call order contradicts. The code is otherwise approved as a pure move:
+the bodies are byte-identical, `ansi.rs` is a rename, the gates are green, lib
+3264, and every binary count matches. The fix is one comment, so architect
+takeover is recommended.

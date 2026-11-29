@@ -10,7 +10,7 @@ M41 Correctness & reliability
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
 **Active phase:** M42 phase 03f, tmux-client-move
-([`phase-03f-tmux-client-move.md`](milestones/M42-performance/phase-03f-tmux-client-move.md)), in-progress.
+([`phase-03f-tmux-client-move.md`](milestones/M42-performance/phase-03f-tmux-client-move.md)), in-progress: bounced on bug-03f-1 (a false doc comment; architect takeover recommended).
 Phase 03e, tmux-session-fields
 ([`phase-03e-tmux-session-fields.md`](milestones/M42-performance/phase-03e-tmux-session-fields.md)),
 is done (bounced once on bug-03e-1; architect takeover).
