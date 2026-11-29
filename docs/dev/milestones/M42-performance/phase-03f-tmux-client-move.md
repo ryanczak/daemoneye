@@ -1,7 +1,7 @@
 # Phase 03f — tmux client move: `src/tmux/` is deleted
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** in-progress (bounced on [bug-03f-1](bugs/bug-03f-1.md): a false doc comment on the moved `wait_for_tmux_attachment`; architect takeover recommended)
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 03e (done)
 **Estimated diff:** about ±600 lines, moves only (net ≈ 0)
@@ -125,22 +125,22 @@ under 150.
 
 ## Acceptance criteria
 
-- [ ] `ls src/tmux` fails ("No such file or directory").
-- [ ] `grep -rn 'crate::tmux\|mod tmux;' src tests` prints nothing.
-- [ ] `grep -rln 'Command::new("tmux")' src | grep -v '_tests\.rs$'`
+- [x] `ls src/tmux` fails ("No such file or directory").
+- [x] `grep -rn 'crate::tmux\|mod tmux;' src tests` prints nothing.
+- [x] `grep -rln 'Command::new("tmux")' src | grep -v '_tests\.rs$'`
       prints exactly `src/cli/tmux_client.rs`. Paste the output.
-- [ ] `git diff -M --stat` against this doc's drafting commit shows
+- [x] `git diff -M --stat` against this doc's drafting commit shows
       `src/tmux/ansi.rs => src/shell/ansi.rs` as a rename.
-- [ ] **Moves only.**
+- [x] **Moves only.**
       - The lib suite's passed count is exactly 3264.
       - Every other test binary's count is unchanged from the
         phase-03e evidence.
       - Paste both.
-- [ ] **Closed file list.** `git diff --stat` against this doc's drafting
+- [x] **Closed file list.** `git diff --stat` against this doc's drafting
       commit names only the files above.
-- [ ] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
+- [x] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
       production code.
-- [ ] **All four gates pass.** Run each once, in four separate tool
+- [x] **All four gates pass.** Run each once, in four separate tool
       calls, each with `timeout_secs: 600`, exactly as:
       - `cargo fmt --all -- --check`
       - `cargo build`
@@ -154,10 +154,10 @@ under 150.
       1. paste it;
       2. re-run that one test by its exact name, and paste the result;
       3. run `cargo test --bins --tests` once, and paste that.
-- [ ] **No false rationale on moved code** (bug-03f-1):
+- [x] **No false rationale on moved code** (bug-03f-1):
       `grep -c 'pane width it queries\|passthrough it arms\|before taking over the terminal' src/cli/tmux_client.rs`
       prints `0`.
-- [ ] **Paste only runs you made.** Every pasted output must match a real
+- [x] **Paste only runs you made.** Every pasted output must match a real
       tool result in the session log.
 
 ## Spec
@@ -418,3 +418,31 @@ that the call order contradicts. The code is otherwise approved as a pure move:
 the bodies are byte-identical, `ansi.rs` is a rename, the gates are green, lib
 3264, and every binary count matches. The fix is one comment, so architect
 takeover is recommended.
+
+### Update — 2026-11-29 (takeover, architect: bug-03f-1)
+
+The architect took over the bounce. The fix touches one comment.
+
+- **`src/cli/tmux_client.rs`.** The doc comment that the executor
+  invented on the moved `wait_for_tmux_attachment` is replaced with one
+  the body bears out: "Wait until the chat client's tmux session has an
+  attached client, polling every 500 ms. Outside tmux (`tmux_session` is
+  `None`) this returns at once."
+  - The function had no doc comment before the move.
+  - Its old claims about the call order were false. The renderer, the
+    pane-width query and the passthrough arm all happen before the wait.
+- **Criterion check.**
+  `grep -c 'pane width it queries\|passthrough it arms\|before taking over the terminal' src/cli/tmux_client.rs`
+  prints `0`.
+- **Gates after the edit:** `cargo fmt --all -- --check` is clean, and
+  `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings`
+  both print `Finished`. The edit touches only a comment, so the reviewer's
+  `cargo test` run on `8bc61cd2` stands (lib 3264, every binary at
+  baseline). The full suite runs again at phase 03g, on the tree that
+  includes this edit.
+- **The other acceptance criteria** were checked off on the reviewer's
+  verification of `8bc61cd2`. The moves were byte-identical,
+  `src/{tmux => shell}/ansi.rs` showed as a rename, the production
+  `Command::new("tmux")` grep printed exactly `src/cli/tmux_client.rs`,
+  and the diff stayed inside the closed file list.
+

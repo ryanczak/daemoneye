@@ -191,11 +191,8 @@ pub(crate) fn pane_option_argv(pane: Option<&str>) -> (Vec<String>, Vec<String>)
     )
 }
 
-/// Wait until the chat client's tmux session has an attached client. Outside
-/// tmux (`tmux_session` is `None`) this returns immediately. The chat loop
-/// calls it before taking over the terminal, so the pane width it queries and
-/// the passthrough it arms land on the pane the user is actually watching
-/// rather than on a detached session's default.
+/// Wait until the chat client's tmux session has an attached client, polling
+/// every 500 ms. Outside tmux (`tmux_session` is `None`) this returns at once.
 pub(crate) async fn wait_for_tmux_attachment(tmux_session: Option<&str>) {
     if tmux_session.is_none() {
         return;

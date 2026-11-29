@@ -1,7 +1,7 @@
 # Bug 1 on phase-03f: the moved `wait_for_tmux_attachment` gained a doc comment whose rationale the code contradicts
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (architect takeover, 2026-11-29)
 **Filed:** 2026-11-29
 
 The code change is sound. Every function moved from `src/tmux/pane.rs`
@@ -68,10 +68,10 @@ checking the order of the calls around it in `run_chat_ratatui` and
 
 ## Definition of done
 
-- [ ] `grep -c 'pane width it queries\|passthrough it arms\|before taking over the terminal' src/cli/tmux_client.rs`
+- [x] `grep -c 'pane width it queries\|passthrough it arms\|before taking over the terminal' src/cli/tmux_client.rs`
       prints `0`. Against the current tree it prints `2`. Confirmed
       2026-11-29.
-- [ ] `cargo fmt --all -- --check`, `cargo build` and
+- [x] `cargo fmt --all -- --check`, `cargo build` and
       `cargo clippy --all-targets --all-features -- -D warnings` pass. The
       change is to a comment only, so `cargo test` is not required.
 
