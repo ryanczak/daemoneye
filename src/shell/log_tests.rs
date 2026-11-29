@@ -925,3 +925,34 @@ fn meta_index_without_owner_or_host_still_loads() {
         "a missing host is filled"
     );
 }
+
+#[test]
+fn read_cast_tail_skips_to_a_line_boundary() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("s7-1788470000-build.cast");
+    let mut contents = String::from("{\"version\":2,\"width\":80,\"height\":24}\n");
+    for i in 0..100 {
+        contents.push_str(&format!("[{i}.0, \"o\", \"line {i}\"]\n"));
+    }
+    std::fs::write(&path, contents.as_bytes()).unwrap();
+
+    let small = read_cast_tail(&path, 200).unwrap();
+    assert_eq!(small.header, "{\"version\":2,\"width\":80,\"height\":24}\n");
+    assert!(small.skipped);
+    let text_bytes = small.text.as_bytes();
+    let first_line_end = text_bytes.iter().position(|&b| b == b'\n').unwrap() + 1;
+    assert!(
+        small.text.starts_with('['),
+        "tail began mid-line: {:?}",
+        &small.text[..first_line_end.min(small.text.len())]
+    );
+    let first_line: serde_json::Value = small.text[..first_line_end]
+        .parse()
+        .expect("the tail's first line does not parse as JSON");
+    assert!(first_line.is_array());
+
+    let whole = read_cast_tail(&path, 100_000).unwrap();
+    assert!(!whole.skipped);
+    assert_eq!(whole.start, small.header.len() as u64);
+    assert_eq!(whole.text, contents[small.header.len()..]);
+}

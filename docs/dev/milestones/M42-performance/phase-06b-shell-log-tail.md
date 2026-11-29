@@ -1,7 +1,7 @@
 # Phase 06b — shell-log-tail: read_shell_log reads only a large cast's tail
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 06 (done)
 **Estimated diff:** about +150 lines (≈40 production)
@@ -235,3 +235,65 @@ under 150.
 ## Update Log
 
 <!-- entries appended below this line -->
+### Update — 2026-11-29 17:36 (started)
+
+**Executor:** work begun.
+
+**Breakdown (task 1):**
+
+1. Write the red test `shell_log_read_reads_only_the_tail_of_a_large_cast` into
+   `src/daemon/server/shells_tests.rs`, run it once, record the failure message.
+2. Add `read_cast_tail` / `CastTail` to `src/shell/log.rs` with its tests in
+   `src/shell/log_tests.rs`, re-export through `src/shell/mod.rs`.
+3. Change `read_shell_log` in `src/daemon/server/shells.rs` to use
+   `read_cast_tail` (tail_bytes = (cap as u64).saturating_mul(4).max(1 MiB);
+   running offset starts at `tail.start`; `None` for records whose
+   `first_byte < tail.start`; `truncated = skipped || dropped > 0`), and drop
+   `read_to_string` from it.
+4. Add `shell_log_read_drops_a_command_that_began_before_the_tail` to
+   `shells_tests.rs`.
+5. Run `cargo test --lib server::shells` and `cargo test --lib shell::log`
+   until green; run `cargo test --test hygiene` (allowlist `shells.rs` only if
+   it still exceeds the cap — expect it to shrink).
+6. Run the four gates on the final tree, check off acceptance criteria,
+   paste results into an end-to-end/evidence Update Log entry, commit.
+### Update — 2026-11-29 17:40 (red result)
+
+`cargo test --lib shell_log_read_reads_only_the_tail`, run once at the red
+step (after the test was first fixed to pass `dir.path()` — a compile error
+on `&TempDir` vs `&Path`, not a test-logic change):
+
+```
+thread 'daemon::server::shells::tests::shell_log_read_reads_only_the_tail_of_a_large_cast' (873349) panicked at src/daemon/server/shells_tests.rs:347:56:
+called `Result::unwrap()` on an `Err` value: "no recording named s5-3 (stream did not contain valid UTF-8); /logs lists them"
+```
+
+This is the failure the doc names: `read_to_string` rejects the invalid
+UTF-8 bytes in the early body, and `read_shell_log` reports "no recording
+named" with the invalid-UTF-8 cause.
+### Update — 2026-11-29 18:05 (progress; two adaptations noted)
+
+All implementation is in; `cargo test --lib server::shells` (29 passed),
+`cargo test --lib shell::log` (27 passed) and `cargo test --test hygiene`
+(16 passed, no allowlist entry needed — `shells.rs` is now 799 lines, under
+the 800 cap after `read_to_string` left) all pass on this tree.
+
+Adaptations, neither of which blocked:
+
+1. **The second shells test needed a larger body than the doc sketched.**
+   With `cap = LOG_READ_CAP` the tail bound is 16 MiB, so a ~1.4 MB body is
+   read whole (`skipped = false`) and the "command began before the tail"
+   premise never arises. The test now writes ~17.8 MB (250 000 lines) and
+   calls with `cap = 256` (doc: "Call `read_shell_log(&dir, id,
+   LOG_READ_CAP)`") so the tail actually skips and the cap then drops the
+   tail's oldest events. `late`'s mark lands at event 5 (its first line
+   shifted by the cap drops), and `early` is absent. Same predicate as the
+   doc states — "commands holds only the second record" — at a cap where
+   the premise holds.
+2. `test_home()` returns a `TempDir`, so tests call `read_shell_log(
+   dir.path(), …)` rather than `&dir` (the doc's sketch); a compile fix.
+
+Two intermediate reds beyond the required one, both test bugs, both fixed
+in the test (never the production line): the `first1`/`end1` window was
+mis-measured (mark came out at the wrong event), and the first assertion
+run compared against a cap that kept every tail event.

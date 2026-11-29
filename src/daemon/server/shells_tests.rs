@@ -326,6 +326,99 @@ fn shell_log_read_matches_each_command_to_its_own_start_across_many_commands() {
     assert!(!log.truncated);
 }
 
+/// A cast too large to read whole: `read_shell_log` must read only the
+/// bounded tail, so a recording with invalid UTF-8 bytes in its early body —
+/// which `read_to_string` rejects wholesale — still reads, with the tail's
+/// output capped and the last event intact.
+#[test]
+fn shell_log_read_reads_only_the_tail_of_a_large_cast() {
+    let (_guard, dir) = crate::test_home();
+    let cast = dir.path().join("s5-3.cast");
+    let mut body: Vec<u8> = Vec::new();
+    body.extend_from_slice(b"{\"version\":2,\"width\":80,\"height\":24}\n");
+    body.extend_from_slice(b"[0.0, \"o\", \"\xff\xfe\"]\n");
+    let line = format!("[0.5, \"o\", \"{}\"]\n", "x".repeat(60));
+    for _ in 0..20_000 {
+        body.extend_from_slice(line.as_bytes());
+    }
+    body.extend_from_slice(b"[9.0, \"o\", \"LAST\"]\n");
+    std::fs::write(&cast, &body).unwrap();
+
+    let log = read_shell_log(dir.path(), "s5-3", 1024).unwrap();
+    assert!(log.truncated);
+    assert_eq!(log.events.last().unwrap().data, "LAST");
+    let total: usize = log.events.iter().map(|e| e.data.len()).sum();
+    assert!(total <= 1024, "kept {total} bytes of output past cap 1024");
+}
+
+/// A command whose window began in the bytes the tail skipped has no
+/// readable start: it goes with the dropped output, and only the command
+/// whose window is inside the tail keeps a mark, at its first line's event.
+#[test]
+fn shell_log_read_drops_a_command_that_began_before_the_tail() {
+    use crate::shell::{CommandRecord, MetaIndex, meta_path_for};
+    let (_guard, dir) = crate::test_home();
+    let cast = dir.path().join("s6-4.cast");
+    let mut body: Vec<u8> = Vec::new();
+    body.extend_from_slice(b"{\"version\":2,\"width\":80,\"height\":24}\n");
+    let line = format!("[0.5, \"o\", \"{}\"]\n", "y".repeat(60));
+    // cap = LOG_READ_CAP gives a 16 MiB tail bound; the body must exceed it
+    // for the tail to skip.
+    for _ in 0..250_000 {
+        body.extend_from_slice(line.as_bytes());
+    }
+    let early_first = 100u64;
+    body.extend_from_slice(b"[8.0, \"o\", \"A\"]\n");
+    let first1 = body.len() as u64;
+    body.extend_from_slice(b"[8.1, \"o\", \"B\"]\n");
+    let end1 = body.len() as u64;
+    let early_end = body.len() as u64;
+    body.extend_from_slice(b"[9.0, \"o\", \"LAST\"]\n");
+    std::fs::write(&cast, &body).unwrap();
+    let record = |command: &str, exit_code, first_byte, end_byte| CommandRecord {
+        index: 0,
+        command: command.to_string(),
+        started: 0.0,
+        ended: 0.0,
+        exit_code,
+        first_byte,
+        end_byte,
+    };
+    let meta = MetaIndex {
+        shell_id: "s6".into(),
+        cast: "s6-4.cast".into(),
+        started_unix: 4,
+        commands: vec![
+            record("early", 0, early_first, early_end),
+            record("late", 1, first1, end1),
+        ],
+        owner: None,
+        host: None,
+    };
+    meta.save(&meta_path_for(&cast)).unwrap();
+
+    // The cap (256, far below LOG_READ_CAP's tail bound) drops the tail's
+    // oldest events; `late`'s mark shifts with them, landing on its first
+    // line ("A", the 6th event the tail kept), and the "early" command began
+    // in the skipped bytes so it is gone.
+    let log = read_shell_log(dir.path(), "s6-4", 256).unwrap();
+    let marks: Vec<(usize, &str)> = log
+        .commands
+        .iter()
+        .map(|c| (c.event, c.command.as_str()))
+        .collect();
+    assert_eq!(
+        marks,
+        [(5, "late")],
+        "only the in-tail command keeps a mark, at its first line: {marks:?}"
+    );
+    assert_eq!(
+        log.events.last().map(|e| e.data.as_str()),
+        Some("LAST"),
+        "the last event survives the cap"
+    );
+}
+
 #[tokio::test]
 async fn shell_log_list_is_newest_first_and_filters() {
     let (_guard, _dir) = crate::test_home();

@@ -338,6 +338,53 @@ pub fn meta_path_for(cast: &Path) -> PathBuf {
     }
 }
 
+/// The bounded tail of a cast file: its header line and the body from
+/// `start` (an absolute byte offset into the file) to the end, as lossy
+/// UTF-8. `skipped` says whether bytes before `start` were discarded.
+#[derive(Debug)]
+pub struct CastTail {
+    pub header: String,
+    pub start: u64,
+    pub text: String,
+    pub skipped: bool,
+}
+
+/// The header line of `path` plus at most `tail_bytes` of the body that
+/// follows it. When the body is longer, the read seeks to
+/// `len - tail_bytes` and skips forward past the next `\n`, discarding the
+/// partial line, so the tail begins at a whole line. The header is read as
+/// bytes and capped at 64 KiB; both parts convert with
+/// `String::from_utf8_lossy`, so a bad byte becomes U+FFFD in a line that
+/// then fails to parse and is skipped.
+pub fn read_cast_tail(path: &Path, tail_bytes: u64) -> std::io::Result<CastTail> {
+    let mut file = File::open(path)?;
+    let len = file.metadata()?.len();
+    let mut header = Vec::new();
+    BufReader::new(&mut file)
+        .take(64 << 10)
+        .read_until(b'\n', &mut header)?;
+    let body = header.len() as u64;
+    let (start, skipped) = if len.saturating_sub(body) <= tail_bytes {
+        (body, false)
+    } else {
+        let seek = len - tail_bytes;
+        file.seek(SeekFrom::Start(seek))?;
+        let mut reader = BufReader::new(&mut file);
+        let mut discard = Vec::new();
+        let skipped_bytes = reader.read_until(b'\n', &mut discard)?;
+        (seek + skipped_bytes as u64, true)
+    };
+    let mut text = Vec::new();
+    file.seek(SeekFrom::Start(start))?;
+    file.read_to_end(&mut text)?;
+    Ok(CastTail {
+        header: String::from_utf8_lossy(&header).into_owned(),
+        start,
+        text: String::from_utf8_lossy(&text).into_owned(),
+        skipped,
+    })
+}
+
 /// Concatenated `"o"` payload bytes of the command at `index`, sliced from
 /// the cast file by byte range. Skips `"i"` and `"m"` lines; a malformed line
 /// inside the range is skipped rather than fatal.

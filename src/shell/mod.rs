@@ -36,8 +36,8 @@ pub use launch::{
     await_ready, cast_path, lock_path, resolve_cast, run_host, socket_path, spawn_detached,
 };
 pub use log::{
-    CastWriter, CommandRecord, MetaIndex, marked_inner_range, meta_path_for, read_command_output,
-    read_output_since,
+    CastTail, CastWriter, CommandRecord, MetaIndex, marked_inner_range, meta_path_for,
+    read_cast_tail, read_command_output, read_output_since,
 };
 #[cfg(test)]
 pub(crate) use log::{decode_payload, extend_output_line};

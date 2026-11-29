@@ -524,13 +524,10 @@ fn read_shell_log(dir: &std::path::Path, id: &str, cap: usize) -> Result<ShellLo
         ));
     }
     let cast = dir.join(format!("{id}.cast"));
-    let text = std::fs::read_to_string(&cast)
+    let tail = crate::shell::read_cast_tail(&cast, (cap as u64).saturating_mul(4).max(1 << 20))
         .map_err(|e| format!("no recording named {id} ({e}); /logs lists them"))?;
-    let mut lines = text.split_inclusive('\n');
-    let header: CastHeader = lines
-        .next()
-        .and_then(|l| serde_json::from_str(l).ok())
-        .ok_or_else(|| format!("recording {id} has no readable header"))?;
+    let header: CastHeader = serde_json::from_str(&tail.header)
+        .map_err(|_| format!("recording {id} has no readable header"))?;
     let records = crate::shell::MetaIndex::load(&meta_path_for(&cast))
         .map(|m| m.commands)
         .unwrap_or_default();
@@ -543,13 +540,23 @@ fn read_shell_log(dir: &std::path::Path, id: &str, cap: usize) -> Result<ShellLo
     // `"i"` line from an earlier command does not bleed into a later
     // untyped command's start.
     let mut events: Vec<LogEvent> = Vec::new();
-    let mut offset = text.find('\n').map_or(text.len(), |n| n + 1) as u64;
-    let walked = lines.map(move |line| {
+    let mut offset = tail.start;
+    let walked = tail.text.split_inclusive('\n').map(move |line| {
         let line_start = offset;
         offset += line.len() as u64;
         (line_start, line)
     });
     let mut starts: Vec<Option<usize>> = Vec::new();
+    // A record whose window began in the bytes the tail skipped has no
+    // readable start: its command began in dropped output, so it goes with
+    // it, like a command dropped past the cap below.
+    starts.resize_with(
+        records
+            .iter()
+            .take_while(|r| r.first_byte < tail.start)
+            .count(),
+        || None,
+    );
     // The last `"i"` line seen: (output count at it, its line start). A
     // start counts an `"i"` only when the line is inside the record's own
     // window (line start >= the previous record's `end_byte`), so an earlier
@@ -609,7 +616,7 @@ fn read_shell_log(dir: &std::path::Path, id: &str, cap: usize) -> Result<ShellLo
         cols: header.width,
         events,
         commands,
-        truncated: dropped > 0,
+        truncated: tail.skipped || dropped > 0,
     })
 }
 
