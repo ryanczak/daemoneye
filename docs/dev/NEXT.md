@@ -9,8 +9,10 @@ M41 Correctness & reliability
 `2.13.0`, pushed 2026-11-28.
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
-**Active phase:** M42 phase 09b, handler-reads
-([`phase-09b-handler-reads.md`](milestones/M42-performance/phase-09b-handler-reads.md)), in-progress (started 2026-11-29).
+**Active phase:** M42 phase 09c, memory-tools, not yet drafted.
+Phase 09b, handler-reads
+([`phase-09b-handler-reads.md`](milestones/M42-performance/phase-09b-handler-reads.md)),
+is done (approved_first_try).
 Phase 09, prompt-offload
 ([`phase-09-prompt-offload.md`](milestones/M42-performance/phase-09-prompt-offload.md)),
 is done (executor stall at turn 175 near done; architect takeover).
