@@ -100,7 +100,7 @@ where
         return Ok(ToolCallOutcome::Result(dest_exists_message(dest)));
     }
 
-    let source_content = match std::fs::read_to_string(&src_std) {
+    let source_content = match super::super::read::read_text_capped(&src_std) {
         Ok(s) => s,
         Err(e) => {
             return Ok(ToolCallOutcome::Result(format!(

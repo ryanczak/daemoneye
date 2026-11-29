@@ -377,21 +377,33 @@ fn build_phrase_expr(query: &str) -> Option<String> {
 /// string when the file is missing, unreadable, or has no line at that offset —
 /// callers treat that as "no excerpt", never as an error.
 pub fn read_line_at_offset(path: &std::path::Path, offset: u64) -> String {
-    let Ok(file) = std::fs::File::open(path) else {
+    use std::io::{BufRead as _, Read as _, Seek as _, SeekFrom};
+    let Ok(mut file) = std::fs::File::open(path) else {
         return String::new();
     };
-    let reader = std::io::BufReader::new(file);
-    let mut current_offset: u64 = 0;
-    for line in std::io::BufRead::lines(reader) {
-        let Ok(l) = line else {
-            break;
-        };
-        if current_offset == offset {
-            return l;
+    if offset > 0 {
+        let mut prev = [0u8; 1];
+        let ok = file
+            .seek(SeekFrom::Start(offset - 1))
+            .and_then(|_| file.read_exact(&mut prev))
+            .is_ok()
+            && prev[0] == b'\n';
+        if !ok {
+            return String::new();
         }
-        current_offset += l.len() as u64 + 1; // +1 for newline
     }
-    String::new()
+    let mut reader = std::io::BufReader::new(file);
+    let mut buf = Vec::new();
+    if reader.read_until(b'\n', &mut buf).is_err() {
+        return String::new();
+    }
+    if buf.last() == Some(&b'\n') {
+        buf.pop();
+    }
+    if buf.last() == Some(&b'\r') {
+        buf.pop();
+    }
+    String::from_utf8(buf).unwrap_or_default()
 }
 
 /// Open the index connection and reconcile the given corpus table if it is

@@ -96,7 +96,7 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
 | 03g | tmux-docs — architect-written: `docs/architecture.md` §§ 1.4, 2.1, 2.2, 4 and the 2.0 note, README's tmux prose, `daemoneye setup` text, CLAUDE.md prose | P1 | done (architect) |
 | 04 | lock-order-bus — `Bus::publish` stops holding `publish_lock` and `subscribers` across inline sink I/O; the documented lock order is enforced | P4 | done (hard_fail; takeover) |
 | 05 | lock-scope-rest — `attach_brief_for`, `spend::LEDGER`, webhook dedup, and `ShellRegistry` release their locks (`handle_set_pane` was deleted in phase 03b) before disk I/O | P4 | done (bounced once; takeover; `spend::LEDGER` rejected, see the phase doc) |
-| 06 | seek-and-caps — `read_line_at_offset` seeks; the `edit_file` `edit`/`copy`/`delete` reads refuse a non-regular or over-cap file as `read.rs` does (`PtyShell::run`'s rescan rejected: no production caller) | P6 | todo (drafted) |
+| 06 | seek-and-caps — `read_line_at_offset` seeks; the `edit_file` `edit`/`copy`/`delete` reads refuse a non-regular or over-cap file as `read.rs` does (`PtyShell::run`'s rescan rejected: no production caller) | P6 | in-progress |
 | 06b | shell-log-tail — `read_shell_log` reads only the tail of a large cast before capping | P6 | todo |
 | 07 | screen-scrollback — `scrollback_rows(n)` visits at most `n` rows under the mutex | P7 | todo |
 | 08 | sbx-probe — the program-notices tick reads a sandbox shell's program status from the local backend without an `sbx exec`; `ProgramWatcher::prime` stores no unread baseline entries (M41 carry-forward) | P8 | todo |

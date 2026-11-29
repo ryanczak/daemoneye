@@ -1246,3 +1246,43 @@ async fn read_file_still_refuses_the_prompt_file() {
         "the prompt file stays refused: {s:?}"
     );
 }
+
+#[test]
+fn read_text_capped_refuses_a_fifo_at_once() {
+    let tmp = TmpHome::new();
+    let fifo = tmp.0.join("pipe");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo runs");
+    assert!(status.success(), "mkfifo failed: {status}");
+    let started = std::time::Instant::now();
+    let err = super::read_text_capped(&fifo).expect_err("a FIFO must be refused");
+    assert!(err.contains("not a regular file"), "got: {err}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "a FIFO must be refused at once, not opened"
+    );
+}
+
+#[test]
+fn read_text_capped_takes_exactly_the_cap() {
+    let tmp = TmpHome::new();
+    let at_cap = tmp.0.join("at-cap.bin");
+    std::fs::write(&at_cap, vec![b'x'; super::READ_BYTE_CAP]).unwrap();
+    let ok = super::read_text_capped(&at_cap);
+    assert!(
+        ok.is_ok(),
+        "a file of exactly the cap must read: {:?}",
+        ok.err()
+    );
+    let over = tmp.0.join("over-cap.bin");
+    let mut bytes = vec![b'x'; super::READ_BYTE_CAP];
+    bytes.push(b'y');
+    std::fs::write(&over, &bytes).unwrap();
+    let err = super::read_text_capped(&over).expect_err("cap + 1 must be refused");
+    assert!(
+        err.contains("8388608") && err.contains("run_terminal_command"),
+        "the refusal must name the cap and the remedy: {err}"
+    );
+}

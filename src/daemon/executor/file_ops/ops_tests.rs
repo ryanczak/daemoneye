@@ -1626,3 +1626,62 @@ async fn a_remote_edit_keeps_mode_on_pinky() {
         .status();
     let _ = dir;
 }
+
+/// A file over `READ_BYTE_CAP` (8 MiB) is refused before it is read whole:
+/// the outcome names the cap, the file is untouched, and no approval prompt
+/// was opened for content nobody saw.
+#[tokio::test]
+async fn a_local_edit_refuses_a_file_over_the_read_cap() {
+    use std::io::Write as _;
+    let (_home, dir) = remote_write_test_home();
+    let file = dir.path().join("huge.txt");
+    let mut f = std::fs::File::create(&file).unwrap();
+    f.write_all(b"old-line").unwrap();
+    let mut left = 8 * 1024 * 1024 + 1 - b"old-line".len();
+    let chunk = [b'x'; 65536];
+    while left > 0 {
+        let n = left.min(chunk.len());
+        f.write_all(&chunk[..n]).unwrap();
+        left -= n;
+    }
+    drop(f);
+
+    let (mut tx, mut rx, prompts) = auto_approve_channel().await.unwrap();
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        run_edit_with_spawn(
+            RunEditArgs {
+                id: "t-p6-cap",
+                path: file.to_str().unwrap(),
+                old_string: "old-line",
+                new_string: "new-line",
+                host: &crate::host::HostId::Local,
+                sudo: false,
+            },
+            Some("sess-p6"),
+            &mut tx,
+            &mut rx,
+            Box::new(|_id| Box::pin(async { Ok(()) })),
+        ),
+    )
+    .await
+    .expect("the edit must refuse at once, not block")
+    .unwrap_or_else(|e| panic!("run_edit must not error: {e}"));
+    let ToolCallOutcome::Result(s) = outcome else {
+        panic!("expected a Result outcome")
+    };
+    assert!(
+        s.contains("8388608"),
+        "the refusal must name the cap value: {s:?}"
+    );
+    let after = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        after.contains("old-line") && !after.contains("new-line"),
+        "the file must be unchanged"
+    );
+    assert!(
+        prompts.lock().unwrap().is_empty(),
+        "no EditFilePrompt may be sent for an unreadable file: {:?}",
+        prompts.lock().unwrap()
+    );
+}

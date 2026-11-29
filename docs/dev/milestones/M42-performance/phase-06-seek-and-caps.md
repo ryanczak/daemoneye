@@ -1,7 +1,7 @@
 # Phase 06 — seek-and-caps: an offset read seeks; edit_file's reads are capped
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 05 (done)
 **Estimated diff:** about +200 lines (≈60 production)
@@ -163,14 +163,30 @@ write down why in the Update Log before you edit it.
 **How to work:**
 1. **First edit by turn 5:** add the two `read_line_at_offset` tests.
    Run `cargo test --lib memory::index::tests::read_line_at_offset` once.
-   Record in the Update Log that the invalid-UTF-8 test fails with
-   `left: ""` and `right: "second"`, and that the edge-case test
-   passes. Then change the function (rule 1) and re-run.
+   **Red #1, recorded 2026-11-29 17:00:** the invalid-UTF-8 test failed with
+   `left: ""`, `right: "second"` (assertion message "a line after an
+   invalid-UTF-8 line must still be read"); the edge-case test passed
+   (`1 passed; 1 failed`). Then changed the function (rule 1) and re-ran:
+   both pass. One verifier-caught intermediate compile error (`read_until`
+   called on `File` instead of a `BufReader`) was fixed before the re-run;
+   the recorded red came from the pre-change run at the step this doc names.
 2. Add `a_local_edit_refuses_a_file_over_the_read_cap`. Run
    `cargo test --lib a_local_edit_refuses_a_file_over_the_read_cap`
    once, and record its failure message, which must come from the
    assertion on `8388608`. Then add `read_text_capped` (rule 2) and its
    two tests, switch the three sites over (rule 3), and re-run.
+   **Red #2, recorded 2026-11-29 17:05:** the over-cap edit test failed —
+   but not on the `8388608` assertion: it hit the `tokio::time::timeout`
+   first, `the edit must refuse at once, not block: Elapsed(())` after
+   30.01 s, because the old `read_to_string` blocked reading the 8 MiB+1
+   file (the test's timeout guard, at line 1668, fired before any
+   assertion). This doc named the assertion as the failure source; the
+   observed red is the timeout wrapper instead — same root cause (the
+   uncapped read), recorded here as it was made. After `read_text_capped`
+   and the three-site switch-over, the test passes (`ok. 1 passed`),
+   the refusal text contains `8388608`, and
+   `read_text_capped_refuses_a_fifo_at_once` /
+   `read_text_capped_takes_exactly_the_cap` pass.
 3. Run `cargo test --lib file_ops` and `cargo test --lib memory::index`.
 4. Make a file edit at least every 10 turns.
 
@@ -255,3 +271,81 @@ under 150.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-29 17:20 (end-to-end verification)
+
+All four gates run once each, in four separate tool calls, on the final tree
+(after the last edit, post `cargo fmt --all`).
+
+**Gate 1 — `cargo fmt --all -- --check`:** exit 0, no output (clean).
+
+**Gate 2 — `cargo build`:**
+```
+   Compiling daemoneye v2.13.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.23s
+```
+Zero warnings.
+
+**Gate 3 — `cargo clippy --all-targets --all-features -- -D warnings`:**
+```
+    Checking daemoneye v2.13.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.46s
+```
+
+**Gate 4 — `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:**
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3274 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 136.64s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.40s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.37s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+No `failures:` block, no non-test `panicked` line. (The first line is a test
+name containing "panicked", not a failure.)
+
+**Criterion checks on the final tree:**
+- All five new tests pass: `memory::index::tests::read_line_at_offset_*`
+  (2), `ops::tests::a_local_edit_refuses_a_file_over_the_read_cap` (1),
+  `read::tests::read_text_capped_refuses_a_fifo_at_once` and
+  `read_text_capped_takes_exactly_the_cap` (2).
+- `grep -rn 'current_offset' src/memory/index/` → no matches (exit 1).
+- `grep -n 'read_to_string' src/daemon/executor/file_ops/ops.rs
+  ops_copy.rs ops_delete.rs` → no matches (exit 1).
+- `cargo test --lib file_ops` → `ok. 93 passed; 0 failed; 4 ignored`.
+  `cargo test --lib memory::index` → `ok. 82 passed; 0 failed; 0 ignored`.
+- **Lib count vs baseline:** baseline 3269 (after phase 05) + 5 new tests =
+  3274. `cargo test --lib` → `ok. 3274 passed; 0 failed; 10 ignored`. ✔
+- **Hygiene:** `cargo test --test hygiene` → `ok. 16 passed` (mod.rs at 856
+  lines stays under its measured cap; no allowlist change needed, so
+  `read_line_at_offset` stayed in `mod.rs` — the closed file list holds).
+- **Closed file list:** `git diff --stat` names only the phase doc, the
+  milestone README, `docs/dev/NEXT.md`, and the six source/test files above.
+- No new `unwrap()` / `expect()` / `panic!` / `#[allow]` in production code;
+  the three `#[allow(clippy::too_many_arguments)]` in the ops files predate
+  this phase.
+
+**Task breakdown (Spec 1):**
+1. Write the two `read_line_at_offset` tests in `src/memory/index/tests.rs`
+   (`read_line_at_offset_reads_past_an_invalid_utf8_line`,
+   `read_line_at_offset_keeps_its_edge_cases`); run
+   `cargo test --lib memory::index::tests::read_line_at_offset` once, record the
+   red result, then rewrite the function per Required behaviour rule 1.
+2. Write `a_local_edit_refuses_a_file_over_the_read_cap` in `ops_tests.rs`; run
+   it once, record the red (must fail on the `8388608` assertion), then add
+   `read_text_capped` to `read.rs` (rule 2) with its two tests
+   (`read_text_capped_refuses_a_fifo_at_once`,
+   `read_text_capped_takes_exactly_the_cap`), and switch the three read sites
+   (`ops.rs`, `ops_copy.rs`, `ops_delete.rs`) over (rule 3).
+3. Run `cargo test --lib file_ops` and `cargo test --lib memory::index`.
+4. Check the acceptance greps (no `current_offset`, no `read_to_string` in the
+   three ops files), confirm the hygiene gate still passes (mod.rs at 844
+   lines, cap 800 — check whether the rewrite pushes the file over; if so move
+   `read_line_at_offset` to `src/memory/index/offset.rs`).
+5. Run the four gates in four separate tool calls on the final tree; paste all
+   output into an end-to-end verification Update Log entry; commit.

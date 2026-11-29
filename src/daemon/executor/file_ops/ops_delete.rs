@@ -99,7 +99,7 @@ where
             )));
         }
     };
-    let existing = match std::fs::read_to_string(&std_path) {
+    let existing = match super::super::read::read_text_capped(&std_path) {
         Ok(s) => s,
         Err(e) => {
             return Ok(ToolCallOutcome::Result(format!(

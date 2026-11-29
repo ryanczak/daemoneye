@@ -1674,3 +1674,52 @@ fn index_memory_file_indexes_a_live_memory() {
         "a memory that is not expired is indexed as today"
     );
 }
+
+#[test]
+fn read_line_at_offset_reads_past_an_invalid_utf8_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("bad.jsonl");
+    std::fs::write(&path, b"\xff\xfe\nsecond\n").unwrap();
+    assert_eq!(
+        read_line_at_offset(&path, 3),
+        "second",
+        "a line after an invalid-UTF-8 line must still be read"
+    );
+}
+
+#[test]
+fn read_line_at_offset_keeps_its_edge_cases() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("edge.jsonl");
+    std::fs::write(&path, b"one\ntwo\r\n").unwrap();
+    assert_eq!(read_line_at_offset(&path, 0), "one");
+    assert_eq!(
+        read_line_at_offset(&path, 4),
+        "two",
+        "the \\r before \\n must be stripped"
+    );
+    assert_eq!(
+        read_line_at_offset(&path, 2),
+        "",
+        "a mid-line offset is not a line start"
+    );
+    assert_eq!(
+        read_line_at_offset(&path, 99),
+        "",
+        "an offset past the end is not a line start"
+    );
+
+    let last = tmp.path().join("last.jsonl");
+    std::fs::write(&last, b"a\nlast").unwrap();
+    assert_eq!(
+        read_line_at_offset(&last, 2),
+        "last",
+        "the unterminated last line is returned"
+    );
+
+    assert_eq!(
+        read_line_at_offset(&tmp.path().join("missing.jsonl"), 0),
+        "",
+        "a missing file returns no excerpt"
+    );
+}

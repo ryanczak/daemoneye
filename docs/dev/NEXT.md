@@ -10,7 +10,7 @@ M41 Correctness & reliability
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
 **Active phase:** M42 phase 06, seek-and-caps
-([`phase-06-seek-and-caps.md`](milestones/M42-performance/phase-06-seek-and-caps.md)), todo (drafted 2026-11-29; split: 06b shell-log-tail follows).
+([`phase-06-seek-and-caps.md`](milestones/M42-performance/phase-06-seek-and-caps.md)), in-progress (drafted 2026-11-29; split: 06b shell-log-tail follows).
 Phase 05, lock-scope-rest
 ([`phase-05-lock-scope-rest.md`](milestones/M42-performance/phase-05-lock-scope-rest.md)),
 is done (bounced once on bug-05-1, a red run that was never made; architect takeover).

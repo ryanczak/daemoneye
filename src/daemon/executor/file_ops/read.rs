@@ -125,6 +125,30 @@ fn read_local(path: &str, offset: usize, limit: usize) -> std::io::Result<LocalR
     Ok(LocalRead::Window(read_window(&real, offset, limit)?))
 }
 
+/// A shared capped text read for the local write operations: refuses a
+/// non-regular file before opening it (so a FIFO cannot block), stops at
+/// [`READ_BYTE_CAP`] bytes (so a growing device or a huge log is never
+/// pulled whole into memory), and returns the text or its error as text.
+pub(super) fn read_text_capped(path: &std::path::Path) -> Result<String, String> {
+    use std::io::Read as _;
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("not a regular file".to_string());
+    }
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(READ_BYTE_CAP as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > READ_BYTE_CAP {
+        return Err(format!(
+            "file is larger than the {} byte read cap; use run_terminal_command",
+            READ_BYTE_CAP
+        ));
+    }
+    String::from_utf8(bytes).map_err(|e| e.to_string())
+}
+
 /// Extract lines between a unique start marker and end marker from pane output.
 fn extract_marked(snap: &str, start: &str, end: &str) -> Option<String> {
     let lines: Vec<&str> = snap.lines().collect();
