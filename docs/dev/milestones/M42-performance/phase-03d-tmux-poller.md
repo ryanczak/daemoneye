@@ -1,7 +1,7 @@
 # Phase 03d — tmux poller: the daemon stops polling tmux
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-29
 **Depends on:** phase 03c (done)
 **Estimated diff:** ~−900 lines (about 600 of them production)
@@ -377,3 +377,173 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
   no deleted item, so it was not edited.
 - `git diff --stat` names only the phase doc's closed file list.
 - No new `unwrap()` / `expect()` / `panic!` / `#[allow]` in production code.
+
+### Update — 2026-11-29 07:04 (complete, server-authored)
+
+**Summary:** M42 phase 03d is complete and committed (`85c8f416` + lint fix `95cd5870`): the daemon no longer polls tmux. I deleted `src/tmux/cache.rs`, `cache_tests.rs` and `window.rs` plus their `mod` lines; the dead helpers in `pane.rs`/`session.rs` (`RichPaneInfo`, `list_panes_detailed`, `capture_pane`, `session_environment`, `get_active_pane`, `client_dimensions`, `session_exists` — keeping `query_pane_width` and the CLI-facing session helpers); the startup session pick (`resolve_initial_tmux_session`, `seed_initial_viewport`, `tmux_wanted`, `startup_session`, `spawn_cache_poller_task`, and `scheduled`'s now-unused `session` plumbing); the `daemon/mod.rs` window predicates and `detect_session`; and `DaemonState.tmux_cache` with all 17 `SessionCache` fixture sites and every threaded `cache` parameter through executor, ghost, scheduled, webhook, server and stream code. `[daemon] tmux_session` is now `Option<String>` warn-and-ignore via `DaemonConfig::validate()` + a pure `tmux_session_warning` (three new tests), `daemon --session` warns and is ignored, and the setup/README/CLAUDE.md docs were updated.
+
+**Notes for review**
+
+- E2E verified against the real artifacts: the dead-symbol grep (129 lines → 0), `ls src/tmux/` = exactly `ansi.rs mod.rs pane.rs session.rs`, and the exit-criterion grep `Command::new("tmux")|crate::tmux::` over `src/daemon src/webhook src/scheduler.rs src/shell` → 0 lines — the daemon starts no tmux subprocess. All four gates pass clean; lib suite 3270 → 3263 (deleted: `startup_session_never_creates`, the 6 D6 window-predicate tests, the 3 `SessionCache` unit tests; added: 3 warning tests; `due_jobs_for_tick_ignores_an_empty_session` renamed to `due_jobs_for_tick_returns_due_jobs`). `isolation` (13) and `integration` (45) counts unchanged; `tmux_read_only` untouched.
+- One adaptation beyond the doc's file list: `scheduled.rs`'s `run_scheduled_job`/`due_jobs_for_tick` carried an unused `session: String` parameter (named by the compiler once `spawn_scheduler_task` stopped threading `initial_session`) — removed it and renamed its test; that function is inside the closed file list. `tests/isolation.rs::an_empty_session_starts_no_tmux_server`'s "No tmux session to adopt" log assertion was inverted (the log line went away with the feature): it now asserts the daemon log contains no "tmux" at all — a stronger check of the same behavior.
+- The lint gate bounced once because I removed `DaemonState::new`'s `#[allow(clippy::too_many_arguments)]` while its nine-parameter signature stayed; restored in `95cd5870` (no new allows elsewhere; the pre-existing attribute is back, not added).
+- The verifier reported "ruff not found on PATH" during incremental verification — irrelevant to this Rust phase; no action taken.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.13.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.68s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+TEST
+n ... ok
+test g4_briefing_read_and_clear ... ok
+test g6_agent_config_roundtrip ... ok
+test g6_agent_namespace_field_persisted ... ok
+test presence_attach_sends_alert_state_when_alerts_are_active ... ok
+test window_switch_does_not_corrupt_chat ... ignored
+test presence_attach_sends_ok_before_alert_state ... ok
+test session_index_persistence ... ok
+test session_jsonl_round_trip ... ok
+test g5_mailbox_write_and_read ... ok
+test webhook_alert_at_threshold_is_injected ... ok
+test webhook_alert_below_threshold_discarded ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+test webhook_alert_below_threshold_is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test config_contains_webhook_and_stub_url ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test daemon_boots_in_throwaway_root ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test default_server_unchanged ... ok
+test daemon_webhook_returns_200 ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.37s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.82s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.13.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.97s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-e787dc9e2bf6c450)
+kill: (483569): No such process
+kill: (-484299): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-c6617894852cdd28)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-2e46d34d692b7d7b)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-3600ce00cb183bc1)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-8f2fcc77c1eabbd1)
+     Running tests/integration.rs (target/debug/deps/integration-7d0ebdf350cd1dd2)
+     Running tests/isolation.rs (target/debug/deps/isolation-dbcd5540580c17c8)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-fd40c8d9321d12d7)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-9caa89c71c33c88f)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +3 -8
+- `README.md` — +4 -5
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M42-performance/README.md` — +1 -1
+- `docs/dev/milestones/M42-performance/phase-03d-tmux-poller.md` — +106 -1
+- `src/cli/commands/setup.rs` — +0 -10
+- `src/config/tests.rs` — +50 -0
+- `src/config/types.rs` — +23 -19
+- `src/daemon/executor/dispatch_files.rs` — +0 -2
+- `src/daemon/executor/dispatch_foreground.rs` — +0 -1
+- `src/daemon/executor/dispatch_open_shell.rs` — +0 -1
+- `src/daemon/executor/dispatch_send_input.rs` — +0 -3
+- `src/daemon/executor/mod.rs` — +1 -5
+- `src/daemon/executor/route.rs` — +0 -1
+- `src/daemon/ghost/turn.rs` — +0 -2
+- `src/daemon/ghost/turn_helpers.rs` — +1 -4
+- `src/daemon/ghost.rs` — +0 -3
+- `src/daemon/mod.rs` — +1 -165
+- `src/daemon/scheduled.rs` — +4 -14
+- `src/daemon/scheduled_tests.rs` — +5 -17
+- `src/daemon/server/ask.rs` — +1 -6
+- `src/daemon/server/ask_helpers.rs` — +0 -1
+- `src/daemon/server/handlers.rs` — +1 -5
+- `src/daemon/server/mod.rs` — +2 -12
+- `src/daemon/startup.rs` — +7 -123
+- `src/daemon/startup_tasks.rs` — +6 -33
+- `src/daemon/state.rs` — +0 -5
+- `src/daemon/stream/conversation_helpers.rs` — +0 -3
+- `src/daemon/stream.rs` — +0 -2
+- `src/main.rs` — +7 -3
+- `src/tmux/cache.rs` — +0 -348
+- `src/tmux/cache_tests.rs` — +0 -77
+- `src/tmux/mod.rs` — +0 -3
+- `src/tmux/pane.rs` — +0 -122
+- `src/tmux/session.rs` — +0 -113
+- `src/tmux/window.rs` — +0 -66
+- `src/webhook/process.rs` — +0 -2
+- `src/webhook/server.rs` — +0 -4
+- `src/webhook/trigger.rs` — +0 -1
+- `tests/integration.rs` — +0 -15
+- `tests/isolation.rs` — +3 -7
+
+**Commit:** 95cd5870ceba106348c9893b9c81e089cb679e4d
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
