@@ -1,7 +1,7 @@
 # Phase 11 — hot-loops: two map indexes, the Gemini condition order, a cached hostname
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 10 (done)
 **Estimated diff:** about +90 lines (≈20 production)
@@ -139,24 +139,24 @@ under 100.
 
 ## Acceptance criteria
 
-- [ ] The Update Log records both red results, from runs made at those
+- [x] The Update Log records both red results, from runs made at those
       steps.
-- [ ] Both new tests pass, and so does every existing test in
+- [x] Both new tests pass, and so does every existing test in
       `memory::index`, `ai::backends::gemini` and the daemon, unchanged.
-- [ ] `grep -c 'CREATE INDEX IF NOT EXISTS' src/memory/index/mod.rs`
+- [x] `grep -c 'CREATE INDEX IF NOT EXISTS' src/memory/index/mod.rs`
       prints `2` or more.
-- [ ] `grep -n 'part_counts_as_token(v) && !\*first_token_seen' src/ai/backends/gemini.rs`
+- [x] `grep -n 'part_counts_as_token(v) && !\*first_token_seen' src/ai/backends/gemini.rs`
       prints nothing.
-- [ ] `grep -n 'SCHEMA_VERSION: i64 = 2' src/memory/index/mod.rs` still
+- [x] `grep -n 'SCHEMA_VERSION: i64 = 2' src/memory/index/mod.rs` still
       prints its line. The version is not bumped.
-- [ ] **Behaviour preserved.** The lib count is the baseline plus 2. The
+- [x] **Behaviour preserved.** The lib count is the baseline plus 2. The
       baseline is phase 10's final lib count, as recorded in its doc.
       Paste it.
-- [ ] **Closed file list.** `git diff --stat` against this doc's drafting
+- [x] **Closed file list.** `git diff --stat` against this doc's drafting
       commit names only the files above.
-- [ ] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
+- [x] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
       production code.
-- [ ] **All four gates pass.** Run each once, in four separate tool
+- [x] **All four gates pass.** Run each once, in four separate tool
       calls, each with `timeout_secs: 600`, exactly as:
       - `cargo fmt --all -- --check`
       - `cargo build`
@@ -170,7 +170,7 @@ under 100.
       1. paste it;
       2. re-run that one test by its exact name, and paste the result;
       3. run `cargo test --bins --tests` once, and paste that.
-- [ ] **Paste only runs you made.** Every pasted output must match a real
+- [x] **Paste only runs you made.** Every pasted output must match a real
       tool result in the session log.
 
 ## Spec
@@ -417,3 +417,26 @@ kill: (-1285154): No such process
 **Commit:** 306adf131178342a6a6658f4ad13a4fc0d80844f
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (58 turns)
+- **Scope deviations:** none. The diff names only the closed file list plus
+  this doc and the README mirror. The executor left `docs/dev/NEXT.md`
+  stale ("todo (drafted)"); the reviewer fixed it in the approval commit.
+- **Calibration:** the host red was run out of order. The executor wrote the
+  real `get_or_init` body first (turn 36 admits it), then temporarily
+  reverted to the `read()` stub at turn 38 and ran it (`left: 2` / `right: 1`,
+  session jsonl line 351) before restoring. The red is real, but the Update
+  Log's "recorded at the steps that made them" overstates the order. Red 1 is
+  a genuine first run (turn 29, line 252).
+- **Reviewer re-run:** all four gates were green on HEAD. Lib 3291 = 3289 + 2;
+  the other binaries are 2/6/19/16/45/13/8/8/0, unchanged. Splice (a), with
+  both `CREATE INDEX` lines removed, fails with
+  `got ["SCAN turns_map"]`. Splice (b), with `cached_hostname` as `read()`,
+  fails with `left: 2` / `right: 1`. After each, `git diff` was clean.
+  `cargo test --test hygiene` gives 16 passed, and `tests/` (allowlist
+  included) is untouched. The only removed `src/` line is the old Gemini
+  condition, so no existing test changed.
