@@ -335,13 +335,13 @@ mod tests {
         Resize(u16, u16),
         Signal(ShellSignal),
         Status,
-        Programs,
     }
 
     struct FakeBackend {
         calls: Mutex<Vec<Call>>,
         tx: broadcast::Sender<Vec<u8>>,
         fail_input: std::sync::atomic::AtomicBool,
+        programs: Mutex<Vec<crate::shell::program_status::Record>>,
     }
 
     impl FakeBackend {
@@ -350,6 +350,7 @@ mod tests {
                 calls: Mutex::new(Vec::new()),
                 tx: broadcast::channel(16).0,
                 fail_input: std::sync::atomic::AtomicBool::new(false),
+                programs: Mutex::new(Vec::new()),
             })
         }
         fn push(&self, bytes: Vec<u8>) {
@@ -392,12 +393,8 @@ mod tests {
                 raw_mode: None,
                 alt_screen: None,
                 foreground: None,
-                programs: Vec::new(),
+                programs: self.programs.lock().unwrap().clone(),
             }
-        }
-        async fn programs(&self) -> Vec<crate::shell::program_status::Record> {
-            self.calls.lock().unwrap().push(Call::Programs);
-            Vec::new()
         }
         fn subscribe(&self) -> broadcast::Receiver<Vec<u8>> {
             self.tx.subscribe()
@@ -442,6 +439,38 @@ mod tests {
             path,
             _dir: dir,
         }
+    }
+
+    /// A `Programs` request on a backend that keeps the trait's default
+    /// `programs` — every plain PTY host — is answered from that backend's
+    /// own `status()` records.
+    #[tokio::test]
+    async fn host_answers_programs() {
+        use crate::shell::program_status::{Record, State};
+        let server = start_server().await;
+        let record = Record {
+            id: Some("job".to_string()),
+            state: State::Done,
+            kind: None,
+            progress: None,
+            app: Some("cargo".to_string()),
+            title: None,
+            msg: None,
+        };
+        *server.backend.programs.lock().unwrap() = vec![record.clone()];
+        let client = UnixStream::connect(&server.path).await.unwrap();
+        let (reader, mut writer) = client.into_split();
+        let mut reader = BufReader::new(reader);
+
+        write_request(&mut writer, &ShellRequest::Programs).await;
+        assert_eq!(
+            read_response(&mut reader).await,
+            ShellResponse::Programs {
+                programs: vec![record]
+            },
+            "the default programs() must carry status()'s records"
+        );
+        assert_eq!(server.backend.calls(), vec![Call::Status]);
     }
 
     #[tokio::test]
@@ -494,14 +523,6 @@ mod tests {
             }
         );
 
-        write_request(&mut writer, &ShellRequest::Programs).await;
-        assert_eq!(
-            read_response(&mut reader).await,
-            ShellResponse::Programs {
-                programs: Vec::new()
-            }
-        );
-
         assert_eq!(
             server.backend.calls(),
             vec![
@@ -509,7 +530,6 @@ mod tests {
                 Call::Resize(40, 120),
                 Call::Signal(ShellSignal::Term),
                 Call::Status,
-                Call::Programs,
             ]
         );
     }

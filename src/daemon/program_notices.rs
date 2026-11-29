@@ -188,9 +188,7 @@ async fn program_notices_tick(reg: &ShellRegistry, watcher: &mut ProgramWatcher)
         Vec::new()
     } else {
         futures_util::future::join_all(targets.iter().map(|(id, owner, sock)| async {
-            let programs = programs(sock, PROGRAM_PROBE_TIMEOUT)
-                .await
-                .unwrap_or_default();
+            let programs = programs(sock, PROGRAM_PROBE_TIMEOUT).await.ok().flatten();
             (id.clone(), owner.clone(), programs)
         }))
         .await

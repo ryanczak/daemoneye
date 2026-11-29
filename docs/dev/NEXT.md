@@ -9,8 +9,11 @@ M41 Correctness & reliability
 `2.13.0`, pushed 2026-11-28.
 M40 (Security hardening) closed 2026-11-27 as `2.12.0`, pushed.
 
-**Active phase:** M42 phase 08, sbx-probe
-([`phase-08-sbx-probe.md`](milestones/M42-performance/phase-08-sbx-probe.md)), in-progress (drafted 2026-11-29; bounced on bug-08-1).
+**Active phase:** M42 phase 09, prompt-offload
+([`phase-09-prompt-offload.md`](milestones/M42-performance/phase-09-prompt-offload.md)), todo (drafted 2026-11-29).
+Phase 08, sbx-probe
+([`phase-08-sbx-probe.md`](milestones/M42-performance/phase-08-sbx-probe.md)),
+is done (bounced once on bug-08-1; architect takeover).
 Phase 07, screen-scrollback
 ([`phase-07-screen-scrollback.md`](milestones/M42-performance/phase-07-screen-scrollback.md)),
 is done (approved_first_try).
