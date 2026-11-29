@@ -1,7 +1,7 @@
 # Phase 07 — screen-scrollback: scrollback_rows(n) visits at most n rows
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 06b (done)
 **Estimated diff:** about +60 lines (≈15 production)
@@ -106,19 +106,19 @@ under 80.
 
 ## Acceptance criteria
 
-- [ ] The Update Log records the red result: the counter assertion's
+- [x] The Update Log records the red result: the counter assertion's
       `left:` / `right:`, from a run made at that step.
-- [ ] `scrollback_rows_visits_only_the_rows_it_returns` passes, and so do
+- [x] `scrollback_rows_visits_only_the_rows_it_returns` passes, and so do
       the three existing tests that call `scrollback_rows`.
-- [ ] `grep -n '(1..=kept)' src/shell/screen.rs` prints nothing.
-- [ ] **Behaviour preserved.** The lib count is the baseline plus 1. The
+- [x] `grep -n '(1..=kept)' src/shell/screen.rs` prints nothing.
+- [x] **Behaviour preserved.** The lib count is the baseline plus 1. The
       baseline is phase 06b's final lib count, as recorded in its doc.
       Paste it.
-- [ ] **Closed file list.** `git diff --stat` against this doc's drafting
+- [x] **Closed file list.** `git diff --stat` against this doc's drafting
       commit names only the files above.
-- [ ] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
+- [x] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]`** in
       production code.
-- [ ] **All four gates pass.** Run each once, in four separate tool
+- [x] **All four gates pass.** Run each once, in four separate tool
       calls, each with `timeout_secs: 600`, exactly as:
       - `cargo fmt --all -- --check`
       - `cargo build`
@@ -132,7 +132,7 @@ under 80.
       1. paste it;
       2. re-run that one test by its exact name, and paste the result;
       3. run `cargo test --bins --tests` once, and paste that.
-- [ ] **Paste only runs you made.** Every pasted output must match a real
+- [x] **Paste only runs you made.** Every pasted output must match a real
       tool result in the session log.
 
 ## Spec
@@ -160,6 +160,45 @@ under 80.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (53 turns; code 291d2ab6, bookkeeping 76be07f0)
+- **Scope deviations:** none. The closed file list held: `git diff --stat
+  74ccfd76..HEAD` names only `src/shell/screen.rs`, this doc, the milestone
+  README and `docs/dev/NEXT.md`.
+- **Calibration:**
+  - **Red result.** It is real and fails for the stated reason. The session
+    log's turn-34 tool_result prints `panicked at src/shell/screen.rs:527:13`
+    with `left: 498` / `right: 5`, which is the first counter assertion.
+    Turn 30's earlier red was the content assertion, with the executor's own
+    off-by-one window. The Update Log says so.
+  - **Reviewer reproduction.** I spliced `(1..=kept).rev()` and the
+    `lines[start..]` slice back in, keeping the counter bump and the new test.
+    `cargo test --lib scrollback_rows_visits_only` then failed at
+    `screen.rs:527:13` with `left: 498` / `right: 5`. 500 lines with a
+    trailing `\r\n` on a 3-row screen keep 498 rows. I restored the file and
+    the tree was clean against HEAD.
+  - **Gates.** I re-ran all four on HEAD:
+    - fmt check: exit 0;
+    - build: exit 0;
+    - clippy `-D warnings`: exit 0;
+    - test: lib `3278 passed; 0 failed; 10 ignored` (3277 + 1), and the
+      other binaries are unchanged at 2, 6, 19, 16, 45, 13, 8, 8 and 0, with
+      no failures.
+  - **Production code.** The counter is a `#[cfg(test)]` thread-local `Cell`,
+    and its bump is a `#[cfg(test)]` statement. The added lines contain no
+    `unwrap`, `expect`, `panic!`, `#[allow]`, `unsafe` or debug prints, and
+    `grep -n '(1..=kept)'` prints nothing.
+  - **Nits, not filed.**
+    - The function's comment still says it walks "from `usize::MAX` …
+      down to 1".
+    - `Vec::with_capacity(kept)` could be `kept.min(n)`.
+    - The completion summary says the spec's sketch expected
+      `line495..line499`, but the spec names no window. That window was the
+      executor's own first guess.
 
 ### Update — 2026-11-29 18:35 (end-to-end verification)
 
