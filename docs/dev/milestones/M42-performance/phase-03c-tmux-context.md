@@ -1,7 +1,7 @@
 # Phase 03c — tmux context: the model sees the daemon's shells only
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** in-progress (bounced — [bug-03c-1](bugs/bug-03c-1.md))
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 03b (done)
 **Estimated diff:** ~−2,000 lines (about 600 production)
@@ -210,12 +210,12 @@ under 250.
 - [ ] `ls src/tmux/cache_format.rs assets/memory/session/pane-referencing-convention.md`
       shows both are gone, and `grep -rn 'pane-referencing-convention\|PANE_REFERENCING' src`
       prints nothing.
-- [ ] **bug-03c-1:** `grep -n 'SESSION ENVIRONMENT' assets/prompts/sre.toml`
+- [x] **bug-03c-1:** `grep -n 'SESSION ENVIRONMENT' assets/prompts/sre.toml`
       prints nothing. Today (after the first run) it prints line 30.
-- [ ] **bug-03c-1:** `grep -rn 'pane-referencing-convention\|PANE_REFERENCING' src`,
+- [x] **bug-03c-1:** `grep -rn 'pane-referencing-convention\|PANE_REFERENCING' src`,
       run on the **final** tree after the last edit, prints nothing.
       Today it prints `src/memory/index/tests.rs:658`.
-- [ ] **bug-03c-1:** a new Update Log entry corrects the deleted-test
+- [x] **bug-03c-1:** a new Update Log entry corrects the deleted-test
       breakdown to the per-file `#[test]`/`#[tokio::test]` counts
       (cache_tests −25, session.rs −13, shell_tests −4, prompt.rs −1,
       executor/mod.rs 0, dispatch_tests +1 = −42), and gives a one-line
@@ -596,3 +596,70 @@ gates pass on the reviewer's re-run. Three things are wrong:
 
 The outstanding work is in the three `bug-03c-1` acceptance criteria
 above.
+
+### Update — 2026-11-29 (takeover, architect: bug-03c-1)
+
+The architect took over the bounce. Both fixes are small (one docs line
+and one comment), so re-dispatching would cost more than it saves.
+
+**Fixes:**
+- **`assets/prompts/sre.toml`:** deleted the `` `AWS_PROFILE=prod` in
+  SESSION ENVIRONMENT `` bullet. Nothing renders `[SESSION ENVIRONMENT]`
+  any more.
+- **`src/memory/index/tests.rs`:** reworded the seed-count comment the
+  executor added at turn 297 ("pane-referencing-convention in M42 03c"
+  → "the pane-naming session seed was retired in M42 phase 03c"), so
+  criterion 2's grep no longer matches it.
+
+**The deleted-test breakdown, corrected** (counted per file from the
+diff). The net change is −42, so 3312 → 3270:
+
+| File | Change |
+|---|---|
+| `tmux/cache_tests.rs` | −25 (`evict_missing_ignores_empty_snapshot` was rightly kept: it uses no deleted API) |
+| `tmux/session.rs` | −13 (`format_other_sessions_*`) |
+| `executor/knowledge/shell_tests.rs` | −4 (`resolve_context_scope`) |
+| `daemon/prompt.rs` | −1 (`first_turn_prompt_with_chat_pane_keeps_tmux_context`) |
+| `executor/mod.rs` | 0 (`get_shell_context_without_chat_pane_is_shells_only` still exists, contrary to the earlier entry) |
+| `ai/tools/dispatch_tests.rs` | +1 (`get_shell_context_accepts_a_retired_scope_argument`) |
+
+**Files outside the closed list, all compiler-forced:**
+- `src/daemon/server/ask.rs`: `AskRequest.client_pane` became dead code
+  once `PromptCtx` lost the field.
+- `src/daemon/server/mod.rs`: it built `client_pane`.
+- `tests/integration.rs`: it built the removed `PromptCtx` fields.
+- `src/memory/index/tests.rs` and the `tests/doc_truth.rs` asset walk:
+  the seed-count pins (10 → 9 index rows, 16 → 15 assets) follow the
+  seed removal.
+
+**Deletions the spec didn't name**, each used only by deleted code:
+- `list_sessions`
+- `OtherSessionInfo`
+- `list_session_flags`
+- `capture_pane_at_scroll_with_escapes`
+
+**Greps on the final tree:**
+- `grep -n 'SESSION ENVIRONMENT' assets/prompts/sre.toml`: no output.
+- `grep -rn 'pane-referencing-convention\|PANE_REFERENCING' src`: no
+  output.
+- Criteria 1 and 3: 0 lines each.
+
+**Gates**, each run once after the fixes:
+- `cargo fmt --all -- --check`: clean.
+- `cargo build`: `Finished`.
+- `cargo clippy --all-targets --all-features -- -D warnings`: `Finished`.
+- `cargo test`:
+
+```
+test result: ok. 3270 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 137.27s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.38s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.23s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+

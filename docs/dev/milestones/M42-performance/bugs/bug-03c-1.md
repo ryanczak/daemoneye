@@ -1,7 +1,7 @@
 # Bug 1 on phase-03c: a stale `SESSION ENVIRONMENT` bullet, a failing seed grep, and an inaccurate Update Log
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-11-29)
 **Filed:** 2026-11-28
 
 The code change is sound. The prompt builders keep every non-tmux
@@ -99,15 +99,15 @@ The `end-to-end verification` entry has three problems.
 
 ## Definition of done
 
-- [ ] `grep -n 'SESSION ENVIRONMENT' assets/prompts/sre.toml` prints
+- [x] `grep -n 'SESSION ENVIRONMENT' assets/prompts/sre.toml` prints
       nothing. Today it prints line 30.
-- [ ] `grep -rn 'pane-referencing-convention\|PANE_REFERENCING' src`
+- [x] `grep -rn 'pane-referencing-convention\|PANE_REFERENCING' src`
       prints nothing. Today it prints `src/memory/index/tests.rs:658`.
-- [ ] A new Update Log entry corrects the deleted-test breakdown to
+- [x] A new Update Log entry corrects the deleted-test breakdown to
       −25 / −13 / −4 / −1 / 0, plus 1 added, which comes to −42. It
       also gives the reason for `server/ask.rs`, `server/mod.rs` and
       `tests/integration.rs`, and for the four unnamed dead-code
       deletions.
-- [ ] `cargo test --test doc_truth` passes, since it walks the seeded
+- [x] `cargo test --test doc_truth` passes, since it walks the seeded
       assets.
-- [ ] All four gates pass, and the lib count is still 3270.
+- [x] All four gates pass, and the lib count is still 3270.

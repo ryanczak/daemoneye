@@ -202,4 +202,4 @@ All five recommendations were accepted:
    **warn-and-ignore** for one release.
 5. M42 still closes as **2.14.0**.
 
-**Addendum (architect, 2026-11-29).** Phase 03c (tmux-observer) is now two phases: 03c tmux-context (what the model sees) and 03d tmux-poller (the cache, its threading, the startup pick and the config warn-and-ignore). The client move becomes 03e. The reason is scope: `SessionCache` is threaded through about 28 files.
+**Addendum (architect, 2026-11-29).** Phase 03c (tmux-observer) is now two phases: 03c tmux-context (what the model sees) and 03d tmux-poller (the cache, its threading, the startup pick and the config warn-and-ignore). The client move becomes 03e. The reason is scope: `SessionCache` is threaded through about 28 files. Phase 03d was split again for the same reason: 03d tmux-poller, then 03e tmux-session-fields (`Ask`'s and the session entry's pane/session fields and `SessionCtx`), so the client move becomes 03f.

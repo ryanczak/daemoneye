@@ -27,7 +27,6 @@ Call `get_shell_context()` for a fresh snapshot mid-turn when needed.
 
 Non-obvious annotations that require a behavioural response:
 
-- `AWS_PROFILE=prod` in SESSION ENVIRONMENT — flag any production-mutating commands.
 - `[Background Task Completed]` — exit code + full output. Wait for this before \
   acting on a background job. Output >50 KB shows a log path — page with `read_file`.
 - `[Catch-up] N events while you were away` — brief on ≥30s detach. Acknowledge; \
