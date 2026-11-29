@@ -291,6 +291,9 @@ pub fn ensure_schema(conn: &rusqlite::Connection) -> Result<()> {
     )
     .with_context(|| "creating turns_map table")?;
 
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS turns_map_session ON turns_map(session_id);")
+        .with_context(|| "creating turns_map_session index")?;
+
     conn.execute_batch(
         "CREATE VIRTUAL TABLE IF NOT EXISTS turns USING fts5(
             body,
@@ -308,6 +311,9 @@ pub fn ensure_schema(conn: &rusqlite::Connection) -> Result<()> {
         );",
     )
     .with_context(|| "creating events_map table")?;
+
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS events_map_segment ON events_map(segment);")
+        .with_context(|| "creating events_map_segment index")?;
 
     conn.execute_batch(
         "CREATE VIRTUAL TABLE IF NOT EXISTS events USING fts5(

@@ -104,7 +104,7 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
 | 09b | [handler-reads](phase-09b-handler-reads.md) — `handle_status` and the shell list read off the workers, each shell's index loaded once; the unused epoch read goes; `persist_final_turn_history` clones only when compacting | P9 P10 | done        |
 | 09c | [memory-tools](phase-09c-memory-tools.md) — the read-only memory and recall tools (`read_memory`, `search_repository`, `recall_context`) run on the blocking pool | P9 | done |
 | 10 | [presence-queue](phase-10-presence-queue.md) — a chat client's presence push queue is bounded (`PRESENCE_QUEUE`) and a full one drops; P11's bus-subscriber pruning already holds; its three shell-host items are rejected (not production leaks; see the phase doc) | P11 | done |
-| 11 | [hot-loops](phase-11-hot-loops.md) — indexes on `turns_map(session_id)` and `events_map(segment)`; the Gemini first-token check short-circuits; the hostname is read once per process | P12 | todo (drafted) |
+| 11 | [hot-loops](phase-11-hot-loops.md) — indexes on `turns_map(session_id)` and `events_map(segment)`; the Gemini first-token check short-circuits; the hostname is read once per process | P12 | in-progress |
 | 11b | [mask-and-sse](phase-11b-mask-and-sse.md) — a `RegexSet` pre-filter lets clean text skip the per-pattern masking scans; `SseBuffer` reads through a cursor instead of shifting per line | P12 | todo (drafted) |
 | 12 | interrupt-drain — after the interrupt grace reads `Idle`, a short drain waits for the end marker, so a command that traps SIGINT keeps its exit code (M41 carry-forward) | — | todo |
 

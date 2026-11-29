@@ -203,7 +203,7 @@ impl SseFrameHandler for GeminiFrameHandler<'_> {
         if let Some(candidates) = v.get("candidates").and_then(|c| c.as_array())
             && let Some(candidate) = candidates.first()
         {
-            if part_counts_as_token(v) && !*first_token_seen {
+            if !*first_token_seen && part_counts_as_token(v) {
                 *first_token_seen = true;
             }
             match candidate.get("finishReason").and_then(|r| r.as_str()) {

@@ -1723,3 +1723,42 @@ fn read_line_at_offset_keeps_its_edge_cases() {
         "a missing file returns no excerpt"
     );
 }
+
+#[test]
+fn map_deletes_use_their_indexes() {
+    let (_guard, _dir) = crate::test_home();
+    let conn = open_index().expect("open_index should succeed");
+
+    let mut stmt = conn
+        .prepare("EXPLAIN QUERY PLAN SELECT id FROM turns_map WHERE session_id = 'x'")
+        .expect("prepare turns_map plan");
+    let turns_details: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(3))
+        .expect("query turns_map plan")
+        .collect::<Result<_, _>>()
+        .expect("collect turns_map details");
+    drop(stmt);
+
+    let mut stmt = conn
+        .prepare("EXPLAIN QUERY PLAN SELECT id FROM events_map WHERE segment = 'x'")
+        .expect("prepare events_map plan");
+    let events_details: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(3))
+        .expect("query events_map plan")
+        .collect::<Result<_, _>>()
+        .expect("collect events_map details");
+    drop(stmt);
+
+    assert!(
+        turns_details
+            .iter()
+            .any(|d| d.contains("turns_map_session")),
+        "turns_map plan must use turns_map_session, got {turns_details:?}"
+    );
+    assert!(
+        events_details
+            .iter()
+            .any(|d| d.contains("events_map_segment")),
+        "events_map plan must use events_map_segment, got {events_details:?}"
+    );
+}

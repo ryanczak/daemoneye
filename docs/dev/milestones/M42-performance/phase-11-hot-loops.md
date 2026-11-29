@@ -1,7 +1,7 @@
 # Phase 11 — hot-loops: two map indexes, the Gemini condition order, a cached hostname
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 10 (done)
 **Estimated diff:** about +90 lines (≈20 production)
@@ -198,3 +198,93 @@ under 100.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-29 21:14 (started)
+
+Work on phase 11 (hot-loops) has begun.
+
+**Task breakdown:**
+1. Write red test 1: `map_deletes_use_their_indexes` in
+   `src/memory/index/tests.rs` (EXPLAIN QUERY PLAN on both map tables,
+   asserting the index names appear in the `detail` strings). Run it once
+   and record the `SCAN …` failure.
+2. Add `turns_map_session` and `events_map_segment` indexes to
+   `ensure_schema` (with `.with_context(…)`, no `SCHEMA_VERSION` bump),
+   and re-run the test green.
+3. Write red test 2: `cached_hostname_reads_once` in
+   `src/daemon/utils/host.rs`, with `cached_hostname` first implemented as
+   plain `read()`. Run it once and record `left: 2` / `right: 1`.
+4. Give `cached_hostname` its real body (`cell.get_or_init(read).clone()`),
+   split `read_hostname` out of `daemon_hostname`, point `daemon_hostname`
+   at `cached_hostname(&DAEMON_HOSTNAME, read_hostname)`, and document the
+   behaviour change in the doc comment.
+5. Swap the Gemini operands to `if !*first_token_seen && part_counts_as_token(v)`.
+6. Run `cargo test --lib gemini`, `cargo test --lib memory::index`,
+   `cargo test --lib host`.
+7. Check off every acceptance criterion on the final tree (greps, lib count
+   3289 + 2 = 3291, closed file list, no new unwrap/expect/panic/allow).
+8. Capture evidence: run the four gates in four separate tool calls with
+   `timeout_secs: 600`, paste results into an end-to-end verification Update
+   Log entry, commit, stop.
+
+### Update — 2026-11-29 21:30 (end-to-end verification)
+
+**Red results (recorded at the steps that made them):**
+
+1. `cargo test --lib map_deletes_use_their_indexes` before the indexes:
+
+```
+thread 'memory::index::tests::map_deletes_use_their_indexes' (1255949) panicked at src/memory/index/tests.rs:1752:5:
+turns_map plan must use turns_map_session, got ["SCAN turns_map"]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3299 filtered out
+```
+
+2. `cargo test --lib cached_hostname_reads_once` with `cached_hostname` as
+   plain `read()`:
+
+```
+assertion `left == right` failed: the read closure should run exactly once
+  left: 2
+ right: 1
+```
+
+**End-to-end verification (final tree, each gate once, `timeout_secs: 600`):**
+
+- `cargo fmt --all -- --check`: exit 0, no output.
+- `cargo build`: `Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.27s`, no warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings`: `Finished `dev` profile ... in 14.43s`, clean.
+- `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3291 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 136.86s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.40s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.38s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+**Acceptance criteria:**
+
+- `grep -c 'CREATE INDEX IF NOT EXISTS' src/memory/index/mod.rs` → `2`.
+- `grep -n 'part_counts_as_token(v) && !\*first_token_seen' src/ai/backends/gemini.rs` → no output (exit 1).
+- `grep -n 'SCHEMA_VERSION: i64 = 2' src/memory/index/mod.rs` → `13:pub const SCHEMA_VERSION: i64 = 2;` (not bumped).
+- **Behaviour preserved:** lib count 3291 = phase 10's final 3289 (recorded in
+  `phase-10-presence-queue.md`: `test result: ok. 3289 passed; 0 failed; 10 ignored`) + 2
+  (`map_deletes_use_their_indexes`, `cached_hostname_reads_once`).
+- **Closed file list:** `git diff --stat` against the drafting commit names
+  only this doc, the milestone README status mirror, `src/memory/index/mod.rs`,
+  `src/memory/index/tests.rs`, `src/ai/backends/gemini.rs` and
+  `src/daemon/utils/host.rs`. (`docs/dev/NEXT.md` lists the active phase, not a
+  status mirror; no edit was needed.)
+- No new `unwrap()` / `expect()` / `panic!` / `#[allow]` in production code:
+  `src/daemon/utils/host.rs` grep for all four is empty; test-file matches are
+  pre-existing or test-code only.
+- Both new tests pass: `map_deletes_use_their_indexes ... ok`,
+  `cached_hostname_reads_once ... ok`. Existing `memory::index` (83 passed),
+  `gemini` (24 passed) and daemon suites pass unchanged.
