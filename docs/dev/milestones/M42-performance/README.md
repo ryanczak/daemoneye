@@ -103,7 +103,7 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
 | 09 | [prompt-offload](phase-09-prompt-offload.md) — a host-context cache hit takes only the read lock, and a stale entry collects with no lock held; `handle_ask`'s prompt assembly, `handle_refresh` and the ghost prompt run on the blocking pool (M41 carry-forward) | P9 | done (stalled; takeover) |
 | 09b | [handler-reads](phase-09b-handler-reads.md) — `handle_status` and the shell list read off the workers, each shell's index loaded once; the unused epoch read goes; `persist_final_turn_history` clones only when compacting | P9 P10 | done        |
 | 09c | [memory-tools](phase-09c-memory-tools.md) — the read-only memory and recall tools (`read_memory`, `search_repository`, `recall_context`) run on the blocking pool | P9 | done |
-| 10 | resource-leaks — bounded presence channel; no permanent reaper thread per shell; the `PtyBackend` pump holds a `Weak`; no sleep under the shell mutex; dead bus subscribers are pruned | P11 | todo |
+| 10 | [presence-queue](phase-10-presence-queue.md) — a chat client's presence push queue is bounded (`PRESENCE_QUEUE`) and a full one drops; P11's bus-subscriber pruning already holds; its three shell-host items are rejected (not production leaks; see the phase doc) | P11 | todo (drafted) |
 | 11 | hot-loops — the missing indexes, a `RegexSet` pre-filter for masking, the Gemini short-circuit order, `SseBuffer` without quadratic drain, a cached hostname | P12 | todo |
 | 12 | interrupt-drain — after the interrupt grace reads `Idle`, a short drain waits for the end marker, so a command that traps SIGINT keeps its exit code (M41 carry-forward) | — | todo |
 
