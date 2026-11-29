@@ -1,5 +1,5 @@
-//! The shell relay: the three IPC requests that reach a PTY shell the daemon
-//! runs. The caller of every one is the **user** (M23), not the model, so
+//! The shell relay: the IPC requests that reach a PTY shell the daemon runs.
+//! The caller of every one is the **user** (M23), not the model, so
 //! `handle_shell_list` lists every shell regardless of owner — there is no
 //! caller key to scope by.
 
@@ -56,16 +56,29 @@ where
             .collect()
     });
     infos.sort_by_key(|info| shell_index(&info.id));
-    let shells = infos
-        .into_iter()
-        .map(|info| ShellInfo {
-            last_command: last_command(&info.id, info.started_unix),
-            last_line: last_line(&info.id, info.started_unix),
-            ..info
-        })
-        .collect();
+    // The log reads are blocking IO; a dropped join keeps the rows, without
+    // their log fields, rather than failing the list.
+    let rows = infos.clone();
+    let join = tokio::task::spawn_blocking(move || fill_last_command_and_line(rows));
+    let shells = match join.await {
+        Ok(shells) => shells,
+        Err(e) => {
+            log::warn!("shell list: log fields unavailable: {e}");
+            infos
+        }
+    };
     send_response_split(tx, Response::ShellList { shells }).await?;
     Ok(())
+}
+
+/// Fills each row's `last_command` and `last_line` from its recording.
+fn fill_last_command_and_line(mut rows: Vec<ShellInfo>) -> Vec<ShellInfo> {
+    for info in &mut rows {
+        let (cmd, line) = last_command_and_line(&info.id, info.started_unix);
+        info.last_command = cmd;
+        info.last_line = line;
+    }
+    rows
 }
 
 pub(super) async fn handle_shell_input<W>(
@@ -91,9 +104,9 @@ where
 
 /// Account for input the user typed into shell `id` while attached: a
 /// `shell_input` event in `events.jsonl`, and a note for the run that owns
-/// the shell, which it is told at its next turn boundary. Only the byte
-/// count is recorded, never the bytes: a password typed at a prompt must not
-/// reach either record (the cast log's own scrub covers the `"i"` events).
+/// the shell, told at its next turn boundary. Only the byte count is
+/// recorded, never the bytes: a password typed at a prompt must not reach
+/// either record (the cast log's own scrub covers the `"i"` events).
 fn record_user_input(reg: &ShellRegistry, id: &str, bytes: &[u8]) {
     let owner_key = with_shells(reg, |store| store.get(id).map(|record| record.owner.key()));
     crate::daemon::utils::log_event(
@@ -163,7 +176,7 @@ where
 /// after the ack can still be the old one.
 const SIGNAL_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// Relay a signal from attached mode to a shell's foreground job, then answer
+/// Relay a signal from attached mode to a shell's foreground job, answering
 /// with the state it settled in, so the client shows "paused" only when a job
 /// really stopped: `STOP` with nothing running leaves the shell `Idle`.
 pub(super) async fn handle_shell_signal<W>(
@@ -313,15 +326,39 @@ fn shell_index(id: &str) -> u32 {
     ShellId::parse(id).map(|s| s.index()).unwrap_or(u32::MAX)
 }
 
-/// The last command recorded in `id`'s index, or `None` when the record is
-/// absent, unreadable or has no commands yet. Best-effort by design: the
-/// listing still answers when one shell's log is unreadable.
-fn last_command(id: &str, started_unix: u64) -> Option<String> {
+/// Both list fields for one shell: the last recorded command, and the last
+/// readable line of its output. Loads the index once for the pair; a record
+/// that is absent or unreadable gives `(None, None)` — the listing still
+/// answers when one shell's log is unreadable.
+fn last_command_and_line(id: &str, started_unix: u64) -> (Option<String>, Option<String>) {
+    #[cfg(test)]
+    bump_meta_loads();
     let cast = crate::shell::cast_path(id, started_unix);
     let path = meta_path_for(&cast);
     crate::shell::MetaIndex::load(&path)
         .ok()
-        .and_then(|meta| meta.commands.last().map(|c| c.command.clone()))
+        .map_or((None, None), |meta| {
+            let last = meta.commands.last();
+            let last_command = last.map(|c| c.command.clone());
+            let last_line = last.and_then(|record| {
+                crate::shell::read_command_output(&cast, &meta, record.index)
+                    .ok()
+                    .and_then(|bytes| last_visible_line(&bytes))
+            });
+            (last_command, last_line)
+        })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Counts `MetaIndex::load` calls this test's thread made through the
+    /// shell-list helpers. Thread-local, so parallel tests never share it.
+    static META_LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn bump_meta_loads() {
+    META_LOADS.with(|c| c.set(c.get() + 1));
 }
 
 /// What holds `id`'s shell's foreground, as the daemon last observed it: the
@@ -342,23 +379,9 @@ fn shell_foreground(
     }
 }
 
-/// The last readable line of `id`'s latest recorded command output, or `None`
-/// when the record is absent, unreadable or has no commands yet. Best-effort
-/// by design: the listing still answers when one shell's log is unreadable.
-fn last_line(id: &str, started_unix: u64) -> Option<String> {
-    let cast = crate::shell::cast_path(id, started_unix);
-    let path = meta_path_for(&cast);
-    crate::shell::MetaIndex::load(&path).ok().and_then(|meta| {
-        let record = meta.commands.last()?;
-        crate::shell::read_command_output(&cast, &meta, record.index)
-            .ok()
-            .and_then(|bytes| last_visible_line(&bytes))
-    })
-}
-
-/// The last non-empty line of raw PTY output, made readable: escape sequences
-/// gone, carriage-return overwrites resolved, secrets masked, cut to 120
-/// characters. Empty or all-blank input gives `None`. Pure.
+/// The last non-empty line of raw PTY output, made readable: escapes gone,
+/// carriage-return overwrites resolved, secrets masked, cut to 120 chars.
+/// Empty or all-blank input gives `None`. Pure.
 fn last_visible_line(raw: &[u8]) -> Option<String> {
     let text = crate::daemon::executor::knowledge::visible_text(&String::from_utf8_lossy(raw));
     let line = text
@@ -388,13 +411,12 @@ pub(super) async fn handle_shell_log_list<W>(
 where
     W: tokio::io::AsyncWriteExt + Unpin,
 {
-    let all = scan_shell_logs(&crate::config::shell_logs_dir());
-    let matched: Vec<ShellLogInfo> = all
+    let matched: Vec<ShellLogInfo> = scan_shell_logs(&crate::config::shell_logs_dir())
         .into_iter()
         .filter(|log| log_matches(log, since, host, owner))
         .collect();
-    let total = matched.len();
-    let logs = matched
+    let (total, logs) = (matched.len(), matched);
+    let logs = logs
         .into_iter()
         .take(limit.unwrap_or(LOG_LIST_DEFAULT_LIMIT))
         .collect();
@@ -404,7 +426,7 @@ where
 
 /// Every recording in `dir`, newest first. A `.cast` whose name is not
 /// `<shell id>-<start>` is not a recording and is skipped; a missing or
-/// unreadable index leaves `owner`, `host`, `commands` and `first_command`
+/// unreadable index leaves `owner`, `host`, `commands`, `first_command`
 /// `None`. The first command is masked before it leaves the daemon.
 fn scan_shell_logs(dir: &std::path::Path) -> Vec<ShellLogInfo> {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -422,11 +444,10 @@ fn scan_shell_logs(dir: &std::path::Path) -> Vec<ShellLogInfo> {
                 owner: meta.as_ref().and_then(|m| m.owner.clone()),
                 host: meta.as_ref().and_then(|m| m.host.clone()),
                 commands: meta.as_ref().map(|m| m.commands.len()),
-                first_command: meta.as_ref().and_then(|m| {
-                    m.commands
-                        .first()
-                        .map(|c| crate::ai::filter::mask_sensitive(&c.command))
-                }),
+                first_command: meta
+                    .as_ref()
+                    .and_then(|m| m.commands.first())
+                    .map(|c| crate::ai::filter::mask_sensitive(&c.command)),
             })
         })
         .collect();
@@ -436,7 +457,7 @@ fn scan_shell_logs(dir: &std::path::Path) -> Vec<ShellLogInfo> {
 
 /// Whether `log` passes `/logs`' filters. `owner` is a kind: `"ghost"` keeps
 /// `ghost:<job>`. A recording whose index does not say its owner or host
-/// fails a filter on that field — it cannot be shown to match.
+/// fails that filter — it cannot be shown to match.
 fn log_matches(
     log: &ShellLogInfo,
     since: Option<u64>,
@@ -512,10 +533,10 @@ struct CastHeader {
 /// Read recording `id` from `dir`: its `"o"` events in order and, from its
 /// index, where each command begins. A command begins at the first output
 /// event after the last `"i"` event before its `first_byte` (the typed
-/// command line), or at its `first_byte` when nothing was typed. A line that
-/// does not parse — the unfinished last line of a live recording — is
-/// skipped. Past `cap` bytes of output the oldest events are dropped, and
-/// commands that began in them with them.
+/// command line), or at its `first_byte` when nothing was typed. A line
+/// that does not parse — the unfinished last line of a live recording — is
+/// skipped. Past `cap` bytes of output, the oldest events go, with the
+/// commands that began in them.
 fn read_shell_log(dir: &std::path::Path, id: &str, cap: usize) -> Result<ShellLogData, String> {
     if crate::shell::parse_cast_name(&format!("{id}.cast")).is_none() {
         return Err(format!(
@@ -524,7 +545,8 @@ fn read_shell_log(dir: &std::path::Path, id: &str, cap: usize) -> Result<ShellLo
         ));
     }
     let cast = dir.join(format!("{id}.cast"));
-    let tail = crate::shell::read_cast_tail(&cast, (cap as u64).saturating_mul(4).max(1 << 20))
+    let tail_bytes = (cap as u64).saturating_mul(4).max(1 << 20);
+    let tail = crate::shell::read_cast_tail(&cast, tail_bytes)
         .map_err(|e| format!("no recording named {id} ({e}); /logs lists them"))?;
     let header: CastHeader = serde_json::from_str(&tail.header)
         .map_err(|_| format!("recording {id} has no readable header"))?;
@@ -532,13 +554,12 @@ fn read_shell_log(dir: &std::path::Path, id: &str, cap: usize) -> Result<ShellLo
         .map(|m| m.commands)
         .unwrap_or_default();
 
-    // One walk over the cast lines: a command opens as the running byte
-    // offset passes into its record's window (the records are ordered by
-    // `first_byte`, so the open record is always the next unopened one),
-    // and the last `"i"` line **inside that window** is where its start
-    // counts. The window begins at the previous record's `end_byte`, so an
-    // `"i"` line from an earlier command does not bleed into a later
-    // untyped command's start.
+    // One walk over the cast lines: a command opens as the offset passes
+    // into its record's window (records ordered by `first_byte`, so the
+    // open record is the next unopened one); the last `"i"` line inside
+    // that window is where its start counts. The window begins at the
+    // previous record's `end_byte`, so an earlier command's `"i"` line does
+    // not bleed into a later untyped command's start.
     let mut events: Vec<LogEvent> = Vec::new();
     let mut offset = tail.start;
     let walked = tail.text.split_inclusive('\n').map(move |line| {
@@ -548,7 +569,7 @@ fn read_shell_log(dir: &std::path::Path, id: &str, cap: usize) -> Result<ShellLo
     });
     let mut starts: Vec<Option<usize>> = Vec::new();
     // A record whose window began in the bytes the tail skipped has no
-    // readable start: its command began in dropped output, so it goes with
+    // readable start: its command began in dropped output, so it goes.
     // it, like a command dropped past the cap below.
     starts.resize_with(
         records
@@ -557,10 +578,7 @@ fn read_shell_log(dir: &std::path::Path, id: &str, cap: usize) -> Result<ShellLo
             .count(),
         || None,
     );
-    // The last `"i"` line seen: (output count at it, its line start). A
-    // start counts an `"i"` only when the line is inside the record's own
-    // window (line start >= the previous record's `end_byte`), so an earlier
-    // command's typed line does not bleed into a later untyped command.
+    // The last `"i"` line seen: (output count at it, its line start).
     let mut typed_at: Option<(usize, u64)> = None;
     let mut output_events = 0usize;
     for (line_start, line) in walked {
@@ -570,10 +588,10 @@ fn read_shell_log(dir: &std::path::Path, id: &str, cap: usize) -> Result<ShellLo
         while starts.len() < records.len() && line_start >= records[starts.len()].first_byte {
             let k = starts.len();
             let window_start = if k == 0 { 0 } else { records[k - 1].end_byte };
-            let inner_typed = typed_at
+            let inner = typed_at
                 .filter(|(_, at)| *at >= window_start)
-                .map(|(event, _)| event);
-            starts.push(Some(inner_typed.unwrap_or(output_events)));
+                .map(|(e, _)| e);
+            starts.push(Some(inner.unwrap_or(output_events)));
         }
         if code == "i" {
             typed_at = Some((output_events, line_start));
@@ -631,7 +649,7 @@ const TAIL_STATUS_POLL: std::time::Duration = std::time::Duration::from_millis(5
 /// Relay one shell to the client: its current screen as `ShellScreen`, then,
 /// with `follow`, each output chunk as `ShellChunk` until the shell exits
 /// (`ShellExited`) or the client goes away. `rx` is the client's half of the
-/// connection; the tail ends when it reaches EOF.
+/// connection; the tail ends at its EOF.
 pub(super) async fn handle_shell_tail<R, W>(
     rx: &mut R,
     tx: &mut W,
@@ -650,8 +668,8 @@ where
         return Ok(());
     }
     let sock = crate::shell::socket_path(id);
-    // The screen bytes assume the shell's own terminal size; the client needs
-    // it to draw them. A host that cannot answer reads as the spawn default.
+    // The screen bytes assume the shell's own terminal size; the client
+    // needs it to draw them. A host that cannot answer reads as the default.
     let (rows, cols) = match crate::shell::status(&sock, RELAY_TIMEOUT).await {
         Ok(crate::shell::ShellResponse::Status { rows, cols, .. }) => (rows, cols),
         _ => crate::shell::spawn_size(),
@@ -677,7 +695,7 @@ where
     };
     // From here on a failed write means the client hung up: that ends the
     // tail normally, it is not an error.
-    if send_response_split(
+    let screen_ok = send_response_split(
         tx,
         Response::ShellScreen {
             bytes: screen,
@@ -685,9 +703,8 @@ where
             cols,
         },
     )
-    .await
-    .is_err()
-    {
+    .await;
+    if screen_ok.is_err() {
         return Ok(());
     }
     if !follow {

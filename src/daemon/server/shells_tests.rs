@@ -544,6 +544,61 @@ async fn shell_list_reports_every_shell_with_its_last_command() {
     );
 }
 
+#[test]
+fn last_command_and_line_loads_the_index_once() {
+    use crate::shell::{CastWriter, CommandRecord, MetaIndex};
+    use std::time::Duration;
+    let (_guard, _dir) = crate::test_home();
+    let logs = crate::config::shell_logs_dir();
+    std::fs::create_dir_all(&logs).unwrap();
+    let cast = logs.join("s5-42.cast");
+    let at = Duration::from_secs_f64;
+    let mut w = CastWriter::create(&cast, 100, 30, 42).unwrap();
+    w.write_output(at(0.1), b"$ ").unwrap(); // event 0
+    w.write_input(at(1.0), b"printf hello world\n").unwrap();
+    w.write_output(at(1.1), b"printf hello world\r\n").unwrap(); // event 1
+    let first = w.byte_len();
+    w.write_output(at(1.2), b"hello world\r\n").unwrap(); // event 2
+    let end = w.byte_len();
+    drop(w);
+    let meta = MetaIndex {
+        shell_id: "s5".into(),
+        cast: "s5-42.cast".into(),
+        started_unix: 42,
+        commands: vec![CommandRecord {
+            index: 0,
+            command: "printf hello world".to_string(),
+            started: 1.0,
+            ended: 1.5,
+            exit_code: 0,
+            first_byte: first,
+            end_byte: end,
+        }],
+        owner: None,
+        host: None,
+    };
+    meta.save(&meta_path_for(&cast)).unwrap();
+    super::META_LOADS.with(|c| c.set(0));
+    let (last_command, last_line) = super::last_command_and_line("s5", 42);
+    assert_eq!(
+        last_command.as_deref(),
+        Some("printf hello world"),
+        "the recorded command is the first of the pair"
+    );
+    assert_eq!(
+        last_line.as_deref(),
+        Some("hello world"),
+        "the last readable output line is the second of the pair"
+    );
+    super::META_LOADS.with(|c| {
+        assert_eq!(
+            c.get(),
+            1,
+            "one index load serves both the command and its last line"
+        )
+    });
+}
+
 #[tokio::test]
 async fn shell_input_reaches_the_shell() {
     let (_guard, dir) = crate::test_home();

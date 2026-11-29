@@ -174,11 +174,13 @@ pub(super) fn collect_terminal_tool_call(
 }
 
 fn persist_final_turn_history(ctx: &ConversationLoopCtx<'_>, id: &str, usage: &TokenBreakdown) {
-    let mut merged_messages: Vec<Message> = ctx.messages.clone();
+    let mut merged: Option<Vec<Message>> = None;
     with_sessions(&ctx.sessions, |store| {
         if let Some(entry) = store.get_mut(id) {
             entry.finish_turn(ctx.messages.clone());
-            merged_messages = entry.history.messages.clone();
+            if ctx.needs_compaction {
+                merged = Some(entry.history.messages.clone());
+            }
             entry.persistence.last_accessed = Instant::now();
             entry.ledger.last_prompt_tokens =
                 usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens;
@@ -187,7 +189,7 @@ fn persist_final_turn_history(ctx: &ConversationLoopCtx<'_>, id: &str, usage: &T
         }
     });
     if ctx.needs_compaction {
-        write_session_file(id, &merged_messages);
+        write_session_file(id, merged.as_deref().unwrap_or(&ctx.messages));
     } else {
         for msg in &ctx.messages[ctx.post_trim_len..] {
             append_session_message(id, msg);

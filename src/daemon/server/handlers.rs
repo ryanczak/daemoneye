@@ -227,19 +227,18 @@ fn collect_global_memory_breakdown() -> std::collections::HashMap<String, usize>
     memory_breakdown
 }
 
-pub(super) async fn handle_status<W>(
-    tx: &mut W,
+/// Every field of `Response::DaemonStatus`, computed off the async workers:
+/// `list_runbooks`, `list_scripts`, `compute_cost_today` (an event-segment
+/// scan on a cache miss) and `collect_global_memory_breakdown` all do
+/// blocking disk reads.
+fn build_daemon_status(
     sessions: &SessionStore,
-    schedule_store: &ScheduleStore,
+    schedule_count: usize,
     config: &Config,
-) -> Result<()>
-where
-    W: tokio::io::AsyncWriteExt + Unpin,
-{
+) -> Response {
     let uptime_secs = crate::daemon::daemon_uptime_secs();
     let pid = std::process::id();
     let sess = collect_session_status_summary(sessions);
-    let schedule_count = schedule_store.list().len();
     let webhook_url = format!(
         "http://{}:{}/webhook",
         config.webhook.bind_addr, config.webhook.port
@@ -251,77 +250,96 @@ where
     let active_entry = config.resolve_model(sess.active_model.as_deref());
     let cost_today = crate::daemon::stats::compute_cost_today();
 
-    send_response_split(
-        tx,
-        Response::DaemonStatus {
-            uptime_secs,
-            pid,
-            active_sessions: sess.active_sessions,
-            total_turns: sess.total_turns,
-            provider: active_entry.provider.clone(),
-            model: active_entry.model.clone(),
-            available_models: config
-                .available_models()
-                .into_iter()
-                .map(|s| s.to_string())
-                .collect(),
-            socket_path: default_socket_path().display().to_string(),
-            schedule_count,
-            commands_fg_succeeded: crate::daemon::stats::get_commands_fg_succeeded(),
-            commands_fg_failed: crate::daemon::stats::get_commands_fg_failed(),
-            commands_fg_approved: crate::daemon::stats::get_commands_fg_approved(),
-            commands_fg_denied: crate::daemon::stats::get_commands_fg_denied(),
-            commands_bg_succeeded: crate::daemon::stats::get_commands_bg_succeeded(),
-            commands_bg_failed: crate::daemon::stats::get_commands_bg_failed(),
-            commands_bg_approved: crate::daemon::stats::get_commands_bg_approved(),
-            commands_bg_denied: crate::daemon::stats::get_commands_bg_denied(),
-            commands_sched_succeeded: crate::daemon::stats::get_commands_sched_succeeded(),
-            commands_sched_failed: crate::daemon::stats::get_commands_sched_failed(),
-            ghosts_launched: crate::daemon::stats::get_ghosts_launched(),
-            ghosts_active: crate::daemon::stats::get_ghosts_active(),
-            ghosts_completed: crate::daemon::stats::get_ghosts_completed(),
-            ghosts_failed: crate::daemon::stats::get_ghosts_failed(),
-            webhooks_received: crate::daemon::stats::get_webhooks_received(),
-            webhooks_rejected: crate::daemon::stats::get_webhooks_rejected(),
-            webhook_url,
-            runbook_count,
-            runbooks_created: crate::daemon::stats::get_runbooks_created(),
-            runbooks_executed: crate::daemon::stats::get_runbooks_executed(),
-            runbooks_deleted: crate::daemon::stats::get_runbooks_deleted(),
-            script_count,
-            scripts_created: crate::daemon::stats::get_scripts_created(),
-            scripts_executed: crate::daemon::stats::get_scripts_executed(),
-            scripts_deleted: crate::daemon::stats::get_scripts_deleted(),
-            memories_created: crate::daemon::stats::get_memories_created(),
-            memories_recalled: crate::daemon::stats::get_memories_recalled(),
-            memories_deleted: crate::daemon::stats::get_memories_deleted(),
-            schedules_created: crate::daemon::stats::get_schedules_created(),
-            schedules_executed: crate::daemon::stats::get_schedules_executed(),
-            schedules_deleted: crate::daemon::stats::get_schedules_deleted(),
-            active_prompt_tokens: sess.active_prompt_tokens,
-            context_window_tokens: active_entry.context_window(),
-            recent_commands: crate::daemon::stats::get_recent_commands(),
-            memory_breakdown: collect_global_memory_breakdown(),
-            redaction_counts: crate::ai::filter::get_redaction_counts(),
-            compactions: crate::daemon::stats::get_compactions(),
-            compaction_ratio: crate::daemon::stats::get_compaction_ratio(),
-            scripts_approved: crate::daemon::stats::get_scripts_approved(),
-            scripts_denied: crate::daemon::stats::get_scripts_denied(),
-            runbooks_approved: crate::daemon::stats::get_runbooks_approved(),
-            runbooks_denied: crate::daemon::stats::get_runbooks_denied(),
-            file_edits_approved: crate::daemon::stats::get_file_edits_approved(),
-            file_edits_denied: crate::daemon::stats::get_file_edits_denied(),
-            limits: build_limits_summary(config),
-            active_agents: sess.active_agents,
-            daemon_session_costs: sess.session_costs,
-            daemon_total_cost_today_usd: cost_today.total_cost_usd,
-            daemon_cost_by_provider: cost_today.cost_by_provider,
-            daemon_cost_by_agent: cost_today.cost_by_agent,
-            daemon_spend_today_usd: crate::daemon::spend::spent_today(),
-            daemon_cost_cap_usd: config.budget.max_cost_per_day,
-        },
-    )
-    .await?;
+    Response::DaemonStatus {
+        uptime_secs,
+        pid,
+        active_sessions: sess.active_sessions,
+        total_turns: sess.total_turns,
+        provider: active_entry.provider.clone(),
+        model: active_entry.model.clone(),
+        available_models: config
+            .available_models()
+            .into_iter()
+            .map(|s| s.to_string())
+            .collect(),
+        socket_path: default_socket_path().display().to_string(),
+        schedule_count,
+        commands_fg_succeeded: crate::daemon::stats::get_commands_fg_succeeded(),
+        commands_fg_failed: crate::daemon::stats::get_commands_fg_failed(),
+        commands_fg_approved: crate::daemon::stats::get_commands_fg_approved(),
+        commands_fg_denied: crate::daemon::stats::get_commands_fg_denied(),
+        commands_bg_succeeded: crate::daemon::stats::get_commands_bg_succeeded(),
+        commands_bg_failed: crate::daemon::stats::get_commands_bg_failed(),
+        commands_bg_approved: crate::daemon::stats::get_commands_bg_approved(),
+        commands_bg_denied: crate::daemon::stats::get_commands_bg_denied(),
+        commands_sched_succeeded: crate::daemon::stats::get_commands_sched_succeeded(),
+        commands_sched_failed: crate::daemon::stats::get_commands_sched_failed(),
+        ghosts_launched: crate::daemon::stats::get_ghosts_launched(),
+        ghosts_active: crate::daemon::stats::get_ghosts_active(),
+        ghosts_completed: crate::daemon::stats::get_ghosts_completed(),
+        ghosts_failed: crate::daemon::stats::get_ghosts_failed(),
+        webhooks_received: crate::daemon::stats::get_webhooks_received(),
+        webhooks_rejected: crate::daemon::stats::get_webhooks_rejected(),
+        webhook_url,
+        runbook_count,
+        runbooks_created: crate::daemon::stats::get_runbooks_created(),
+        runbooks_executed: crate::daemon::stats::get_runbooks_executed(),
+        runbooks_deleted: crate::daemon::stats::get_runbooks_deleted(),
+        script_count,
+        scripts_created: crate::daemon::stats::get_scripts_created(),
+        scripts_executed: crate::daemon::stats::get_scripts_executed(),
+        scripts_deleted: crate::daemon::stats::get_scripts_deleted(),
+        memories_created: crate::daemon::stats::get_memories_created(),
+        memories_recalled: crate::daemon::stats::get_memories_recalled(),
+        memories_deleted: crate::daemon::stats::get_memories_deleted(),
+        schedules_created: crate::daemon::stats::get_schedules_created(),
+        schedules_executed: crate::daemon::stats::get_schedules_executed(),
+        schedules_deleted: crate::daemon::stats::get_schedules_deleted(),
+        active_prompt_tokens: sess.active_prompt_tokens,
+        context_window_tokens: active_entry.context_window(),
+        recent_commands: crate::daemon::stats::get_recent_commands(),
+        memory_breakdown: collect_global_memory_breakdown(),
+        redaction_counts: crate::ai::filter::get_redaction_counts(),
+        compactions: crate::daemon::stats::get_compactions(),
+        compaction_ratio: crate::daemon::stats::get_compaction_ratio(),
+        scripts_approved: crate::daemon::stats::get_scripts_approved(),
+        scripts_denied: crate::daemon::stats::get_scripts_denied(),
+        runbooks_approved: crate::daemon::stats::get_runbooks_approved(),
+        runbooks_denied: crate::daemon::stats::get_runbooks_denied(),
+        file_edits_approved: crate::daemon::stats::get_file_edits_approved(),
+        file_edits_denied: crate::daemon::stats::get_file_edits_denied(),
+        limits: build_limits_summary(config),
+        active_agents: sess.active_agents,
+        daemon_session_costs: sess.session_costs,
+        daemon_total_cost_today_usd: cost_today.total_cost_usd,
+        daemon_cost_by_provider: cost_today.cost_by_provider,
+        daemon_cost_by_agent: cost_today.cost_by_agent,
+        daemon_spend_today_usd: crate::daemon::spend::spent_today(),
+        daemon_cost_cap_usd: config.budget.max_cost_per_day,
+    }
+}
+
+pub(super) async fn handle_status<W>(
+    tx: &mut W,
+    sessions: &SessionStore,
+    schedule_store: &ScheduleStore,
+    config: &Config,
+) -> Result<()>
+where
+    W: tokio::io::AsyncWriteExt + Unpin,
+{
+    let schedule_count = schedule_store.list().len();
+    let status = tokio::task::spawn_blocking({
+        let sessions = sessions.clone();
+        let config = config.clone();
+        move || build_daemon_status(&sessions, schedule_count, &config)
+    })
+    .await;
+    let response = match status {
+        Ok(status) => status,
+        Err(e) => Response::Error(format!("status failed: {e}")),
+    };
+    send_response_split(tx, response).await?;
     Ok(())
 }
 

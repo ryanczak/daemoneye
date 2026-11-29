@@ -162,7 +162,6 @@ async fn run_emergency_compaction(
                     "msgs": record.msg_count,
                 }),
             );
-            let _chain = crate::daemon::context::epochs::read_epochs(id);
             let _ = crate::daemon::context::epochs::maybe_rollup(id, config).await;
             let chain = crate::daemon::context::epochs::read_epochs(id);
             let env = config.context.environment.clone();
