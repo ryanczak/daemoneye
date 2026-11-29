@@ -59,6 +59,10 @@ pub(crate) fn build_catchup_brief(
     away_secs: u64,
     detach_time_utc: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Option<String> {
+    debug_assert!(
+        !crate::daemon::session::sessions_lock_held(),
+        "build_catchup_brief under the SessionStore: the journal scan runs disk I/O that must not hold the session lock"
+    );
     // Skip if the user was away less than 30 s — too brief to be useful.
     if away_secs < 30 {
         return None;

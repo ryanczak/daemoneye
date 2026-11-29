@@ -1,7 +1,7 @@
 # Phase 05 — lock-scope-rest: no disk I/O under the session, dedup or shell locks
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 04 (done)
 **Estimated diff:** about +150 lines (≈60 production)
@@ -218,3 +218,263 @@ under 150.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-29 16:30 (started)
+
+Work has begun on phase 05 (lock-scope-rest). Status flipped to `in-progress`
+here, in the milestone README and in `docs/dev/NEXT.md`.
+
+**Task breakdown:**
+
+1. Add the rule-1 `debug_assert!` to `build_catchup_brief`
+   (`src/daemon/server/catchup.rs`) with the message containing
+   "build_catchup_brief under the SessionStore". Run
+   `cargo test --lib daemon::server::chat_presence` once and record which
+   attach tests panic with the rule-1 message (red result #1).
+2. Restructure `attach_brief_for`
+   (`src/daemon/server/chat_presence.rs`): take `last_detach` /
+   `detach_time_utc` inside the `with_sessions` closure, clear all three
+   fields there, call `build_catchup_brief` after the closure. Re-run the
+   attach tests until green.
+3. Add `pub(crate) fn reap_exited_with(reg, retention_secs, now_unix,
+   probe)` in `src/shell/registry.rs`, initially keeping the probes inside
+   the closure; make `reap_exited` delegate to it with `host_is_alive`.
+4. Add `registry_reap_probes_with_the_registry_unlocked` to
+   `src/shell/registry_tests.rs` and run `cargo test --lib shell::registry`
+   once, recording the `[false, false]` failure (red result #2). Then move
+   the probes out of the closure (rule 3) and re-run until green.
+5. Restructure `is_duplicate` (`src/webhook/process.rs`): the locked part
+   only reads/updates the map and drops the guard; `log::debug!` and the
+   `webhook_discarded` `log_event` run afterwards. Signature and returns
+   unchanged. Run `cargo test --lib webhook::`.
+6. Run the three named `cargo test --lib` filters to confirm green.
+7. Meet the acceptance criteria on the final tree: paste
+   `attach_brief_for`, `is_duplicate`, the grep for
+   `build_catchup_brief`, the lib count (baseline 3268 + 1 = 3269), the
+   `git diff --stat` check, and no new `unwrap`/`expect`/`panic!`/
+   `#[allow]` in production code.
+8. Run the four gates (fmt check, build, clippy, test grep) in four
+   separate tool calls with `timeout_secs: 600`, paste every printed line
+   into a new Update Log entry, `cargo fmt --all` before staging, commit,
+   confirm clean tree.
+
+### Update — 2026-11-29 16:40 (red results recorded)
+
+Both "How to work" red results captured:
+
+**Red result #1 — rule 1.** With the `debug_assert!` added to
+`build_catchup_brief` and `attach_brief_for` unchanged,
+`cargo test --lib daemon::server::chat_presence` failed with 8 tests
+panicking at `src/daemon/server/catchup.rs:62:5` with the rule-1 message
+`build_catchup_brief under the SessionStore: the journal scan runs disk
+I/O that must not hold the session lock`:
+
+```
+failures:
+    daemon::server::chat_presence::tests::attach_brief_includes_an_alert_injected_while_away
+    daemon::server::chat_presence::tests::attach_joins_the_digest_to_the_brief_in_one_system_msg
+    daemon::server::chat_presence::tests::catchup_brief_names_an_alert_posted_after_the_chat_left
+    daemon::server::chat_presence::tests::catchup_brief_reaches_a_session_that_is_not_resident
+    daemon::server::chat_presence::tests::reattach_after_30s_returns_catchup_brief
+    daemon::server::chat_presence::tests::reattach_within_30s_returns_no_brief
+    daemon::server::chat_presence::tests::restart_reconnect_quit_alert_resume_briefs_the_alert
+    daemon::server::chat_presence::tests::the_last_detach_stamps_last_seen
+
+test result: FAILED. 12 passed; 8 failed; 0 ignored; 0 measured; 3258 filtered out
+```
+
+(A second panic line in two of them — "the attach handler wrote a
+non-empty line" / "the stamp moved forward to the close time" — is the
+test's own assertion tripping after the debug_assert aborted the brief.)
+
+After restructuring `attach_brief_for` (take + clear the three fields
+inside the closure, call `build_catchup_brief` after it), the same filter
+passes: `test result: ok. 20 passed; 0 failed`.
+
+**Red result #2 — rule 3.** `reap_exited_with` was first written with the
+probes still inside the `with_shells` closure. The new test
+`registry_reap_probes_with_the_registry_unlocked` then failed
+`assert_eq!(*lock_states.lock().unwrap(), vec![true, true], ...)` with
+`left: [false, false]` — the probes ran under the lock, as the phase doc
+predicts. After moving the probes between the two `with_shells` passes
+(rule 3), the filter is green:
+`test result: ok. 51 passed; 0 failed` for `cargo test --lib shell::registry`.
+
+**Closed-file note:** no file outside the phase doc's list needed an edit.
+`src/shell/registry_tests.rs` needed two fixture details beyond the test
+itself: a `Vec<String>` key list inside `reap_exited_with` (the map key
+type is `String`, not `ShellId`, which carries neither `Eq` nor `Hash`)
+and an `Arc::clone(&reg.0)` in the test closure — the child module reads
+the private field as the doc says it can.
+
+Next: rule 2 (`is_duplicate`), then the acceptance criteria and gates.
+
+### Update — 2026-11-29 17:00 (end-to-end verification)
+
+All four gates run once each, in four separate tool calls, on the final
+tree (after the last edit and `cargo fmt --all`):
+
+**Gate 1 — `cargo fmt --all -- --check`** (exit 0, no output):
+
+```
+(no output; exit code 0)
+```
+
+**Gate 2 — `cargo build`:**
+
+```
+   Compiling daemoneye v2.13.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.61s
+```
+
+**Gate 3 — `cargo clippy --all-targets --all-features -- -D warnings`:**
+
+```
+    Checking daemoneye v2.13.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.27s
+```
+
+**Gate 4 — `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`** (every line printed):
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3269 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 136.72s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.38s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.37s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.03s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+No failures; the `panicked` line is a test name ending `... ok`.
+
+**Acceptance-criteria evidence:**
+
+- Lib count: `cargo test --lib` prints `test result: ok. 3269 passed;
+  0 failed; 10 ignored; 0 measured; 0 filtered out` — baseline 3268 + 1
+  (`registry_reap_probes_with_the_registry_unlocked`).
+- `grep -n 'build_catchup_brief' src/daemon/server/chat_presence.rs`:
+
+```
+6:use super::catchup::build_catchup_brief;
+37:        build_catchup_brief(session_id, away_secs, detach_time_utc)
+```
+
+  Line 37 sits after the `with_sessions` closure returns (see the pasted
+  body below); no occurrence is inside a `with_sessions(` closure.
+
+  `attach_brief_for` body:
+
+```rust
+pub(crate) fn attach_brief_for(sessions: &SessionStore, session_id: &str) -> Option<String> {
+    let detach = with_sessions(sessions, |store| {
+        let i = store.get_mut(session_id)?.as_interactive_mut()?;
+        let detach = i.last_detach.map(|d| (d, i.detach_time_utc));
+        i.last_detach = None;
+        i.detach_time_utc = None;
+        i.messages_at_detach = 0;
+        detach
+    });
+    detach.and_then(|(detach, detach_time_utc)| {
+        let away_secs = detach.elapsed().as_secs();
+        build_catchup_brief(session_id, away_secs, detach_time_utc)
+    })
+}
+```
+
+  `build_catchup_brief` now starts with:
+
+```rust
+debug_assert!(
+    !crate::daemon::session::sessions_lock_held(),
+    "build_catchup_brief under the SessionStore: the journal scan runs disk I/O that must not hold the session lock"
+);
+```
+
+- `is_duplicate` — the `log_event` line sits after the scope in which the
+  dedup guard lives ends. Pasted function:
+
+```rust
+fn is_duplicate(
+    alert: &InternalAlert,
+    dedup: &std::sync::Mutex<std::collections::HashMap<String, (AlertStatus, u64)>>,
+    window_cfg: u64,
+) -> bool {
+    // Clamp the window to a safe range: 1 s minimum (0 would disable dedup
+    // entirely), 86400 s maximum (prevents unbounded HashMap growth from a
+    // misconfigured very-long window keeping entries alive indefinitely).
+    let window = window_cfg.clamp(1, 86400);
+    let duplicate = {
+        let mut dedup = dedup.lock().unwrap_or_log();
+        let now = now_secs();
+        let seen = dedup
+            .get(&alert.fingerprint)
+            .is_some_and(|&(last_status, last_seen)| {
+                last_status == alert.status && now.saturating_sub(last_seen) < window
+            });
+        if !seen {
+            // Cap the dedup map to 10,000 entries. When the cap is reached,
+            // evict the oldest entry (smallest timestamp) to prevent
+            // unbounded growth from alert storms with high fingerprint
+            // cardinality.
+            const DEDUP_MAP_CAP: usize = 10_000;
+            if dedup.len() >= DEDUP_MAP_CAP
+                && let Some(oldest_key) = dedup
+                    .iter()
+                    .min_by_key(|(_, (_status, ts))| *ts)
+                    .map(|(k, _)| k.clone())
+            {
+                dedup.remove(&oldest_key);
+            }
+            dedup.insert(alert.fingerprint.clone(), (alert.status, now));
+        }
+        seen
+    };
+    if duplicate {
+        log::debug!(
+            "Webhook: suppressed duplicate alert '{}' (fingerprint: {})",
+            alert.alert_name,
+            crate::util::truncate_chars(&alert.fingerprint, 16)
+        );
+        crate::daemon::utils::log_event(
+            "webhook_discarded",
+            serde_json::json!({
+                "reason": "duplicate",
+                "alert_name": alert.alert_name,
+                "fingerprint": crate::util::truncate_chars(&alert.fingerprint, 16),
+            }),
+        );
+        return true;
+    }
+    false
+}
+```
+
+- `reap_exited` now delegates to `reap_exited_with(…, host_is_alive)`;
+  the keys are collected in one `with_shells`, the probes run unlocked,
+  and a second `with_shells` applies the outcomes, skipping keys no
+  longer present. Outcomes, sort and the `log::info!` line are
+  unchanged. All `registry_reap_*` tests and every attach test pass
+  (see gate 4 and the filter runs recorded above).
+- Closed file list: `git diff --stat` vs the drafting commit, code only:
+
+```
+ src/daemon/server/catchup.rs       |  4 ++++
+ src/daemon/server/chat_presence.rs | 13 ++++++-----
+ src/shell/registry.rs              | 23 +++++++++++++++++--
+ src/shell/registry_tests.rs        | 34 ++++++++++++++++++++++++++++
+ src/webhook/process.rs             | 46 ++++++++++++++++++++++----------------
+ 5 files changed, 93 insertions(+), 27 deletions(-)
+```
+
+  plus this doc, the README row and `docs/dev/NEXT.md` status mirrors.
+- No new `unwrap()` / `expect()` / `panic!` / `#[allow]` in production
+  code: grepping the added (`^+`) diff lines of the four production files
+  for those idioms returns nothing. (`catchup.rs`'s hits are pre-existing
+  test-module code; the two `unwrap()`s in the new registry test are test
+  code, which is exempt.)
+- `spend::LEDGER` untouched, per the rejection above.

@@ -625,6 +625,40 @@ fn registry_reap_with_zero_retention_removes_on_the_pass_after_stamping() {
 }
 
 #[test]
+fn registry_reap_probes_with_the_registry_unlocked() {
+    let (_home, _home_dir) = reaper_home();
+    let reg = ShellRegistry::default();
+    for index in [0u32, 1u32] {
+        let r = record(index, Owner::Chat("a".into()));
+        let id = r.id.clone();
+        with_shells(&reg, |store| {
+            store.insert(id.as_str().to_string(), r);
+        });
+    }
+
+    let lock_states: Arc<Mutex<Vec<bool>>> = Arc::new(Mutex::new(Vec::new()));
+    let lock_states_probe = Arc::clone(&lock_states);
+    let inner = Arc::clone(&reg.0);
+    let reaped = reap_exited_with(&reg, 300, 1_000, move |_lock| {
+        lock_states_probe
+            .lock()
+            .unwrap()
+            .push(inner.try_lock().is_ok());
+        false
+    });
+
+    assert!(
+        reaped.is_empty(),
+        "the probe returns false, so the records are stamped, not reaped"
+    );
+    assert_eq!(
+        *lock_states.lock().unwrap(),
+        vec![true, true],
+        "every probe must run with the ShellRegistry lock released"
+    );
+}
+
+#[test]
 fn registry_reap_reports_removed_ids_in_id_order() {
     let (_home, _home_dir) = reaper_home();
     let reg = ShellRegistry::default();

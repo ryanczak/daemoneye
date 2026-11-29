@@ -62,12 +62,33 @@ fn is_duplicate(
     // entirely), 86400 s maximum (prevents unbounded HashMap growth from a
     // misconfigured very-long window keeping entries alive indefinitely).
     let window = window_cfg.clamp(1, 86400);
-    let mut dedup = dedup.lock().unwrap_or_log();
-    let now = now_secs();
-    if let Some(&(last_status, last_seen)) = dedup.get(&alert.fingerprint)
-        && last_status == alert.status
-        && now.saturating_sub(last_seen) < window
-    {
+    let duplicate = {
+        let mut dedup = dedup.lock().unwrap_or_log();
+        let now = now_secs();
+        let seen = dedup
+            .get(&alert.fingerprint)
+            .is_some_and(|&(last_status, last_seen)| {
+                last_status == alert.status && now.saturating_sub(last_seen) < window
+            });
+        if !seen {
+            // Cap the dedup map to 10,000 entries. When the cap is reached,
+            // evict the oldest entry (smallest timestamp) to prevent
+            // unbounded growth from alert storms with high fingerprint
+            // cardinality.
+            const DEDUP_MAP_CAP: usize = 10_000;
+            if dedup.len() >= DEDUP_MAP_CAP
+                && let Some(oldest_key) = dedup
+                    .iter()
+                    .min_by_key(|(_, (_status, ts))| *ts)
+                    .map(|(k, _)| k.clone())
+            {
+                dedup.remove(&oldest_key);
+            }
+            dedup.insert(alert.fingerprint.clone(), (alert.status, now));
+        }
+        seen
+    };
+    if duplicate {
         log::debug!(
             "Webhook: suppressed duplicate alert '{}' (fingerprint: {})",
             alert.alert_name,
@@ -83,19 +104,6 @@ fn is_duplicate(
         );
         return true;
     }
-    // Cap the dedup map to 10,000 entries. When the cap is reached, evict
-    // the oldest entry (smallest timestamp) to prevent unbounded growth
-    // from alert storms with high fingerprint cardinality.
-    const DEDUP_MAP_CAP: usize = 10_000;
-    if dedup.len() >= DEDUP_MAP_CAP
-        && let Some(oldest_key) = dedup
-            .iter()
-            .min_by_key(|(_, (_status, ts))| *ts)
-            .map(|(k, _)| k.clone())
-    {
-        dedup.remove(&oldest_key);
-    }
-    dedup.insert(alert.fingerprint.clone(), (alert.status, now));
     false
 }
 

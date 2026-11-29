@@ -24,16 +24,17 @@ use tokio::io::{AsyncBufRead, AsyncWriteExt};
 /// an attach inserts the entry from disk first, so a session that detached
 /// before a daemon restart re-attaches resident and reads the same branch.
 pub(crate) fn attach_brief_for(sessions: &SessionStore, session_id: &str) -> Option<String> {
-    with_sessions(sessions, |store| {
+    let detach = with_sessions(sessions, |store| {
         let i = store.get_mut(session_id)?.as_interactive_mut()?;
-        let brief = i.last_detach.and_then(|detach| {
-            let away_secs = detach.elapsed().as_secs();
-            build_catchup_brief(session_id, away_secs, i.detach_time_utc)
-        });
+        let detach = i.last_detach.map(|d| (d, i.detach_time_utc));
         i.last_detach = None;
         i.detach_time_utc = None;
         i.messages_at_detach = 0;
-        brief
+        detach
+    });
+    detach.and_then(|(detach, detach_time_utc)| {
+        let away_secs = detach.elapsed().as_secs();
+        build_catchup_brief(session_id, away_secs, detach_time_utc)
     })
 }
 

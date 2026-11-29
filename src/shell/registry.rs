@@ -708,11 +708,30 @@ pub fn read_owner_sidecar(dir: &Path, id: &str) -> OwnerSidecar {
 /// have their own lifecycles (`sweep_stale`, the daemon's log sweep) and are
 /// left alone here.
 pub fn reap_exited(reg: &ShellRegistry, retention_secs: u64, now_unix: u64) -> Vec<ShellId> {
+    reap_exited_with(reg, retention_secs, now_unix, host_is_alive)
+}
+
+pub(crate) fn reap_exited_with(
+    reg: &ShellRegistry,
+    retention_secs: u64,
+    now_unix: u64,
+    probe: impl Fn(&Path) -> bool,
+) -> Vec<ShellId> {
+    let keys: Vec<String> = with_shells(reg, |store| store.keys().cloned().collect());
+    let outcomes: HashMap<String, bool> = keys
+        .iter()
+        .map(|key| {
+            let lock = super::launch::lock_path(key);
+            (key.clone(), probe(&lock))
+        })
+        .collect();
     let mut reaped = with_shells(reg, |store| {
         let mut reaped: Vec<ShellId> = Vec::new();
         for (key, record) in store.iter_mut() {
-            let lock = super::launch::lock_path(key);
-            if host_is_alive(&lock) {
+            let Some(alive) = outcomes.get(key) else {
+                continue;
+            };
+            if *alive {
                 // The probe fails closed. A transient read failure must not
                 // leave a stale stamp that reaps a live shell later.
                 record.exited_unix = None;
