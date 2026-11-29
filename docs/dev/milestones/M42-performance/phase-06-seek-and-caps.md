@@ -1,7 +1,7 @@
 # Phase 06 — seek-and-caps: an offset read seeks; edit_file's reads are capped
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** review
+**Status:** in-progress (bounced 2026-11-29 on [bug-06-1](bugs/bug-06-1.md): red #2 times out in the fake client instead of failing on `8388608`)
 **Drafted:** 2026-11-29
 **Depends on:** phase 05 (done)
 **Estimated diff:** about +200 lines (≈60 production)
@@ -209,6 +209,35 @@ write down why in the Update Log before you edit it.
 under 150.
 
 ## Acceptance criteria
+
+**Bounce — [bug-06-1](bugs/bug-06-1.md) (2026-11-29).** The production code
+is accepted as it stands. Do not change `read.rs`, `ops.rs`, `ops_copy.rs`,
+`ops_delete.rs` or `src/memory/index/`. The open work is red #2 and the
+test behind it:
+
+- [ ] On a temporary splice of the 97f7ec06 `run_local_edit` read
+      (`let original = match std::fs::read_to_string(&std_path) {` in
+      `src/daemon/executor/file_ops/ops.rs`), with every new test kept,
+      `cargo test --lib a_local_edit_refuses_a_file_over_the_read_cap`
+      fails with `the refusal must name the cap value`. It must not print
+      `Elapsed`. Today it prints
+      `the edit must refuse at once, not block: Elapsed(())` after 30 s,
+      because `auto_approve_channel`'s pump parses each 64 KiB read on its
+      own and never answers a longer `EditFilePrompt`. Restore the splice
+      afterwards.
+- [ ] The fake client records an `EditFilePrompt` longer than 64 KiB, so
+      the test's `prompts` assertion can fail.
+- [ ] A new Update Log entry quotes that red run (from a tool call you
+      made) and names the real cause. The "`read_to_string` blocked"
+      sentence in How to work step 2 is corrected.
+- [ ] `cargo test --lib file_ops` passes, and the lib count is exactly
+      **3274**.
+- [ ] `git diff --stat c1af2140..HEAD -- src/` names only
+      `src/daemon/executor/file_ops/ops_tests.rs`.
+- [ ] All four gates pass, run as listed below.
+
+**Original criteria** (met at review except the red #2 item, which the
+items above replace):
 
 - [ ] The Update Log records both red results, each with the message
       this doc names, from a run made at that step.
