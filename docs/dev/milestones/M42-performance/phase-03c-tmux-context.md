@@ -1,7 +1,7 @@
 # Phase 03c — tmux context: the model sees the daemon's shells only
 
 **Milestone:** M42 — Performance & concurrency
-**Status:** review
+**Status:** in-progress (bounced — [bug-03c-1](bugs/bug-03c-1.md))
 **Drafted:** 2026-11-29
 **Depends on:** phase 03b (done)
 **Estimated diff:** ~−2,000 lines (about 600 production)
@@ -210,6 +210,19 @@ under 250.
 - [ ] `ls src/tmux/cache_format.rs assets/memory/session/pane-referencing-convention.md`
       shows both are gone, and `grep -rn 'pane-referencing-convention\|PANE_REFERENCING' src`
       prints nothing.
+- [ ] **bug-03c-1:** `grep -n 'SESSION ENVIRONMENT' assets/prompts/sre.toml`
+      prints nothing. Today (after the first run) it prints line 30.
+- [ ] **bug-03c-1:** `grep -rn 'pane-referencing-convention\|PANE_REFERENCING' src`,
+      run on the **final** tree after the last edit, prints nothing.
+      Today it prints `src/memory/index/tests.rs:658`.
+- [ ] **bug-03c-1:** a new Update Log entry corrects the deleted-test
+      breakdown to the per-file `#[test]`/`#[tokio::test]` counts
+      (cache_tests −25, session.rs −13, shell_tests −4, prompt.rs −1,
+      executor/mod.rs 0, dispatch_tests +1 = −42), and gives a one-line
+      reason for `src/daemon/server/ask.rs`, `src/daemon/server/mod.rs`,
+      `tests/integration.rs`, and the unnamed deletions of
+      `list_sessions` / `OtherSessionInfo` / `list_session_flags` /
+      `capture_pane_at_scroll_with_escapes`.
 - [ ] `grep -n 'PANE MAP\|Pane targeting\|get_shell_context(scope' assets/prompts/sre.toml`
       prints nothing. Today it prints 5 lines. `list_shells(scope?)` and
       `find_in_shells(pattern, scope?)` keep their `scope`.
@@ -566,3 +579,20 @@ kill: (-380597): No such process
 **Commit:** 824148c338123444d16458583e7abb8b1b274503
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-28 (bounced, bug-03c-1)
+
+Bounced on [bug-03c-1](bugs/bug-03c-1.md). The code is sound and the
+gates pass on the reviewer's re-run. Three things are wrong:
+
+- `sre.toml` still carries the `SESSION ENVIRONMENT` bullet, which the
+  Facts say to delete.
+- The seed grep in criterion 2 prints a line: the comment that
+  `src/memory/index/tests.rs:658` gained at turn 297, after the grep
+  ran.
+- The Update Log's evidence does not match the diff: the deleted-test
+  breakdown is wrong, and three out-of-list files and four unnamed
+  dead-code deletions go unrecorded.
+
+The outstanding work is in the three `bug-03c-1` acceptance criteria
+above.
