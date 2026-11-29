@@ -73,3 +73,11 @@ at the M42 boundary)
   Knowledge M45. 06 and 07 make an MCP server easier to add, since it
   would be a third caller of the executor after chat and ghosts. Keep
   that in mind when ordering at the M42 boundary.
+- **Carried from M42 (2026-11-29): a dead pane classifier.** The tmux
+  observer that phases 03–03g removed leaves `classify` and
+  `summarize` (`src/shell/status.rs`) and `ShellScreen::summary`
+  (`src/shell/screen.rs`) with test callers only. They are `pub`, so
+  clippy does not flag them. Delete them with their tests, after
+  checking that nothing else uses `PaneStatus`. It fits phase 02 (deps
+  and dead code) or phase 01 (doc-drift), since CLAUDE.md's
+  `src/shell/status.rs` row still describes them.

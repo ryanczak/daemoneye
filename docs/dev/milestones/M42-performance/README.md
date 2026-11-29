@@ -142,11 +142,10 @@ at drafting. 02, 03 and 04 are the large ones and are likely to split.
   `a_root_edit_on_a_host_answers_the_password_prompt` failed once in
   70 full-suite runs at M41's close, and its cause is unknown. If it
   fails in a phase's gates, its output goes into a bug.
-- **Found at phase 03 drafting (2026-11-28), not scheduled:** on tmux 3.6
-  `#{pane_activity}` prints nothing, so `RichPaneInfo.last_activity` is
-  always `0` and `classify` reports every idle pane as `Idle(0)`. The
-  window's activity would fix it but changes idle reporting; PE to
-  decide.
+- **Resolved by phases 03–03g (2026-11-29):** the empty
+  `#{pane_activity}` on tmux 3.6 went with the tmux observer. The
+  classifier it fed is left without a production caller, and its
+  removal is carried to M43.
 - **Not carried:** `classify_text_in` resolving `..` (M41 phase 21) only
   affects classification, and nothing is read. It goes to M43 if anyone
   wants it.
