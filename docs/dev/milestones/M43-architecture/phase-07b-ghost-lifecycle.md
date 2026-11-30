@@ -1,7 +1,7 @@
 # Phase 07b — ghost-lifecycle: every spawn path publishes Skipped / Started / Completed / Failed, and a resume whose reply fails still runs its turn
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress (bounced on [bug-07b-1](bugs/bug-07b-1.md))
+**Status:** review
 **Drafted:** 2026-11-30
 **Depends on:** phase 07 (done)
 **Estimated diff:** about +200 / −40 lines
@@ -578,3 +578,59 @@ kill: (-2601081): No such process
   `nested SpawnGhost failed …` (`:403`). Rule 3 allowed delegation, so
   this is not charged to the executor. A fix could share only the
   publishing helper.
+
+### Update — 2026-11-30 (bounce-1, architect takeover)
+
+**The architect fixed bug-07b-1 directly.** No executor was re-dispatched.
+
+- **`CLAUDE.md`:** the Lifecycle events bullet now reads "the
+  `spawn_ghost_shell` tool with its chat and nested-ghost consumers".
+  Resume stays listed as a spawn path. The bug's DoD greps print:
+  - `resume consumer`: `0`
+  - `nested`: `1`
+  - `resume`: `1`
+- **`src/daemon/ghost/spawn.rs`.** This goes beyond the bug's file list,
+  and is written down here. It fixes the reviewer's observation.
+  - `NestedSpawnNotices::failed` delegated to `ChatSpawnNotices::failed`,
+    so a nested failure also logged the chat consumer's
+    `SpawnGhost: ghost turn failed …` line.
+  - `ChatSpawnNotices` now has a private `publish_failed`, which publishes
+    the Failed notice alone. `ChatSpawnNotices::failed` is its log line
+    plus `publish_failed`. The nested consumer calls `publish_failed`
+    after its own log line and `ghost_error` event.
+  - Titles, kinds, names and buses are unchanged.
+
+**Tests and counts:**
+
+```
+$ cargo test --lib each_paths_notices_name_kind_and_text
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3298 filtered out; finished in 0.12s
+$ cargo test --lib -- --list 2>/dev/null | grep -c ': test$'
+3299
+```
+
+**Gates** (four separate calls, final tree):
+
+```
+$ cargo fmt --all -- --check
+fmt rc=0
+$ cargo build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.05s
+build rc=0
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.14s
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3289 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 138.81s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.45s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.29s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Awaiting re-review.

@@ -368,6 +368,14 @@ impl SpawnNotices for ChatSpawnNotices<'_> {
             session_id,
             error
         );
+        self.publish_failed(session_log, error);
+    }
+}
+
+impl ChatSpawnNotices<'_> {
+    /// The tool's Failed notice alone, without the chat consumer's log line:
+    /// the nested consumer shares the title but logs its own line.
+    fn publish_failed(&self, session_log: &str, error: &anyhow::Error) {
         publish_ghost_event(
             self.bus,
             GhostEvent::Failed,
@@ -413,7 +421,7 @@ impl SpawnNotices for NestedSpawnNotices<'_> {
             bus: self.bus,
             runbook_name: self.runbook_name.clone(),
         }
-        .failed(ghost_sid, session_log, error);
+        .publish_failed(session_log, error);
     }
 }
 
