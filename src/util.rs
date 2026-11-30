@@ -1,5 +1,13 @@
 use std::sync::{LockResult, MutexGuard, RwLockReadGuard, RwLockWriteGuard};
 
+/// The effective UID of this process. POSIX guarantees `geteuid` always
+/// succeeds; this is the crate's single `geteuid` call site.
+pub fn effective_uid() -> u32 {
+    // SAFETY: `geteuid` takes no arguments, touches no memory, and always
+    // succeeds per POSIX.
+    unsafe { libc::geteuid() }
+}
+
 /// Extension trait for `LockResult` that logs an error when recovering from a
 /// poisoned mutex/rwlock instead of silently swallowing the poison event.
 pub trait UnpoisonExt<T> {
@@ -146,5 +154,24 @@ mod path_name_tests {
                 "expected '{bad}' to be refused"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod effective_uid_tests {
+    use super::effective_uid;
+    use std::os::unix::fs::MetadataExt;
+
+    #[test]
+    fn effective_uid_owns_the_files_it_creates() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("uid-probe");
+        std::fs::write(&path, b"x").unwrap();
+        let meta = std::fs::metadata(&path).unwrap();
+        assert_eq!(
+            meta.uid(),
+            effective_uid(),
+            "a file this process creates is owned by the effective UID"
+        );
     }
 }

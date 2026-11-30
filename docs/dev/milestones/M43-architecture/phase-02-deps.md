@@ -1,7 +1,7 @@
 # Phase 02 — deps: the direct `nix` dependency goes, `search_dir` goes, the `base64` comment is corrected
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 01 (done)
 **Estimated diff:** about +60 / −120 lines
@@ -196,3 +196,97 @@ under 100.
 ## Update Log
 
 <!-- entries appended below this line -->
+### Update — 2026-11-30 00:26 (started)
+
+Work has begun on phase 02 (deps).
+
+**Task breakdown:**
+1. Add `effective_uid()` to `src/util.rs` with `// SAFETY:` comment and unit test
+   `effective_uid_owns_the_files_it_creates`; run `cargo test --lib effective_uid`.
+2. Point the four `libc::geteuid()` calls (2 production, 2 test) and the two
+   `nix::unistd::geteuid()` calls in `src/scripts.rs` at `crate::util::effective_uid()`; `cargo build`.
+3. Rewrite `InstanceLock::acquire` to use std's `File::try_lock` (`WouldBlock` → `Held`,
+   `Error(e)` → `Io(e)`), keep the `File` in the struct instead of `Flock`, update the doc
+   comment, switch the hand-locking test to `file.lock()`; remove the `nix` line from
+   `Cargo.toml` and let `cargo build` rewrite `Cargo.lock`; run
+   `cargo test --lib daemon::instance` and `cargo test --lib shell::registry`.
+4. Delete `search_dir` from `src/search.rs`; replace the stale `base64` comment in
+   `Cargo.toml`; run `cargo test --lib search`.
+5. Update `CLAUDE.md`'s `src/util.rs` row; update `docs/dev/NEXT.md`.
+6. Meet the acceptance criteria on the final tree, run the four gates in four separate
+   calls, paste the results into an end-to-end verification entry, and commit.
+### Update — 2026-11-30 00:45 (end-to-end verification)
+
+All four gates run on the final tree (after the last edit), each in its own tool
+call, pasted verbatim:
+
+- `cargo fmt --all -- --check` — exit 0, no output.
+- `cargo build` — `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 0.13s`.
+- `cargo clippy --all-targets --all-features -- -D warnings` — exit 0,
+  `Finished \`dev\` profile ... in 30.99s`, no warnings.
+- `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3295 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 140.40s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.41s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.42s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+The lib count is 3295 = M42's baseline 3294 + 1 (`effective_uid_owns_the_files_it_creates`).
+Neither flaky-test escape hatch applied: no failures at all, so no re-run of the
+named flaky tests was needed.
+
+**Acceptance criteria greps** (each run once on the final tree):
+
+```
+$ grep -nE '^nix' Cargo.toml
+(no output, rc=1)
+
+$ grep -rnE '(^|[^a-z])nix::' src tests
+(no output, rc=1)
+
+$ cargo tree -d 2>/dev/null | grep -c '^nix'
+0
+
+$ grep -rn 'libc::geteuid' src
+src/util.rs:8:    unsafe { libc::geteuid() }
+
+$ grep -rn 'unsafe' src/util.rs
+8:    unsafe { libc::geteuid() }
+// with `// SAFETY: geteuid takes no arguments, touches no memory, and always
+// succeeds per POSIX.` immediately above (src/util.rs:6)
+
+$ grep -nw 'fn search_dir' src/search.rs
+(no output, rc=1)
+
+$ grep -n 'termwiz pins it' Cargo.toml
+(no output, rc=1)
+```
+
+**Closed file list:** `git diff --stat dcfd2ea3` names exactly the files in this
+doc's closed list (CLAUDE.md, Cargo.lock, Cargo.toml, docs/dev/NEXT.md, the
+milestone README and this phase doc, src/daemon/executor/shell_label.rs,
+src/daemon/instance.rs, src/daemon/server/mod.rs, src/scripts.rs, src/search.rs,
+src/util.rs). No other file was edited.
+
+**Notes for review:**
+- The `File::try_lock` match arms are `Ok(())` / `TryLockError::WouldBlock` /
+  `TryLockError::Error(e)`; the held-PID path reads from the same open file
+  handle, as the spec required. The hand-locking test now calls `file.lock()`
+  (the blocking std form, same `flock(LOCK_EX)` as a surviving shell host).
+- `Cargo.toml`'s `base64` comment replaced with the true statement (OSC 7501
+  fields are standard base64 of UTF-8; `0.22.1` sits in Cargo.lock only through
+  ratatui's optional `termwiz`, which is not enabled).
+- `search_dir` deleted with no other `search.rs` change;
+  `memory_search_dirs_label_incidents_plural` (a different function) untouched.
+- All six `geteuid` calls now go through `crate::util::effective_uid()`; the
+  remaining `unsafe` blocks in `shell_label.rs` (`getpwuid_r`) and
+  `server/mod.rs` (`SO_PEERCRED`) are pre-existing and out of scope.

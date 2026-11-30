@@ -4,21 +4,18 @@
 //! kernel releases it on process death, so there is no stale-lock recovery path.
 //! The PID written into the file is diagnostic payload only — never branch on it.
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
-use nix::errno::Errno;
-use nix::fcntl::{Flock, FlockArg};
-
-/// Exclusive instance lock backed by `flock`.
+/// Exclusive instance lock backed by std's `File::try_lock` (`flock`).
 ///
-/// Owns the `Flock<File>` for its entire lifetime — the lock releases when
-/// the `Flock` drops. Does not remove the PID file on drop to avoid a race
+/// Owns the locked `File` for its entire lifetime — the lock releases when
+/// the file drops. Does not remove the PID file on drop to avoid a race
 /// with a successor that may already have created and locked its own.
 #[derive(Debug)]
 pub struct InstanceLock {
-    _guard: Flock<std::fs::File>,
+    _guard: File,
     pid_path: PathBuf,
 }
 
@@ -72,10 +69,10 @@ impl InstanceLock {
             .open(path)
             .map_err(AcquireError::Io)?;
 
-        match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
-            Ok(guard) => {
-                let mut locked = guard;
+        match file.try_lock() {
+            Ok(()) => {
                 use std::io::{Seek, Write};
+                let mut locked = file;
                 locked.set_len(0).map_err(AcquireError::Io)?;
                 locked.rewind().map_err(AcquireError::Io)?;
                 writeln!(&mut locked, "{}", std::process::id()).map_err(AcquireError::Io)?;
@@ -86,11 +83,11 @@ impl InstanceLock {
                     pid_path: path.to_path_buf(),
                 })
             }
-            Err((back, Errno::EWOULDBLOCK)) => {
-                let pid = read_pid_from_file(&back);
+            Err(std::fs::TryLockError::WouldBlock) => {
+                let pid = read_pid_from_file(&file);
                 Err(AcquireError::Held { pid })
             }
-            Err((_, errno)) => Err(AcquireError::Io(std::io::Error::from(errno))),
+            Err(std::fs::TryLockError::Error(e)) => Err(AcquireError::Io(e)),
         }
     }
 
@@ -169,7 +166,8 @@ mod tests {
             .write(true)
             .open(&path)
             .unwrap();
-        let mut guard = Flock::lock(file, FlockArg::LockExclusive).unwrap();
+        let mut guard = file;
+        guard.lock().unwrap();
         // Write garbage into the locked file.
         use std::io::{Seek, Write};
         guard.set_len(0).unwrap();

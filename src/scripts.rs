@@ -21,7 +21,7 @@ pub fn scripts_dir() -> PathBuf {
 /// passwd lookup is needed. The user cannot write here, so a ghost cannot
 /// swap the content a NOPASSWD rule executes.
 pub fn root_script_path(name: &str) -> PathBuf {
-    root_script_path_for_uid(name, nix::unistd::geteuid().as_raw())
+    root_script_path_for_uid(name, crate::util::effective_uid())
 }
 
 /// `root_script_path` for an explicit uid (tests pass one; callers use
@@ -322,7 +322,7 @@ pub fn install_sudoers(script_name: &str) -> Result<()> {
         bail!("Could not determine current username");
     }
 
-    let euid = nix::unistd::geteuid().as_raw();
+    let euid = crate::util::effective_uid();
     let root_copy = root_script_path_for_uid(script_name, euid);
     let copy_dir = root_copy
         .parent()

@@ -73,7 +73,7 @@ pub(crate) fn peer_euid<S: std::os::fd::AsRawFd>(sock: &S) -> Option<u32> {
 /// Returns `Err` (caller should drop the connection) when identity cannot be
 /// established or the peer is not our own user.
 pub(crate) fn check_peer_identity<S: std::os::fd::AsRawFd>(stream: &S) -> anyhow::Result<()> {
-    let daemon_euid = unsafe { libc::geteuid() };
+    let daemon_euid = crate::util::effective_uid();
     match peer_euid(stream) {
         Some(uid) if uid == daemon_euid => Ok(()),
         Some(uid) => {
@@ -429,7 +429,7 @@ mod tests {
         // Connect from the same process (hence same euid as the daemon).
         let client = std::thread::spawn(move || {
             let s = StdUnixStream::connect(&connect_to).unwrap();
-            assert_eq!(peer_euid(&s), Some(unsafe { libc::geteuid() }));
+            assert_eq!(peer_euid(&s), Some(crate::util::effective_uid()));
             check_peer_identity(&s).unwrap(); // tokio UnixStream not needed here
         });
 

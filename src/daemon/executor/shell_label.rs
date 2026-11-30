@@ -26,7 +26,7 @@ pub fn ssh_user_host(target: &str) -> (Option<String>, String) {
 /// The passwd name for the daemon's effective uid, through `libc`'s
 /// `getpwuid_r`. Falls back to `$USER`, then to the numeric uid as a string.
 pub fn local_username() -> String {
-    let uid = unsafe { libc::geteuid() };
+    let uid = crate::util::effective_uid();
     if let Some(name) = passwd_name(uid) {
         return name;
     }
@@ -195,7 +195,7 @@ mod tests {
 
     #[test]
     fn a_tiny_passwd_buffer_still_finds_the_name() {
-        let uid = unsafe { libc::geteuid() };
+        let uid = crate::util::effective_uid();
         let tiny = passwd_name_from(uid, 8);
         let expected = passwd_name(uid);
         assert_eq!(

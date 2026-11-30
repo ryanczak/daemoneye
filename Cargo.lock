@@ -580,7 +580,6 @@ dependencies = [
  "futures-util",
  "libc",
  "log",
- "nix 0.31.3",
  "portable-pty",
  "proc-macro2",
  "ratatui",
