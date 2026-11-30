@@ -326,7 +326,10 @@ fn tmux_check(inputs: &DoctorInputs) -> Check {
     match (inputs.tmux_present, inputs.inside_tmux) {
         (false, false) => Check::ok("tmux", "not installed (optional)"),
         (true, false) => Check::ok("tmux", "installed; not inside a session"),
-        (true, true) => Check::ok("tmux", "read-only pane context available"),
+        (true, true) => Check::ok(
+            "tmux",
+            "inside a session; the chat client uses it as its terminal",
+        ),
         (false, true) => Check::warn(
             "tmux",
             "$TMUX is set but the tmux binary is missing",
@@ -635,7 +638,7 @@ mod tests {
         for (present, inside, want) in [
             (false, false, (Level::Ok, "optional")),
             (true, false, (Level::Ok, "installed")),
-            (true, true, (Level::Ok, "pane context")),
+            (true, true, (Level::Ok, "its terminal")),
             (false, true, (Level::Warn, "$TMUX")),
         ] {
             let inputs = DoctorInputs {

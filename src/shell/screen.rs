@@ -283,29 +283,6 @@ fn flush_span(
     span_buf.clear();
 }
 
-impl ShellScreen {
-    /// `<status> — <last non-empty line>`, the same shape the pane summaries use.
-    pub fn summary(
-        &self,
-        dead: bool,
-        dead_status: Option<i32>,
-        has_bell: bool,
-        current_cmd: &str,
-        last_activity: u64,
-        now: u64,
-    ) -> String {
-        let status = crate::shell::status::classify(
-            dead,
-            dead_status,
-            has_bell,
-            current_cmd,
-            last_activity,
-            now,
-        );
-        crate::shell::status::summarize(status, &self.contents())
-    }
-}
-
 #[cfg(test)]
 thread_local! {
     static SCROLLBACK_ROWS_VISITED: std::cell::Cell<usize> =
@@ -611,18 +588,6 @@ mod tests {
             !off.bracketed_paste && !off.application_cursor,
             "both off after the matching `l`: {off:?}"
         );
-    }
-
-    #[test]
-    fn screen_summary_uses_the_shared_classifier() {
-        let mut s = screen(3, 40);
-        s.feed(b"cargo check\n\x1b[32mFinished\x1b[0m\r\n");
-        let contents = s.contents();
-        let status = crate::shell::status::classify(false, None, false, "vim", 0, 0);
-        let expected = crate::shell::status::summarize(status, &contents);
-        let actual = s.summary(false, None, false, "vim", 0, 0);
-        assert_eq!(actual, expected);
-        assert!(actual.ends_with("Finished"), "summary: {actual:?}");
     }
 
     #[test]

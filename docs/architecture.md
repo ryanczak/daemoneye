@@ -508,7 +508,7 @@ the only substrate since 2.0):
   polling.
 - **Screen and log.** Every shell carries both views: a `vt100` grid
   (`screen.rs`, scrolled to `[shells] scrollback_lines`) that `ansi.rs`
-  annotation and `status.rs` classification read, and an append-only
+  annotation reads, and an append-only
   **asciicast v2** recording at `var/log/shells/<id>-<unix_ts>.cast` with a
   `.meta.json` sidecar index (per-command byte ranges + exit codes), so
   "output of command N" is an O(1) slice and `asciinema play` works.
