@@ -233,6 +233,7 @@ pub enum ArtifactCall {
         name: String,
     },
     ListRunbooks {},
+    /// Create or update a named agent config.
     CreateAgent {
         name: String,
         description: String,
@@ -243,10 +244,13 @@ pub enum ArtifactCall {
         auto_approve_read_only: bool,
         auto_approve_scripts: Vec<String>,
     },
+    /// Read a named agent config.
     ReadAgent {
         name: String,
     },
+    /// List all named agents.
     ListAgents {},
+    /// Delete a named agent.
     DeleteAgent {
         name: String,
     },
