@@ -1,7 +1,7 @@
 # Phase 01 — doc-drift: `AGENTS.md` and `docs/architecture.md` describe the 2.14.0 tree
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Executor:** Claude Code (architect, direct). This is M43 decision 3: the
 executor has stalled on docs-only phases.
@@ -57,17 +57,17 @@ file. `doctor.rs` only checks `PATH` for the binary.
 
 ## Acceptance criteria
 
-- [ ] `grep -nE 'daemoneye/run/|src/tmux|BG_DONE_TX|FG_HOOK_COUNTER|BUFFER_COUNTER|OTHER_SESSIONS|notify' AGENTS.md`
+- [x] `grep -nE 'daemoneye/run/|src/tmux|BG_DONE_TX|FG_HOOK_COUNTER|BUFFER_COUNTER|OTHER_SESSIONS|notify' AGENTS.md`
       prints nothing.
-- [ ] `grep -nE 'src/tmux|BG_DONE_TX|FG_HOOK_COUNTER|BUFFER_COUNTER|OTHER_SESSIONS|PANE MAP|SessionCache|cache poller|daemoneye/run/|notify|Active milestone — M11|not yet scoped here' docs/architecture.md AGENTS.md`
+- [x] `grep -nE 'src/tmux|BG_DONE_TX|FG_HOOK_COUNTER|BUFFER_COUNTER|OTHER_SESSIONS|PANE MAP|SessionCache|cache poller|daemoneye/run/|notify|Active milestone — M11|not yet scoped here' docs/architecture.md AGENTS.md`
       prints nothing.
-- [ ] Every `daemoneye <subcommand>` named in either doc is a subcommand
+- [x] Every `daemoneye <subcommand>` named in either doc is a subcommand
       in `daemoneye --help`. This was checked with `comm` against the
       help list.
-- [ ] Every path in `AGENTS.md`'s table and its Config & paths list
+- [x] Every path in `AGENTS.md`'s table and its Config & paths list
       exists in the tree, or is a runtime path built in
       `src/config/load.rs`.
-- [ ] `cargo test --test doc_truth --test hygiene` passes.
+- [x] `cargo test --test doc_truth --test hygiene` passes.
 
 ## Update Log
 
@@ -144,3 +144,11 @@ The first review found [bug-01-1](bugs/bug-01-1.md):
 
 **Criterion 2 widened.** It now greps both docs for every removed name,
 and printed nothing on the fixed tree.
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_after_1
+- **Bounces:** 1 ([bug-01-1](bugs/bug-01-1.md): two wrong approval claims, the stale § 1.1 bullet naming `BUFFER_COUNTER`, the `run_daemon` file and a cache poller, and the M21–M27 range; plus two nits)
+- **Executor:** Claude Code (direct)
+- **Scope deviations:** none
+- **Calibration:** an "every claim checked" Update Log line must name what was checked (the verb's effect, not that the verb parses); the removed-names grep must cover every doc the phase touches, not only the rewritten one.

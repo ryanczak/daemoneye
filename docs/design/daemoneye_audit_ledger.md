@@ -109,7 +109,7 @@ check confirmed all ten rows marked `yes`.
 | A5 | `execute_tool_call<W, R>` coupled to IPC streams; ghosts pass `sink()`/`empty()` | `daemon/executor/` | M43 06 | | |
 | A6 | `PendingCall` repeats `id`/`thought_signature` on every variant (plus dead `_credential`); route double-match with `bail!` fallbacks | `ai/types/pending.rs`, `executor/route.rs` | M43 05 | | |
 | A7 | IPC protocol debt: unversioned enums, dead/asymmetric variants, ignored `Ask.model`, `handle_resume_run` errors as `SystemMsg` | `ipc.rs`, `server/` | M43 04 | | |
-| A8 | documentation drift in `AGENTS.md` and `docs/architecture.md` (socket path, removed globals, `notify`, tmux invariant) | docs | M43 01 | yes (AGENTS.md socket path) | |
+| A8 | documentation drift in `AGENTS.md` and `docs/architecture.md` (socket path, removed globals, `notify`, tmux invariant) | docs | M43 01 | yes: re-checked 2026-11-29 at the M43 refresh | act: M43 phase-01 |
 
 ## Code quality & testing (audit § 5)
 

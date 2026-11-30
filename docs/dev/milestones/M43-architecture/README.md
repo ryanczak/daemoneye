@@ -58,7 +58,7 @@ module cycles are broken.
 
 | #  | Phase | Ledger | Status |
 |----|-------|--------|--------|
-| 01 | [doc-drift](phase-01-doc-drift.md) — `AGENTS.md`, `docs/architecture.md` (and its roadmap) re-synced with the tree; the tmux-only-caller invariant is restated to match the code or the stray callers move | A8 | review (architect, direct) |
+| 01 | [doc-drift](phase-01-doc-drift.md) — `AGENTS.md`, `docs/architecture.md` (and its roadmap) re-synced with the tree; the tmux-only-caller invariant is restated to match the code or the stray callers move | A8 | done (architect, direct; bounced once) |
 | 02 | deps — the stale `base64` comment; the direct `nix` replaced by `std::fs::File::try_lock` and `libc::geteuid`; dead `search_dir` and the dead pane classifier (`classify`, `summarize`, `ShellScreen::summary`, CLAUDE.md's `status.rs` row) removed; the masking-reinit race fixed | Q7 Q8 | todo |
 | 03 | daemon-status-struct — the status-section functions take a struct instead of 22–24 positional values | Q6 | todo |
 | 04 | ipc-protocol — dead and one-sided variants removed or wired; `Ask.model` honoured or removed; `handle_resume_run` reports errors as `Response::Error`; a protocol version in the handshake | A7 | todo |
