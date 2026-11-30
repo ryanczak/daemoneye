@@ -9,9 +9,10 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 06c, tool-client-3
+**Active phase:** M43 phase 07, ghost-spawners, not yet drafted.
+Phase 06c, tool-client-3
 ([`phase-06c-tool-client-3.md`](milestones/M43-architecture/phase-06c-tool-client-3.md)),
-in-progress (executor run complete, awaiting review).
+is done (approved_first_try).
 Phase 06b, tool-client-2
 ([`phase-06b-tool-client-2.md`](milestones/M43-architecture/phase-06b-tool-client-2.md)),
 is done (escalated: executor hard_fail in `knowledge/artifacts.rs`, architect

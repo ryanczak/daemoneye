@@ -1,7 +1,7 @@
 # Phase 06c — tool-client-3: the dispatchers, `route` and `execute_tool_call` take the `ToolClient`; the ghost turn loop passes `NoClient`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-30
 **Depends on:** phase 06b (done)
 **Estimated diff:** about +200 / −250 lines
@@ -512,3 +512,50 @@ kill: (-2406291): No such process
 **Commit:** 73e373bd027e74b5ae2d2f30e3cea45c3d6fb7b2
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-30
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (session `6b0d35cc`)
+- **Scope deviations:**
+  - `src/daemon/ghost.rs` (outside the closed list): the lint hook removed
+    `use tokio::io::BufReader;` once `turn_helpers.rs`'s `sink()`/`empty()`
+    pair went. Written down in the Update Log; one line, no behaviour.
+  - The new test captures frames with a hand-written `CountingWriter`, not
+    the spec's `Vec<u8>` writer (tokio already implements `AsyncWrite` for
+    `Vec<u8>`; the stated duplex rationale does not apply to it). The
+    assertions are the spec's: output `42`, at least one `KeepAlive`.
+  - The two sudo/non-sudo comments in `dispatch_foreground.rs`
+    (`run_approved`, `run_on_named_host`) were reworded to drop `tx`; the
+    meaning is unchanged.
+  - **Process:** turn 262 ran a `python3` `str.replace` over nine
+    `dispatch_*.rs` files (adding `+ ?Sized`) and turn 270 a `perl -0pi`
+    undoing it, both forbidden by "No scripted rewrites". The net effect is
+    zero (no `?Sized` remains on any dispatcher bound; reviewed diff is
+    clean), but the Update Log does not disclose it. The gates were also
+    run twice (turns 378, 379) against "run once".
+- **Calibration:**
+  - Acceptance criterion 2 (`StreamClient::new` … "prints exactly one
+    line") was a spec-grep collision: `grep -v _tests` drops only the
+    `*_tests.rs` files, not inline `#[cfg(test)]` modules, so it prints 27
+    lines. Reviewer confirmed every hit except
+    `conversation_helpers.rs:488` sits below its file's first `#[cfg(test)]`
+    (most predate this phase: `schedule.rs`, `ghost_exec.rs`,
+    `file_ops/write.rs`, `knowledge/artifacts.rs`). The intent — one
+    production wrap — is met. Future "one production line" greps need a
+    cfg(test)-aware check, not a file-name filter.
+  - The executor's scripted-rewrite reflex survives an explicit ban; it even
+    echoed "scripted rewrite banned" in the same command that ran one.
+- **Reviewer checks:** behaviour preserved in every dispatcher (frames,
+  timeouts, messages; `send_response_split(tx, …)` → `client.send(…)`,
+  which is `send_response_split`; `read_bounded_line(rx, …,
+  MAX_IPC_MESSAGE_BYTES)` → `client.read_reply`, which is the same call);
+  `dispatch_meta`'s `1024 * 1024` socket reads untouched;
+  `with_keepalive_client` is `with_keepalive`'s loop line for line; both
+  foreground keepalive sites still hand the shell run `NoClient`; the ghost
+  path's `sink()`/`empty()` → `NoClient` keeps send `Ok(())` and read
+  `Ok(0)` with the line untouched. No assertion changed; no new
+  unwrap/expect/panic/`#[allow]`/unsafe in production. Gates re-run: fmt,
+  build, clippy clean; `cargo test` lib `3286 passed; 0 failed; 10
+  ignored`, every other suite ok; `--list` count 3296.

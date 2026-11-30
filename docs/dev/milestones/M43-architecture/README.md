@@ -70,7 +70,7 @@ module cycles are broken.
 | 05c | call-families-2 — the same for the memory and artifacts families | A6 | done |
 | 06 | tool-client — a `ToolClient` trait (`StreamClient`, `NoClient`) carries the executor's prompts and feedback; the command path (`shell_exec`, `shell_exec_auth`, the ghost exec helpers) converts, and its ghost `sink()`/`empty()` pairs become `NoClient` | A5 | done |
 | 06b | tool-client-2 — `file_ops`, `knowledge/*`, `schedule.rs` and the approval helpers take the client | A5 | done |
-| 06c | tool-client-3 — the dispatchers, `route`, `execute_tool_call` and the ghost turn loop take the client; the temporary `StreamClient` wraps and the last `sink()`/`empty()` go | A5 | in-progress |
+| 06c | tool-client-3 — the dispatchers, `route`, `execute_tool_call` and the ghost turn loop take the client; the temporary `StreamClient` wraps and the last `sink()`/`empty()` go | A5 | done |
 | 07 | ghost-spawners — the five spawn sites go through one spawner with one set of lifecycle events | A4b | todo |
 | 08 | daemon-state — series: the remaining globals move behind `DaemonState`, one family per phase, after the design note | A2 | todo |
 | 09 | module-cycles — series: a low-level domain/storage layer breaks the cycles, starting with `daemon -> cli` and `config -> cli`, after the design note | A1 | todo |
