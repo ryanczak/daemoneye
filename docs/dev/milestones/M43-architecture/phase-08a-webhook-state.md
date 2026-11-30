@@ -1,7 +1,7 @@
 # Phase 08a — webhook-state: `WebhookState` carries the daemon's `Arc<DaemonState>`; `DAEMON_START` folds into `started_at`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-30
 **Depends on:** phase 09a (done); the PE's 08 decisions (2026-11-30)
 **Estimated diff:** about ±250 lines across `src/webhook/`, `src/daemon/`,
@@ -400,3 +400,150 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 Isolation and integration counts unchanged (13 / 45); the integration
 suite was additionally run 6 consecutive times, all green.
+
+### Update — 2026-11-30 20:38 (complete, server-authored)
+
+**Summary:** All tasks complete, working tree clean.
+
+**Summary:** Phase 08a is implemented: `WebhookState` now carries a single `daemon: Arc<DaemonState>` field in place of its four copied fields (`config`, `sessions`, `schedule_store`, `bus`), keeping its webhook-private `dedup`/`rate_limit`/`ip_limits`; production `serve` stores the `Arc` it receives with no field copies, all ~21 webhook readers go through `state.daemon.{config, sessions, schedules, bus}`, and all 15 test constructions build the state via the new `DaemonState::new_for_test_with` (with `new_for_test` delegating to it) so every test keeps the exact parts it supplied before. `DAEMON_START` and `daemon_uptime_secs()` are gone — `startup.rs` sets `started_at` directly, and `handle_status` takes the client's `Arc<DaemonState>` and reports `started_at.elapsed().as_secs()`. The two required tests were added (`webhook_state_reads_the_daemon_state_it_was_given` in `server.rs`, `status_uptime_comes_from_started_at` in `handlers.rs`), and CLAUDE.md's now-empty "Global statics in daemon" section was removed.
+
+**End-to-end verification:** both new tests pass by name (`ok. 1 passed` each); isolation 13 / integration 45 unchanged; all four gates pass on the final tree (`fmt --check`, `build`, `clippy -D warnings`, and the full `cargo test` — lib count 3289 → 3291, exactly the two new tests).
+
+**Notes for review:**
+- A first post-commit full-suite run exposed a **pre-existing** test-isolation leak in `tests/integration.rs`: seven firing-alert webhook tests left their fingerprints in the process-global active-alert registry, and `attach_sends_session_counters_after_ok` then received the leaked `test-fp-diskfull` as an `AlertState` frame where it expected `SessionCounters`. Fixed by having each of the seven tests `discard_test_alert(...)` its fingerprint (the cleanup the below-threshold tests already did). No production code changed; the integration suite ran 6 consecutive times green afterward. Worth noting the ordering-dependence is still latent elsewhere — any future test that fires through a `test_bus` must discard.
+- The `tests/integration.rs` hygiene allowlist line was *not* raised: the seven cleanup lines were absorbed by tightening the file header and dropping a section banner (3013 ≤ allowlisted 3016).
+- Mid-phase, an external process repeatedly reverted one import line in `src/webhook/server.rs` seconds after each edit (recorded as a blocker entry, since self-resolved); no host-side cause was identified — flagging it in case it recurs.
+- Follow-ups observed, not fixed: `attach_sends_session_counters_after_ok`'s HOME guard still uses `unsafe { std::env::set_var }` (pre-existing pattern across the suite); `daemon/server/handlers.rs`'s uptime test builds a `DaemonState` literal to backdate `started_at` — a `new_for_test_with`-style backdating helper could be added in 08a2 if wanted.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+TEST
+is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test daemon_boots_in_throwaway_root ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_webhook_returns_200 ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test default_server_unchanged ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+
+running 10 tests
+test a_cycle_inside_the_knowledge_unit_is_allowed ... ok
+test an_upward_edge_is_a_violation ... ok
+test a_cycle_in_one_layer_is_a_violation ... ok
+test a_cycle_through_another_module_is_a_violation ... ok
+test a_downward_edge_is_fine ... ok
+test skips_cfg_test_items ... ok
+test extracts_paths_use_groups_and_macro_bodies ... ok
+test every_top_level_module_has_a_layer ... ok
+test every_allowlisted_edge_is_still_a_violation ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-070561cf21b2a77a)
+kill: (2784145): No such process
+kill: (-2784885): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-8bd32caba60da064)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-689d3f60bb713f9e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f11e8c67dace52d2)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-e4c491d9b34c284f)
+     Running tests/integration.rs (target/debug/deps/integration-4b8140497747dc3e)
+     Running tests/isolation.rs (target/debug/deps/isolation-edbbbe1c5ec17f64)
+     Running tests/layering.rs (target/debug/deps/layering-fee64fa8ceef3747)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-62448b67354428c3)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-aeb2d69deed5a09b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +0 -4
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/README.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/phase-08a-webhook-state.md` — +200 -1
+- `src/daemon/mod.rs` — +2 -14
+- `src/daemon/server/handlers.rs` — +44 -6
+- `src/daemon/server/mod.rs` — +1 -1
+- `src/daemon/startup.rs` — +2 -3
+- `src/daemon/state.rs` — +21 -4
+- `src/webhook/process.rs` — +10 -10
+- `src/webhook/server.rs` — +82 -26
+- `src/webhook/trigger.rs` — +20 -11
+- `tests/integration.rs` — +89 -57
+- `tests/isolation.rs` — +12 -8
+
+**Commit:** 86b9c7c36c04491dd649222ecde943e9eb292390
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
