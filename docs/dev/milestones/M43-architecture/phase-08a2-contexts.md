@@ -1,7 +1,7 @@
 # Phase 08a2 — contexts-carry-state: the chat turn, the ghost spawner and the scheduled-job path carry `&Arc<DaemonState>`; `COUNTERS_TRACKER` becomes a `DaemonState` field
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** in-progress (bounced on [bug-08a2-1](bugs/bug-08a2-1.md))
 **Drafted:** 2026-11-30
 **Depends on:** phase 08a (done)
 **Estimated diff:** about ±350 lines across `src/daemon/` and
@@ -192,6 +192,19 @@ Update Log before you edit it.
         1. paste it;
         2. re-run it by its exact name, and paste the result;
         3. run `cargo test --bins --tests` once, and paste that.
+- [ ] **bug-08a2-1 (1): the bug-02b-1 test catches a gated attach send
+      again.** In `record_session_counters` (`src/daemon/counters.rs`),
+      read `tracker.wants_push(session_id, value)` before `record_push`,
+      and return before `push(...)` when it is false. Then run
+      `cargo test --test integration a_second_connection_gets_session_counters_at_attach 2>&1 | grep -E '^test result:'`.
+      It must print `FAILED. 0 passed; 1 failed`. Paste that line, then
+      restore the function with the edit tool, not from a backup file.
+      On the current tree the mutated run prints `ok. 1 passed`.
+      - The test's doc comment and assertions stay as they are.
+      - Its two connections record into one tracker, as every connection
+        to one daemon does.
+- [ ] **bug-08a2-1 (2):** `grep -c '_schedule_store' src/daemon/server/mod.rs`
+      prints `0`. It prints `1` on the current tree.
 - [ ] **Paste only runs you made.**
 
 ## Spec
@@ -510,3 +523,37 @@ kill: (-2988118): No such process
 **Commit:** 119d1aad4157a6d893d3e73a57582347f47a0d08
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-30 (bounced: bug-08a2-1)
+
+- **Verdict:** bounced on one major defect and one minor one, both in
+  [bug-08a2-1](bugs/bug-08a2-1.md).
+  - **Major:** `a_second_connection_gets_session_counters_at_attach` now
+    attaches its two connections through two separate `DaemonState`s,
+    which means two separate trackers. Its bug-02b-1 case therefore never
+    happens. This was checked by mutation at review, with
+    `record_session_counters` gated on `wants_push`:
+    - on the parent `187dce95`, the test fails (a 5 s timeout on the
+      second `SessionCounters` frame);
+    - on `119d1aad`, it passes.
+  - **Minor:** a dead `_schedule_store` binding in `server/mod.rs:275`
+    hides an unused-variable warning.
+  - Two new acceptance criteria above cover the fix. Both fail on the
+    current tree.
+- **Gates (reviewer re-run on `111c4451`):**
+  - fmt: clean.
+  - build and clippy `-D warnings`: clean.
+  - `cargo test`: all green. lib 3292 passed / 10 ignored; integration 45
+    passed / 2 ignored; isolation 13 passed / 1 ignored; layering 10;
+    hygiene, lock and tmux suites green.
+- **Acceptance greps 1–5:** all met as written.
+  - `two_states_keep_separate_counters_trackers` is not a tautology.
+    Making `DaemonState.counters` a shared `&'static` tracker fails it
+    with "state B's tracker does not hold state A's record".
+- **Code otherwise:** correct.
+  - Production wires one `Arc<DaemonState>` to the accept loop and to the
+    counters task.
+  - The `config` snapshots, `spawn::start` and `SessionCtx` are untouched.
+  - Two `#[allow(clippy::too_many_arguments)]` are gone.
+  - The scheduled-job test passes its own store and bus through
+    `new_for_test_with`.

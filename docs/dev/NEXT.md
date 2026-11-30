@@ -11,7 +11,8 @@ M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
 **Active phase:** M43 phase 08a2, contexts-carry-state
 ([`phase-08a2-contexts.md`](milestones/M43-architecture/phase-08a2-contexts.md)),
-in-progress. Phase 08a, webhook-state
+in-progress (bounced on
+[bug-08a2-1](milestones/M43-architecture/bugs/bug-08a2-1.md)). Phase 08a, webhook-state
 ([`phase-08a-webhook-state.md`](milestones/M43-architecture/phase-08a-webhook-state.md)),
 is done (escalated: bounced once on
 [bug-08a-1](milestones/M43-architecture/bugs/bug-08a-1.md), fixed by architect takeover).
