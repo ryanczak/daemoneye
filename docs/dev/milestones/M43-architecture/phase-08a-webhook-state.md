@@ -1,7 +1,7 @@
 # Phase 08a — webhook-state: `WebhookState` carries the daemon's `Arc<DaemonState>`; `DAEMON_START` folds into `started_at`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress (bounced at review — [bug-08a-1](bugs/bug-08a-1.md))
+**Status:** done (escalated: bounced once on [bug-08a-1](bugs/bug-08a-1.md), fixed by architect takeover)
 **Drafted:** 2026-11-30
 **Depends on:** phase 09a (done); the PE's 08 decisions (2026-11-30)
 **Estimated diff:** about ±250 lines across `src/webhook/`, `src/daemon/`,
@@ -600,3 +600,19 @@ kill: (-2784885): No such process
   - `fmt --check`, `build` and `clippy -D warnings` all exit 0.
   - `cargo test`: lib 3291 passed / 10 ignored; integration 45; isolation
     13; layering 10; every binary `ok`.
+
+### Update — 2026-11-30 (takeover, architect: bug-08a-1)
+
+Fixed both items of bug-08a-1 (see the bug's Fix section): the isolation
+test now writes through the supplied store (mutation → `FAILED. 0 passed;
+1 failed`; restored → `ok. 1 passed`), and CLAUDE.md names
+`DaemonState.started_at` as the uptime source.
+
+### Update — 2026-11-30 (evidence, takeover)
+
+`cargo fmt --all -- --check` → exit 0. `cargo build` → exit 0.
+`cargo clippy --all-targets --all-features -- -D warnings` → exit 0.
+`cargo test` (grep as specified): lib `ok. 3291 passed; 0 failed; 10 ignored`;
+the other binaries `2, 6, 19, 16, 45 (integration), 13 (isolation),
+10 (layering), 8, 8, 0` passed, 0 failed; no `failures:` and no `panicked`
+line. Isolation and integration counts unchanged (13 / 45).

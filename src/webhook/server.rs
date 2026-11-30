@@ -722,7 +722,9 @@ mod tests {
             ip_limits: Mutex::new(HashMap::new()),
         };
 
-        crate::daemon::session::with_sessions(&state_a.daemon.sessions, |store| {
+        // Insert through the caller's handle, read through the state's: the
+        // assertion holds only if `new_for_test_with` kept that store.
+        crate::daemon::session::with_sessions(&sessions_a, |store| {
             store.insert(
                 "iso-sess".to_string(),
                 crate::daemon::session::SessionEntry::from_disk("iso-sess"),

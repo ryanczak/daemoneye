@@ -1,7 +1,7 @@
 # Bug 1 on phase-08a: the isolation test passes when `new_for_test_with` drops the store it is given; CLAUDE.md no longer says where uptime comes from
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-11-30)
 **Filed:** 2026-11-30
 
 ## What's wrong
@@ -68,3 +68,12 @@ no line says that: `grep -c 'started_at' CLAUDE.md` prints `0`.
 - [ ] `grep -c 'started_at' CLAUDE.md` prints `1` or more. It prints `0`
       on the current tree.
 - [ ] `tests/doc_truth.rs` and the four gates stay green.
+
+## Fix (architect takeover, 2026-11-30)
+
+1. The test inserts through the caller's handle (`sessions_a`) and reads
+   through `state_a.daemon.sessions`. With the mutation applied:
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3300 filtered out`;
+   restored: `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3300 filtered out`.
+2. CLAUDE.md's `src/daemon/mod.rs` row says `daemoneye status` uptime comes
+   from `DaemonState.started_at`. `grep -c started_at CLAUDE.md` → `1`.
