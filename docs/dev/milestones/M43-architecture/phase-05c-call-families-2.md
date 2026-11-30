@@ -1,7 +1,7 @@
 # Phase 05c — call-families-2: the memory and artifacts families become sub-enums of `CallKind`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 05b (done)
 **Estimated diff:** about +300 / −250 lines
@@ -471,3 +471,74 @@ kill: (-2198313): No such process
 **Commit:** 117bd0f1f75148834bec7a8e1ddb761e5c53ccd4
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash. It ran 255 turns, with 8 `update_task`
+  state changes across the 4 seeded tasks. Its first source edit came at
+  turn 42 (a status flip at turn 34), against a turn-6 deadline. Session
+  log: `session-phase-05c-6b0d0663.jsonl`.
+- **Scope deviations:** none in the file list. `git diff --stat cd437e79 HEAD`
+  names only the closed-list files. The review checked these points:
+  - **The sub-enums.** `MemoryCall` (8 variants) and `ArtifactCall` (12)
+    keep every variant's name and fields exactly as at cd437e79, and the
+    20 flat variants are gone. Each sub-enum has a doc comment naming its
+    family module. Both are re-exported from `src/ai/types/mod.rs` and
+    `src/ai/mod.rs`.
+  - **The wire and summary arms.** Every memory and artifact arm in
+    `pending_wire.rs` and `pending_summary.rs` binds and emits the same
+    fields under the same JSON keys and format strings. The only change is
+    the path.
+  - **`should_emit_tool_feedback`.** It covers the same 12 tools as
+    before: ReadScript, ReadRunbook, the 8 memory tools, ReadAgent and
+    ListAgents.
+  - **The dispatchers.** Both match exhaustively, with no `_` arm. Every
+    arm body is unchanged, and the dropped `..` covered nothing.
+    `dispatch_memory` takes only `&MemoryCall`. `dispatch_artifacts`
+    takes `&ArtifactCall` plus `id: &str`, and reads `session_id` from
+    `artifact_ctx.session_id` to stay under clippy's argument limit. That
+    is the same binding, since `route.rs:76-77` builds `ArtifactCtx` from
+    `session_id` (authorized: "Changing the two family dispatchers'
+    signatures").
+  - **Rule 5.** `dispatch_shells` lost `_call` and the route arm no
+    longer passes it. `every_tool_dispatches_under_its_own_name` asserts
+    `AiEvent::ToolCall` for `run_terminal_command`, then `continue`s
+    (`dispatch_tests.rs:372`, the only `continue`). Any other non-`Tool`
+    event panics, naming the tool. The test passes.
+  - **Tests.** No test function was added or removed. No `assert` line
+    was removed. The only `panic!` text changes are three messages
+    reworded so that they no longer name `CallKind::CreateAgent`. The lib
+    count is 3294 and 3284 pass, both unchanged from 05b.
+  - **Production code.** It adds no unwrap, expect, panic, `#[allow]` or
+    unsafe.
+  - **Reviewer gates.** fmt clean, build clean, clippy `-D warnings`
+    clean. `cargo test` gave `3284 passed; 0 failed; 10 ignored` for the
+    lib, and every integration binary passed, `doc_truth` included.
+    Every acceptance grep, re-run once on the final tree, prints what the
+    doc requires.
+- **Process findings (not bounced; the outcome is verified correct):**
+  1. Three `python3` `str.replace` rewrites broke the spec's
+     "no scripted rewrites" rule. They touched `dispatch_tests.rs` (turn
+     199), `CLAUDE.md` (turn 222) and `NEXT.md` (turn 228). Each diff is
+     narrow and correct. No `sed -i`, and no `git stash`, `checkout` or
+     `reset`.
+  2. The acceptance greps ran at turn 226, before the turn 241–244
+     signature fix. Only the lib count and the preservation test were
+     re-run on the final tree. The doc asked for the test's final loop
+     to be pasted, and the log gives only its line number.
+- **Nits (not bounced):**
+  1. The four agent variants lost their one-line doc comments (cd437e79
+     `src/ai/types/pending.rs:262,273,277,279`, from
+     `/// Create or update a named agent config.` on).
+  2. CLAUDE.md's `dispatch_*.rs` row says only `dispatch_runs` takes its
+     sub-enum alone. `dispatch_memory` now does too, and
+     `dispatch_artifacts` takes `id` rather than `call`.
+- **Calibration:** 255 turns for 156 sites, against 05b's 379 for 134.
+  Turns 1–33 went to reading every closed-list file in full. The memory
+  family took turns 42–123, the artifact family 124–206, rules 3–5 and
+  the docs 207–229, and the gates plus a clippy `too_many_arguments` fix
+  231–254. The family-at-a-time order held. The turn-6 deadline did not:
+  that is the second phase in a row to miss it, at turn 18 in 05b and 42
+  here.
