@@ -1,7 +1,7 @@
 # Phase 04 — ipc-protocol: the dead and one-sided IPC variants go, `Ask.model` goes, and a refused resume is an error
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 03 (done)
 **Estimated diff:** about +90 / −200 lines
@@ -528,3 +528,129 @@ kill: (-1974321): No such process
 **Commit:** 15640bf2bd7592b65b54545b72418c801cc8727d
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (195 turns, 8 `update_task` state changes
+  across the 4 seeded tasks, first source edit at turn 29 against a
+  turn-6 deadline)
+- **Scope deviations:** three, none of which changes behaviour.
+  1. `ScheduleListItem` was removed, and `list_schedules`' text loop was
+     rewritten to read `ScheduledJob` directly
+     (`src/daemon/executor/schedule.rs:289-315`, +27/−40). The Facts said
+     to keep the struct while the result text read the vector, and the
+     acceptance item asked for a hunk that "removes only the frame sends".
+     Neither was followed to the letter. The format strings and their
+     argument order are unchanged, and the reviewer's scratch test (below)
+     shows that the output is byte-identical. The deviation is accepted:
+     restoring an IPC struct that no frame carries would add nothing.
+  2. `tests/integration.rs` (−1, the `ipc_ask_round_trip` fixture's
+     `model: None`) was edited at turn 79. Its reason was written only in
+     the server-authored completion entry, not in the Update Log before
+     the edit. The edit was compiler-forced. The Facts' fixture list had
+     missed this file.
+  3. `src/runbook.rs` (+5/−10, `RunbookInfo.ghost_config` removed) was
+     logged before the edit (log entry at turn 135, edits at 141–145). It
+     was compiler-forced: turns 129–130 show `warning: field
+     'ghost_config' is never read` at `src/runbook.rs:29`. The module is
+     `pub(crate)`, so the warning is real. That entry carries a made-up
+     `19:20` timestamp (no `date` call), so it sorts ahead of the 19:18
+     entry. This is a nit.
+- **Calibration:** 195 turns against "well under 150", with no loops. The
+  phase doc's Facts should have listed `tests/integration.rs`'s `Ask`
+  fixture. When a spec keeps a struct "while the text reads it", it should
+  say whether rewriting the reader is allowed.
+
+The reviewer re-ran the gates independently on the final tree:
+- `cargo fmt --all -- --check` exits 0.
+- `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings`
+  both exit 0.
+- `cargo test` exits 0. There was no flake:
+  ```
+  test result: ok. 3280 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.29s
+  test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+  test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+  test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+  test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.44s
+  test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+  test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+  test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+  test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+  test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+  ```
+  `cargo test --lib -- --list 2>/dev/null | grep -c ': test$'` prints
+  `3290`.
+
+What the reviewer checked:
+- **The model-facing text is byte-identical.**
+  - `list_scripts` and `list_runbooks`: only the item vectors and the
+    sends went. `count` is the length of the same list, and the `format!`
+    strings are untouched.
+  - `list_schedules`: the reviewer appended a scratch test to
+    `schedule.rs`, ran it, then restored the file, so the tree is clean.
+    The test carried the 5b422cbc text-building body verbatim, minus the
+    send, and compared it with the new `list_schedules`, using
+    `assert_eq!`.
+    - It covered the empty store.
+    - It covered eight jobs: `Every`, `Cron` with a zone, `Cron` without
+      one, a succeeded `Once`, a pending `Once`, `Failed`, `Cancelled`
+      and `Running`, with and without `last_run`.
+    - Both cases passed, and the new function wrote no frame to `tx`.
+- **The removals.**
+  - The four `Response` variants, their `name()` arms and the three sends
+    are gone.
+  - `Request::ResetSessionToolCount`, its dispatch and ingress arms and
+    `handle_reset_tool_count` are gone.
+  - `Ask.model` is gone. The `server/mod.rs` arm names `query`,
+    `session_id`, `prompt` and `chat_width`, with no `..`.
+  - All three item structs are gone, and nothing in the tree references
+    them.
+  - The three `design-reference.md` bullets are gone.
+  - `Request::ScheduleRemoveResponse` stays, and the grep count is 2.
+- **`handle_resume_run`.**
+  - All five refusal paths `return` one `Response::Error` with the reason
+    text unchanged, and none sends an `Ok`.
+  - The success path is unchanged: `SystemMsg`, then `Ok`, then the spawn.
+  - The trailing `send_response_split(tx, Response::Ok)` was removed, so
+    no `Ok` can follow an error.
+  - `run_resume.rs` bails on `Response::Error`.
+- **The tests are real, and the order held.**
+  - Session turn 46 shows the red run (`left: 2, right: 1`, with
+    `SystemMsg` + `"Ok"`). It came before the first `handle_resume_run`
+    patch at turn 47.
+  - The pass is at turn 52 and again at 181.
+  - The preservation test passed at turn 31, before `Ask.model` was
+    removed at 59.
+  - Every pasted block matches a tool result. The "after rule 4" paste is
+    the turn-181 run on the final tree (3289 filtered out), not turn 52's
+    run. Both are real.
+- **Production code** gains no `unwrap`/`expect`/`panic!`/`#[allow]`/`unsafe`.
+  Every hit in the added lines is inside a test.
+- **Live check.** The reviewer used a throwaway HOME, a debug binary,
+  `env -i`, and webhook port 19494.
+  - `daemoneye run resume not-a-run x` prints `Error: resume: not a run
+    id: not-a-run — …` and exits 1.
+  - `run resume 0123456789abcdef x` prints `Error: resume: no run log for
+    that id` and exits 1. That is the `resume_plan` path.
+  - After `daemoneye stop`, no process with that HOME was left.
+
+Where the 195 turns went:
+- **1–11:** orientation, the status flip and the breakdown.
+- **14–28:** reading.
+- **29–31:** the preservation test.
+- **32–57:** the resume test (red at 46), rule 4, and `run_resume.rs`.
+- **58–84:** rule 3. This included fixing an unreachable trailing `Ok`
+  that the rule-4 edit had left (81–83).
+- **85–94:** rule 2.
+- **95–159 (≈65):** rule 1. This included the item structs, the `ipc_tests`
+  deletions, the `RunbookInfo` warning and a long confirmation grep tail
+  (154–159).
+- **160–168:** rule 6 and the `..` removal.
+- **169–195:** acceptance, the gates, evidence and the commit.
+
+There was no read paralysis and no identical-command loop. Writes went
+through `cat >>` heredocs twice, once for the test module (45) and once for
+the log entries, against the "edit tools only" rule. Both were appends, and
+both landed cleanly.
