@@ -1,7 +1,7 @@
 # Phase 02 — deps: the direct `nix` dependency goes, `search_dir` goes, the `base64` comment is corrected
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 01 (done)
 **Estimated diff:** about +60 / −120 lines
@@ -424,3 +424,31 @@ kill: (-1700420): No such process
 **Commit:** 45146fdb3378f5c3b51c02125dd4bdb1dd5bd006
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (81 turns, 16 `update_task` calls)
+- **Scope deviations:** none. `git diff --stat dcfd2ea3` names only the
+  closed-list files.
+- **Calibration:** none.
+
+Reviewer's independent gate re-run on the final tree: `cargo fmt --all --
+--check` clean, `cargo build` clean, `cargo clippy --all-targets
+--all-features -- -D warnings` clean, `cargo test` green (lib
+`3295 passed; 0 failed; 10 ignored` = baseline 3294 + 1; every other binary
+`0 failed`; neither named flake tripped). The pasted gate and acceptance
+outputs match the session log's tool results (turns 68, 69, 72–75).
+
+Checked beyond the criteria: `strace -e trace=flock` on the
+`daemon::instance` tests shows std's `try_lock` issuing
+`flock(fd, LOCK_EX|LOCK_NB)` and the held case returning `EAGAIN`, so the
+lock is the one a 2.14.0 shell host holds. `WouldBlock` reads the PID from
+the same `File`; `Error(e)` maps to `Io(e)`; the `File` lives in
+`_guard`. The only new `unsafe` is the authorized one in
+`util::effective_uid`; every new `unwrap()` is in test code; no new
+`#[allow]`, dependency, `TODO` or debug print.
+
+Nit, not bounced: the AC5 paste carries an explanatory comment line inside
+its code block. The `SAFETY` line it describes is real (`src/util.rs:6`).
