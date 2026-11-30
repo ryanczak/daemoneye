@@ -1,12 +1,11 @@
 use crate::config::Config;
-use crate::daemon::ghost::{GhostManager, reserve_ghost_slot, trigger_ghost_turn};
+use crate::daemon::ghost::spawn;
 use crate::daemon::run::{Briefing, RunId, RunKind, RunLogGuard, RunState};
 use crate::daemon::session::*;
 use crate::daemon::utils::*;
 use crate::scheduler::{ActionOn, JobStatus, ScheduleStore, ScheduledJob};
 use crate::scripts;
 use crate::shell::{Owner, ShellRegistry};
-use crate::webhook::{GhostEvent, publish_ghost_event};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -370,21 +369,11 @@ async fn run_scheduled_ghost_job(
     config: &Config,
     bus: &crate::bus::Bus,
 ) {
-    let Some(slot) = reserve_ghost_slot(config) else {
-        log::warn!(
-            "Scheduled ghost job '{}': skipped — concurrency limit ({}) reached",
-            job.name,
-            config.ghost.max_concurrent_ghosts
-        );
-        publish_ghost_event(
-            bus,
-            GhostEvent::Skipped,
-            &job.name,
-            &format!(
-                "[Ghost Shell Skipped] Scheduled job '{}' skipped — concurrency limit reached",
-                job.name
-            ),
-        );
+    let notices = spawn::ScheduledNotices {
+        bus,
+        job_name: &job.name,
+    };
+    let Some(slot) = spawn::reserve(config, &notices) else {
         store.mark_done(
             &job.id,
             false,
@@ -412,74 +401,32 @@ async fn run_scheduled_ghost_job(
     };
 
     let merged_config = crate::agents::merge_runbook_ghost_config(&rb);
-    let sid = match GhostManager::start_session_with_config(
+    let started = spawn::start(
         sessions.clone(),
-        &rb,
-        &merged_config,
-        &alert_msg,
-        crate::daemon::GhostTrigger::Scheduled,
-        config.approvals.ghost_commands,
+        spawn::StartArgs {
+            runbook: &rb,
+            ghost_config: &merged_config,
+            message: &alert_msg,
+            trigger: crate::daemon::GhostTrigger::Scheduled,
+            ghost_commands_default: config.approvals.ghost_commands,
+        },
         slot,
+        &notices,
+    )
+    .await;
+    match spawn::run_turn(
+        &started.session_id,
+        sessions,
+        config,
+        &Arc::clone(store),
+        &notices,
     )
     .await
     {
-        Ok(sid) => sid,
-        Err(e) => {
-            let msg = format!(
-                "Scheduled ghost job '{}': failed to start session: {}",
-                job.name, e
-            );
-            log::error!("{}", msg);
-            publish_ghost_event(
-                bus,
-                GhostEvent::Failed,
-                &job.name,
-                &format!(
-                    "[Ghost Shell Failed] Scheduled job '{}' could not start: {}",
-                    job.name, e
-                ),
-            );
-            store.mark_done(&job.id, false, Some(msg));
-            return;
-        }
-    };
-
-    let session_log = crate::daemon::session::session_file(&sid)
-        .display()
-        .to_string();
-    publish_ghost_event(
-        bus,
-        GhostEvent::Started,
-        &job.name,
-        &format!(
-            "[Ghost Shell Started] Scheduled job '{}' started autonomous session — session log: {}",
-            job.name, session_log
-        ),
-    );
-    match trigger_ghost_turn(&sid, sessions, config, &Arc::clone(store)).await {
         Ok(()) => {
-            publish_ghost_event(
-                bus,
-                GhostEvent::Completed,
-                &job.name,
-                &format!(
-                    "[Ghost Shell Completed] Scheduled job '{}' finished — session log: {}",
-                    job.name, session_log
-                ),
-            );
             store.mark_done(&job.id, true, None);
         }
         Err(e) => {
-            log::error!("Scheduled ghost job '{}' failed: {}", job.name, e);
-            publish_ghost_event(
-                bus,
-                GhostEvent::Failed,
-                &job.name,
-                &format!(
-                    "[Ghost Shell Failed] Scheduled job '{}' error: {} — session log: {}",
-                    job.name, e, session_log
-                ),
-            );
             store.mark_done(&job.id, false, Some(format!("ghost error: {}", e)));
         }
     }

@@ -1,7 +1,7 @@
 # Phase 07 — ghost-spawners: every ghost spawn path goes through one spawner; each path keeps its own lifecycle notices
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-30
 **Depends on:** phase 06c (done)
 **Estimated diff:** about +300 / −250 lines
@@ -293,3 +293,69 @@ in the Update Log before you edit it.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-30 15:05 (progress)
+
+All five paths are switched over and rule 5's test passes after every
+switch. Notes written down per the closed-file-list requirement:
+
+- **`CLAUDE.md` edits** stayed inside the authorized bullets: the
+  "Concurrency cap" bullet (now names `spawn::reserve` /
+  `spawn::start` / `spawn::run_turn` as each spawner's steps), a new
+  "One spawner" bullet on the same conventions list, the "Scheduled
+  ghost jobs" bullet (it named `GhostManager::start_session()` +
+  `trigger_ghost_turn()` as the scheduled path, which no longer exist
+  as call sites), and one new Key-files row for `spawn.rs`.
+- **`docs/dev/NEXT.md`**: only the active-phase status word, `todo` →
+  `in-progress`.
+- **`src/daemon/ghost/spawn.rs` adaptation (not a blocker):** `start`
+  takes the session arguments as a `StartArgs` struct rather than eight
+  loose parameters — clippy's `too_many_arguments` (8/7) fails the
+  `-D warnings` gate on the loose form, and the spec's "adjust the
+  parameters if a path needs more" clause covers it. The struct is
+  `pub(crate)` with `pub` fields, constructed at each call site.
+- **`ToolNotices` / `ChatSpawnNotices` carry `bus: &Bus`** instead of
+  hard-coding `crate::bus::global()` — the tool path publishes before
+  the job id exists (an empty-job-id Started notice would contradict
+  the Facts table), so the tool site publishes Started explicitly after
+  deriving the job id, and the test needs a private bus (the global bus
+  is a `OnceLock` with no reset, so capturing it would leak subscribers
+  across tests). Production passes `crate::bus::global()` at both
+  sites, so the published bus is unchanged.
+
+The preservation test was re-run by exact name after each path
+switchover; every run passed.
+
+### Update — 2026-11-30 14:12 (started)
+
+Work has begun on phase 07. Task breakdown:
+
+1. **Rule 1 first:** change `start_session_with_config` to return
+   `String` (infallible), run `cargo test --no-run`, and delete every
+   unreachable `Err` arm the compiler names (incl. the scheduler's
+   "could not start" Failed notice and its `mark_done`).
+2. **Create `src/daemon/ghost/spawn.rs`:** `SpawnNotices` trait (four
+   hooks, each defaulting to no-op), `reserve`, `start`
+   (`StartedGhost`), `run_turn`, plus the six impls
+   (`WebhookNotices`, `ScheduledNotices`, `ResumeNotices`,
+   `ToolNotices`, `ChatSpawnNotices`, `NestedSpawnNotices`), each
+   preserving its row's text/kind/name/bus from the Facts table.
+3. **Rule 5's preservation test** `each_paths_notices_keep_their_kind_name_and_text`
+   in `spawn.rs`'s tests, written immediately after the impls, expected
+   titles copied from the drafting commit's `format!` strings; run it by
+   exact name before any path is switched over.
+4. **Switch paths one at a time** (each followed by `cargo test --no-run`
+   and a re-run of the preservation test): resume; scheduler; webhook;
+   tool + chat consumer; nested consumer.
+5. **Rule 4:** `#[cfg(test)]` on `GhostManager::start_session` (test
+   helper doc comment).
+6. **CLAUDE.md:** new Key-files row for `spawn.rs` and the Ghost Shell
+   conventions bullets that name `reserve_ghost_slot` /
+   `start_session_with_config` — edit only those.
+7. **This doc, milestone README row 07, `docs/dev/NEXT.md`.**
+8. **Acceptance criteria + four gates** on the final tree, evidence
+   captured in an end-to-end verification entry, commit.
+
+First edit will be rule 1 (`start_session_with_config` returning
+`String`), reading only that function first.
+

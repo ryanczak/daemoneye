@@ -1,7 +1,7 @@
 use crate::agents::merge_runbook_ghost_config;
 use crate::config::Config;
 use crate::config::default_socket_path;
-use crate::daemon::ghost::{GhostManager, reserve_ghost_slot, trigger_ghost_turn};
+use crate::daemon::ghost::spawn;
 use crate::daemon::run::RunId;
 use crate::daemon::run::resume_plan;
 use crate::daemon::session::*;
@@ -415,7 +415,8 @@ where
             return send_response_split(tx, Response::Error(format!("resume: {e}"))).await;
         }
     };
-    let Some(slot) = reserve_ghost_slot(config) else {
+    let notices = spawn::ResumeNotices;
+    let Some(slot) = spawn::reserve(config, &notices) else {
         return send_response_split(
             tx,
             Response::Error("resume: ghost concurrency limit reached".to_string()),
@@ -433,50 +434,47 @@ where
         }
     };
     let merged = merge_runbook_ghost_config(&rb);
-    match GhostManager::start_session_with_config(
+    let started = spawn::start(
         sessions.clone(),
-        &rb,
-        &merged,
-        &plan.seed,
-        crate::daemon::GhostTrigger::Interactive,
-        config.approvals.ghost_commands,
+        spawn::StartArgs {
+            runbook: &rb,
+            ghost_config: &merged,
+            message: &plan.seed,
+            trigger: crate::daemon::GhostTrigger::Interactive,
+            ghost_commands_default: config.approvals.ghost_commands,
+        },
         slot,
+        &notices,
     )
-    .await
-    {
-        Err(e) => {
-            return send_response_split(
-                tx,
-                Response::Error(format!("resume: failed to start the resumed ghost — {e}")),
-            )
-            .await;
-        }
-        Ok(sid) => {
-            log::info!(
-                "resume of run {id} started ghost session {sid} (runbook: {})",
-                plan.runbook
-            );
-            send_response_split(
-                tx,
-                Response::SystemMsg(format!(
-                    "Resumed run {id} as ghost session {sid} (runbook: {}). First turn is starting.",
-                    plan.runbook
-                )),
-            )
-            .await?;
-            send_response_split(tx, Response::Ok).await?;
-            let schedule_store = Arc::clone(schedule_store);
-            let sessions = sessions.clone();
-            let config = config.clone();
-            tokio::spawn(async move {
-                if let Err(e) = trigger_ghost_turn(&sid, &sessions, &config, &schedule_store).await
-                {
-                    log::error!("resumed ghost turn failed for {sid}: {e}");
-                }
-            });
-            Ok(())
-        }
-    }
+    .await;
+    let sid = started.session_id;
+    log::info!(
+        "resume of run {id} started ghost session {sid} (runbook: {})",
+        plan.runbook
+    );
+    send_response_split(
+        tx,
+        Response::SystemMsg(format!(
+            "Resumed run {id} as ghost session {sid} (runbook: {}). First turn is starting.",
+            plan.runbook
+        )),
+    )
+    .await?;
+    send_response_split(tx, Response::Ok).await?;
+    let schedule_store = Arc::clone(schedule_store);
+    let sessions = sessions.clone();
+    let config = config.clone();
+    tokio::spawn(async move {
+        let _ = spawn::run_turn(
+            &sid,
+            &sessions,
+            &config,
+            &schedule_store,
+            &spawn::ResumeNotices,
+        )
+        .await;
+    });
+    Ok(())
 }
 
 #[cfg(test)]

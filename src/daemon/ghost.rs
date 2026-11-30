@@ -18,6 +18,7 @@ use crate::scheduler::ScheduleStore;
 use crate::sys_context::get_or_init_sys_context;
 
 mod prompt;
+pub(crate) mod spawn;
 mod turn;
 
 /// Static ghost shell operating rules, appended to the ghost system prompt.
@@ -212,6 +213,9 @@ impl GhostManager {
     /// 1. Initializes a new ghost `SessionEntry` with the alert as the first user turn.
     /// 2. Records the [`GhostTrigger`] that initiated the session.
     /// 3. Returns the session ID for use by `trigger_ghost_turn`.
+    ///
+    /// Test helper: production spawn paths go through `spawn::start`.
+    #[cfg(test)]
     pub async fn start_session(
         sessions: SessionStore,
         runbook: &Runbook,
@@ -220,7 +224,7 @@ impl GhostManager {
         // Seed from config.approvals.ghost_commands — OR-ed with per-runbook frontmatter.
         ghost_commands_default: bool,
         slot: crate::daemon::stats::GhostSlot,
-    ) -> Result<String> {
+    ) -> String {
         Self::start_session_with_config(
             sessions,
             runbook,
@@ -239,9 +243,11 @@ impl GhostManager {
     /// runbook's own ghost config. The `ghost_config` parameter is the
     /// fully merged config (runbook + agent, with runbook winning conflicts).
     ///
-    /// `slot` is the concurrency slot the caller reserved before calling; on
-    /// success it is committed to the started run (whose own `GhostSlot`
-    /// then releases it), and on error it is dropped, releasing the slot.
+    /// `slot` is the concurrency slot the caller reserved before calling;
+    /// on success it is committed to the started run (whose own `GhostSlot`
+    /// then releases it).
+    ///
+    /// This cannot fail: it always returns the new session id.
     pub async fn start_session_with_config(
         sessions: SessionStore,
         runbook: &Runbook,
@@ -250,7 +256,7 @@ impl GhostManager {
         trigger: GhostTrigger,
         ghost_commands_default: bool,
         slot: crate::daemon::stats::GhostSlot,
-    ) -> Result<String> {
+    ) -> String {
         let alert_name = &runbook.name;
 
         // 2. Initialize ghost shell entry
@@ -324,7 +330,7 @@ impl GhostManager {
             }),
         );
 
-        Ok(session_id)
+        session_id
     }
 }
 
@@ -1605,8 +1611,7 @@ mod tests {
                 crate::daemon::stats::DaemonMetrics::new(),
             )),
         )
-        .await
-        .expect("webhook ghost starts");
+        .await;
         let scheduled_id = GhostManager::start_session(
             sessions.clone(),
             &runbook,
@@ -1617,8 +1622,7 @@ mod tests {
                 crate::daemon::stats::DaemonMetrics::new(),
             )),
         )
-        .await
-        .expect("scheduled ghost starts");
+        .await;
 
         let first_turn = |id: &str| {
             with_sessions(&sessions, |store| {

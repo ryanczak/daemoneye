@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::ai::CallKind;
+use crate::daemon::ghost::spawn;
 
 #[derive(Default)]
 pub(super) struct TurnLoopState {
@@ -430,41 +431,18 @@ fn spawn_chat_ghost_session(ctx: &ConversationLoopCtx<'_>, ghost_sid: String, gh
     let ghost_store = Arc::clone(&ctx.schedule_store);
     let ghost_config = ctx.config.clone();
     tokio::spawn(async move {
-        let session_log = crate::daemon::session::session_file(&ghost_sid)
-            .display()
-            .to_string();
-        match crate::daemon::ghost::trigger_ghost_turn(
+        let notices = spawn::ChatSpawnNotices {
+            bus: crate::bus::global(),
+            runbook_name: ghost_rb,
+        };
+        let _ = spawn::run_turn(
             &ghost_sid,
             &ghost_sessions,
             &ghost_config,
             &ghost_store,
+            &notices,
         )
-        .await
-        {
-            Ok(()) => {
-                crate::webhook::publish_ghost_event(
-                    crate::bus::global(),
-                    crate::webhook::GhostEvent::Completed,
-                    &ghost_rb,
-                    &format!(
-                        "[Ghost Shell Completed] AI-requested ghost shell finished for runbook: {} — session log: {}",
-                        ghost_rb, session_log
-                    ),
-                );
-            }
-            Err(e) => {
-                log::error!("SpawnGhost: ghost turn failed for {}: {}", ghost_sid, e);
-                crate::webhook::publish_ghost_event(
-                    crate::bus::global(),
-                    crate::webhook::GhostEvent::Failed,
-                    &ghost_rb,
-                    &format!(
-                        "[Ghost Shell Failed] AI-requested ghost shell error for runbook: {} — {} — session log: {}",
-                        ghost_rb, e, session_log
-                    ),
-                );
-            }
-        }
+        .await;
     });
 }
 

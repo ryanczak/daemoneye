@@ -1,4 +1,5 @@
 use super::super::ToolCallOutcome;
+use crate::daemon::ghost::spawn;
 use crate::daemon::session::{SessionStore, with_sessions};
 
 // ---------------------------------------------------------------------------
@@ -165,10 +166,13 @@ pub async fn spawn_ghost(
     spawn_depth: u8,
     parent_job_id: Option<&str>,
 ) -> anyhow::Result<ToolCallOutcome> {
-    use crate::daemon::ghost::reserve_ghost_slot;
-
     let spawn_config = crate::config::current();
-    let Some(slot) = reserve_ghost_slot(&spawn_config) else {
+    let notices = spawn::ToolNotices {
+        bus: crate::bus::global(),
+        runbook_name: runbook.to_string(),
+        job_id: String::new(),
+    };
+    let Some(slot) = spawn::reserve(&spawn_config, &notices) else {
         return Ok(ToolCallOutcome::Result(format!(
             "Cannot spawn ghost shell: concurrency limit ({}) reached. \
              Wait for an active ghost to complete before spawning another.",
@@ -265,62 +269,57 @@ async fn start_spawn_session(
     agent_name: Option<&str>,
     slot: crate::daemon::stats::GhostSlot,
 ) -> anyhow::Result<ToolCallOutcome> {
-    use crate::daemon::ghost::GhostManager;
-    use crate::webhook::{GhostEvent, publish_ghost_event};
-
     let trigger = if ghost_config.parent_job_id.is_some() {
         crate::daemon::GhostTrigger::Delegated
     } else {
         crate::daemon::GhostTrigger::Interactive
     };
-    match GhostManager::start_session_with_config(
+    let notices = spawn::ToolNotices {
+        bus: crate::bus::global(),
+        runbook_name: rb_name.clone(),
+        job_id: String::new(),
+    };
+    let started = spawn::start(
         sessions.clone(),
-        rb,
-        &ghost_config,
-        message,
-        trigger,
-        spawn_config.approvals.ghost_commands,
+        spawn::StartArgs {
+            runbook: rb,
+            ghost_config: &ghost_config,
+            message,
+            trigger,
+            ghost_commands_default: spawn_config.approvals.ghost_commands,
+        },
         slot,
+        &notices,
     )
-    .await
-    {
-        Err(e) => Ok(ToolCallOutcome::Result(format!(
-            "Failed to start ghost shell: {}",
-            e
-        ))),
-        Ok(sid) => {
-            let job_id = sid.clone();
-            let task_message = message.to_string();
-            with_sessions(sessions, |store| {
-                if let Some(g) = store.get_mut(&sid).and_then(|e| e.as_ghost_mut()) {
-                    g.task_message = Some(task_message);
-                }
-            });
-            publish_ghost_event(
-                crate::bus::global(),
-                GhostEvent::Started,
-                &rb_name,
-                &format!(
-                    "[Ghost Shell Started] AI-requested ghost shell started for runbook: {} (job_id: {})",
-                    rb_name, job_id
-                ),
-            );
-            let tool_result = format!(
-                "Ghost shell started (session: {}, job_id: {}, agent: {}). It will run autonomously in the background \
-                 and inject [Ghost Shell Completed] or [Ghost Shell Failed] events when done. \
-                 Use the job_id and agent name with await_agent_result(job_id, agent_name) to wait for the result.",
-                sid,
-                job_id,
-                agent_name.unwrap_or("(default)")
-            );
-            Ok(ToolCallOutcome::SpawnGhostSession {
-                session_id: sid,
-                runbook_name: rb_name,
-                tool_result,
-                job_id,
-            })
+    .await;
+    let sid = started.session_id;
+    let job_id = sid.clone();
+    let task_message = message.to_string();
+    with_sessions(sessions, |store| {
+        if let Some(g) = store.get_mut(&sid).and_then(|e| e.as_ghost_mut()) {
+            g.task_message = Some(task_message);
         }
-    }
+    });
+    let notices = spawn::ToolNotices {
+        bus: crate::bus::global(),
+        runbook_name: rb_name.clone(),
+        job_id: job_id.clone(),
+    };
+    spawn::SpawnNotices::started(&notices, &sid, &started.session_log);
+    let tool_result = format!(
+        "Ghost shell started (session: {}, job_id: {}, agent: {}). It will run autonomously in the background \
+         and inject [Ghost Shell Completed] or [Ghost Shell Failed] events when done. \
+         Use the job_id and agent name with await_agent_result(job_id, agent_name) to wait for the result.",
+        sid,
+        job_id,
+        agent_name.unwrap_or("(default)")
+    );
+    Ok(ToolCallOutcome::SpawnGhostSession {
+        session_id: sid,
+        runbook_name: rb_name,
+        tool_result,
+        job_id,
+    })
 }
 
 #[cfg(test)]

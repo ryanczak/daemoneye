@@ -491,21 +491,14 @@ pub(super) async fn execute_ghost_tool_batch(
                 let sessions2 = sessions.clone();
                 let store2 = Arc::clone(schedule_store);
                 let config2 = config.clone();
-                if let Err(e) = Box::pin(trigger_ghost_turn(
-                    &ghost_sid, &sessions2, &config2, &store2,
+                let notices = spawn::NestedSpawnNotices {
+                    session_id: session_id.to_string(),
+                    turn,
+                };
+                let _ = Box::pin(spawn::run_turn(
+                    &ghost_sid, &sessions2, &config2, &store2, &notices,
                 ))
-                .await
-                {
-                    log::error!("nested SpawnGhost failed for {}: {}", ghost_sid, e);
-                    crate::daemon::utils::log_event(
-                        "ghost_error",
-                        serde_json::json!({
-                            "session_id": session_id,
-                            "turn": turn,
-                            "error": format!("nested SpawnGhost failed for {ghost_sid}: {e}"),
-                        }),
-                    );
-                }
+                .await;
                 tool_results.push(ToolResult {
                     tool_call_id: call.id().to_string(),
                     tool_name: call.tool_name().to_string(),

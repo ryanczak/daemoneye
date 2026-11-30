@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::ai::{AiEvent, Message};
-use crate::daemon::ghost::GhostManager;
+use crate::daemon::ghost::spawn;
 use crate::daemon::session::{
     SessionStore, append_session_message, presence_broadcast, presence_session_ids, with_sessions,
 };
@@ -556,21 +556,11 @@ fn spawn_webhook_ghost(
     state: &WebhookState,
 ) -> bool {
     let snapshot = state.config.current();
-    let Some(slot) = crate::daemon::ghost::reserve_ghost_slot(&snapshot) else {
-        log::warn!(
-            "Webhook: ghost shell skipped for '{}' — concurrency limit ({}) reached",
-            alert_name,
-            snapshot.ghost.max_concurrent_ghosts
-        );
-        publish_ghost_event(
-            &state.bus,
-            GhostEvent::Skipped,
-            alert_name,
-            &format!(
-                "[Ghost Shell Skipped] Concurrency limit reached for alert: {}",
-                alert_name
-            ),
-        );
+    let notices = spawn::WebhookNotices {
+        bus: &state.bus,
+        alert_name,
+    };
+    let Some(slot) = spawn::reserve(&snapshot, &notices) else {
         return false;
     };
     log::info!("Webhook: triggering Ghost Shell for '{}'", alert_name);
@@ -583,66 +573,32 @@ fn spawn_webhook_ghost(
 
     let _handle = tokio::spawn(async move {
         let merged_config = crate::agents::merge_runbook_ghost_config(&rb_clone);
-        match GhostManager::start_session_with_config(
+        let notices = spawn::WebhookNotices {
+            bus: &bus,
+            alert_name: &rb_clone.name,
+        };
+        let started = spawn::start(
             sessions.clone(),
-            &rb_clone,
-            &merged_config,
-            &alert_msg,
-            crate::daemon::GhostTrigger::Webhook,
-            config_clone.approvals.ghost_commands,
+            spawn::StartArgs {
+                runbook: &rb_clone,
+                ghost_config: &merged_config,
+                message: &alert_msg,
+                trigger: crate::daemon::GhostTrigger::Webhook,
+                ghost_commands_default: config_clone.approvals.ghost_commands,
+            },
             slot,
+            &notices,
         )
-        .await
-        {
-            Ok(sid) => {
-                let session_log = crate::daemon::session::session_file(&sid)
-                    .display()
-                    .to_string();
-                publish_ghost_event(
-                    &bus,
-                    GhostEvent::Started,
-                    &rb_clone.name,
-                    &format!(
-                        "[Ghost Shell Started] Autonomous remediation triggered for alert: {} — session log: {}",
-                        rb_clone.name, session_log
-                    ),
-                );
+        .await;
 
-                match crate::daemon::ghost::trigger_ghost_turn(
-                    &sid,
-                    &sessions,
-                    &config_clone,
-                    &schedule_store_clone,
-                )
-                .await
-                {
-                    Ok(()) => {
-                        publish_ghost_event(
-                            &bus,
-                            GhostEvent::Completed,
-                            &rb_clone.name,
-                            &format!(
-                                "[Ghost Shell Completed] Autonomous remediation finished for alert: {} — session log: {}",
-                                rb_clone.name, session_log
-                            ),
-                        );
-                    }
-                    Err(e) => {
-                        log::error!("Ghost Turn: failed for {}: {}", sid, e);
-                        publish_ghost_event(
-                            &bus,
-                            GhostEvent::Failed,
-                            &rb_clone.name,
-                            &format!(
-                                "[Ghost Shell Failed] Autonomous remediation failed for alert: {} — {} — session log: {}",
-                                rb_clone.name, e, session_log
-                            ),
-                        );
-                    }
-                }
-            }
-            Err(e) => log::error!("Ghost Shell: failed to start: {}", e),
-        }
+        let _ = spawn::run_turn(
+            &started.session_id,
+            &sessions,
+            &config_clone,
+            &schedule_store_clone,
+            &notices,
+        )
+        .await;
     });
     true
 }
