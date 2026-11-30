@@ -89,23 +89,24 @@ for now. 08b2 converts its non-executor users and deletes it.
    - No new comment. Its doc comment may drop "in the daemon's registry".
 3. **The two `SessionCtx::new` callers** (chat and ghost turn) pass
    `&state.shells`.
-4. **A test proves the executor reads the registry it was given.**
-   1. Add `list_shells_reads_the_context_registry` beside the existing
-      `list_shells` tests in `knowledge/shell_tests.rs`, or wherever
-      `list_shells` is already tested.
-   2. The test spawns nothing into the global registry. It builds a fresh
-      `ShellRegistry::default()` holding one record for a test session.
-      To insert it, use the registry's test seams (`registry_tests.rs`
-      shows how a record is built without a real host).
-   3. It calls the `list_shells` path with a `SessionCtx` whose `shells`
-      is that registry, and asserts that the record's id appears.
-   4. Separately: `list_shells` may already have read `ctx.shells` before
-      this phase. If so, pick an executor function this phase converts
-      (`read_shell_screen`'s "no such shell" path, or `send_input`'s shell
-      resolution) whose result differs when the shell is only in the
-      context registry. Name the function you chose in the Update Log.
-      **The test must fail on the pre-phase tree.** Show it red first,
-      then green.
+4. **A test proves the executor reads the registry it was given.** The
+   function and the seams are chosen; do not look for others.
+   - `hosts_context_block(config)` (`knowledge/shell.rs`) becomes
+     `hosts_context_block(reg: &ShellRegistry, config: &Config)`.
+   - Add `hosts_context_block_counts_the_given_registry` to
+     `knowledge/shell_tests.rs`, beside `hosts_context_lists_local_then_each_host_with_live_shells`:
+     1. a fresh `ShellRegistry::default()`;
+     2. one record put in through the module's existing
+        `insert(&reg, index, owner, started_unix)` helper (`Owner` and
+        `NOW` are already in scope there);
+     3. a `Config` whose `hosts` holds one entry built with the existing
+        `host_entry(..)` helper;
+     4. assert that `hosts_context_block(&reg, &config)` contains
+        `local (1 shell)`.
+   - Its two callers in `src/daemon/prompt.rs` pass
+     `crate::shell::registry()` for now (08b2 changes them).
+   - **Red:** on the pre-phase tree the test does not compile
+     (wrong arity). Paste that compiler error line as the red evidence.
 5. **Docs.** None. The CLAUDE.md rows do not name the static.
 
 ## Statement of work
@@ -116,20 +117,42 @@ Update Log before you edit it.
 - `src/shell/mod.rs`, for `registry_lookup` only
 - `src/daemon/stream/conversation_helpers.rs`,
   `src/daemon/ghost/turn_helpers.rs`
-- `src/daemon/prompt.rs`, only if `hosts_context_block`'s signature
-  forces it
+- `src/daemon/prompt.rs`: its two `hosts_context_block` calls
 - This doc, the milestone README's 08b row, and `docs/dev/NEXT.md`
 
 **How to work.** Use the edit tools for every change.
-- **First edit, by turn 10:** the red test (rule 4). Run it, and confirm
-  it fails.
-- **Then convert file by file,** in the Facts order:
-  1. `dispatch_foreground.rs` first, the largest;
-  2. then `dispatch_background.rs`, `dispatch_send_input.rs`,
-     `ghost_exec_helpers.rs` / `ghost_remote.rs`, `file_ops/`, and
-     `knowledge/`;
-  3. then `registry_lookup`;
-  4. last, the two `SessionCtx::new` callers.
+- **A first run of this phase stalled:** 60 read-only turns and no edit,
+  surveying every file before touching one. Do not survey. The Facts list
+  is the survey.
+- **Edit 1, by turn 3:** change `registry_lookup`'s signature in
+  `src/shell/mod.rs` (rule 2). Then run `cargo build`. Its errors name the
+  callers to fix; fix them, passing the `SessionCtx`'s `shells` where the
+  caller has one, and `crate::shell::registry()` in `*_tests.rs`.
+- **Edit 2:** the red test plus `hosts_context_block`'s new parameter
+  (rule 4). Paste the red compile error first.
+- **Then one file at a time, in this order:**
+  1. `knowledge/shell_screen.rs`
+  2. `shell_input.rs`
+  3. `shell_watch.rs`
+  4. `file_ops/read.rs`
+  5. `file_ops/ops.rs`
+  6. `ghost_exec_helpers.rs`
+  7. `dispatch_send_input.rs`
+  8. `dispatch_background.rs`
+  9. `dispatch_foreground.rs`
+  10. the two `SessionCtx::new` callers
+
+  For each file:
+  1. find its sites with `grep -n 'shell::registry()' <file>`;
+  2. give the enclosing function a `reg: &ShellRegistry` parameter (or use
+     its `ctx.shells`);
+  3. `cargo build`, and fix the callers it names.
+- **The wrapper pattern.** Many public functions are a thin wrapper,
+  `X(...)`, that calls `X_in(crate::shell::registry(), ...)`. An example is
+  `read_shell_screen` → `read_shell_screen_in`. For those, make the
+  production caller call `X_in(ctx.shells, ...)`. Delete the wrapper if
+  nothing else calls it. If `*_tests.rs` still calls it, keep it as a
+  test-only wrapper under `#[cfg(test)]`.
 - After each signature change, `cargo build`'s error list is the work
   queue.
 - **Make a file edit at least every 10 turns.**
@@ -157,9 +180,11 @@ Update Log before you edit it.
       prints `1`.
 - [ ] `grep -n 'shell::registry()' src/daemon/stream/conversation_helpers.rs src/daemon/ghost/turn_helpers.rs`
       prints nothing.
-- [ ] The new test shows red, then green. Paste its red `test result:`
-      line from the pre-change run, then its green one:
-      `cargo test --lib <its name> 2>&1 | grep -E '^test result:'`.
+- [ ] Red, then green. Paste the red compile error for
+      `hosts_context_block_counts_the_given_registry` (the wrong arity,
+      before the signature change). Then paste the green result of
+      `cargo test --lib hosts_context_block_counts_the_given_registry 2>&1 | grep -E '^test result:'`,
+      which shows `ok. 1 passed`.
 - [ ] **All four gates pass.** Run each once, in four separate tool calls,
       each with `timeout_secs: 600`, exactly as:
       - `cargo fmt --all -- --check`
