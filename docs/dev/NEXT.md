@@ -9,7 +9,9 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 09a, layering-gate, not yet drafted. The PE decided the
+**Active phase:** M43 phase 09a, layering-gate
+([`phase-09a-layering-gate.md`](milestones/M43-architecture/phase-09a-layering-gate.md)),
+todo. The PE decided the
 08/09 design notes on 2026-11-30 (all recommendations:
 [`m43-daemon-state.md`](../design/m43-daemon-state.md),
 [`m43-module-layering.md`](../design/m43-module-layering.md)); the order is

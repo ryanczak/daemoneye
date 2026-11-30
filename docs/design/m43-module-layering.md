@@ -101,6 +101,7 @@ it. None is a trait or a callback, apart from one alternative in D4.
 | `cost → daemon::spend` | `record_under_lock` and the ledger move to `cost`. The daemon's spend gate (`cost_gate`) stays in `daemon::spend` and calls down. 08e then moves the ledger's instance into `DaemonState` |
 | `shell → daemon` | `InstanceLock` → L0 `instance`; `check_peer_identity` → `util` (or `ipc`); `PromptKind` → `shell`; `daemon::executor::sbx` (the pure parts) → `shell::sbx` |
 | `webhook ↔ daemon` | D3 |
+| `agents → runbook → memory → agents` (found while drafting 09a, 2026-11-30) | A three-module cycle through the knowledge unit: `agents::merge_runbook_ghost_config` takes a `Runbook`, and `memory::index::reconcile` calls `agents::list_agents()` to find the agent memory namespaces. Fix in 09f: `reconcile` finds the namespaces by listing `agents/*/memory/` under the config paths. That is a directory scan, and the namespace layout is the one `memory_dir_for_namespace` already owns. So `memory` no longer calls `agents` |
 
 ## 4. The gate
 
@@ -128,7 +129,7 @@ allowlist lines:
 | **09c** events | `crate::events`, with the re-export in `daemon::utils` | `bus`, `cost`, `scheduler`, `search`, `memory` → `daemon` (log side) |
 | **09d** metrics | `crate::metrics` (08 D4 (a)) | `memory`, `scripts`, `runbook`, `scheduler` → `daemon` (stats side) |
 | **09e** shell | instance lock, peer check, `PromptKind`, pure `sbx` | `shell → daemon` |
-| **09f** storage knots | `read_epochs` (the epoch file reader) into `memory`, `archive_file`, `bus`'s lock guard, `cost`'s ledger (and D4 if (b) or (c)) | the rest of `memory → daemon`, `bus → daemon`, `cost → daemon`, `search → daemon` |
+| **09f** storage knots | the `memory → agents` namespace listing, `read_epochs` (the epoch file reader) into `memory`, `archive_file`, `bus`'s lock guard, `cost`'s ledger (and D4 if (b) or (c)) | the rest of `memory → daemon`, `bus → daemon`, `cost → daemon`, `search → daemon` |
 | **09g** webhook | D3 | `webhook ↔ daemon` |
 
 When 09g lands, the allowlist is empty, apart from D4's knowledge unit if (a) is chosen; the layer table names that unit, not the allowlist. The A1 exit check is the gate
