@@ -4,7 +4,7 @@ use super::super::schema::{
     render_gemini, select_tools, tools_in_group,
 };
 use super::*;
-use crate::ai::FileCall;
+use crate::ai::{ArtifactCall, FileCall};
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -364,8 +364,18 @@ fn every_tool_dispatches_under_its_own_name() {
         let Some(ev) = dispatch_tool_event("tc_1", tool.name, &args, None) else {
             panic!("dispatch_tool_event returned None for '{}'", tool.name);
         };
-        let AiEvent::Tool(call) = ev else {
+        if tool.name == "run_terminal_command" {
+            assert!(
+                matches!(ev, AiEvent::ToolCall { .. }),
+                "run_terminal_command must dispatch to AiEvent::ToolCall, got: {ev:?}"
+            );
             continue;
+        }
+        let AiEvent::Tool(call) = ev else {
+            panic!(
+                "tool '{}' dispatched as {:?}, expected AiEvent::Tool",
+                tool.name, ev
+            );
         };
         assert!(
             !matches!(call.kind, CallKind::InvalidArgs { .. }),
@@ -528,16 +538,17 @@ fn create_agent_accepts_array_and_string_scripts() {
         None,
     );
     if let Some(AiEvent::Tool(PendingCall {
-        kind: CallKind::CreateAgent {
-            auto_approve_scripts,
-            ..
-        },
+        kind:
+            CallKind::Artifact(ArtifactCall::CreateAgent {
+                auto_approve_scripts,
+                ..
+            }),
         ..
     })) = ev_array
     {
         assert_eq!(auto_approve_scripts, vec!["a.sh"]);
     } else {
-        panic!("expected CallKind::CreateAgent from array input");
+        panic!("expected the CreateAgent variant from array input");
     }
 
     // As a JSON-encoded string
@@ -553,16 +564,17 @@ fn create_agent_accepts_array_and_string_scripts() {
         None,
     );
     if let Some(AiEvent::Tool(PendingCall {
-        kind: CallKind::CreateAgent {
-            auto_approve_scripts,
-            ..
-        },
+        kind:
+            CallKind::Artifact(ArtifactCall::CreateAgent {
+                auto_approve_scripts,
+                ..
+            }),
         ..
     })) = ev_string
     {
         assert_eq!(auto_approve_scripts, vec!["a.sh"]);
     } else {
-        panic!("expected CallKind::CreateAgent from string input");
+        panic!("expected the CreateAgent variant from string input");
     }
 
     // Omitted — defaults to empty
@@ -577,16 +589,17 @@ fn create_agent_accepts_array_and_string_scripts() {
         None,
     );
     if let Some(AiEvent::Tool(PendingCall {
-        kind: CallKind::CreateAgent {
-            auto_approve_scripts,
-            ..
-        },
+        kind:
+            CallKind::Artifact(ArtifactCall::CreateAgent {
+                auto_approve_scripts,
+                ..
+            }),
         ..
     })) = ev_omit
     {
         assert!(auto_approve_scripts.is_empty());
     } else {
-        panic!("expected CallKind::CreateAgent from omitted input");
+        panic!("expected the CreateAgent variant from omitted input");
     }
 }
 

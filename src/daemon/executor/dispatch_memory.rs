@@ -2,9 +2,10 @@
 //! A child module of `src/daemon/executor/mod.rs`.
 
 use super::*;
+use crate::ai::MemoryCall;
 
 pub(super) async fn dispatch<W>(
-    call: &PendingCall,
+    call: &MemoryCall,
     tx: &mut W,
     session_id: Option<&str>,
     artifact_ctx: &knowledge::ArtifactCtx<'_>,
@@ -13,12 +14,11 @@ pub(super) async fn dispatch<W>(
 where
     W: tokio::io::AsyncWriteExt + Unpin,
 {
-    match &call.kind {
-        CallKind::AddMemory {
+    match call {
+        MemoryCall::AddMemory {
             key,
             value,
             category,
-            ..
         } => Ok(ToolCallOutcome::Result(knowledge::add_memory(
             key,
             value,
@@ -26,7 +26,7 @@ where
             artifact_ctx,
         ))),
 
-        CallKind::UpdateMemory {
+        MemoryCall::UpdateMemory {
             key,
             category,
             body,
@@ -35,7 +35,6 @@ where
             summary,
             relates_to,
             expires,
-            ..
         } => Ok(ToolCallOutcome::Result(knowledge::update_memory(
             knowledge::UpdateMemoryRequest {
                 key,
@@ -51,11 +50,11 @@ where
             memory_namespaces,
         ))),
 
-        CallKind::DeleteMemory { key, category, .. } => Ok(ToolCallOutcome::Result(
+        MemoryCall::DeleteMemory { key, category } => Ok(ToolCallOutcome::Result(
             knowledge::delete_memory(key, category, session_id, memory_namespaces),
         )),
 
-        CallKind::ReadMemory { key, category, .. } => {
+        MemoryCall::ReadMemory { key, category } => {
             let key = key.clone();
             let category = category.clone();
             let namespaces: Vec<String> =
@@ -69,11 +68,11 @@ where
             ))
         }
 
-        CallKind::ListMemories { category, .. } => {
+        MemoryCall::ListMemories { category } => {
             knowledge::list_memories(category.as_deref(), memory_namespaces, tx).await
         }
 
-        CallKind::SearchRepository { query, kind, .. } => {
+        MemoryCall::SearchRepository { query, kind } => {
             let query = query.clone();
             let kind = kind.clone();
             let namespaces: Vec<String> = artifact_ctx
@@ -90,12 +89,11 @@ where
             ))
         }
 
-        CallKind::RecallContext {
+        MemoryCall::RecallContext {
             query,
             turn_start,
             turn_end,
             scope,
-            ..
         } => {
             let args = crate::daemon::context::recall::RecallArgs {
                 query: query.clone(),
@@ -112,11 +110,10 @@ where
             ))
         }
 
-        CallKind::AwaitAgentResult {
+        MemoryCall::AwaitAgentResult {
             job_id,
             agent_name,
             timeout_secs,
-            ..
         } => {
             crate::daemon::utils::with_keepalive(
                 tx,
@@ -124,11 +121,6 @@ where
             )
             .await?
         }
-
-        _ => anyhow::bail!(
-            "{} is not one of the memory and recall tools",
-            call.tool_name()
-        ),
     }
 }
 

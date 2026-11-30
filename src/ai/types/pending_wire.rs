@@ -1,7 +1,9 @@
 use serde_json::{Value, json};
 
 use super::wire::ToolCall;
-use super::{CallKind, FileCall, PendingCall, RunLogCall, ScheduleCall, ShellCall};
+use super::{
+    ArtifactCall, CallKind, FileCall, MemoryCall, PendingCall, RunLogCall, ScheduleCall, ShellCall,
+};
 
 /// Serialize a tool-call argument object, omitting entries whose value is
 /// JSON `null`. Optional parameters the model did not pass must not be
@@ -59,22 +61,22 @@ impl PendingCall {
                 "tz": tz,
             }),
             CallKind::Schedule(ScheduleCall::ListSchedules { .. })
-            | CallKind::ListScripts { .. }
-            | CallKind::ListRunbooks { .. }
-            | CallKind::ListAgents { .. }
+            | CallKind::Artifact(ArtifactCall::ListScripts { .. })
+            | CallKind::Artifact(ArtifactCall::ListRunbooks { .. })
+            | CallKind::Artifact(ArtifactCall::ListAgents { .. })
             | CallKind::InvalidArgs { .. } => json!({}),
             CallKind::LoadTools { groups, .. } => json!({ "groups": groups }),
             CallKind::Schedule(ScheduleCall::CancelSchedule { job_id, .. })
             | CallKind::Schedule(ScheduleCall::DeleteSchedule { job_id, .. }) => {
                 json!({ "id": job_id })
             }
-            CallKind::WriteScript {
+            CallKind::Artifact(ArtifactCall::WriteScript {
                 script_name,
                 content,
                 ..
-            } => json!({ "script_name": script_name, "content": content }),
-            CallKind::ReadScript { script_name, .. }
-            | CallKind::DeleteScript { script_name, .. } => {
+            }) => json!({ "script_name": script_name, "content": content }),
+            CallKind::Artifact(ArtifactCall::ReadScript { script_name, .. })
+            | CallKind::Artifact(ArtifactCall::DeleteScript { script_name, .. }) => {
                 json!({ "script_name": script_name })
             }
             CallKind::File(FileCall::ReadFile {
@@ -109,13 +111,15 @@ impl PendingCall {
                 "host": host,
                 "sudo": sudo,
             }),
-            CallKind::WriteRunbook { name, content, .. } => {
+            CallKind::Artifact(ArtifactCall::WriteRunbook { name, content, .. }) => {
                 json!({ "name": name, "content": content })
             }
-            CallKind::DeleteRunbook { name, .. }
-            | CallKind::ReadRunbook { name, .. }
-            | CallKind::ReadAgent { name, .. }
-            | CallKind::DeleteAgent { name, .. } => json!({ "name": name }),
+            CallKind::Artifact(ArtifactCall::DeleteRunbook { name, .. })
+            | CallKind::Artifact(ArtifactCall::ReadRunbook { name, .. })
+            | CallKind::Artifact(ArtifactCall::ReadAgent { name, .. })
+            | CallKind::Artifact(ArtifactCall::DeleteAgent { name, .. }) => {
+                json!({ "name": name })
+            }
             CallKind::RunLog(RunLogCall::RunLogTail { run_id, limit, .. }) => {
                 json!({ "run_id": run_id, "limit": limit })
             }
@@ -134,13 +138,13 @@ impl PendingCall {
 
     fn knowledge_arguments_value(&self) -> Option<Value> {
         let v = match &self.kind {
-            CallKind::AddMemory {
+            CallKind::Memory(MemoryCall::AddMemory {
                 key,
                 value,
                 category,
                 ..
-            } => json!({ "key": key, "value": value, "category": category }),
-            CallKind::UpdateMemory {
+            }) => json!({ "key": key, "value": value, "category": category }),
+            CallKind::Memory(MemoryCall::UpdateMemory {
                 key,
                 category,
                 body,
@@ -150,7 +154,7 @@ impl PendingCall {
                 relates_to,
                 expires,
                 ..
-            } => json!({
+            }) => json!({
                 "key": key,
                 "category": category,
                 "body": body,
@@ -160,21 +164,23 @@ impl PendingCall {
                 "relates_to": relates_to,
                 "expires": expires,
             }),
-            CallKind::DeleteMemory { key, category, .. }
-            | CallKind::ReadMemory { key, category, .. } => {
+            CallKind::Memory(MemoryCall::DeleteMemory { key, category, .. })
+            | CallKind::Memory(MemoryCall::ReadMemory { key, category, .. }) => {
                 json!({ "key": key, "category": category })
             }
-            CallKind::ListMemories { category, .. } => json!({ "category": category }),
-            CallKind::SearchRepository { query, kind, .. } => {
+            CallKind::Memory(MemoryCall::ListMemories { category, .. }) => {
+                json!({ "category": category })
+            }
+            CallKind::Memory(MemoryCall::SearchRepository { query, kind, .. }) => {
                 json!({ "query": query, "kind": kind })
             }
-            CallKind::RecallContext {
+            CallKind::Memory(MemoryCall::RecallContext {
                 query,
                 turn_start,
                 turn_end,
                 scope,
                 ..
-            } => json!({
+            }) => json!({
                 "query": query,
                 "turn_start": turn_start,
                 "turn_end": turn_end,
@@ -192,7 +198,7 @@ impl PendingCall {
                 "agent": agent,
                 "host": host,
             }),
-            CallKind::CreateAgent {
+            CallKind::Artifact(ArtifactCall::CreateAgent {
                 name,
                 description,
                 prompt,
@@ -202,7 +208,7 @@ impl PendingCall {
                 auto_approve_read_only,
                 auto_approve_scripts,
                 ..
-            } => json!({
+            }) => json!({
                 "name": name,
                 "description": description,
                 "prompt": prompt,
@@ -212,12 +218,12 @@ impl PendingCall {
                 "auto_approve_read_only": auto_approve_read_only,
                 "auto_approve_scripts": auto_approve_scripts,
             }),
-            CallKind::AwaitAgentResult {
+            CallKind::Memory(MemoryCall::AwaitAgentResult {
                 job_id,
                 agent_name,
                 timeout_secs,
                 ..
-            } => json!({
+            }) => json!({
                 "job_id": job_id,
                 "agent_name": agent_name,
                 "timeout_secs": timeout_secs,

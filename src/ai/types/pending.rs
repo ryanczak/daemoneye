@@ -154,62 +154,12 @@ pub enum ShellCall {
     },
 }
 
-/// One tool's arguments: a variant per AI tool, carrying only its own fields.
+/// The memory and recall tools: `add_memory`, `update_memory`,
+/// `delete_memory`, `read_memory`, `list_memories`, `search_repository`,
+/// `recall_context`, `await_agent_result`.
+/// Dispatched by `src/daemon/executor/dispatch_memory.rs`.
 #[derive(Debug)]
-pub enum CallKind {
-    Foreground {
-        cmd: String,
-        shell: Option<String>,
-        host: Option<String>,
-        timeout_secs: Option<u64>,
-        /// `run_terminal_command(interactive: true)` (03e): take the launch
-        /// path — type the command, return the settled screen — instead of
-        /// waiting on the command. Only `Foreground` carries it.
-        interactive: bool,
-    },
-    Background {
-        cmd: String,
-        host: Option<String>,
-    },
-    /// The schedule tools — see [`ScheduleCall`].
-    Schedule(ScheduleCall),
-    /// A call to a known tool whose arguments failed schema validation
-    /// (M27 phase-07d, F10). The raw arguments are kept so history shows the
-    /// call exactly as the model made it; the executor returns the listed
-    /// mistakes as the tool result and runs nothing.
-    InvalidArgs {
-        name: &'static str,
-        arguments: String,
-        error: String,
-    },
-    /// Load a deferred group of tools into the active set for this session.
-    LoadTools {
-        groups: Vec<String>,
-    },
-    WriteScript {
-        script_name: String,
-        content: String,
-    },
-    ListScripts {},
-    ReadScript {
-        script_name: String,
-    },
-    DeleteScript {
-        script_name: String,
-    },
-    /// The file tools — see [`FileCall`].
-    File(FileCall),
-    WriteRunbook {
-        name: String,
-        content: String,
-    },
-    DeleteRunbook {
-        name: String,
-    },
-    ReadRunbook {
-        name: String,
-    },
-    ListRunbooks {},
+pub enum MemoryCall {
     AddMemory {
         key: String,
         value: String,
@@ -246,6 +196,100 @@ pub enum CallKind {
         turn_end: Option<u32>,
         scope: Option<String>,
     },
+    /// Wait for a spawned agent ghost shell to complete and return its result.
+    AwaitAgentResult {
+        job_id: String,
+        agent_name: String,
+        timeout_secs: u64,
+    },
+}
+
+/// The script, runbook and agent tools: `write_script`, `list_scripts`,
+/// `read_script`, `delete_script`, `write_runbook`, `delete_runbook`,
+/// `read_runbook`, `list_runbooks`, `create_agent`, `read_agent`,
+/// `list_agents`, `delete_agent`.
+/// Dispatched by `src/daemon/executor/dispatch_artifacts.rs`.
+#[derive(Debug)]
+pub enum ArtifactCall {
+    WriteScript {
+        script_name: String,
+        content: String,
+    },
+    ListScripts {},
+    ReadScript {
+        script_name: String,
+    },
+    DeleteScript {
+        script_name: String,
+    },
+    WriteRunbook {
+        name: String,
+        content: String,
+    },
+    DeleteRunbook {
+        name: String,
+    },
+    ReadRunbook {
+        name: String,
+    },
+    ListRunbooks {},
+    CreateAgent {
+        name: String,
+        description: String,
+        prompt: String,
+        model: Option<String>,
+        memory_namespace: String,
+        max_turns: Option<u32>,
+        auto_approve_read_only: bool,
+        auto_approve_scripts: Vec<String>,
+    },
+    ReadAgent {
+        name: String,
+    },
+    ListAgents {},
+    DeleteAgent {
+        name: String,
+    },
+}
+
+/// One tool's arguments: a variant per AI tool, carrying only its own fields.
+#[derive(Debug)]
+pub enum CallKind {
+    Foreground {
+        cmd: String,
+        shell: Option<String>,
+        host: Option<String>,
+        timeout_secs: Option<u64>,
+        /// `run_terminal_command(interactive: true)` (03e): take the launch
+        /// path — type the command, return the settled screen — instead of
+        /// waiting on the command. Only `Foreground` carries it.
+        interactive: bool,
+    },
+    Background {
+        cmd: String,
+        host: Option<String>,
+    },
+    /// The schedule tools — see [`ScheduleCall`].
+    Schedule(ScheduleCall),
+    /// A call to a known tool whose arguments failed schema validation
+    /// (M27 phase-07d, F10). The raw arguments are kept so history shows the
+    /// call exactly as the model made it; the executor returns the listed
+    /// mistakes as the tool result and runs nothing.
+    InvalidArgs {
+        name: &'static str,
+        arguments: String,
+        error: String,
+    },
+    /// Load a deferred group of tools into the active set for this session.
+    LoadTools {
+        groups: Vec<String>,
+    },
+    /// The script, runbook and agent tools — see [`ArtifactCall`].
+    Artifact(ArtifactCall),
+    /// The file tools — see [`FileCall`].
+    File(FileCall),
+    /// The memory and recall tools — see [`MemoryCall`].
+    Memory(MemoryCall),
     GetShellContext {},
     /// Spawn an autonomous Ghost Shell session in the background.
     SpawnGhost {
@@ -258,33 +302,6 @@ pub enum CallKind {
         /// Host the specialist's commands run on, overriding the runbook's
         /// `ssh_target`: a configured `[hosts]` key or `"local"`.
         host: Option<String>,
-    },
-    /// Create or update a named agent config.
-    CreateAgent {
-        name: String,
-        description: String,
-        prompt: String,
-        model: Option<String>,
-        memory_namespace: String,
-        max_turns: Option<u32>,
-        auto_approve_read_only: bool,
-        auto_approve_scripts: Vec<String>,
-    },
-    /// Read a named agent config.
-    ReadAgent {
-        name: String,
-    },
-    /// List all named agents.
-    ListAgents {},
-    /// Delete a named agent.
-    DeleteAgent {
-        name: String,
-    },
-    /// Wait for a spawned agent ghost shell to complete and return its result.
-    AwaitAgentResult {
-        job_id: String,
-        agent_name: String,
-        timeout_secs: u64,
     },
     /// The run-log tools — see [`RunLogCall`].
     RunLog(RunLogCall),
@@ -329,23 +346,25 @@ impl PendingCall {
             self.kind,
             CallKind::Schedule(ScheduleCall::CancelSchedule { .. })
                 | CallKind::Schedule(ScheduleCall::DeleteSchedule { .. })
-                | CallKind::ReadScript { .. }
+                | CallKind::Artifact(ArtifactCall::ReadScript { .. })
                 | CallKind::Shell(ShellCall::WatchShell { .. })
                 | CallKind::File(FileCall::ReadFile { .. })
-                | CallKind::ReadRunbook { .. }
-                | CallKind::AddMemory { .. }
-                | CallKind::UpdateMemory { .. }
-                | CallKind::DeleteMemory { .. }
-                | CallKind::ReadMemory { .. }
-                | CallKind::ListMemories { .. }
-                | CallKind::SearchRepository { .. }
-                | CallKind::RecallContext { .. }
+                | CallKind::Artifact(ArtifactCall::ReadRunbook { .. })
+                | CallKind::Memory(
+                    MemoryCall::AddMemory { .. }
+                        | MemoryCall::UpdateMemory { .. }
+                        | MemoryCall::DeleteMemory { .. }
+                        | MemoryCall::ReadMemory { .. }
+                        | MemoryCall::ListMemories { .. }
+                        | MemoryCall::SearchRepository { .. }
+                        | MemoryCall::RecallContext { .. }
+                        | MemoryCall::AwaitAgentResult { .. },
+                )
                 | CallKind::GetShellContext { .. }
                 | CallKind::Shell(_)
                 | CallKind::SpawnGhost { .. }
-                | CallKind::ReadAgent { .. }
-                | CallKind::ListAgents { .. }
-                | CallKind::AwaitAgentResult { .. }
+                | CallKind::Artifact(ArtifactCall::ReadAgent { .. })
+                | CallKind::Artifact(ArtifactCall::ListAgents { .. })
                 | CallKind::OpenShell { .. }
                 | CallKind::LoadTools { .. }
                 | CallKind::RunLog(_)
@@ -361,37 +380,37 @@ impl PendingCall {
             CallKind::Schedule(ScheduleCall::CancelSchedule { .. }) => "cancel_schedule",
             CallKind::Schedule(ScheduleCall::DeleteSchedule { .. }) => "delete_schedule",
             CallKind::LoadTools { .. } => "load_tools",
-            CallKind::WriteScript { .. } => "write_script",
-            CallKind::ListScripts { .. } => "list_scripts",
-            CallKind::ReadScript { .. } => "read_script",
-            CallKind::DeleteScript { .. } => "delete_script",
+            CallKind::Artifact(ArtifactCall::WriteScript { .. }) => "write_script",
+            CallKind::Artifact(ArtifactCall::ListScripts { .. }) => "list_scripts",
+            CallKind::Artifact(ArtifactCall::ReadScript { .. }) => "read_script",
+            CallKind::Artifact(ArtifactCall::DeleteScript { .. }) => "delete_script",
             CallKind::Shell(ShellCall::WatchShell { .. }) => "watch_shell",
             CallKind::SendInput { .. } => "send_input",
             CallKind::Shell(ShellCall::ListShellLogs { .. }) => "list_shell_logs",
             CallKind::Shell(ShellCall::ReadShellLog { .. }) => "read_shell_log",
             CallKind::File(FileCall::ReadFile { .. }) => "read_file",
             CallKind::File(FileCall::EditFile { .. }) => "edit_file",
-            CallKind::WriteRunbook { .. } => "write_runbook",
-            CallKind::DeleteRunbook { .. } => "delete_runbook",
-            CallKind::ReadRunbook { .. } => "read_runbook",
-            CallKind::ListRunbooks { .. } => "list_runbooks",
-            CallKind::AddMemory { .. } => "add_memory",
-            CallKind::UpdateMemory { .. } => "update_memory",
-            CallKind::DeleteMemory { .. } => "delete_memory",
-            CallKind::ReadMemory { .. } => "read_memory",
-            CallKind::ListMemories { .. } => "list_memories",
-            CallKind::SearchRepository { .. } => "search_repository",
-            CallKind::RecallContext { .. } => "recall_context",
+            CallKind::Artifact(ArtifactCall::WriteRunbook { .. }) => "write_runbook",
+            CallKind::Artifact(ArtifactCall::DeleteRunbook { .. }) => "delete_runbook",
+            CallKind::Artifact(ArtifactCall::ReadRunbook { .. }) => "read_runbook",
+            CallKind::Artifact(ArtifactCall::ListRunbooks { .. }) => "list_runbooks",
+            CallKind::Memory(MemoryCall::AddMemory { .. }) => "add_memory",
+            CallKind::Memory(MemoryCall::UpdateMemory { .. }) => "update_memory",
+            CallKind::Memory(MemoryCall::DeleteMemory { .. }) => "delete_memory",
+            CallKind::Memory(MemoryCall::ReadMemory { .. }) => "read_memory",
+            CallKind::Memory(MemoryCall::ListMemories { .. }) => "list_memories",
+            CallKind::Memory(MemoryCall::SearchRepository { .. }) => "search_repository",
+            CallKind::Memory(MemoryCall::RecallContext { .. }) => "recall_context",
+            CallKind::Memory(MemoryCall::AwaitAgentResult { .. }) => "await_agent_result",
             CallKind::GetShellContext { .. } => "get_shell_context",
             CallKind::Shell(ShellCall::ListShells { .. }) => "list_shells",
             CallKind::OpenShell { .. } => "open_shell",
             CallKind::Shell(ShellCall::CloseShell { .. }) => "close_shell",
             CallKind::SpawnGhost { .. } => "spawn_ghost_shell",
-            CallKind::CreateAgent { .. } => "create_agent",
-            CallKind::ReadAgent { .. } => "read_agent",
-            CallKind::ListAgents { .. } => "list_agents",
-            CallKind::DeleteAgent { .. } => "delete_agent",
-            CallKind::AwaitAgentResult { .. } => "await_agent_result",
+            CallKind::Artifact(ArtifactCall::CreateAgent { .. }) => "create_agent",
+            CallKind::Artifact(ArtifactCall::ReadAgent { .. }) => "read_agent",
+            CallKind::Artifact(ArtifactCall::ListAgents { .. }) => "list_agents",
+            CallKind::Artifact(ArtifactCall::DeleteAgent { .. }) => "delete_agent",
             CallKind::Shell(ShellCall::ReadShell { .. }) => "read_shell",
             CallKind::Shell(ShellCall::ReadShellScreen { .. }) => "read_shell_screen",
             CallKind::Shell(ShellCall::FindInShells { .. }) => "find_in_shells",
@@ -473,65 +492,65 @@ mod tests {
             PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                kind: CallKind::ReadScript {
+                kind: CallKind::Artifact(ArtifactCall::ReadScript {
                     script_name: "s.sh".to_string(),
-                },
+                }),
             },
             mk_read_file("/etc/hosts"),
             PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                kind: CallKind::ReadRunbook {
+                kind: CallKind::Artifact(ArtifactCall::ReadRunbook {
                     name: "rb".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                kind: CallKind::AddMemory {
+                kind: CallKind::Memory(MemoryCall::AddMemory {
                     key: "k".to_string(),
                     value: "v".to_string(),
                     category: "knowledge".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                kind: CallKind::DeleteMemory {
+                kind: CallKind::Memory(MemoryCall::DeleteMemory {
                     key: "k".to_string(),
                     category: "knowledge".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                kind: CallKind::ReadMemory {
+                kind: CallKind::Memory(MemoryCall::ReadMemory {
                     key: "k".to_string(),
                     category: "knowledge".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                kind: CallKind::ListMemories { category: None },
+                kind: CallKind::Memory(MemoryCall::ListMemories { category: None }),
             },
             PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                kind: CallKind::SearchRepository {
+                kind: CallKind::Memory(MemoryCall::SearchRepository {
                     query: "alert".to_string(),
                     kind: "all".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                kind: CallKind::RecallContext {
+                kind: CallKind::Memory(MemoryCall::RecallContext {
                     query: None,
                     turn_start: None,
                     turn_end: None,
                     scope: None,
-                },
+                }),
             },
             PendingCall {
                 id: "x".to_string(),
@@ -596,10 +615,10 @@ mod tests {
             PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                kind: CallKind::WriteScript {
+                kind: CallKind::Artifact(ArtifactCall::WriteScript {
                     script_name: "check.sh".to_string(),
                     content: "#!/bin/bash".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: "x".to_string(),
@@ -670,10 +689,10 @@ mod tests {
         let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            kind: CallKind::SearchRepository {
+            kind: CallKind::Memory(MemoryCall::SearchRepository {
                 query: long_query,
                 kind: "all".to_string(),
-            },
+            }),
         };
         let s = call.summary();
         // Should be truncated to 40 chars of query inside quotes.
@@ -687,10 +706,10 @@ mod tests {
         let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            kind: CallKind::ReadMemory {
+            kind: CallKind::Memory(MemoryCall::ReadMemory {
                 key: "api-key".to_string(),
                 category: "knowledge".to_string(),
-            },
+            }),
         };
         assert_eq!(call.summary(), "knowledge/api-key");
     }
@@ -703,10 +722,10 @@ mod tests {
         let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            kind: CallKind::SearchRepository {
+            kind: CallKind::Memory(MemoryCall::SearchRepository {
                 query,
                 kind: "all".to_string(),
-            },
+            }),
         };
         let s = call.summary();
         let inner = s
@@ -727,10 +746,10 @@ mod tests {
         let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            kind: CallKind::SearchRepository {
+            kind: CallKind::Memory(MemoryCall::SearchRepository {
                 query: ascii,
                 kind: "all".to_string(),
-            },
+            }),
         };
         let s = call.summary();
         assert_eq!(s, format!("\"{}\"", "a".repeat(40)));
@@ -786,7 +805,7 @@ mod tests {
         let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            kind: CallKind::ListMemories { category: None },
+            kind: CallKind::Memory(MemoryCall::ListMemories { category: None }),
         };
         assert_eq!(call.summary(), "all");
     }
@@ -796,9 +815,9 @@ mod tests {
         let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            kind: CallKind::ListMemories {
+            kind: CallKind::Memory(MemoryCall::ListMemories {
                 category: Some("incident".to_string()),
-            },
+            }),
         };
         assert_eq!(call.summary(), "incident");
     }
@@ -1062,29 +1081,29 @@ mod tests {
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::WriteScript {
+                kind: CallKind::Artifact(ArtifactCall::WriteScript {
                     script_name: "s.sh".to_string(),
                     content: "#!/bin/sh".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::ListScripts {},
+                kind: CallKind::Artifact(ArtifactCall::ListScripts {}),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::ReadScript {
+                kind: CallKind::Artifact(ArtifactCall::ReadScript {
                     script_name: "s.sh".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::DeleteScript {
+                kind: CallKind::Artifact(ArtifactCall::DeleteScript {
                     script_name: "s.sh".to_string(),
-                },
+                }),
             },
             mk_read_file("/etc/hosts"),
             PendingCall {
@@ -1104,43 +1123,43 @@ mod tests {
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::WriteRunbook {
+                kind: CallKind::Artifact(ArtifactCall::WriteRunbook {
                     name: "rb".to_string(),
                     content: "# RB".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::DeleteRunbook {
+                kind: CallKind::Artifact(ArtifactCall::DeleteRunbook {
                     name: "rb".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::ReadRunbook {
+                kind: CallKind::Artifact(ArtifactCall::ReadRunbook {
                     name: "rb".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::ListRunbooks {},
+                kind: CallKind::Artifact(ArtifactCall::ListRunbooks {}),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::AddMemory {
+                kind: CallKind::Memory(MemoryCall::AddMemory {
                     key: "k".to_string(),
                     value: "v".to_string(),
                     category: "knowledge".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::UpdateMemory {
+                kind: CallKind::Memory(MemoryCall::UpdateMemory {
                     key: "k".to_string(),
                     category: "knowledge".to_string(),
                     body: None,
@@ -1149,46 +1168,46 @@ mod tests {
                     summary: None,
                     relates_to: None,
                     expires: None,
-                },
+                }),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::DeleteMemory {
+                kind: CallKind::Memory(MemoryCall::DeleteMemory {
                     key: "k".to_string(),
                     category: "knowledge".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::ReadMemory {
+                kind: CallKind::Memory(MemoryCall::ReadMemory {
                     key: "k".to_string(),
                     category: "knowledge".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::ListMemories { category: None },
+                kind: CallKind::Memory(MemoryCall::ListMemories { category: None }),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::SearchRepository {
+                kind: CallKind::Memory(MemoryCall::SearchRepository {
                     query: "q".to_string(),
                     kind: "all".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::RecallContext {
+                kind: CallKind::Memory(MemoryCall::RecallContext {
                     query: None,
                     turn_start: None,
                     turn_end: None,
                     scope: None,
-                },
+                }),
             },
             PendingCall {
                 id: x(),
@@ -1213,7 +1232,7 @@ mod tests {
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::CreateAgent {
+                kind: CallKind::Artifact(ArtifactCall::CreateAgent {
                     name: "a".to_string(),
                     description: "d".to_string(),
                     prompt: "p".to_string(),
@@ -1222,35 +1241,35 @@ mod tests {
                     max_turns: None,
                     auto_approve_read_only: false,
                     auto_approve_scripts: vec![],
-                },
+                }),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::ReadAgent {
+                kind: CallKind::Artifact(ArtifactCall::ReadAgent {
                     name: "a".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::ListAgents {},
+                kind: CallKind::Artifact(ArtifactCall::ListAgents {}),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::DeleteAgent {
+                kind: CallKind::Artifact(ArtifactCall::DeleteAgent {
                     name: "a".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::AwaitAgentResult {
+                kind: CallKind::Memory(MemoryCall::AwaitAgentResult {
                     job_id: "j".to_string(),
                     agent_name: "a".to_string(),
                     timeout_secs: 30,
-                },
+                }),
             },
             mk_read_shell(None, None),
             PendingCall {

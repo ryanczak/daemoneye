@@ -11,7 +11,7 @@ M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
 **Active phase:** M43 phase 05c, call-families-2
 ([`phase-05c-call-families-2.md`](milestones/M43-architecture/phase-05c-call-families-2.md)),
-todo.
+in-progress.
 Phase 05b, call-families
 ([`phase-05b-call-families.md`](milestones/M43-architecture/phase-05b-call-families.md)),
 is done (approved_first_try).

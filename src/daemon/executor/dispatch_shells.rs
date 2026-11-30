@@ -6,7 +6,6 @@ use crate::ai::ShellCall;
 
 pub(super) async fn dispatch<W>(
     shells_call: &ShellCall,
-    _call: &PendingCall,
     tx: &mut W,
     session_id: Option<&str>,
     shells: &crate::shell::ShellRegistry,

@@ -1,5 +1,6 @@
 use crate::ai::types::{
-    AiEvent, CallKind, FileCall, PendingCall, RunLogCall, ScheduleCall, ShellCall,
+    AiEvent, ArtifactCall, CallKind, FileCall, MemoryCall, PendingCall, RunLogCall, ScheduleCall,
+    ShellCall,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -527,7 +528,7 @@ impl ToolArgs for UpdateMemoryArgs {
         AiEvent::Tool(PendingCall {
             id: id.to_string(),
             thought_signature: ts,
-            kind: CallKind::UpdateMemory {
+            kind: CallKind::Memory(MemoryCall::UpdateMemory {
                 key: self.key,
                 category: self.category,
                 body: self.body,
@@ -536,7 +537,7 @@ impl ToolArgs for UpdateMemoryArgs {
                 summary: self.summary,
                 relates_to: self.relates_to.as_ref().and_then(extract_string_vec),
                 expires: self.expires,
-            },
+            }),
         })
     }
 }
@@ -546,7 +547,7 @@ impl ToolArgs for CreateAgentArgs {
         AiEvent::Tool(PendingCall {
             id: id.to_string(),
             thought_signature: ts,
-            kind: CallKind::CreateAgent {
+            kind: CallKind::Artifact(ArtifactCall::CreateAgent {
                 name: self.name,
                 description: self.description,
                 prompt: self.prompt,
@@ -559,7 +560,7 @@ impl ToolArgs for CreateAgentArgs {
                     .as_ref()
                     .and_then(extract_string_vec)
                     .unwrap_or_default(),
-            },
+            }),
         })
     }
 }
@@ -583,9 +584,9 @@ impl_tool_args!(ScheduleCommandArgs => Schedule(ScheduleCall::ScheduleCommand) {
     cron,
     tz,
 });
-impl_tool_args!(WriteScriptArgs => WriteScript { script_name, content });
-impl_tool_args!(ReadScriptArgs => ReadScript { script_name });
-impl_tool_args!(DeleteScriptArgs => DeleteScript { script_name });
+impl_tool_args!(WriteScriptArgs => Artifact(ArtifactCall::WriteScript) { script_name, content });
+impl_tool_args!(ReadScriptArgs => Artifact(ArtifactCall::ReadScript) { script_name });
+impl_tool_args!(DeleteScriptArgs => Artifact(ArtifactCall::DeleteScript) { script_name });
 impl_tool_args!(ReadFileArgs => File(FileCall::ReadFile) { path, offset, limit, pattern, host });
 impl_tool_args!(ReadShellArgs => Shell(ShellCall::ReadShell) { shell, lines, since_command, filter });
 impl_tool_args!(ReadShellScreenArgs => Shell(ShellCall::ReadShellScreen) {
@@ -616,20 +617,20 @@ impl_tool_args!(EditFileArgs => File(FileCall::EditFile) {
     host,
     sudo,
 });
-impl_tool_args!(WriteRunbookArgs => WriteRunbook { name, content });
-impl_tool_args!(ReadRunbookArgs => ReadRunbook { name });
+impl_tool_args!(WriteRunbookArgs => Artifact(ArtifactCall::WriteRunbook) { name, content });
+impl_tool_args!(ReadRunbookArgs => Artifact(ArtifactCall::ReadRunbook) { name });
 impl_tool_args!(RunLogTailArgs => RunLog(RunLogCall::RunLogTail) { run_id, limit });
 impl_tool_args!(RunLogSearchArgs => RunLog(RunLogCall::RunLogSearch) { run_id, query, limit });
 impl_tool_args!(GetTurnArgs => RunLog(RunLogCall::GetTurn) { run_id, turn });
-impl_tool_args!(AddMemoryArgs => AddMemory { key, value, category });
-impl_tool_args!(DeleteMemoryArgs => DeleteMemory { key, category });
-impl_tool_args!(ReadMemoryArgs => ReadMemory { key, category });
-impl_tool_args!(ListMemoriesArgs => ListMemories { category });
-impl_tool_args!(SearchRepositoryArgs => SearchRepository { query, kind });
-impl_tool_args!(RecallContextArgs => RecallContext { query, turn_start, turn_end, scope });
+impl_tool_args!(AddMemoryArgs => Memory(MemoryCall::AddMemory) { key, value, category });
+impl_tool_args!(DeleteMemoryArgs => Memory(MemoryCall::DeleteMemory) { key, category });
+impl_tool_args!(ReadMemoryArgs => Memory(MemoryCall::ReadMemory) { key, category });
+impl_tool_args!(ListMemoriesArgs => Memory(MemoryCall::ListMemories) { category });
+impl_tool_args!(SearchRepositoryArgs => Memory(MemoryCall::SearchRepository) { query, kind });
+impl_tool_args!(RecallContextArgs => Memory(MemoryCall::RecallContext) { query, turn_start, turn_end, scope });
 impl_tool_args!(SpawnGhostArgs => SpawnGhost { runbook, message, agent, host });
-impl_tool_args!(ReadAgentArgs => ReadAgent { name });
-impl_tool_args!(AwaitAgentResultArgs => AwaitAgentResult { job_id, agent_name, timeout_secs });
+impl_tool_args!(ReadAgentArgs => Artifact(ArtifactCall::ReadAgent) { name });
+impl_tool_args!(AwaitAgentResultArgs => Memory(MemoryCall::AwaitAgentResult) { job_id, agent_name, timeout_secs });
 
 #[cfg(test)]
 mod args_tests {

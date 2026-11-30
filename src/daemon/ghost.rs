@@ -765,7 +765,7 @@ fn cancel_stage(run_id: &crate::daemon::run::RunId) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::FileCall;
+    use crate::ai::{FileCall, MemoryCall};
 
     /// F9: a ghost is background-only, so a tool call asking for the
     /// interactive launch path is refused as invalid args with the reason —
@@ -837,11 +837,11 @@ mod tests {
         let add_mem = turn::ghost_event_to_pending_call(AiEvent::Tool(PendingCall {
             id: "tc_mem".into(),
             thought_signature: None,
-            kind: CallKind::AddMemory {
+            kind: CallKind::Memory(MemoryCall::AddMemory {
                 key: "followup".into(),
                 value: "disk cleaned".into(),
                 category: "incident".into(),
-            },
+            }),
         }))
         .expect("AddMemory must be collected in ghost turns (required by wrap-up prompt)");
         assert_eq!(add_mem.tool_name(), "add_memory");
@@ -849,10 +849,10 @@ mod tests {
         let del_mem = turn::ghost_event_to_pending_call(AiEvent::Tool(PendingCall {
             id: "tc_del".into(),
             thought_signature: None,
-            kind: CallKind::DeleteMemory {
+            kind: CallKind::Memory(MemoryCall::DeleteMemory {
                 key: "old".into(),
                 category: "incident".into(),
-            },
+            }),
         }))
         .expect("DeleteMemory must be collected in ghost turns");
         assert_eq!(del_mem.tool_name(), "delete_memory");

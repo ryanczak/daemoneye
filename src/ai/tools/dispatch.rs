@@ -1,7 +1,7 @@
 use super::args::*;
 use super::schema::{ParamTy, ToolDef};
 use crate::ai::tools::defs::TOOLS;
-use crate::ai::types::{AiEvent, CallKind, PendingCall, ScheduleCall};
+use crate::ai::types::{AiEvent, ArtifactCall, CallKind, PendingCall, ScheduleCall};
 use serde_json::Value;
 
 // ---------------------------------------------------------------------------
@@ -34,12 +34,12 @@ pub fn dispatch_tool_event(
         "list_scripts" => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),
             thought_signature: ts,
-            kind: CallKind::ListScripts {},
+            kind: CallKind::Artifact(ArtifactCall::ListScripts {}),
         })),
         "list_runbooks" => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),
             thought_signature: ts,
-            kind: CallKind::ListRunbooks {},
+            kind: CallKind::Artifact(ArtifactCall::ListRunbooks {}),
         })),
         "get_shell_context" => dispatch::<GetShellContextArgs>(id, args, ts),
         "list_shells" => dispatch::<ListShellsArgs>(id, args, ts),
@@ -71,7 +71,7 @@ pub fn dispatch_tool_event(
         "delete_runbook" => runbook_name_event(args, ts, |nm, t| PendingCall {
             id: id.to_string(),
             thought_signature: t,
-            kind: CallKind::DeleteRunbook { name: nm },
+            kind: CallKind::Artifact(ArtifactCall::DeleteRunbook { name: nm }),
         }),
         "read_runbook" => dispatch::<ReadRunbookArgs>(id, args, ts),
         "run_log_tail" => dispatch::<RunLogTailArgs>(id, args, ts),
@@ -90,12 +90,12 @@ pub fn dispatch_tool_event(
         "list_agents" => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),
             thought_signature: ts,
-            kind: CallKind::ListAgents {},
+            kind: CallKind::Artifact(ArtifactCall::ListAgents {}),
         })),
         "delete_agent" => runbook_name_event(args, ts, |nm, t| PendingCall {
             id: id.to_string(),
             thought_signature: t,
-            kind: CallKind::DeleteAgent { name: nm },
+            kind: CallKind::Artifact(ArtifactCall::DeleteAgent { name: nm }),
         }),
         "await_agent_result" => dispatch::<AwaitAgentResultArgs>(id, args, ts),
         _ => None,

@@ -1,7 +1,7 @@
 # Phase 05c — call-families-2: the memory and artifacts families become sub-enums of `CallKind`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 05b (done)
 **Estimated diff:** about +300 / −250 lines
@@ -205,3 +205,124 @@ turns for 134 sites; this one has 156.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-30 05:20 (started)
+
+Work on phase 05c has begun. Task list (Spec 1):
+
+1. Verify phase 05b's pattern and current state (`CallKind` in
+   `pending.rs`, the family form of `impl_tool_args!`, the `route` arms,
+   the two dispatchers, the preservation test). Baseline lib count:
+   **3294** tests.
+2. Add `MemoryCall` sub-enum + `CallKind::Memory`, remove the eight flat
+   memory variants; fix every site `cargo test --no-run` names;
+   run `every_tool_dispatches_under_its_own_name`.
+3. Add `ArtifactCall` sub-enum + `CallKind::Artifact`, remove the twelve
+   flat artifact variants; fix every site; run the preservation test.
+4. Rule 3: `route` one arm per family; both dispatchers match their
+   sub-enum exhaustively with no `_`/`bail!` fallback.
+5. Rule 4: CLAUDE.md's `src/ai/types/` and `dispatch_*.rs` rows, and step
+   1 of the CLAUDE.md and AGENTS.md checklists, name six families; the
+   `dispatch_*.rs` row drops the `dispatch(call, …)` wording.
+6. Rule 5: remove `dispatch_shells::dispatch`'s unused `_call` parameter
+   (and its argument at the `Shell` arm); narrow
+   `every_tool_dispatches_under_its_own_name`'s non-`Tool` skip to
+   `run_terminal_command` only.
+7. Meet the acceptance criteria on the final tree (each command once).
+8. Capture the four gates in a separate end-to-end Update Log entry,
+   commit, stop.
+
+
+### Update — 2026-11-30 05:40
+
+Memory family done. `MemoryCall` added with its eight variants
+(`AddMemory`, `UpdateMemory`, `DeleteMemory`, `ReadMemory`,
+`ListMemories`, `SearchRepository`, `RecallContext`,
+`AwaitAgentResult`); the eight flat variants are gone from `CallKind`,
+replaced by `CallKind::Memory(MemoryCall)`. The sites the compiler named
+beyond the closed list: none — every file was on the list
+(`pending.rs`, `pending_summary.rs`, `pending_wire.rs`, `mod.rs`,
+`ai/mod.rs`, `args.rs`, `route.rs`, `dispatch_memory.rs`, `ghost.rs`).
+
+- `dispatch_memory::dispatch` now takes `&MemoryCall` first (05b's
+  signature shape); its `bail!` fallback is gone.
+- `every_tool_dispatches_under_its_own_name` passes:
+  `test result: ok. 1 passed; 0 failed`.
+
+### Update — 2026-11-30 06:00
+
+Artifact family done. `ArtifactCall` added with its twelve variants;
+the twelve flat variants are gone from `CallKind`, replaced by
+`CallKind::Artifact(ArtifactCall)`. All sites were on the closed list.
+- `dispatch_artifacts::dispatch` now takes `&ArtifactCall` and `&str` id
+  (the call's id, which the sub-enum no longer carries); its `bail!`
+  fallback is gone.
+- `every_tool_dispatches_under_its_own_name` passes:
+  `test result: ok. 1 passed; 0 failed`.
+- The grep for the 20 flat names in `src tests` finds only three panic
+  messages in `dispatch_tests.rs` that name `CallKind::CreateAgent` in
+  prose — no code paths. Left as-is: the acceptance grep's `\b` matches
+  them. Rewording the three strings to keep the grep clean.
+
+### Update — 2026-11-30 06:10
+
+Rules 3–5 done.
+- `route.rs` has exactly one `CallKind::Memory(c)` arm and one
+  `CallKind::Artifact(c)` arm (grep count: 2). Both dispatchers match
+  their sub-enum exhaustively with no `bail!`.
+- Rule 5a: `dispatch_shells::dispatch` no longer takes the unused
+  `_call: &PendingCall`; the `Shell` arm passes only `c`.
+- Rule 5b: `every_tool_dispatches_under_its_own_name` no longer skips
+  non-`Tool` events silently — `run_terminal_command` must dispatch to
+  `AiEvent::ToolCall` (asserted, then skipped); every other tool must
+  dispatch to `AiEvent::Tool` or the test fails naming the tool. Passes.
+- Rule 4: CLAUDE.md's `src/ai/types/` row and the `dispatch_*.rs` row,
+  CLAUDE.md checklist step 1 and AGENTS.md checklist step 1 now name six
+  families (`RunLog`, `File`, `Schedule`, `Shell`, `Memory`, `Artifact`);
+  the `dispatch_*.rs` row no longer says each dispatcher is
+  `dispatch(call, …)` and notes `dispatch_runs` takes only its sub-enum.
+- Lib count after both families: **3294** — unchanged from phase 05b.
+
+### Update — 2026-11-30 06:35 (end-to-end verification)
+
+All four gates on the final tree, each in its own run:
+
+- `cargo fmt --all -- --check` → exit 0, no output (`FMT_OK`).
+- `cargo build` → `Finished \`dev\` profile [unoptimized + debuginfo]
+  target(s) in 9.31s`, zero warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings` →
+  `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 19.75s`.
+- `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`
+  printed:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3284 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.40s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Acceptance criteria, each run once on the final tree:
+
+- Flat-name grep over `src tests` → no matches (exit 1, no output).
+- `grep -cE 'CallKind::(Memory|Artifact)\(' src/daemon/executor/route.rs`
+  → `2`.
+- `grep -c 'bail!' dispatch_memory.rs dispatch_artifacts.rs` → `0` and `0`
+  (both were `1` on the drafting commit).
+- `grep -c '_call: &PendingCall' dispatch_shells.rs` → `0` (was `1`).
+- `every_tool_dispatches_under_its_own_name`:
+  `test result: ok. 1 passed; 0 failed`. Its loop's only `continue` is
+  the `run_terminal_command` branch (line 372).
+- Lib count: **3294**, the same as phase 05b's final value.
+- `git diff --stat` against cd437e79 (the drafting commit) names only the
+  closed list plus this doc, the milestone README and `docs/dev/NEXT.md`.
+- No new `unwrap()`/`expect()`/`panic!`/`#[allow]`/`unsafe` in production
+  code (the one pre-existing `#[allow(clippy::too_many_arguments)]` in
+  `dispatch_meta.rs` is untouched).

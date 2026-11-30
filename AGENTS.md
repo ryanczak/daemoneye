@@ -73,9 +73,10 @@ enforces its doc steps. The code touch points are:
 1. **`src/ai/types/pending.rs` + `pending_wire.rs`:** the
    `CallKind::ToolName` variant and its arms (`id` and
    `thought_signature` live on the `PendingCall` struct that wraps it).
-   A tool in one of the four sub-enum families goes in its family's
+   A tool in one of the six sub-enum families goes in its family's
    sub-enum instead (`RunLogCall`, `FileCall`, `ScheduleCall`,
-   `ShellCall`), wrapped by the one `CallKind` family variant.
+   `ShellCall`, `MemoryCall`, `ArtifactCall`), wrapped by the one
+   `CallKind` family variant.
 2. **`src/ai/types/pending_summary.rs`:** its `summary()` arm.
 3. **`src/ai/tools/defs.rs`:** the `ToolDef` entry. `deferred_group` and
    `category` are both required.

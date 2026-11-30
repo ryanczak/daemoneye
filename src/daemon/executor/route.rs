@@ -105,23 +105,12 @@ where
         CallKind::Schedule(c) => {
             dispatch_schedule::dispatch(c, call, tx, rx, session_id, is_ghost, schedule_store).await
         }
-        CallKind::WriteScript { .. }
-        | CallKind::ListScripts { .. }
-        | CallKind::ReadScript { .. }
-        | CallKind::DeleteScript { .. }
-        | CallKind::WriteRunbook { .. }
-        | CallKind::DeleteRunbook { .. }
-        | CallKind::ReadRunbook { .. }
-        | CallKind::ListRunbooks { .. }
-        | CallKind::CreateAgent { .. }
-        | CallKind::ReadAgent { .. }
-        | CallKind::ListAgents { .. }
-        | CallKind::DeleteAgent { .. } => {
+        CallKind::Artifact(c) => {
             dispatch_artifacts::dispatch(
-                call,
+                c,
+                &call.id,
                 tx,
                 rx,
-                session_id,
                 is_ghost,
                 schedule_store,
                 &artifact_ctx,
@@ -132,21 +121,14 @@ where
             dispatch_files::dispatch(c, call, tx, rx, session_id, &snap.ghost_policy, is_ghost)
                 .await
         }
-        CallKind::AddMemory { .. }
-        | CallKind::UpdateMemory { .. }
-        | CallKind::DeleteMemory { .. }
-        | CallKind::ReadMemory { .. }
-        | CallKind::ListMemories { .. }
-        | CallKind::SearchRepository { .. }
-        | CallKind::RecallContext { .. }
-        | CallKind::AwaitAgentResult { .. } => {
-            dispatch_memory::dispatch(call, tx, session_id, &artifact_ctx, &memory_namespaces).await
+        CallKind::Memory(c) => {
+            dispatch_memory::dispatch(c, tx, session_id, &artifact_ctx, &memory_namespaces).await
         }
         CallKind::GetShellContext { .. } => {
             dispatch_context::dispatch(call, session_id, ctx.shells, is_ghost)
         }
         CallKind::Shell(c) => {
-            dispatch_shells::dispatch(c, call, tx, session_id, ctx.shells, is_ghost).await
+            dispatch_shells::dispatch(c, tx, session_id, ctx.shells, is_ghost).await
         }
         CallKind::OpenShell { .. } => {
             dispatch_open_shell::dispatch(call, tx, rx, ctx, &snap.ghost_policy, is_ghost).await

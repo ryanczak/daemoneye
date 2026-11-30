@@ -5,5 +5,7 @@ mod pending_wire;
 mod wire;
 
 pub use events::AiEvent;
-pub use pending::{CallKind, FileCall, PendingCall, RunLogCall, ScheduleCall, ShellCall};
+pub use pending::{
+    ArtifactCall, CallKind, FileCall, MemoryCall, PendingCall, RunLogCall, ScheduleCall, ShellCall,
+};
 pub use wire::{Message, TokenBreakdown, ToolCall, ToolResult};

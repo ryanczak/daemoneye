@@ -2,12 +2,13 @@
 //! A child module of `src/daemon/executor/mod.rs`.
 
 use super::*;
+use crate::ai::ArtifactCall;
 
 pub(super) async fn dispatch<W, R>(
-    call: &PendingCall,
+    call: &ArtifactCall,
+    id: &str,
     tx: &mut W,
     rx: &mut R,
-    session_id: Option<&str>,
     is_ghost: bool,
     schedule_store: &Arc<ScheduleStore>,
     artifact_ctx: &knowledge::ArtifactCtx<'_>,
@@ -16,39 +17,38 @@ where
     W: tokio::io::AsyncWriteExt + Unpin,
     R: tokio::io::AsyncBufReadExt + Unpin,
 {
-    let id = &call.id;
-    match &call.kind {
-        CallKind::WriteScript {
+    let session_id = artifact_ctx.session_id;
+    match call {
+        ArtifactCall::WriteScript {
             script_name,
             content,
-            ..
         } => knowledge::write_script(id, script_name, content, artifact_ctx, tx, rx).await,
 
-        CallKind::ListScripts { .. } => knowledge::list_scripts(tx).await,
+        ArtifactCall::ListScripts {} => knowledge::list_scripts(tx).await,
 
-        CallKind::ReadScript { script_name, .. } => {
+        ArtifactCall::ReadScript { script_name } => {
             Ok(ToolCallOutcome::Result(knowledge::read_script(script_name)))
         }
 
-        CallKind::DeleteScript { script_name, .. } => {
+        ArtifactCall::DeleteScript { script_name } => {
             knowledge::delete_script(id, script_name, is_ghost, session_id, tx, rx).await
         }
 
-        CallKind::WriteRunbook { name, content, .. } => {
+        ArtifactCall::WriteRunbook { name, content } => {
             knowledge::write_runbook(id, name, content, artifact_ctx, tx, rx).await
         }
 
-        CallKind::DeleteRunbook { name, .. } => {
+        ArtifactCall::DeleteRunbook { name } => {
             knowledge::delete_runbook(id, name, is_ghost, session_id, schedule_store, tx, rx).await
         }
 
-        CallKind::ReadRunbook { name, .. } => {
+        ArtifactCall::ReadRunbook { name } => {
             Ok(ToolCallOutcome::Result(knowledge::read_runbook(name)))
         }
 
-        CallKind::ListRunbooks { .. } => knowledge::list_runbooks(tx).await,
+        ArtifactCall::ListRunbooks {} => knowledge::list_runbooks(tx).await,
 
-        CallKind::CreateAgent {
+        ArtifactCall::CreateAgent {
             name,
             description,
             prompt,
@@ -57,7 +57,6 @@ where
             max_turns,
             auto_approve_read_only,
             auto_approve_scripts,
-            ..
         } => {
             knowledge::create_agent(
                 knowledge::CreateAgentArgs {
@@ -78,19 +77,14 @@ where
             .await
         }
 
-        CallKind::ReadAgent { name, .. } => {
+        ArtifactCall::ReadAgent { name } => {
             Ok(ToolCallOutcome::Result(knowledge::read_agent(name)))
         }
 
-        CallKind::ListAgents { .. } => knowledge::list_agents_tool(tx).await,
+        ArtifactCall::ListAgents {} => knowledge::list_agents_tool(tx).await,
 
-        CallKind::DeleteAgent { name, .. } => {
+        ArtifactCall::DeleteAgent { name } => {
             knowledge::delete_agent(id, name, is_ghost, session_id, tx, rx).await
         }
-
-        _ => anyhow::bail!(
-            "{} is not one of the script, runbook and agent tools",
-            call.tool_name()
-        ),
     }
 }

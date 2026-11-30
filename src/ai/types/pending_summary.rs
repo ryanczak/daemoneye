@@ -1,4 +1,6 @@
-use super::{CallKind, FileCall, PendingCall, RunLogCall, ScheduleCall, ShellCall};
+use super::{
+    ArtifactCall, CallKind, FileCall, MemoryCall, PendingCall, RunLogCall, ScheduleCall, ShellCall,
+};
 
 impl PendingCall {
     /// Returns a short human-readable argument summary for the `ToolStarted` event.
@@ -9,8 +11,10 @@ impl PendingCall {
         match &self.kind {
             CallKind::Schedule(ScheduleCall::CancelSchedule { job_id, .. })
             | CallKind::Schedule(ScheduleCall::DeleteSchedule { job_id, .. }) => job_id.clone(),
-            CallKind::ReadScript { script_name, .. }
-            | CallKind::DeleteScript { script_name, .. } => script_name.clone(),
+            CallKind::Artifact(ArtifactCall::ReadScript { script_name, .. })
+            | CallKind::Artifact(ArtifactCall::DeleteScript { script_name, .. }) => {
+                script_name.clone()
+            }
             CallKind::File(FileCall::ReadFile {
                 path,
                 offset,
@@ -33,26 +37,26 @@ impl PendingCall {
                 }
                 s
             }
-            CallKind::ReadRunbook { name, .. } => name.clone(),
-            CallKind::AddMemory { key, category, .. }
-            | CallKind::UpdateMemory { key, category, .. }
-            | CallKind::DeleteMemory { key, category, .. }
-            | CallKind::ReadMemory { key, category, .. } => {
+            CallKind::Artifact(ArtifactCall::ReadRunbook { name, .. }) => name.clone(),
+            CallKind::Memory(MemoryCall::AddMemory { key, category, .. })
+            | CallKind::Memory(MemoryCall::UpdateMemory { key, category, .. })
+            | CallKind::Memory(MemoryCall::DeleteMemory { key, category, .. })
+            | CallKind::Memory(MemoryCall::ReadMemory { key, category, .. }) => {
                 format!("{category}/{key}")
             }
-            CallKind::ListMemories { category, .. } => {
+            CallKind::Memory(MemoryCall::ListMemories { category, .. }) => {
                 category.as_deref().unwrap_or("all").to_string()
             }
-            CallKind::SearchRepository { query, .. } => {
+            CallKind::Memory(MemoryCall::SearchRepository { query, .. }) => {
                 let q = crate::util::truncate_chars(query, 40);
                 format!("\"{q}\"")
             }
             CallKind::SpawnGhost { runbook, .. } => runbook.clone(),
-            CallKind::CreateAgent { name, .. }
-            | CallKind::ReadAgent { name, .. }
-            | CallKind::DeleteAgent { name, .. } => name.clone(),
-            CallKind::ListAgents { .. } => String::new(),
-            CallKind::AwaitAgentResult { job_id, .. } => job_id.clone(),
+            CallKind::Artifact(ArtifactCall::CreateAgent { name, .. })
+            | CallKind::Artifact(ArtifactCall::ReadAgent { name, .. })
+            | CallKind::Artifact(ArtifactCall::DeleteAgent { name, .. }) => name.clone(),
+            CallKind::Artifact(ArtifactCall::ListAgents { .. }) => String::new(),
+            CallKind::Memory(MemoryCall::AwaitAgentResult { job_id, .. }) => job_id.clone(),
             CallKind::LoadTools { groups, .. } => {
                 format!("load_tools: {}", groups.join(", "))
             }
