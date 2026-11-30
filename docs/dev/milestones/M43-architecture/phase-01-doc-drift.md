@@ -59,7 +59,7 @@ file. `doctor.rs` only checks `PATH` for the binary.
 
 - [ ] `grep -nE 'daemoneye/run/|src/tmux|BG_DONE_TX|FG_HOOK_COUNTER|BUFFER_COUNTER|OTHER_SESSIONS|notify' AGENTS.md`
       prints nothing.
-- [ ] `grep -n 'notify\|Active milestone — M11\|not yet scoped here' docs/architecture.md`
+- [ ] `grep -nE 'src/tmux|BG_DONE_TX|FG_HOOK_COUNTER|BUFFER_COUNTER|OTHER_SESSIONS|PANE MAP|SessionCache|cache poller|daemoneye/run/|notify|Active milestone — M11|not yet scoped here' docs/architecture.md AGENTS.md`
       prints nothing.
 - [ ] Every `daemoneye <subcommand>` named in either doc is a subcommand
       in `daemoneye --help`. This was checked with `comm` against the
@@ -122,3 +122,25 @@ went in:
 - The socket-path grep printed nothing.
 - `cargo test --test doc_truth --test hygiene` gave
   `19 passed; 0 failed` and `16 passed; 0 failed`.
+
+### Update — 2026-11-29 (architect, bounce 1)
+
+The first review found [bug-01-1](bugs/bug-01-1.md):
+- two wrong approval claims carried over from the old AGENTS.md;
+- `BUFFER_COUNTER`, the wrong `run_daemon` file and a "cache poller"
+  surviving in § 1.1;
+- an "M21–M27" range that includes M25, which never ran;
+- two nits.
+
+**Fixed, each re-read at its source:**
+- **The revoke arm:** `SessionApproval { regular: false, ..default() }`.
+- **The approvals doc comment:** "revoke always gates everything".
+- **`SessionApproval`'s per-artifact sets:** `approval.rs` lines 33–36.
+- **The supervised tasks:** `startup_tasks.rs:17/80/159` and
+  `program_notices.rs:218`.
+- **`run_daemon`:** it is in `startup.rs`.
+- **The milestone range:** the CHANGELOG reads "M20–M24 and M26–M27".
+- **Ghost sudo:** `GhostPolicy::is_safe` handles the `ssh_target` branch.
+
+**Criterion 2 widened.** It now greps both docs for every removed name,
+and printed nothing on the fixed tree.

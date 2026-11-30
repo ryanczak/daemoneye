@@ -59,7 +59,7 @@ A Rust daemon that runs an AI assistant beside your terminal.
 | `src/bus/` | The notice bus: publish, journal, the sinks' filters |
 | `src/config/` | `~/.daemoneye/etc/config.toml`, paths, reload |
 | `src/scheduler.rs` | Schedule store (atomic JSON); `ActionOn::Ghost` routes to a ghost run |
-| `src/memory/` | CRUD and the FTS5 index |
+| `src/memory.rs`, `src/memory/` | Memory CRUD (`memory.rs`), the FTS5 index (`memory/index/`), review scoring and session tags |
 | `src/session_store.rs` | Named session persistence (`meta.toml` + `messages.jsonl`) |
 | `src/webhook/` | HTTP alert ingestion (axum, default port 9393), watchdog analysis, ghost trigger |
 | `src/header.rs` | Artifact header parser/renderer; session-origin injection |
@@ -93,8 +93,9 @@ Gemini's tool defs are generated from `TOOLS` by `render_gemini()`.
   ceiling.
 - **Concurrency cap:** default 3. `max_concurrent_ghosts = 0` disables it.
 - **Sudo:** a ghost runs sudo only for a script named in
-  `auto_approve_scripts`, installed with
-  `daemoneye install-sudoers <script>`.
+  `auto_approve_scripts`. On the daemon host, that script must be installed
+  with `daemoneye install-sudoers <script>`. On an `ssh_target`, it is the
+  copy at `~/.daemoneye/scripts/<name>`.
 
 ## Config & paths
 
@@ -123,8 +124,12 @@ Gemini's tool defs are generated from `TOOLS` by `render_gemini()`.
 - **Scopes:** `[approvals]` has five: `commands`, `sudo`, `scripts`,
   `runbooks` and `file_edits`. A sixth, `ghost_commands`, applies to ghost
   runs.
-- **`[A]pprove for session`** grants a class-wide approval.
-- **`/approvals revoke`** (or `reset`) returns to the config defaults.
+- **`[A]pprove for session`:** for terminal commands, it approves the
+  class for the rest of the session. For scripts, runbooks and file edits,
+  it approves only that one artifact. An `etc/config.toml` edit is never
+  session-approved.
+- **`/approvals revoke`** (or `reset`) gates everything again, whatever the
+  `[approvals]` defaults say.
 
 ## Session context format
 

@@ -45,13 +45,15 @@ The daemon lifecycle and client↔daemon wire protocol.
 - **`src/main.rs`** — synchronous CLI entry point. `main()` stays synchronous so
   `libc::fork()` can run *before* the tokio runtime starts (a hard invariant —
   forking inside an async context is unsound). Routes subcommands.
-- **`src/daemon/mod.rs`** — `run_daemon`, the global statics (`DAEMON_START`,
-  `BUFFER_COUNTER`), and two task runners:
+- **`src/daemon/startup.rs`** — `run_daemon`, the daemon's startup and accept
+  loop.
+- **`src/daemon/mod.rs`** — the `DAEMON_START` static and two task runners:
   - `supervise()`, an exponential-backoff supervisor (1→2→…→30 s cap,
     reset after 60 s stable). It restarts a task whenever the task exits
-    or panics, unless the daemon is shutting down. It runs the cache
-    poller, the scheduler, session cleanup, the session counters and
-    the program-notice tick.
+    or panics, unless the daemon is shutting down. It runs the
+    scheduler, session cleanup and the session counters
+    (`startup_tasks.rs`), and the program-notice tick
+    (`program_notices.rs`).
   - `run_once()`, for the webhook server, which is **not** restarted.
     Its listener is bound once at startup and consumed by `serve`, and a
     bind failure is fatal, not retried. When `serve` returns, fails or
@@ -473,8 +475,8 @@ sandbox) are merged. DaemonEye 2.0 — plan of record
 [`docs/design/daemoneye-2.0.md`](design/daemoneye-2.0.md) — replaces the
 1.x tmux substrate. M20 delivers the **shell engine**: it shipped and is
 described below. The rest of 2.0 (the host model, the tool surface, client
-decoupling, the run manager, sbx isolation and the tmux observer, M21–M27)
-shipped as `2.0.0` on 2026-10-12. M27 removed tmux execution and M42 the tmux observer; §§ 1–4 above describe
+decoupling, the run manager, sbx isolation and the tmux observer: M21–M24
+and M26–M27, since M25 never ran) shipped as `2.0.0` on 2026-10-12. M27 removed tmux execution and M42 the tmux observer; §§ 1–4 above describe
 the PTY substrate.
 
 **Agent sandbox (M26).** The M18/M19 docker container sandbox is replaced by
