@@ -1,7 +1,7 @@
 # Phase 02c — masking-race: `patterns()` never overwrites an installed set; the tests that swap the global set take turns
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 02b (done)
 **Estimated diff:** about +25 / −5 lines
@@ -429,3 +429,68 @@ kill: (-1804256): No such process
 **Commit:** 8aa1eacdf07001c3df318403553dd14fb8114151
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (69 turns, 8 `update_task` calls, first
+  source edit at turn 21)
+- **Scope deviations:** none. `git diff --stat 1de310ce` names only the
+  closed-list files.
+- **Calibration:** the 40-run loop ran five times, against a cap of two
+  (see below). The code is unaffected.
+
+The reviewer re-ran the gates independently on the final tree:
+- `cargo fmt --all -- --check` is clean.
+- `cargo build` is clean.
+- `cargo clippy --all-targets --all-features -- -D warnings` is clean.
+- `cargo test` is green. The lib count is `3279 passed; 0 failed;
+  10 ignored`, unchanged, and every other binary shows `0 failed`. Neither
+  named flake tripped.
+- The architect's 40-run one-liner prints `failures: 0/40`. The pre-phase
+  tree printed 18/40, and the executor's baseline printed 12/40.
+
+The pasted evidence matches the session log's tool results:
+- the 12/40 baseline, at turn 4, before any edit;
+- the 0/40 re-run, at turn 51, on the final source;
+- the gates, at turns 59–62.
+
+Checked beyond the criteria:
+- **`patterns()`.** The write-locked branch installs the built-ins only
+  under `if guard.is_none()`. A deadlock is impossible because no guard
+  is alive when the next lock is taken:
+  - the read guard in the `if` condition is a temporary, dropped before
+    the body runs;
+  - the write guard's block scope ends before the final `read()`.
+- **`init_masking` is unchanged.** The diff carries none of its lines.
+- **`MASKING_TEST_LOCK`.** It is `#[cfg(test)] pub(crate)`. All four lib
+  callers of `init_masking` take it at the top of the test, with
+  `unwrap_or_log`:
+  - `json_secret_rule_keeps_its_key`;
+  - `masking_reinit_applies_a_new_extra_pattern`;
+  - `emit_cost_logs_ai_cost_and_feeds_the_ledger`, which takes it after
+    `test_home_guard`;
+  - `last_line_is_the_last_visible_non_empty_line`.
+- **No fifth caller.** The only other `init_masking` call is
+  `config::daemon_reload`. It returns early with no installed
+  `ConfigHandle`, and only `daemon/startup.rs` installs one.
+- **Production.** It gains no new `unwrap`/`expect`/`panic!`/`#[allow]`/`unsafe`.
+
+The loop overrun, for calibration:
+- Turns 40–42 each hit the 600 s timeout.
+- **This was not a hang.** The test target had not compiled: two tests
+  used `MASKING_TEST_LOCK` without importing it. So each of the 40
+  iterations recompiled and failed, at about 20 s each.
+- Spec step 4's `cargo build` does not compile the test target, so it
+  could not catch this.
+- The completion summary says the loop timed out "twice". It timed out
+  three times.
+- **Lesson for loop-based specs:**
+  - make the build check `cargo test --lib --no-run`;
+  - have the loop stop when that check fails.
+
+Process nits:
+- The executor dated its Update Log entries 2026-11-30, which is the UTC
+  date.
+- It appended the verification entry above the started entry.

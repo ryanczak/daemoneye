@@ -9,8 +9,10 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 02c, masking-race
-([`phase-02c-masking-race.md`](milestones/M43-architecture/phase-02c-masking-race.md)), in-progress (started 2026-11-30).
+**Active phase:** M43 phase 03, daemon-status-struct, not yet drafted.
+Phase 02c, masking-race
+([`phase-02c-masking-race.md`](milestones/M43-architecture/phase-02c-masking-race.md)),
+is done (approved_first_try).
 Phase 02b, dead-classifier
 ([`phase-02b-dead-classifier.md`](milestones/M43-architecture/phase-02b-dead-classifier.md)),
 is done (approved_first_try).
@@ -118,11 +120,6 @@ check, after phase 22, passed 20 of 20.
 - Phase 20, host-context: done (escalated; bug-20-1, a mislabelled red run, taken over). Issue #12: each chat session's first prompt collects a fresh host context, other reads re-collect past a 30 s TTL, and the block states when it was captured. Closes on push.
 - Phase 21, tooling: done (escalated; bug-21-1, a check-order regression and false captions, taken over). Issue #17: `sbx version v0.54.0 <sha>` is accepted. Issue #18: `audit-prompts` treats existing files and placeholder names as current, 13 unknown left on this install instead of 47. Both close on push.
 - Phase 22, flaky-shell-input: done (approved_first_try). `shell_input_reaches_the_shell` waits for the probe's content, not its existence.
-
-**Flake for a later test-hazards fix:**
-`ai::filter::reinit_tests::masking_reinit_applies_a_new_extra_pattern`
-races on the process-global masking set in the full `cargo test` run, and
-passes when run alone. It was seen at the phase 02 review.
 
 **Held by PE decision (2026-11-27):** M40 fold A. It would make every
 spec claim about current behaviour get a probe at drafting, using the
