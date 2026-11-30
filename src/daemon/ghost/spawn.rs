@@ -249,6 +249,13 @@ impl SpawnNotices for ResumeNotices {
     }
 }
 
+/// Publishes nothing at any moment: for a path that reports `started`
+/// itself once the values its notice needs exist (the tool path's job id
+/// is the session id `start` returns).
+pub(crate) struct SilentNotices;
+
+impl SpawnNotices for SilentNotices {}
+
 /// The spawn-ghost-shell tool path: publishes Started (with the job id) on
 /// the global bus; its consumer reports Completed/Failed. Production passes
 /// `crate::bus::global()`; tests inject a private bus.
@@ -525,6 +532,26 @@ mod tests {
             n.title,
             "[Ghost Shell Failed] AI-requested ghost shell error for runbook: rotate-logs — exit 1 — session log: /tmp/s.jsonl"
         );
+
+        // Chat consumer: Skipped and Started publish nothing.
+        ChatSpawnNotices {
+            bus: &bus,
+            runbook_name: "rotate-logs".to_string(),
+        }
+        .skipped(3);
+        ChatSpawnNotices {
+            bus: &bus,
+            runbook_name: "rotate-logs".to_string(),
+        }
+        .started("g-1", session_log);
+        last(&seen, 11, "chat skipped/started silence");
+
+        // The tool path's `start`: nothing publishes.
+        SilentNotices.skipped(3);
+        SilentNotices.started("g-1", session_log);
+        SilentNotices.completed("g-1", session_log);
+        SilentNotices.failed("g-1", session_log, &error);
+        last(&seen, 11, "silent-notices silence");
 
         // Nested consumer: nothing publishes.
         NestedSpawnNotices {

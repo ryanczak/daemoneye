@@ -274,11 +274,8 @@ async fn start_spawn_session(
     } else {
         crate::daemon::GhostTrigger::Interactive
     };
-    let notices = spawn::ToolNotices {
-        bus: crate::bus::global(),
-        runbook_name: rb_name.clone(),
-        job_id: String::new(),
-    };
+    // `start` stays silent: the Started notice names the job id, which is
+    // the session id `start` returns, and goes out after `task_message`.
     let started = spawn::start(
         sessions.clone(),
         spawn::StartArgs {
@@ -289,7 +286,7 @@ async fn start_spawn_session(
             ghost_commands_default: spawn_config.approvals.ghost_commands,
         },
         slot,
-        &notices,
+        &spawn::SilentNotices,
     )
     .await;
     let sid = started.session_id;
@@ -824,5 +821,45 @@ mod ghost_host_tests {
              narrowed ssh_target check must not fire: {text}"
         );
         drop(guard);
+    }
+
+    /// bug-07-1: a `spawn_ghost_shell` spawn journals exactly one Started
+    /// notice, and it names the real job id.
+    #[test]
+    fn tool_path_publishes_one_started_notice() {
+        let (_guard, _home) = crate::test_home();
+        std::fs::write(
+            crate::config::runbooks_dir().join("rb07-one.md"),
+            "---\nenabled: true\n---\n# Runbook: rb07-one\n\n## Alert Criteria\n- x\n",
+        )
+        .expect("write runbook");
+
+        let sessions = crate::daemon::session::SessionStore::new();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("build runtime");
+        let outcome = rt
+            .block_on(crate::daemon::executor::knowledge::spawn_ghost(
+                "rb07-one", "task", None, None, None, None, &sessions, 0, None,
+            ))
+            .expect("spawn_ghost");
+        let crate::daemon::executor::ToolCallOutcome::SpawnGhostSession { job_id, .. } = outcome
+        else {
+            panic!("expected a SpawnGhostSession outcome");
+        };
+
+        let prefix = "[Ghost Shell Started] AI-requested ghost shell started for runbook:";
+        let mut started = Vec::new();
+        crate::bus::for_each_notice_between(None, None, &mut |n| {
+            if n.title.starts_with(prefix) {
+                started.push(n.title.clone());
+            }
+        });
+        assert_eq!(started.len(), 1, "exactly one Started notice: {started:?}");
+        assert!(
+            started[0].ends_with(&format!("(job_id: {job_id})")),
+            "the Started notice names the real job id {job_id}: {started:?}"
+        );
     }
 }

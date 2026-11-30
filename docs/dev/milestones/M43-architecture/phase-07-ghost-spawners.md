@@ -1,7 +1,7 @@
 # Phase 07 — ghost-spawners: every ghost spawn path goes through one spawner; each path keeps its own lifecycle notices
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress (bounced at review 2026-11-30: [bug-07-1](bugs/bug-07-1.md), the tool path publishes Started twice)
+**Status:** review
 **Drafted:** 2026-11-30
 **Depends on:** phase 06c (done)
 **Estimated diff:** about +300 / −250 lines
@@ -231,7 +231,11 @@ in the Update Log before you edit it.
 - [ ] `grep -rln 'publish_ghost_event(' src --include=*.rs` prints exactly
       `src/webhook/process.rs` (the definition and its own tests) and
       `src/daemon/ghost/spawn.rs`.
-- [ ] `grep -rn '\[Ghost Shell' src --include=*.rs | grep -v '^src/daemon/ghost/spawn.rs:\|^src/webhook/process.rs:\|^src/webhook/trigger.rs:\|^src/config/path_audit.rs:\|^src/daemon/server/catchup.rs:\|^src/daemon/executor/knowledge/ghost.rs:.*inject \[Ghost'`
+- [ ] `grep -rn '\[Ghost Shell' src --include=*.rs | grep -v '^src/daemon/ghost/spawn.rs:\|^src/webhook/process.rs:\|^src/webhook/trigger.rs:\|^src/config/path_audit.rs:\|^src/daemon/server/catchup.rs:\|^src/daemon/executor/knowledge/ghost.rs:.*inject \[Ghost\|^src/daemon/executor/knowledge/ghost.rs:.*let prefix'`
+      *(Amended at the bounce-1 takeover: bug-07-1's required test
+      `tool_path_publishes_one_started_notice` matches on a `let prefix =
+      "[Ghost Shell Started] …"` literal in its test module; that line is
+      excluded.)*
       prints nothing. Every lifecycle title now lives in `spawn.rs`.
       The one exception is `knowledge/ghost.rs`'s tool-result text
       ("… and inject [Ghost Shell Completed] or …"), which stays.
@@ -559,3 +563,80 @@ kill: (-2516507): No such process
 - **Session audit:** no python/perl/awk/`sed -i` rewrites. No `git
   stash`/`checkout`/`reset`. The test's expected titles came from `git
   show cdb50cc3` (turns 60-61), not from pasted output.
+
+### Update — 2026-11-30 (bounce-1 evidence)
+
+**Architect takeover of bug-07-1.** The executor was not re-dispatched for
+a fix this size; the architect made the round directly.
+
+**The fix** (bug item 1):
+- `spawn.rs` gains `SilentNotices`, an impl whose every hook is a no-op.
+- `start_spawn_session` (`knowledge/ghost.rs`) now passes
+  `&spawn::SilentNotices` to `spawn::start`, in place of the
+  empty-job-id `ToolNotices`.
+- It still publishes its one Started notice itself, after the
+  `task_message` assignment and with the real job id, as at `cdb50cc3`.
+
+**The tests:**
+- **Bug items 1 and 3:**
+  - new `tool_path_publishes_one_started_notice`, next to
+    `spawn_ghost_lets_a_host_override_replace_the_runbook_ssh_target`;
+  - `each_paths_notices_keep_their_kind_name_and_text` now calls
+    `ChatSpawnNotices::skipped` and `::started`, and all four
+    `SilentNotices` hooks, and asserts that the capture vector stays at 11.
+- **Red, on the tree before the fix:**
+
+  ```
+  $ cargo test --lib tool_path_publishes_one_started_notice
+  test daemon::executor::knowledge::ghost::ghost_host_tests::tool_path_publishes_one_started_notice ... FAILED
+  assertion `left == right` failed: exactly one Started notice: ["[Ghost Shell Started] AI-requested ghost shell started for runbook: rb07-one (job_id: )", "[Ghost Shell Started] AI-requested ghost shell started for runbook: rb07-one (job_id: ghost-rb07-one-c310a7b9126349628957a612f3b052d8)"]
+    left: 2
+   right: 1
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3297 filtered out; finished in 0.05s
+  ```
+
+- **Green, after the fix:**
+
+  ```
+  $ cargo test --lib tool_path_publishes_one_started_notice
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3297 filtered out; finished in 0.05s
+  $ cargo test --lib each_paths_notices_keep_their_kind_name_and_text
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3297 filtered out; finished in 0.09s
+  ```
+
+**Acceptance** (final tree):
+- A1 prints nothing.
+- A2 prints `src/webhook/process.rs` and `src/daemon/ghost/spawn.rs`.
+- A3 prints nothing with the amendment above. Without it, it prints only
+  the new test's `let prefix` line, `knowledge/ghost.rs:852`.
+- The webhook's production `[Ghost Shell` count is `0`.
+- `cfg(test)` → `start_session(` gives `1`.
+- `grep -c 'ChatSpawnNotices {' src/daemon/ghost/spawn.rs` gives `4`.
+- `cargo test --lib -- --list 2>/dev/null | grep -c ': test$'` gives
+  **3298** (06c: 3296).
+
+**Gates** (four separate calls, final tree):
+
+```
+$ cargo fmt --all -- --check
+fmt rc=0
+$ cargo build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.82s
+build rc=0
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.13s
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3288 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 138.72s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.41s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Awaiting re-review.
