@@ -3,6 +3,7 @@
 //! suggestion, and tool-batch budget checks and execution.
 
 use super::*;
+use crate::ai::CallKind;
 
 #[derive(Default)]
 pub(super) struct TurnLoopState {
@@ -153,22 +154,22 @@ pub(super) fn collect_terminal_tool_call(
         // on a background command is row 08b's surface, so the
         // value is dropped here (sre.toml promises this).
         let _ = host;
-        PendingCall::Background {
+        PendingCall {
             id,
-            cmd,
-            _credential: None,
             thought_signature,
-            host: None,
+            kind: CallKind::Background { cmd, host: None },
         }
     } else {
-        PendingCall::Foreground {
+        PendingCall {
             id,
-            cmd,
-            shell,
-            host,
-            timeout_secs,
-            interactive,
             thought_signature,
+            kind: CallKind::Foreground {
+                cmd,
+                shell,
+                host,
+                timeout_secs,
+                interactive,
+            },
         }
     }
 }

@@ -71,12 +71,13 @@ Follow `CLAUDE.md` § "Adding a new AI tool (checklist)". `tests/doc_truth.rs`
 enforces its doc steps. The code touch points are:
 
 1. **`src/ai/types/pending.rs` + `pending_wire.rs`:** the
-   `PendingCall::ToolName` variant and its arms.
+   `CallKind::ToolName` variant and its arms (`id` and
+   `thought_signature` live on the `PendingCall` struct that wraps it).
 2. **`src/ai/types/pending_summary.rs`:** its `summary()` arm.
 3. **`src/ai/tools/defs.rs`:** the `ToolDef` entry. `deferred_group` and
    `category` are both required.
 4. **`src/ai/tools/dispatch.rs`:** the arm emitting
-   `AiEvent::Tool(PendingCall::ToolName { … })`.
+   `AiEvent::Tool(PendingCall { id, thought_signature, kind: CallKind::ToolName { … } })`.
 5. **`src/daemon/executor/route.rs`** and the matching `dispatch_*.rs`
    family module.
 

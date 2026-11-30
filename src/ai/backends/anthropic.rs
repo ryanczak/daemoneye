@@ -493,7 +493,11 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         super::flush_tool_call(&tx, "tc_2", "list_shells", "", None);
         match rx.try_recv().expect("an event must be sent") {
-            crate::ai::AiEvent::Tool(crate::ai::PendingCall::ListShells { id, .. }) => {
+            crate::ai::AiEvent::Tool(crate::ai::PendingCall {
+                id,
+                kind: crate::ai::CallKind::ListShells { .. },
+                ..
+            }) => {
                 assert_eq!(id, "tc_2")
             }
             other => panic!("expected ListShells event, got {other:?}"),
@@ -646,7 +650,7 @@ mod tests {
         handler.on_stream_end(&tx);
         assert!(matches!(
             rx.try_recv(),
-            Ok(AiEvent::Tool(crate::ai::PendingCall::ListShells { id, .. })) if id == "tc_9"
+            Ok(AiEvent::Tool(crate::ai::PendingCall { id, kind: crate::ai::CallKind::ListShells { .. }, .. })) if id == "tc_9"
         ));
 
         let err = handler
@@ -785,11 +789,15 @@ fn tool_args_json_anthropic_flush_is_tool_result() {
         None,
     );
     let ev = rx.try_recv().expect("an event must be sent");
-    let crate::ai::AiEvent::Tool(crate::ai::PendingCall::InvalidArgs {
+    let crate::ai::AiEvent::Tool(crate::ai::PendingCall {
         id,
-        name,
-        arguments,
-        error,
+        kind:
+            crate::ai::CallKind::InvalidArgs {
+                name,
+                arguments,
+                error,
+                ..
+            },
         ..
     }) = ev
     else {

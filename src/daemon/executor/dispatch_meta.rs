@@ -65,10 +65,9 @@ where
     W: tokio::io::AsyncWriteExt + Unpin,
     R: tokio::io::AsyncBufReadExt + Unpin,
 {
-    match call {
-        PendingCall::InvalidArgs {
-            id, name, error, ..
-        } => {
+    let id = &call.id;
+    match &call.kind {
+        CallKind::InvalidArgs { name, error, .. } => {
             let msg = format!(
                 "Error: invalid arguments for {name}: {error}. Fix the arguments and call {name} again."
             );
@@ -83,7 +82,7 @@ where
             .await?;
             Ok(ToolCallOutcome::Result(msg))
         }
-        PendingCall::LoadTools { groups, .. } => {
+        CallKind::LoadTools { groups, .. } => {
             let mut loaded: Vec<String> = Vec::new();
             let mut unknown: Vec<String> = Vec::new();
             let mut result_parts = Vec::new();
@@ -118,7 +117,7 @@ where
             Ok(ToolCallOutcome::Result(result_parts.join(". ")))
         }
 
-        PendingCall::SpawnGhost {
+        CallKind::SpawnGhost {
             runbook,
             message,
             agent,
@@ -173,9 +172,9 @@ where
             .await
         }
 
-        other => anyhow::bail!(
+        _ => anyhow::bail!(
             "{} is not one of the tool-set and delegation tools",
-            other.tool_name()
+            call.tool_name()
         ),
     }
 }
@@ -185,13 +184,15 @@ mod tests {
     use super::*;
 
     fn spawn_ghost_call() -> PendingCall {
-        PendingCall::SpawnGhost {
+        PendingCall {
             id: "gs-1".to_string(),
             thought_signature: None,
-            runbook: "rb06b".to_string(),
-            message: "do the thing".to_string(),
-            agent: None,
-            host: None,
+            kind: CallKind::SpawnGhost {
+                runbook: "rb06b".to_string(),
+                message: "do the thing".to_string(),
+                agent: None,
+                host: None,
+            },
         }
     }
 

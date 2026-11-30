@@ -12,14 +12,14 @@ pub(super) fn dispatch(
     // The one owner rule: the ambient block lists the ghost's own shells, so
     // the context it reads matches what list_shells shows it.
     let owner = call_owner(is_ghost, session_id);
-    match call {
-        PendingCall::GetShellContext { .. } => Ok(ToolCallOutcome::Result(
+    match &call.kind {
+        CallKind::GetShellContext { .. } => Ok(ToolCallOutcome::Result(
             knowledge::shells_only_context(shells, &owner),
         )),
 
-        other => anyhow::bail!(
+        _ => anyhow::bail!(
             "{} is not one of the terminal-context tool",
-            other.tool_name()
+            call.tool_name()
         ),
     }
 }

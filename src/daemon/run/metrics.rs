@@ -16,7 +16,7 @@ pub struct RunMetrics {
     pub tool_calls: u32,
     /// Tool calls that did not fail.
     pub tool_successes: u32,
-    /// Calls refused for malformed arguments (`PendingCall::InvalidArgs`).
+    /// Calls refused for malformed arguments (`CallKind::InvalidArgs`).
     pub parse_failures: u32,
     /// Model calls completed with usage.
     pub model_calls: u32,

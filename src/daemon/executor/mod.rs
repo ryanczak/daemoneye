@@ -33,7 +33,7 @@ mod prompt_reply;
 
 pub(crate) use prompt_reply::reply_approval;
 
-use crate::ai::PendingCall;
+use crate::ai::{CallKind, PendingCall};
 use crate::daemon::policy::GhostPolicy;
 use crate::daemon::session::{SessionStore, with_sessions};
 use crate::daemon::utils::send_response_split;
@@ -165,7 +165,7 @@ impl ToolCallOutcome {
 /// Feed one executed tool call's outcome into the run's tally: one tool
 /// call, one success when [`ToolCallOutcome::succeeded`] says it succeeded,
 /// and one parse failure when the call was refused for malformed arguments
-/// (`PendingCall::InvalidArgs`). A non-tool outcome — the `UserMessage`
+/// (`CallKind::InvalidArgs`). A non-tool outcome — the `UserMessage`
 /// redirect — counts nothing at all.
 ///
 /// Only an outcome that came back from `execute_tool_call` belongs here: a
@@ -183,7 +183,7 @@ pub fn tally_tool_outcome(
     if ok {
         m.tool_successes = m.tool_successes.saturating_add(1);
     }
-    if matches!(call, PendingCall::InvalidArgs { .. }) {
+    if matches!(call.kind, CallKind::InvalidArgs { .. }) {
         m.parse_failures = m.parse_failures.saturating_add(1);
     }
 }
@@ -1036,16 +1036,19 @@ mod tests {
     /// one call and one parse failure but no success.
     #[test]
     fn tally_tool_outcome_classifies_each_outcome() {
-        let invalid = PendingCall::InvalidArgs {
+        let invalid = PendingCall {
             id: "t-1".to_string(),
-            name: "run_terminal_command",
-            arguments: "{\"cmd\":}".to_string(),
-            error: "missing value".to_string(),
             thought_signature: None,
+            kind: CallKind::InvalidArgs {
+                name: "run_terminal_command",
+                arguments: "{\"cmd\":}".to_string(),
+                error: "missing value".to_string(),
+            },
         };
-        let valid = PendingCall::ListSchedules {
+        let valid = PendingCall {
             id: "t-2".to_string(),
             thought_signature: None,
+            kind: CallKind::ListSchedules {},
         };
 
         let mut m = RunMetrics::default();
@@ -1163,9 +1166,10 @@ mod tests {
             );
         });
         let store: SessionStore = SessionStore::new();
-        let call = PendingCall::GetShellContext {
+        let call = PendingCall {
             id: "t1".to_string(),
             thought_signature: None,
+            kind: CallKind::GetShellContext {},
         };
         let (mut daemon_tx, _client_rx) = tokio::io::duplex(64 * 1024);
         let (_client_tx, daemon_rx) = tokio::io::duplex(64 * 1024);
@@ -1219,9 +1223,10 @@ mod tests {
         crate::config::Config::ensure_dirs().ok();
         let reg = crate::shell::ShellRegistry::default();
         let store: SessionStore = SessionStore::new();
-        let call = PendingCall::GetShellContext {
+        let call = PendingCall {
             id: "t1".to_string(),
             thought_signature: None,
+            kind: CallKind::GetShellContext {},
         };
         let (mut daemon_tx, mut client_rx) = tokio::io::duplex(64 * 1024);
         let (_client_tx, daemon_rx) = tokio::io::duplex(64 * 1024);

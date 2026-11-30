@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
-use super::PendingCall;
 use super::wire::ToolCall;
+use super::{CallKind, PendingCall};
 
 /// Serialize a tool-call argument object, omitting entries whose value is
 /// JSON `null`. Optional parameters the model did not pass must not be
@@ -17,8 +17,8 @@ fn args_to_string(mut v: Value) -> String {
 
 impl PendingCall {
     pub fn to_tool_call(&self) -> ToolCall {
-        let arguments = match self {
-            PendingCall::InvalidArgs { arguments, .. } => arguments.clone(),
+        let arguments = match &self.kind {
+            CallKind::InvalidArgs { arguments, .. } => arguments.clone(),
             _ => args_to_string(self.arguments_value()),
         };
         ToolCall {
@@ -36,8 +36,8 @@ impl PendingCall {
         if let Some(v) = self.knowledge_arguments_value() {
             return v;
         }
-        match self {
-            PendingCall::ScheduleCommand {
+        match &self.kind {
+            CallKind::ScheduleCommand {
                 name,
                 command,
                 is_script,
@@ -59,24 +59,25 @@ impl PendingCall {
                 "cron": cron,
                 "tz": tz,
             }),
-            PendingCall::ListSchedules { .. }
-            | PendingCall::ListScripts { .. }
-            | PendingCall::ListRunbooks { .. }
-            | PendingCall::ListAgents { .. }
-            | PendingCall::InvalidArgs { .. } => json!({}),
-            PendingCall::LoadTools { groups, .. } => json!({ "groups": groups }),
-            PendingCall::CancelSchedule { job_id, .. }
-            | PendingCall::DeleteSchedule { job_id, .. } => json!({ "id": job_id }),
-            PendingCall::WriteScript {
+            CallKind::ListSchedules { .. }
+            | CallKind::ListScripts { .. }
+            | CallKind::ListRunbooks { .. }
+            | CallKind::ListAgents { .. }
+            | CallKind::InvalidArgs { .. } => json!({}),
+            CallKind::LoadTools { groups, .. } => json!({ "groups": groups }),
+            CallKind::CancelSchedule { job_id, .. } | CallKind::DeleteSchedule { job_id, .. } => {
+                json!({ "id": job_id })
+            }
+            CallKind::WriteScript {
                 script_name,
                 content,
                 ..
             } => json!({ "script_name": script_name, "content": content }),
-            PendingCall::ReadScript { script_name, .. }
-            | PendingCall::DeleteScript { script_name, .. } => {
+            CallKind::ReadScript { script_name, .. }
+            | CallKind::DeleteScript { script_name, .. } => {
                 json!({ "script_name": script_name })
             }
-            PendingCall::ReadFile {
+            CallKind::ReadFile {
                 path,
                 offset,
                 limit,
@@ -90,7 +91,7 @@ impl PendingCall {
                 "pattern": pattern,
                 "host": host,
             }),
-            PendingCall::EditFile {
+            CallKind::EditFile {
                 path,
                 operation,
                 old_string,
@@ -110,23 +111,23 @@ impl PendingCall {
                 "host": host,
                 "sudo": sudo,
             }),
-            PendingCall::WriteRunbook { name, content, .. } => {
+            CallKind::WriteRunbook { name, content, .. } => {
                 json!({ "name": name, "content": content })
             }
-            PendingCall::DeleteRunbook { name, .. }
-            | PendingCall::ReadRunbook { name, .. }
-            | PendingCall::ReadAgent { name, .. }
-            | PendingCall::DeleteAgent { name, .. } => json!({ "name": name }),
-            PendingCall::RunLogTail { run_id, limit, .. } => {
+            CallKind::DeleteRunbook { name, .. }
+            | CallKind::ReadRunbook { name, .. }
+            | CallKind::ReadAgent { name, .. }
+            | CallKind::DeleteAgent { name, .. } => json!({ "name": name }),
+            CallKind::RunLogTail { run_id, limit, .. } => {
                 json!({ "run_id": run_id, "limit": limit })
             }
-            PendingCall::RunLogSearch {
+            CallKind::RunLogSearch {
                 run_id,
                 query,
                 limit,
                 ..
             } => json!({ "run_id": run_id, "query": query, "limit": limit }),
-            PendingCall::GetTurn { run_id, turn, .. } => {
+            CallKind::GetTurn { run_id, turn, .. } => {
                 json!({ "run_id": run_id, "turn": turn })
             }
             _ => unreachable!("all other variants handled by shell/knowledge helpers"),
@@ -134,14 +135,14 @@ impl PendingCall {
     }
 
     fn knowledge_arguments_value(&self) -> Option<Value> {
-        let v = match self {
-            PendingCall::AddMemory {
+        let v = match &self.kind {
+            CallKind::AddMemory {
                 key,
                 value,
                 category,
                 ..
             } => json!({ "key": key, "value": value, "category": category }),
-            PendingCall::UpdateMemory {
+            CallKind::UpdateMemory {
                 key,
                 category,
                 body,
@@ -161,15 +162,15 @@ impl PendingCall {
                 "relates_to": relates_to,
                 "expires": expires,
             }),
-            PendingCall::DeleteMemory { key, category, .. }
-            | PendingCall::ReadMemory { key, category, .. } => {
+            CallKind::DeleteMemory { key, category, .. }
+            | CallKind::ReadMemory { key, category, .. } => {
                 json!({ "key": key, "category": category })
             }
-            PendingCall::ListMemories { category, .. } => json!({ "category": category }),
-            PendingCall::SearchRepository { query, kind, .. } => {
+            CallKind::ListMemories { category, .. } => json!({ "category": category }),
+            CallKind::SearchRepository { query, kind, .. } => {
                 json!({ "query": query, "kind": kind })
             }
-            PendingCall::RecallContext {
+            CallKind::RecallContext {
                 query,
                 turn_start,
                 turn_end,
@@ -181,7 +182,7 @@ impl PendingCall {
                 "turn_end": turn_end,
                 "scope": scope,
             }),
-            PendingCall::SpawnGhost {
+            CallKind::SpawnGhost {
                 runbook,
                 message,
                 agent,
@@ -193,7 +194,7 @@ impl PendingCall {
                 "agent": agent,
                 "host": host,
             }),
-            PendingCall::CreateAgent {
+            CallKind::CreateAgent {
                 name,
                 description,
                 prompt,
@@ -213,7 +214,7 @@ impl PendingCall {
                 "auto_approve_read_only": auto_approve_read_only,
                 "auto_approve_scripts": auto_approve_scripts,
             }),
-            PendingCall::AwaitAgentResult {
+            CallKind::AwaitAgentResult {
                 job_id,
                 agent_name,
                 timeout_secs,
@@ -229,8 +230,8 @@ impl PendingCall {
     }
 
     fn shell_arguments_value(&self) -> Option<Value> {
-        let v = match self {
-            PendingCall::Foreground {
+        let v = match &self.kind {
+            CallKind::Foreground {
                 cmd,
                 shell,
                 host,
@@ -245,12 +246,12 @@ impl PendingCall {
                 "host": host,
                 "timeout_secs": timeout_secs,
             }),
-            PendingCall::Background { cmd, host, .. } => json!({
+            CallKind::Background { cmd, host, .. } => json!({
                 "command": cmd,
                 "background": true,
                 "host": host,
             }),
-            PendingCall::WatchShell {
+            CallKind::WatchShell {
                 shell,
                 timeout_secs,
                 pattern,
@@ -260,7 +261,7 @@ impl PendingCall {
                 "timeout_secs": timeout_secs,
                 "pattern": pattern,
             }),
-            PendingCall::SendInput {
+            CallKind::SendInput {
                 shell,
                 text,
                 keys,
@@ -279,10 +280,10 @@ impl PendingCall {
                     "enter": enter,
                 })
             }
-            PendingCall::ListShellLogs { since, limit, .. } => {
+            CallKind::ListShellLogs { since, limit, .. } => {
                 json!({ "since": since, "limit": limit })
             }
-            PendingCall::ReadShellLog {
+            CallKind::ReadShellLog {
                 log,
                 command_index,
                 lines,
@@ -294,9 +295,9 @@ impl PendingCall {
                 "lines": lines,
                 "filter": filter,
             }),
-            PendingCall::GetShellContext { .. } => json!({}),
-            PendingCall::ListShells { scope, .. } => json!({ "scope": scope }),
-            PendingCall::ReadShell {
+            CallKind::GetShellContext { .. } => json!({}),
+            CallKind::ListShells { scope, .. } => json!({ "scope": scope }),
+            CallKind::ReadShell {
                 shell,
                 lines,
                 since_command,
@@ -308,7 +309,7 @@ impl PendingCall {
                 "since_command": since_command,
                 "filter": filter,
             }),
-            PendingCall::ReadShellScreen {
+            CallKind::ReadShellScreen {
                 shell,
                 lines,
                 scrollback,
@@ -328,18 +329,18 @@ impl PendingCall {
                 "settle_ms": settle_ms,
                 "timeout_secs": timeout_secs,
             }),
-            PendingCall::FindInShells { pattern, scope, .. } => json!({
+            CallKind::FindInShells { pattern, scope, .. } => json!({
                 "pattern": pattern,
                 "scope": scope,
             }),
-            PendingCall::OpenShell {
+            CallKind::OpenShell {
                 host, rows, cols, ..
             } => json!({
                 "host": host,
                 "rows": rows,
                 "cols": cols,
             }),
-            PendingCall::CloseShell { shell, .. } => json!({ "shell": shell }),
+            CallKind::CloseShell { shell, .. } => json!({ "shell": shell }),
             _ => return None,
         };
         Some(v)

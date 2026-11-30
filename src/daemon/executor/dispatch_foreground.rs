@@ -1,5 +1,5 @@
 //! `execute_tool_call`'s `run_terminal_command` foreground arm
-//! (`PendingCall::Foreground`), split into its stages: the gates and the
+//! (`CallKind::Foreground`), split into its stages: the gates and the
 //! approval (`dispatch`), the approved run (`run_approved`), the named-host
 //! path (`run_on_named_host`) and the reply (`finish_run`). A child module of
 //! `src/daemon/executor/mod.rs`.
@@ -143,9 +143,9 @@ where
     R: tokio::io::AsyncBufReadExt + Unpin,
 {
     let session_id = ctx.session_id;
-    match call {
-        PendingCall::Foreground {
-            id,
+    let id = &call.id;
+    match &call.kind {
+        CallKind::Foreground {
             cmd,
             shell,
             host,
@@ -250,9 +250,9 @@ where
             .await
         }
 
-        other => anyhow::bail!(
+        _ => anyhow::bail!(
             "{} is not run_terminal_command's foreground arm",
-            other.tool_name()
+            call.tool_name()
         ),
     }
 }
@@ -727,14 +727,16 @@ mod approved_path_tests {
     }
 
     fn foreground_call(cmd: &str, host: Option<&str>, timeout_secs: u64) -> PendingCall {
-        PendingCall::Foreground {
+        PendingCall {
             id: "fg-83".to_string(),
             thought_signature: None,
-            cmd: cmd.to_string(),
-            shell: None,
-            host: host.map(str::to_string),
-            timeout_secs: Some(timeout_secs),
-            interactive: false,
+            kind: CallKind::Foreground {
+                cmd: cmd.to_string(),
+                shell: None,
+                host: host.map(str::to_string),
+                timeout_secs: Some(timeout_secs),
+                interactive: false,
+            },
         }
     }
 
@@ -921,14 +923,16 @@ mod approved_path_tests {
     }
 
     fn call_with_shell(cmd: &str, shell: Option<&str>) -> PendingCall {
-        PendingCall::Foreground {
+        PendingCall {
             id: "fg-83".to_string(),
             thought_signature: None,
-            cmd: cmd.to_string(),
-            shell: shell.map(str::to_string),
-            host: None,
-            timeout_secs: Some(20),
-            interactive: false,
+            kind: CallKind::Foreground {
+                cmd: cmd.to_string(),
+                shell: shell.map(str::to_string),
+                host: None,
+                timeout_secs: Some(20),
+                interactive: false,
+            },
         }
     }
 

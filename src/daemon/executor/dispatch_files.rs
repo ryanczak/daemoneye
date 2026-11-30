@@ -2,6 +2,7 @@
 //! A child module of `src/daemon/executor/mod.rs`.
 
 use super::*;
+use crate::ai::CallKind;
 
 pub(super) async fn dispatch<W, R>(
     call: &PendingCall,
@@ -15,8 +16,9 @@ where
     W: tokio::io::AsyncWriteExt + Unpin,
     R: tokio::io::AsyncBufReadExt + Unpin,
 {
-    match call {
-        PendingCall::ReadFile {
+    let id = &call.id;
+    match &call.kind {
+        CallKind::ReadFile {
             path,
             offset,
             limit,
@@ -45,8 +47,7 @@ where
                 .await
         }
 
-        PendingCall::EditFile {
-            id,
+        CallKind::EditFile {
             path,
             operation,
             old_string,
@@ -107,7 +108,7 @@ where
             .await
         }
 
-        other => anyhow::bail!("{} is not one of the file tools", other.tool_name()),
+        _ => anyhow::bail!("{} is not one of the file tools", call.tool_name()),
     }
 }
 
@@ -127,7 +128,7 @@ fn log_connect_failure(tool: &str, session_id: Option<&str>, requested_host: &st
 #[cfg(test)]
 mod tests {
     use super::log_connect_failure;
-    use crate::ai::PendingCall;
+    use crate::ai::{CallKind, PendingCall};
     use crate::daemon::executor::ToolCallOutcome;
     use crate::daemon::session::SessionStore;
     use crate::ipc::Response;
@@ -163,14 +164,16 @@ mod tests {
     #[tokio::test]
     async fn read_file_connect_failure_writes_no_tool_result_frame() {
         let (_home, _dir) = crate::test_home();
-        let call = PendingCall::ReadFile {
+        let call = PendingCall {
             id: "rf-79".to_string(),
             thought_signature: None,
-            path: "/var/log/syslog".to_string(),
-            offset: None,
-            limit: None,
-            pattern: None,
-            host: Some("de-test-unreachable.invalid".to_string()),
+            kind: CallKind::ReadFile {
+                path: "/var/log/syslog".to_string(),
+                offset: None,
+                limit: None,
+                pattern: None,
+                host: Some("de-test-unreachable.invalid".to_string()),
+            },
         };
         let store = SessionStore::new();
         let (mut daemon_tx, mut client_rx) = tokio::io::duplex(64 * 1024);

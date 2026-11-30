@@ -541,7 +541,7 @@ mod tests {
         handler.on_stream_end(&tx);
         assert!(matches!(
             rx.try_recv(),
-            Ok(AiEvent::Tool(crate::ai::PendingCall::ListShells { id, .. })) if id == "call_7"
+            Ok(AiEvent::Tool(crate::ai::PendingCall { id, kind: crate::ai::CallKind::ListShells { .. }, .. })) if id == "call_7"
         ));
 
         let err = handler

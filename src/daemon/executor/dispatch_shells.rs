@@ -17,13 +17,13 @@ where
     // `Owner::Ghost(<session id>)`, so list/find/close see the ghost's own
     // records and the end-of-run teardown closes what it opened.
     let owner = call_owner(is_ghost, session_id);
-    match call {
-        PendingCall::ListShells { scope, .. } => Ok(ToolCallOutcome::Result(
+    match &call.kind {
+        CallKind::ListShells { scope, .. } => Ok(ToolCallOutcome::Result(
             knowledge::list_shells(shells, scope.as_deref(), &owner, crate::shell::now_unix())
                 .await,
         )),
 
-        PendingCall::ReadShell {
+        CallKind::ReadShell {
             shell,
             lines,
             since_command,
@@ -37,7 +37,7 @@ where
             filter.as_deref(),
         ))),
 
-        PendingCall::ReadShellScreen {
+        CallKind::ReadShellScreen {
             shell,
             lines,
             scrollback,
@@ -64,15 +64,15 @@ where
             .await?,
         )),
 
-        PendingCall::FindInShells { pattern, scope, .. } => Ok(ToolCallOutcome::Result(
+        CallKind::FindInShells { pattern, scope, .. } => Ok(ToolCallOutcome::Result(
             knowledge::find_in_shells(shells, pattern, scope.as_deref(), &owner),
         )),
 
-        PendingCall::CloseShell { shell, .. } => Ok(ToolCallOutcome::Result(
+        CallKind::CloseShell { shell, .. } => Ok(ToolCallOutcome::Result(
             knowledge::close_shell(shell, &owner).await,
         )),
 
-        PendingCall::WatchShell {
+        CallKind::WatchShell {
             shell,
             pattern,
             timeout_secs,
@@ -85,11 +85,11 @@ where
             .await?,
         )),
 
-        PendingCall::ListShellLogs { since, limit, .. } => Ok(ToolCallOutcome::Result(
+        CallKind::ListShellLogs { since, limit, .. } => Ok(ToolCallOutcome::Result(
             knowledge::list_shell_logs(*since, *limit),
         )),
 
-        PendingCall::ReadShellLog {
+        CallKind::ReadShellLog {
             log,
             command_index,
             lines,
@@ -102,9 +102,9 @@ where
             filter.as_deref(),
         ))),
 
-        other => anyhow::bail!(
+        _ => anyhow::bail!(
             "{} is not one of the shell readers and observers",
-            other.tool_name()
+            call.tool_name()
         ),
     }
 }

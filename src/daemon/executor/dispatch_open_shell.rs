@@ -2,6 +2,7 @@
 //! A child module of `src/daemon/executor/mod.rs`.
 
 use super::*;
+use crate::ai::CallKind;
 
 pub(super) async fn dispatch<W, R>(
     call: &PendingCall,
@@ -18,8 +19,8 @@ where
     let SessionCtx {
         session_id, shells, ..
     } = ctx;
-    match call {
-        PendingCall::OpenShell {
+    match &call.kind {
+        CallKind::OpenShell {
             host, rows, cols, ..
         } => 'arm: {
             // The ghost sandbox gate, before anything else — the same two
@@ -68,7 +69,7 @@ where
             ))
         }
 
-        other => anyhow::bail!("{} is not one of the shell opener", other.tool_name()),
+        _ => anyhow::bail!("{} is not one of the shell opener", call.tool_name()),
     }
 }
 
@@ -192,12 +193,14 @@ pub(super) mod harness {
     }
 
     pub(super) fn open_shell_call() -> PendingCall {
-        PendingCall::OpenShell {
+        PendingCall {
             id: "os-1".to_string(),
             thought_signature: None,
-            host: None,
-            rows: None,
-            cols: None,
+            kind: CallKind::OpenShell {
+                host: None,
+                rows: None,
+                cols: None,
+            },
         }
     }
 }
@@ -210,7 +213,7 @@ pub(super) mod harness {
 /// `gate_tests` prove only what the gate decides.
 #[cfg(test)]
 mod arm_gate_tests {
-    use super::super::{PendingCall, SessionStore, with_sessions};
+    use super::super::{CallKind, PendingCall, SessionStore, with_sessions};
     use super::harness::{ghost_session, run_call};
 
     /// Writes `etc/config.toml` under the test HOME, the way
@@ -234,12 +237,14 @@ mod arm_gate_tests {
         });
 
         let text = run_call(
-            &PendingCall::OpenShell {
+            &PendingCall {
                 id: "os-1".to_string(),
                 thought_signature: None,
-                host: None,
-                rows: None,
-                cols: None,
+                kind: CallKind::OpenShell {
+                    host: None,
+                    rows: None,
+                    cols: None,
+                },
             },
             "gsid-sandbox-on",
             &store,
@@ -275,7 +280,7 @@ mod arm_gate_tests {
 /// `approved_path_tests` in `dispatch_foreground.rs` drives the pair.
 #[cfg(test)]
 mod owner_tests {
-    use super::super::{PendingCall, SessionStore, with_sessions};
+    use super::super::{CallKind, PendingCall, SessionStore, with_sessions};
     use super::harness::{ghost_session, open_shell_call, run_call};
     use crate::shell::Owner;
 
@@ -311,10 +316,10 @@ mod owner_tests {
         let id = owned.expect("the opened shell must be owned by Owner::Ghost(gsid-open-e2e)");
 
         let list = run_call(
-            &PendingCall::ListShells {
+            &PendingCall {
                 id: "ls-1".to_string(),
                 thought_signature: None,
-                scope: None,
+                kind: CallKind::ListShells { scope: None },
             },
             "gsid-open-e2e",
             &store,
@@ -331,10 +336,10 @@ mod owner_tests {
         );
 
         let close = run_call(
-            &PendingCall::CloseShell {
+            &PendingCall {
                 id: "cs-1".to_string(),
                 thought_signature: None,
-                shell: id.clone(),
+                kind: CallKind::CloseShell { shell: id.clone() },
             },
             "gsid-open-e2e",
             &store,

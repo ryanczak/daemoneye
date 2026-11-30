@@ -1,4 +1,4 @@
-use crate::ai::types::{AiEvent, PendingCall};
+use crate::ai::types::{AiEvent, CallKind, PendingCall};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -411,10 +411,12 @@ macro_rules! impl_tool_args {
     ($args:ty => $variant:ident { $($field:ident),* $(,)? }) => {
         impl ToolArgs for $args {
             fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
-                AiEvent::Tool(PendingCall::$variant {
+                AiEvent::Tool(PendingCall {
                     id: id.to_string(),
                     thought_signature: ts,
-                    $($field: self.$field,)*
+                    kind: CallKind::$variant {
+                        $($field: self.$field,)*
+                    },
                 })
             }
         }
@@ -443,10 +445,10 @@ impl ToolArgs for LoadToolsArgs {
     }
     fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
         let groups = extract_string_vec(&self.groups).unwrap_or_default();
-        AiEvent::Tool(PendingCall::LoadTools {
+        AiEvent::Tool(PendingCall {
             id: id.to_string(),
-            groups,
             thought_signature: ts,
+            kind: CallKind::LoadTools { groups },
         })
     }
 }
@@ -489,52 +491,58 @@ impl ToolArgs for SendInputArgs {
         // boundary, so the event and everything downstream carries the
         // final answer.
         let enter = self.enter.unwrap_or(self.keys.is_empty());
-        AiEvent::Tool(PendingCall::SendInput {
+        AiEvent::Tool(PendingCall {
             id: id.to_string(),
-            shell: self.shell,
-            text: self.text,
-            keys: self.keys,
-            paste: self.paste,
-            enter,
             thought_signature: ts,
+            kind: CallKind::SendInput {
+                shell: self.shell,
+                text: self.text,
+                keys: self.keys,
+                paste: self.paste,
+                enter,
+            },
         })
     }
 }
 
 impl ToolArgs for UpdateMemoryArgs {
     fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
-        AiEvent::Tool(PendingCall::UpdateMemory {
+        AiEvent::Tool(PendingCall {
             id: id.to_string(),
-            key: self.key,
-            category: self.category,
-            body: self.body,
-            append: self.append,
-            tags: self.tags.as_ref().and_then(extract_string_vec),
-            summary: self.summary,
-            relates_to: self.relates_to.as_ref().and_then(extract_string_vec),
-            expires: self.expires,
             thought_signature: ts,
+            kind: CallKind::UpdateMemory {
+                key: self.key,
+                category: self.category,
+                body: self.body,
+                append: self.append,
+                tags: self.tags.as_ref().and_then(extract_string_vec),
+                summary: self.summary,
+                relates_to: self.relates_to.as_ref().and_then(extract_string_vec),
+                expires: self.expires,
+            },
         })
     }
 }
 
 impl ToolArgs for CreateAgentArgs {
     fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
-        AiEvent::Tool(PendingCall::CreateAgent {
+        AiEvent::Tool(PendingCall {
             id: id.to_string(),
-            name: self.name,
-            description: self.description,
-            prompt: self.prompt,
-            model: self.model,
-            memory_namespace: self.memory_namespace,
-            max_turns: self.max_turns,
-            auto_approve_read_only: self.auto_approve_read_only,
-            auto_approve_scripts: self
-                .auto_approve_scripts
-                .as_ref()
-                .and_then(extract_string_vec)
-                .unwrap_or_default(),
             thought_signature: ts,
+            kind: CallKind::CreateAgent {
+                name: self.name,
+                description: self.description,
+                prompt: self.prompt,
+                model: self.model,
+                memory_namespace: self.memory_namespace,
+                max_turns: self.max_turns,
+                auto_approve_read_only: self.auto_approve_read_only,
+                auto_approve_scripts: self
+                    .auto_approve_scripts
+                    .as_ref()
+                    .and_then(extract_string_vec)
+                    .unwrap_or_default(),
+            },
         })
     }
 }

@@ -363,7 +363,7 @@ fn get_shell_context_accepts_a_retired_scope_argument() {
         panic!("expected a Tool event, got: {ev:?}");
     };
     assert!(
-        matches!(call, PendingCall::GetShellContext { .. }),
+        matches!(call.kind, CallKind::GetShellContext { .. }),
         "the legacy call must parse as GetShellContext, got: {call:?}"
     );
     assert_eq!(call.id(), "tc_1");
@@ -498,14 +498,17 @@ fn create_agent_accepts_array_and_string_scripts() {
         }),
         None,
     );
-    if let Some(AiEvent::Tool(PendingCall::CreateAgent {
-        auto_approve_scripts,
+    if let Some(AiEvent::Tool(PendingCall {
+        kind: CallKind::CreateAgent {
+            auto_approve_scripts,
+            ..
+        },
         ..
     })) = ev_array
     {
         assert_eq!(auto_approve_scripts, vec!["a.sh"]);
     } else {
-        panic!("expected PendingCall::CreateAgent from array input");
+        panic!("expected CallKind::CreateAgent from array input");
     }
 
     // As a JSON-encoded string
@@ -520,14 +523,17 @@ fn create_agent_accepts_array_and_string_scripts() {
         }),
         None,
     );
-    if let Some(AiEvent::Tool(PendingCall::CreateAgent {
-        auto_approve_scripts,
+    if let Some(AiEvent::Tool(PendingCall {
+        kind: CallKind::CreateAgent {
+            auto_approve_scripts,
+            ..
+        },
         ..
     })) = ev_string
     {
         assert_eq!(auto_approve_scripts, vec!["a.sh"]);
     } else {
-        panic!("expected PendingCall::CreateAgent from string input");
+        panic!("expected CallKind::CreateAgent from string input");
     }
 
     // Omitted — defaults to empty
@@ -541,14 +547,17 @@ fn create_agent_accepts_array_and_string_scripts() {
         }),
         None,
     );
-    if let Some(AiEvent::Tool(PendingCall::CreateAgent {
-        auto_approve_scripts,
+    if let Some(AiEvent::Tool(PendingCall {
+        kind: CallKind::CreateAgent {
+            auto_approve_scripts,
+            ..
+        },
         ..
     })) = ev_omit
     {
         assert!(auto_approve_scripts.is_empty());
     } else {
-        panic!("expected PendingCall::CreateAgent from omitted input");
+        panic!("expected CallKind::CreateAgent from omitted input");
     }
 }
 
@@ -696,10 +705,14 @@ fn load_tools_catalog_lists_all_groups() {
 #[test]
 fn load_tools_accepts_array_and_string_groups() {
     let ev_array = dispatch_tool_event("tc_1", "load_tools", &json!({"groups": ["agents"]}), None);
-    if let Some(AiEvent::Tool(PendingCall::LoadTools { groups, .. })) = ev_array {
+    if let Some(AiEvent::Tool(PendingCall {
+        kind: CallKind::LoadTools { groups, .. },
+        ..
+    })) = ev_array
+    {
         assert_eq!(groups, vec!["agents".to_string()]);
     } else {
-        panic!("expected PendingCall::LoadTools from array input");
+        panic!("expected CallKind::LoadTools from array input");
     }
 
     let ev_string = dispatch_tool_event(
@@ -708,10 +721,14 @@ fn load_tools_accepts_array_and_string_groups() {
         &json!({"groups": "[\"agents\"]"}),
         None,
     );
-    if let Some(AiEvent::Tool(PendingCall::LoadTools { groups, .. })) = ev_string {
+    if let Some(AiEvent::Tool(PendingCall {
+        kind: CallKind::LoadTools { groups, .. },
+        ..
+    })) = ev_string
+    {
         assert_eq!(groups, vec!["agents".to_string()]);
     } else {
-        panic!("expected PendingCall::LoadTools from string input");
+        panic!("expected CallKind::LoadTools from string input");
     }
 }
 
@@ -827,8 +844,12 @@ fn send_input_enter_defaults_on_only_without_keys() {
         None,
     )
     .expect("text dispatches");
-    let AiEvent::Tool(PendingCall::SendInput { enter, .. }) = ev else {
-        panic!("expected PendingCall::SendInput")
+    let AiEvent::Tool(PendingCall {
+        kind: CallKind::SendInput { enter, .. },
+        ..
+    }) = ev
+    else {
+        panic!("expected CallKind::SendInput")
     };
     assert!(enter, "text alone presses Enter by default");
 
@@ -839,11 +860,14 @@ fn send_input_enter_defaults_on_only_without_keys() {
         None,
     )
     .expect("keys dispatch");
-    let AiEvent::Tool(PendingCall::SendInput {
-        enter, text, keys, ..
+    let AiEvent::Tool(PendingCall {
+        kind: CallKind::SendInput {
+            enter, text, keys, ..
+        },
+        ..
     }) = ev
     else {
-        panic!("expected PendingCall::SendInput")
+        panic!("expected CallKind::SendInput")
     };
     assert!(!enter, "a keys-only send does not press Enter by default");
     assert_eq!(keys, vec!["Escape".to_string()], "the keys land");
@@ -856,8 +880,12 @@ fn send_input_enter_defaults_on_only_without_keys() {
         None,
     )
     .expect("keys with an explicit enter dispatch");
-    let AiEvent::Tool(PendingCall::SendInput { enter, .. }) = ev else {
-        panic!("expected PendingCall::SendInput")
+    let AiEvent::Tool(PendingCall {
+        kind: CallKind::SendInput { enter, .. },
+        ..
+    }) = ev
+    else {
+        panic!("expected CallKind::SendInput")
     };
     assert!(enter, "an explicit enter wins over the keys default");
 }
@@ -1036,20 +1064,26 @@ fn edit_file_takes_a_root_flag() {
     )
     .expect("the args dispatch");
     match ev {
-        AiEvent::Tool(PendingCall::EditFile { sudo, host, .. }) => {
+        AiEvent::Tool(PendingCall {
+            kind: CallKind::EditFile { sudo, host, .. },
+            ..
+        }) => {
             assert_eq!(sudo, Some(true), "the flag lands in the event");
             assert_eq!(host.as_deref(), Some("pinky"), "the host lands too");
         }
-        other => panic!("expected PendingCall::EditFile, got {other:?}"),
+        other => panic!("expected CallKind::EditFile, got {other:?}"),
     }
 
     let ev = dispatch_tool_event("tc_1", "edit_file", &json!({"path": "/tmp/f"}), None)
         .expect("the args dispatch");
     match ev {
-        AiEvent::Tool(PendingCall::EditFile { sudo, .. }) => {
+        AiEvent::Tool(PendingCall {
+            kind: CallKind::EditFile { sudo, .. },
+            ..
+        }) => {
             assert_eq!(sudo, None, "absent is None, never a silent default");
         }
-        other => panic!("expected PendingCall::EditFile, got {other:?}"),
+        other => panic!("expected CallKind::EditFile, got {other:?}"),
     }
 }
 
@@ -1065,16 +1099,24 @@ fn open_shell_args_carry_rows_and_cols() {
         None,
     )
     .expect("the sized form dispatches");
-    let AiEvent::Tool(PendingCall::OpenShell { rows, cols, .. }) = ev else {
-        panic!("expected PendingCall::OpenShell, got {ev:?}")
+    let AiEvent::Tool(PendingCall {
+        kind: CallKind::OpenShell { rows, cols, .. },
+        ..
+    }) = ev
+    else {
+        panic!("expected CallKind::OpenShell, got {ev:?}")
     };
     assert_eq!(rows, Some(50), "the rows request lands in the event");
     assert_eq!(cols, Some(160), "the cols request lands in the event");
 
     let ev = dispatch_tool_event("tc_1", "open_shell", &json!({}), None)
         .expect("the bare form dispatches");
-    let AiEvent::Tool(PendingCall::OpenShell { rows, cols, .. }) = ev else {
-        panic!("expected PendingCall::OpenShell, got {ev:?}")
+    let AiEvent::Tool(PendingCall {
+        kind: CallKind::OpenShell { rows, cols, .. },
+        ..
+    }) = ev
+    else {
+        panic!("expected CallKind::OpenShell, got {ev:?}")
     };
     assert_eq!(rows, None, "an absent rows is None, never a default");
     assert_eq!(cols, None, "an absent cols is None, never a default");
@@ -1089,12 +1131,15 @@ fn invalid_args_event_names_the_mistyped_param() {
         None,
     )
     .expect("a known tool always yields an event");
-    let AiEvent::Tool(PendingCall::InvalidArgs {
+    let AiEvent::Tool(PendingCall {
         id,
-        name,
-        arguments,
-        error,
         thought_signature,
+        kind:
+            CallKind::InvalidArgs {
+                name,
+                arguments,
+                error,
+            },
     }) = ev
     else {
         panic!("expected InvalidArgs, got {ev:?}");
@@ -1113,7 +1158,11 @@ fn invalid_args_event_names_the_mistyped_param() {
 
     let ev = invalid_args_event("tc_2", "run_terminal_command", &json!({"wait": true}), None)
         .expect("a known tool always yields an event");
-    let AiEvent::Tool(PendingCall::InvalidArgs { error, .. }) = ev else {
+    let AiEvent::Tool(PendingCall {
+        kind: CallKind::InvalidArgs { error, .. },
+        ..
+    }) = ev
+    else {
         panic!("expected InvalidArgs");
     };
     assert!(
@@ -1155,8 +1204,12 @@ fn send_input_keys_accept_an_array_a_json_string_or_one_name() {
     ] {
         let ev = dispatch_tool_event("tc_1", "send_input", &args, None)
             .unwrap_or_else(|| panic!("dispatch failed for {args}: {why}"));
-        let AiEvent::Tool(PendingCall::SendInput { keys, .. }) = ev else {
-            panic!("expected PendingCall::SendInput for {args}")
+        let AiEvent::Tool(PendingCall {
+            kind: CallKind::SendInput { keys, .. },
+            ..
+        }) = ev
+        else {
+            panic!("expected CallKind::SendInput for {args}")
         };
         assert_eq!(keys, want, "{why}");
     }
@@ -1180,8 +1233,12 @@ fn send_input_keys_empty_array_string_is_no_keys() {
         let args = json!({"shell": "s3", "text": "exit", "keys": keys});
         let ev = dispatch_tool_event("tc_1", "send_input", &args, None)
             .unwrap_or_else(|| panic!("dispatch failed for {args}: {why}"));
-        let AiEvent::Tool(PendingCall::SendInput { text, keys, .. }) = ev else {
-            panic!("expected PendingCall::SendInput for {args}")
+        let AiEvent::Tool(PendingCall {
+            kind: CallKind::SendInput { text, keys, .. },
+            ..
+        }) = ev
+        else {
+            panic!("expected CallKind::SendInput for {args}")
         };
         assert_eq!(keys, want, "{why}");
         assert_eq!(text, "exit", "the text send survives the keys parsing");
@@ -1225,8 +1282,12 @@ fn string_booleans_parse_where_glm_sends_them() {
         None,
     )
     .expect("string booleans dispatch");
-    let AiEvent::Tool(PendingCall::SendInput { enter, paste, .. }) = ev else {
-        panic!("expected PendingCall::SendInput, got {ev:?}")
+    let AiEvent::Tool(PendingCall {
+        kind: CallKind::SendInput { enter, paste, .. },
+        ..
+    }) = ev
+    else {
+        panic!("expected CallKind::SendInput, got {ev:?}")
     };
     assert!(!enter, "enter:'false' parses");
     assert_eq!(paste, Some(true), "paste:'TRUE' parses case-insensitively");
@@ -1267,8 +1328,12 @@ fn a_garbage_value_is_still_invalid_and_named() {
     );
     let ev = invalid_args_event("tc_1", "run_terminal_command", &args, None)
         .expect("a known tool always yields an event");
-    let AiEvent::Tool(PendingCall::InvalidArgs { error, .. }) = ev else {
-        panic!("expected PendingCall::InvalidArgs, got {ev:?}");
+    let AiEvent::Tool(PendingCall {
+        kind: CallKind::InvalidArgs { error, .. },
+        ..
+    }) = ev
+    else {
+        panic!("expected CallKind::InvalidArgs, got {ev:?}");
     };
     assert!(
         error.contains("background"),
@@ -1289,7 +1354,11 @@ fn a_type_mismatch_says_whether_the_parameter_is_required() {
         None,
     )
     .expect("a known tool always yields an event");
-    let AiEvent::Tool(PendingCall::InvalidArgs { error, .. }) = ev else {
+    let AiEvent::Tool(PendingCall {
+        kind: CallKind::InvalidArgs { error, .. },
+        ..
+    }) = ev
+    else {
         panic!("expected InvalidArgs, got {ev:?}");
     };
     assert!(
@@ -1308,7 +1377,11 @@ fn a_type_mismatch_says_whether_the_parameter_is_required() {
         None,
     )
     .expect("a known tool always yields an event");
-    let AiEvent::Tool(PendingCall::InvalidArgs { error, .. }) = ev else {
+    let AiEvent::Tool(PendingCall {
+        kind: CallKind::InvalidArgs { error, .. },
+        ..
+    }) = ev
+    else {
         panic!("expected InvalidArgs, got {ev:?}");
     };
     assert!(
@@ -1333,12 +1406,15 @@ fn tool_args_json_known_tool_event() {
         None,
     )
     .expect("a known tool yields an event");
-    let AiEvent::Tool(PendingCall::InvalidArgs {
+    let AiEvent::Tool(PendingCall {
         id,
-        name,
-        arguments,
-        error,
         thought_signature,
+        kind:
+            CallKind::InvalidArgs {
+                name,
+                arguments,
+                error,
+            },
     }) = ev
     else {
         panic!("expected InvalidArgs, got {ev:?}");
@@ -1370,7 +1446,11 @@ fn tool_args_json_raw_truncated() {
     let raw: String = "\u{00e9}\u{1F642}".repeat(1500);
     let ev = malformed_args_event("tc_1", "list_shells", &raw, "no", None)
         .expect("a known tool yields an event");
-    let AiEvent::Tool(PendingCall::InvalidArgs { arguments, .. }) = ev else {
+    let AiEvent::Tool(PendingCall {
+        kind: CallKind::InvalidArgs { arguments, .. },
+        ..
+    }) = ev
+    else {
         panic!("expected InvalidArgs");
     };
     assert!(
@@ -1389,7 +1469,11 @@ fn tool_args_json_raw_truncated() {
 fn tool_args_json_raw_under_limit_is_untouched() {
     let ev = malformed_args_event("tc_1", "list_shells", "{\"short\":", "no", None)
         .expect("a known tool yields an event");
-    let AiEvent::Tool(PendingCall::InvalidArgs { arguments, .. }) = ev else {
+    let AiEvent::Tool(PendingCall {
+        kind: CallKind::InvalidArgs { arguments, .. },
+        ..
+    }) = ev
+    else {
         panic!("expected InvalidArgs");
     };
     assert_eq!(arguments, "{\"short\":", "a short raw text is not trimmed");
@@ -1402,7 +1486,11 @@ fn tool_args_json_cut_respects_char_boundary() {
     let raw: String = "é".repeat(1500);
     let ev = malformed_args_event("tc_1", "list_shells", &raw, "no", None)
         .expect("a known tool yields an event");
-    let AiEvent::Tool(PendingCall::InvalidArgs { arguments, .. }) = ev else {
+    let AiEvent::Tool(PendingCall {
+        kind: CallKind::InvalidArgs { arguments, .. },
+        ..
+    }) = ev
+    else {
         panic!("expected InvalidArgs");
     };
     assert_eq!(

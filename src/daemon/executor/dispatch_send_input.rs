@@ -74,9 +74,9 @@ where
     W: tokio::io::AsyncWriteExt + Unpin,
     R: tokio::io::AsyncBufReadExt + Unpin,
 {
-    match call {
-        PendingCall::SendInput {
-            id,
+    let id = &call.id;
+    match &call.kind {
+        CallKind::SendInput {
             shell,
             text,
             keys,
@@ -175,7 +175,7 @@ where
             ))
         }
 
-        other => anyhow::bail!("{} is not one of the shell input tool", other.tool_name()),
+        _ => anyhow::bail!("{} is not one of the shell input tool", call.tool_name()),
     }
 }
 
@@ -191,14 +191,16 @@ mod tests {
         use tokio::io::AsyncReadExt as _;
         let (_guard, _home) = crate::test_home();
         let store = SessionStore::new();
-        let call = PendingCall::SendInput {
+        let call = PendingCall {
             id: "si-03".to_string(),
             thought_signature: None,
-            shell: "../../x".to_string(),
-            text: "echo hi".to_string(),
-            keys: Vec::new(),
-            paste: None,
-            enter: false,
+            kind: CallKind::SendInput {
+                shell: "../../x".to_string(),
+                text: "echo hi".to_string(),
+                keys: Vec::new(),
+                paste: None,
+                enter: false,
+            },
         };
         let (mut daemon_tx, mut client_rx) = tokio::io::duplex(64 * 1024);
         let mut daemon_rx = std::io::Cursor::new(Vec::<u8>::new());
@@ -253,14 +255,16 @@ mod tests {
         use tokio::io::AsyncReadExt as _;
         let (_guard, _home) = crate::test_home();
         let store = SessionStore::new();
-        let call = PendingCall::SendInput {
+        let call = PendingCall {
             id: "si-03b".to_string(),
             thought_signature: None,
-            shell: "s990".to_string(),
-            text: "echo hi".to_string(),
-            keys: Vec::new(),
-            paste: None,
-            enter: false,
+            kind: CallKind::SendInput {
+                shell: "s990".to_string(),
+                text: "echo hi".to_string(),
+                keys: Vec::new(),
+                paste: None,
+                enter: false,
+            },
         };
         let (mut daemon_tx, mut client_rx) = tokio::io::duplex(64 * 1024);
         let mut daemon_rx = std::io::Cursor::new(Vec::<u8>::new());
@@ -376,14 +380,16 @@ mod tests {
     }
 
     fn send_input_call(id: &str, shell: &str, text: &str, keys: &[&str]) -> PendingCall {
-        PendingCall::SendInput {
+        PendingCall {
             id: id.to_string(),
             thought_signature: None,
-            shell: shell.to_string(),
-            text: text.to_string(),
-            keys: keys.iter().map(|s| s.to_string()).collect(),
-            paste: None,
-            enter: false,
+            kind: CallKind::SendInput {
+                shell: shell.to_string(),
+                text: text.to_string(),
+                keys: keys.iter().map(|s| s.to_string()).collect(),
+                paste: None,
+                enter: false,
+            },
         }
     }
 

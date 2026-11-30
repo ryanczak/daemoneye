@@ -311,28 +311,33 @@ where
 mod client_gone_tests {
     use super::*;
     use crate::ai::AnthropicClient;
+    use crate::ai::CallKind;
     use crate::ai::types::ToolCall;
 
     /// Two pending `run_terminal_command` calls, ids `a` and `b`.
     fn two_calls() -> Vec<PendingCall> {
         vec![
-            PendingCall::Foreground {
+            PendingCall {
                 id: "a".to_string(),
                 thought_signature: None,
-                cmd: "sleep 30".to_string(),
-                shell: None,
-                host: None,
-                timeout_secs: Some(60),
-                interactive: false,
+                kind: CallKind::Foreground {
+                    cmd: "sleep 30".to_string(),
+                    shell: None,
+                    host: None,
+                    timeout_secs: Some(60),
+                    interactive: false,
+                },
             },
-            PendingCall::Foreground {
+            PendingCall {
                 id: "b".to_string(),
                 thought_signature: None,
-                cmd: "echo hi".to_string(),
-                shell: None,
-                host: None,
-                timeout_secs: Some(60),
-                interactive: false,
+                kind: CallKind::Foreground {
+                    cmd: "echo hi".to_string(),
+                    shell: None,
+                    host: None,
+                    timeout_secs: Some(60),
+                    interactive: false,
+                },
             },
         ]
     }

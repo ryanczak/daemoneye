@@ -81,10 +81,8 @@ where
         is_ghost,
         namespaces: &memory_namespaces,
     };
-    match call {
-        PendingCall::InvalidArgs { .. }
-        | PendingCall::LoadTools { .. }
-        | PendingCall::SpawnGhost { .. } => {
+    match &call.kind {
+        CallKind::InvalidArgs { .. } | CallKind::LoadTools { .. } | CallKind::SpawnGhost { .. } => {
             dispatch_meta::dispatch(
                 call,
                 tx,
@@ -98,30 +96,30 @@ where
             )
             .await
         }
-        PendingCall::Foreground { .. } => {
+        CallKind::Foreground { .. } => {
             dispatch_foreground::dispatch(call, tx, rx, ctx, &snap.ghost_policy, is_ghost).await
         }
-        PendingCall::Background { .. } => {
+        CallKind::Background { .. } => {
             dispatch_background::dispatch(call, tx, rx, ctx, &snap.ghost_policy, is_ghost).await
         }
-        PendingCall::ScheduleCommand { .. }
-        | PendingCall::ListSchedules { .. }
-        | PendingCall::CancelSchedule { .. }
-        | PendingCall::DeleteSchedule { .. } => {
+        CallKind::ScheduleCommand { .. }
+        | CallKind::ListSchedules { .. }
+        | CallKind::CancelSchedule { .. }
+        | CallKind::DeleteSchedule { .. } => {
             dispatch_schedule::dispatch(call, tx, rx, session_id, is_ghost, schedule_store).await
         }
-        PendingCall::WriteScript { .. }
-        | PendingCall::ListScripts { .. }
-        | PendingCall::ReadScript { .. }
-        | PendingCall::DeleteScript { .. }
-        | PendingCall::WriteRunbook { .. }
-        | PendingCall::DeleteRunbook { .. }
-        | PendingCall::ReadRunbook { .. }
-        | PendingCall::ListRunbooks { .. }
-        | PendingCall::CreateAgent { .. }
-        | PendingCall::ReadAgent { .. }
-        | PendingCall::ListAgents { .. }
-        | PendingCall::DeleteAgent { .. } => {
+        CallKind::WriteScript { .. }
+        | CallKind::ListScripts { .. }
+        | CallKind::ReadScript { .. }
+        | CallKind::DeleteScript { .. }
+        | CallKind::WriteRunbook { .. }
+        | CallKind::DeleteRunbook { .. }
+        | CallKind::ReadRunbook { .. }
+        | CallKind::ListRunbooks { .. }
+        | CallKind::CreateAgent { .. }
+        | CallKind::ReadAgent { .. }
+        | CallKind::ListAgents { .. }
+        | CallKind::DeleteAgent { .. } => {
             dispatch_artifacts::dispatch(
                 call,
                 tx,
@@ -133,36 +131,36 @@ where
             )
             .await
         }
-        PendingCall::ReadFile { .. } | PendingCall::EditFile { .. } => {
+        CallKind::ReadFile { .. } | CallKind::EditFile { .. } => {
             dispatch_files::dispatch(call, tx, rx, session_id, &snap.ghost_policy, is_ghost).await
         }
-        PendingCall::AddMemory { .. }
-        | PendingCall::UpdateMemory { .. }
-        | PendingCall::DeleteMemory { .. }
-        | PendingCall::ReadMemory { .. }
-        | PendingCall::ListMemories { .. }
-        | PendingCall::SearchRepository { .. }
-        | PendingCall::RecallContext { .. }
-        | PendingCall::AwaitAgentResult { .. } => {
+        CallKind::AddMemory { .. }
+        | CallKind::UpdateMemory { .. }
+        | CallKind::DeleteMemory { .. }
+        | CallKind::ReadMemory { .. }
+        | CallKind::ListMemories { .. }
+        | CallKind::SearchRepository { .. }
+        | CallKind::RecallContext { .. }
+        | CallKind::AwaitAgentResult { .. } => {
             dispatch_memory::dispatch(call, tx, session_id, &artifact_ctx, &memory_namespaces).await
         }
-        PendingCall::GetShellContext { .. } => {
+        CallKind::GetShellContext { .. } => {
             dispatch_context::dispatch(call, session_id, ctx.shells, is_ghost)
         }
-        PendingCall::ListShells { .. }
-        | PendingCall::ReadShell { .. }
-        | PendingCall::ReadShellScreen { .. }
-        | PendingCall::FindInShells { .. }
-        | PendingCall::CloseShell { .. }
-        | PendingCall::WatchShell { .. }
-        | PendingCall::ListShellLogs { .. }
-        | PendingCall::ReadShellLog { .. } => {
+        CallKind::ListShells { .. }
+        | CallKind::ReadShell { .. }
+        | CallKind::ReadShellScreen { .. }
+        | CallKind::FindInShells { .. }
+        | CallKind::CloseShell { .. }
+        | CallKind::WatchShell { .. }
+        | CallKind::ListShellLogs { .. }
+        | CallKind::ReadShellLog { .. } => {
             dispatch_shells::dispatch(call, tx, session_id, ctx.shells, is_ghost).await
         }
-        PendingCall::OpenShell { .. } => {
+        CallKind::OpenShell { .. } => {
             dispatch_open_shell::dispatch(call, tx, rx, ctx, &snap.ghost_policy, is_ghost).await
         }
-        PendingCall::SendInput { .. } => {
+        CallKind::SendInput { .. } => {
             dispatch_send_input::dispatch(
                 call,
                 tx,
@@ -174,9 +172,9 @@ where
             )
             .await
         }
-        PendingCall::RunLogTail { .. }
-        | PendingCall::RunLogSearch { .. }
-        | PendingCall::GetTurn { .. } => dispatch_runs::dispatch(call),
+        CallKind::RunLogTail { .. } | CallKind::RunLogSearch { .. } | CallKind::GetTurn { .. } => {
+            dispatch_runs::dispatch(call)
+        }
     }
 }
 

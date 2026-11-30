@@ -1,5 +1,5 @@
 //! `execute_tool_call`'s `run_terminal_command` background arm
-//! (`PendingCall::Background`, `wait: false`), in two stages: the chat
+//! (`CallKind::Background`, `wait: false`), in two stages: the chat
 //! gate, the approval and the ghost route (`dispatch`), and the approved
 //! start (`start_approved`). A child module of `src/daemon/executor/mod.rs`.
 
@@ -22,8 +22,9 @@ where
         sessions,
         ..
     } = ctx;
-    match call {
-        PendingCall::Background { id, cmd, host, .. } => {
+    let id = &call.id;
+    match &call.kind {
+        CallKind::Background { cmd, host, .. } => {
             // The PTY shell substrate, the only substrate, for a **chat**
             // session's plain background command. A ghost session (no
             // substrate shell of its own and sandboxed away from the host)
@@ -72,9 +73,9 @@ where
             )
             .await
         }
-        other => anyhow::bail!(
+        _ => anyhow::bail!(
             "{} is not run_terminal_command's background arm",
-            other.tool_name()
+            call.tool_name()
         ),
     }
 }

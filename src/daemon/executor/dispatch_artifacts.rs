@@ -16,40 +16,39 @@ where
     W: tokio::io::AsyncWriteExt + Unpin,
     R: tokio::io::AsyncBufReadExt + Unpin,
 {
-    match call {
-        PendingCall::WriteScript {
-            id,
+    let id = &call.id;
+    match &call.kind {
+        CallKind::WriteScript {
             script_name,
             content,
             ..
         } => knowledge::write_script(id, script_name, content, artifact_ctx, tx, rx).await,
 
-        PendingCall::ListScripts { .. } => knowledge::list_scripts(tx).await,
+        CallKind::ListScripts { .. } => knowledge::list_scripts(tx).await,
 
-        PendingCall::ReadScript { script_name, .. } => {
+        CallKind::ReadScript { script_name, .. } => {
             Ok(ToolCallOutcome::Result(knowledge::read_script(script_name)))
         }
 
-        PendingCall::DeleteScript {
-            id, script_name, ..
-        } => knowledge::delete_script(id, script_name, is_ghost, session_id, tx, rx).await,
+        CallKind::DeleteScript { script_name, .. } => {
+            knowledge::delete_script(id, script_name, is_ghost, session_id, tx, rx).await
+        }
 
-        PendingCall::WriteRunbook {
-            id, name, content, ..
-        } => knowledge::write_runbook(id, name, content, artifact_ctx, tx, rx).await,
+        CallKind::WriteRunbook { name, content, .. } => {
+            knowledge::write_runbook(id, name, content, artifact_ctx, tx, rx).await
+        }
 
-        PendingCall::DeleteRunbook { id, name, .. } => {
+        CallKind::DeleteRunbook { name, .. } => {
             knowledge::delete_runbook(id, name, is_ghost, session_id, schedule_store, tx, rx).await
         }
 
-        PendingCall::ReadRunbook { name, .. } => {
+        CallKind::ReadRunbook { name, .. } => {
             Ok(ToolCallOutcome::Result(knowledge::read_runbook(name)))
         }
 
-        PendingCall::ListRunbooks { .. } => knowledge::list_runbooks(tx).await,
+        CallKind::ListRunbooks { .. } => knowledge::list_runbooks(tx).await,
 
-        PendingCall::CreateAgent {
-            id,
+        CallKind::CreateAgent {
             name,
             description,
             prompt,
@@ -79,19 +78,19 @@ where
             .await
         }
 
-        PendingCall::ReadAgent { name, .. } => {
+        CallKind::ReadAgent { name, .. } => {
             Ok(ToolCallOutcome::Result(knowledge::read_agent(name)))
         }
 
-        PendingCall::ListAgents { .. } => knowledge::list_agents_tool(tx).await,
+        CallKind::ListAgents { .. } => knowledge::list_agents_tool(tx).await,
 
-        PendingCall::DeleteAgent { id, name, .. } => {
+        CallKind::DeleteAgent { name, .. } => {
             knowledge::delete_agent(id, name, is_ghost, session_id, tx, rx).await
         }
 
-        other => anyhow::bail!(
+        _ => anyhow::bail!(
             "{} is not one of the script, runbook and agent tools",
-            other.tool_name()
+            call.tool_name()
         ),
     }
 }

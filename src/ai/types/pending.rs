@@ -1,11 +1,19 @@
 use super::AiEvent;
 
-/// A tool call collected during AI streaming, to be executed after `Done`.
+/// A tool call collected during AI streaming, to be executed after `Done`:
+/// the provider's call id and thought signature, which every tool carries,
+/// and the tool's own arguments in [`CallKind`].
 #[derive(Debug)]
-pub enum PendingCall {
+pub struct PendingCall {
+    pub id: String,
+    pub thought_signature: Option<String>,
+    pub kind: CallKind,
+}
+
+/// One tool's arguments: a variant per AI tool, carrying only its own fields.
+#[derive(Debug)]
+pub enum CallKind {
     Foreground {
-        id: String,
-        thought_signature: Option<String>,
         cmd: String,
         shell: Option<String>,
         host: Option<String>,
@@ -16,15 +24,10 @@ pub enum PendingCall {
         interactive: bool,
     },
     Background {
-        id: String,
-        thought_signature: Option<String>,
         cmd: String,
-        _credential: Option<String>,
         host: Option<String>,
     },
     ScheduleCommand {
-        id: String,
-        thought_signature: Option<String>,
         name: String,
         command: String,
         is_script: bool,
@@ -46,55 +49,33 @@ pub enum PendingCall {
     /// call exactly as the model made it; the executor returns the listed
     /// mistakes as the tool result and runs nothing.
     InvalidArgs {
-        id: String,
         name: &'static str,
         arguments: String,
         error: String,
-        thought_signature: Option<String>,
     },
     /// Load a deferred group of tools into the active set for this session.
     LoadTools {
-        id: String,
         groups: Vec<String>,
-        thought_signature: Option<String>,
     },
-    ListSchedules {
-        id: String,
-        thought_signature: Option<String>,
-    },
+    ListSchedules {},
     CancelSchedule {
-        id: String,
-        thought_signature: Option<String>,
         job_id: String,
     },
     DeleteSchedule {
-        id: String,
-        thought_signature: Option<String>,
         job_id: String,
     },
     WriteScript {
-        id: String,
-        thought_signature: Option<String>,
         script_name: String,
         content: String,
     },
-    ListScripts {
-        id: String,
-        thought_signature: Option<String>,
-    },
+    ListScripts {},
     ReadScript {
-        id: String,
-        thought_signature: Option<String>,
         script_name: String,
     },
     DeleteScript {
-        id: String,
-        thought_signature: Option<String>,
         script_name: String,
     },
     ReadFile {
-        id: String,
-        thought_signature: Option<String>,
         path: String,
         offset: Option<u64>,
         limit: Option<u64>,
@@ -102,8 +83,6 @@ pub enum PendingCall {
         host: Option<String>,
     },
     EditFile {
-        id: String,
-        thought_signature: Option<String>,
         path: String,
         operation: String,
         old_string: Option<String>,
@@ -114,35 +93,22 @@ pub enum PendingCall {
         sudo: Option<bool>,
     },
     WriteRunbook {
-        id: String,
-        thought_signature: Option<String>,
         name: String,
         content: String,
     },
     DeleteRunbook {
-        id: String,
-        thought_signature: Option<String>,
         name: String,
     },
     ReadRunbook {
-        id: String,
-        thought_signature: Option<String>,
         name: String,
     },
-    ListRunbooks {
-        id: String,
-        thought_signature: Option<String>,
-    },
+    ListRunbooks {},
     AddMemory {
-        id: String,
-        thought_signature: Option<String>,
         key: String,
         value: String,
         category: String,
     },
     UpdateMemory {
-        id: String,
-        thought_signature: Option<String>,
         key: String,
         category: String,
         body: Option<String>,
@@ -153,49 +119,32 @@ pub enum PendingCall {
         expires: Option<String>,
     },
     DeleteMemory {
-        id: String,
-        thought_signature: Option<String>,
         key: String,
         category: String,
     },
     ReadMemory {
-        id: String,
-        thought_signature: Option<String>,
         key: String,
         category: String,
     },
     ListMemories {
-        id: String,
-        thought_signature: Option<String>,
         category: Option<String>,
     },
     SearchRepository {
-        id: String,
-        thought_signature: Option<String>,
         query: String,
         kind: String,
     },
     RecallContext {
-        id: String,
-        thought_signature: Option<String>,
         query: Option<String>,
         turn_start: Option<u32>,
         turn_end: Option<u32>,
         scope: Option<String>,
     },
-    GetShellContext {
-        id: String,
-        thought_signature: Option<String>,
-    },
+    GetShellContext {},
     ListShells {
-        id: String,
-        thought_signature: Option<String>,
         scope: Option<String>,
     },
     /// Spawn an autonomous Ghost Shell session in the background.
     SpawnGhost {
-        id: String,
-        thought_signature: Option<String>,
         /// Name of the runbook in `~/.daemoneye/runbooks/` that governs the ghost.
         runbook: String,
         /// Human-readable description of the problem to investigate.
@@ -208,8 +157,6 @@ pub enum PendingCall {
     },
     /// Create or update a named agent config.
     CreateAgent {
-        id: String,
-        thought_signature: Option<String>,
         name: String,
         description: String,
         prompt: String,
@@ -221,48 +168,33 @@ pub enum PendingCall {
     },
     /// Read a named agent config.
     ReadAgent {
-        id: String,
-        thought_signature: Option<String>,
         name: String,
     },
     /// List all named agents.
-    ListAgents {
-        id: String,
-        thought_signature: Option<String>,
-    },
+    ListAgents {},
     /// Delete a named agent.
     DeleteAgent {
-        id: String,
-        thought_signature: Option<String>,
         name: String,
     },
     /// Wait for a spawned agent ghost shell to complete and return its result.
     AwaitAgentResult {
-        id: String,
-        thought_signature: Option<String>,
         job_id: String,
         agent_name: String,
         timeout_secs: u64,
     },
     /// Read the last N records of one run's turn log (M24 phase-02b).
     RunLogTail {
-        id: String,
-        thought_signature: Option<String>,
         run_id: String,
         limit: Option<u64>,
     },
     /// Search one run's turn log for records containing a query substring.
     RunLogSearch {
-        id: String,
-        thought_signature: Option<String>,
         run_id: String,
         query: String,
         limit: Option<u64>,
     },
     /// Read every record one turn logged — the uncapped escape hatch.
     GetTurn {
-        id: String,
-        thought_signature: Option<String>,
         run_id: String,
         turn: u32,
     },
@@ -270,8 +202,6 @@ pub enum PendingCall {
     /// phase-03b). Reads the **log**, not the live screen — there is no
     /// protocol frame for a screen read.
     ReadShell {
-        id: String,
-        thought_signature: Option<String>,
         shell: String,
         lines: Option<u64>,
         since_command: Option<u32>,
@@ -283,8 +213,6 @@ pub enum PendingCall {
     /// block until the screen shows `wait_for` or goes quiet for
     /// `settle_ms`, bounded by `timeout_secs`.
     ReadShellScreen {
-        id: String,
-        thought_signature: Option<String>,
         shell: String,
         lines: Option<u64>,
         scrollback: Option<u16>,
@@ -298,8 +226,6 @@ pub enum PendingCall {
     /// phase-03c). Reads the **recordings**, like `read_shell` — not live
     /// screens; shells whose recording cannot be read are skipped and named.
     FindInShells {
-        id: String,
-        thought_signature: Option<String>,
         pattern: String,
         scope: Option<String>,
     },
@@ -309,8 +235,6 @@ pub enum PendingCall {
     /// before spawning. M28 phase-03c adds `rows`/`cols`: the size the shell
     /// is opened at, `None` for the configured `[shells]` size.
     OpenShell {
-        id: String,
-        thought_signature: Option<String>,
         host: Option<String>,
         rows: Option<u64>,
         cols: Option<u64>,
@@ -318,8 +242,6 @@ pub enum PendingCall {
     /// Close one of this session's PTY shells (M22 phase-04a). Sends Term and
     /// reports what it observed; there is no kill frame on this wire.
     CloseShell {
-        id: String,
-        thought_signature: Option<String>,
         shell: String,
     },
     /// Block on a PTY shell's arriving output (M22 phase-04b): with a
@@ -329,8 +251,6 @@ pub enum PendingCall {
     /// `.cast` recording, never the command index — nothing in production
     /// writes that index.
     WatchShell {
-        id: String,
-        thought_signature: Option<String>,
         shell: String,
         timeout_secs: u64,
         pattern: Option<String>,
@@ -340,8 +260,6 @@ pub enum PendingCall {
     /// every call; `enter` appends the carriage return (true only by default
     /// for a text-only send).
     SendInput {
-        id: String,
-        thought_signature: Option<String>,
         shell: String,
         text: String,
         keys: Vec<String>,
@@ -352,8 +270,6 @@ pub enum PendingCall {
     /// `history` group — newest first, each row carrying the recording's
     /// **log id** (`<shell id>-<started unix>`).
     ListShellLogs {
-        id: String,
-        thought_signature: Option<String>,
         since: Option<u64>,
         limit: Option<u64>,
     },
@@ -361,8 +277,6 @@ pub enum PendingCall {
     /// is the filename stem — not the bare shell id, which is reused across
     /// daemon restarts and refused here.
     ReadShellLog {
-        id: String,
-        thought_signature: Option<String>,
         log: String,
         command_index: Option<u32>,
         lines: Option<u64>,
@@ -370,154 +284,100 @@ pub enum PendingCall {
     },
 }
 
-macro_rules! pending_field {
-    ($self:expr, $field:ident) => {
-        match $self {
-            PendingCall::Foreground { $field, .. }
-            | PendingCall::Background { $field, .. }
-            | PendingCall::ScheduleCommand { $field, .. }
-            | PendingCall::InvalidArgs { $field, .. }
-            | PendingCall::ListSchedules { $field, .. }
-            | PendingCall::LoadTools { $field, .. }
-            | PendingCall::CancelSchedule { $field, .. }
-            | PendingCall::DeleteSchedule { $field, .. }
-            | PendingCall::WriteScript { $field, .. }
-            | PendingCall::ListScripts { $field, .. }
-            | PendingCall::ReadScript { $field, .. }
-            | PendingCall::DeleteScript { $field, .. }
-            | PendingCall::WatchShell { $field, .. }
-            | PendingCall::SendInput { $field, .. }
-            | PendingCall::ListShellLogs { $field, .. }
-            | PendingCall::ReadShellLog { $field, .. }
-            | PendingCall::ReadFile { $field, .. }
-            | PendingCall::EditFile { $field, .. }
-            | PendingCall::WriteRunbook { $field, .. }
-            | PendingCall::DeleteRunbook { $field, .. }
-            | PendingCall::ReadRunbook { $field, .. }
-            | PendingCall::ListRunbooks { $field, .. }
-            | PendingCall::AddMemory { $field, .. }
-            | PendingCall::UpdateMemory { $field, .. }
-            | PendingCall::DeleteMemory { $field, .. }
-            | PendingCall::ReadMemory { $field, .. }
-            | PendingCall::ListMemories { $field, .. }
-            | PendingCall::SearchRepository { $field, .. }
-            | PendingCall::RecallContext { $field, .. }
-            | PendingCall::GetShellContext { $field, .. }
-            | PendingCall::ListShells { $field, .. }
-            | PendingCall::OpenShell { $field, .. }
-            | PendingCall::CloseShell { $field, .. }
-            | PendingCall::SpawnGhost { $field, .. }
-            | PendingCall::CreateAgent { $field, .. }
-            | PendingCall::ReadAgent { $field, .. }
-            | PendingCall::ListAgents { $field, .. }
-            | PendingCall::DeleteAgent { $field, .. }
-            | PendingCall::AwaitAgentResult { $field, .. }
-            | PendingCall::ReadShell { $field, .. }
-            | PendingCall::ReadShellScreen { $field, .. }
-            | PendingCall::FindInShells { $field, .. }
-            | PendingCall::RunLogTail { $field, .. }
-            | PendingCall::RunLogSearch { $field, .. }
-            | PendingCall::GetTurn { $field, .. } => $field,
-        }
-    };
-}
-
 impl PendingCall {
     pub fn id(&self) -> &str {
-        pending_field!(self, id)
+        &self.id
     }
 
     pub fn thought_signature(&self) -> Option<&str> {
-        pending_field!(self, thought_signature).as_deref()
+        self.thought_signature.as_deref()
     }
 
     /// Returns true for silent tools that have no approval prompt or list-panel
     /// response — the executor should emit `ToolStarted`/`ToolFinished` for these.
     pub fn should_emit_tool_feedback(&self) -> bool {
         matches!(
-            self,
-            PendingCall::CancelSchedule { .. }
-                | PendingCall::DeleteSchedule { .. }
-                | PendingCall::ReadScript { .. }
-                | PendingCall::WatchShell { .. }
-                | PendingCall::ReadFile { .. }
-                | PendingCall::ReadRunbook { .. }
-                | PendingCall::AddMemory { .. }
-                | PendingCall::UpdateMemory { .. }
-                | PendingCall::DeleteMemory { .. }
-                | PendingCall::ReadMemory { .. }
-                | PendingCall::ListMemories { .. }
-                | PendingCall::SearchRepository { .. }
-                | PendingCall::RecallContext { .. }
-                | PendingCall::GetShellContext { .. }
-                | PendingCall::ListShells { .. }
-                | PendingCall::SpawnGhost { .. }
-                | PendingCall::ReadAgent { .. }
-                | PendingCall::ListAgents { .. }
-                | PendingCall::AwaitAgentResult { .. }
-                | PendingCall::ReadShell { .. }
-                | PendingCall::ReadShellScreen { .. }
-                | PendingCall::FindInShells { .. }
-                | PendingCall::OpenShell { .. }
-                | PendingCall::CloseShell { .. }
-                | PendingCall::LoadTools { .. }
-                | PendingCall::RunLogTail { .. }
-                | PendingCall::RunLogSearch { .. }
-                | PendingCall::GetTurn { .. }
-                | PendingCall::ListShellLogs { .. }
-                | PendingCall::ReadShellLog { .. }
+            self.kind,
+            CallKind::CancelSchedule { .. }
+                | CallKind::DeleteSchedule { .. }
+                | CallKind::ReadScript { .. }
+                | CallKind::WatchShell { .. }
+                | CallKind::ReadFile { .. }
+                | CallKind::ReadRunbook { .. }
+                | CallKind::AddMemory { .. }
+                | CallKind::UpdateMemory { .. }
+                | CallKind::DeleteMemory { .. }
+                | CallKind::ReadMemory { .. }
+                | CallKind::ListMemories { .. }
+                | CallKind::SearchRepository { .. }
+                | CallKind::RecallContext { .. }
+                | CallKind::GetShellContext { .. }
+                | CallKind::ListShells { .. }
+                | CallKind::SpawnGhost { .. }
+                | CallKind::ReadAgent { .. }
+                | CallKind::ListAgents { .. }
+                | CallKind::AwaitAgentResult { .. }
+                | CallKind::ReadShell { .. }
+                | CallKind::ReadShellScreen { .. }
+                | CallKind::FindInShells { .. }
+                | CallKind::OpenShell { .. }
+                | CallKind::CloseShell { .. }
+                | CallKind::LoadTools { .. }
+                | CallKind::RunLogTail { .. }
+                | CallKind::RunLogSearch { .. }
+                | CallKind::GetTurn { .. }
+                | CallKind::ListShellLogs { .. }
+                | CallKind::ReadShellLog { .. }
         )
     }
 
     /// Returns the canonical tool name for this call, used for per-turn rate limiting.
     pub fn tool_name(&self) -> &'static str {
-        match self {
-            PendingCall::Foreground { .. } | PendingCall::Background { .. } => {
-                "run_terminal_command"
-            }
-            PendingCall::ScheduleCommand { .. } => "schedule_command",
-            PendingCall::ListSchedules { .. } => "list_schedules",
-            PendingCall::LoadTools { .. } => "load_tools",
-            PendingCall::CancelSchedule { .. } => "cancel_schedule",
-            PendingCall::DeleteSchedule { .. } => "delete_schedule",
-            PendingCall::WriteScript { .. } => "write_script",
-            PendingCall::ListScripts { .. } => "list_scripts",
-            PendingCall::ReadScript { .. } => "read_script",
-            PendingCall::DeleteScript { .. } => "delete_script",
-            PendingCall::WatchShell { .. } => "watch_shell",
-            PendingCall::SendInput { .. } => "send_input",
-            PendingCall::ListShellLogs { .. } => "list_shell_logs",
-            PendingCall::ReadShellLog { .. } => "read_shell_log",
-            PendingCall::ReadFile { .. } => "read_file",
-            PendingCall::EditFile { .. } => "edit_file",
-            PendingCall::WriteRunbook { .. } => "write_runbook",
-            PendingCall::DeleteRunbook { .. } => "delete_runbook",
-            PendingCall::ReadRunbook { .. } => "read_runbook",
-            PendingCall::ListRunbooks { .. } => "list_runbooks",
-            PendingCall::AddMemory { .. } => "add_memory",
-            PendingCall::UpdateMemory { .. } => "update_memory",
-            PendingCall::DeleteMemory { .. } => "delete_memory",
-            PendingCall::ReadMemory { .. } => "read_memory",
-            PendingCall::ListMemories { .. } => "list_memories",
-            PendingCall::SearchRepository { .. } => "search_repository",
-            PendingCall::RecallContext { .. } => "recall_context",
-            PendingCall::GetShellContext { .. } => "get_shell_context",
-            PendingCall::ListShells { .. } => "list_shells",
-            PendingCall::OpenShell { .. } => "open_shell",
-            PendingCall::CloseShell { .. } => "close_shell",
-            PendingCall::SpawnGhost { .. } => "spawn_ghost_shell",
-            PendingCall::CreateAgent { .. } => "create_agent",
-            PendingCall::ReadAgent { .. } => "read_agent",
-            PendingCall::ListAgents { .. } => "list_agents",
-            PendingCall::DeleteAgent { .. } => "delete_agent",
-            PendingCall::AwaitAgentResult { .. } => "await_agent_result",
-            PendingCall::ReadShell { .. } => "read_shell",
-            PendingCall::ReadShellScreen { .. } => "read_shell_screen",
-            PendingCall::FindInShells { .. } => "find_in_shells",
-            PendingCall::RunLogTail { .. } => "run_log_tail",
-            PendingCall::RunLogSearch { .. } => "run_log_search",
-            PendingCall::GetTurn { .. } => "get_turn",
-            PendingCall::InvalidArgs { name, .. } => name,
+        match &self.kind {
+            CallKind::Foreground { .. } | CallKind::Background { .. } => "run_terminal_command",
+            CallKind::ScheduleCommand { .. } => "schedule_command",
+            CallKind::ListSchedules { .. } => "list_schedules",
+            CallKind::LoadTools { .. } => "load_tools",
+            CallKind::CancelSchedule { .. } => "cancel_schedule",
+            CallKind::DeleteSchedule { .. } => "delete_schedule",
+            CallKind::WriteScript { .. } => "write_script",
+            CallKind::ListScripts { .. } => "list_scripts",
+            CallKind::ReadScript { .. } => "read_script",
+            CallKind::DeleteScript { .. } => "delete_script",
+            CallKind::WatchShell { .. } => "watch_shell",
+            CallKind::SendInput { .. } => "send_input",
+            CallKind::ListShellLogs { .. } => "list_shell_logs",
+            CallKind::ReadShellLog { .. } => "read_shell_log",
+            CallKind::ReadFile { .. } => "read_file",
+            CallKind::EditFile { .. } => "edit_file",
+            CallKind::WriteRunbook { .. } => "write_runbook",
+            CallKind::DeleteRunbook { .. } => "delete_runbook",
+            CallKind::ReadRunbook { .. } => "read_runbook",
+            CallKind::ListRunbooks { .. } => "list_runbooks",
+            CallKind::AddMemory { .. } => "add_memory",
+            CallKind::UpdateMemory { .. } => "update_memory",
+            CallKind::DeleteMemory { .. } => "delete_memory",
+            CallKind::ReadMemory { .. } => "read_memory",
+            CallKind::ListMemories { .. } => "list_memories",
+            CallKind::SearchRepository { .. } => "search_repository",
+            CallKind::RecallContext { .. } => "recall_context",
+            CallKind::GetShellContext { .. } => "get_shell_context",
+            CallKind::ListShells { .. } => "list_shells",
+            CallKind::OpenShell { .. } => "open_shell",
+            CallKind::CloseShell { .. } => "close_shell",
+            CallKind::SpawnGhost { .. } => "spawn_ghost_shell",
+            CallKind::CreateAgent { .. } => "create_agent",
+            CallKind::ReadAgent { .. } => "read_agent",
+            CallKind::ListAgents { .. } => "list_agents",
+            CallKind::DeleteAgent { .. } => "delete_agent",
+            CallKind::AwaitAgentResult { .. } => "await_agent_result",
+            CallKind::ReadShell { .. } => "read_shell",
+            CallKind::ReadShellScreen { .. } => "read_shell_screen",
+            CallKind::FindInShells { .. } => "find_in_shells",
+            CallKind::RunLogTail { .. } => "run_log_tail",
+            CallKind::RunLogSearch { .. } => "run_log_search",
+            CallKind::GetTurn { .. } => "get_turn",
+            CallKind::InvalidArgs { name, .. } => name,
         }
     }
 }
@@ -544,26 +404,30 @@ mod tests {
     use super::*;
 
     fn mk_read_file(path: &str) -> PendingCall {
-        PendingCall::ReadFile {
+        PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            path: path.to_string(),
-            offset: None,
-            limit: None,
-            pattern: None,
-            host: None,
+            kind: CallKind::ReadFile {
+                path: path.to_string(),
+                offset: None,
+                limit: None,
+                pattern: None,
+                host: None,
+            },
         }
     }
 
     fn mk_foreground(cmd: &str) -> PendingCall {
-        PendingCall::Foreground {
+        PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            cmd: cmd.to_string(),
-            shell: None,
-            host: None,
-            timeout_secs: None,
-            interactive: false,
+            kind: CallKind::Foreground {
+                cmd: cmd.to_string(),
+                shell: None,
+                host: None,
+                timeout_secs: None,
+                interactive: false,
+            },
         }
     }
 
@@ -571,93 +435,118 @@ mod tests {
     fn should_emit_tool_feedback_silent_tools_true() {
         // All 17 silent tools should return true.
         let cases: &[PendingCall] = &[
-            PendingCall::CancelSchedule {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                job_id: "j1".to_string(),
+                kind: CallKind::CancelSchedule {
+                    job_id: "j1".to_string(),
+                },
             },
-            PendingCall::DeleteSchedule {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                job_id: "j2".to_string(),
+                kind: CallKind::DeleteSchedule {
+                    job_id: "j2".to_string(),
+                },
             },
-            PendingCall::ReadScript {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                script_name: "s.sh".to_string(),
+                kind: CallKind::ReadScript {
+                    script_name: "s.sh".to_string(),
+                },
             },
             mk_read_file("/etc/hosts"),
-            PendingCall::ReadRunbook {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                name: "rb".to_string(),
+                kind: CallKind::ReadRunbook {
+                    name: "rb".to_string(),
+                },
             },
-            PendingCall::AddMemory {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                key: "k".to_string(),
-                value: "v".to_string(),
-                category: "knowledge".to_string(),
+                kind: CallKind::AddMemory {
+                    key: "k".to_string(),
+                    value: "v".to_string(),
+                    category: "knowledge".to_string(),
+                },
             },
-            PendingCall::DeleteMemory {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                key: "k".to_string(),
-                category: "knowledge".to_string(),
+                kind: CallKind::DeleteMemory {
+                    key: "k".to_string(),
+                    category: "knowledge".to_string(),
+                },
             },
-            PendingCall::ReadMemory {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                key: "k".to_string(),
-                category: "knowledge".to_string(),
+                kind: CallKind::ReadMemory {
+                    key: "k".to_string(),
+                    category: "knowledge".to_string(),
+                },
             },
-            PendingCall::ListMemories {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                category: None,
+                kind: CallKind::ListMemories { category: None },
             },
-            PendingCall::SearchRepository {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                query: "alert".to_string(),
-                kind: "all".to_string(),
+                kind: CallKind::SearchRepository {
+                    query: "alert".to_string(),
+                    kind: "all".to_string(),
+                },
             },
-            PendingCall::RecallContext {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                query: None,
-                turn_start: None,
-                turn_end: None,
-                scope: None,
+                kind: CallKind::RecallContext {
+                    query: None,
+                    turn_start: None,
+                    turn_end: None,
+                    scope: None,
+                },
             },
-            PendingCall::GetShellContext {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
+                kind: CallKind::GetShellContext {},
             },
-            PendingCall::ListShells {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                scope: None,
+                kind: CallKind::ListShells { scope: None },
             },
-            PendingCall::OpenShell {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                host: None,
-                rows: None,
-                cols: None,
+                kind: CallKind::OpenShell {
+                    host: None,
+                    rows: None,
+                    cols: None,
+                },
             },
-            PendingCall::CloseShell {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                shell: "s9".to_string(),
+                kind: CallKind::CloseShell {
+                    shell: "s9".to_string(),
+                },
             },
-            PendingCall::SpawnGhost {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                runbook: "disk-alert".to_string(),
-                message: "investigate".to_string(),
-                agent: None,
-                host: None,
+                kind: CallKind::SpawnGhost {
+                    runbook: "disk-alert".to_string(),
+                    message: "investigate".to_string(),
+                    agent: None,
+                    host: None,
+                },
             },
         ];
         for call in cases {
@@ -675,30 +564,35 @@ mod tests {
         // their own richer ToolCallPrompt UI.
         let cases: &[PendingCall] = &[
             mk_foreground("ls -la"),
-            PendingCall::Background {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                cmd: "cargo build".to_string(),
-                _credential: None,
-                host: None,
+                kind: CallKind::Background {
+                    cmd: "cargo build".to_string(),
+                    host: None,
+                },
             },
-            PendingCall::WriteScript {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                script_name: "check.sh".to_string(),
-                content: "#!/bin/bash".to_string(),
+                kind: CallKind::WriteScript {
+                    script_name: "check.sh".to_string(),
+                    content: "#!/bin/bash".to_string(),
+                },
             },
-            PendingCall::EditFile {
+            PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                path: "/tmp/f".to_string(),
-                operation: "edit".to_string(),
-                old_string: None,
-                new_string: None,
-                content: None,
-                dest_path: None,
-                host: None,
-                sudo: None,
+                kind: CallKind::EditFile {
+                    path: "/tmp/f".to_string(),
+                    operation: "edit".to_string(),
+                    old_string: None,
+                    new_string: None,
+                    content: None,
+                    dest_path: None,
+                    host: None,
+                    sudo: None,
+                },
             },
         ];
         for call in cases {
@@ -719,28 +613,32 @@ mod tests {
 
     #[test]
     fn summary_read_file_with_offset_and_limit() {
-        let call = PendingCall::ReadFile {
+        let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            path: "/var/log/syslog".to_string(),
-            offset: Some(100),
-            limit: Some(50),
-            pattern: None,
-            host: None,
+            kind: CallKind::ReadFile {
+                path: "/var/log/syslog".to_string(),
+                offset: Some(100),
+                limit: Some(50),
+                pattern: None,
+                host: None,
+            },
         };
         assert_eq!(call.summary(), "/var/log/syslog lines=100-150");
     }
 
     #[test]
     fn summary_read_file_with_grep() {
-        let call = PendingCall::ReadFile {
+        let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            path: "/etc/hosts".to_string(),
-            offset: None,
-            limit: None,
-            pattern: Some("nameserver".to_string()),
-            host: None,
+            kind: CallKind::ReadFile {
+                path: "/etc/hosts".to_string(),
+                offset: None,
+                limit: None,
+                pattern: Some("nameserver".to_string()),
+                host: None,
+            },
         };
         assert_eq!(call.summary(), "/etc/hosts grep=\"nameserver\"");
     }
@@ -748,11 +646,13 @@ mod tests {
     #[test]
     fn summary_search_repository_truncated() {
         let long_query = "a".repeat(60);
-        let call = PendingCall::SearchRepository {
+        let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            query: long_query,
-            kind: "all".to_string(),
+            kind: CallKind::SearchRepository {
+                query: long_query,
+                kind: "all".to_string(),
+            },
         };
         let s = call.summary();
         // Should be truncated to 40 chars of query inside quotes.
@@ -763,11 +663,13 @@ mod tests {
 
     #[test]
     fn summary_memory_key_category() {
-        let call = PendingCall::ReadMemory {
+        let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            key: "api-key".to_string(),
-            category: "knowledge".to_string(),
+            kind: CallKind::ReadMemory {
+                key: "api-key".to_string(),
+                category: "knowledge".to_string(),
+            },
         };
         assert_eq!(call.summary(), "knowledge/api-key");
     }
@@ -777,11 +679,13 @@ mod tests {
         // B4: a query of 20 CJK chars is 60 bytes; the old byte slice at 40
         // panicked the client handler mid-turn.
         let query = "日".repeat(20);
-        let call = PendingCall::SearchRepository {
+        let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            query,
-            kind: "all".to_string(),
+            kind: CallKind::SearchRepository {
+                query,
+                kind: "all".to_string(),
+            },
         };
         let s = call.summary();
         let inner = s
@@ -799,11 +703,13 @@ mod tests {
 
         // ASCII still summarizes to its first 40 chars inside quotes.
         let ascii = "a".repeat(50);
-        let call = PendingCall::SearchRepository {
+        let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            query: ascii,
-            kind: "all".to_string(),
+            kind: CallKind::SearchRepository {
+                query: ascii,
+                kind: "all".to_string(),
+            },
         };
         let s = call.summary();
         assert_eq!(s, format!("\"{}\"", "a".repeat(40)));
@@ -814,14 +720,16 @@ mod tests {
         // B4: a 20-CJK-char cmd is 60 bytes; the old byte slice at 40 panicked.
         let cmd = "語".repeat(20);
         let prefix_of = cmd.clone();
-        let call = PendingCall::Foreground {
+        let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            cmd,
-            shell: None,
-            host: None,
-            timeout_secs: None,
-            interactive: false,
+            kind: CallKind::Foreground {
+                cmd,
+                shell: None,
+                host: None,
+                timeout_secs: None,
+                interactive: false,
+            },
         };
         let s = call.summary();
         let inner = s
@@ -854,47 +762,53 @@ mod tests {
 
     #[test]
     fn summary_list_memories_all() {
-        let call = PendingCall::ListMemories {
+        let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            category: None,
+            kind: CallKind::ListMemories { category: None },
         };
         assert_eq!(call.summary(), "all");
     }
 
     #[test]
     fn summary_list_memories_category() {
-        let call = PendingCall::ListMemories {
+        let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            category: Some("incident".to_string()),
+            kind: CallKind::ListMemories {
+                category: Some("incident".to_string()),
+            },
         };
         assert_eq!(call.summary(), "incident");
     }
 
     #[test]
     fn summary_spawn_ghost() {
-        let call = PendingCall::SpawnGhost {
+        let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            runbook: "disk-alert".to_string(),
-            message: "check disk usage".to_string(),
-            agent: None,
-            host: None,
+            kind: CallKind::SpawnGhost {
+                runbook: "disk-alert".to_string(),
+                message: "check disk usage".to_string(),
+                agent: None,
+                host: None,
+            },
         };
         assert_eq!(call.summary(), "disk-alert");
     }
 
     #[test]
     fn summary_foreground_names_the_shell_and_host_it_targets() {
-        let mk = |shell: Option<&str>, host: Option<&str>| PendingCall::Foreground {
+        let mk = |shell: Option<&str>, host: Option<&str>| PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            cmd: "uptime".to_string(),
-            shell: shell.map(|s| s.to_string()),
-            host: host.map(|h| h.to_string()),
-            timeout_secs: None,
-            interactive: false,
+            kind: CallKind::Foreground {
+                cmd: "uptime".to_string(),
+                shell: shell.map(|s| s.to_string()),
+                host: host.map(|h| h.to_string()),
+                timeout_secs: None,
+                interactive: false,
+            },
         };
         assert_eq!(mk(None, None).summary(), "\"uptime\"");
         assert_eq!(mk(Some("s3"), None).summary(), "\"uptime\" in s3");
@@ -907,26 +821,29 @@ mod tests {
 
     #[test]
     fn summary_get_shell_context_empty() {
-        let call = PendingCall::GetShellContext {
+        let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
+            kind: CallKind::GetShellContext {},
         };
         assert!(call.summary().is_empty());
     }
 
     #[test]
     fn summary_read_shell_screen_names_the_wait() {
-        let mk = |wait_for: Option<&str>, settle_ms: Option<u64>| PendingCall::ReadShellScreen {
+        let mk = |wait_for: Option<&str>, settle_ms: Option<u64>| PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            shell: "s3".to_string(),
-            lines: None,
-            scrollback: None,
-            pattern: None,
-            annotated: false,
-            wait_for: wait_for.map(|s| s.to_string()),
-            settle_ms,
-            timeout_secs: None,
+            kind: CallKind::ReadShellScreen {
+                shell: "s3".to_string(),
+                lines: None,
+                scrollback: None,
+                pattern: None,
+                annotated: false,
+                wait_for: wait_for.map(|s| s.to_string()),
+                settle_ms,
+                timeout_secs: None,
+            },
         };
         assert_eq!(mk(None, None).summary(), "s3");
         assert_eq!(mk(Some("done"), None).summary(), "s3 wait_for=\"done\"");
@@ -934,13 +851,15 @@ mod tests {
     }
 
     fn mk_read_shell(filter: Option<String>, lines: Option<u64>) -> PendingCall {
-        PendingCall::ReadShell {
+        PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            shell: "s3".to_string(),
-            lines,
-            since_command: None,
-            filter,
+            kind: CallKind::ReadShell {
+                shell: "s3".to_string(),
+                lines,
+                since_command: None,
+                filter,
+            },
         }
     }
 
@@ -976,28 +895,32 @@ mod tests {
 
     #[test]
     fn to_tool_call_preserves_present_options() {
-        let find = PendingCall::FindInShells {
+        let find = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            pattern: "error".to_string(),
-            scope: Some("all".to_string()),
+            kind: CallKind::FindInShells {
+                pattern: "error".to_string(),
+                scope: Some("all".to_string()),
+            },
         };
         assert_eq!(parsed_args(&find)["scope"], "all");
 
         let args = parsed_args(&mk_read_shell(None, Some(200)));
         assert_eq!(args["lines"], 200);
 
-        let screen = PendingCall::ReadShellScreen {
+        let screen = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            shell: "s3".to_string(),
-            lines: Some(10),
-            scrollback: None,
-            pattern: None,
-            annotated: false,
-            wait_for: Some("done".to_string()),
-            settle_ms: None,
-            timeout_secs: Some(120),
+            kind: CallKind::ReadShellScreen {
+                shell: "s3".to_string(),
+                lines: Some(10),
+                scrollback: None,
+                pattern: None,
+                annotated: false,
+                wait_for: Some("done".to_string()),
+                settle_ms: None,
+                timeout_secs: Some(120),
+            },
         };
         let args = parsed_args(&screen);
         assert_eq!(args["lines"], 10);
@@ -1010,14 +933,16 @@ mod tests {
     /// the echoed history shows the call the model actually made (03e).
     #[test]
     fn to_tool_call_carries_interactive_into_the_arguments() {
-        let interactive = PendingCall::Foreground {
+        let interactive = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            cmd: "vim".to_string(),
-            shell: None,
-            host: None,
-            timeout_secs: None,
-            interactive: true,
+            kind: CallKind::Foreground {
+                cmd: "vim".to_string(),
+                shell: None,
+                host: None,
+                timeout_secs: None,
+                interactive: true,
+            },
         };
         assert_eq!(parsed_args(&interactive)["interactive"], true);
         assert_eq!(parsed_args(&mk_foreground("ls"))["interactive"], false);
@@ -1025,12 +950,13 @@ mod tests {
 
     #[test]
     fn to_tool_call_background_omits_credential_when_absent() {
-        let mk = || PendingCall::Background {
+        let mk = || PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            cmd: "ls".to_string(),
-            _credential: None,
-            host: None,
+            kind: CallKind::Background {
+                cmd: "ls".to_string(),
+                host: None,
+            },
         };
         let args = parsed_args(&mk());
         assert!(!args.as_object().unwrap().contains_key("credential"));
@@ -1043,232 +969,290 @@ mod tests {
         // as the string "null" on later calls.
         let x = || "x".to_string();
         let all: Vec<PendingCall> = vec![
-            PendingCall::Foreground {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                cmd: "ls".to_string(),
-                shell: None,
-                host: None,
-                timeout_secs: None,
-                interactive: false,
+                kind: CallKind::Foreground {
+                    cmd: "ls".to_string(),
+                    shell: None,
+                    host: None,
+                    timeout_secs: None,
+                    interactive: false,
+                },
             },
-            PendingCall::Background {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                cmd: "ls".to_string(),
-                _credential: None,
-                host: None,
+                kind: CallKind::Background {
+                    cmd: "ls".to_string(),
+                    host: None,
+                },
             },
-            PendingCall::ScheduleCommand {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                name: "n".to_string(),
-                command: "c".to_string(),
-                is_script: false,
-                run_at: None,
-                interval: None,
-                runbook: None,
-                ghost_runbook: None,
-                cron: None,
-                tz: None,
+                kind: CallKind::ScheduleCommand {
+                    name: "n".to_string(),
+                    command: "c".to_string(),
+                    is_script: false,
+                    run_at: None,
+                    interval: None,
+                    runbook: None,
+                    ghost_runbook: None,
+                    cron: None,
+                    tz: None,
+                },
             },
-            PendingCall::InvalidArgs {
+            PendingCall {
                 id: x(),
-                name: "read_file",
-                arguments: "{}".to_string(),
-                error: "missing required parameter".to_string(),
                 thought_signature: None,
+                kind: CallKind::InvalidArgs {
+                    name: "read_file",
+                    arguments: "{}".to_string(),
+                    error: "missing required parameter".to_string(),
+                },
             },
-            PendingCall::LoadTools {
+            PendingCall {
                 id: x(),
-                groups: vec!["memory".to_string()],
                 thought_signature: None,
+                kind: CallKind::LoadTools {
+                    groups: vec!["memory".to_string()],
+                },
             },
-            PendingCall::ListSchedules {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
+                kind: CallKind::ListSchedules {},
             },
-            PendingCall::CancelSchedule {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                job_id: "j".to_string(),
+                kind: CallKind::CancelSchedule {
+                    job_id: "j".to_string(),
+                },
             },
-            PendingCall::DeleteSchedule {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                job_id: "j".to_string(),
+                kind: CallKind::DeleteSchedule {
+                    job_id: "j".to_string(),
+                },
             },
-            PendingCall::WriteScript {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                script_name: "s.sh".to_string(),
-                content: "#!/bin/sh".to_string(),
+                kind: CallKind::WriteScript {
+                    script_name: "s.sh".to_string(),
+                    content: "#!/bin/sh".to_string(),
+                },
             },
-            PendingCall::ListScripts {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
+                kind: CallKind::ListScripts {},
             },
-            PendingCall::ReadScript {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                script_name: "s.sh".to_string(),
+                kind: CallKind::ReadScript {
+                    script_name: "s.sh".to_string(),
+                },
             },
-            PendingCall::DeleteScript {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                script_name: "s.sh".to_string(),
+                kind: CallKind::DeleteScript {
+                    script_name: "s.sh".to_string(),
+                },
             },
             mk_read_file("/etc/hosts"),
-            PendingCall::EditFile {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                path: "/tmp/f".to_string(),
-                operation: "edit".to_string(),
-                old_string: None,
-                new_string: None,
-                content: None,
-                dest_path: None,
-                host: None,
-                sudo: None,
+                kind: CallKind::EditFile {
+                    path: "/tmp/f".to_string(),
+                    operation: "edit".to_string(),
+                    old_string: None,
+                    new_string: None,
+                    content: None,
+                    dest_path: None,
+                    host: None,
+                    sudo: None,
+                },
             },
-            PendingCall::WriteRunbook {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                name: "rb".to_string(),
-                content: "# RB".to_string(),
+                kind: CallKind::WriteRunbook {
+                    name: "rb".to_string(),
+                    content: "# RB".to_string(),
+                },
             },
-            PendingCall::DeleteRunbook {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                name: "rb".to_string(),
+                kind: CallKind::DeleteRunbook {
+                    name: "rb".to_string(),
+                },
             },
-            PendingCall::ReadRunbook {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                name: "rb".to_string(),
+                kind: CallKind::ReadRunbook {
+                    name: "rb".to_string(),
+                },
             },
-            PendingCall::ListRunbooks {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
+                kind: CallKind::ListRunbooks {},
             },
-            PendingCall::AddMemory {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                key: "k".to_string(),
-                value: "v".to_string(),
-                category: "knowledge".to_string(),
+                kind: CallKind::AddMemory {
+                    key: "k".to_string(),
+                    value: "v".to_string(),
+                    category: "knowledge".to_string(),
+                },
             },
-            PendingCall::UpdateMemory {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                key: "k".to_string(),
-                category: "knowledge".to_string(),
-                body: None,
-                append: false,
-                tags: None,
-                summary: None,
-                relates_to: None,
-                expires: None,
+                kind: CallKind::UpdateMemory {
+                    key: "k".to_string(),
+                    category: "knowledge".to_string(),
+                    body: None,
+                    append: false,
+                    tags: None,
+                    summary: None,
+                    relates_to: None,
+                    expires: None,
+                },
             },
-            PendingCall::DeleteMemory {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                key: "k".to_string(),
-                category: "knowledge".to_string(),
+                kind: CallKind::DeleteMemory {
+                    key: "k".to_string(),
+                    category: "knowledge".to_string(),
+                },
             },
-            PendingCall::ReadMemory {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                key: "k".to_string(),
-                category: "knowledge".to_string(),
+                kind: CallKind::ReadMemory {
+                    key: "k".to_string(),
+                    category: "knowledge".to_string(),
+                },
             },
-            PendingCall::ListMemories {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                category: None,
+                kind: CallKind::ListMemories { category: None },
             },
-            PendingCall::SearchRepository {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                query: "q".to_string(),
-                kind: "all".to_string(),
+                kind: CallKind::SearchRepository {
+                    query: "q".to_string(),
+                    kind: "all".to_string(),
+                },
             },
-            PendingCall::RecallContext {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                query: None,
-                turn_start: None,
-                turn_end: None,
-                scope: None,
+                kind: CallKind::RecallContext {
+                    query: None,
+                    turn_start: None,
+                    turn_end: None,
+                    scope: None,
+                },
             },
-            PendingCall::GetShellContext {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
+                kind: CallKind::GetShellContext {},
             },
-            PendingCall::ListShells {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                scope: None,
+                kind: CallKind::ListShells { scope: None },
             },
-            PendingCall::SpawnGhost {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                runbook: "rb".to_string(),
-                message: "m".to_string(),
-                agent: None,
-                host: None,
+                kind: CallKind::SpawnGhost {
+                    runbook: "rb".to_string(),
+                    message: "m".to_string(),
+                    agent: None,
+                    host: None,
+                },
             },
-            PendingCall::CreateAgent {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                name: "a".to_string(),
-                description: "d".to_string(),
-                prompt: "p".to_string(),
-                model: None,
-                memory_namespace: "ns".to_string(),
-                max_turns: None,
-                auto_approve_read_only: false,
-                auto_approve_scripts: vec![],
+                kind: CallKind::CreateAgent {
+                    name: "a".to_string(),
+                    description: "d".to_string(),
+                    prompt: "p".to_string(),
+                    model: None,
+                    memory_namespace: "ns".to_string(),
+                    max_turns: None,
+                    auto_approve_read_only: false,
+                    auto_approve_scripts: vec![],
+                },
             },
-            PendingCall::ReadAgent {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                name: "a".to_string(),
+                kind: CallKind::ReadAgent {
+                    name: "a".to_string(),
+                },
             },
-            PendingCall::ListAgents {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
+                kind: CallKind::ListAgents {},
             },
-            PendingCall::DeleteAgent {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                name: "a".to_string(),
+                kind: CallKind::DeleteAgent {
+                    name: "a".to_string(),
+                },
             },
-            PendingCall::AwaitAgentResult {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                job_id: "j".to_string(),
-                agent_name: "a".to_string(),
-                timeout_secs: 30,
+                kind: CallKind::AwaitAgentResult {
+                    job_id: "j".to_string(),
+                    agent_name: "a".to_string(),
+                    timeout_secs: 30,
+                },
             },
             mk_read_shell(None, None),
-            PendingCall::ReadShellScreen {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                shell: "s3".to_string(),
-                lines: None,
-                scrollback: None,
-                pattern: None,
-                annotated: false,
-                wait_for: None,
-                settle_ms: None,
-                timeout_secs: None,
+                kind: CallKind::ReadShellScreen {
+                    shell: "s3".to_string(),
+                    lines: None,
+                    scrollback: None,
+                    pattern: None,
+                    annotated: false,
+                    wait_for: None,
+                    settle_ms: None,
+                    timeout_secs: None,
+                },
             },
-            PendingCall::FindInShells {
+            PendingCall {
                 id: x(),
                 thought_signature: None,
-                pattern: "p".to_string(),
-                scope: None,
+                kind: CallKind::FindInShells {
+                    pattern: "p".to_string(),
+                    scope: None,
+                },
             },
         ];
         for call in &all {
@@ -1287,12 +1271,14 @@ mod tests {
 
     #[test]
     fn invalid_args_pending_call_keeps_the_raw_call() {
-        let call = PendingCall::InvalidArgs {
+        let call = PendingCall {
             id: "tc_9".to_string(),
-            name: "run_terminal_command",
-            arguments: r#"{"command":"x","wait":"true"}"#.to_string(),
-            error: "parameter 'wait' is string, expected boolean".to_string(),
             thought_signature: Some("sig".to_string()),
+            kind: CallKind::InvalidArgs {
+                name: "run_terminal_command",
+                arguments: r#"{"command":"x","wait":"true"}"#.to_string(),
+                error: "parameter 'wait' is string, expected boolean".to_string(),
+            },
         };
         assert_eq!(call.tool_name(), "run_terminal_command");
         assert_eq!(call.id(), "tc_9");

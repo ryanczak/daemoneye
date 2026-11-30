@@ -1,3 +1,4 @@
+use crate::ai::CallKind;
 use crate::ai::{AiEvent, Message, PendingCall, TokenBreakdown, ToolResult, make_client};
 use crate::config::{Config, PricingSource};
 use crate::cost::CostAttribution;
@@ -58,7 +59,7 @@ fn routes_to_background(wait: Option<bool>, interactive: bool) -> bool {
 /// model stuck sending bad arguments to `edit_file` is uncapped (M29
 /// phase-01).
 fn is_budget_exempt(call: &PendingCall) -> bool {
-    !matches!(call, PendingCall::InvalidArgs { .. }) && APPROVAL_GATED.contains(&call.tool_name())
+    !matches!(call.kind, CallKind::InvalidArgs { .. }) && APPROVAL_GATED.contains(&call.tool_name())
 }
 
 /// Run the AI conversation loop: stream tokens, collect tool calls, execute,
@@ -238,40 +239,46 @@ mod tests {
 
     #[test]
     fn an_invalid_args_call_is_never_budget_exempt() {
-        let invalid = PendingCall::InvalidArgs {
+        let invalid = PendingCall {
             id: "tc_1".into(),
-            name: "edit_file",
-            arguments: "{}".into(),
-            error: "bad args".into(),
             thought_signature: None,
+            kind: CallKind::InvalidArgs {
+                name: "edit_file",
+                arguments: "{}".into(),
+                error: "bad args".into(),
+            },
         };
         assert!(
             !is_budget_exempt(&invalid),
             "an InvalidArgs call naming a gated tool is never exempt"
         );
 
-        let edit = PendingCall::EditFile {
+        let edit = PendingCall {
             id: "tc_2".into(),
             thought_signature: None,
-            path: "/tmp/f".into(),
-            operation: "replace".into(),
-            old_string: None,
-            new_string: None,
-            content: None,
-            dest_path: None,
-            host: None,
-            sudo: None,
+            kind: CallKind::EditFile {
+                path: "/tmp/f".into(),
+                operation: "replace".into(),
+                old_string: None,
+                new_string: None,
+                content: None,
+                dest_path: None,
+                host: None,
+                sudo: None,
+            },
         };
         assert!(is_budget_exempt(&edit), "a gated tool call is exempt");
 
-        let read = PendingCall::ReadFile {
+        let read = PendingCall {
             id: "tc_3".into(),
             thought_signature: None,
-            path: "/tmp/f".into(),
-            offset: None,
-            limit: None,
-            pattern: None,
-            host: None,
+            kind: CallKind::ReadFile {
+                path: "/tmp/f".into(),
+                offset: None,
+                limit: None,
+                pattern: None,
+                host: None,
+            },
         };
         assert!(!is_budget_exempt(&read), "a non-gated call is not exempt");
     }

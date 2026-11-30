@@ -5,8 +5,8 @@ use super::wire::TokenBreakdown;
 pub enum AiEvent {
     Token(String),
     /// `run_terminal_command`: carried separately because chat and ghost
-    /// loops route `wait` and `interactive` into `PendingCall::Foreground`,
-    /// `PendingCall::Background`, or `PendingCall::InvalidArgs`.
+    /// loops route `wait` and `interactive` into `CallKind::Foreground`,
+    /// `CallKind::Background`, or `CallKind::InvalidArgs`.
     ToolCall {
         id: String,
         cmd: String,
@@ -17,7 +17,7 @@ pub enum AiEvent {
         host: Option<String>,
         timeout_secs: Option<u64>,
     },
-    /// Every other parsed tool call (including `PendingCall::InvalidArgs` for
+    /// Every other parsed tool call (including `CallKind::InvalidArgs` for
     /// a call to a known tool whose arguments failed schema validation).
     Tool(PendingCall),
     Done(TokenBreakdown),

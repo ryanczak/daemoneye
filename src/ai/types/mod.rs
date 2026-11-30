@@ -5,5 +5,5 @@ mod pending_wire;
 mod wire;
 
 pub use events::AiEvent;
-pub use pending::PendingCall;
+pub use pending::{CallKind, PendingCall};
 pub use wire::{Message, TokenBreakdown, ToolCall, ToolResult};

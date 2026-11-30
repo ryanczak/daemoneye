@@ -15,9 +15,9 @@ where
     W: tokio::io::AsyncWriteExt + Unpin,
     R: tokio::io::AsyncBufReadExt + Unpin,
 {
-    match call {
-        PendingCall::ScheduleCommand {
-            id: call_id,
+    let call_id = &call.id;
+    match &call.kind {
+        CallKind::ScheduleCommand {
             name,
             command,
             is_script,
@@ -51,13 +51,9 @@ where
             .await
         }
 
-        PendingCall::ListSchedules { .. } => schedule::list_schedules(schedule_store, tx).await,
+        CallKind::ListSchedules { .. } => schedule::list_schedules(schedule_store, tx).await,
 
-        PendingCall::CancelSchedule {
-            id: call_id,
-            job_id,
-            ..
-        } => {
+        CallKind::CancelSchedule { job_id, .. } => {
             schedule::cancel_schedule(
                 call_id,
                 job_id,
@@ -70,11 +66,7 @@ where
             .await
         }
 
-        PendingCall::DeleteSchedule {
-            id: call_id,
-            job_id,
-            ..
-        } => {
+        CallKind::DeleteSchedule { job_id, .. } => {
             schedule::delete_schedule(
                 call_id,
                 job_id,
@@ -87,6 +79,6 @@ where
             .await
         }
 
-        other => anyhow::bail!("{} is not one of the schedule tools", other.tool_name()),
+        _ => anyhow::bail!("{} is not one of the schedule tools", call.tool_name()),
     }
 }

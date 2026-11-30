@@ -3,6 +3,7 @@
 //! logging and execution, and seeded-step coverage nudging.
 
 use super::*;
+use crate::ai::CallKind;
 
 const GHOST_TURN_TIMEOUT_SECS: u64 = 300;
 
@@ -415,8 +416,8 @@ pub(super) fn log_ghost_tool_batch(session_id: &str, turn: usize, pending_calls:
         return;
     }
     for call in pending_calls {
-        let detail = match call {
-            PendingCall::Background { cmd, .. } => format!(": {}", cmd),
+        let detail = match &call.kind {
+            CallKind::Background { cmd, .. } => format!(": {}", cmd),
             _ => String::new(),
         };
         log::info!(
@@ -435,7 +436,7 @@ pub(super) fn log_ghost_tool_batch(session_id: &str, turn: usize, pending_calls:
             "tools": pending_calls.iter().map(|c| {
                 let mut obj = serde_json::Map::new();
                 obj.insert("name".to_string(), serde_json::Value::String(c.tool_name().to_string()));
-                if let PendingCall::Background { cmd, .. } = c {
+                if let CallKind::Background { cmd, .. } = &c.kind {
                     obj.insert("cmd".to_string(), serde_json::Value::String(cmd.clone()));
                 }
                 serde_json::Value::Object(obj)

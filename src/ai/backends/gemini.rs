@@ -648,7 +648,10 @@ mod tests {
         assert!(matches!(rx.try_recv(), Ok(AiEvent::Token(t)) if t == "hello"));
         assert!(matches!(
             rx.try_recv(),
-            Ok(AiEvent::Tool(crate::ai::PendingCall::ListShells { .. }))
+            Ok(AiEvent::Tool(crate::ai::PendingCall {
+                kind: crate::ai::CallKind::ListShells { .. },
+                ..
+            }))
         ));
 
         let err = handler

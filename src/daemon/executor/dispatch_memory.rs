@@ -13,8 +13,8 @@ pub(super) async fn dispatch<W>(
 where
     W: tokio::io::AsyncWriteExt + Unpin,
 {
-    match call {
-        PendingCall::AddMemory {
+    match &call.kind {
+        CallKind::AddMemory {
             key,
             value,
             category,
@@ -26,7 +26,7 @@ where
             artifact_ctx,
         ))),
 
-        PendingCall::UpdateMemory {
+        CallKind::UpdateMemory {
             key,
             category,
             body,
@@ -51,11 +51,11 @@ where
             memory_namespaces,
         ))),
 
-        PendingCall::DeleteMemory { key, category, .. } => Ok(ToolCallOutcome::Result(
+        CallKind::DeleteMemory { key, category, .. } => Ok(ToolCallOutcome::Result(
             knowledge::delete_memory(key, category, session_id, memory_namespaces),
         )),
 
-        PendingCall::ReadMemory { key, category, .. } => {
+        CallKind::ReadMemory { key, category, .. } => {
             let key = key.clone();
             let category = category.clone();
             let namespaces: Vec<String> =
@@ -69,11 +69,11 @@ where
             ))
         }
 
-        PendingCall::ListMemories { category, .. } => {
+        CallKind::ListMemories { category, .. } => {
             knowledge::list_memories(category.as_deref(), memory_namespaces, tx).await
         }
 
-        PendingCall::SearchRepository { query, kind, .. } => {
+        CallKind::SearchRepository { query, kind, .. } => {
             let query = query.clone();
             let kind = kind.clone();
             let namespaces: Vec<String> = artifact_ctx
@@ -90,7 +90,7 @@ where
             ))
         }
 
-        PendingCall::RecallContext {
+        CallKind::RecallContext {
             query,
             turn_start,
             turn_end,
@@ -112,7 +112,7 @@ where
             ))
         }
 
-        PendingCall::AwaitAgentResult {
+        CallKind::AwaitAgentResult {
             job_id,
             agent_name,
             timeout_secs,
@@ -125,9 +125,9 @@ where
             .await?
         }
 
-        other => anyhow::bail!(
+        _ => anyhow::bail!(
             "{} is not one of the memory and recall tools",
-            other.tool_name()
+            call.tool_name()
         ),
     }
 }

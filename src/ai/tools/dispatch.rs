@@ -1,7 +1,7 @@
 use super::args::*;
 use super::schema::{ParamTy, ToolDef};
 use crate::ai::tools::defs::TOOLS;
-use crate::ai::types::{AiEvent, PendingCall};
+use crate::ai::types::{AiEvent, CallKind, PendingCall};
 use serde_json::Value;
 
 // ---------------------------------------------------------------------------
@@ -26,31 +26,32 @@ pub fn dispatch_tool_event(
         "run_terminal_command" => dispatch::<RunTerminalCommandArgs>(id, args, ts),
         "load_tools" => dispatch::<LoadToolsArgs>(id, args, ts),
         "schedule_command" => dispatch::<ScheduleCommandArgs>(id, args, ts),
-        "list_schedules" => Some(AiEvent::Tool(PendingCall::ListSchedules {
+        "list_schedules" => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),
             thought_signature: ts,
+            kind: CallKind::ListSchedules {},
         })),
-        "list_scripts" => Some(AiEvent::Tool(PendingCall::ListScripts {
+        "list_scripts" => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),
             thought_signature: ts,
+            kind: CallKind::ListScripts {},
         })),
-        "list_runbooks" => Some(AiEvent::Tool(PendingCall::ListRunbooks {
+        "list_runbooks" => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),
             thought_signature: ts,
+            kind: CallKind::ListRunbooks {},
         })),
         "get_shell_context" => dispatch::<GetShellContextArgs>(id, args, ts),
         "list_shells" => dispatch::<ListShellsArgs>(id, args, ts),
-        "cancel_schedule" => {
-            schedule_id_event(args, ts.clone(), |jid, t| PendingCall::CancelSchedule {
-                id: id.to_string(),
-                job_id: jid,
-                thought_signature: t,
-            })
-        }
-        "delete_schedule" => schedule_id_event(args, ts, |jid, t| PendingCall::DeleteSchedule {
+        "cancel_schedule" => schedule_id_event(args, ts.clone(), |jid, t| PendingCall {
             id: id.to_string(),
-            job_id: jid,
             thought_signature: t,
+            kind: CallKind::CancelSchedule { job_id: jid },
+        }),
+        "delete_schedule" => schedule_id_event(args, ts, |jid, t| PendingCall {
+            id: id.to_string(),
+            thought_signature: t,
+            kind: CallKind::DeleteSchedule { job_id: jid },
         }),
         "write_script" => dispatch::<WriteScriptArgs>(id, args, ts),
         "read_script" => dispatch::<ReadScriptArgs>(id, args, ts),
@@ -67,10 +68,10 @@ pub fn dispatch_tool_event(
         "read_shell_log" => dispatch::<ReadShellLogArgs>(id, args, ts),
         "edit_file" => dispatch::<EditFileArgs>(id, args, ts),
         "write_runbook" => dispatch::<WriteRunbookArgs>(id, args, ts),
-        "delete_runbook" => runbook_name_event(args, ts, |nm, t| PendingCall::DeleteRunbook {
+        "delete_runbook" => runbook_name_event(args, ts, |nm, t| PendingCall {
             id: id.to_string(),
-            name: nm,
             thought_signature: t,
+            kind: CallKind::DeleteRunbook { name: nm },
         }),
         "read_runbook" => dispatch::<ReadRunbookArgs>(id, args, ts),
         "run_log_tail" => dispatch::<RunLogTailArgs>(id, args, ts),
@@ -86,14 +87,15 @@ pub fn dispatch_tool_event(
         "spawn_ghost_shell" => dispatch::<SpawnGhostArgs>(id, args, ts),
         "create_agent" => dispatch::<CreateAgentArgs>(id, args, ts),
         "read_agent" => dispatch::<ReadAgentArgs>(id, args, ts),
-        "list_agents" => Some(AiEvent::Tool(PendingCall::ListAgents {
+        "list_agents" => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),
             thought_signature: ts,
+            kind: CallKind::ListAgents {},
         })),
-        "delete_agent" => runbook_name_event(args, ts, |nm, t| PendingCall::DeleteAgent {
+        "delete_agent" => runbook_name_event(args, ts, |nm, t| PendingCall {
             id: id.to_string(),
-            name: nm,
             thought_signature: t,
+            kind: CallKind::DeleteAgent { name: nm },
         }),
         "await_agent_result" => dispatch::<AwaitAgentResultArgs>(id, args, ts),
         _ => None,
@@ -184,18 +186,20 @@ pub fn invalid_args_event(
         )
     };
 
-    Some(AiEvent::Tool(PendingCall::InvalidArgs {
+    Some(AiEvent::Tool(PendingCall {
         id: id.to_string(),
-        name: def.name,
-        arguments: args.to_string(),
-        error,
         thought_signature: ts,
+        kind: CallKind::InvalidArgs {
+            name: def.name,
+            arguments: args.to_string(),
+            error,
+        },
     }))
 }
 
 /// A tool call whose argument JSON did not parse at all (B15): the
 /// deserialiser failed before any schema check could run, so `invalid_args_event`
-/// has nothing to inspect.  Build the same [`PendingCall::InvalidArgs`]
+/// has nothing to inspect.  Build the same [`CallKind::InvalidArgs`]
 /// result directly — the conversation loop already turns that variant into
 /// a tool result, so the model sees its mistake and the turn still runs to
 /// `Done(usage)`, keeping the ledger in balance.
@@ -215,12 +219,14 @@ pub fn malformed_args_event(
         "the arguments were not valid JSON ({parse_error}); expected: {}",
         expected_params(def)
     );
-    Some(AiEvent::Tool(PendingCall::InvalidArgs {
+    Some(AiEvent::Tool(PendingCall {
         id: id.to_string(),
-        name: def.name,
-        arguments: crate::util::truncate_chars(raw, 2000).to_string(),
-        error,
         thought_signature: ts,
+        kind: CallKind::InvalidArgs {
+            name: def.name,
+            arguments: crate::util::truncate_chars(raw, 2000).to_string(),
+            error,
+        },
     }))
 }
 

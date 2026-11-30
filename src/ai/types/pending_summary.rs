@@ -1,4 +1,4 @@
-use super::PendingCall;
+use super::{CallKind, PendingCall};
 
 impl PendingCall {
     /// Returns a short human-readable argument summary for the `ToolStarted` event.
@@ -6,12 +6,13 @@ impl PendingCall {
         if let Some(s) = self.shell_summary() {
             return s;
         }
-        match self {
-            PendingCall::CancelSchedule { job_id, .. }
-            | PendingCall::DeleteSchedule { job_id, .. } => job_id.clone(),
-            PendingCall::ReadScript { script_name, .. }
-            | PendingCall::DeleteScript { script_name, .. } => script_name.clone(),
-            PendingCall::ReadFile {
+        match &self.kind {
+            CallKind::CancelSchedule { job_id, .. } | CallKind::DeleteSchedule { job_id, .. } => {
+                job_id.clone()
+            }
+            CallKind::ReadScript { script_name, .. }
+            | CallKind::DeleteScript { script_name, .. } => script_name.clone(),
+            CallKind::ReadFile {
                 path,
                 offset,
                 limit,
@@ -33,51 +34,51 @@ impl PendingCall {
                 }
                 s
             }
-            PendingCall::ReadRunbook { name, .. } => name.clone(),
-            PendingCall::AddMemory { key, category, .. }
-            | PendingCall::UpdateMemory { key, category, .. }
-            | PendingCall::DeleteMemory { key, category, .. }
-            | PendingCall::ReadMemory { key, category, .. } => {
+            CallKind::ReadRunbook { name, .. } => name.clone(),
+            CallKind::AddMemory { key, category, .. }
+            | CallKind::UpdateMemory { key, category, .. }
+            | CallKind::DeleteMemory { key, category, .. }
+            | CallKind::ReadMemory { key, category, .. } => {
                 format!("{category}/{key}")
             }
-            PendingCall::ListMemories { category, .. } => {
+            CallKind::ListMemories { category, .. } => {
                 category.as_deref().unwrap_or("all").to_string()
             }
-            PendingCall::SearchRepository { query, .. } => {
+            CallKind::SearchRepository { query, .. } => {
                 let q = crate::util::truncate_chars(query, 40);
                 format!("\"{q}\"")
             }
-            PendingCall::SpawnGhost { runbook, .. } => runbook.clone(),
-            PendingCall::CreateAgent { name, .. }
-            | PendingCall::ReadAgent { name, .. }
-            | PendingCall::DeleteAgent { name, .. } => name.clone(),
-            PendingCall::ListAgents { .. } => String::new(),
-            PendingCall::AwaitAgentResult { job_id, .. } => job_id.clone(),
-            PendingCall::LoadTools { groups, .. } => {
+            CallKind::SpawnGhost { runbook, .. } => runbook.clone(),
+            CallKind::CreateAgent { name, .. }
+            | CallKind::ReadAgent { name, .. }
+            | CallKind::DeleteAgent { name, .. } => name.clone(),
+            CallKind::ListAgents { .. } => String::new(),
+            CallKind::AwaitAgentResult { job_id, .. } => job_id.clone(),
+            CallKind::LoadTools { groups, .. } => {
                 format!("load_tools: {}", groups.join(", "))
             }
-            PendingCall::RunLogTail { run_id, limit, .. } => match limit {
+            CallKind::RunLogTail { run_id, limit, .. } => match limit {
                 Some(n) => format!("tail {run_id} limit={n}"),
                 None => format!("tail {run_id} (default limit)"),
             },
-            PendingCall::RunLogSearch { run_id, query, .. } => {
+            CallKind::RunLogSearch { run_id, query, .. } => {
                 format!("search {run_id} \"{query}\"")
             }
-            PendingCall::GetTurn { run_id, turn, .. } => {
+            CallKind::GetTurn { run_id, turn, .. } => {
                 format!("turn {turn} of {run_id}")
             }
-            PendingCall::InvalidArgs { name, .. } => format!("invalid arguments for {name}"),
+            CallKind::InvalidArgs { name, .. } => format!("invalid arguments for {name}"),
             _ => String::new(),
         }
     }
 
     fn shell_summary(&self) -> Option<String> {
-        let s = match self {
+        let s = match &self.kind {
             // A foreground run may name the shell it targets and the host it
             // runs on; both are what the user watching the line needs to know
             // — a panel that says only "run a command" for a remote command is
             // the wrong summary.
-            PendingCall::Foreground {
+            CallKind::Foreground {
                 cmd, shell, host, ..
             } => {
                 let q = crate::util::truncate_chars(cmd, 40);
@@ -88,7 +89,7 @@ impl PendingCall {
                     (None, None) => format!("\"{q}\""),
                 }
             }
-            PendingCall::WatchShell {
+            CallKind::WatchShell {
                 shell,
                 timeout_secs,
                 pattern,
@@ -100,21 +101,19 @@ impl PendingCall {
                     format!("{shell} {timeout_secs}s")
                 }
             }
-            PendingCall::GetShellContext { .. } => String::new(),
-            PendingCall::ListShells { scope, .. } => scope.clone().unwrap_or_default(),
+            CallKind::GetShellContext { .. } => String::new(),
+            CallKind::ListShells { scope, .. } => scope.clone().unwrap_or_default(),
             // A close shows which shell; an open shows which host, when one
             // was named — the ordinary case is local, i.e. nothing to show.
-            PendingCall::OpenShell {
+            CallKind::OpenShell {
                 host,
                 rows: Some(r),
                 cols: Some(c),
                 ..
             } => format!("{host:?} rows={r} cols={c}"),
-            PendingCall::OpenShell { host, .. } => host.clone().unwrap_or_default(),
-            PendingCall::CloseShell { shell, .. } | PendingCall::SendInput { shell, .. } => {
-                shell.clone()
-            }
-            PendingCall::ReadShell {
+            CallKind::OpenShell { host, .. } => host.clone().unwrap_or_default(),
+            CallKind::CloseShell { shell, .. } | CallKind::SendInput { shell, .. } => shell.clone(),
+            CallKind::ReadShell {
                 shell,
                 lines,
                 since_command,
@@ -133,7 +132,7 @@ impl PendingCall {
                 }
                 s
             }
-            PendingCall::ReadShellScreen {
+            CallKind::ReadShellScreen {
                 shell,
                 lines,
                 scrollback,
@@ -160,17 +159,17 @@ impl PendingCall {
                 }
                 s
             }
-            PendingCall::FindInShells { pattern, scope, .. } => match scope {
+            CallKind::FindInShells { pattern, scope, .. } => match scope {
                 Some(s) => format!("/{pattern}/ scope={s}"),
                 None => format!("/{pattern}/"),
             },
-            PendingCall::ListShellLogs { since, limit, .. } => match (since, limit) {
+            CallKind::ListShellLogs { since, limit, .. } => match (since, limit) {
                 (Some(s), Some(l)) => format!("since {s} limit={l}"),
                 (Some(s), None) => format!("since {s}"),
                 (None, Some(l)) => format!("limit={l}"),
                 (None, None) => String::new(),
             },
-            PendingCall::ReadShellLog {
+            CallKind::ReadShellLog {
                 log,
                 command_index,
                 lines,

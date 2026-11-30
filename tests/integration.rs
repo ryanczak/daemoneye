@@ -2596,7 +2596,7 @@ fn g5_mailbox_write_and_read() {
 /// confirm the gate fires with the correct error message.
 #[test]
 fn g5_depth_limit_enforced() {
-    use daemoneye::ai::PendingCall;
+    use daemoneye::ai::{CallKind, PendingCall};
     use daemoneye::daemon::executor::ToolCallOutcome;
     use daemoneye::ipc::GhostConfig;
 
@@ -2625,13 +2625,15 @@ fn g5_depth_limit_enforced() {
     // Verify the error message the executor returns matches the plan spec.
     let expected_msg =
         "Delegation depth limit reached (max: coordinator + 1 level of specialists).";
-    let call = PendingCall::SpawnGhost {
+    let call = PendingCall {
         id: "tc_1".to_string(),
         thought_signature: None,
-        runbook: "disk-alert".to_string(),
-        message: "check disk".to_string(),
-        agent: None,
-        host: None,
+        kind: CallKind::SpawnGhost {
+            runbook: "disk-alert".to_string(),
+            message: "check disk".to_string(),
+            agent: None,
+            host: None,
+        },
     };
     // The executor check happens before dispatch — simulate the gate:
     if gc2.spawn_depth >= 2 {
@@ -2804,7 +2806,7 @@ fn g6_agent_namespace_field_persisted() {
 #[test]
 fn g6_tool_policy_enforced_in_ghost() {
     use daemoneye::agents::policy::ToolPolicy;
-    use daemoneye::ai::PendingCall;
+    use daemoneye::ai::{CallKind, PendingCall};
 
     // Create a deny policy that blocks spawn_ghost_shell.
     let policy = ToolPolicy {
@@ -2830,13 +2832,15 @@ fn g6_tool_policy_enforced_in_ghost() {
     );
 
     // Verify the PendingCall tool name matches.
-    let call = PendingCall::SpawnGhost {
+    let call = PendingCall {
         id: "tc_1".to_string(),
         thought_signature: None,
-        runbook: "test".to_string(),
-        message: "test".to_string(),
-        agent: None,
-        host: None,
+        kind: CallKind::SpawnGhost {
+            runbook: "test".to_string(),
+            message: "test".to_string(),
+            agent: None,
+            host: None,
+        },
     };
     assert_eq!(call.tool_name(), "spawn_ghost_shell");
     assert!(!policy.permits(call.tool_name()));

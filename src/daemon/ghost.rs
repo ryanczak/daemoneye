@@ -1,3 +1,4 @@
+use crate::ai::CallKind;
 use anyhow::Result;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -726,30 +727,30 @@ fn ghost_pending_for_tool_call(
     host: Option<String>,
 ) -> PendingCall {
     if interactive {
-        PendingCall::InvalidArgs {
+        PendingCall {
             id,
-            name: "run_terminal_command",
-            arguments: serde_json::json!({
-                "command": cmd,
-                "background": false,
-                "interactive": true,
-                "host": host
-            })
-            .to_string(),
-            error: "interactive: true is not available to a ghost: ghosts run \
+            thought_signature,
+            kind: CallKind::InvalidArgs {
+                name: "run_terminal_command",
+                arguments: serde_json::json!({
+                    "command": cmd,
+                    "background": false,
+                    "interactive": true,
+                    "host": host
+                })
+                .to_string(),
+                error: "interactive: true is not available to a ghost: ghosts run \
                     every command in the background and wait for it to exit, so \
                     a program that never exits (a TUI) cannot be launched. Run a \
                     command that exits."
-                .to_string(),
-            thought_signature,
+                    .to_string(),
+            },
         }
     } else {
-        PendingCall::Background {
+        PendingCall {
             id,
-            cmd,
             thought_signature,
-            _credential: None,
-            host,
+            kind: CallKind::Background { cmd, host },
         }
     }
 }
@@ -777,15 +778,18 @@ mod tests {
             Some("sig".to_string()),
             Some("pinky".to_string()),
         );
-        let PendingCall::InvalidArgs {
+        let PendingCall {
             id,
-            name,
-            arguments,
-            error,
             thought_signature,
+            kind:
+                CallKind::InvalidArgs {
+                    name,
+                    arguments,
+                    error,
+                },
         } = call
         else {
-            panic!("expected PendingCall::InvalidArgs for the interactive call")
+            panic!("expected CallKind::InvalidArgs for the interactive call")
         };
         assert_eq!(id, "tc_1");
         assert_eq!(name, "run_terminal_command");
@@ -818,8 +822,8 @@ mod tests {
             None,
             None,
         );
-        let PendingCall::Background { cmd, .. } = call else {
-            panic!("expected PendingCall::Background for a call without interactive")
+        let CallKind::Background { cmd, .. } = &call.kind else {
+            panic!("expected CallKind::Background for a call without interactive")
         };
         assert_eq!(
             cmd, "echo hi",
@@ -829,41 +833,49 @@ mod tests {
 
     #[test]
     fn ghost_event_to_pending_call_collects_add_memory_read_file_and_load_tools() {
-        let add_mem = turn::ghost_event_to_pending_call(AiEvent::Tool(PendingCall::AddMemory {
+        let add_mem = turn::ghost_event_to_pending_call(AiEvent::Tool(PendingCall {
             id: "tc_mem".into(),
-            key: "followup".into(),
-            value: "disk cleaned".into(),
-            category: "incident".into(),
             thought_signature: None,
+            kind: CallKind::AddMemory {
+                key: "followup".into(),
+                value: "disk cleaned".into(),
+                category: "incident".into(),
+            },
         }))
         .expect("AddMemory must be collected in ghost turns (required by wrap-up prompt)");
         assert_eq!(add_mem.tool_name(), "add_memory");
 
-        let del_mem = turn::ghost_event_to_pending_call(AiEvent::Tool(PendingCall::DeleteMemory {
+        let del_mem = turn::ghost_event_to_pending_call(AiEvent::Tool(PendingCall {
             id: "tc_del".into(),
-            key: "old".into(),
-            category: "incident".into(),
             thought_signature: None,
+            kind: CallKind::DeleteMemory {
+                key: "old".into(),
+                category: "incident".into(),
+            },
         }))
         .expect("DeleteMemory must be collected in ghost turns");
         assert_eq!(del_mem.tool_name(), "delete_memory");
 
-        let read_file = turn::ghost_event_to_pending_call(AiEvent::Tool(PendingCall::ReadFile {
+        let read_file = turn::ghost_event_to_pending_call(AiEvent::Tool(PendingCall {
             id: "tc_rf".into(),
-            path: "/var/log/syslog".into(),
-            offset: None,
-            limit: Some(100),
-            pattern: None,
-            host: None,
             thought_signature: None,
+            kind: CallKind::ReadFile {
+                path: "/var/log/syslog".into(),
+                offset: None,
+                limit: Some(100),
+                pattern: None,
+                host: None,
+            },
         }))
         .expect("ReadFile must be collected in ghost turns");
         assert_eq!(read_file.tool_name(), "read_file");
 
-        let load_tools = turn::ghost_event_to_pending_call(AiEvent::Tool(PendingCall::LoadTools {
+        let load_tools = turn::ghost_event_to_pending_call(AiEvent::Tool(PendingCall {
             id: "tc_lt".into(),
-            groups: vec!["memory".into()],
             thought_signature: None,
+            kind: CallKind::LoadTools {
+                groups: vec!["memory".into()],
+            },
         }))
         .expect("LoadTools must be collected in ghost turns");
         assert_eq!(load_tools.tool_name(), "load_tools");
@@ -880,8 +892,8 @@ mod tests {
         })
         .expect("ToolCall must route through ghost_pending_for_tool_call");
         assert!(
-            matches!(term_bg, PendingCall::Background { .. }),
-            "ghost ToolCall without interactive becomes PendingCall::Background"
+            matches!(term_bg.kind, CallKind::Background { .. }),
+            "ghost ToolCall without interactive becomes CallKind::Background"
         );
 
         assert!(
@@ -1430,19 +1442,21 @@ mod tests {
         });
 
         let calls = [
-            PendingCall::Background {
+            PendingCall {
                 id: "tc_1".to_string(),
                 thought_signature: None,
-                cmd: "df -h".to_string(),
-                _credential: None,
-                host: None,
+                kind: CallKind::Background {
+                    cmd: "df -h".to_string(),
+                    host: None,
+                },
             },
-            PendingCall::Background {
+            PendingCall {
                 id: "tc_2".to_string(),
                 thought_signature: None,
-                cmd: "du -sh /var".to_string(),
-                _credential: None,
-                host: None,
+                kind: CallKind::Background {
+                    cmd: "du -sh /var".to_string(),
+                    host: None,
+                },
             },
         ];
         let results = vec![
@@ -1676,12 +1690,13 @@ mod tests {
         });
 
         // Turn 1: one tool call and its result.
-        let call = PendingCall::Background {
+        let call = PendingCall {
             id: "tc_a".to_string(),
             thought_signature: None,
-            cmd: "df -h".to_string(),
-            _credential: None,
-            host: None,
+            kind: CallKind::Background {
+                cmd: "df -h".to_string(),
+                host: None,
+            },
         };
         let result = ToolResult {
             tool_call_id: "tc_a".to_string(),
