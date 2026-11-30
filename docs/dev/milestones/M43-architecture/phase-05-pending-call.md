@@ -1,7 +1,7 @@
 # Phase 05 — pending-call: `id` and `thought_signature` live once, on a `PendingCall` struct wrapping a `CallKind`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 04b (done)
 **Executor:** Claude Code (architect, direct). PE decision, 2026-11-29: the
@@ -151,3 +151,53 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 Diff: 35 files, +1204 / −1057. rustfmt spreads the wrapped constructs, so
 the line count rises although the type shrinks. Awaiting an independent
 (Opus) review.
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** Claude Code (direct). The architect did the work as a
+  planned takeover on the PE's decision of 2026-11-29. An independent Opus
+  review audited the diff (f5b216cb..b65abb10). No session log was involved.
+- **Scope deviations:** none. The review checked these points:
+  - Every arm that bound the variant's `id` now reads `&call.id`. The type
+    is the same `&String`, and no dispatch function had an outer `id` that
+    the new `let id` could shadow.
+  - The eleven `other => bail!(…, other.tool_name())` fallbacks became
+    `_ => bail!(…, call.tool_name())`. `other` was the whole call, so the
+    text is identical.
+  - `to_tool_call` still emits `self.id()` and `self.thought_signature()`,
+    and its argument JSON arms are unchanged apart from the path.
+    `Background` never serialized `_credential`.
+  - The `id:` and `thought_signature:` values in every construct site are
+    unchanged in every touched file. The only differences are the 45
+    removed field declarations and `dispatch_schedule.rs`'s three
+    `id: call_id` bindings, which became one `let call_id`.
+  - No `assert` line changed. The only changed test strings are the
+    `PendingCall::X` to `CallKind::X` renames in `panic!` messages.
+  - The test-name sets in `src` and `tests` are identical at f5b216cb and
+    b65abb10 (3295 + 118 test attributes). `--lib --list` prints 3293.
+  - No production string literal changed.
+  - The diff adds no unwrap, expect, `#[allow]` or unsafe outside tests.
+- **Nits (not bounced):**
+  1. `CLAUDE.md:90`, the `dispatch_*.rs` row, still says each family
+     `dispatch` "matches its family's `PendingCall` variants". These are now
+     `CallKind` variants. Phase 05b rewrites that row anyway.
+  2. The `_credential` criterion's grep cannot print nothing.
+     `src/ai/filter.rs:508` `url_without_credentials_not_masked`, which
+     predates this phase, and the test name
+     `to_tool_call_background_omits_credential_when_absent` both match it.
+     The Update Log explains the two hits, and no `_credential:` field
+     remains. Anchor such greps on the field form (`_credential:`).
+  3. The header said `in-review`, while WORKFLOW.md's vocabulary is
+     `review`.
+- **Amended criterion:** acceptable. The amendment changed the
+  `thought_signature` ≤ 10 count from the whole file to production lines
+  only. The criterion's intent was to remove the 45 per-variant fields and
+  the macro. That intent is met: 3 production lines remain, the field and
+  the accessor. The other 74 hits are `thought_signature: None` in
+  struct-literal test fixtures, which the drafted count did not foresee.
+  The amendment is logged and its reason is stated.
+- **Calibration:** a count criterion over a file whose test fixtures build
+  the type must scope itself to production lines at drafting.
+

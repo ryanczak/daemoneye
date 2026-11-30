@@ -9,10 +9,10 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 05, pending-call
+**Active phase:** M43 phase 05b, call-families, not yet drafted.
+Phase 05, pending-call
 ([`phase-05-pending-call.md`](milestones/M43-architecture/phase-05-pending-call.md)),
-in review (architect takeover, PE decision 2026-11-29). Phase 05b,
-call-families, follows.
+is done (approved_first_try; architect-direct, PE decision 2026-11-29).
 Phase 04b, protocol-version
 ([`phase-04b-protocol-version.md`](milestones/M43-architecture/phase-04b-protocol-version.md)),
 is done (approved_first_try).
