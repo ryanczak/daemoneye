@@ -1,16 +1,17 @@
 # NEXT
 
-**Active milestone:** none. M43 Architecture
-([`README.md`](milestones/M43-architecture/README.md)) is next. It was
-scoped 2026-11-21 and needs a refresh against the 2.14.0 tree and the
-PE's sign-off before phase 01 is drafted. After it come the MCP surface
-(M44) and Knowledge (M45).
+**Active milestone:** M43 Architecture & debt
+([`README.md`](milestones/M43-architecture/README.md)), release `2.15.0`.
+It was refreshed and signed off by the PE on 2026-11-29. After it come the
+MCP surface (M44) and Knowledge (M45).
 M42 Performance & concurrency
 ([`README.md`](milestones/M42-performance/README.md)) closed 2026-11-29 as
-`2.14.0`. It is not pushed yet.
+`2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** none (milestone boundary).
+**Active phase:** M43 phase 01, doc-drift
+([`phase-01-doc-drift.md`](milestones/M43-architecture/phase-01-doc-drift.md)),
+in review. The architect wrote it directly, under decision 3.
 Phase 12, interrupt-drain
 ([`phase-12-interrupt-drain.md`](milestones/M42-performance/phase-12-interrupt-drain.md)),
 is done (approved_first_try).

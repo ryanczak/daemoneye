@@ -7,8 +7,7 @@ no longer needs an IPC socket to run a tool, there is one ghost spawner,
 daemon code reaches shared state through `DaemonState`, and the worst
 module cycles are broken.
 
-**Status:** planning (scoped 2026-11-21; the later phases are re-scoped
-at the M42 boundary)
+**Status:** active (scoped 2026-11-21, refreshed 2026-11-29, signed off by the PE 2026-11-29)
 
 **Release:** 2.15.0
 
@@ -18,7 +17,7 @@ at the M42 boundary)
 [`docs/design/daemoneye_audit_ledger.md`](../../../design/daemoneye_audit_ledger.md)
 (A3 and A4a went to M41 as bugs).
 
-**Decisions (architect proposals at scoping, for PE sign-off):**
+**Decisions (architect proposals at scoping, signed off by the PE 2026-11-29):**
 
 1. **Seams, not line counts.** No phase here is justified by file or
    function length (PE, 2026-10-31). The 22- and 24-parameter functions
@@ -41,7 +40,9 @@ at the M42 boundary)
   `reject: <why>`.
 - `AGENTS.md` and `docs/architecture.md` name the real socket path, no
   removed global, and no removed subcommand.
-- `cargo tree -d` shows one `base64` and no `nix`.
+- `cargo tree -d` shows one `base64` and no `nix`, and `Cargo.toml` has no
+  direct `nix` dependency. `portable-pty` keeps its own `nix 0.28`
+  (refresh, 2026-11-29).
 - No production function takes more than the clippy default number of
   parameters without a stated reason.
 - `cargo test`, `tests/hygiene.rs` and `tests/doc_truth.rs` pass.
@@ -57,8 +58,8 @@ at the M42 boundary)
 
 | #  | Phase | Ledger | Status |
 |----|-------|--------|--------|
-| 01 | doc-drift — `AGENTS.md`, `docs/architecture.md` (and its roadmap) re-synced with the tree; the tmux-only-caller invariant is restated to match the code or the stray callers move | A8 | todo |
-| 02 | deps — `base64` on one version; `nix` replaced by `std::fs::File::try_lock`; dead `search_dir` removed | Q7 Q8 | todo |
+| 01 | [doc-drift](phase-01-doc-drift.md) — `AGENTS.md`, `docs/architecture.md` (and its roadmap) re-synced with the tree; the tmux-only-caller invariant is restated to match the code or the stray callers move | A8 | review (architect, direct) |
+| 02 | deps — the stale `base64` comment; the direct `nix` replaced by `std::fs::File::try_lock` and `libc::geteuid`; dead `search_dir` and the dead pane classifier (`classify`, `summarize`, `ShellScreen::summary`, CLAUDE.md's `status.rs` row) removed; the masking-reinit race fixed | Q7 Q8 | todo |
 | 03 | daemon-status-struct — the status-section functions take a struct instead of 22–24 positional values | Q6 | todo |
 | 04 | ipc-protocol — dead and one-sided variants removed or wired; `Ask.model` honoured or removed; `handle_resume_run` reports errors as `Response::Error`; a protocol version in the handshake | A7 | todo |
 | 05 | pending-call — `id` and `thought_signature` lifted out of the 45 variants; dead `_credential` removed; `route` matches once | A6 | todo |
@@ -92,3 +93,53 @@ at the M42 boundary)
     a `OnceLock` default.
   - The red test is the filtered `ai::filter` run, repeated with every
     run's output kept.
+- **Refreshed 2026-11-29 against the 2.14.0 tree** (`1faddf9a`), each row
+  re-checked in the code:
+  - **01 (A8): stands, and grew with M42.**
+    - `AGENTS.md` still names `~/.daemoneye/run/daemoneye.sock`; the
+      real path is `var/run/`.
+    - It still describes `src/tmux/` and its 2 s poll cache, tmux window
+      naming, `[OTHER_SESSIONS]` and `BUFFER_COUNTER`, all removed.
+    - It and `docs/architecture.md` § 1 still list a `notify` command,
+      which `notify_subcommand_is_gone` holds is gone.
+    - CLAUDE.md's `src/shell/status.rs` row describes the dead
+      classifier.
+  - **02 (Q7, Q8): half done already.**
+    - `base64 0.22.1` sits in `Cargo.lock` only through ratatui's
+      optional `termwiz`, which is not enabled. `cargo tree -d` already
+      shows one `base64`. The `Cargo.toml` comment above `base64` is
+      stale.
+    - `nix` is used directly in `daemon/instance.rs` (`Flock`) and in
+      `scripts.rs` (`geteuid`). `portable-pty` also pulls in
+      `nix 0.28`, so "no `nix`" cannot be met. **Proposed exit
+      criterion:** no direct `nix` dependency, and `cargo tree -d`
+      shows no `nix`.
+    - `search_dir` is still dead.
+    - **Proposed additions:** the dead pane classifier and the
+      masking-reinit flake, both carried from M42.
+  - **03 (Q6): stands.** Three `render_*_sections` functions carry
+    `#[allow(clippy::too_many_arguments)]`.
+  - **04 (A7): stands.**
+    - M42 removed `PaneSelectPrompt`/`PaneSelectResponse`, `SetPane`
+      and `ListPanesForSession`.
+    - `Ask.model` is still dropped by the dispatcher's `..` pattern.
+    - `handle_resume_run` still reports its errors as `SystemMsg`.
+    - The remaining dead or one-sided variants are re-surveyed at
+      drafting.
+  - **05 (A6): stands.** `thought_signature` appears 121 times in
+    `pending.rs`, `_credential` is still there, and 11 family modules end
+    in an `other => bail!` fallback.
+  - **06 (A5): stands.** `execute_tool_call<W, R>` still takes the raw
+    stream halves.
+  - **07 (A4b): stands.** There are five spawn sites: the webhook, the
+    scheduler, `handle_resume_run`, `spawn_ghost_shell` and ghost resume.
+  - **08 (A2) and 09 (A1): stand, as design-note series.**
+    - The tree has 65 production statics. That counts `OnceLock` caches
+      and atomics, so it is broader than the audit's 28.
+    - `daemon -> cli` is down to 3 files: `cli::commands` and
+      `cli::render`.
+    - `config -> cli` is the status-bar glyph lookups.
+  - **Not carried:** `classify_text_in` resolving `..`
+    (`config/path_audit.rs`, M41 phase 21). It only changes
+    `audit-prompts` classification, and nothing is read through it.
+    Rejected (PE, 2026-11-29).

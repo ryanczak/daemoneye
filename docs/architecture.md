@@ -64,7 +64,7 @@ The daemon lifecycle and client↔daemon wire protocol.
 - **`src/cli/`** — the client side: terminal rendering (`render.rs` +
   `render_ratatui.rs` + the `markdown` submodule), readline input
   (`input/{tty,editor}`), streaming display (`stream`), session-level approval
-  state, and the `chat` / `ask` / `notify` / `status` commands. Slash commands
+  state, and the `chat` / `ask` / `status` / `top` / `doctor` commands. Slash commands
   (`/model`, `/session`) are parsed in the `commands/chat` submodule. The chat UI
   uses a **`ratatui` inline viewport** (M2): the transcript commits to native
   terminal scrollback via `Terminal::insert_before`, and only the input box +
@@ -424,7 +424,7 @@ runtime-tree hygiene (orphan removal, `lib/` stopped on install, doc-comment
 corrections); and this phase's own roadmap correction. Phase 12 is the last in-scope
 phase; the milestone retrospective and close belong to the human gate.
 
-### Active milestone — M11 Unified Knowledge Index
+### Shipped — M11 Unified Knowledge Index
 
 Scoped 2026-08-03 (PE sign-off); design doc `docs/design/knowledge-index.md`;
 milestone README `docs/dev/milestones/M11-knowledge-index/README.md`. Extends
@@ -436,7 +436,7 @@ the two high-volume append-only corpora. Read surfaces upgraded in-milestone:
 (index routing, new kinds), and per-turn prompt assembly (real BM25 scores, no
 directory walks). Prerequisite phase closes the two mask-on-write gaps
 (`append_epoch`, `log_event`) before their corpora are indexed. Seven phases,
-none dispatched yet.
+all done.
 
 **M10 — Residual Hygiene closed 2026-08-02**, three phases, all
 `approved_first_try`, zero bugs. It cleared the four items carried out of M7 and
@@ -472,8 +472,9 @@ four drift gates, and fixed three latent defects found along the way.
 sandbox) are merged. DaemonEye 2.0 — plan of record
 [`docs/design/daemoneye-2.0.md`](design/daemoneye-2.0.md) — replaces the
 1.x tmux substrate. M20 delivers the **shell engine**: it shipped and is
-described below; the remaining 2.0 milestones (run/turn model, SSH transport,
-client UX) are not yet scoped here. M27 removed tmux execution and M42 the tmux observer; §§ 1–4 above describe
+described below. The rest of 2.0 (the host model, the tool surface, client
+decoupling, the run manager, sbx isolation and the tmux observer, M21–M27)
+shipped as `2.0.0` on 2026-10-12. M27 removed tmux execution and M42 the tmux observer; §§ 1–4 above describe
 the PTY substrate.
 
 **Agent sandbox (M26).** The M18/M19 docker container sandbox is replaced by
@@ -541,5 +542,37 @@ the only substrate since 2.0):
   clocks.
 
 Still **not** delivered by the shell engine (flagged for later milestones):
-client key bindings / an attach UI. (Background execution, ghost sessions and
-SSH/remote targets on PTY shells have since shipped.)
+client key bindings. (Background execution, ghost sessions, SSH/remote targets
+on PTY shells, and an attach view — `/attach` in chat and `top`'s attach —
+have since shipped.)
+
+### Since 2.0
+
+Each milestone close bumps the minor version (`REXYMCP.md` § Versioning).
+`CHANGELOG.md` has the detail, and each milestone README has the
+retrospective.
+
+| Release | Date | Milestone |
+|---|---|---|
+| 2.1.0 | 2026-10-18 | M28 Interactive shells |
+| 2.2.0 | 2026-10-20 | M29 Post-2.0 fixes |
+| 2.3.0 | 2026-10-25 | M30 Telemetry & dashboard |
+| 2.4.0 | 2026-10-28 | M31 Code hygiene |
+| 2.5.0 | 2026-10-30 | M32 Findings fixes |
+| 2.6.0 | 2026-10-31 | M33 Dependency refresh |
+| 2.7.0 | 2026-11-01 | M35 Findings closeout |
+| 2.8.0 | 2026-11-12 | M36 Chat UX and audit fixes |
+| 2.9.0 | 2026-11-16 | M37 Alerts out of history, onto the status bar and `top` |
+| 2.10.0 | 2026-11-18 | M38 The notice bus |
+| 2.11.0 | 2026-11-25 | M39 Critical fixes |
+| 2.12.0 | 2026-11-27 | M40 Security hardening |
+| 2.13.0 | 2026-11-28 | M41 Correctness & reliability |
+| 2.14.0 | 2026-11-29 | M42 Performance & concurrency |
+
+M34 (function caps) was withdrawn by the PE on 2026-10-31.
+
+**Next:**
+- **M43 Architecture & debt** (2.15.0) is active. Its plan is in
+  `docs/dev/milestones/M43-architecture/README.md`, and
+  `docs/dev/NEXT.md` names its active phase.
+- **Then the MCP surface (M44) and Knowledge (M45).**
