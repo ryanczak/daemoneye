@@ -138,8 +138,8 @@ pub async fn run_edit_file<W, R>(
     rx: &mut R,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    W: tokio::io::AsyncWrite + Unpin + Send,
+    R: tokio::io::AsyncBufRead + Unpin + Send,
 {
     let host_id = match validate_edit_file_request(&args, ghost_ctx.is_ghost) {
         Ok(id) => id,

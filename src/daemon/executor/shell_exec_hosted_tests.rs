@@ -708,8 +708,6 @@ async fn an_exited_shell_is_reported_as_exited_not_as_a_timeout() {
     let (_home, _dir) = crate::test_home();
     let reg = ShellRegistry::default();
     let owner = Owner::Chat("exited-e2e".into());
-    let mut sink = tokio::io::sink();
-    let mut eof = tokio::io::empty();
     let started = std::time::Instant::now();
     let err = run_in_shell_with_prompts(
         &reg,
@@ -719,8 +717,7 @@ async fn an_exited_shell_is_reported_as_exited_not_as_a_timeout() {
         None,
         Some(20),
         "",
-        &mut sink,
-        &mut eof,
+        &mut crate::daemon::executor::client::NoClient,
         crate::host::HostId::Local,
         |id| async move { spawn_with_exited_shell(id).await.map(|_cast| ()) },
     )
@@ -896,8 +893,7 @@ async fn an_unanswerable_password_prompt_gives_up_fast_and_leaves_the_shell_usab
         Some(id.as_str()),
         Some(10),
         "",
-        &mut tokio::io::sink(),
-        &mut tokio::io::empty(),
+        &mut crate::daemon::executor::client::NoClient,
         crate::host::HostId::Local,
         move |_shell: ShellId| async move { Ok(()) },
     )
@@ -988,7 +984,6 @@ async fn an_answer_after_the_timeout_still_completes_the_command() {
             .expect("the late answer writes");
         tokio::time::sleep(Duration::from_secs(30)).await;
     });
-    let mut write_sink = tokio::io::sink();
     let (id, _seed) = run_in_shell_with_prompts(
         &reg,
         owner.clone(),
@@ -997,8 +992,7 @@ async fn an_answer_after_the_timeout_still_completes_the_command() {
         None,
         Some(20),
         "",
-        &mut write_sink,
-        &mut tokio::io::empty(),
+        &mut crate::daemon::executor::client::NoClient,
         crate::host::HostId::Local,
         |id| async move { spawn_with_cast(id).await.map(|_cast| ()) },
     )
@@ -1013,8 +1007,7 @@ async fn an_answer_after_the_timeout_still_completes_the_command() {
         Some(id.as_str()),
         Some(2),
         "p",
-        &mut writer,
-        &mut reader,
+        &mut crate::daemon::executor::client::StreamClient::new(&mut writer, &mut reader),
         crate::host::HostId::Local,
         move |_id: ShellId| async move { Ok(()) },
     )
@@ -1061,8 +1054,7 @@ async fn a_hang_after_an_answer_still_times_out() {
         None,
         Some(20),
         "",
-        &mut tokio::io::sink(),
-        &mut tokio::io::empty(),
+        &mut crate::daemon::executor::client::StreamClient::new(&mut writer, &mut reader),
         crate::host::HostId::Local,
         |id| async move { spawn_with_cast(id).await.map(|_cast| ()) },
     )
@@ -1078,8 +1070,7 @@ async fn a_hang_after_an_answer_still_times_out() {
         Some(id.as_str()),
         Some(2),
         "p",
-        &mut writer,
-        &mut reader,
+        &mut crate::daemon::executor::client::StreamClient::new(&mut writer, &mut reader),
         crate::host::HostId::Local,
         move |_id: ShellId| async move { Ok(()) },
     )
@@ -1159,8 +1150,7 @@ async fn an_unanswerable_password_prompt_on_pinky_leaves_the_shell_usable() {
         None,
         Some(20),
         "",
-        &mut tokio::io::sink(),
-        &mut tokio::io::empty(),
+        &mut crate::daemon::executor::client::NoClient,
         crate::host::HostId::Named("pinky".to_string()),
         spawn,
     )
@@ -1176,8 +1166,6 @@ async fn an_unanswerable_password_prompt_on_pinky_leaves_the_shell_usable() {
     assert!(id.as_str().starts_with('s'), "the shell is named: {id:?}");
 
     let prompt_started = std::time::Instant::now();
-    let mut sink = tokio::io::sink();
-    let mut eof = tokio::io::empty();
     let err = run_in_shell_with_prompts(
         &reg,
         owner.clone(),
@@ -1186,8 +1174,7 @@ async fn an_unanswerable_password_prompt_on_pinky_leaves_the_shell_usable() {
         Some(id.as_str()),
         Some(20),
         "",
-        &mut sink,
-        &mut eof,
+        &mut crate::daemon::executor::client::NoClient,
         crate::host::HostId::Named("pinky".to_string()),
         spawn,
     )
@@ -1214,8 +1201,7 @@ async fn an_unanswerable_password_prompt_on_pinky_leaves_the_shell_usable() {
         Some(id.as_str()),
         Some(10),
         "",
-        &mut tokio::io::sink(),
-        &mut tokio::io::empty(),
+        &mut crate::daemon::executor::client::NoClient,
         crate::host::HostId::Named("pinky".to_string()),
         spawn,
     )

@@ -13,17 +13,17 @@ pub(super) struct PreparedGhostPolicy {
     pub remote_script_is_sudo: bool,
 }
 
-pub(super) async fn rebind_and_fence_ghost_policy<W>(
+pub(super) async fn rebind_and_fence_ghost_policy<C>(
     id: &str,
     cmd: &str,
     host: Option<&str>,
     session_id: Option<&str>,
     is_ghost: bool,
     initial_policy: Option<&GhostPolicy>,
-    tx: &mut W,
+    client: &mut C,
 ) -> anyhow::Result<Result<PreparedGhostPolicy, ToolCallOutcome>>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
+    C: crate::daemon::executor::client::ToolClient,
 {
     let ghost_policy: Option<GhostPolicy> = match (is_ghost, host, initial_policy) {
         (true, Some(name), Some(policy)) => {
@@ -45,14 +45,12 @@ where
                             "allowed_hosts": policy.hosts,
                         }),
                     );
-                    send_response_split(
-                        tx,
-                        Response::ToolResult {
+                    client
+                        .send(Response::ToolResult {
                             tool_call_id: id.to_string(),
                             output: msg.clone(),
-                        },
-                    )
-                    .await?;
+                        })
+                        .await?;
                     return Ok(Err(ToolCallOutcome::Result(msg)));
                 }
             }
@@ -98,14 +96,12 @@ where
                 "allowed_hosts": policy.hosts,
             }),
         );
-        send_response_split(
-            tx,
-            Response::ToolResult {
+        client
+            .send(Response::ToolResult {
                 tool_call_id: id.to_string(),
                 output: msg.clone(),
-            },
-        )
-        .await?;
+            })
+            .await?;
         return Ok(Err(ToolCallOutcome::Result(msg)));
     }
 
@@ -134,14 +130,12 @@ where
                 "allowed_scripts": policy.remote_sudo_scripts,
             }),
         );
-        send_response_split(
-            tx,
-            Response::ToolResult {
+        client
+            .send(Response::ToolResult {
                 tool_call_id: id.to_string(),
                 output: msg.clone(),
-            },
-        )
-        .await?;
+            })
+            .await?;
         return Ok(Err(ToolCallOutcome::Result(msg)));
     }
 
@@ -152,16 +146,16 @@ where
     }))
 }
 
-pub(super) async fn build_remote_script_command<W>(
+pub(super) async fn build_remote_script_command<C>(
     id: &str,
     cmd: &str,
     session_id: Option<&str>,
     remote_script: Option<&(String, String)>,
     remote_script_is_sudo: bool,
-    tx: &mut W,
+    client: &mut C,
 ) -> anyhow::Result<Result<String, ToolCallOutcome>>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
+    C: crate::daemon::executor::client::ToolClient,
 {
     let Some((name, args)) = remote_script else {
         return Ok(Ok(cmd.to_string()));
@@ -185,51 +179,46 @@ where
                  available on the daemon host: {}. Use write_script to create it first.",
                 name, e
             );
-            send_response_split(
-                tx,
-                Response::ToolResult {
+            client
+                .send(Response::ToolResult {
                     tool_call_id: id.to_string(),
                     output: msg.clone(),
-                },
-            )
-            .await?;
+                })
+                .await?;
             log_command(session_id, "background", "", cmd, "transfer-failed", &msg);
             Ok(Err(ToolCallOutcome::Result(msg)))
         }
     }
 }
 
-pub(super) async fn run_ghost_remote_branch<W>(
+pub(super) async fn run_ghost_remote_branch<C>(
     id: &str,
     cmd: &str,
     cmd_id: usize,
     session_id: Option<&str>,
     host: &crate::host::HostId,
     name: &str,
-    tx: &mut W,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
+    C: crate::daemon::executor::client::ToolClient,
 {
     if let Err(msg) = shell_exec::ensure_connected(
         name,
         true,
         id,
-        &mut tokio::io::sink(),
-        &mut tokio::io::BufReader::new(tokio::io::empty()),
+        &mut crate::daemon::executor::client::NoClient,
     )
     .await
     {
         let output = format!("Error: {msg}");
         crate::daemon::stats::finish_command(cmd_id, 1);
-        send_response_split(
-            tx,
-            Response::ToolResult {
+        client
+            .send(Response::ToolResult {
                 tool_call_id: id.to_string(),
                 output: output.clone(),
-            },
-        )
-        .await?;
+            })
+            .await?;
         log_command(
             session_id,
             "background",
@@ -254,30 +243,28 @@ where
     )
     .await;
     crate::daemon::stats::finish_command(cmd_id, exit_code);
-    send_response_split(
-        tx,
-        Response::ToolResult {
+    client
+        .send(Response::ToolResult {
             tool_call_id: id.to_string(),
             output: output.clone(),
-        },
-    )
-    .await?;
+        })
+        .await?;
     log_command(session_id, "background", name, cmd, "approved", &output);
     Ok(ToolCallOutcome::Result(output))
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn run_ghost_sandbox_branch<W>(
+pub(super) async fn run_ghost_sandbox_branch<C>(
     id: &str,
     cmd: &str,
     cmd_id: usize,
     session_id: Option<&str>,
     sessions: &crate::daemon::session::SessionStore,
     sandbox_cfg: &crate::config::SandboxConfig,
-    tx: &mut W,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
+    C: crate::daemon::executor::client::ToolClient,
 {
     let sid = session_id.unwrap_or_default().to_string();
     let profile = with_sessions(sessions, |store| {
@@ -343,27 +330,25 @@ where
         Err(reason) => (reason, 1),
     };
     crate::daemon::stats::finish_command(cmd_id, exit_code);
-    send_response_split(
-        tx,
-        Response::ToolResult {
+    client
+        .send(Response::ToolResult {
             tool_call_id: id.to_string(),
             output: output.clone(),
-        },
-    )
-    .await?;
+        })
+        .await?;
     log_command(session_id, "background", "", cmd, "approved", &output);
     Ok(ToolCallOutcome::Result(output))
 }
 
-pub(super) async fn run_ghost_local_pty_branch<W>(
+pub(super) async fn run_ghost_local_pty_branch<C>(
     id: &str,
     cmd: &str,
     cmd_id: usize,
     session_id: Option<&str>,
-    tx: &mut W,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
+    C: crate::daemon::executor::client::ToolClient,
 {
     let owner = crate::shell::Owner::Ghost(session_id.unwrap_or_default().to_string());
     let (output, exit_code) = ghost_remote::run_ghost_remote(
@@ -379,14 +364,12 @@ where
     )
     .await;
     crate::daemon::stats::finish_command(cmd_id, exit_code);
-    send_response_split(
-        tx,
-        Response::ToolResult {
+    client
+        .send(Response::ToolResult {
             tool_call_id: id.to_string(),
             output: output.clone(),
-        },
-    )
-    .await?;
+        })
+        .await?;
     log_command(session_id, "background", "", cmd, "approved", &output);
     Ok(ToolCallOutcome::Result(output))
 }

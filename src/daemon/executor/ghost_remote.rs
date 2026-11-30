@@ -54,10 +54,9 @@ pub(super) fn ghost_local_pty(
 ///
 /// The shell is looked up (or spawned) under `owner` and **reused** for the
 /// ghost's later commands on that host, exactly as chat's arm does. The
-/// transport is this module's own `tokio::io::sink()` /
-/// `tokio::io::BufReader::new(tokio::io::empty())` — a ghost never answers a
-/// prompt, whatever the caller's `tx`/`rx` are, so a password prompt is
-/// cancelled at once with 08f's honest message and the shell stays usable.
+/// transport is [`super::client::NoClient`] — a ghost never answers a prompt,
+/// whatever the caller's client is, so a password prompt is cancelled at
+/// once with 08f's honest message and the shell stays usable.
 ///
 /// `spawn` is the spawn step, bound by the caller to the host the ghost
 /// reaches (`spawn_ghost_ssh_host` in production).
@@ -74,8 +73,6 @@ where
     Fut: std::future::Future<Output = anyhow::Result<()>>,
 {
     let max_per_owner = crate::config::current().shells.max_per_owner;
-    let mut sink = tokio::io::sink();
-    let mut eof = tokio::io::BufReader::new(tokio::io::empty());
     let outcome = super::shell_exec::run_in_shell_with_prompts(
         reg,
         owner.clone(),
@@ -84,8 +81,7 @@ where
         None,
         Some(GHOST_REMOTE_TIMEOUT_SECS),
         call_id,
-        &mut sink,
-        &mut eof,
+        &mut super::client::NoClient,
         host,
         spawn,
     )

@@ -136,8 +136,6 @@ where
             );
         }
     };
-    let mut sink = tokio::io::sink();
-    let mut eof = tokio::io::BufReader::new(tokio::io::empty());
     let outcome = super::shell_exec::run_in_shell_with_prompts(
         reg,
         owner,
@@ -146,8 +144,7 @@ where
         Some(id.as_str()),
         Some(super::ghost_remote::GHOST_REMOTE_TIMEOUT_SECS),
         call_id,
-        &mut sink,
-        &mut eof,
+        &mut super::client::NoClient,
         crate::host::HostId::Local,
         |_id| async { Ok(()) },
     )

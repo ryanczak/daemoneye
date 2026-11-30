@@ -39,8 +39,8 @@ pub(super) async fn handle_ask<W, R>(
     rx: &mut R,
 ) -> Result<()>
 where
-    W: AsyncWrite + Unpin,
-    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin + Send,
+    R: AsyncBufRead + Unpin + Send,
 {
     let AskContext {
         sessions,

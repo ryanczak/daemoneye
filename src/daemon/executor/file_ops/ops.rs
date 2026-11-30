@@ -144,8 +144,8 @@ pub(super) async fn run_edit<W, R>(
     rx: &mut R,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    W: tokio::io::AsyncWrite + Unpin + Send,
+    R: tokio::io::AsyncBufRead + Unpin + Send,
 {
     let spawn = production_spawn_for(args.host);
     run_edit_with_spawn(args, session_id, tx, rx, spawn).await
@@ -161,8 +161,8 @@ pub(super) async fn run_edit_with_spawn<W, R>(
     spawn: WriteSpawn,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    W: tokio::io::AsyncWrite + Unpin + Send,
+    R: tokio::io::AsyncBufRead + Unpin + Send,
 {
     match args.host {
         crate::host::HostId::Local => run_local_edit(args, session_id, tx, rx).await,
@@ -181,8 +181,8 @@ async fn run_remote_edit<W, R>(
     spawn: WriteSpawn,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    W: tokio::io::AsyncWrite + Unpin + Send,
+    R: tokio::io::AsyncBufRead + Unpin + Send,
 {
     let &RunEditArgs {
         id,
@@ -229,8 +229,7 @@ where
             None,
             Some(REMOTE_WRITE_TIMEOUT_SECS),
             id,
-            tx,
-            rx,
+            &mut super::super::client::StreamClient::new(tx, rx),
             host.clone(),
             spawn,
         )

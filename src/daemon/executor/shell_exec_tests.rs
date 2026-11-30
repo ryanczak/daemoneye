@@ -118,8 +118,8 @@ async fn run_with_transport<'p, W, R>(
     reader: &'p mut R,
 ) -> anyhow::Result<(ShellId, ShellRunResult, std::path::PathBuf)>
 where
-    W: tokio::io::AsyncWriteExt + Unpin + 'p,
-    R: tokio::io::AsyncBufReadExt + Unpin + 'p,
+    W: tokio::io::AsyncWrite + Unpin + Send + 'p,
+    R: tokio::io::AsyncBufRead + Unpin + Send + 'p,
 {
     let cast_path: Arc<std::sync::Mutex<Option<std::path::PathBuf>>> =
         Arc::new(std::sync::Mutex::new(None));
@@ -132,8 +132,7 @@ where
         None,
         Some(20),
         "",
-        &mut tokio::io::sink(),
-        &mut tokio::io::empty(),
+        &mut crate::daemon::executor::client::NoClient,
         crate::host::HostId::Local,
         move |id: ShellId| {
             let cells = Arc::clone(&cells);
@@ -157,8 +156,7 @@ where
         Some(id.as_str()),
         Some(20),
         "p",
-        writer,
-        reader,
+        &mut crate::daemon::executor::client::StreamClient::new(writer, reader),
         crate::host::HostId::Local,
         move |_id: ShellId| async move { Ok(()) },
     )
@@ -287,8 +285,7 @@ where
         shell,
         timeout_secs,
         "",
-        &mut sink,
-        &mut eof,
+        &mut crate::daemon::executor::client::StreamClient::new(&mut sink, &mut eof),
         host,
         spawn,
     )

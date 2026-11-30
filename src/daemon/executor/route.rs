@@ -61,8 +61,8 @@ pub(super) async fn route<W, R>(
     snap: DispatchSnapshot,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    W: tokio::io::AsyncWrite + Unpin + Send,
+    R: tokio::io::AsyncBufRead + Unpin + Send,
 {
     let SessionCtx {
         session_id,
@@ -200,8 +200,8 @@ pub(super) async fn connect_named_host<W, R>(
     rx: &mut R,
 ) -> Result<(), String>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    W: tokio::io::AsyncWrite + Unpin + Send,
+    R: tokio::io::AsyncBufRead + Unpin + Send,
 {
     let Ok(crate::host::HostId::Named(name)) = host
         .map(crate::host::HostId::parse)
@@ -209,7 +209,13 @@ where
     else {
         return Ok(());
     };
-    shell_exec::ensure_connected(&name, batch, id, tx, rx).await
+    shell_exec::ensure_connected(
+        &name,
+        batch,
+        id,
+        &mut super::client::StreamClient::new(tx, rx),
+    )
+    .await
 }
 
 /// Does the `edit_file` arm run its connect step?

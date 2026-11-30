@@ -35,36 +35,32 @@ fn ssh_credential_prompt(kind: PromptKind) -> String {
 /// two cannot diverge on the wire shape, the timeout, the zeroizing or the
 /// attempt count. `id` is the prompt id the client echoes back; `prompt` is
 /// the human-facing wording.
-pub(super) async fn credential_round_trip<W, R>(
+pub(super) async fn credential_round_trip<C>(
     id: &str,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
     prompt: String,
 ) -> PromptReply
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufRead + Unpin,
+    C: super::super::client::ToolClient,
 {
-    let write = send_response_split(
-        tx,
-        Response::CredentialPrompt {
+    let write = client
+        .send(Response::CredentialPrompt {
             id: id.to_string(),
             prompt,
-        },
-    )
-    .await;
+        })
+        .await;
     if let Err(e) = write {
         return PromptReply::GiveUp(format!("credential prompt could not be sent: {e}"));
     }
     let mut cred_line = Vec::new();
     let read = tokio::time::timeout(
         super::USER_PROMPT_TIMEOUT,
-        crate::ipc::read_bounded_line(rx, &mut cred_line, crate::ipc::MAX_IPC_MESSAGE_BYTES),
+        client.read_reply(&mut cred_line),
     )
     .await;
     let answer = match read {
         // 0 bytes is EOF: nobody is attached to answer — every ghost reads
-        // from `tokio::io::empty()`. Name that, not a parse failure.
+        // from a `NoClient`. Name that, not a parse failure.
         Ok(Ok(0)) => PromptReply::GiveUp(
             "a password prompt appeared and nobody is attached to answer it — the prompt \
              was cancelled and the command did not run with elevated privileges. Give \
@@ -129,19 +125,17 @@ const CONNECT_POLL: Duration = Duration::from_millis(20);
 /// both `Permission denied` and a fresh prompt, so "denied before prompt"
 /// would abort a recoverable login.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn drive_connect<W, R, C>(
+pub(super) async fn drive_connect<W, C>(
     program: &str,
     argv: &[String],
     connected: C,
     host_name: &str,
     prompt_id: &str,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut W,
     timeout: Duration,
 ) -> Result<(), String>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    W: super::super::client::ToolClient,
     C: Fn() -> bool,
 {
     let mut child = match crate::shell::PtyShell::spawn(program, argv, (24, 80)) {
@@ -197,7 +191,7 @@ where
         let fresh = String::from_utf8_lossy(&buf[answered_at..]).into_owned();
         let reply = match classify_ssh_prompt(&fresh) {
             Some(kind @ (PromptKind::SshPassword | PromptKind::SshPassphrase)) => {
-                credential_round_trip(prompt_id, tx, rx, ssh_credential_prompt(kind)).await
+                credential_round_trip(prompt_id, client, ssh_credential_prompt(kind)).await
             }
             Some(PromptKind::SshHostKey) => {
                 let _ = child.kill();
@@ -233,16 +227,14 @@ where
 /// Connect to named host `name` before any shell there is spawned: a no-op
 /// when its ControlMaster already runs, otherwise `ssh -M -N -f` driven
 /// through [`drive_connect`]. `batch` = a ghost (never prompt).
-pub(in super::super) async fn ensure_connected<W, R>(
+pub(in super::super) async fn ensure_connected<C>(
     name: &str,
     batch: bool,
     prompt_id: &str,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> Result<(), String>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    C: super::super::client::ToolClient,
 {
     let entry = host_entry_or_bare(name).map_err(|e| e.to_string())?;
     let control = crate::config::ssh_dir();
@@ -266,8 +258,7 @@ where
         || master_running(&entry, &control),
         name,
         prompt_id,
-        tx,
-        rx,
+        client,
         CONNECT_TIMEOUT,
     )
     .await
@@ -287,28 +278,25 @@ where
 /// only appear on a named host — the daemon host's shell spawns no ssh — so
 /// a `local` here never reaches the ssh arms' wording.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn run_sudo_command<'p, W, R>(
+pub(super) async fn run_sudo_command<'p, C>(
     socket: &Path,
     cmd: &str,
     shell_name: &str,
     timeout: Duration,
-    prompts: SudoPromptArgs<'p, W, R>,
+    prompts: SudoPromptArgs<'p, C>,
     host_name: &str,
 ) -> anyhow::Result<CommandOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin + 'p,
-    R: tokio::io::AsyncBufReadExt + Unpin + 'p,
+    C: super::super::client::ToolClient + 'p,
 {
     let idx = PTY_SENTINEL_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let sentinel = sudo_sentinel(idx);
     let wrapped_cmd = with_pty_prompt_sentinel(cmd, &sentinel);
-    let SudoPromptArgs { id, tx, rx, .. } = prompts;
+    let SudoPromptArgs { id, client, .. } = prompts;
     let attempts = std::sync::Arc::new(std::sync::Mutex::new(SudoAttempts::default()));
     let id = std::sync::Arc::new(id);
-    let tx: std::sync::Arc<tokio::sync::Mutex<&mut W>> =
-        std::sync::Arc::new(tokio::sync::Mutex::new(tx));
-    let rx: std::sync::Arc<tokio::sync::Mutex<&mut R>> =
-        std::sync::Arc::new(tokio::sync::Mutex::new(rx));
+    let client: std::sync::Arc<tokio::sync::Mutex<&'p mut C>> =
+        std::sync::Arc::new(tokio::sync::Mutex::new(client));
     let sentinel = std::sync::Arc::new(sentinel);
     let host_name = host_name.to_string();
     run_command_with_prompts(
@@ -319,8 +307,7 @@ where
         move |output: &str| {
             let out = output.to_string();
             let id = std::sync::Arc::clone(&id);
-            let tx = std::sync::Arc::clone(&tx);
-            let rx = std::sync::Arc::clone(&rx);
+            let client = std::sync::Arc::clone(&client);
             let state = std::sync::Arc::clone(&attempts);
             let sentinel = std::sync::Arc::clone(&sentinel);
             let host_name = host_name.clone();
@@ -332,12 +319,10 @@ where
                 match classify_prompt(&out, &sentinel) {
                     Some(PromptKind::SudoPassword) if attempts_used < MAX_SUDO_RETRIES => {
                         let answer = {
-                            let mut tx_guard = tx.lock().await;
-                            let mut rx_guard = rx.lock().await;
+                            let mut client_guard = client.lock().await;
                             credential_round_trip(
                                 id.as_ref(),
-                                &mut **tx_guard,
-                                &mut **rx_guard,
+                                &mut **client_guard,
                                 sudo_password_prompt(attempts_used, MAX_SUDO_RETRIES),
                             )
                             .await
@@ -364,12 +349,10 @@ where
                         // or a key passphrase, not for sudo, so it gets its
                         // own wording; the sudo attempt count must not turn
                         // its first answer into a give-up.
-                        let mut tx_guard = tx.lock().await;
-                        let mut rx_guard = rx.lock().await;
+                        let mut client_guard = client.lock().await;
                         credential_round_trip(
                             id.as_ref(),
-                            &mut **tx_guard,
-                            &mut **rx_guard,
+                            &mut **client_guard,
                             ssh_credential_prompt(kind),
                         )
                         .await

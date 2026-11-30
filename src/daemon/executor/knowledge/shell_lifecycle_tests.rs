@@ -422,8 +422,7 @@ async fn run_pinky_via_run_path(
         None,
         Some(120),
         "",
-        &mut sink,
-        &mut eof,
+        &mut crate::daemon::executor::client::StreamClient::new(&mut sink, &mut eof),
         crate::host::HostId::Named("pinky".to_string()),
         |id| async move { spawn_pinky_ssh(id).await },
     )

@@ -11,7 +11,7 @@ M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
 **Active phase:** M43 phase 06, tool-client
 ([`phase-06-tool-client.md`](milestones/M43-architecture/phase-06-tool-client.md)),
-todo. Phases 06b and 06c follow.
+in-progress. Phases 06b and 06c follow.
 Phase 05c, call-families-2
 ([`phase-05c-call-families-2.md`](milestones/M43-architecture/phase-05c-call-families-2.md)),
 is done (approved_first_try).

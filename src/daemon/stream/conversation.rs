@@ -14,8 +14,8 @@ pub async fn run_conversation_loop<W, R>(
     rx: &mut R,
 ) -> Result<()>
 where
-    W: AsyncWrite + Unpin,
-    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin + Send,
+    R: AsyncBufRead + Unpin + Send,
 {
     let mut run_log = crate::daemon::run::RunLogGuard::start(
         crate::daemon::run::RunId::new(),

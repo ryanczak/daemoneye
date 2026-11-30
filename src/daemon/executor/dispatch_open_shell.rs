@@ -13,8 +13,8 @@ pub(super) async fn dispatch<W, R>(
     is_ghost: bool,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    W: tokio::io::AsyncWrite + Unpin + Send,
+    R: tokio::io::AsyncBufRead + Unpin + Send,
 {
     let SessionCtx {
         session_id, shells, ..

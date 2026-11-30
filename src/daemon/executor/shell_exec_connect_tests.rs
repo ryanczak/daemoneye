@@ -86,19 +86,19 @@ fn prompt_count(writes: &Arc<std::sync::Mutex<Vec<Vec<u8>>>>) -> usize {
 async fn drive_fake(
     script: &str,
     flag: &std::path::Path,
-    tx: &mut (impl tokio::io::AsyncWriteExt + Unpin),
-    rx: &mut (impl tokio::io::AsyncBufReadExt + Unpin),
+    tx: &mut (impl tokio::io::AsyncWrite + Unpin + Send),
+    rx: &mut (impl tokio::io::AsyncBufRead + Unpin + Send),
 ) -> Result<(), String> {
     let flag_path = flag.to_path_buf();
     let argv = vec!["-c".to_string(), script.to_string()];
+    let mut client = crate::daemon::executor::client::StreamClient::new(tx, rx);
     drive_connect(
         "/bin/sh",
         &argv,
         || flag_path.exists(),
         "pinky",
         PROMPT_ID,
-        tx,
-        rx,
+        &mut client,
         Duration::from_secs(10),
     )
     .await
@@ -128,14 +128,14 @@ async fn an_answered_prompt_restarts_the_connect_timeout() {
     let mut reader = answered_reader(&[CREDENTIAL]);
     let flag_path = flag.to_path_buf();
     let argv = vec!["-c".to_string(), script.clone()];
+    let mut client = crate::daemon::executor::client::StreamClient::new(&mut writer, &mut reader);
     let outcome = drive_connect(
         "/bin/sh",
         &argv,
         || flag_path.exists(),
         "pinky",
         PROMPT_ID,
-        &mut writer,
-        &mut reader,
+        &mut client,
         Duration::from_millis(700),
     )
     .await;
@@ -153,14 +153,14 @@ async fn an_answered_prompt_restarts_the_connect_timeout() {
     let flag2_path = flag2.to_path_buf();
     let argv2 = vec!["-c".to_string(), script2];
     let started = std::time::Instant::now();
+    let mut client = crate::daemon::executor::client::StreamClient::new(&mut writer, &mut reader);
     let silent = drive_connect(
         "/bin/sh",
         &argv2,
         || flag2_path.exists(),
         "pinky",
         PROMPT_ID,
-        &mut writer,
-        &mut reader,
+        &mut client,
         Duration::from_millis(300),
     )
     .await;
@@ -352,7 +352,13 @@ async fn a_cold_host_connects_first_and_a_warm_one_is_reused_on_pinky() {
     let mut eof = tokio::io::BufReader::new(tokio::io::empty());
 
     let cold_started = std::time::Instant::now();
-    let cold = ensure_connected("pinky", false, PROMPT_ID, &mut sink, &mut eof).await;
+    let cold = ensure_connected(
+        "pinky",
+        false,
+        PROMPT_ID,
+        &mut crate::daemon::executor::client::StreamClient::new(&mut sink, &mut eof),
+    )
+    .await;
     let cold_elapsed = cold_started.elapsed();
     println!("cold connect elapsed: {cold_elapsed:?}");
     assert_eq!(cold, Ok(()), "the cold connect succeeds: {cold:?}");
@@ -361,7 +367,13 @@ async fn a_cold_host_connects_first_and_a_warm_one_is_reused_on_pinky() {
     assert!(warm, "the master survives the connect step");
 
     let warm_started = std::time::Instant::now();
-    let second = ensure_connected("pinky", false, PROMPT_ID, &mut sink, &mut eof).await;
+    let second = ensure_connected(
+        "pinky",
+        false,
+        PROMPT_ID,
+        &mut crate::daemon::executor::client::StreamClient::new(&mut sink, &mut eof),
+    )
+    .await;
     let warm_elapsed = warm_started.elapsed();
     println!("warm check elapsed: {warm_elapsed:?}");
     assert_eq!(second, Ok(()), "the warm check succeeds: {second:?}");
@@ -432,8 +444,7 @@ async fn a_sandbox_shell_targeted_by_id_uses_the_posix_marker() {
         Some(id.as_str()),
         Some(10),
         "",
-        &mut tokio::io::sink(),
-        &mut tokio::io::empty(),
+        &mut crate::daemon::executor::client::NoClient,
         crate::host::HostId::Local,
         |_id: ShellId| async move { Ok(()) },
     )

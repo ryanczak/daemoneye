@@ -10,7 +10,6 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::send_response_split;
 use crate::ai::mask_sensitive;
 use crate::daemon::utils::{
     PromptKind, classify_prompt, classify_ssh_prompt, command_has_sudo, is_ssh_permission_denied,
@@ -175,7 +174,7 @@ fn applied_timeout_secs(timeout_secs: Option<u64>) -> Duration {
 /// `Request::CredentialResponse` over the caller's transport, exactly as the
 /// tmux path does.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn run_in_shell_with_prompts<'p, W, R, F, Fut>(
+pub(crate) async fn run_in_shell_with_prompts<'p, C, F, Fut>(
     reg: &ShellRegistry,
     owner: Owner,
     cmd: &str,
@@ -183,14 +182,12 @@ pub(crate) async fn run_in_shell_with_prompts<'p, W, R, F, Fut>(
     shell: Option<&str>,
     timeout_secs: Option<u64>,
     prompt_id: &str,
-    tx: &'p mut W,
-    rx: &'p mut R,
+    client: &'p mut C,
     host: crate::host::HostId,
     spawn: F,
 ) -> anyhow::Result<(ShellId, ShellRunResult)>
 where
-    W: tokio::io::AsyncWriteExt + Unpin + 'p,
-    R: tokio::io::AsyncBufReadExt + Unpin + 'p,
+    C: super::client::ToolClient + 'p,
     F: FnOnce(ShellId) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<()>>,
 {
@@ -199,13 +196,12 @@ where
         Some(SudoPromptArgs {
             wrapped: cmd.to_string(),
             id: prompt_id.to_string(),
-            tx,
-            rx,
+            client,
         })
     } else {
         None
     };
-    run_in_shell_core::<W, R, F, Fut>(
+    run_in_shell_core::<C, F, Fut>(
         reg,
         owner,
         cmd,
@@ -245,7 +241,7 @@ where
         shell,
         None,
         true,
-        None::<SudoPromptArgs<'_, tokio::io::Sink, tokio::io::Empty>>,
+        None::<SudoPromptArgs<'_, super::client::NoClient>>,
         host,
         spawn,
     )
@@ -255,15 +251,13 @@ where
 /// A sudo command's prompt plumbing. `wrapped` is the command **as given**:
 /// the sentinel is derived and inserted once, inside `run_sudo_command`, so
 /// the typed line carries exactly one `SUDO_PROMPT` assignment.
-pub(super) struct SudoPromptArgs<'p, W, R>
+pub(super) struct SudoPromptArgs<'p, C>
 where
-    W: tokio::io::AsyncWriteExt + Unpin + 'p,
-    R: tokio::io::AsyncBufReadExt + Unpin + 'p,
+    C: super::client::ToolClient + 'p,
 {
     wrapped: String,
     id: String,
-    tx: &'p mut W,
-    rx: &'p mut R,
+    client: &'p mut C,
 }
 
 /// What `shell?` on `run_terminal_command` resolves to, before the registry
@@ -490,7 +484,7 @@ async fn ensure_existing_shell_at_prompt(
 /// The single body of the run path. `prompts: None` is the historical
 /// behaviour; a transport turns the sudo branch on.
 #[allow(clippy::too_many_arguments)]
-async fn run_in_shell_core<'p, W, R, F, Fut>(
+async fn run_in_shell_core<'p, C, F, Fut>(
     reg: &ShellRegistry,
     owner: Owner,
     cmd: &str,
@@ -498,13 +492,12 @@ async fn run_in_shell_core<'p, W, R, F, Fut>(
     shell: Option<&str>,
     timeout_secs: Option<u64>,
     interactive: bool,
-    prompts: Option<SudoPromptArgs<'p, W, R>>,
+    prompts: Option<SudoPromptArgs<'p, C>>,
     host: crate::host::HostId,
     spawn: F,
 ) -> anyhow::Result<(ShellId, ShellRunResult)>
 where
-    W: tokio::io::AsyncWriteExt + Unpin + 'p,
-    R: tokio::io::AsyncBufReadExt + Unpin + 'p,
+    C: super::client::ToolClient + 'p,
     F: FnOnce(ShellId) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<()>>,
 {

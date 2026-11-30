@@ -327,3 +327,72 @@ Task breakdown:
 9. Run acceptance-criteria commands once each on the final tree.
 10. Capture the four gates' output in an end-to-end verification Update Log
     entry; commit.
+
+### Update — 2026-11-30 07:40 (progress)
+
+All conversions complete. Files the compiler named beyond the closed list,
+each because a converted function is called from it and it still held halves:
+`ghost_exec.rs`'s own helpers were converted in the same pass (they are on the
+list), `file_ops/write.rs`, `dispatch_files.rs`, `dispatch_open_shell.rs`,
+`dispatch_send_input.rs`, `dispatch_background.rs`, `server/mod.rs`,
+`server/ask.rs`, `stream/conversation.rs`, `stream/conversation_helpers.rs`
+(`+ Send` bounds only — these were reached transitively through
+`prompt_and_await_approval`/`approval_reply` in `executor/mod.rs`, which the
+re-dispatch text listed under "do not read" but the compiler forced: their
+`W`/`R` bounds gained `+ Send`, and their `read_bounded_line` calls became
+`client.read_reply`), plus `mod.rs`'s own `execute_tool_call` bound
+(`+ Send` only). Also `file_ops/write.rs` `run_edit_file`. Test files touched:
+`shell_exec_auth_tests.rs`, `shell_exec_connect_tests.rs`,
+`shell_exec_hosted_tests.rs`, `shell_exec_tests.rs`,
+`knowledge/shell_lifecycle_tests.rs` (all in the closed list or "any other
+test file the compiler names").
+
+Acceptance greps on the final tree:
+- `(W|R): tokio::io::Async` in shell_exec.rs / shell_exec_auth.rs /
+  ghost_exec.rs / ghost_exec_helpers.rs: `0 0 0 0`.
+- `io::sink()|io::empty()` in ghost_remote.rs / ghost_sandbox.rs /
+  ghost_exec.rs / ghost_exec_helpers.rs / dispatch_foreground.rs /
+  shell_exec_auth.rs: no matches.
+- `impl.*ToolClient for` in client.rs: 2.
+- `no_client_discards_frames_and_reads_eof`:
+  `test daemon::executor::client::tests::no_client_discards_frames_and_reads_eof ... ok`
+  (`1 passed; 0 failed`).
+- Lib test count: 3294 (phase 05c) → **3295** (`--list | grep -c ': test$'`),
+  exactly +1.
+- `cargo test --lib executor::shell_exec`: `59 passed; 0 failed; 2 ignored`.
+
+End-to-end gate runs follow in the next entry.
+
+### Update — 2026-11-30 07:45 (end-to-end verification)
+
+The four gates, each run once on the final tree, in separate tool calls:
+
+1. `cargo fmt --all -- --check` — exit 0, no output.
+2. `cargo build` — `Finished \`dev\` profile [unoptimized + debuginfo] target(s)
+   in 15.01s`, zero warnings.
+3. `cargo clippy --all-targets --all-features -- -D warnings` —
+   `Finished \`dev\` profile ... in 16.84s`, zero warnings (one clippy error
+   found mid-run in the phase's own test — `identity_op` in `client.rs` —
+   fixed by removing the `+ 0`, not by allowing it).
+4. `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3285 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.38s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.42s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+No failures, no panics. The positive control for the round-trip claim is the
+new test itself: it asserts a `StreamClient` over `tokio::io::duplex` writes
+what the far end reads back as one JSON line plus `\n` (a count that would
+differ if the frame mangling or the newline append were wrong), and that
+`NoClient::read_reply` on a non-empty buffer returns `Ok(0)` and leaves the
+buffer byte-for-byte unchanged.

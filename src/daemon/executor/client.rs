@@ -122,7 +122,7 @@ mod tests {
             .read_reply(&mut line)
             .await
             .expect("read_reply reads one bounded line");
-        assert_eq!(n, frame.len() + 0, "Cursor without trailing newline");
+        assert_eq!(n, frame.len(), "Cursor without trailing newline");
         assert_eq!(line, frame);
     }
 }

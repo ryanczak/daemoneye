@@ -18,7 +18,11 @@ async fn credential_prompt_refuses_an_oversized_reply_within_budget() {
     let mut tx = std::io::Cursor::new(Vec::new());
     let reply = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        credential_round_trip(PROMPT_ID, &mut tx, &mut rx, "sudo password".to_string()),
+        credential_round_trip(
+            PROMPT_ID,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut tx, &mut rx),
+            "sudo password".to_string(),
+        ),
     )
     .await
     .expect("the reply is refused within 10 s, not read to the end");
@@ -57,8 +61,8 @@ async fn credential_round_trip_returns_a_zeroizing_answer() {
     .expect("CredentialResponse serialises");
     let mut rx = tokio::io::BufReader::new(std::io::Cursor::new(format!("{line}\n").into_bytes()));
     let mut tx = std::io::Cursor::new(Vec::new());
-    let reply =
-        credential_round_trip(PROMPT_ID, &mut tx, &mut rx, "sudo password".to_string()).await;
+    let mut client = crate::daemon::executor::client::StreamClient::new(&mut tx, &mut rx);
+    let reply = credential_round_trip(PROMPT_ID, &mut client, "sudo password".to_string()).await;
     let PromptReply::Send(answer) = reply else {
         panic!("an answered prompt is a Send, got {reply:?}");
     };
@@ -81,8 +85,8 @@ async fn a_credential_for_another_prompt_is_not_sent() {
     .expect("CredentialResponse serialises");
     let mut rx = tokio::io::BufReader::new(std::io::Cursor::new(format!("{line}\n").into_bytes()));
     let mut tx = std::io::Cursor::new(Vec::new());
-    let reply =
-        credential_round_trip(PROMPT_ID, &mut tx, &mut rx, "sudo password".to_string()).await;
+    let mut client = crate::daemon::executor::client::StreamClient::new(&mut tx, &mut rx);
+    let reply = credential_round_trip(PROMPT_ID, &mut client, "sudo password".to_string()).await;
     let PromptReply::GiveUp(reason) = reply else {
         panic!("a mismatched-id credential is a GiveUp, got {reply:?}");
     };

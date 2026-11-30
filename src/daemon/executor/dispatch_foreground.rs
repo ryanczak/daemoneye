@@ -139,8 +139,8 @@ pub(super) async fn dispatch<W, R>(
     is_ghost: bool,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    W: tokio::io::AsyncWrite + Unpin + Send,
+    R: tokio::io::AsyncBufRead + Unpin + Send,
 {
     let session_id = ctx.session_id;
     let id = &call.id;
@@ -214,8 +214,7 @@ where
                         session_id,
                     },
                     ghost_policy.as_ref(),
-                    tx,
-                    rx,
+                    &mut super::client::StreamClient::new(tx, rx),
                 )
                 .await?
                 {
@@ -244,8 +243,7 @@ where
                     policy: ghost_policy.as_ref(),
                     is_ghost,
                 },
-                tx,
-                rx,
+                &mut super::client::StreamClient::new(tx, rx),
             )
             .await
         }
@@ -266,8 +264,8 @@ async fn run_approved<W, R>(
     rx: &mut R,
 ) -> anyhow::Result<String>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    W: tokio::io::AsyncWrite + Unpin + Send,
+    R: tokio::io::AsyncBufRead + Unpin + Send,
 {
     let ApprovedRun {
         id,
@@ -318,8 +316,7 @@ where
                     shell.as_deref(),
                     *timeout_secs,
                     id.as_str(),
-                    tx,
-                    rx,
+                    &mut super::client::StreamClient::new(tx, rx),
                     crate::host::HostId::Local,
                     |id| {
                         let (rows, cols) = crate::shell::spawn_size();
@@ -329,11 +326,9 @@ where
                 .await
             } else {
                 // Non-sudo: the run never touches the transport (`prompts:
-                // None`), so dummy halves stand in for `tx`/`rx` and the real
+                // None`), so the client is a ghost's `NoClient` and the real
                 // writer stays free for the keepalive ticks — a long command
                 // no longer runs silent past the client's silence budget.
-                let mut sink = tokio::io::sink();
-                let mut eof = tokio::io::BufReader::new(tokio::io::empty());
                 crate::daemon::utils::with_keepalive(
                     tx,
                     shell_exec::run_in_shell_with_prompts(
@@ -344,8 +339,7 @@ where
                         shell.as_deref(),
                         *timeout_secs,
                         id.as_str(),
-                        &mut sink,
-                        &mut eof,
+                        &mut super::client::NoClient,
                         crate::host::HostId::Local,
                         |id| {
                             let (rows, cols) = crate::shell::spawn_size();
@@ -375,8 +369,8 @@ async fn run_on_named_host<W, R>(
     rx: &mut R,
 ) -> anyhow::Result<String>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    W: tokio::io::AsyncWrite + Unpin + Send,
+    R: tokio::io::AsyncBufRead + Unpin + Send,
 {
     let ApprovedRun {
         id,
@@ -414,7 +408,14 @@ where
         );
         return Ok(msg);
     }
-    if let Err(msg) = shell_exec::ensure_connected(name, false, id.as_str(), tx, rx).await {
+    if let Err(msg) = shell_exec::ensure_connected(
+        name,
+        false,
+        id.as_str(),
+        &mut super::client::StreamClient::new(tx, rx),
+    )
+    .await
+    {
         let msg = format!("Error: {msg}");
         send_response_split(
             tx,
@@ -451,7 +452,7 @@ where
         )
         .await
     } else if crate::daemon::utils::command_has_sudo(cmd) {
-        // The sudo arm: `tx` travels inside `SudoPromptArgs` for the
+        // The sudo arm: the client travels inside `SudoPromptArgs` for the
         // credential round trip, so the wait cannot also tick keepalives on
         // the same transport. A long sudo command can still silence the
         // client (issue #1 leaves this gap).
@@ -463,8 +464,7 @@ where
             shell.as_deref(),
             *timeout_secs,
             id.as_str(),
-            tx,
-            rx,
+            &mut super::client::StreamClient::new(tx, rx),
             host.clone(),
             |id| {
                 let (rows, cols) = crate::shell::spawn_size();
@@ -474,11 +474,9 @@ where
         .await
     } else {
         // Non-sudo: the run never touches the transport (`prompts: None`), so
-        // dummy halves stand in for `tx`/`rx` and the real writer stays free
+        // a ghost's `NoClient` stands in and the real writer stays free
         // for the keepalive ticks — a long command no longer runs silent past
         // the client's silence budget.
-        let mut sink = tokio::io::sink();
-        let mut eof = tokio::io::BufReader::new(tokio::io::empty());
         crate::daemon::utils::with_keepalive(
             tx,
             shell_exec::run_in_shell_with_prompts(
@@ -489,8 +487,7 @@ where
                 shell.as_deref(),
                 *timeout_secs,
                 id.as_str(),
-                &mut sink,
-                &mut eof,
+                &mut super::client::NoClient,
                 host.clone(),
                 |id| {
                     let (rows, cols) = crate::shell::spawn_size();

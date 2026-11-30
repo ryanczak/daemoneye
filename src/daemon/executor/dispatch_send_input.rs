@@ -71,8 +71,8 @@ pub(super) async fn dispatch<W, R>(
     is_ghost: bool,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    W: tokio::io::AsyncWrite + Unpin + Send,
+    R: tokio::io::AsyncBufRead + Unpin + Send,
 {
     let id = &call.id;
     match &call.kind {
@@ -160,8 +160,7 @@ where
                     session_id,
                 },
                 None,
-                tx,
-                rx,
+                &mut super::client::StreamClient::new(tx, rx),
             )
             .await?
             {

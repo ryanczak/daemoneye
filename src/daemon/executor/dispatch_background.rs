@@ -14,8 +14,8 @@ pub(super) async fn dispatch<W, R>(
     is_ghost: bool,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    W: tokio::io::AsyncWrite + Unpin + Send,
+    R: tokio::io::AsyncBufRead + Unpin + Send,
 {
     let SessionCtx {
         session_id,
@@ -43,8 +43,7 @@ where
                         session_id,
                     },
                     ghost_policy.as_ref(),
-                    tx,
-                    rx,
+                    &mut super::client::StreamClient::new(tx, rx),
                 )
                 .await?
                 {
@@ -68,8 +67,7 @@ where
                     policy: ghost_policy.as_ref(),
                     is_ghost,
                 },
-                tx,
-                rx,
+                &mut super::client::StreamClient::new(tx, rx),
             )
             .await
         }

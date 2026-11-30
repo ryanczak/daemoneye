@@ -482,8 +482,8 @@ async fn execute_chat_tool_batch<W, R>(
     run_log: &mut RunLogGuard,
 ) -> ToolBatchControl
 where
-    W: AsyncWrite + Unpin,
-    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin + Send,
+    R: AsyncBufRead + Unpin + Send,
 {
     let mut tool_results = Vec::new();
     let mut user_message_redirect: Option<String> = None;
@@ -616,8 +616,8 @@ pub(super) async fn handle_chat_done_event<W, R>(
     run_log: &mut RunLogGuard,
 ) -> ToolBatchControl
 where
-    W: AsyncWrite + Unpin,
-    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin + Send,
+    R: AsyncBufRead + Unpin + Send,
 {
     if usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens == 0 {
         log::warn!(

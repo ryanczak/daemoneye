@@ -266,8 +266,8 @@ async fn dispatch_client_request<R, W>(
     tx: &mut W,
 ) -> Result<()>
 where
-    R: tokio::io::AsyncBufReadExt + Unpin,
-    W: tokio::io::AsyncWriteExt + Unpin,
+    R: tokio::io::AsyncBufRead + Unpin + Send,
+    W: tokio::io::AsyncWrite + Unpin + Send,
 {
     if dispatch_shell_or_bus_request(&request, state, config, rx, tx).await? {
         return Ok(());

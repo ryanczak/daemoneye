@@ -407,8 +407,8 @@ pub async fn execute_tool_call<W, R>(
     schedule_store: &Arc<ScheduleStore>,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    W: tokio::io::AsyncWrite + Unpin + Send,
+    R: tokio::io::AsyncBufRead + Unpin + Send,
 {
     let SessionCtx {
         session_id,
@@ -537,15 +537,13 @@ fn approval_log_line(background: bool, decision: &str, cmd: &str) -> String {
 /// a corrective message; the caller should abort the tool chain and inject the
 /// text as a new user turn.
 /// Returns `Err` on connection EOF.
-async fn prompt_and_await_approval<W, R>(
+async fn prompt_and_await_approval<C>(
     req: ApprovalRequest<'_>,
     ghost_policy: Option<&GhostPolicy>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<Result<usize, ToolCallOutcome>>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    C: crate::daemon::executor::client::ToolClient,
 {
     // The configured host names, read once for the classification. On a load
     // error the map is empty, so every named host classifies as `new_host` —
@@ -557,9 +555,9 @@ where
     }
 
     let frame = tool_call_prompt_frame(&req, &known_hosts, ghost_policy.is_some());
-    send_response_split(tx, frame).await?;
+    client.send(frame).await?;
 
-    match approval_reply(&req, tx, rx).await? {
+    match approval_reply(&req, client).await? {
         ApprovalReply::Approved(cmd_id) => Ok(Ok(cmd_id)),
         ApprovalReply::Denied(outcome) | ApprovalReply::Redirected(outcome) => Ok(Err(outcome)),
     }
@@ -671,9 +669,10 @@ mod approval_oversize_tests {
             64 << 20,
         ));
         let mut tx = std::io::Cursor::new(Vec::new());
+        let mut client = crate::daemon::executor::client::StreamClient::new(&mut tx, &mut rx);
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            approval_reply(&req, &mut tx, &mut rx),
+            approval_reply(&req, &mut client),
         )
         .await
         .expect("the reply is refused within 10 s, not read to the end");
@@ -696,25 +695,19 @@ mod approval_oversize_tests {
 /// Send the prompt frame, await the reply until `APPROVAL_TIMEOUT`, and turn
 /// the reply into an [`ApprovalReply`]. A closed stream or an unparseable
 /// line is a denial, never a hang.
-async fn approval_reply<W, R>(
+async fn approval_reply<C>(
     req: &ApprovalRequest<'_>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ApprovalReply>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufRead + Unpin,
+    C: crate::daemon::executor::client::ToolClient,
 {
     let id = req.id;
     let cmd = req.cmd;
     let background = req.background;
     let session_id = req.session_id;
     let mut line = Vec::new();
-    let read_result = tokio::time::timeout(
-        APPROVAL_TIMEOUT,
-        crate::ipc::read_bounded_line(rx, &mut line, crate::ipc::MAX_IPC_MESSAGE_BYTES),
-    )
-    .await;
+    let read_result = tokio::time::timeout(APPROVAL_TIMEOUT, client.read_reply(&mut line)).await;
 
     if matches!(read_result, Ok(Ok(0))) {
         return Err(anyhow::anyhow!("EOF"));
@@ -799,7 +792,7 @@ where
                      You can re-run the request if you still want it.",
                     APPROVAL_TIMEOUT.as_secs()
                 );
-                let _ = send_response_split(tx, Response::SystemMsg(notice.clone())).await;
+                let _ = client.send(Response::SystemMsg(notice.clone())).await;
                 notice
             } else {
                 "User denied execution".to_string()

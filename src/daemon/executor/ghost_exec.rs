@@ -1,6 +1,5 @@
 use super::ghost_host_refusal;
 use super::prompt_and_await_approval;
-use super::send_response_split;
 use super::{ApprovalRequest, GhostCtx, SessionCtx, ToolCallOutcome};
 use crate::daemon::session::with_sessions;
 use crate::daemon::utils::log_command;
@@ -15,20 +14,18 @@ pub(super) struct FgArgs<'a> {
     pub cmd: &'a str,
 }
 
-pub(super) async fn refuse_foreground<W, R>(
+pub(super) async fn refuse_foreground<C>(
     args: FgArgs<'_>,
     ctx: SessionCtx<'_>,
     ghost_ctx: GhostCtx<'_>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    C: super::client::ToolClient,
 {
     let FgArgs { id, cmd } = args;
     let GhostCtx { is_ghost, .. } = ghost_ctx;
-    let _ = (ctx, rx);
+    let _ = ctx;
 
     // The tmux keystroke-injection path is deleted (phase 05). A call reaches
     // here only when no session PTY shell claimed it — a ghost turn, or a chat
@@ -43,30 +40,26 @@ where
          Chat commands run in the session's PTY shell; a ghost runs on a configured host \
          or in its sandbox."
     );
-    send_response_split(
-        tx,
-        Response::ToolResult {
+    client
+        .send(Response::ToolResult {
             tool_call_id: id.to_string(),
             output: reason.clone(),
-        },
-    )
-    .await?;
+        })
+        .await?;
     log_command(None, "foreground", "", cmd, "refused", &reason);
     Ok(ToolCallOutcome::Result(reason))
 }
 
-pub(super) async fn run_background<W, R>(
+pub(super) async fn run_background<C>(
     id: &str,
     cmd: &str,
     host: Option<&str>,
     ctx: SessionCtx<'_>,
     ghost_ctx: GhostCtx<'_>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    C: super::client::ToolClient + Unpin,
 {
     let SessionCtx {
         session_id,
@@ -83,8 +76,16 @@ where
         policy: owned_policy,
         remote_script,
         remote_script_is_sudo,
-    } = match rebind_and_fence_ghost_policy(id, cmd, host, session_id, is_ghost, initial_policy, tx)
-        .await?
+    } = match rebind_and_fence_ghost_policy(
+        id,
+        cmd,
+        host,
+        session_id,
+        is_ghost,
+        initial_policy,
+        client,
+    )
+    .await?
     {
         Ok(p) => p,
         Err(refusal_outcome) => return Ok(refusal_outcome),
@@ -119,8 +120,7 @@ where
             session_id,
         },
         ghost_policy,
-        tx,
-        rx,
+        client,
     )
     .await?
     {
@@ -134,7 +134,7 @@ where
         session_id,
         remote_script.as_ref(),
         remote_script_is_sudo,
-        tx,
+        client,
     )
     .await?
     {
@@ -146,13 +146,21 @@ where
     if let Some(host) = super::ghost_remote::ghost_remote_host(is_ghost, ghost_policy)
         && let crate::host::HostId::Named(name) = &host
     {
-        return run_ghost_remote_branch(id, cmd, cmd_id, session_id, &host, name, tx).await;
+        return run_ghost_remote_branch(id, cmd, cmd_id, session_id, &host, name, client).await;
     }
 
     let sandbox_cfg = crate::config::current().sandbox.clone();
     if super::ghost_sandbox::ghost_sandbox_pty(is_ghost, &sandbox_cfg, ghost_policy) {
-        return run_ghost_sandbox_branch(id, cmd, cmd_id, session_id, sessions, &sandbox_cfg, tx)
-            .await;
+        return run_ghost_sandbox_branch(
+            id,
+            cmd,
+            cmd_id,
+            session_id,
+            sessions,
+            &sandbox_cfg,
+            client,
+        )
+        .await;
     }
 
     if super::ghost_remote::ghost_local_pty(
@@ -160,19 +168,17 @@ where
         crate::config::current().sandbox.enabled,
         ghost_policy,
     ) {
-        return run_ghost_local_pty_branch(id, cmd, cmd_id, session_id, tx).await;
+        return run_ghost_local_pty_branch(id, cmd, cmd_id, session_id, client).await;
     }
 
     let reason = no_pty_route_refusal(is_ghost, ghost_policy);
     crate::daemon::stats::finish_command(cmd_id, 1);
-    send_response_split(
-        tx,
-        Response::ToolResult {
+    client
+        .send(Response::ToolResult {
             tool_call_id: id.to_string(),
             output: reason.clone(),
-        },
-    )
-    .await?;
+        })
+        .await?;
     log_command(session_id, "background", "", cmd, "refused", &reason);
     Ok(ToolCallOutcome::Result(reason))
 }
@@ -289,8 +295,7 @@ mod tests {
         is_ghost: bool,
         cmd: &str,
     ) -> String {
-        let mut tx = tokio::io::sink();
-        let mut rx = tokio::io::BufReader::new(tokio::io::empty());
+        let mut client = crate::daemon::executor::client::NoClient;
         let outcome = refuse_foreground(
             FgArgs {
                 id: "fg-refuse-1",
@@ -305,8 +310,7 @@ mod tests {
                 policy: ghost_policy,
                 is_ghost,
             },
-            &mut tx,
-            &mut rx,
+            &mut client,
         )
         .await
         .expect("refuse_foreground must not error on the refusal path");
@@ -430,17 +434,11 @@ mod refusal_gate_tests {
         let (_client_tx, daemon_rx) = tokio::io::duplex(64 * 1024);
         let (mut daemon_tx, _client_rx) = tokio::io::duplex(64 * 1024);
         let mut daemon_rx = tokio::io::BufReader::new(daemon_rx);
-        match run_background(
-            session_id,
-            cmd,
-            host,
-            ctx,
-            ghost_ctx,
-            &mut daemon_tx,
-            &mut daemon_rx,
-        )
-        .await
-        .expect("run_background must not error on the refusal path")
+        let mut client =
+            crate::daemon::executor::client::StreamClient::new(&mut daemon_tx, &mut daemon_rx);
+        match run_background(session_id, cmd, host, ctx, ghost_ctx, &mut client)
+            .await
+            .expect("run_background must not error on the refusal path")
         {
             ToolCallOutcome::Result(t) => t,
             ToolCallOutcome::UserMessage(t) => format!("[redirected] {t}"),
