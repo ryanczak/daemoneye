@@ -2081,7 +2081,8 @@ async fn a_second_connection_gets_session_counters_at_attach() {
     // First connection: `Ok`, then `SessionCounters`.
     let state = attach_state(daemoneye::daemon::session::SessionStore::new());
     let (client1, server1) = tokio::io::duplex(1 << 16);
-    let (mut rx1, mut client_w1, task1) = spawn_attach(state, sid, client1, server1);
+    let (mut rx1, mut client_w1, task1) =
+        spawn_attach(std::sync::Arc::clone(&state), sid, client1, server1);
 
     let mut line = String::new();
     tokio::time::timeout(std::time::Duration::from_secs(5), rx1.read_line(&mut line))
@@ -2103,7 +2104,9 @@ async fn a_second_connection_gets_session_counters_at_attach() {
 
     // Second connection to the same session, unchanged counts: `Ok`, then
     // `SessionCounters` again.
-    let state2 = attach_state(daemoneye::daemon::session::SessionStore::new());
+    // The same daemon state, as production's connections share one: the
+    // first attach's record is already in its tracker.
+    let state2 = std::sync::Arc::clone(&state);
     let (client2, server2) = tokio::io::duplex(1 << 16);
     let (mut rx2, mut client_w2, task2) = spawn_attach(state2, sid, client2, server2);
 

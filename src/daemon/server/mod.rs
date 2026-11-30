@@ -272,7 +272,7 @@ where
     if dispatch_shell_or_bus_request(&request, state, config, rx, tx).await? {
         return Ok(());
     }
-    let (sessions, _schedule_store) = (&state.sessions, &state.schedules);
+    let sessions = &state.sessions;
 
     match request {
         Request::Cancel { session_id } => {

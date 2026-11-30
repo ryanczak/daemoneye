@@ -1,7 +1,7 @@
 # Phase 08a2 — contexts-carry-state: the chat turn, the ghost spawner and the scheduled-job path carry `&Arc<DaemonState>`; `COUNTERS_TRACKER` becomes a `DaemonState` field
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress (bounced on [bug-08a2-1](bugs/bug-08a2-1.md))
+**Status:** done (escalated: bounced once on [bug-08a2-1](bugs/bug-08a2-1.md), fixed by architect takeover)
 **Drafted:** 2026-11-30
 **Depends on:** phase 08a (done)
 **Estimated diff:** about ±350 lines across `src/daemon/` and
@@ -557,3 +557,19 @@ kill: (-2988118): No such process
   - Two `#[allow(clippy::too_many_arguments)]` are gone.
   - The scheduled-job test passes its own store and bus through
     `new_for_test_with`.
+
+### Update — 2026-11-30 (takeover, architect: bug-08a2-1)
+
+Fixed both items (see the bug's Fix section): the bug-02b-1 regression
+test shares one `DaemonState` across its two attaches again (mutation →
+`FAILED. 0 passed; 1 failed`; restored → `ok. 1 passed`), and the dead
+`_schedule_store` binding is gone.
+
+### Update — 2026-11-30 (evidence, takeover)
+
+`cargo fmt --all -- --check` → exit 0. `cargo build` → exit 0.
+`cargo clippy --all-targets --all-features -- -D warnings` → exit 0.
+`cargo test` (grep as specified): lib `ok. 3292 passed; 0 failed; 10 ignored`;
+the other binaries `2, 6, 19, 16, 45 (integration), 13 (isolation),
+10 (layering), 8, 8, 0` passed, 0 failed; no `failures:`, no `panicked`,
+and hygiene green.
