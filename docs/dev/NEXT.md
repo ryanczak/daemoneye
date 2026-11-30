@@ -9,7 +9,8 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 02c, masking-race, not yet drafted.
+**Active phase:** M43 phase 02c, masking-race
+([`phase-02c-masking-race.md`](milestones/M43-architecture/phase-02c-masking-race.md)), todo (drafted 2026-11-29).
 Phase 02b, dead-classifier
 ([`phase-02b-dead-classifier.md`](milestones/M43-architecture/phase-02b-dead-classifier.md)),
 is done (approved_first_try).
