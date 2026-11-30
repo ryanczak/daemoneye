@@ -173,6 +173,12 @@ pub async fn handle_client(
         return Ok(());
     }
 
+    if let Some(msg) = ingress::ingress_protocol_error(&request) {
+        let mut stream = reader.into_inner();
+        send_response(&mut stream, Response::Error(msg)).await?;
+        return Ok(());
+    }
+
     let (rx_half, mut tx) = reader.into_inner().into_split();
     let mut rx = BufReader::new(rx_half);
     dispatch_client_request(request, &state, &config, &mut rx, &mut tx).await
@@ -313,7 +319,7 @@ where
         Request::RenameSavedSession { old_name, new_name } => {
             handle_rename_saved_session(tx, sessions, old_name, new_name).await?;
         }
-        Request::ChatAttach { session_id } => {
+        Request::ChatAttach { session_id, .. } => {
             handle_chat_attach(sessions.clone(), session_id, rx, tx).await?;
         }
         Request::Ask {
@@ -321,6 +327,7 @@ where
             session_id,
             prompt,
             chat_width,
+            ..
         } => {
             let req = ask::AskRequest {
                 query,

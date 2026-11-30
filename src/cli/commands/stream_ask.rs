@@ -538,6 +538,7 @@ async fn send_initial_ask_request(
             session_id: session_id.map(|s| s.to_string()),
             prompt: qa.prompt_override.map(|s| s.to_string()),
             chat_width,
+            protocol: crate::ipc::PROTOCOL_VERSION,
         },
     )
     .await

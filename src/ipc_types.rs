@@ -303,6 +303,13 @@ pub struct DaemonStatusReport {
     /// means no cap.
     #[serde(default)]
     pub daemon_cost_cap_usd: f64,
+    /// IPC protocol the daemon was built against. `0` means a daemon from
+    /// before protocol versioning.
+    #[serde(default)]
+    pub protocol: u32,
+    /// The daemon binary's package version (`CARGO_PKG_VERSION`).
+    #[serde(default)]
+    pub version: String,
 }
 
 /// Summary of a saved named session for `/session list`.

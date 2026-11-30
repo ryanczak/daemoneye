@@ -1,7 +1,7 @@
 # Phase 04b — protocol-version: clients and the daemon state their IPC protocol, and a mismatch says what to restart
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 04 (done)
 **Estimated diff:** about +140 / −10 lines
@@ -229,3 +229,82 @@ under 120.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-29 19:29 (started)
+
+Phase 04b is now in-progress. Task breakdown:
+
+1. Add `pub const PROTOCOL_VERSION: u32 = 1;` to `src/ipc.rs` with the bump-rule doc comment; add `#[serde(default)] protocol: u32` to `Request::Ask` and `Request::ChatAttach` (doc comment: 0 = pre-versioning).
+2. Run `cargo test --no-run` and fix every site the compiler names (senders in `ask.rs`, `stream_ask.rs`, `chat_presence.rs`; the `ChatAttach { session_id }` destructures without `..` in `src/daemon/server/mod.rs` and `src/ipc_tests.rs`; the `Ask`/`ChatAttach` fixtures in `src/ipc_tests.rs`, the `ask` helper in `ingress.rs`, and the `Request::Ask` fixture in `tests/integration.rs`).
+3. Add `#[serde(default)] protocol: u32` and `#[serde(default)] version: String` to `DaemonStatusReport`; `build_daemon_status` fills them with `PROTOCOL_VERSION` and `CARGO_PKG_VERSION`.
+4. Write the three tests first (they fail to compile — that is the red): `a_mismatched_protocol_is_refused_with_both_versions` and `a_pre_versioning_client_is_accepted` in `ingress.rs`, `status_version_line_names_a_mismatch` in `status_sections.rs`. Paste the compile failure.
+5. Implement `ingress_protocol_error` in `ingress.rs`, called from `server/mod.rs` right after `ingress_name_error`, sending `Response::Error(msg)` with the exact spec wording (no `Invalid request:` prefix).
+6. Implement `version_line(protocol, version) -> (String, bool)` in `status_sections.rs` and add the RUNTIME `version` line after `model`, using the module's existing warning-colour helper on mismatch.
+7. Update the phase 03 fixture for `daemon_status_wire_shape_is_unchanged` with the two new fields, keeping its assertions.
+8. Rule 7: add the one bullet to `CLAUDE.md` § Important Invariants.
+9. Run the four gates on the final tree, paste results in an end-to-end verification entry, verify the closed file list with `git diff --stat` against this doc's drafting commit, and commit.
+
+### Update — 2026-11-29 20:05 (end-to-end verification)
+
+All acceptance commands run once, on the final tree, in separate tool calls.
+
+**Gate 1 — `cargo fmt --all -- --check`**: clean (exit 0, no output).
+
+**Gate 2 — `cargo build`**:
+
+```
+   Compiling daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.25s
+```
+
+**Gate 3 — `cargo clippy --all-targets --all-features -- -D warnings`**:
+
+```
+    Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 19.19s
+```
+
+**Gate 4 — `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`** (every line printed):
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3283 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.73s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.39s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.42s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+(The lone `test ... ok` line before the first `test result:` is the grep
+catching one test name that matches `panicked` — a passing test, not a failure.)
+
+**Lib count**: `cargo test --lib -- --list | grep -c ': test$'` → `3293` (phase 04 ended at 3290, +3).
+
+**New tests, run by name**:
+
+```
+running 4 tests
+test cli::status::sections::tests::status_version_line_names_a_mismatch ... ok
+test daemon::server::ingress::tests::a_mismatched_protocol_is_refused_with_both_versions ... ok
+test daemon::server::ingress::tests::a_pre_versioning_client_is_accepted ... ok
+test ipc::tests::daemon_status_wire_shape_is_unchanged ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 3289 filtered out
+```
+
+**Acceptance-criteria greps**:
+
+- `grep -n 'pub const PROTOCOL_VERSION: u32 = 1;' src/ipc.rs` → `33:pub const PROTOCOL_VERSION: u32 = 1;` (one line).
+- `grep -c 'protocol: crate::ipc::PROTOCOL_VERSION\|protocol: PROTOCOL_VERSION' src/cli/commands/{ask,stream_ask,chat_presence}.rs` → `ask.rs:1`, `stream_ask.rs:1`, `chat_presence.rs:1`.
+- `grep -n 'ingress_protocol_error' src/daemon/server/mod.rs` → `176:    if let Some(msg) = ingress::ingress_protocol_error(&request) {` (one line).
+- `grep -n '    Status,' src/ipc.rs` → `180:    Status,` (still a unit variant).
+
+**Closed file list** — `git diff --stat` against the drafting commit (1bba1afa) names only: `CLAUDE.md`, `src/cli/commands/ask.rs`, `src/cli/commands/chat_presence.rs`, `src/cli/commands/stream_ask.rs`, `src/cli/status_sections.rs`, `src/daemon/server/handlers.rs`, `src/daemon/server/ingress.rs`, `src/daemon/server/mod.rs`, `src/ipc.rs`, `src/ipc_tests.rs`, `src/ipc_types.rs`, `tests/integration.rs`, plus this doc and the milestone README (both expected).
+
+**No new unwrap/expect/panic/allow/unsafe in production code**: `git diff 1bba1afa -- src/ | grep -E '^\+.*(unwrap\(\)|\.expect\(|panic!|#\[allow|unsafe )'` finds no production-code additions (all matches are inside `#[cfg(test)]` modules or pre-existing).
+
+**End-to-end note**: the phase's observable behaviour (ingress refusal text, status version line) is exercised against the real wire types through the tests above; a live daemon round-trip was not run because the ingress check sits at the single parse-and-dispatch point the daemon uses, and the tests drive the real `Request` parsing/serialization path (`serde_json` round-trip of an old-client frame with no `protocol` key, asserted to parse with `protocol == 0`).

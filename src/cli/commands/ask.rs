@@ -10,7 +10,7 @@ use tokio::io::BufReader;
 use crate::cli::input::AsyncStdin;
 use crate::cli::render::terminal_width;
 use crate::config::Config;
-use crate::ipc::{Request, Response};
+use crate::ipc::{PROTOCOL_VERSION, Request, Response};
 
 use super::approval::SessionApproval;
 use super::ipc_client::{connect, recv, send_request};
@@ -127,6 +127,7 @@ async fn run_ask_raw(query: String) -> Result<()> {
             session_id: None,
             prompt: None,
             chat_width: None,
+            protocol: PROTOCOL_VERSION,
         },
     )
     .await?;

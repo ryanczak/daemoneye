@@ -3,7 +3,29 @@
 
 use super::*;
 
-use crate::ipc::DaemonStatusReport;
+use crate::ipc::{DaemonStatusReport, PROTOCOL_VERSION};
+
+/// The daemon's version/protocol line and whether it mismatches this
+/// client: `protocol == 0` means the daemon predates protocol versioning.
+fn version_line(protocol: u32, version: &str) -> (String, bool) {
+    if protocol == PROTOCOL_VERSION {
+        (format!("daemoneye {version} · protocol {protocol}"), false)
+    } else if protocol == 0 {
+        (
+            "daemon predates protocol versioning; restart it (daemoneye stop, then daemoneye daemon)"
+                .to_string(),
+            true,
+        )
+    } else {
+        (
+            format!(
+                "daemon speaks protocol {protocol}, this client {PROTOCOL_VERSION}; \
+                 restart the daemon (daemoneye stop, then daemoneye daemon)"
+            ),
+            true,
+        )
+    }
+}
 
 fn render_header_and_core_sections(tw: usize, s: &DaemonStatusReport) {
     let home = std::env::var("HOME").unwrap_or_default();
@@ -31,6 +53,13 @@ fn render_header_and_core_sections(tw: usize, s: &DaemonStatusReport) {
         "model",
         format!("{}{}{}", c_dim(&s.provider), c_dim(" / "), c_val(&s.model)),
     );
+    let (version_text, mismatch) = version_line(s.protocol, &s.version);
+    let version_value = if mismatch {
+        c_warn(&version_text)
+    } else {
+        c_val(&version_text)
+    };
+    runtime.kv("version", version_value);
     runtime.render(tw);
 
     let mut session_sec = Section::new("SESSION");
@@ -374,4 +403,39 @@ pub(super) async fn render_daemon_status(resp: Response) -> bool {
     render_limits_and_cost_sections(tw, &s);
     query_and_render_sandbox_section(tw).await;
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_version_line_names_a_mismatch() {
+        let (matching, mismatch) = version_line(PROTOCOL_VERSION, "2.14.0");
+        assert!(!mismatch, "the current protocol is not a mismatch");
+        assert_eq!(
+            matching, "daemoneye 2.14.0 · protocol 1",
+            "the matching case names the version and the protocol"
+        );
+        let (pre, pre_mismatch) = version_line(0, "2.14.0");
+        assert!(
+            pre_mismatch,
+            "a daemon from before versioning is a mismatch worth flagging"
+        );
+        assert_eq!(
+            pre,
+            "daemon predates protocol versioning; restart it (daemoneye stop, then daemoneye daemon)",
+            "the pre-versioning case says what to do"
+        );
+        let (other, other_mismatch) = version_line(7, "2.14.0");
+        assert!(other_mismatch, "a different protocol is a mismatch");
+        assert!(
+            other.contains("protocol 7") && other.contains("this client 1"),
+            "names both protocols: {other}"
+        );
+        assert!(
+            other.contains("daemoneye stop"),
+            "says how to restart: {other}"
+        );
+    }
 }

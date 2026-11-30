@@ -24,6 +24,14 @@ pub use types::*;
 mod bounded;
 pub use bounded::*;
 
+/// The version of the client↔daemon IPC message set. Bump this when a
+/// `Request`/`Response` change is not backward compatible: a renamed or
+/// retyped field, a new field without `#[serde(default)]`, or a removed
+/// variant that a peer still sends. Adding a variant or a
+/// `#[serde(default)]` field does not bump it. A `protocol` of `0` means
+/// the peer predates versioning and is always accepted.
+pub const PROTOCOL_VERSION: u32 = 1;
+
 /// Messages sent from the CLI client to the daemon.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
@@ -90,6 +98,10 @@ pub enum Request {
         /// Passed to the AI so it formats prose for the actual display width.
         #[serde(default)]
         chat_width: Option<usize>,
+        /// IPC protocol the sending client was built against. `0` means a
+        /// client from before protocol versioning.
+        #[serde(default)]
+        protocol: u32,
     },
     /// Approve or deny a tool call.  When `approved` is false and `user_message`
     /// is `Some`, the daemon discards the pending tool chain and injects the
@@ -230,6 +242,10 @@ pub enum Request {
     /// be briefed.
     ChatAttach {
         session_id: String,
+        /// IPC protocol the sending client was built against. `0` means a
+        /// client from before protocol versioning.
+        #[serde(default)]
+        protocol: u32,
     },
     /// The alerts the daemon currently holds as firing, worst first (M37
     /// phase 01). The daemon answers with `Response::AlertState` over the

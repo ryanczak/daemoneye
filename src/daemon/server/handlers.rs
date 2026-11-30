@@ -316,6 +316,8 @@ fn build_daemon_status(
         daemon_cost_by_agent: cost_today.cost_by_agent,
         daemon_spend_today_usd: crate::daemon::spend::spent_today(),
         daemon_cost_cap_usd: config.budget.max_cost_per_day,
+        protocol: crate::ipc::PROTOCOL_VERSION,
+        version: env!("CARGO_PKG_VERSION").to_string(),
     })
 }
 

@@ -56,6 +56,7 @@ fn request_ask_roundtrip() {
         session_id: Some("deadbeef".to_string()),
         prompt: Some("sre".to_string()),
         chat_width: Some(54),
+        protocol: crate::ipc::PROTOCOL_VERSION,
     };
     match roundtrip_req(&req) {
         Request::Ask {
@@ -63,6 +64,7 @@ fn request_ask_roundtrip() {
             session_id,
             prompt,
             chat_width,
+            ..
         } => {
             assert_eq!(query, "what is load avg?");
             assert_eq!(session_id, Some("deadbeef".to_string()));
@@ -80,6 +82,7 @@ fn request_ask_optional_fields_none() {
         session_id: None,
         prompt: None,
         chat_width: None,
+        protocol: crate::ipc::PROTOCOL_VERSION,
     };
     match roundtrip_req(&req) {
         Request::Ask {
@@ -126,6 +129,7 @@ fn request_ask_backward_compat_ignores_removed_tmux_fields() {
             session_id,
             prompt,
             chat_width,
+            ..
         } => {
             assert_eq!(query, "hi");
             assert_eq!(session_id.as_deref(), Some("abc"));
@@ -910,6 +914,8 @@ fn daemon_status_fixture() -> Response {
         daemon_cost_by_agent: vec![("chat".to_string(), 0.35), ("architect".to_string(), 0.25)],
         daemon_spend_today_usd: 0.60,
         daemon_cost_cap_usd: 5.0,
+        protocol: crate::ipc::PROTOCOL_VERSION,
+        version: "0.1.0".to_string(),
     })
 }
 
@@ -935,6 +941,8 @@ fn daemon_status_wire_shape_is_unchanged() {
         "redaction_counts",
         "limits",
         "daemon_cost_cap_usd",
+        "protocol",
+        "version",
     ] {
         assert!(inner.contains_key(key), "inner object keeps key {key}");
     }
@@ -1389,9 +1397,10 @@ fn edit_file_prompt_without_the_flag_decodes() {
 fn chat_attach_request_round_trip() {
     let req = Request::ChatAttach {
         session_id: "0a1b2c3d4e5f6071".to_string(),
+        protocol: crate::ipc::PROTOCOL_VERSION,
     };
     match roundtrip_req(&req) {
-        Request::ChatAttach { session_id } => {
+        Request::ChatAttach { session_id, .. } => {
             assert_eq!(session_id, "0a1b2c3d4e5f6071");
         }
         _ => panic!("wrong variant"),

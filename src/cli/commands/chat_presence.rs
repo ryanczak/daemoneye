@@ -46,6 +46,7 @@ pub(crate) async fn attach(session_id: &str) -> Result<(Option<String>, HeldPres
         &mut tx,
         crate::ipc::Request::ChatAttach {
             session_id: session_id.to_string(),
+            protocol: crate::ipc::PROTOCOL_VERSION,
         },
     )
     .await?;

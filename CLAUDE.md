@@ -232,6 +232,14 @@ asymmetry**: for scripts, runbooks and memory the *write* side is core while the
   the readiness pipe (`src/daemon/ready.rs`) and exits non-zero if the child
   failed or died. The parent must drop its copy of the write end before reading,
   or a child that dies silently hangs it.
+- `ipc::PROTOCOL_VERSION` (`src/ipc.rs`) is the version of the client↔daemon
+  IPC message set. Bump it when a `Request`/`Response` change is not backward
+  compatible: a renamed or retyped field, a new field without
+  `#[serde(default)]`, or a removed variant that a peer still sends. Adding a
+  variant or a `#[serde(default)]` field does not bump it. A request carrying a
+  `protocol` that is neither `0` (pre-versioning peer, always accepted) nor the
+  daemon's own is refused at ingress with a message naming both protocols and
+  the restart.
 
 ### Ghost Shell conventions
 
