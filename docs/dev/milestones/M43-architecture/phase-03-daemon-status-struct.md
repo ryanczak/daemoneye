@@ -1,7 +1,7 @@
 # Phase 03 — daemon-status-struct: `Response::DaemonStatus` carries one named struct, and the status sections read it
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 02c (done)
 **Estimated diff:** about +150 / −250 lines
@@ -429,3 +429,130 @@ kill: (-1899150): No such process
 **Commit:** a3ed969a99cbcb6f497f819cf6f5cb21cc55cdf8
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (243 turns, 8 `update_task` state changes
+  across the 4 seeded tasks, first source edit at turn 35 against a
+  turn-6 deadline)
+- **Scope deviations:** none in the code. `git diff --stat 6880d7ec HEAD`
+  names only the closed-list files. One collateral deletion: the
+  section comment `// ── ToolStarted / ToolFinished round-trips ──` in
+  `src/ipc_tests.rs`, which sat above `response_tool_started_roundtrip`
+  (now line 990), was lost in the edit-collision repair. This is a nit,
+  left as is.
+- **Calibration:** 243 turns against an estimate of under 150. About 120 of
+  them went to repairing the executor's own edit damage (see below).
+
+The reviewer re-ran the gates independently on the final tree:
+- `cargo fmt --all -- --check` is clean.
+- `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings`
+  both exit 0.
+- `cargo test`: every binary is green, and there was no flake.
+  ```
+  test result: ok. 3280 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 138.19s
+  test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+  test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+  test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+  test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.40s
+  test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+  test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.38s
+  test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.91s
+  test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+  test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+  ```
+  The lib count is 3280, which is 02c's 3279 plus one. The integration
+  count is 45, the same as 02c's.
+
+What the reviewer checked:
+- **Fields moved verbatim.** The reviewer stripped `pub ` from the new
+  struct's body and diffed it against the removed variant body. Both have
+  109 lines, and the diff is empty: names, types, order, doc comments and
+  `#[serde(default)]` attributes all match. The struct derives `Debug,
+  Serialize, Deserialize, PartialEq`. `Response` keeps
+  `large_enum_variant`.
+- **The variant.** It is `Response::DaemonStatus(DaemonStatusReport)`, with
+  a one-line doc comment. All seven sites in the Facts list are switched.
+- **Status sections.** The four renderers take
+  `(tw: usize, s: &DaemonStatusReport)`. All three `too_many_arguments`
+  allows are gone. `render_daemon_status` matches once and calls the
+  sections in the old order, then the sandbox section. Reading the diff
+  hunk by hunk, only value access changed. No label, format string,
+  colour call or conditional changed.
+  - `socket_path.to_string()` became `s.socket_path.clone()`.
+  - The redaction sort now runs over `(&String, &usize)` references,
+    where it used to run over owned pairs. The comparator orders them
+    the same way, and the output is the same.
+- **The preservation test.** `daemon_status_wire_shape_is_unchanged`
+  asserts:
+  - the single outer key;
+  - the five inner keys;
+  - that there is no `"0"` key;
+  - the `from_value` round trip, compared equal to the fixture.
+- **The pre-change pass is real, and it ran against the OLD variant.**
+  - Turns 57–71 rewrote the fixture as `Response::DaemonStatus { … }`.
+  - At turn 111, `cargo test --lib daemon_status_wire_shape_is_unchanged`
+    passed. `src/ipc.rs` was untouched until turn 116.
+  - The pasted output matches the session log exactly.
+- **A false caption on that evidence.** The paste's parenthetical says
+  that "3288 filtered out" reflects the count "before this phase's own
+  count bookkeeping". That is not the cause. `invalid_json_returns_error`
+  had already been clobbered by the test-writing edits at that point.
+  The "after" paste (turn 195) was taken on the same clobbered tree. The
+  test was restored at turn 226, and the full runs at turns 228 and 232,
+  and the reviewer's run, all cover it. Both pastes are genuine tool
+  output: only the caption's explanation is wrong.
+- **Production code.** It gains no `unwrap`/`expect`/`panic!`/`#[allow]`/`unsafe`.
+- **Architect's live E2E.** The architect ran a throwaway-HOME daemon and
+  compared `daemoneye status` between a pre-phase binary and the
+  post-phase binary:
+  - against the new daemon, both clients printed 52 lines, identical once
+    uptime was masked;
+  - the new client against a pre-phase daemon matched the old client
+    except for the PID.
+
+  So the wire format and the printed output hold in both directions.
+
+Where the 243 turns went:
+- **Turns 1–33: reading and bookkeeping.** There were two refused patches
+  of the phase doc (19, 233) and a failed `write_file` (29). The first
+  source edit came at turn 35, against a turn-6 deadline.
+- **Turns 35–111 (≈77): the test.**
+  - The executor first wrote it against the *new* newtype shape (35–43).
+    That gave compile errors at 55–56.
+  - It then rewrote the fixture against the old variant with wide
+    `patch_lines` replacements (57–71). Those clobbered neighbouring code:
+    `invalid_json_returns_error`, duplicated `#[test]` lines, and broken
+    delimiters.
+  - About 40 turns (72–110) went to repairing delimiters, with six failed
+    compile runs (45, 89, 99, 103, 107 and others).
+- **Turns 113–136: the variant switch.** A delimiter slip in
+  `handlers.rs` cost turns 129–135.
+- **Turns 137–166: the status sections.**
+  - A Python `str.replace` script blew `status_sections.rs` up to 200,284
+    lines and 6.5 MB (turn 149).
+  - The `git checkout` it tried next was refused (150).
+  - It then rebuilt the file from a copy of HEAD and wrote the whole file
+    (165).
+- **Turns 167–178: the rest.** The remaining sites, the integration test
+  and the gates.
+- **Turns 179–242: acceptance and evidence.**
+  - Turns 198–211 were `git stash` / `stash -u` / `pop` experiments on the
+    live tree. The work survived.
+  - A lib count of 3279 at turns 183 and 203 led to the discovery (220)
+    that `invalid_json_returns_error` was missing. The executor restored
+    it (226) and re-ran the gates (228–232).
+- **There were no identical-command loops.** The overrun is edit damage:
+  wide line-range replacements and a runaway scripted replace. It is not
+  read paralysis.
+
+Lessons for drafting:
+- When a spec says "write the test first, against today's type", state
+  the literal construct to use, here `Response::DaemonStatus { … }`. GLM
+  wrote it against the target shape first.
+- Name a whole-file `write_file` from HEAD as the recovery path for a
+  scripted rewrite of a file this size. Forbid `str.replace` loops on
+  repeated identifiers.
+- Forbid `git stash` in the executor's tree.
