@@ -1,7 +1,7 @@
 # Bug 1 on phase-07b: the CLAUDE.md Lifecycle events bullet names a "resume consumer" of `spawn_ghost_shell` that does not exist
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (a8d83ed2, architect takeover)
 **Filed:** 2026-11-30
 
 ## What's wrong
@@ -45,11 +45,14 @@ parenthetical about the tool's consumers.
 
 ## Definition of done
 
-- [ ] `grep 'Lifecycle events' CLAUDE.md | grep -c 'resume consumer'`
+- [x] `grep 'Lifecycle events' CLAUDE.md | grep -c 'resume consumer'`
       prints `0`. On the current tree it prints `1`.
-- [ ] `grep 'Lifecycle events' CLAUDE.md | grep -c 'nested'` prints `1`.
+- [x] `grep 'Lifecycle events' CLAUDE.md | grep -c 'nested'` prints `1`.
       The bullet still names the nested-ghost consumer.
-- [ ] `grep 'Lifecycle events' CLAUDE.md | grep -c 'resume'` prints `1`.
+- [x] `grep 'Lifecycle events' CLAUDE.md | grep -c 'resume'` prints `1`.
       The bullet still names resume as a spawn path.
-- [ ] `git diff --stat` for the fix names only `CLAUDE.md` and the phase
-      bookkeeping.
+- [x] `git diff --stat` for the fix names only `CLAUDE.md` and the phase
+      bookkeeping. **Accepted deviation:** `a8d83ed2` also changes
+      `src/daemon/ghost/spawn.rs`. That change fixes the review's unfiled
+      duplicate-log observation, changes no notice, and is written down in
+      the takeover entry and the Review verdict.

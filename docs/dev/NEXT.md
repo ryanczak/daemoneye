@@ -9,9 +9,12 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 07b, ghost-lifecycle
+**Active phase:** M43 phase 08, daemon-state: design note awaiting the PE
+(not yet drafted).
+Phase 07b, ghost-lifecycle
 ([`phase-07b-ghost-lifecycle.md`](milestones/M43-architecture/phase-07b-ghost-lifecycle.md)),
-todo.
+is done (escalated: bounced once on
+[bug-07b-1](milestones/M43-architecture/bugs/bug-07b-1.md), fixed by architect takeover).
 Phase 07, ghost-spawners
 ([`phase-07-ghost-spawners.md`](milestones/M43-architecture/phase-07-ghost-spawners.md)),
 is done (escalated: bounced once on

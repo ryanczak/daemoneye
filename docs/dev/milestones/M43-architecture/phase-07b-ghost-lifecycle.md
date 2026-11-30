@@ -1,7 +1,7 @@
 # Phase 07b — ghost-lifecycle: every spawn path publishes Skipped / Started / Completed / Failed, and a resume whose reply fails still runs its turn
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-30
 **Depends on:** phase 07 (done)
 **Estimated diff:** about +200 / −40 lines
@@ -634,3 +634,39 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 ```
 
 Awaiting re-review.
+
+### Review verdict — 2026-11-30
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-07b-1, minor: the Lifecycle events bullet named a
+  nonexistent "resume consumer"), closed by architect takeover in
+  `a8d83ed2`.
+- **Executor:** GLM-5.3-Flash. The bug-07b-1 fix is by Claude (direct).
+- **Re-review (final tree `a8d83ed2`):**
+  - The bug's three DoD greps print `0` / `1` / `1`.
+  - `spawn.rs` (diffed `2046d5bf..a8d83ed2`) has one change: a private
+    `ChatSpawnNotices::publish_failed`, which carries the old Failed
+    publish verbatim.
+    - `ChatSpawnNotices::failed` logs its line and then calls it.
+    - `NestedSpawnNotices::failed` logs only its own `nested SpawnGhost
+      failed …` line and its `ghost_error` event, then calls it.
+    - Title, kind, name and bus are unchanged.
+    - `each_paths_notices_name_kind_and_text` still pins the nested
+      Failed title, kind and name.
+  - The phase greps print 8 / 2 / 1.
+  - The three named tests pass.
+  - The production diff since the drafting commit has no new `unwrap`,
+    `expect`, `panic!`, `#[allow]` or `unsafe`. Its two `expect`s are in
+    `handlers.rs`'s test module.
+  - Gates: `fmt` exits 0, `build` exits 0, `clippy -D warnings` exits 0.
+  - `cargo test`: lib 3289 passed, 0 failed, 10 ignored, then
+    2/6/19/16/45/13/8/8/0 passed, all 0 failed.
+  - The lib list holds 3299 tests.
+- **Scope deviations:** the takeover touched `src/daemon/ghost/spawn.rs`,
+  beyond the bug's DoD file list ("only CLAUDE.md and the phase
+  bookkeeping").
+  - Accepted. The change fixes the review's unfiled duplicate-log
+    observation, and the takeover entry writes it down.
+  - It changes no notice.
+  - `spawn.rs` is already in the phase's closed file list.
+- **Calibration:** none.
