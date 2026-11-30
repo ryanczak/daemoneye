@@ -1,7 +1,7 @@
 # Phase 07 — ghost-spawners: every ghost spawn path goes through one spawner; each path keeps its own lifecycle notices
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-30
 **Depends on:** phase 06c (done)
 **Estimated diff:** about +300 / −250 lines
@@ -640,3 +640,48 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 ```
 
 Awaiting re-review.
+
+### Review verdict — 2026-11-30
+
+- **Verdict:** escalated
+- **Bounces:** 1 ([bug-07-1](bugs/bug-07-1.md), major: the tool path
+  published `[Ghost Shell Started]` twice, the first with an empty job id),
+  closed by architect takeover (`2875acb6`).
+- **Executor:** GLM-5.3-Flash. The bug-07-1 fix is by Claude (direct).
+- **Scope deviations:** accepted at the first review: `StartArgs`, the `bus`
+  fields on `ToolNotices` / `ChatSpawnNotices`, the "Scheduled ghost jobs"
+  and "One spawner" CLAUDE.md bullets. This round adds `SilentNotices` in
+  `spawn.rs` (the no-op impl the tool path hands `spawn::start`) and amends
+  A3 to exclude the new test's `let prefix` literal, which sits in
+  `knowledge/ghost.rs`'s `#[cfg(test)] mod ghost_host_tests` (line 852,
+  module from 553); production titles still live only in `spawn.rs`.
+- **Re-review (independent):**
+  - **Fix:** `start_spawn_session` passes `&spawn::SilentNotices` to
+    `spawn::start` and publishes one Started via `ToolNotices` on
+    `crate::bus::global()`, after the `task_message` assignment, with the
+    real job id; the title is `cdb50cc3`'s `format!` verbatim. Against
+    `cdb50cc3` the function's only differences are the spawner call and
+    the infallible start (rule 1); against `0b7a3095` only the notices
+    argument changed.
+  - **Red reproduced:** scratch worktree at `0b7a3095` with only the new
+    test spliced in: `FAILED`, `left: 2 right: 1`, titles `… (job_id: )`
+    and `… (job_id: ghost-rb07-one-ee21c0a8…)`. Green on HEAD:
+    `ok. 1 passed`. Worktree removed.
+  - **Test:** drives `spawn_ghost` to `SpawnGhostSession`, reads the
+    journal through `bus::for_each_notice_between` (`notice_from_record`
+    filters to `event: "notice"`), asserts `len == 1` (so an empty journal
+    fails too) and the `(job_id: <outcome job_id>)` suffix. The
+    preservation test's `last(&seen, n, …)` asserts `len == n`; the new
+    ChatSpawn skipped/started and four `SilentNotices` calls hold it at 11.
+  - **Criteria:** A1 empty; A2 `process.rs` + `spawn.rs`; A3 empty
+    (unamended: only `knowledge/ghost.rs:852`); A4 `0`; A6 `1`;
+    `ChatSpawnNotices {` `4`; evidence grep `1`; lib `--list` **3298**
+    (06c 3296); closed file list holds; new `expect`/`panic!` are test-only.
+  - **Gates:** fmt `--check` rc 0; build rc 0; clippy `-D warnings` rc 0;
+    `cargo test`: lib `ok. 3288 passed; 0 failed; 10 ignored`, every suite
+    ok.
+- **Calibration:** a spawner hook that needs a value only the spawn
+  produces (here the job id) cannot be reported through that spawn's own
+  hook; a spec that moves such a notice behind a trait should name the
+  silent-impl pattern and require an end-to-end count of the path's
+  notices, not only per-impl text pins.
