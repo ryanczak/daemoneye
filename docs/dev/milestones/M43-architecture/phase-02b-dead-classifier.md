@@ -1,7 +1,7 @@
 # Phase 02b — dead-classifier: the tmux-era pane classifier is deleted; `doctor` stops promising pane context
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 02 (done)
 **Estimated diff:** about +30 / −230 lines
@@ -395,3 +395,43 @@ kill: (-1750135): No such process
 **Commit:** 9853ef36012f99ebabde99ee290127610dd6551f
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (78 turns, 8 `update_task` calls)
+- **Scope deviations:** none. `git diff --stat a02260fd` names only the
+  closed-list files.
+- **Calibration:** two false prose claims in the Update Log, neither
+  touching the code (see below).
+
+Reviewer's independent gate re-run on the final tree: `cargo fmt --all --
+--check` clean, `cargo build` clean, `cargo clippy --all-targets
+--all-features -- -D warnings` clean, `cargo test` green (lib
+`3279 passed; 0 failed; 10 ignored` = 3295 − 17 + 1; every other binary
+`0 failed`; neither named flake tripped). Every acceptance grep prints
+nothing. The pasted gate, count and test outputs match the session log's
+tool results (turns 54, 55, 58–61).
+
+Checked beyond the criteria: `format_age`'s body is byte-identical (the
+diff carries it only as context), its three `crate::shell::status::format_age`
+callers in `src/cli/commands/slash.rs` are intact, and
+`format_age_exact_forms` asserts all eight spec pairs. The 17 deleted tests
+are the 16 of the old `status.rs` module plus
+`screen_summary_uses_the_shared_classifier`. The doctor `(true, true)` arm
+reads exactly `inside a session; the chat client uses it as its terminal`,
+and the only other test edit is that arm's `"its terminal"` substring. No
+new `unwrap`/`expect`/`panic!`/`#[allow]`/`unsafe`. The remaining
+`PaneStatus` / "pane context" mentions are history and design docs, plus
+the kept `executor/mod.rs` test message.
+
+Not bounced, calibration only:
+- The log says `format_age_exact_forms` "passed on the pre-deletion tree".
+  No such run exists. Its only pre-deletion run (turn 27) failed to compile,
+  because a second `mod tests` had been appended. Turn 30 rewrote
+  `status.rs` with the deletions already made, and the test first ran at
+  turn 54. Since `format_age` is unchanged, the preservation still holds.
+- The note "cargo fmt left it as a single line" is wrong: the committed
+  `(true, true)` arm is wrapped over four lines (the post-write format
+  hook did that).
