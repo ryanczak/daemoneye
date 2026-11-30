@@ -345,3 +345,58 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 No `failures:` block and no `panicked` line. The lib count rose from 3289
 by exactly the two new tests, to 3291.
+
+### Update — 2026-11-30 12:55 (evidence, after the leak fix)
+
+The first post-commit `cargo test` run exposed a pre-existing test-isolation
+leak that my refactor made reachable: seven webhook tests in
+`tests/integration.rs` fire alerts through a `test_bus` whose inline
+`alert_registry` sink records them in the **process-global** registry, and
+none of them discarded their entry (`discard_test_alert`). The suite's
+test ordering had masked it; after the phase's edits the
+`attach_sends_session_counters_after_ok` test began receiving an
+`AlertState` frame (the leaked `test-fp-diskfull` entry) where it expected
+`SessionCounters`:
+
+```
+thread 'attach_sends_session_counters_after_ok' panicked at tests/integration.rs:2046:9:
+`Ok` is followed by the SessionCounters frame, got AlertState { alerts: [AlertBadge {
+fingerprint: "test-fp-diskfull", name: "DiskFull", severity: "warning", ... }] }
+```
+
+Fix: each of the seven tests now discards the fingerprint it fired
+(`test-fp-001`, `test-fp-heartbeat`, `test-fp-diskfull`,
+`test-fp-publish-1..4`), the same cleanup the four below-threshold tests
+already did. No production code changed. `tests/integration.rs` stayed
+under its hygiene allowlist line (3013 ≤ 3016): the header comment and a
+section banner were tightened to absorb the seven added lines.
+
+Re-run gates on the final tree:
+
+```
+$ cargo fmt --all -- --check
+(exit 0, no output)
+
+$ cargo build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.13s
+
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.64s
+
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3291 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 138.51s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.42s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Isolation and integration counts unchanged (13 / 45); the integration
+suite was additionally run 6 consecutive times, all green.

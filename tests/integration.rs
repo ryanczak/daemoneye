@@ -1,9 +1,9 @@
 //! Integration tests for DaemonEye.
 //!
 //! Exercises the persistence layer, IPC protocol, daemon lifecycle, and
-//! webhook pipeline.  These verify that the data paths (schedules, sessions,
-//! event log, IPC messages) survive serialization round-trips and are
-//! consistent across the boundary between daemon and CLI.
+//! webhook pipeline: the data paths (schedules, sessions, event log, IPC
+//! messages) survive serialization round-trips and are consistent across
+//! the daemon/CLI boundary.
 
 use daemoneye::ipc::{Request, Response};
 use std::fs;
@@ -188,10 +188,6 @@ fn ipc_session_info_round_trip() {
         _ => panic!("expected SessionInfo variant"),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Schedule persistence via ScheduleStore
-// ---------------------------------------------------------------------------
 
 /// Verify that ScheduleStore::add() persists atomically and
 /// ScheduleStore::load_or_create() reloads the jobs with correct fields.
@@ -780,6 +776,8 @@ fn webhook_alert_to_event_log() {
     assert_eq!(last["severity"], "critical");
     assert!(last["ts"].is_string());
 
+    discard_test_alert("test-fp-001");
+
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
         None => unsafe { std::env::remove_var("HOME") },
@@ -880,6 +878,8 @@ fn webhook_alert_below_threshold_is_not_injected() {
         "an info alert under threshold warning must not enter chat history"
     );
 
+    discard_test_alert("test-fp-heartbeat");
+
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
         None => unsafe { std::env::remove_var("HOME") },
@@ -973,6 +973,8 @@ fn webhook_alert_at_threshold_is_injected() {
         }),
         "the injected message carries the [Webhook Alert] prefix inside the untrusted-data block: {first_content:?}"
     );
+
+    discard_test_alert("test-fp-diskfull");
 
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
@@ -1455,6 +1457,8 @@ fn webhook_alert_publishes_one_notice() {
         n.title
     );
 
+    discard_test_alert("test-fp-publish-1");
+
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
         None => unsafe { std::env::remove_var("HOME") },
@@ -1533,6 +1537,8 @@ fn webhook_alert_without_sinks_reaches_no_history() {
         count, 0,
         "a critical alert with no subscribers reaches no history"
     );
+
+    discard_test_alert("test-fp-publish-2");
 
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
@@ -1630,6 +1636,8 @@ fn webhook_alert_unknown_severity_publishes_debug() {
     });
     assert_eq!(count, 0, "an unrankable severity reaches no history");
 
+    discard_test_alert("test-fp-publish-3");
+
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
         None => unsafe { std::env::remove_var("HOME") },
@@ -1720,6 +1728,8 @@ fn webhook_alert_error_severity_passes_warning_gate() {
         first.contains("[Webhook Alert] [FIRING]") && first.contains("<untrusted-alert-data>"),
         "the history message is the notice's history_text inside the untrusted-data block: {first:?}"
     );
+
+    discard_test_alert("test-fp-publish-4");
 
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
