@@ -9,10 +9,11 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 06b, tool-client-2
+**Active phase:** M43 phase 06c, tool-client-3, not yet drafted.
+Phase 06b, tool-client-2
 ([`phase-06b-tool-client-2.md`](milestones/M43-architecture/phase-06b-tool-client-2.md)),
-todo. Phase 06c follows. 06b's approval helpers (`prompt_and_await_approval`,
-`approval_reply`) were already converted in phase 06.
+is done (escalated: executor hard_fail in `knowledge/artifacts.rs`, architect
+takeover).
 Phase 06, tool-client
 ([`phase-06-tool-client.md`](milestones/M43-architecture/phase-06-tool-client.md)),
 is done (approved_after_1: one refined re-dispatch).

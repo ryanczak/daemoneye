@@ -1,7 +1,7 @@
 # Phase 06b — tool-client-2: file operations, the knowledge tools and the schedule tools take the `ToolClient`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-30
 **Depends on:** phase 06 (done)
 **Estimated diff:** about +200 / −200 lines
@@ -358,3 +358,41 @@ swap; the test run came before it. That edit touched only two test call
 sites, and `cargo test --lib file_ops` afterwards: `93 passed; 0 failed`.
 
 Awaiting an independent (Opus) review.
+
+### Review verdict — 2026-11-30
+
+- **Verdict:** escalated
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (`file_ops/*`, hard_fail at turn 194 in
+  `knowledge/artifacts.rs`), then Claude (direct) for the rest
+- **Scope deviations:** none. One criterion was amended at the takeover
+  (`schedule.rs`'s three `empty_rx` readers stay). The amendment is sound:
+  those tests assert `out.is_empty()`, and `NoClient` would make that
+  assertion vacuous. `ops_config_tests.rs`'s four `sink()`/`empty()` sites
+  are wrapped in `StreamClient`, not replaced by `NoClient` as rule 3 says.
+  This behaves the same, and the criterion's grep does not cover that file.
+- **Calibration:** the cause of the hard_fail was `multi_site_break`.
+  Converting a file one function at a time left it uncompilable after every
+  edit: the wrong `super::client` depth, and a shared import removed while
+  it was still used. That ran out the verifier's six-consecutive-error
+  runway. The Update Log says `write_script_refuses_a_reply_for_another_prompt`
+  asserts on the writer. It does not, but it still needs `StreamClient` for
+  its scripted reader.
+
+Independent review, run on 752beb0c:
+- **Gates:** fmt rc=0; build and clippy clean. `cargo test`:
+  `3285 passed; 0 failed; 10 ignored` in the lib, and every other binary
+  `ok`.
+- **Lib list:** 3295.
+- **Acceptance greps:** every one matches the amended criteria.
+- **Diff:** 19 files, all on the closed list.
+- **Behaviour:** every `send_response_split(tx, X)` became `client.send(X)`,
+  every `read_bounded_line(rx, …, MAX_IPC_MESSAGE_BYTES)` became
+  `client.read_reply(…)` inside the same `USER_PROMPT_TIMEOUT`, and no frame,
+  message or timeout changed.
+- **Tests:** no assertion line was removed or changed, and no test that
+  asserts on the writer was switched to `NoClient`.
+- **Production code:** no new unwrap, expect, panic, `#[allow]` or unsafe.
+- **Executor session:** no scripted rewrite. One `python3` heredoc was a
+  no-op, and the only `write_file` was this doc's append. No
+  `git stash`/`checkout`/`reset`.
