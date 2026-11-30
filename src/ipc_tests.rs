@@ -987,6 +987,8 @@ fn invalid_json_returns_error() {
     assert!(result.is_err());
 }
 
+// ── ToolStarted / ToolFinished round-trips ───────────────────────────────
+
 #[test]
 fn response_tool_started_roundtrip() {
     let resp = Response::ToolStarted {
