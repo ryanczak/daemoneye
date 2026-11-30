@@ -1,7 +1,7 @@
 # Phase 07 — ghost-spawners: every ghost spawn path goes through one spawner; each path keeps its own lifecycle notices
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** in-progress (bounced at review 2026-11-30: [bug-07-1](bugs/bug-07-1.md), the tool path publishes Started twice)
 **Drafted:** 2026-11-30
 **Depends on:** phase 06c (done)
 **Estimated diff:** about +300 / −250 lines
@@ -242,7 +242,41 @@ in the Update Log before you edit it.
       run.
 - [ ] `grep -n 'cfg(test)' -A1 src/daemon/ghost.rs | grep -c 'start_session('`
       prints `1`.
-- [ ] **Lib count is phase 06c's final count + 1.** Paste both numbers.
+- [ ] **Bounce 1 ([bug-07-1](bugs/bug-07-1.md)): the tool path publishes
+      exactly one Started notice.** A new lib test,
+      `tool_path_publishes_one_started_notice`, in
+      `src/daemon/executor/knowledge/ghost.rs`'s tests, drives `spawn_ghost`
+      to a `SpawnGhostSession` outcome in a test HOME. Seed it as
+      `spawn_ghost_lets_a_host_override_replace_the_runbook_ssh_target`
+      does. It then asserts that the notices journaled in that HOME
+      (`event: "notice"` records; the `ghost_lifecycle` mirror is not a
+      notice) hold exactly **one** title starting
+      `[Ghost Shell Started] AI-requested ghost shell started for runbook:`,
+      and that this title ends `(job_id: <the outcome's job_id>)`. Write it
+      first and run it on the unfixed tree. It must fail there with two
+      Started titles, one ending `(job_id: )`; paste that red run. Then
+      `cargo test --lib tool_path_publishes_one_started_notice` prints
+      `test result: ok. 1 passed`. It prints `0 passed` today, because the
+      test does not exist yet. Paste that run as well.
+- [ ] **Bounce 1: the preservation test exercises every hook.**
+      `grep -c 'ChatSpawnNotices {' src/daemon/ghost/spawn.rs` prints `4`
+      or more. It prints `2` today: those are the test's two existing calls,
+      `completed` and `failed`. The test must add calls to `skipped` and
+      `started`.
+      The test asserts that those two calls leave the vector unchanged, and
+      `each_paths_notices_keep_their_kind_name_and_text` still passes.
+- [ ] **Lib count is phase 06c's final count + 2.**
+      `cargo test --lib -- --list 2>/dev/null | grep -c ': test$'` prints
+      `3298` (06c: 3296). Paste both numbers.
+- [ ] **Bounce 1: an evidence entry exists.** Your round must append an
+      Update Log entry headed `### Update — <date> (bounce-1 evidence)`,
+      below the existing entries and above nothing. It pastes, from runs
+      you made in this round: the four gates, the red and green runs of
+      `tool_path_publishes_one_started_notice`, the preservation test's
+      pass, and the lib count. The check is
+      `sed -n '/^### Update.*(bounce-1 evidence)/,/^### Update.*server-authored/p' <this doc> | grep -c 'test result: ok\. 3288 passed'`,
+      which must print `1` or more. The server-authored `(complete)` block
+      does not count.
 - [ ] **Closed file list.** `git diff --stat` against this doc's drafting
       commit names only the files above, plus the files you wrote down.
 - [ ] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]` / `unsafe`**
@@ -497,3 +531,31 @@ kill: (-2516507): No such process
 **Commit:** 08c3729998cbc14a20ff9d8e80755873a51e21fe
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-30 (bounced: bug-07-1)
+
+- **Verdict:** bounced. See [bug-07-1](bugs/bug-07-1.md).
+- **Major: the tool path publishes `[Ghost Shell Started]` twice.**
+  `start_spawn_session` hands `spawn::start` a `ToolNotices` with an empty
+  `job_id`. `start` calls `started` unconditionally, so a notice titled
+  `… (job_id: )` goes out on the global bus before the real one. A
+  reviewer probe confirmed this: one `spawn_ghost` journaled two Started
+  notices. Every other path matches the drafting commit: notice kinds,
+  names, texts and buses, log lines and `log_event` payloads, IPC replies,
+  tool results, `mark_done` order, spawn vs await, config snapshots, the
+  `task_message` assignment and slot drops.
+- **Minor:** no executor evidence entry was written. The gates, the test
+  runs and the lib counts were run (session `6b0d8442`, turns 169-227) but
+  not pasted. Also, the preservation test skips `ChatSpawnNotices::skipped`
+  and `::started`.
+- **Reviewer gates (final tree `75dfc262`):** fmt `--check` exit 0;
+  build exit 0; clippy `-D warnings` exit 0; `cargo test`: lib
+  `ok. 3287 passed; 0 failed; 10 ignored`, every suite ok; lib `--list`
+  3297. All the original acceptance greps pass.
+- **Accepted deviations:** `StartArgs` (clippy `too_many_arguments`),
+  `bus` fields on `ToolNotices` / `ChatSpawnNotices`, the "Scheduled
+  ghost jobs" CLAUDE.md bullet, which was written down, and a new "One
+  spawner" bullet, which is accurate.
+- **Session audit:** no python/perl/awk/`sed -i` rewrites. No `git
+  stash`/`checkout`/`reset`. The test's expected titles came from `git
+  show cdb50cc3` (turns 60-61), not from pasted output.

@@ -11,7 +11,8 @@ M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
 **Active phase:** M43 phase 07, ghost-spawners
 ([`phase-07-ghost-spawners.md`](milestones/M43-architecture/phase-07-ghost-spawners.md)),
-in-progress.
+in-progress (bounced at review 2026-11-30:
+[bug-07-1](milestones/M43-architecture/bugs/bug-07-1.md)).
 Phase 06c, tool-client-3
 ([`phase-06c-tool-client-3.md`](milestones/M43-architecture/phase-06c-tool-client-3.md)),
 is done (approved_first_try).
