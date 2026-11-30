@@ -100,6 +100,7 @@ it. None is a trait or a callback, apart from one alternative in D4.
 | `bus → daemon` | The journal reads through `events` (L0). The lock-order guard `sessions_lock_held` (a thread-local depth counter) moves to `util`, or to a small `lockorder` module, so `bus` and `daemon::session` can both read it. **The lock order in `docs/architecture.md` § 1.2 is unchanged** |
 | `cost → daemon::spend` | `record_under_lock` and the ledger move to `cost`. The daemon's spend gate (`cost_gate`) stays in `daemon::spend` and calls down. 08e then moves the ledger's instance into `DaemonState` |
 | `shell → daemon` | `InstanceLock` → L0 `instance`; `check_peer_identity` → `util` (or `ipc`); `PromptKind` → `shell`; `daemon::executor::sbx` (the pure parts) → `shell::sbx` |
+| `ai → config` (found by the 09a gate) | `ai::init_stream_timeouts` takes a `&config::AiConfig`. It takes the two durations instead, and `config` (which already calls down into `ai`) passes them. 09b |
 | `webhook ↔ daemon` | D3 |
 | `agents → runbook → memory → agents` (found while drafting 09a, 2026-11-30) | A three-module cycle through the knowledge unit: `agents::merge_runbook_ghost_config` takes a `Runbook`, and `memory::index::reconcile` calls `agents::list_agents()` to find the agent memory namespaces. Fix in 09f: `reconcile` finds the namespaces by listing `agents/*/memory/` under the config paths. That is a directory scan, and the namespace layout is the one `memory_dir_for_namespace` already owns. So `memory` no longer calls `agents` |
 
@@ -124,13 +125,15 @@ allowlist lines:
 
 | Phase | Scope | Allowlist lines gone |
 |---|---|---|
-| **09a** gate | `tests/layering.rs` + the allowlist of today's edges. No code moves | 0 (it lands the list) |
+| **09a** gate | `tests/layering.rs` + the allowlist of today's edges. No code moves | 0 (it landed 29 lines) |
 | **09b** leaf inversions | `daemon → cli`, `config → cli`, `config → agents`, `config → webhook`, `config ↔ host`, `agents → daemon`, `ipc ↔ agents`, `session_store → daemon`, `memory → search` | ~10 |
 | **09c** events | `crate::events`, with the re-export in `daemon::utils` | `bus`, `cost`, `scheduler`, `search`, `memory` → `daemon` (log side) |
 | **09d** metrics | `crate::metrics` (08 D4 (a)) | `memory`, `scripts`, `runbook`, `scheduler` → `daemon` (stats side) |
 | **09e** shell | instance lock, peer check, `PromptKind`, pure `sbx` | `shell → daemon` |
 | **09f** storage knots | the `memory → agents` namespace listing, `read_epochs` (the epoch file reader) into `memory`, `archive_file`, `bus`'s lock guard, `cost`'s ledger (and D4 if (b) or (c)) | the rest of `memory → daemon`, `bus → daemon`, `cost → daemon`, `search → daemon` |
 | **09g** webhook | D3 | `webhook ↔ daemon` |
+
+**What the 09a gate found beyond the regex count** (29 edges, not 23): `ai → config`, above; and five same-layer edges that are harmless in themselves but close a cycle **through** an upward edge into `daemon`: `ipc → bus`, `manifest → memory/runbook/scripts`, `session_store → memory` (and `search → memory` likewise). They need no fix of their own; each leaves the allowlist when the upward edges into `daemon` go (09f).
 
 When 09g lands, the allowlist is empty, apart from D4's knowledge unit if (a) is chosen; the layer table names that unit, not the allowlist. The A1 exit check is the gate
 passing with an empty allowlist. That is not part of `cargo test`'s

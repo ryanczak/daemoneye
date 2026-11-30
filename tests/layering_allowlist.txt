@@ -1,0 +1,50 @@
+# M43 layering allowlist — today's module edges that break the layer table in
+# tests/layering.rs (docs/design/m43-module-layering.md, PE decisions 2026-11-30).
+#
+#   edge <from> <to>
+#
+# An entry may never be added. A phase that removes a back edge deletes its
+# line; the gate fails with "remove it" until it does. Generated 2026-11-30
+# from the gate's own output (M43 phase 09a). Each block names the 09 phase
+# that removes the LAST cause of its edges: a "cycle" edge between two modules
+# of one layer often closes only through an upward edge into `daemon`, so it
+# goes when that upward edge goes, not when the edge itself is touched.
+
+# 09b — leaf inversions
+edge ai config
+edge agents daemon
+edge config agents
+edge config cli
+edge config webhook
+edge daemon cli
+edge host config
+edge ipc agents
+edge memory search
+edge session_store daemon
+
+# 09d — metrics (the stats counters; scheduler's log_event goes in 09c)
+edge runbook daemon
+edge scheduler daemon
+edge scripts daemon
+
+# 09e — shell below daemon
+edge process shell
+edge shell daemon
+
+# 09f — storage knots (and the same-layer cycles that close through `daemon`)
+edge agents runbook
+edge bus daemon
+edge cost daemon
+edge ipc bus
+edge manifest memory
+edge manifest runbook
+edge manifest scripts
+edge memory agents
+edge memory daemon
+edge search daemon
+edge search memory
+edge session_store memory
+
+# 09g — webhook under daemon
+edge daemon webhook
+edge webhook daemon

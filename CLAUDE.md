@@ -17,6 +17,8 @@ The project compiles cleanly — `cargo clippy --all-targets -- -D warnings` exi
 
 `tests/hygiene.rs` parses every `.rs` file with `syn` and holds the M31 caps: at most 800 production lines per file (lines outside test-only items), at most 2000 test lines per file (a test file, or a file's inline tests), and at most 150 lines per function, signature to closing brace; `src/ai/tools/defs.rs` is exempt from both. Today's offenders are listed in `tests/hygiene_allowlist.txt`, whose counts may never grow; a change that brings an offender within its cap deletes its line, and the gate fails with "remove it" until it does.
 
+`tests/layering.rs` holds the module layer table from `docs/design/m43-module-layering.md` (foundation < `ai` < `bus`/`ipc` < `config` < domain < `daemon`/`webhook` < `cli`; `memory`, `runbook` and `scripts` are one knowledge unit). It reads every production `crate::<module>` reference with `syn`, including use groups and macro bodies, and fails on an edge that points up a layer, or that closes a cycle inside one. Today's back edges are listed in `tests/layering_allowlist.txt`, which may never grow: a phase that removes a back edge deletes its line, and the gate fails with "remove it" until it does.
+
 ## Integration Tests
 
 `tests/integration.rs` covers the persistence and IPC protocol layers without a running daemon or tmux session: IPC round-trips (Ask request, ToolCallResponse, SessionInfo), schedule store persistence, session JSONL write/read, session index persistence, event log format validation, event log append/read, and config parsing (minimal config, ghost config). All tests run in CI alongside the unit test suite.

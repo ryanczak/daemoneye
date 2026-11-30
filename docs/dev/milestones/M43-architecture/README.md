@@ -78,8 +78,8 @@ module cycles are broken.
 | 08c | state-bus-alerts-presence — `bus::global()`/`publish()`, `alert_registry()`/`active_alerts_*()`, `global_presence()` read the state; `BUS`, `ACTIVE_ALERTS`, `CHAT_PRESENCE` go | A2 | todo |
 | 08d | state-runs — a `RunRegistry` `DaemonState` field replaces `run::{ACTIVE, DOORS}`, `run::cancel::REGISTRY`, `run::pause::PAUSES` | A2 | todo |
 | 08e | state-spend-sandboxes — `spend::LEDGER` and the sandbox maps become `DaemonState` fields | A2 | todo |
-| 09a | [layering-gate](phase-09a-layering-gate.md) — `tests/layering.rs` holds the layer table ([design](../../../design/m43-module-layering.md), PE decisions 2026-11-30) and an allowlist of today's back edges that may only shrink; no code moves. **Runs before 08a** (D6) | A1 | todo |
-| 09b | leaf-inversions — `daemon → cli`, `config → cli`, `config → agents`, `config → webhook`, `config ↔ host`, `agents → daemon`, `ipc ↔ agents`, `session_store → daemon`, `memory → search` | A1 | todo |
+| 09a | [layering-gate](phase-09a-layering-gate.md) — `tests/layering.rs` holds the layer table ([design](../../../design/m43-module-layering.md), PE decisions 2026-11-30) and an allowlist of today's back edges that may only shrink; no code moves. **Runs before 08a** (D6) | A1 | done |
+| 09b | leaf-inversions — `ai → config`, `daemon → cli`, `config → cli`, `config → agents`, `config → webhook`, `config ↔ host`, `agents → daemon`, `ipc ↔ agents`, `session_store → daemon`, `memory → search` | A1 | todo |
 | 09c | events — the event log becomes `crate::events` (L0), re-exported from `daemon::utils` | A1 | todo |
 | 09d | metrics — the counters become `crate::metrics` (L0), re-exported from `daemon::stats` (08 D4 (a)) | A1 | todo |
 | 09e | shell-down — `InstanceLock`, `check_peer_identity`, `PromptKind` and the pure `sbx` move below `daemon` | A1 | todo |

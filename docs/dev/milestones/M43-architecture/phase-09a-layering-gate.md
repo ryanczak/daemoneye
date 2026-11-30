@@ -1,7 +1,7 @@
 # Phase 09a — layering-gate: `tests/layering.rs` holds the module layers; today's back edges go in an allowlist that may only shrink
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-11-30
 **Depends on:** phase 07b (done); the PE's 09 decisions (2026-11-30)
 **Estimated diff:** about +450 lines (one new test file, one allowlist,
@@ -280,3 +280,91 @@ it down in the Update Log.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-30 (started)
+
+**Task list (breakdown):**
+1. Read `tests/hygiene.rs` (the model); flip the phase status to `in-progress` (done).
+2. Write `tests/layering.rs`: layer table + knowledge unit as data; extractor
+   (paths, use trees, macro token streams; skip test files / `#[cfg(test)]` items)
+   with its self-tests.
+3. Write the classifier (upward edges + same-layer cycle via reachability over the
+   full graph; knowledge-unit edges exempt) with its four self-tests.
+4. Write the two tree tests (`no_layer_violation_beyond_the_allowlist`,
+   `every_allowlisted_edge_is_still_a_violation`) and
+   `every_top_level_module_has_a_layer`.
+5. Generate `tests/layering_allowlist.txt` from the gate's own output, grouped by
+   the 09 phase that removes each edge.
+6. Docs: one paragraph in CLAUDE.md "Build & Test"; the 09 design note's § 5
+   09a-row cell becomes `0 (it landed N lines)`; NEXT.md row update.
+7. Acceptance criteria: the two probe edits (config→daemon back edge; stale
+   `edge util ai` entry), each followed by removal and re-run.
+8. Run the four gates once each on the final tree; write the `(evidence)` entry;
+   `cargo fmt --all`; commit.
+
+
+### Update — 2026-11-30 (hard_fail: no-progress stall, turn 128)
+
+The executor wrote `tests/layering.rs` (661 lines: the table, the extractor,
+the classifier, the three tree tests and all seven self-tests), then stalled
+on 60 consecutive read-only turns before writing the allowlist. Its gate
+compiled, and on the tree it failed only `no_layer_violation_beyond_the_allowlist`
+— the allowlist was missing. Lever: session takeover (near-done; the
+re-dispatch would cost more than the remainder).
+
+### Update — 2026-11-30 (takeover, architect)
+
+- **Review of the executor's gate (read in full).** The extractor reads paths,
+  `use` trees (groups included) and macro token streams (`crate`, `::`
+  joint, ident; groups flattened, string literals one token); skips
+  `*_tests.rs` / `tests.rs` and `#[cfg(test)]` items, impl fns and trait fns;
+  maps `ipc_types` / `ipc_bounded` / `ipc_tests` to `ipc`. The classifier is
+  as specified (upward, or same-layer + reachability over the full graph,
+  knowledge-unit pairs exempt). Checked for escapes: no `#[cfg(test)] mod x;`
+  file outside the `_tests` naming, and no `super::<module>::` path in a root
+  file. Kept as written.
+- **The allowlist**, from the gate's own output: **29** `edge` lines (the
+  architect's regex count said 23). New: `ai → config`
+  (`init_stream_timeouts(&AiConfig)`), and five same-layer edges that close
+  a cycle only through an upward edge into `daemon` (`ipc → bus`,
+  `manifest → memory/runbook/scripts`, `session_store → memory`). Grouping:
+  09b 10 (`ai→config` added to 09b), 09d 3, 09e 2, 09f 12, 09g 2 — each edge
+  under the phase that removes its last cause. No `# unassigned`. The design
+  note and README row 09b record the additions.
+- **Probe 1 (back edge):** appended the probe to `src/config/mod.rs`:
+  `1 module edges that violate the layer table … edge config daemon    # upward: src/config/mod.rs:29`,
+  `test result: FAILED. 9 passed; 1 failed`; restored the file (`git diff --stat src` empty).
+- **Probe 2 (stale entry):** appended `edge util ai`:
+  `1 stale allowlist entries … edge util ai    # not a violation today: remove it`,
+  `test result: FAILED. 9 passed; 1 failed`; removed it:
+  `test result: ok. 10 passed; 0 failed`.
+- **Docs:** the CLAUDE.md paragraph after the hygiene one; the design note's
+  § 5 cell reads `0 (it landed 29 lines)`.
+
+### Update — 2026-11-30 (evidence)
+
+`grep -c '^edge ' tests/layering_allowlist.txt` → `29`. `git diff --stat`
+names no file under `src/`.
+
+`cargo fmt --all -- --check` → exit 0. `cargo build` → exit 0.
+`cargo clippy --all-targets --all-features -- -D warnings` → exit 0.
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3289 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.99s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.45s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.62s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+(The lib's `run_once_does_not_restart_a_panicked_task … ok` line matches the
+grep's indented-name alternative; it is a pass.) Lib 3289, unchanged; the
+`layering` binary is the `10 passed` line.
