@@ -1,7 +1,7 @@
 # Phase 08b2 — state-shells: the daemon's last nine shell-registry reads use `state.shells`; `shell::registry()` becomes test-only
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-30
 **Depends on:** phase 08b (done)
 **Estimated diff:** about ±120 lines in five `src/daemon/` files and
@@ -378,3 +378,43 @@ kill: (-3124139): No such process
 **Commit:** 7560b127a93fa109d720023cbbc26bdb3ea9f1d7
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-30
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** three files outside the closed list, all necessary
+  and behaviour-preserving: `src/daemon/ghost.rs` (a tenth production
+  `shell::registry()` read in `teardown_ghost_resources`, which the Facts
+  list missed; it now takes the `DaemonState` `trigger_ghost_turn` already
+  holds), `src/daemon/startup_tasks.rs` (the pass-through wrapper for
+  `spawn_program_notices_task`, now handing it `state.shells.clone()`), and
+  `tests/integration.rs` (one test calls `build_first_turn_prompt_in` with a
+  fresh registry because the wrapper is now `#[cfg(test)]`; its assertion is
+  unchanged). The completion entry says each was "noted in the Update Log
+  before editing"; no such entry exists — the rationale appears only in the
+  completion summary. Recorded, not bounced: the reasons are correct and the
+  diff is otherwise clean.
+- **Calibration:** the drafting survey counted nine sites by grepping the
+  files it expected; the compile gate found the tenth. For "gate the static"
+  phases, take the site list from a gated `cargo build` at drafting, not grep.
+
+Reviewer checks (independent): `cargo fmt --all -- --check` clean;
+`cargo build` and `cargo clippy --all-targets --all-features -- -D warnings`
+finished clean; `cargo test` (under `prlimit --as=24000000000`): lib
+`3293 passed; 0 failed; 10 ignored`, integration `45 passed; 2 ignored`,
+isolation `13 passed; 1 ignored`, layering `10 passed`, no failures. Both
+acceptance greps: `2`, and silence. One-registry property: in a throwaway
+worktree at 7560b127, `ShellRegistry`'s `Default` was gated `#[cfg(test)]`
+and a non-test `cargo build` run; the only two errors were
+`src/daemon/startup.rs:203` (the daemon's single registry) and
+`src/daemon/state.rs:86` (`new_for_test_with`, whose callers are all in test
+code). So production constructs exactly one registry, and every daemon path
+— prompt context (`ask.rs` → `state.shells.clone()`), presence counters and
+detach close (`state.shells`), program notices (`startup_tasks.rs` →
+`state.shells.clone()`, re-cloned per supervised restart from the same
+`Arc`), scheduled scripts (`&state.shells`), ghost teardown
+(`&daemon_state.shells`) and the executor (`SessionCtx` from `&state.shells`
+/ `&ctx.state.shells`) — reads that instance. No new comments beyond the
+accessor doc, no `#[allow]`, the test-only wrappers are `#[cfg(test)]`.
