@@ -9,9 +9,12 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 06, tool-client
+**Active phase:** M43 phase 06b, tool-client-2, not yet drafted. Phase 06c
+follows. 06b's approval helpers (`prompt_and_await_approval`,
+`approval_reply`) were already converted in phase 06.
+Phase 06, tool-client
 ([`phase-06-tool-client.md`](milestones/M43-architecture/phase-06-tool-client.md)),
-in-progress. Phases 06b and 06c follow.
+is done (approved_after_1: one refined re-dispatch).
 Phase 05c, call-families-2
 ([`phase-05c-call-families-2.md`](milestones/M43-architecture/phase-05c-call-families-2.md)),
 is done (approved_first_try).

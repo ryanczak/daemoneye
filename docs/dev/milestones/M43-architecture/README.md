@@ -68,7 +68,7 @@ module cycles are broken.
 | 05 | pending-call — `id` and `thought_signature` lifted out of the 45 variants into a `PendingCall` struct around `CallKind`; dead `_credential` removed (architect takeover, PE decision 2026-11-29) | A6 | done |
 | 05b | call-families — `RunLog`, `File`, `Schedule` and `Shell` become sub-enums of `CallKind`; `route` hands each family its sub-enum, and the four family fallbacks go | A6 | done |
 | 05c | call-families-2 — the same for the memory and artifacts families | A6 | done |
-| 06 | tool-client — a `ToolClient` trait (`StreamClient`, `NoClient`) carries the executor's prompts and feedback; the command path (`shell_exec`, `shell_exec_auth`, the ghost exec helpers) converts, and its ghost `sink()`/`empty()` pairs become `NoClient` | A5 | in-progress |
+| 06 | tool-client — a `ToolClient` trait (`StreamClient`, `NoClient`) carries the executor's prompts and feedback; the command path (`shell_exec`, `shell_exec_auth`, the ghost exec helpers) converts, and its ghost `sink()`/`empty()` pairs become `NoClient` | A5 | done |
 | 06b | tool-client-2 — `file_ops`, `knowledge/*`, `schedule.rs` and the approval helpers take the client | A5 | todo |
 | 06c | tool-client-3 — the dispatchers, `route`, `execute_tool_call` and the ghost turn loop take the client; the temporary `StreamClient` wraps and the last `sink()`/`empty()` go | A5 | todo |
 | 07 | ghost-spawners — the five spawn sites go through one spawner with one set of lifecycle events | A4b | todo |

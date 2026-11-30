@@ -1,7 +1,7 @@
 # Phase 06 — tool-client: a `ToolClient` trait carries the executor's prompts and feedback, starting with the command path
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 05c (done)
 **Estimated diff:** about +250 / −200 lines
@@ -551,3 +551,85 @@ kill: (-2269533): No such process
 **Commit:** cd83324336d9f8b1b8fb280a8abfda8969f581aa
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_after_1
+- **Bounces:** none. One assist: the first run (`6b0d154b`) hard-failed on the
+  read-only stall at turn 104 after writing `client.rs` and its test
+  (`e4e242fb`); the refined re-dispatch (`6b0d1df5`) completed at turn 313
+  (`cd833243`, bookkeeping `c84aec85`).
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:**
+  - `prompt_and_await_approval` and `approval_reply` in `executor/mod.rs`
+    now take `client: &mut C`. These are 06b's approval helpers. The change
+    was compiler-forced: `run_background`, which this phase converts, calls
+    `prompt_and_await_approval` (`ghost_exec.rs:110`), and the Facts missed
+    that call. It was written down in the Update Log. The conversion keeps
+    behaviour: the same `APPROVAL_TIMEOUT` wraps `client.read_reply`, and
+    the timeout notice is still sent through `client.send`. **06b must not
+    re-convert them.** Its scope is `file_ops`, `knowledge/*` and
+    `schedule.rs`.
+  - Thirteen files are outside the closed list: `dispatch_files.rs`,
+    `dispatch_open_shell.rs`, `dispatch_send_input.rs`, `file_ops/write.rs`,
+    `server/ask.rs`, `server/mod.rs`, `stream/conversation.rs`,
+    `stream/conversation_helpers.rs`, `mod.rs` beyond its `mod` line,
+    `shell_exec_auth_tests.rs` and `knowledge/shell_lifecycle_tests.rs`.
+    Each one gained only `+ Send` bounds or a `StreamClient` wrap, and the
+    Update Log lists every one. The `+ Send` is needed because
+    `StreamClient::new` requires `Send`. Accepted.
+  - One scripted rewrite, against the spec's rule: turn 163 used python
+    `str.replace` on `shell_exec_connect_tests.rs`. It made two exact
+    single-line `ensure_connected` call replacements, and the diff shows
+    them correct. No `sed -i`, `git stash`, `git checkout` or `git reset`
+    appears anywhere in the log.
+- **Behaviour preservation:** every converted function was checked against
+  `053cda29`:
+  - each `send_response_split(tx, X)` is now `client.send(X)`;
+  - each `read_bounded_line(rx, …, MAX_IPC_MESSAGE_BYTES)` is now
+    `client.read_reply(…)`, inside the same `USER_PROMPT_TIMEOUT` or
+    `APPROVAL_TIMEOUT`;
+  - no cap, timeout or message text changed;
+  - `run_sudo_command`'s two `tx`/`rx` mutexes became one client mutex.
+
+  All six production `sink()`/`empty()` sites are now `NoClient`:
+  `ghost_remote`, `ghost_sandbox`, `ghost_exec_helpers`, and the two
+  non-sudo arms of `dispatch_foreground`. Both comments that named them
+  were updated. The EOF path is still exercised end to end by two tests
+  that pass `NoClient`: `an_unanswerable_password_prompt_gives_up_fast_…`
+  and `a_ghost_remote_password_prompt_fails_fast_and_says_nobody_can_answer`.
+  No assertion line was removed in any test diff.
+- **Reviewer re-run:**
+  - `cargo fmt --all -- --check`, `cargo build` and
+    `cargo clippy --all-targets --all-features -- -D warnings` are clean.
+  - `cargo test`: lib `3285 passed; 0 failed; 10 ignored`, every suite ok.
+  - `--list` prints 3295 (05c: 3294).
+  - The acceptance greps print `0 0 0 0`, nothing, and `2`.
+- **Nits (not bounced):**
+  - `shell_exec_auth.rs:134,138`: `drive_connect` names its `ToolClient`
+    parameter `W` (`client: &mut W`).
+  - `ghost_exec.rs:62`: `run_background` has `C: ToolClient + Unpin`, and
+    the `Unpin` is redundant.
+  - `dispatch_foreground.rs:329,477`: the chat arm's comment calls the
+    stand-in "a ghost's `NoClient`".
+  - `shell_exec_hosted_tests.rs:1043`: in
+    `a_hang_after_an_answer_still_times_out`, the seed run now holds the
+    answered transport where it used to hold sink/empty. The seed never
+    prompts, so the assertion is unaffected.
+  - `client.rs:125`: the `read_reply` leg reads a `Cursor` with no newline
+    (and `read_bounded_line` includes a present `\n`). It shows delegation
+    but pins neither the newline-terminated shape nor the cap. The label is
+    honest about this.
+  - The progress entry says the `read_bounded_line` calls were converted in
+    the out-of-list callers. Only `mod.rs` had reads; the others gained
+    bounds only.
+- **Calibration:**
+  - The Facts' list of command-path callees missed `run_background` →
+    `prompt_and_await_approval`. When drafting a bottom-up seam conversion,
+    grep each converted function's body for calls into helpers that are not
+    converted yet.
+  - The re-dispatch did not compile after every function. Its first
+    `cargo test --no-run` came at turn 52, after both `shell_exec_auth.rs`
+    and `shell_exec.rs`. Even so, it made 111 patches in 313 turns with
+    targeted reads and never stalled. The closed first edit plus the
+    compiler-driven order did fix the first run's read paralysis.
