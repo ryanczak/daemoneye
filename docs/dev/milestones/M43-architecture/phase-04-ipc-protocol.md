@@ -162,9 +162,10 @@ in the Update Log before you edit it.
 - **To undo a broken file,** run `git show HEAD:<path>` and write that
   content back with the whole-file write tool. Then redo your edits.
 - **Edit the narrowest span you can.** A wide replacement in a test file
-  can delete a neighbouring test. Before you finish, check
-  `cargo test --lib -- --list | grep -c ': test$'` against the expected
-  count.
+  can delete a neighbouring test. Before you finish, check that
+  `cargo test --lib -- --list 2>/dev/null | grep -c ': test$'` prints
+  `3290`. That is the 3280 tests that run plus the 10 ignored ones, and it
+  printed 3290 before this phase, which deletes 2 tests and adds 2.
 - **Run every acceptance command on the final tree.**
 
 **Budget:** you have **1200 turns** (`max_turns`). This phase needs well
