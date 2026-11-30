@@ -816,11 +816,56 @@ fn request_status_roundtrip() {
 
 #[test]
 fn response_daemon_status_roundtrip() {
+    let resp = daemon_status_fixture();
+    match roundtrip_resp(&resp) {
+        Response::DaemonStatus(s) => {
+            assert_eq!(s.uptime_secs, 3661);
+            assert_eq!(s.pid, 12345);
+            assert_eq!(s.active_sessions, 2);
+            assert_eq!(s.provider, "anthropic");
+            assert_eq!(s.model, "claude-sonnet-4-6");
+            assert_eq!(s.schedule_count, 3);
+            assert_eq!(s.commands_fg_succeeded, 5);
+            assert_eq!(s.commands_fg_failed, 1);
+            assert_eq!(s.commands_bg_succeeded, 3);
+            assert_eq!(s.commands_bg_failed, 1);
+            assert_eq!(s.commands_sched_succeeded, 2);
+            assert_eq!(s.commands_sched_failed, 0);
+            assert_eq!(s.webhooks_received, 5);
+            assert_eq!(s.webhooks_rejected, 1);
+            assert_eq!(s.webhook_url, "http://127.0.0.1:8000/webhook");
+            assert_eq!(s.runbooks_created, 1);
+            assert_eq!(s.runbooks_executed, 4);
+            assert_eq!(s.runbooks_deleted, 0);
+            assert_eq!(s.scripts_created, 2);
+            assert_eq!(s.scripts_executed, 6);
+            assert_eq!(s.memories_created, 3);
+            assert_eq!(s.memories_recalled, 7);
+            assert_eq!(s.memories_deleted, 1);
+            assert_eq!(s.schedules_created, 2);
+            assert_eq!(s.schedules_executed, 5);
+            assert_eq!(s.schedules_deleted, 0);
+            assert_eq!(s.active_prompt_tokens, 1000);
+            assert_eq!(s.context_window_tokens, 4000);
+            assert_eq!(s.recent_commands.len(), 1);
+            assert_eq!(s.memory_breakdown.len(), 2);
+            assert_eq!(s.redaction_counts.get("JWT").copied().unwrap_or(0), 3);
+            assert_eq!(s.redaction_counts.get("Secret").copied().unwrap_or(0), 1);
+            assert_eq!(s.daemon_session_costs.len(), 2);
+            assert!((s.daemon_total_cost_today_usd - 0.60).abs() < 1e-10);
+        }
+        _ => panic!("wrong variant"),
+    }
+}
+
+/// The fixture `response_daemon_status_roundtrip` and
+/// `daemon_status_wire_shape_is_unchanged` share.
+fn daemon_status_fixture() -> Response {
     let mut memory_breakdown = std::collections::HashMap::new();
     memory_breakdown.insert("knowledge".to_string(), 3);
     memory_breakdown.insert("incident".to_string(), 1);
 
-    let resp = Response::DaemonStatus {
+    Response::DaemonStatus(crate::ipc::DaemonStatusReport {
         uptime_secs: 3661,
         pid: 12345,
         active_sessions: 2,
@@ -871,7 +916,7 @@ fn response_daemon_status_roundtrip() {
             approval: "approved".to_string(),
             status: "succeeded".to_string(),
         }],
-        memory_breakdown: memory_breakdown.clone(),
+        memory_breakdown,
         redaction_counts: {
             let mut m = std::collections::HashMap::new();
             m.insert("JWT".to_string(), 3);
@@ -900,81 +945,40 @@ fn response_daemon_status_roundtrip() {
         daemon_cost_by_agent: vec![("chat".to_string(), 0.35), ("architect".to_string(), 0.25)],
         daemon_spend_today_usd: 0.60,
         daemon_cost_cap_usd: 5.0,
-    };
-    match roundtrip_resp(&resp) {
-        Response::DaemonStatus {
-            uptime_secs,
-            pid,
-            active_sessions,
-            provider,
-            model,
-            schedule_count,
-            commands_fg_succeeded,
-            commands_fg_failed,
-            commands_bg_succeeded,
-            commands_bg_failed,
-            commands_sched_succeeded,
-            commands_sched_failed,
-            webhooks_received,
-            webhooks_rejected,
-            webhook_url,
-            runbooks_created,
-            runbooks_executed,
-            runbooks_deleted,
-            scripts_created,
-            scripts_executed,
-            memories_created,
-            memories_recalled,
-            memories_deleted,
-            schedules_created,
-            schedules_executed,
-            schedules_deleted,
-            active_prompt_tokens,
-            context_window_tokens,
-            recent_commands,
-            memory_breakdown: mb,
-            redaction_counts: rc,
-            daemon_session_costs,
-            daemon_total_cost_today_usd,
-            ..
-        } => {
-            assert_eq!(uptime_secs, 3661);
-            assert_eq!(pid, 12345);
-            assert_eq!(active_sessions, 2);
-            assert_eq!(provider, "anthropic");
-            assert_eq!(model, "claude-sonnet-4-6");
-            assert_eq!(schedule_count, 3);
-            assert_eq!(commands_fg_succeeded, 5);
-            assert_eq!(commands_fg_failed, 1);
-            assert_eq!(commands_bg_succeeded, 3);
-            assert_eq!(commands_bg_failed, 1);
-            assert_eq!(commands_sched_succeeded, 2);
-            assert_eq!(commands_sched_failed, 0);
-            assert_eq!(webhooks_received, 5);
-            assert_eq!(webhooks_rejected, 1);
-            assert_eq!(webhook_url, "http://127.0.0.1:8000/webhook");
-            assert_eq!(runbooks_created, 1);
-            assert_eq!(runbooks_executed, 4);
-            assert_eq!(runbooks_deleted, 0);
-            assert_eq!(scripts_created, 2);
-            assert_eq!(scripts_executed, 6);
-            assert_eq!(memories_created, 3);
-            assert_eq!(memories_recalled, 7);
-            assert_eq!(memories_deleted, 1);
-            assert_eq!(schedules_created, 2);
-            assert_eq!(schedules_executed, 5);
-            assert_eq!(schedules_deleted, 0);
-            assert_eq!(active_prompt_tokens, 1000);
-            assert_eq!(context_window_tokens, 4000);
-            assert_eq!(recent_commands.len(), 1);
-            assert_eq!(mb.len(), 2);
-            assert_eq!(rc.get("JWT").copied().unwrap_or(0), 3);
-            assert_eq!(rc.get("Secret").copied().unwrap_or(0), 1);
-            assert_eq!(daemon_session_costs.len(), 2);
-            assert!((daemon_total_cost_today_usd - 0.60).abs() < 1e-10);
-        }
-        _ => panic!("wrong variant"),
+    })
+}
+
+/// The wire shape of `Response::DaemonStatus` does not change when the
+/// variant's fields move into a named struct: one outer key
+/// `"DaemonStatus"`, the struct's fields as its inner object, no `"0"` key
+/// (a tuple-style encoding would show one), and the same frame decodes
+/// back equal to the fixture.
+#[test]
+fn daemon_status_wire_shape_is_unchanged() {
+    let fixture = daemon_status_fixture();
+    let value = serde_json::to_value(&fixture).expect("the fixture serializes");
+    let outer = value.as_object().expect("an externally tagged object");
+    assert_eq!(outer.len(), 1, "exactly one outer key: the variant name");
+    let inner = outer
+        .get("DaemonStatus")
+        .expect("the variant key is still DaemonStatus")
+        .as_object()
+        .expect("the payload is an object, not an array");
+    for key in [
+        "pid",
+        "uptime_secs",
+        "redaction_counts",
+        "limits",
+        "daemon_cost_cap_usd",
+    ] {
+        assert!(inner.contains_key(key), "inner object keeps key {key}");
     }
+    assert!(
+        !inner.contains_key("0"),
+        "a tuple-style encoding would surface a \"0\" key"
+    );
+    let decoded: Response = serde_json::from_value(value).expect("the same frame decodes back");
+    assert_eq!(decoded, fixture);
 }
 
 #[test]
@@ -982,8 +986,6 @@ fn invalid_json_returns_error() {
     let result: Result<Request, _> = serde_json::from_str("not json at all");
     assert!(result.is_err());
 }
-
-// ── ToolStarted / ToolFinished round-trips ───────────────────────────────
 
 #[test]
 fn response_tool_started_roundtrip() {

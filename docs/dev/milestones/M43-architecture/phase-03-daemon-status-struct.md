@@ -1,7 +1,7 @@
 # Phase 03 — daemon-status-struct: `Response::DaemonStatus` carries one named struct, and the status sections read it
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 02c (done)
 **Estimated diff:** about +150 / −250 lines
@@ -194,3 +194,104 @@ under 150.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-30 02:01 (started)
+
+Work has begun on phase 03. Task breakdown:
+
+1. Flip status to `in-progress` (done), append this started entry.
+2. Write the preservation test `daemon_status_wire_shape_is_unchanged`
+   first (lift the `response_daemon_status_roundtrip` fixture into a
+   shared helper), run it on today's struct-variant tree, paste the pass.
+3. Add `DaemonStatusReport` to `src/ipc_types.rs` with every field moved
+   verbatim (doc comments and `#[serde(...)]` attributes); switch
+   `Response::DaemonStatus` to the newtype variant in `src/ipc.rs`.
+4. Fix every use site the compiler names (`ipc_types.rs` name arm,
+   `handlers.rs`, `top_load.rs`, `ipc_tests.rs`, `tests/integration.rs`),
+   running `cargo test --no-run` after each file.
+5. Rewrite the four `render_*_sections` functions in
+   `src/cli/status_sections.rs` to take `(tw, &DaemonStatusReport)`;
+   `render_daemon_status` matches once and calls the four renderers then
+   the sandbox section; drop the core/tail helpers; remove the three
+   `too_many_arguments` allows. Output must not change.
+6. Run `cargo test --lib ipc` and `cargo test --test integration`.
+7. Update the CLAUDE.md `src/ipc_types.rs` row to name
+   `DaemonStatusReport`.
+8. Run each acceptance-criterion command once on the final tree; run the
+   four gates in four separate calls and paste results into an
+   end-to-end verification entry.
+9. `cargo fmt --all`, commit, report.
+
+### Update — 2026-11-30 02:30 (end-to-end verification)
+
+**Preservation test, run first against today's struct-variant tree
+(step 1 of "How to work"):**
+
+```
+running 1 test
+test ipc::tests::daemon_status_wire_shape_is_unchanged ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3288 filtered out; finished in 0.00s
+```
+
+(The 3288 total was the lib count before this phase's own count bookkeeping
+landed; the test itself passed on the unmodified variant.)
+
+**Preservation test after the change:**
+
+```
+running 1 test
+test ipc::tests::daemon_status_wire_shape_is_unchanged ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3288 filtered out; finished in 0.00s
+```
+
+**Acceptance-criterion greps, each run once on the final tree:**
+
+- `grep -c 'too_many_arguments' src/cli/status_sections.rs` → `0`
+- `grep -rn 'DaemonStatus {' src tests` → no matches (exit 1)
+- `grep -c 'Response::DaemonStatus' src/cli/status_sections.rs` → `1`
+- `grep -cE 'fn render_[a-z_]+_sections\(tw: usize, [a-z_]+: &DaemonStatusReport\)' src/cli/status_sections.rs` → `4`
+
+**Lib count:** `cargo test --lib` on the final tree →
+`test result: ok. 3280 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 138.13s` —
+phase 02c ended at 3279, this phase adds 1 (`daemon_status_wire_shape_is_unchanged`), net 3280.
+
+*(An intermediate 3279 reading was taken while the `invalid_json_returns_error`
+test had been clobbered by a mid-phase edit collision; it was restored, and the
+re-run below is the authoritative one.)*
+
+**Four gates (each in its own call, final tree):**
+
+1. `cargo fmt --all -- --check` → clean (exit 0, no output).
+2. `cargo build` →
+   ```
+   Compiling daemoneye v2.14.0 (/home/matt/src/daemoneye)
+   Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.70s
+   ```
+3. `cargo clippy --all-targets --all-features -- -D warnings` →
+   ```
+   Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+   Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.57s
+   ```
+4. `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'` →
+   ```
+   test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+   test result: ok. 3280 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.11s
+   test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+   test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+   test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.41s
+   test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+   test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.44s
+   test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s
+   test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+   test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   ```
+
+**Closed file list:** `git diff --stat` names only `CLAUDE.md`, the
+milestone README + phase doc, `src/cli/commands/top_load.rs`,
+`src/cli/status_sections.rs`, `src/daemon/server/handlers.rs`,
+`src/ipc.rs`, `src/ipc_tests.rs`, `src/ipc_types.rs`,
+`tests/integration.rs`.
+

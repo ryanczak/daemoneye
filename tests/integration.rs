@@ -686,11 +686,9 @@ model = "test"
     rd.read_line(&mut line).await.unwrap();
     let resp: Response = serde_json::from_str(line.trim()).unwrap();
     match resp {
-        Response::DaemonStatus {
-            uptime_secs, pid, ..
-        } => {
-            assert!(pid > 0);
-            let _ = uptime_secs; // present and non-negative by type (u64)
+        Response::DaemonStatus(s) => {
+            assert!(s.pid > 0);
+            let _ = s.uptime_secs; // present and non-negative by type (u64)
         }
         _ => panic!("expected DaemonStatus, got {:?}", resp),
     }

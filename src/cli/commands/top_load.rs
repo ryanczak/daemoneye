@@ -140,17 +140,11 @@ pub(crate) fn panel_rows(shells: Vec<crate::ipc::ShellInfo>) -> Vec<crate::ipc::
 /// read-only `Request::Status`, nothing written. `None` when no daemon answers.
 pub async fn daemon_header() -> Option<DaemonHeader> {
     match super::ipc_client::request_once(crate::ipc::Request::Status).await {
-        Ok(crate::ipc::Response::DaemonStatus {
-            pid,
-            uptime_secs,
-            provider,
-            model,
-            ..
-        }) => Some(DaemonHeader {
-            pid,
-            uptime_secs,
-            provider,
-            model,
+        Ok(crate::ipc::Response::DaemonStatus(s)) => Some(DaemonHeader {
+            pid: s.pid,
+            uptime_secs: s.uptime_secs,
+            provider: s.provider,
+            model: s.model,
         }),
         _ => None,
     }

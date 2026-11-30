@@ -213,6 +213,120 @@ pub struct LimitsSummary {
     pub per_tool_overrides: Vec<(String, u32)>,
 }
 
+/// Every field of the `Response::DaemonStatus` payload (F1), in wire order.
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct DaemonStatusReport {
+    pub uptime_secs: u64,
+    pub pid: u32,
+    pub active_sessions: usize,
+    /// Sum of turn_count across all active sessions.
+    #[serde(default)]
+    pub total_turns: usize,
+    pub provider: String,
+    pub model: String,
+    /// All model names configured in `[models.*]` sections, sorted.
+    #[serde(default)]
+    pub available_models: Vec<String>,
+    pub socket_path: String,
+    pub schedule_count: usize,
+    pub commands_fg_succeeded: usize,
+    pub commands_fg_failed: usize,
+    #[serde(default)]
+    pub commands_fg_approved: usize,
+    #[serde(default)]
+    pub commands_fg_denied: usize,
+    pub commands_bg_succeeded: usize,
+    pub commands_bg_failed: usize,
+    #[serde(default)]
+    pub commands_bg_approved: usize,
+    #[serde(default)]
+    pub commands_bg_denied: usize,
+    pub commands_sched_succeeded: usize,
+    pub commands_sched_failed: usize,
+    #[serde(default)]
+    pub ghosts_launched: usize,
+    #[serde(default)]
+    pub ghosts_active: usize,
+    #[serde(default)]
+    pub ghosts_completed: usize,
+    #[serde(default)]
+    pub ghosts_failed: usize,
+    pub webhooks_received: usize,
+    pub webhooks_rejected: usize,
+    pub webhook_url: String,
+    pub runbook_count: usize,
+    pub runbooks_created: usize,
+    pub runbooks_executed: usize,
+    pub runbooks_deleted: usize,
+    pub script_count: usize,
+    pub scripts_created: usize,
+    pub scripts_executed: usize,
+    pub scripts_deleted: usize,
+    pub memories_created: usize,
+    pub memories_recalled: usize,
+    pub memories_deleted: usize,
+    pub schedules_created: usize,
+    pub schedules_executed: usize,
+    pub schedules_deleted: usize,
+    pub active_prompt_tokens: u32,
+    pub context_window_tokens: u32,
+    pub recent_commands: Vec<RecentCommand>,
+    pub memory_breakdown: std::collections::HashMap<String, usize>,
+    /// Redaction counts by type since daemon start (all built-in types included, even if zero).
+    #[serde(default)]
+    pub redaction_counts: std::collections::HashMap<String, usize>,
+    /// Number of session history compaction events since daemon start.
+    #[serde(default)]
+    pub compactions: usize,
+    /// Cumulative compression ratio (msgs_in / msgs_out) across all compactions.  0.0 if none.
+    #[serde(default)]
+    pub compaction_ratio: f64,
+    /// Script write approvals/denials since daemon start.
+    #[serde(default)]
+    pub scripts_approved: usize,
+    #[serde(default)]
+    pub scripts_denied: usize,
+    /// Runbook write approvals/denials since daemon start.
+    #[serde(default)]
+    pub runbooks_approved: usize,
+    #[serde(default)]
+    pub runbooks_denied: usize,
+    /// File edit approvals/denials since daemon start.
+    #[serde(default)]
+    pub file_edits_approved: usize,
+    #[serde(default)]
+    pub file_edits_denied: usize,
+    /// Effective limit configuration (from `config.limits`).
+    #[serde(default)]
+    pub limits: LimitsSummary,
+    /// Active agent sessions: `(agent_name, task_or_unknown)`. The second element is
+    /// the first 40 chars of the task message passed to `spawn_ghost_shell`, or
+    /// `"unknown"` if none was recorded.
+    #[serde(default)]
+    pub active_agents: Vec<(String, String)>,
+    /// Per-session cost totals: `(session_id, cost_usd)`.
+    #[serde(default)]
+    pub daemon_session_costs: Vec<(String, f64)>,
+    /// Aggregated daemon-wide cost for today from events.jsonl.
+    #[serde(default)]
+    pub daemon_total_cost_today_usd: f64,
+    /// Cost breakdown by provider for today: `(provider, cost_usd)`.
+    #[serde(default)]
+    pub daemon_cost_by_provider: Vec<(String, f64)>,
+    /// Cost breakdown by agent for today: `(agent_name, cost_usd)`.
+    #[serde(default)]
+    pub daemon_cost_by_agent: Vec<(String, f64)>,
+    /// The spend ledger's total for the local calendar day (the day the
+    /// cap uses). Independent of `daemon_total_cost_today_usd`, whose
+    /// day is UTC.
+    #[serde(default)]
+    pub daemon_spend_today_usd: f64,
+    /// The configured daily cap: `config.budget.max_cost_per_day`. `0.0`
+    /// means no cap.
+    #[serde(default)]
+    pub daemon_cost_cap_usd: f64,
+}
+
 /// Summary of a runbook for the `RunbookList` response.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct RunbookListItem {
@@ -293,7 +407,7 @@ impl Response {
             Response::ModelChanged { .. } => "ModelChanged",
             Response::ModelList { .. } => "ModelList",
             Response::ContainerStatus { .. } => "ContainerStatus",
-            Response::DaemonStatus { .. } => "DaemonStatus",
+            Response::DaemonStatus(_) => "DaemonStatus",
             Response::SessionSaved { .. } => "SessionSaved",
             Response::SessionLoaded { .. } => "SessionLoaded",
             Response::SavedSessionList { .. } => "SavedSessionList",

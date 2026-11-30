@@ -6,7 +6,7 @@ use crate::daemon::run::RunId;
 use crate::daemon::run::resume_plan;
 use crate::daemon::session::*;
 use crate::daemon::utils::*;
-use crate::ipc::Response;
+use crate::ipc::{DaemonStatusReport, Response};
 use crate::runbook::load_runbook;
 use crate::scheduler::ScheduleStore;
 use anyhow::Result;
@@ -250,7 +250,7 @@ fn build_daemon_status(
     let active_entry = config.resolve_model(sess.active_model.as_deref());
     let cost_today = crate::daemon::stats::compute_cost_today();
 
-    Response::DaemonStatus {
+    Response::DaemonStatus(DaemonStatusReport {
         uptime_secs,
         pid,
         active_sessions: sess.active_sessions,
@@ -316,7 +316,7 @@ fn build_daemon_status(
         daemon_cost_by_agent: cost_today.cost_by_agent,
         daemon_spend_today_usd: crate::daemon::spend::spent_today(),
         daemon_cost_cap_usd: config.budget.max_cost_per_day,
-    }
+    })
 }
 
 pub(super) async fn handle_status<W>(
