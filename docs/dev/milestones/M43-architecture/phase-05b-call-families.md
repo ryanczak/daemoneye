@@ -1,7 +1,7 @@
 # Phase 05b — call-families: four tool families become sub-enums of `CallKind`, and their dispatchers match once
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 05 (done)
 **Estimated diff:** about +250 / −200 lines
@@ -520,3 +520,120 @@ kill: (-2138461): No such process
 **Commit:** b5cc3a94dc53296b440a2286065a1eb7fc53ffd5
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash. It ran 379 turns, with 8 `update_task`
+  state changes across the 4 seeded tasks. Its first source edit came at
+  turn 18, against a turn-6 deadline. Session log:
+  `session-phase-05b-6b0cf584.jsonl`.
+- **Scope deviations:** none in the code. `git diff --name-only 6198dd3f HEAD`
+  names only the closed-list files. The review checked these points:
+  - **The sub-enums.** Each of the four sub-enums keeps its variants'
+    names and fields exactly as at 6198dd3f, and the 17 flat variants are
+    gone. Each one is re-exported from `src/ai/types/mod.rs` and
+    `src/ai/mod.rs`.
+  - **The wire and summary arms.** Every `pending_wire.rs` and
+    `pending_summary.rs` arm binds and emits the same fields under the
+    same JSON keys and format strings. The only change is the path.
+    Where a `..` was dropped, it had covered nothing after phase 05.
+  - **`should_emit_tool_feedback`.** `Shell(_)` and `RunLog(_)` stand in
+    for all 8 and all 3 variants that the old list named. `Schedule` and
+    `File` still list only Cancel/Delete and ReadFile.
+  - **The dispatchers.** The four family dispatchers match exhaustively,
+    with no `_` arm. Their arm bodies, `id`/`call_id` bindings and
+    guards are unchanged. `route.rs` has one arm per family. The other
+    dispatchers' production code is untouched;
+    `dispatch_open_shell.rs` changed only in its test modules.
+  - **Tests.** The test-name sets differ only by the new test, and no
+    `assert` line was removed.
+  - **Production code.** It adds no unwrap, expect, panic, `#[allow]` or
+    unsafe.
+  - **No forbidden commands.** The session has no python/perl/awk
+    rewrites, no `sed -i`, and no `git stash`/`checkout`/`reset`.
+- **Nits (not bounced):**
+  1. `src/daemon/executor/dispatch_shells.rs:9` has a dead
+     `_call: &PendingCall` parameter. The executor wrote `call`, and the
+     post-write `clippy --fix` hook added the `_` prefix to silence the
+     unused-variable warning. The completion note says that
+     `dispatch_shells` needs the call "for the same reason" as the
+     others. That is false: it reads nothing from the call. Phase 05c
+     should drop the parameter (`route.rs` passes it).
+  2. `src/ai/tools/dispatch_tests.rs:368`: `every_tool_dispatches_under_its_own_name`
+     handles any non-`AiEvent::Tool` result with a blanket `continue`.
+     Rule 4 asked it to assert `AiEvent::Tool`. That rule cannot hold for
+     `run_terminal_command`, which yields `AiEvent::ToolCall`, so the spec
+     was at fault. Exempting that one tool by name would be tighter: as
+     written, any other tool that silently changed event shape would
+     escape the test.
+  3. Update Log accuracy:
+     - The test was not "written first (turn 6)". It was written at turns
+       18 and 35, and passed on the pre-change tree at turn 36, before the
+       first type edit at turn 54.
+     - The interim per-family passes are prose ("ok (1 passed)"), not
+       pasted output. The session log confirms each one: turns 90, 183,
+       230 and 338.
+     - Its first run on the pre-change tree, at turn 23, was red, because
+       the spec's `AiEvent::Tool` assertion failed on
+       `run_terminal_command`. The Update Log does not mention that red.
+  4. `CLAUDE.md:90` still introduces the dispatchers as "each
+     `dispatch(call, …)`", but `dispatch_runs` now takes only the
+     sub-enum.
+- **Calibration:** 379 turns, against "well under 200". There were no
+  loops, no reverts and no governor nudges. The time went as follows:
+  - **Edits.** There were 163 patch calls, 23 of which failed on a stale
+    `old_str` and needed a re-read. There were also 143 bash calls (mostly
+    `sed -n`/`grep` reads and about 25 `cargo test --no-run` iterations)
+    and 64 reads.
+  - **By stage:**
+
+    | Stage | Turns |
+    |---|---|
+    | Orientation | 1–17 |
+    | The new test, including the spec-caused red | 18–36 |
+    | RunLog | 37–90 (54 turns) |
+    | File | 91–183 (93 turns) |
+    | Schedule | 184–230 (47 turns) |
+    | Shell | 231–338 (108 turns) |
+    | Docs, gates and commit | 339–378 |
+
+    The cost was the roughly 90 construct and pattern sites, each patched
+    one at a time, and most of them in `pending.rs`'s test fixtures.
+    Test-only imports took about 30 turns of churn. There was a
+    `src/ai/tools/mod.rs` re-export, added and then removed (turns
+    154–159), and the `dispatch_open_shell.rs` harness imports
+    (297–337). A patch at turn 171 dropped a neighbouring `#[test]`,
+    which turn 172 restored. Shell's enum block went in at the wrong
+    place (turns 245–262).
+  - **For specs:** a refactor that touches about 90 sites should be
+    estimated at about 4 turns per site, not by the size of the diff. The
+    spec should also name which tool's event shape differs
+    (`run_terminal_command` → `AiEvent::ToolCall`) before it asks for an
+    assertion over every tool.
+
+The reviewer re-ran the gates independently on the final tree:
+- `cargo fmt --all -- --check` is clean.
+- `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings`
+  both exit 0.
+- `cargo test`: every binary is green, and there was no flake.
+  ```
+  test result: ok. 3284 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 138.94s
+  test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+  test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+  test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+  test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.40s
+  test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.29s
+  test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.44s
+  test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.91s
+  test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+  test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+  ```
+- `cargo test --lib -- --list 2>/dev/null | grep -c ': test$'` prints
+  3294, phase 05's 3293 plus 1. The lib passed count is 3284, against
+  phase 05's 3283.
+- The acceptance greps were each run once:
+  - the 17-variant grep prints nothing (exit 1);
+  - the route grep prints `4`;
+  - `bail!` prints `0` in each of the four files.
