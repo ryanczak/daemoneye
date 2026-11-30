@@ -1517,6 +1517,8 @@ fn foreground_prefers_the_newer_observation() {
 
 #[test]
 fn last_line_is_the_last_visible_non_empty_line() {
+    let _masking =
+        crate::util::UnpoisonExt::unwrap_or_log(crate::ai::filter::MASKING_TEST_LOCK.lock());
     crate::ai::filter::init_masking(&[]);
     // ANSI colour, a carriage-return overwrite and trailing blank lines.
     let raw = b"\x1b[01;32m$ \x1b[00mecho hi\r\n10%\r50%\r100% done\r\n\r\n\r\n";

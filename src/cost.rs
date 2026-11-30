@@ -472,6 +472,8 @@ mod emit_tests {
     #[test]
     fn emit_cost_logs_ai_cost_and_feeds_the_ledger() {
         let _guard = crate::test_home_guard();
+        let _masking =
+            crate::util::UnpoisonExt::unwrap_or_log(crate::ai::filter::MASKING_TEST_LOCK.lock());
         let tmp = tempfile::tempdir().unwrap();
         unsafe { std::env::set_var("HOME", tmp.path()) };
         crate::ai::filter::init_masking(&[]);

@@ -29,6 +29,13 @@ pub struct Masker {
 /// replaces the whole list on every call, so a reload can re-apply it.
 static PATTERNS: RwLock<Option<Masker>> = RwLock::new(None);
 
+/// Serialises the tests that replace the process-wide pattern set with
+/// `init_masking`. The lib-test binary runs its tests in parallel on one
+/// `PATTERNS`, so two tests that install different sets interleave and fail
+/// each other's assertions. Hold a guard for the whole test.
+#[cfg(test)]
+pub(crate) static MASKING_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 // Per-type redaction counters (lifetime of the daemon process).
 static REDACT_AWS_KEY: AtomicUsize = AtomicUsize::new(0);
 static REDACT_PRIVATE_KEY: AtomicUsize = AtomicUsize::new(0);
@@ -203,13 +210,20 @@ pub fn init_masking(extra_patterns: &[String]) {
 }
 
 /// The live pattern set: whatever `init_masking` installed last, or the
-/// built-ins alone when it has never run. The read lock is dropped before any
-/// replacement runs, because matching does no I/O and cannot block the writer.
+/// built-ins alone when it has never run.
+///
+/// The install uses double-checked locking: the second `None` check happens
+/// under the write lock, so an `init_masking(extras)` that lands between the
+/// read-side check and the write lock cannot be overwritten by the built-ins.
 fn patterns() -> std::sync::RwLockReadGuard<'static, Option<Masker>> {
-    // A never-initialised handle still masks with the built-ins, as the
-    // OnceLock's `get_or_init` did. `init_masking` is what installs extras.
-    if PATTERNS.read().unwrap_or_log().is_none() {
-        *PATTERNS.write().unwrap_or_log() = Some(compile_patterns(&[]));
+    if PATTERNS.read().unwrap_or_log().is_some() {
+        return PATTERNS.read().unwrap_or_log();
+    }
+    {
+        let mut guard = PATTERNS.write().unwrap_or_log();
+        if guard.is_none() {
+            *guard = Some(compile_patterns(&[]));
+        }
     }
     PATTERNS.read().unwrap_or_log()
 }
@@ -290,8 +304,8 @@ pub fn mask_json_value(v: &mut serde_json::Value) {
 #[cfg(test)]
 mod tests {
     use super::{
-        MASK_PATTERN_SCANS, REDACT_USER, compile_patterns, counter_for, mask_json_value,
-        mask_sensitive, replace_all_expanding,
+        MASK_PATTERN_SCANS, MASKING_TEST_LOCK, REDACT_USER, compile_patterns, counter_for,
+        mask_json_value, mask_sensitive, replace_all_expanding,
     };
     use std::cell::Cell;
     use std::sync::atomic::Ordering;
@@ -745,6 +759,7 @@ mod tests {
 
     #[test]
     fn json_secret_rule_keeps_its_key() {
+        let _masking = crate::util::UnpoisonExt::unwrap_or_log(MASKING_TEST_LOCK.lock());
         super::init_masking(&[]);
         let out = super::mask_sensitive(r#"{"password": "hunter2"}"#);
         assert_eq!(
@@ -770,13 +785,14 @@ mod tests {
 
 #[cfg(test)]
 mod reinit_tests {
-    use super::super::filter::{init_masking, mask_json_value, mask_sensitive};
+    use super::super::filter::{MASKING_TEST_LOCK, init_masking, mask_json_value, mask_sensitive};
 
     /// `init_masking` replaces the whole pattern set on every call, so a
     /// reload can add a user pattern that `mask_sensitive` then applies —
     /// the never-again-set-once behaviour the OnceLock had.
     #[test]
     fn masking_reinit_applies_a_new_extra_pattern() {
+        let _masking = crate::util::UnpoisonExt::unwrap_or_log(MASKING_TEST_LOCK.lock());
         const TOKEN: &str = "DEPROBE-00000000000000000000000000000099";
         let never = mask_sensitive(TOKEN);
         assert_eq!(
