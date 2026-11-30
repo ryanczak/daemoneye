@@ -1,5 +1,6 @@
 mod bg_shell;
 pub(crate) mod chat_sandbox;
+pub(crate) mod client;
 mod dispatch_artifacts;
 mod dispatch_background;
 mod dispatch_context;

@@ -1,7 +1,7 @@
 # Phase 06 — tool-client: a `ToolClient` trait carries the executor's prompts and feedback, starting with the command path
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 05c (done)
 **Estimated diff:** about +250 / −200 lines
@@ -160,6 +160,48 @@ in the Update Log before you edit it.
 - `CLAUDE.md` (the one row)
 - This doc, the milestone README's row 06, and `docs/dev/NEXT.md`.
 
+**Re-dispatch, 2026-11-30 (assist 1). Read this first.** The first run
+wrote `client.rs` and its test, and both are done: the test passes. Keep
+them, and do not rewrite them. That run then spent 60 turns reading
+without one edit, and the governor stopped it. This run works only from
+the compiler.
+- **Your first edit, before you read anything else,** is
+  `credential_round_trip` in `src/daemon/executor/shell_exec_auth.rs`.
+  Read only that function.
+  - Its `tx: &mut W, rx: &mut R` become `client: &mut C`, and its
+    `W`/`R` bounds become `C: super::client::ToolClient`.
+  - In its body, `send_response_split(tx, X)` becomes `client.send(X)`.
+  - `crate::ipc::read_bounded_line(rx, &mut cred_line, crate::ipc::MAX_IPC_MESSAGE_BYTES)`
+    becomes `client.read_reply(&mut cred_line)`.
+- Then run `cargo test --no-run`. Its three callers (in `drive_connect`
+  and `run_sudo_command`) still hold `tx`/`rx`, so pass them
+  `&mut super::client::StreamClient::new(tx, rx)`, and add `+ Send` to
+  those functions' `W`/`R` bounds if the compiler asks.
+- **Then one function per edit, in this order,** re-running
+  `cargo test --no-run` after each:
+  1. `drive_connect`;
+  2. `ensure_connected`;
+  3. `run_sudo_command`;
+  4. `run_in_shell_core`;
+  5. `run_in_shell_with_prompts`;
+  6. the five functions in `ghost_exec_helpers.rs`;
+  7. `refuse_foreground` and `run_background`.
+
+  Each time, the compiler names the callers to fix: wrap a caller that
+  holds halves, and give a test that passes `sink()`/`empty()`
+  `&mut NoClient` instead. Read a file only at the line the compiler
+  names.
+- **Do not read** these files; they are phases 06b and 06c:
+  - `src/daemon/executor/mod.rs` (except its `mod` lines);
+  - `src/daemon/stream/conversation_helpers.rs`;
+  - `src/daemon/ghost/turn_helpers.rs`;
+  - `src/daemon/utils/keepalive.rs`;
+  - `execute_tool_call`;
+  - `prompt_and_await_approval`;
+  - any dispatcher the compiler does not name.
+- **Until the first function uses the new types**, clippy reports them as
+  dead code. That goes away by itself. Do not add `#[allow]`.
+
 **How to work** (innermost first; each step compiles):
 1. **First edit by turn 6:** create `client.rs` with the trait, both
    types and the rule 5 test. Run `cargo test --lib no_client_discards_frames_and_reads_eof`
@@ -259,3 +301,29 @@ per call site. This phase has about 60, counting the test files.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-30 06:20 (started)
+
+Work has begun. Lib test count at phase 05c's final value: **3294**.
+
+Task breakdown:
+
+1. Create `src/daemon/executor/client.rs` with the `ToolClient` trait,
+   `StreamClient`, `NoClient`, and the `no_client_discards_frames_and_reads_eof`
+   test; wire `pub mod client;` into `executor/mod.rs`. Run the new test.
+2. Convert `shell_exec_auth.rs` (credential_round_trip, drive_connect,
+   run_sudo_command, ensure_connected); fix callers the compiler names.
+3. Convert `shell_exec.rs` (run_in_shell_with_prompts, run_in_shell_core);
+   fix callers.
+4. Convert `ghost_exec_helpers.rs` (five send-only functions); fix callers.
+5. Convert `ghost_exec.rs` (refuse_foreground, run_background); fix callers.
+6. Replace the production `sink()`/`empty()` pairs with `NoClient`
+   (ghost_remote.rs, ghost_sandbox.rs, ghost_exec.rs, ghost_exec_helpers.rs,
+   dispatch_foreground.rs ×2, shell_exec_auth.rs); update the two doc
+   comments that name `tokio::io::sink()`/`empty()`.
+7. Wrap the remaining half-holding callers (dispatch_foreground.rs,
+   dispatch_background.rs, route.rs, file_ops/ops.rs) in `StreamClient`.
+8. CLAUDE.md row for `client.rs`.
+9. Run acceptance-criteria commands once each on the final tree.
+10. Capture the four gates' output in an end-to-end verification Update Log
+    entry; commit.
