@@ -9,7 +9,9 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 08b, state-shells, not yet drafted.
+**Active phase:** M43 phase 08b, executor-shells
+([`phase-08b-executor-shells.md`](milestones/M43-architecture/phase-08b-executor-shells.md)),
+todo.
 Phase 08a2, contexts-carry-state
 ([`phase-08a2-contexts.md`](milestones/M43-architecture/phase-08a2-contexts.md)),
 is done (escalated: bounced once on
