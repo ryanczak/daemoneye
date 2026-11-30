@@ -125,7 +125,8 @@ Gemini's tool defs are generated from `TOOLS` by `render_gemini()`.
   `runbooks` and `file_edits`. A sixth, `ghost_commands`, applies to ghost
   runs.
 - **`[A]pprove for session`:** for terminal commands, it approves the
-  class for the rest of the session. For scripts, runbooks and file edits,
+  class for the rest of the session. On a `[hosts]` shell, it approves only
+  that host's commands. For scripts, runbooks and file edits,
   it approves only that one artifact. An `etc/config.toml` edit is never
   session-approved.
 - **`/approvals revoke`** (or `reset`) gates everything again, whatever the
