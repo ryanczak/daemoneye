@@ -6,14 +6,13 @@ mod tasks;
 use super::server::handle_client;
 use super::session::SessionStore;
 use super::utils::log_event;
-use super::{DAEMON_START, DaemonState, instance, ready};
+use super::{DaemonState, instance, ready};
 use crate::config::{Config, default_socket_path};
 use crate::scheduler::ScheduleStore;
 use anyhow::{Context, Result};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
 use tokio::net::UnixListener;
 
 use tasks::{
@@ -329,7 +328,7 @@ async fn bind_and_serve_ipc(state: Arc<DaemonState>, shutdown: Arc<AtomicBool>) 
 }
 
 pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
-    let started_at = *DAEMON_START.get_or_init(Instant::now);
+    let started_at = std::time::Instant::now();
     init_logging_and_stdio(&log_file)?;
 
     let _instance = match instance::InstanceLock::acquire(&crate::config::default_pid_path()) {

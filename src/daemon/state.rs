@@ -59,13 +59,30 @@ impl DaemonState {
     /// Construct a fresh, isolated `Arc<DaemonState>` for tests with no shared
     /// globals across instances.
     pub fn new_for_test(config: Config) -> Arc<Self> {
+        Self::new_for_test_with(
+            Arc::new(ConfigHandle::new(config)),
+            SessionStore::new(),
+            Arc::new(ScheduleStore::new_empty()),
+            Arc::new(Bus::new()),
+        )
+    }
+
+    /// Construct a fresh, isolated `Arc<DaemonState>` for tests that supply
+    /// their own config handle, sessions, schedule store and bus; every other
+    /// field is built fresh.
+    pub fn new_for_test_with(
+        config: Arc<ConfigHandle>,
+        sessions: SessionStore,
+        schedules: Arc<ScheduleStore>,
+        bus: Arc<Bus>,
+    ) -> Arc<Self> {
         Arc::new(Self {
-            config: Arc::new(ConfigHandle::new(config)),
-            sessions: SessionStore::new(),
+            config,
+            sessions,
             presence: PresenceRegistry::new(),
             shells: ShellRegistry::default(),
-            schedules: Arc::new(ScheduleStore::new_empty()),
-            bus: Arc::new(Bus::new()),
+            schedules,
+            bus,
             alerts: AlertRegistry::new(),
             metrics: Arc::new(DaemonMetrics::new()),
             started_at: Instant::now(),

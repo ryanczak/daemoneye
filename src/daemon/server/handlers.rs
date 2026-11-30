@@ -235,8 +235,9 @@ fn build_daemon_status(
     sessions: &SessionStore,
     schedule_count: usize,
     config: &Config,
+    started_at: std::time::Instant,
 ) -> Response {
-    let uptime_secs = crate::daemon::daemon_uptime_secs();
+    let uptime_secs = started_at.elapsed().as_secs();
     let pid = std::process::id();
     let sess = collect_session_status_summary(sessions);
     let webhook_url = format!(
@@ -323,18 +324,18 @@ fn build_daemon_status(
 
 pub(super) async fn handle_status<W>(
     tx: &mut W,
-    sessions: &SessionStore,
-    schedule_store: &ScheduleStore,
+    state: &crate::daemon::DaemonState,
     config: &Config,
 ) -> Result<()>
 where
     W: tokio::io::AsyncWriteExt + Unpin,
 {
-    let schedule_count = schedule_store.list().len();
+    let schedule_count = state.schedules.list().len();
     let status = tokio::task::spawn_blocking({
-        let sessions = sessions.clone();
+        let sessions = state.sessions.clone();
         let config = config.clone();
-        move || build_daemon_status(&sessions, schedule_count, &config)
+        let started_at = state.started_at;
+        move || build_daemon_status(&sessions, schedule_count, &config, started_at)
     })
     .await;
     let response = match status {
@@ -575,5 +576,42 @@ mod tests {
             ),
             other => panic!("expected Response::Error, got: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn status_uptime_comes_from_started_at() {
+        let mut config = Config::default();
+        config.webhook.port = 0;
+        let state = crate::daemon::DaemonState::new_for_test(config);
+        let with_history = crate::daemon::DaemonState {
+            config: state.config.clone(),
+            sessions: state.sessions.clone(),
+            presence: crate::daemon::session::PresenceRegistry::new(),
+            shells: Default::default(),
+            schedules: state.schedules.clone(),
+            bus: state.bus.clone(),
+            alerts: crate::webhook::alert_registry().clone(),
+            metrics: state.metrics.clone(),
+            started_at: state.started_at - std::time::Duration::from_secs(5),
+        };
+
+        let mut tx: Vec<u8> = Vec::new();
+        handle_status(&mut tx, &with_history, &state.config.current())
+            .await
+            .expect("handler runs");
+        let text = String::from_utf8(tx).expect("reply is utf-8");
+        let replies: Vec<Response> = text
+            .split('\n')
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).expect("each line parses as a Response"))
+            .collect();
+        let Response::DaemonStatus(status) = &replies[0] else {
+            panic!("expected Response::DaemonStatus, got: {replies:?}");
+        };
+        assert!(
+            status.uptime_secs >= 5,
+            "uptime must come from started_at (5s in the past), got {}",
+            status.uptime_secs
+        );
     }
 }

@@ -385,10 +385,12 @@ max_ghost_turns: 1
         daemoneye::bus::Severity::Warning,
     );
     let state = std::sync::Arc::new(WebhookState {
-        config: std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config.clone())),
-        sessions,
-        schedule_store,
-        bus: bus.clone(),
+        daemon: daemoneye::daemon::DaemonState::new_for_test_with(
+            std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config.clone())),
+            sessions,
+            schedule_store,
+            bus.clone(),
+        ),
         dedup: std::sync::Mutex::new(std::collections::HashMap::new()),
         rate_limit: std::sync::Mutex::new(std::collections::HashMap::new()),
         ip_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -646,10 +648,12 @@ ssh_target: e2e-host
         daemoneye::bus::Severity::Warning,
     );
     let state = std::sync::Arc::new(WebhookState {
-        config: std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config.clone())),
-        sessions,
-        schedule_store,
-        bus: bus.clone(),
+        daemon: daemoneye::daemon::DaemonState::new_for_test_with(
+            std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config.clone())),
+            sessions,
+            schedule_store,
+            bus.clone(),
+        ),
         dedup: std::sync::Mutex::new(std::collections::HashMap::new()),
         rate_limit: std::sync::Mutex::new(std::collections::HashMap::new()),
         ip_limits: std::sync::Mutex::new(std::collections::HashMap::new()),

@@ -216,7 +216,7 @@ where
             }
         },
         Request::Status => {
-            handle_status(tx, &state.sessions, &state.schedules, config).await?;
+            handle_status(tx, state, config).await?;
         }
         Request::ContainerStatus => handle_container_status(tx, config).await?,
         Request::ListSavedSessions => handle_list_saved_sessions(tx).await?,

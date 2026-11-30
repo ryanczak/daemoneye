@@ -2,22 +2,10 @@ use crate::config::default_socket_path;
 use crate::ipc::{Request, Response};
 pub use crate::util::UnpoisonExt;
 use std::future::Future;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-
-/// Timestamp of when `run_daemon` started. Initialised once at daemon startup.
-static DAEMON_START: OnceLock<Instant> = OnceLock::new();
-
-/// Returns the number of seconds since the daemon started, or 0 before init.
-pub fn daemon_uptime_secs() -> u64 {
-    DAEMON_START
-        .get()
-        .map(|t| t.elapsed().as_secs())
-        .unwrap_or(0)
-}
 
 pub mod auto_name;
 pub mod away_digest;

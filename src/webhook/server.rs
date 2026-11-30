@@ -13,7 +13,6 @@ use axum::{
 use serde_json::Value;
 
 use crate::config::Config;
-use crate::daemon::session::SessionStore;
 use crate::daemon::utils::UnpoisonExt;
 
 use super::*;
@@ -46,16 +45,15 @@ fn cap_alerts(alerts: Vec<InternalAlert>) -> (Vec<InternalAlert>, usize) {
 
 /// Shared state passed to every Axum handler.
 pub struct WebhookState {
-    /// The daemon's live config handle — the same `Arc` `run_daemon`
-    /// installs, so `daemoneye reload` reaches every reader here. Read it
-    /// through `current()` and take one snapshot per code path.
-    pub config: Arc<crate::config::ConfigHandle>,
-    pub sessions: SessionStore,
-    pub schedule_store: Arc<crate::scheduler::ScheduleStore>,
-    /// The notice bus the producers publish on. Production passes
-    /// [`crate::bus::global`]; a test passes [`crate::daemon::notice_sinks::test_bus`]
-    /// so its notices reach only its own sinks.
-    pub bus: Arc<crate::bus::Bus>,
+    /// The daemon's shared state: its live config handle (the same `Arc`
+    /// `run_daemon` installs, so `daemoneye reload` reaches every reader
+    /// here — read it through `current()` and take one snapshot per code
+    /// path), sessions, schedule store, and the notice bus the producers
+    /// publish on. Production passes the daemon's own `Arc`; a test passes
+    /// [`crate::daemon::DaemonState::new_for_test_with`], typically with
+    /// [`crate::daemon::notice_sinks::test_bus`] so its notices reach only
+    /// its own sinks.
+    pub daemon: Arc<crate::daemon::DaemonState>,
     /// Fingerprint → the latest status seen for it and when (seconds since
     /// UNIX epoch). A repeat is a duplicate only with the same status inside
     /// the window, so a status change is never one.
@@ -143,7 +141,7 @@ async fn handle_webhook(
         return StatusCode::TOO_MANY_REQUESTS;
     }
 
-    if !is_authorized(&state.config.current().webhook.secret, &headers) {
+    if !is_authorized(&state.daemon.config.current().webhook.secret, &headers) {
         log::warn!("Webhook: rejected request — invalid or missing Bearer token");
         crate::daemon::stats::record_webhook_rejected();
         crate::daemon::utils::log_event(
@@ -284,10 +282,7 @@ pub async fn serve(
     daemon: Arc<crate::daemon::DaemonState>,
 ) -> anyhow::Result<()> {
     let state = Arc::new(WebhookState {
-        config: Arc::clone(&daemon.config),
-        sessions: daemon.sessions.clone(),
-        schedule_store: Arc::clone(&daemon.schedules),
-        bus: Arc::clone(&daemon.bus),
+        daemon,
         dedup: Mutex::new(HashMap::new()),
         rate_limit: Mutex::new(HashMap::new()),
         ip_limits: Mutex::new(HashMap::new()),
@@ -319,6 +314,7 @@ pub async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::daemon::session::SessionStore;
 
     // ── Bearer token authentication ───────────────────────────────────────
 
@@ -582,10 +578,12 @@ mod tests {
 
     fn test_state() -> WebhookState {
         WebhookState {
-            config: std::sync::Arc::new(crate::config::ConfigHandle::new(Config::default())),
-            sessions: SessionStore::new(),
-            schedule_store: Arc::new(crate::scheduler::ScheduleStore::new_empty()),
-            bus: crate::bus::global().clone(),
+            daemon: crate::daemon::DaemonState::new_for_test_with(
+                Arc::new(crate::config::ConfigHandle::new(Config::default())),
+                SessionStore::new(),
+                Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+                crate::bus::global().clone(),
+            ),
             dedup: Mutex::new(HashMap::new()),
             rate_limit: Mutex::new(HashMap::new()),
             ip_limits: Mutex::new(HashMap::new()),
@@ -596,10 +594,12 @@ mod tests {
     /// through it. Same private-bus shape as [`test_state`].
     fn test_state_from(config: std::sync::Arc<crate::config::ConfigHandle>) -> WebhookState {
         WebhookState {
-            config,
-            sessions: SessionStore::new(),
-            schedule_store: Arc::new(crate::scheduler::ScheduleStore::new_empty()),
-            bus: crate::bus::global().clone(),
+            daemon: crate::daemon::DaemonState::new_for_test_with(
+                config,
+                SessionStore::new(),
+                Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+                crate::bus::global().clone(),
+            ),
             dedup: Mutex::new(HashMap::new()),
             rate_limit: Mutex::new(HashMap::new()),
             ip_limits: Mutex::new(HashMap::new()),
@@ -683,9 +683,65 @@ mod tests {
         handle.reload();
 
         assert!(
-            state.config.current().models.contains_key("late"),
+            state.daemon.config.current().models.contains_key("late"),
             "a reload must reach the webhook state's handle: {:?}",
-            state.config.current().models.keys().collect::<Vec<_>>()
+            state
+                .daemon
+                .config
+                .current()
+                .models
+                .keys()
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn webhook_state_reads_the_daemon_state_it_was_given() {
+        let sessions_a = SessionStore::new();
+        let sessions_b = SessionStore::new();
+        let state_a = WebhookState {
+            daemon: crate::daemon::DaemonState::new_for_test_with(
+                Arc::new(crate::config::ConfigHandle::new(Config::default())),
+                sessions_a.clone(),
+                Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+                crate::bus::global().clone(),
+            ),
+            dedup: Mutex::new(HashMap::new()),
+            rate_limit: Mutex::new(HashMap::new()),
+            ip_limits: Mutex::new(HashMap::new()),
+        };
+        let state_b = WebhookState {
+            daemon: crate::daemon::DaemonState::new_for_test_with(
+                Arc::new(crate::config::ConfigHandle::new(Config::default())),
+                sessions_b,
+                Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+                crate::bus::global().clone(),
+            ),
+            dedup: Mutex::new(HashMap::new()),
+            rate_limit: Mutex::new(HashMap::new()),
+            ip_limits: Mutex::new(HashMap::new()),
+        };
+
+        crate::daemon::session::with_sessions(&state_a.daemon.sessions, |store| {
+            store.insert(
+                "iso-sess".to_string(),
+                crate::daemon::session::SessionEntry::from_disk("iso-sess"),
+            );
+        });
+
+        let in_a = crate::daemon::session::with_sessions(&state_a.daemon.sessions, |store| {
+            store.contains_key("iso-sess")
+        });
+        assert!(
+            in_a,
+            "a session inserted through state_a's store must be visible through state_a.daemon.sessions"
+        );
+        let in_b = crate::daemon::session::with_sessions(&state_b.daemon.sessions, |store| {
+            store.contains_key("iso-sess")
+        });
+        assert!(
+            !in_b,
+            "a session inserted through state_a's store must not leak into state_b.daemon.sessions"
         );
     }
 }

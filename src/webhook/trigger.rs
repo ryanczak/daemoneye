@@ -20,7 +20,7 @@ const QUEUE_CAPACITY: usize = 256;
 /// task. Called once, right after the state is built — by `serve` in
 /// production and by the tests that drive the consumer directly.
 pub fn register_ghost_trigger(state: Arc<WebhookState>) {
-    let rx = state.bus.subscribe(
+    let rx = state.daemon.bus.subscribe(
         "ghost_trigger",
         crate::bus::Filter::default(),
         QUEUE_CAPACITY,
@@ -43,7 +43,7 @@ async fn ghost_trigger_task(
         ) {
             continue;
         }
-        if !state.config.current().webhook.auto_analyze {
+        if !state.daemon.config.current().webhook.auto_analyze {
             continue;
         }
         crate::webhook::process::maybe_analyze_alert(&notice, &state).await;
@@ -103,10 +103,12 @@ mod tests {
         let mut config = Config::default();
         config.webhook.auto_analyze = auto_analyze;
         Arc::new(WebhookState {
-            config: Arc::new(crate::config::ConfigHandle::new(config)),
-            sessions: SessionStore::new(),
-            schedule_store: Arc::new(crate::scheduler::ScheduleStore::new_empty()),
-            bus,
+            daemon: crate::daemon::DaemonState::new_for_test_with(
+                Arc::new(crate::config::ConfigHandle::new(config)),
+                SessionStore::new(),
+                Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+                bus,
+            ),
             dedup: Mutex::new(std::collections::HashMap::new()),
             rate_limit: Mutex::new(std::collections::HashMap::new()),
             ip_limits: Mutex::new(std::collections::HashMap::new()),
@@ -136,6 +138,7 @@ mod tests {
         let state_aoff = state(false);
         register_ghost_trigger(state_aoff.clone());
         state_aoff
+            .daemon
             .bus
             .publish(alert(Severity::Warning, "HighMemOff"));
         tokio::time::sleep(SETTLE).await;
@@ -152,11 +155,14 @@ mod tests {
         let state = state(true);
         register_ghost_trigger(state.clone());
         // An Info alert is below the analyze threshold.
-        state.bus.publish(alert(Severity::Info, "LowCPU"));
+        state.daemon.bus.publish(alert(Severity::Info, "LowCPU"));
         // An analysis notice must not trigger another analysis.
-        state.bus.publish(analysis(Severity::Warning, "HighCPU"));
+        state
+            .daemon
+            .bus
+            .publish(analysis(Severity::Warning, "HighCPU"));
         // A ghost notice is not an alert.
-        state.bus.publish(ghost("disk-full"));
+        state.daemon.bus.publish(ghost("disk-full"));
 
         // Nothing here leaves a rate_limit entry: each notice is dropped at
         // a gate before the analysis runs.
@@ -175,7 +181,10 @@ mod tests {
         let state = state(true);
         register_ghost_trigger(state.clone());
 
-        state.bus.publish(alert(Severity::Warning, "DiskFull"));
+        state
+            .daemon
+            .bus
+            .publish(alert(Severity::Warning, "DiskFull"));
 
         // The rate-limit entry is the analysis's first side effect: it is
         // written before the runbook lookup, so its presence proves the
@@ -197,7 +206,7 @@ mod tests {
     async fn analyze_rate_limit_drops_expired_names() {
         let state = state(true);
         let now = crate::webhook::process::now_secs_pub();
-        let window = state.config.current().webhook.dedup_window_secs;
+        let window = state.daemon.config.current().webhook.dedup_window_secs;
         {
             let mut rl = state.rate_limit.lock().unwrap_or_log();
             rl.insert("stale".to_string(), now - window - 1);

@@ -109,7 +109,7 @@ fn is_duplicate(
 
 pub async fn process_alert(alert: InternalAlert, state: Arc<WebhookState>) {
     crate::daemon::stats::record_webhook();
-    let config = state.config.current();
+    let config = state.daemon.config.current();
     let cfg = &config.webhook;
 
     // 1. Deduplication check: a duplicate is discarded here.
@@ -187,7 +187,7 @@ pub async fn process_alert(alert: InternalAlert, state: Arc<WebhookState>) {
     .body(body)
     .label("severity", &alert.severity)
     .label("kind", "alert");
-    let published = state.bus.publish(notice);
+    let published = state.daemon.bus.publish(notice);
 
     // 6. Analyze gate — the shared predicate the ghost-trigger consumer
     //    applies; the producer no longer calls the analysis. The config is
@@ -448,7 +448,7 @@ pub(crate) fn watchdog_message(alert_msg: &str) -> String {
 /// Run runbook-based AI analysis for the alert, rate-limited per alert name.
 pub(crate) async fn maybe_analyze_alert(notice: &crate::bus::Notice, state: &WebhookState) {
     // Rate limit: skip if we analysed the same alert_name within dedup_window_secs.
-    let config = state.config.current();
+    let config = state.daemon.config.current();
     {
         let mut rl = state.rate_limit.lock().unwrap_or_log();
         let now = now_secs();
@@ -543,7 +543,7 @@ pub(crate) async fn maybe_analyze_alert(notice: &crate::bus::Notice, state: &Web
             return;
         }
         let analysis = analysis_notice(notice, &wd.response);
-        state.bus.publish(analysis);
+        state.daemon.bus.publish(analysis);
     }
 }
 
@@ -555,21 +555,21 @@ fn spawn_webhook_ghost(
     rb: &crate::runbook::Runbook,
     state: &WebhookState,
 ) -> bool {
-    let snapshot = state.config.current();
+    let snapshot = state.daemon.config.current();
     let notices = spawn::WebhookNotices {
-        bus: &state.bus,
+        bus: &state.daemon.bus,
         alert_name,
     };
     let Some(slot) = spawn::reserve(&snapshot, &notices) else {
         return false;
     };
     log::info!("Webhook: triggering Ghost Shell for '{}'", alert_name);
-    let sessions = state.sessions.clone();
+    let sessions = state.daemon.sessions.clone();
     let alert_msg = alert_msg.to_string();
     let rb_clone = rb.clone();
-    let config_clone = state.config.current();
-    let schedule_store_clone = state.schedule_store.clone();
-    let bus = state.bus.clone();
+    let config_clone = state.daemon.config.current();
+    let schedule_store_clone = state.daemon.schedules.clone();
+    let bus = state.daemon.bus.clone();
 
     let _handle = tokio::spawn(async move {
         let merged_config = crate::agents::merge_runbook_ghost_config(&rb_clone);

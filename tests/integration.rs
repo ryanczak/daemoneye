@@ -757,10 +757,12 @@ fn webhook_alert_to_event_log() {
         daemoneye::bus::Severity::Warning,
     );
     let state = std::sync::Arc::new(WebhookState {
-        config: std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config)),
-        sessions,
-        schedule_store,
-        bus,
+        daemon: daemoneye::daemon::DaemonState::new_for_test_with(
+            std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config)),
+            sessions,
+            schedule_store,
+            bus,
+        ),
         dedup: std::sync::Mutex::new(std::collections::HashMap::new()),
         rate_limit: std::sync::Mutex::new(std::collections::HashMap::new()),
         ip_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -854,10 +856,12 @@ fn webhook_alert_below_threshold_is_not_injected() {
         daemoneye::bus::Severity::Warning,
     );
     let state = std::sync::Arc::new(WebhookState {
-        config: std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config)),
-        sessions: sessions.clone(),
-        schedule_store: std::sync::Arc::new(daemoneye::scheduler::ScheduleStore::new_empty()),
-        bus,
+        daemon: daemoneye::daemon::DaemonState::new_for_test_with(
+            std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config)),
+            sessions.clone(),
+            std::sync::Arc::new(daemoneye::scheduler::ScheduleStore::new_empty()),
+            bus,
+        ),
         dedup: std::sync::Mutex::new(std::collections::HashMap::new()),
         rate_limit: std::sync::Mutex::new(std::collections::HashMap::new()),
         ip_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -934,10 +938,12 @@ fn webhook_alert_at_threshold_is_injected() {
         daemoneye::bus::Severity::Warning,
     );
     let state = std::sync::Arc::new(WebhookState {
-        config: std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config)),
-        sessions: sessions.clone(),
-        schedule_store: std::sync::Arc::new(daemoneye::scheduler::ScheduleStore::new_empty()),
-        bus,
+        daemon: daemoneye::daemon::DaemonState::new_for_test_with(
+            std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config)),
+            sessions.clone(),
+            std::sync::Arc::new(daemoneye::scheduler::ScheduleStore::new_empty()),
+            bus,
+        ),
         dedup: std::sync::Mutex::new(std::collections::HashMap::new()),
         rate_limit: std::sync::Mutex::new(std::collections::HashMap::new()),
         ip_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -1022,10 +1028,12 @@ fn webhook_alert_below_threshold_is_recorded_active() {
         daemoneye::bus::Severity::Warning,
     );
     let state = std::sync::Arc::new(WebhookState {
-        config: std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config)),
-        sessions,
-        schedule_store: std::sync::Arc::new(daemoneye::scheduler::ScheduleStore::new_empty()),
-        bus,
+        daemon: daemoneye::daemon::DaemonState::new_for_test_with(
+            std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config)),
+            sessions,
+            std::sync::Arc::new(daemoneye::scheduler::ScheduleStore::new_empty()),
+            bus,
+        ),
         dedup: std::sync::Mutex::new(std::collections::HashMap::new()),
         rate_limit: std::sync::Mutex::new(std::collections::HashMap::new()),
         ip_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -1117,10 +1125,12 @@ fn webhook_alert_no_severity_is_below_threshold() {
         daemoneye::bus::Severity::Warning,
     );
     let state = std::sync::Arc::new(WebhookState {
-        config: std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config)),
-        sessions: sessions.clone(),
-        schedule_store,
-        bus,
+        daemon: daemoneye::daemon::DaemonState::new_for_test_with(
+            std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config)),
+            sessions.clone(),
+            schedule_store,
+            bus,
+        ),
         dedup: std::sync::Mutex::new(std::collections::HashMap::new()),
         rate_limit: std::sync::Mutex::new(std::collections::HashMap::new()),
         ip_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -1219,10 +1229,12 @@ fn webhook_alert_unrankable_severity_is_below_threshold() {
         daemoneye::bus::Severity::Warning,
     );
     let state = std::sync::Arc::new(WebhookState {
-        config: std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config)),
-        sessions: sessions.clone(),
-        schedule_store,
-        bus,
+        daemon: daemoneye::daemon::DaemonState::new_for_test_with(
+            std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config)),
+            sessions.clone(),
+            schedule_store,
+            bus,
+        ),
         dedup: std::sync::Mutex::new(std::collections::HashMap::new()),
         rate_limit: std::sync::Mutex::new(std::collections::HashMap::new()),
         ip_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -1311,10 +1323,12 @@ fn webhook_alert_below_threshold_discarded() {
         daemoneye::bus::Severity::Warning,
     );
     let state = std::sync::Arc::new(WebhookState {
-        config: std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config)),
-        sessions,
-        schedule_store,
-        bus,
+        daemon: daemoneye::daemon::DaemonState::new_for_test_with(
+            std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config)),
+            sessions,
+            schedule_store,
+            bus,
+        ),
         dedup: std::sync::Mutex::new(std::collections::HashMap::new()),
         rate_limit: std::sync::Mutex::new(std::collections::HashMap::new()),
         ip_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -1385,10 +1399,12 @@ fn webhook_alert_publishes_one_notice() {
 
     let config = daemoneye::config::Config::default();
     let state = std::sync::Arc::new(WebhookState {
-        config: std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config)),
-        sessions: daemoneye::daemon::session::SessionStore::default(),
-        schedule_store: Arc::new(daemoneye::scheduler::ScheduleStore::new_empty()),
-        bus,
+        daemon: daemoneye::daemon::DaemonState::new_for_test_with(
+            std::sync::Arc::new(daemoneye::config::ConfigHandle::new(config)),
+            daemoneye::daemon::session::SessionStore::default(),
+            Arc::new(daemoneye::scheduler::ScheduleStore::new_empty()),
+            bus,
+        ),
         dedup: std::sync::Mutex::new(std::collections::HashMap::new()),
         rate_limit: std::sync::Mutex::new(std::collections::HashMap::new()),
         ip_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -1470,12 +1486,14 @@ fn webhook_alert_without_sinks_reaches_no_history() {
     });
     let bus = Arc::new(daemoneye::bus::Bus::with_journal(|_| {}));
     let state = std::sync::Arc::new(WebhookState {
-        config: std::sync::Arc::new(daemoneye::config::ConfigHandle::new(
-            daemoneye::config::Config::default(),
-        )),
-        sessions: sessions.clone(),
-        schedule_store: Arc::new(daemoneye::scheduler::ScheduleStore::new_empty()),
-        bus,
+        daemon: daemoneye::daemon::DaemonState::new_for_test_with(
+            std::sync::Arc::new(daemoneye::config::ConfigHandle::new(
+                daemoneye::config::Config::default(),
+            )),
+            sessions.clone(),
+            Arc::new(daemoneye::scheduler::ScheduleStore::new_empty()),
+            bus,
+        ),
         dedup: std::sync::Mutex::new(std::collections::HashMap::new()),
         rate_limit: std::sync::Mutex::new(std::collections::HashMap::new()),
         ip_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -1552,12 +1570,14 @@ fn webhook_alert_unknown_severity_publishes_debug() {
         sink.lock().expect("journal").push(n.clone())
     }));
     let state = std::sync::Arc::new(WebhookState {
-        config: std::sync::Arc::new(daemoneye::config::ConfigHandle::new(
-            daemoneye::config::Config::default(),
-        )),
-        sessions: sessions.clone(),
-        schedule_store: Arc::new(daemoneye::scheduler::ScheduleStore::new_empty()),
-        bus,
+        daemon: daemoneye::daemon::DaemonState::new_for_test_with(
+            std::sync::Arc::new(daemoneye::config::ConfigHandle::new(
+                daemoneye::config::Config::default(),
+            )),
+            sessions.clone(),
+            Arc::new(daemoneye::scheduler::ScheduleStore::new_empty()),
+            bus,
+        ),
         dedup: std::sync::Mutex::new(std::collections::HashMap::new()),
         rate_limit: std::sync::Mutex::new(std::collections::HashMap::new()),
         ip_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -1650,12 +1670,14 @@ fn webhook_alert_error_severity_passes_warning_gate() {
         daemoneye::bus::Severity::Warning,
     );
     let state = std::sync::Arc::new(WebhookState {
-        config: std::sync::Arc::new(daemoneye::config::ConfigHandle::new(
-            daemoneye::config::Config::default(),
-        )),
-        sessions: sessions.clone(),
-        schedule_store: Arc::new(daemoneye::scheduler::ScheduleStore::new_empty()),
-        bus,
+        daemon: daemoneye::daemon::DaemonState::new_for_test_with(
+            std::sync::Arc::new(daemoneye::config::ConfigHandle::new(
+                daemoneye::config::Config::default(),
+            )),
+            sessions.clone(),
+            Arc::new(daemoneye::scheduler::ScheduleStore::new_empty()),
+            bus,
+        ),
         dedup: std::sync::Mutex::new(std::collections::HashMap::new()),
         rate_limit: std::sync::Mutex::new(std::collections::HashMap::new()),
         ip_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
