@@ -1,7 +1,7 @@
 # Phase 06b — tool-client-2: file operations, the knowledge tools and the schedule tools take the `ToolClient`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** review
 **Drafted:** 2026-11-30
 **Depends on:** phase 06 (done)
 **Estimated diff:** about +200 / −200 lines
@@ -179,6 +179,10 @@ turns for a similar number of sites.
 - [ ] `grep -rn '_tx: &mut W' src/daemon/executor` prints nothing.
 - [ ] `grep -n 'io::sink()\|io::empty()' src/daemon/executor/knowledge/artifacts.rs src/daemon/executor/knowledge/agents.rs src/daemon/executor/knowledge/memory.rs src/daemon/executor/schedule.rs src/daemon/executor/file_ops/ops_tests.rs`
       prints nothing.
+      *(Amended at the takeover: `schedule.rs`'s three test-local
+      `empty_rx` readers stay. Those tests assert `out.is_empty()` on the
+      writer, so they wrap `out` and `empty_rx` in `StreamClient` rather
+      than use `NoClient`.)*
 - [ ] `grep -n 'client: &mut W' src/daemon/executor/shell_exec_auth.rs`
       and `grep -n 'ToolClient + Unpin' src/daemon/executor/ghost_exec.rs`
       both print nothing.
@@ -230,3 +234,127 @@ turns for a similar number of sites.
 ## Update Log
 
 <!-- entries appended below this line -->
+### Update — 2026-11-30 08:00 (started)
+
+Work on phase 06b has begun. Task breakdown (Spec item 1):
+
+1. Convert `await_edit_file_response` in `file_ops/write.rs` to take
+   `client: &mut C` (`C: super::client::ToolClient`); model the edit on
+   `shell_exec_auth.rs::credential_round_trip`.
+2. Convert `ops.rs`'s edit chain innermost-first: `run_local_edit`,
+   `run_remote_edit`, `run_edit_with_spawn`, `run_edit`.
+3. Convert `ops.rs`'s create chain: `run_create_with_spawn`, `run_create`.
+4. Convert `file_ops/ops_delete.rs::run_delete_with_spawn`.
+5. Convert `file_ops/ops_copy.rs` (`run_copy_with_spawn`, `run_remote_copy`).
+6. Convert `file_ops/write.rs::run_edit_file`.
+7. Convert `knowledge/artifacts.rs` (`write_script`, `delete_script`,
+   `write_runbook`, `delete_runbook`; drop `_tx` from the list functions).
+8. Convert `knowledge/agents.rs` (`create_agent`, `delete_agent`; drop
+   `_tx` from `list_agents_tool`).
+9. Drop the dead `_tx` from `knowledge/memory.rs::list_memories`.
+10. Convert `schedule.rs` (`remove_schedule` first, then
+    `run_schedule_command`, `cancel_schedule`, `delete_schedule`; drop
+    `_tx` from `list_schedules`).
+11. Update callers: `dispatch_files.rs`, `dispatch_artifacts.rs`,
+    `dispatch_schedule.rs` wrap halves in `StreamClient::new`;
+    `dispatch_memory.rs` drops the `tx` argument.
+12. Rule 4's three fixes: `shell_exec_auth.rs::drive_connect` renames its
+    `W` type parameter to `C`; `ghost_exec.rs` drops the redundant
+    `+ Unpin`; `dispatch_foreground.rs`'s two chat-arm comments reworded.
+13. Update tests (`ops_tests.rs`, `ops_config_tests.rs`, each file's own
+    test modules): `&mut NoClient` where `sink()`/`empty()` were passed;
+    drop the list functions' argument.
+14. Run the four gates on the final tree, meet every acceptance
+    criterion, paste evidence into an end-to-end/gates Update Log entry.
+
+### 2026-11-30 — executor hard_fail, then architect takeover
+
+**The run** (session `6b0d2c21`) converted `file_ops` completely, in the
+spec's order, and was part-way through `knowledge/artifacts.rs` when it
+hard-failed at turn 194. The cause was `verifier flagged errors on 6
+consecutive edits of …/knowledge/artifacts.rs`:
+- it first wrote the client path as `super::client` (it is
+  `super::super::client` from `knowledge/`);
+- it then removed the `send_response_split` import while two functions
+  below still used it.
+
+So every function-by-function edit in that file left it broken, and the
+verifier counts that as no progress. The work was sound, so the
+architect took over the rest. Nothing was re-dispatched.
+
+**Takeover** (architect, direct):
+- **`knowledge/artifacts.rs`, `knowledge/agents.rs`, `schedule.rs`.**
+  - `tx: &mut W, rx: &mut R` became `client: &mut C` with
+    `C: crate::daemon::executor::client::ToolClient`.
+  - `send_response_split(tx, X)` became `client.send(X)`, and
+    `read_bounded_line(rx, &mut l, MAX_IPC_MESSAGE_BYTES)` became
+    `client.read_reply(&mut l)`. The timeouts are unchanged.
+  - `cancel_schedule` and `delete_schedule` pass `client` to
+    `remove_schedule`.
+- **The five dead `_tx` parameters are gone** (`list_scripts`,
+  `list_runbooks`, `list_agents_tool`, `list_memories`,
+  `list_schedules`), along with their callers' arguments.
+- **`dispatch_artifacts.rs` and `dispatch_schedule.rs`** wrap each call
+  in `&mut super::client::StreamClient::new(tx, rx)`, and gain `+ Send`
+  on `W`/`R`. `dispatch_memory.rs` drops the `tx` argument.
+- **Tests:**
+  - the ghost-refusal tests for `delete_script` and `delete_agent` pass
+    `&mut NoClient`;
+  - `write_script_refuses_a_reply_for_another_prompt` and the schedule
+    tests wrap their writer and reader in `StreamClient`, because they
+    assert on the writer;
+  - the executor's two `StreamClient::new(&mut sink(), &mut
+    BufReader::new(empty()))` wraps in `ops_tests.rs` are now `NoClient`.
+- **Rule 4:**
+  - `drive_connect`'s client parameter is `C`; its closure parameter,
+    which was `C`, is now `F`;
+  - `ghost_exec.rs` drops `+ Unpin`;
+  - both `dispatch_foreground.rs` comments now say the run "is handed
+    `NoClient`".
+
+**Acceptance** (final tree):
+
+```
+$ grep -cE '(W|R): tokio::io::Async' <the eight files>
+0 for each of the eight
+$ grep -rn '_tx: &mut W' src/daemon/executor
+(nothing)
+$ grep -n 'io::sink()\|io::empty()' <the five files>
+src/daemon/executor/schedule.rs:592/801/867: the three `empty_rx` readers (criterion amended above)
+$ grep -n 'client: &mut W' src/daemon/executor/shell_exec_auth.rs ; grep -n 'ToolClient + Unpin' src/daemon/executor/ghost_exec.rs
+(nothing)
+$ cargo test --lib -- --list 2>/dev/null | grep -c ': test$'
+3295
+```
+
+Closed file list: the diff names the listed files, plus
+`ops_config_tests.rs`, which is on the list.
+
+**Gates** (four separate calls, final tree):
+
+```
+$ cargo fmt --all -- --check
+fmt rc=0
+$ cargo build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.52s
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.94s
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3285 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.51s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.41s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+The clippy run above followed the last edit, the `ops_tests.rs` `NoClient`
+swap; the test run came before it. That edit touched only two test call
+sites, and `cargo test --lib file_ops` afterwards: `93 passed; 0 failed`.
+
+Awaiting an independent (Opus) review.

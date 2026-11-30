@@ -1,7 +1,6 @@
 use super::super::{ToolCallOutcome, USER_PROMPT_TIMEOUT, reply_approval};
 use super::{ArtifactCtx, track_artifact};
 use crate::daemon::utils::log_event;
-use crate::daemon::utils::send_response_split;
 use crate::ipc::Response;
 
 // ---------------------------------------------------------------------------
@@ -20,15 +19,13 @@ pub struct CreateAgentArgs<'a> {
     pub auto_approve_scripts: &'a [String],
 }
 
-pub async fn create_agent<W, R>(
+pub async fn create_agent<C>(
     args: CreateAgentArgs<'_>,
     artifact_ctx: &ArtifactCtx<'_>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufRead + Unpin,
+    C: crate::daemon::executor::client::ToolClient,
 {
     let CreateAgentArgs {
         id,
@@ -65,24 +62,18 @@ where
     })
     .unwrap_or_default();
 
-    send_response_split(
-        tx,
-        Response::ScriptWritePrompt {
+    client
+        .send(Response::ScriptWritePrompt {
             id: id.to_string(),
             script_name: format!("agents/{}", name),
             content: config_str.clone(),
             existing_content,
             agent: true,
-        },
-    )
-    .await?;
+        })
+        .await?;
 
     let mut line = Vec::new();
-    let read_result = tokio::time::timeout(
-        USER_PROMPT_TIMEOUT,
-        crate::ipc::read_bounded_line(rx, &mut line, crate::ipc::MAX_IPC_MESSAGE_BYTES),
-    )
-    .await;
+    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
     if matches!(read_result, Ok(Ok(0))) {
         return Err(anyhow::anyhow!("EOF"));
     }
@@ -166,10 +157,7 @@ pub fn read_agent(name: &str) -> String {
     }
 }
 
-pub async fn list_agents_tool<W>(_tx: &mut W) -> anyhow::Result<ToolCallOutcome>
-where
-    W: tokio::io::AsyncWriteExt + Unpin,
-{
+pub async fn list_agents_tool() -> anyhow::Result<ToolCallOutcome> {
     let agents = crate::agents::list_agents()?;
     let count = agents.len();
     if count == 0 {
@@ -189,39 +177,31 @@ where
     }
 }
 
-pub async fn delete_agent<W, R>(
+pub async fn delete_agent<C>(
     id: &str,
     name: &str,
     is_ghost: bool,
     session_id: Option<&str>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufRead + Unpin,
+    C: crate::daemon::executor::client::ToolClient,
 {
     if is_ghost {
         return Ok(ToolCallOutcome::Result(
             "Error: cannot delete agents in a Ghost Shell (requires user approval).".to_string(),
         ));
     }
-    send_response_split(
-        tx,
-        Response::ScriptDeletePrompt {
+    client
+        .send(Response::ScriptDeletePrompt {
             id: id.to_string(),
             script_name: format!("agent: {}", name),
             agent: true,
-        },
-    )
-    .await?;
+        })
+        .await?;
 
     let mut line = Vec::new();
-    let read_result = tokio::time::timeout(
-        USER_PROMPT_TIMEOUT,
-        crate::ipc::read_bounded_line(rx, &mut line, crate::ipc::MAX_IPC_MESSAGE_BYTES),
-    )
-    .await;
+    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
     if matches!(read_result, Ok(Ok(0))) {
         return Err(anyhow::anyhow!("EOF"));
     }
@@ -363,10 +343,7 @@ mod tests {
         let tmp = TmpHome::new();
         with_home(&tmp, || {
             let rt = tokio::runtime::Runtime::new().unwrap();
-            let out = rt.block_on(async {
-                let mut sink = tokio::io::sink();
-                list_agents_tool(&mut sink).await.unwrap()
-            });
+            let out = rt.block_on(async { list_agents_tool().await.unwrap() });
             match out {
                 ToolCallOutcome::Result(s) => {
                     assert!(s.contains("No agents defined"), "got: {s}")
@@ -385,11 +362,15 @@ mod tests {
     fn delete_agent_refuses_in_ghost_shell() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let out = rt.block_on(async {
-            let mut tx = tokio::io::sink();
-            let mut rx = tokio::io::BufReader::new(tokio::io::empty());
-            delete_agent("id1", "some-agent", true, None, &mut tx, &mut rx)
-                .await
-                .unwrap()
+            delete_agent(
+                "id1",
+                "some-agent",
+                true,
+                None,
+                &mut crate::daemon::executor::client::NoClient,
+            )
+            .await
+            .unwrap()
         });
         match out {
             ToolCallOutcome::Result(s) => {

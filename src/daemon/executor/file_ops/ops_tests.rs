@@ -1,5 +1,6 @@
 use super::*;
 use crate::daemon::executor::ToolCallOutcome;
+use crate::daemon::executor::client::StreamClient;
 use crate::daemon::executor::file_ops::run_in_host_shell;
 use crate::ipc::Request;
 use std::os::unix::fs::PermissionsExt as _;
@@ -395,8 +396,7 @@ async fn a_local_edit_keeps_the_files_mode() {
                 sudo: false,
             },
             Some("sess-09a"),
-            &mut tx,
-            &mut rx,
+            &mut StreamClient::new(&mut tx, &mut rx),
             Box::new(|_id| Box::pin(async { Ok(()) })),
         )
         .await
@@ -436,8 +436,7 @@ async fn a_remote_edit_keeps_the_files_mode() {
                 sudo: false,
             },
             Some("sess-09a"),
-            &mut tx,
-            &mut rx,
+            &mut StreamClient::new(&mut tx, &mut rx),
             Box::new(|id| Box::pin(spawn_in_process_host(id))),
         )
         .await
@@ -950,8 +949,7 @@ async fn a_remote_write_still_prompts_for_approval() {
         Some("approved only\n"),
         &crate::host::HostId::Named("web01".to_string()),
         Some("sess-1"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
     .await
@@ -1000,8 +998,7 @@ async fn the_local_write_path_is_unchanged() {
         Some("hello local\n"),
         &crate::host::HostId::Local,
         Some("sess-1"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
     )
     .await
     .unwrap_or_else(|e| panic!("run_create must not error: {e}"));
@@ -1039,8 +1036,7 @@ async fn create_on_a_named_host_runs_through_the_shell() {
         Some("through the shell\n"),
         &crate::host::HostId::Named("web01".to_string()),
         Some("sess-1"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
     .await
@@ -1077,8 +1073,7 @@ async fn delete_on_a_named_host_runs_through_the_shell() {
         probe.to_str().unwrap(),
         &crate::host::HostId::Named("web01".to_string()),
         Some("sess-1"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
     .await
@@ -1150,8 +1145,7 @@ async fn copy_on_a_named_host_reports_an_existing_destination_like_local() {
         Some(dst.to_str().unwrap()),
         &crate::host::HostId::Named("web01".to_string()),
         Some("sess-1"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
     .await
@@ -1189,8 +1183,7 @@ async fn copy_on_a_named_host_runs_through_the_shell() {
         Some(dst.to_str().unwrap()),
         &crate::host::HostId::Named("web01".to_string()),
         Some("sess-1"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
     .await
@@ -1237,8 +1230,7 @@ async fn edit_on_a_named_host_runs_through_the_shell() {
             sudo: false,
         },
         Some("sess-1"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
     .await
@@ -1276,8 +1268,7 @@ async fn a_failed_create_on_a_sentinel_path_is_an_error() {
         Some("new content\n"),
         &crate::host::HostId::Named("web01".to_string()),
         Some("sess-1"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
     .await
@@ -1310,8 +1301,7 @@ async fn a_failed_edit_on_a_sentinel_path_is_an_error() {
             sudo: false,
         },
         Some("sess-1"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
     .await
@@ -1342,8 +1332,7 @@ async fn a_remote_write_names_the_host_not_a_pane() {
         Some("host named\n"),
         &crate::host::HostId::Named("web01".to_string()),
         Some("sess-1"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(spawn_in_process_host(id))),
     )
     .await
@@ -1393,8 +1382,7 @@ async fn a_malformed_host_is_refused_by_edit_file() {
             policy: None,
             is_ghost: false,
         },
-        &mut tokio::io::sink(),
-        &mut tokio::io::BufReader::new(tokio::io::empty()),
+        &mut crate::daemon::executor::client::NoClient,
     )
     .await
     .unwrap_or_else(|e| panic!("run_edit_file must not error: {e}"));
@@ -1440,8 +1428,7 @@ async fn resolve_edit_host_consults_the_self_host_refusal() {
             policy: None,
             is_ghost: false,
         },
-        &mut tokio::io::sink(),
-        &mut tokio::io::BufReader::new(tokio::io::empty()),
+        &mut crate::daemon::executor::client::NoClient,
     )
     .await
     .unwrap_or_else(|e| panic!("run_edit_file must not error: {e}"));
@@ -1483,8 +1470,7 @@ async fn edit_file_on_pinky_end_to_end() {
         Some("wrote-through-daemoneye\n"),
         &crate::host::HostId::Named("pinky".to_string()),
         Some("live07b"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(crate::daemon::executor::knowledge::spawn_pinky_ssh(id))),
     )
     .await
@@ -1590,8 +1576,7 @@ async fn a_remote_edit_keeps_mode_on_pinky() {
             sudo: false,
         },
         Some("live09a"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(crate::daemon::executor::knowledge::spawn_pinky_ssh(id))),
     )
     .await
@@ -1675,8 +1660,7 @@ async fn a_local_edit_refuses_a_file_over_the_read_cap() {
                 sudo: false,
             },
             Some("sess-p6"),
-            &mut tx,
-            &mut rx,
+            &mut StreamClient::new(&mut tx, &mut rx),
             Box::new(|_id| Box::pin(async { Ok(()) })),
         ),
     )

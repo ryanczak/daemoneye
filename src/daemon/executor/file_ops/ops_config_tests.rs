@@ -3,6 +3,7 @@ use super::tests::{
 };
 use super::*;
 use crate::daemon::executor::ToolCallOutcome;
+use crate::daemon::executor::client::StreamClient;
 use crate::daemon::executor::file_ops::run_in_host_shell;
 use std::os::unix::fs::PermissionsExt as _;
 
@@ -66,8 +67,7 @@ async fn a_root_edit_on_a_host_answers_the_password_prompt() {
             sudo: true,
         },
         Some("sess-09b"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|_id| Box::pin(async { Ok(()) })),
     )
     .await
@@ -124,8 +124,7 @@ async fn an_unanswered_root_edit_leaves_the_file_unedited() {
             sudo: true,
         },
         Some("sess-09b"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|_id| Box::pin(async { Ok(()) })),
     )
     .await
@@ -172,8 +171,7 @@ async fn a_wrong_password_root_edit_leaves_the_file_unedited() {
             sudo: true,
         },
         Some("sess-09b"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|_id| Box::pin(async { Ok(()) })),
     )
     .await
@@ -222,8 +220,7 @@ async fn a_root_edit_needs_a_host_and_the_edit_operation() {
             policy: None,
             is_ghost: false,
         },
-        &mut out,
-        &mut tokio::io::BufReader::new(tokio::io::empty()),
+        &mut StreamClient::new(&mut out, &mut tokio::io::BufReader::new(tokio::io::empty())),
     )
     .await
     .expect("the local root edit is refused");
@@ -251,8 +248,7 @@ async fn a_root_edit_needs_a_host_and_the_edit_operation() {
             policy: None,
             is_ghost: false,
         },
-        &mut out,
-        &mut tokio::io::BufReader::new(tokio::io::empty()),
+        &mut StreamClient::new(&mut out, &mut tokio::io::BufReader::new(tokio::io::empty())),
     )
     .await
     .expect("the create root op is refused");
@@ -416,8 +412,7 @@ async fn a_root_edit_on_pinky_with_nobody_attached_fails_cleanly() {
             sudo: true,
         },
         Some("live09b"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|id| Box::pin(crate::daemon::executor::knowledge::spawn_pinky_ssh(id))),
     )
     .await
@@ -566,8 +561,10 @@ async fn edit_file_config_refuses_create_delete_copy_host_and_sudo() {
                 policy: None,
                 is_ghost: false,
             },
-            &mut tokio::io::sink(),
-            &mut tokio::io::BufReader::new(tokio::io::empty()),
+            &mut StreamClient::new(
+                &mut tokio::io::sink(),
+                &mut tokio::io::BufReader::new(tokio::io::empty()),
+            ),
         )
         .await
         .unwrap_or_else(|e| panic!("{out} must resolve: {e}"));
@@ -712,8 +709,10 @@ async fn edit_file_still_refuses_other_daemoneye_paths() {
                 policy: None,
                 is_ghost: false,
             },
-            &mut tokio::io::sink(),
-            &mut tokio::io::BufReader::new(tokio::io::empty()),
+            &mut StreamClient::new(
+                &mut tokio::io::sink(),
+                &mut tokio::io::BufReader::new(tokio::io::empty()),
+            ),
         )
         .await
         .unwrap_or_else(|e| panic!("{name} must resolve: {e}"));
@@ -749,8 +748,10 @@ async fn edit_file_config_refuses_an_unparseable_result_and_leaves_the_file() {
             policy: None,
             is_ghost: false,
         },
-        &mut tokio::io::sink(),
-        &mut tokio::io::BufReader::new(tokio::io::empty()),
+        &mut StreamClient::new(
+            &mut tokio::io::sink(),
+            &mut tokio::io::BufReader::new(tokio::io::empty()),
+        ),
     )
     .await
     .unwrap_or_else(|e| panic!("the refusal resolves: {e}"));
@@ -794,8 +795,10 @@ async fn edit_file_config_masked_placeholder_never_matches() {
             policy: None,
             is_ghost: false,
         },
-        &mut tokio::io::sink(),
-        &mut tokio::io::BufReader::new(tokio::io::empty()),
+        &mut StreamClient::new(
+            &mut tokio::io::sink(),
+            &mut tokio::io::BufReader::new(tokio::io::empty()),
+        ),
     )
     .await
     .unwrap_or_else(|e| panic!("the refusal resolves: {e}"));
@@ -828,8 +831,7 @@ async fn edit_file_config_prompt_is_masked_and_always_asked() {
             sudo: false,
         },
         Some("sess-20a"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|_id| Box::pin(async { Ok(()) })),
     )
     .await
@@ -884,8 +886,7 @@ async fn edit_file_ordinary_edit_prompt_is_not_masked() {
             sudo: false,
         },
         Some("sess-20a"),
-        &mut tx,
-        &mut rx,
+        &mut StreamClient::new(&mut tx, &mut rx),
         Box::new(|_id| Box::pin(async { Ok(()) })),
     )
     .await
@@ -1000,8 +1001,7 @@ async fn the_seeded_template_round_trips_through_a_config_edit() {
             policy: None,
             is_ghost: false,
         },
-        &mut sink_tx,
-        &mut sink_rx,
+        &mut StreamClient::new(&mut sink_tx, &mut sink_rx),
     )
     .await
     .unwrap_or_else(|e| panic!("the template edit resolves: {e}"));

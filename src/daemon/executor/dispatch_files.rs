@@ -103,8 +103,7 @@ where
                     policy: ghost_policy.as_ref(),
                     is_ghost,
                 },
-                tx,
-                rx,
+                &mut super::client::StreamClient::new(tx, rx),
             )
             .await
         }

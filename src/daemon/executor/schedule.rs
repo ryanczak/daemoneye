@@ -1,6 +1,5 @@
 use super::{ToolCallOutcome, USER_PROMPT_TIMEOUT, reply_approval};
 use crate::daemon::utils::log_event;
-use crate::daemon::utils::send_response_split;
 use crate::ipc::Response;
 use crate::scheduler::{ActionOn, JobStatus, ScheduleKind, ScheduleStore, ScheduledJob};
 use std::sync::Arc;
@@ -167,17 +166,15 @@ fn resolve_schedule_kind(
     }
 }
 
-pub(super) async fn run_schedule_command<W, R>(
+pub(super) async fn run_schedule_command<C>(
     args: ScheduleArgs<'_>,
     session_id: Option<&str>,
     is_ghost: bool,
     schedule_store: &Arc<ScheduleStore>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufRead + Unpin,
+    C: crate::daemon::executor::client::ToolClient,
 {
     let ScheduleArgs {
         call_id,
@@ -208,23 +205,17 @@ where
         ));
     }
 
-    send_response_split(
-        tx,
-        Response::ScheduleWritePrompt {
+    client
+        .send(Response::ScheduleWritePrompt {
             id: call_id.to_string(),
             name: name.to_string(),
             kind: kind.describe(),
             action: action.describe(),
-        },
-    )
-    .await?;
+        })
+        .await?;
 
     let mut line = Vec::new();
-    let read_result = tokio::time::timeout(
-        USER_PROMPT_TIMEOUT,
-        crate::ipc::read_bounded_line(rx, &mut line, crate::ipc::MAX_IPC_MESSAGE_BYTES),
-    )
-    .await;
+    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
     if matches!(read_result, Ok(Ok(0))) {
         return Err(anyhow::anyhow!("EOF"));
     }
@@ -278,13 +269,9 @@ where
     }
 }
 
-pub(super) async fn list_schedules<W>(
+pub(super) async fn list_schedules(
     schedule_store: &Arc<ScheduleStore>,
-    _tx: &mut W,
-) -> anyhow::Result<ToolCallOutcome>
-where
-    W: tokio::io::AsyncWriteExt + Unpin,
-{
+) -> anyhow::Result<ToolCallOutcome> {
     let jobs = schedule_store.list();
     let count = jobs.len();
     if count == 0 {
@@ -315,18 +302,16 @@ where
     Ok(ToolCallOutcome::Result(lines))
 }
 
-pub(super) async fn cancel_schedule<W, R>(
+pub(super) async fn cancel_schedule<C>(
     call_id: &str,
     job_id: &str,
     is_ghost: bool,
     schedule_store: &Arc<ScheduleStore>,
     session_id: Option<&str>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufRead + Unpin,
+    C: crate::daemon::executor::client::ToolClient,
 {
     remove_schedule(
         call_id,
@@ -335,24 +320,21 @@ where
         schedule_store,
         session_id,
         false,
-        tx,
-        rx,
+        client,
     )
     .await
 }
 
-pub(super) async fn delete_schedule<W, R>(
+pub(super) async fn delete_schedule<C>(
     call_id: &str,
     job_id: &str,
     is_ghost: bool,
     schedule_store: &Arc<ScheduleStore>,
     session_id: Option<&str>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufRead + Unpin,
+    C: crate::daemon::executor::client::ToolClient,
 {
     remove_schedule(
         call_id,
@@ -361,26 +343,23 @@ where
         schedule_store,
         session_id,
         true,
-        tx,
-        rx,
+        client,
     )
     .await
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn remove_schedule<W, R>(
+async fn remove_schedule<C>(
     call_id: &str,
     job_id: &str,
     is_ghost: bool,
     schedule_store: &Arc<ScheduleStore>,
     session_id: Option<&str>,
     delete: bool,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufRead + Unpin,
+    C: crate::daemon::executor::client::ToolClient,
 {
     let verb = if delete { "delete" } else { "cancel" };
     if is_ghost {
@@ -393,25 +372,19 @@ where
         return Ok(ToolCallOutcome::Result(format!("Job {} not found", job_id)));
     };
     let (name, kind, action) = (job.name.clone(), job.kind.describe(), job.action.describe());
-    send_response_split(
-        tx,
-        Response::ScheduleRemovePrompt {
+    client
+        .send(Response::ScheduleRemovePrompt {
             id: call_id.to_string(),
             job_id: job_id.to_string(),
             name,
             kind,
             action,
             delete,
-        },
-    )
-    .await?;
+        })
+        .await?;
 
     let mut line = Vec::new();
-    let read_result = tokio::time::timeout(
-        USER_PROMPT_TIMEOUT,
-        crate::ipc::read_bounded_line(rx, &mut line, crate::ipc::MAX_IPC_MESSAGE_BYTES),
-    )
-    .await;
+    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
     if matches!(read_result, Ok(Ok(0))) {
         return Err(anyhow::anyhow!("EOF"));
     }
@@ -635,8 +608,7 @@ mod tests {
             Some("sess-1"),
             false,
             &store,
-            &mut out,
-            &mut empty_rx,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
         )
         .await
         .expect("refusal returns Ok(ToolCallOutcome)");
@@ -664,8 +636,7 @@ mod tests {
             Some("sess-1"),
             false,
             &store,
-            &mut out,
-            &mut empty_rx,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
         )
         .await
         .expect("refusal returns Ok(ToolCallOutcome)");
@@ -719,8 +690,7 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
-            &mut out,
-            &mut rx,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
         .expect("denial returns Ok");
@@ -750,8 +720,7 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
-            &mut out,
-            &mut rx,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
         .expect("approval returns Ok");
@@ -778,8 +747,7 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
-            &mut out,
-            &mut rx,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
         .expect("denial returns Ok");
@@ -810,8 +778,7 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
-            &mut out,
-            &mut rx,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
         .expect("approval returns Ok");
@@ -839,8 +806,7 @@ mod tests {
                 true,
                 &store,
                 Some("sess-1"),
-                &mut out,
-                &mut empty_rx,
+                &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
             )
             .await
             .expect("ghost refusal returns Ok");
@@ -854,8 +820,7 @@ mod tests {
                 true,
                 &store,
                 Some("sess-1"),
-                &mut out,
-                &mut empty_rx,
+                &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
             )
             .await
             .expect("ghost refusal returns Ok");
@@ -884,8 +849,7 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
-            &mut out,
-            &mut rx,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
         )
         .await
         .expect("mismatched-id reply returns Ok");
@@ -907,8 +871,7 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
-            &mut out,
-            &mut empty_rx,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
         )
         .await
         .expect("unknown id returns Ok");
@@ -924,8 +887,7 @@ mod tests {
             false,
             &store,
             Some("sess-1"),
-            &mut out,
-            &mut empty_rx,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
         )
         .await
         .expect("unknown id returns Ok");

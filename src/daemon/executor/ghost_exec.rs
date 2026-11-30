@@ -59,7 +59,7 @@ pub(super) async fn run_background<C>(
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    C: super::client::ToolClient + Unpin,
+    C: super::client::ToolClient,
 {
     let SessionCtx {
         session_id,

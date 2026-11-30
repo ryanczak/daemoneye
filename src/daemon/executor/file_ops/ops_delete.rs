@@ -6,45 +6,40 @@ use super::*;
 // operation = "delete"
 // ---------------------------------------------------------------------------
 
-pub(in super::super) async fn run_delete<W, R>(
+pub(in super::super) async fn run_delete<C>(
     id: &str,
     path: &str,
     host: &crate::host::HostId,
     session_id: Option<&str>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    C: super::super::super::client::ToolClient,
 {
     let spawn = production_spawn_for(host);
-    run_delete_with_spawn(id, path, host, session_id, tx, rx, spawn).await
+    run_delete_with_spawn(id, path, host, session_id, client, spawn).await
 }
 
 /// `run_delete` with the spawn seam explicit — tests inject an in-process
 /// PTY host here instead of the production ssh spawn.
-pub(super) async fn run_delete_with_spawn<W, R>(
+pub(super) async fn run_delete_with_spawn<C>(
     id: &str,
     path: &str,
     host: &crate::host::HostId,
     session_id: Option<&str>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
     spawn: WriteSpawn,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    C: super::super::super::client::ToolClient,
 {
     // ── Host resolution: `Local` is the daemon host, `Named` a remote ──────
     match host {
         crate::host::HostId::Local => {}
         crate::host::HostId::Named(name) => {
             // We can't read the remote file locally, so show the path only.
-            send_response_split(
-                tx,
-                Response::EditFilePrompt {
+            client
+                .send(Response::EditFilePrompt {
                     id: id.to_string(),
                     path: format!("{} (remote via host {})", path, name),
                     operation: "delete".to_string(),
@@ -53,11 +48,10 @@ where
                     dest_path: None,
                     sudo: false,
                     always_asked: false,
-                },
-            )
-            .await?;
+                })
+                .await?;
 
-            if let Err(outcome) = super::super::write::await_edit_file_response(id, rx).await? {
+            if let Err(outcome) = super::super::write::await_edit_file_response(id, client).await? {
                 return Ok(outcome);
             }
             let safe_path = super::super::sq_escape(path);
@@ -109,9 +103,8 @@ where
         }
     };
 
-    send_response_split(
-        tx,
-        Response::EditFilePrompt {
+    client
+        .send(Response::EditFilePrompt {
             id: id.to_string(),
             path: path.to_string(),
             operation: "delete".to_string(),
@@ -120,11 +113,10 @@ where
             dest_path: None,
             sudo: false,
             always_asked: false,
-        },
-    )
-    .await?;
+        })
+        .await?;
 
-    if let Err(outcome) = super::super::write::await_edit_file_response(id, rx).await? {
+    if let Err(outcome) = super::super::write::await_edit_file_response(id, client).await? {
         return Ok(outcome);
     }
 

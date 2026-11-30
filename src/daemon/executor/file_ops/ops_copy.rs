@@ -6,21 +6,19 @@ use super::*;
 // operation = "copy"
 // ---------------------------------------------------------------------------
 
-pub(in super::super) async fn run_copy<W, R>(
+pub(in super::super) async fn run_copy<C>(
     id: &str,
     src_path: &str,
     dest_path: Option<&str>,
     host: &crate::host::HostId,
     session_id: Option<&str>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    C: super::super::super::client::ToolClient,
 {
     let spawn = production_spawn_for(host);
-    run_copy_with_spawn(id, src_path, dest_path, host, session_id, tx, rx, spawn).await
+    run_copy_with_spawn(id, src_path, dest_path, host, session_id, client, spawn).await
 }
 
 /// The one dest-exists message, shared by the local check (before the
@@ -36,19 +34,17 @@ pub(super) fn dest_exists_message(dest: &str) -> String {
 /// `run_copy` with the spawn seam explicit — tests inject an in-process PTY
 /// host here instead of the production ssh spawn.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn run_copy_with_spawn<W, R>(
+pub(super) async fn run_copy_with_spawn<C>(
     id: &str,
     src_path: &str,
     dest_path: Option<&str>,
     host: &crate::host::HostId,
     session_id: Option<&str>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
     spawn: WriteSpawn,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    C: super::super::super::client::ToolClient,
 {
     let dest = match dest_path {
         Some(d) if !d.is_empty() => d,
@@ -69,7 +65,7 @@ where
     match host {
         crate::host::HostId::Local => {}
         crate::host::HostId::Named(name) => {
-            return run_remote_copy(id, src_path, dest, host, name, session_id, tx, rx, spawn)
+            return run_remote_copy(id, src_path, dest, host, name, session_id, client, spawn)
                 .await;
         }
     }
@@ -110,9 +106,8 @@ where
         }
     };
 
-    send_response_split(
-        tx,
-        Response::EditFilePrompt {
+    client
+        .send(Response::EditFilePrompt {
             id: id.to_string(),
             path: src_path.to_string(),
             operation: "copy".to_string(),
@@ -121,11 +116,10 @@ where
             dest_path: Some(dest.to_string()),
             sudo: false,
             always_asked: false,
-        },
-    )
-    .await?;
+        })
+        .await?;
 
-    if let Err(outcome) = super::super::write::await_edit_file_response(id, rx).await? {
+    if let Err(outcome) = super::super::write::await_edit_file_response(id, client).await? {
         return Ok(outcome);
     }
 
@@ -139,24 +133,21 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn run_remote_copy<W, R>(
+async fn run_remote_copy<C>(
     id: &str,
     src_path: &str,
     dest: &str,
     host: &crate::host::HostId,
     name: &str,
     session_id: Option<&str>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
     spawn: WriteSpawn,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    C: super::super::super::client::ToolClient,
 {
-    send_response_split(
-        tx,
-        Response::EditFilePrompt {
+    client
+        .send(Response::EditFilePrompt {
             id: id.to_string(),
             path: format!("{} (remote via host {})", src_path, name),
             operation: "copy".to_string(),
@@ -165,11 +156,10 @@ where
             dest_path: Some(format!("{} (remote via host {})", dest, name)),
             sudo: false,
             always_asked: false,
-        },
-    )
-    .await?;
+        })
+        .await?;
 
-    if let Err(outcome) = super::super::write::await_edit_file_response(id, rx).await? {
+    if let Err(outcome) = super::super::write::await_edit_file_response(id, client).await? {
         return Ok(outcome);
     }
 

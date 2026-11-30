@@ -197,14 +197,10 @@ pub fn read_memory(key: &str, category: &str, namespaces: &[&str]) -> String {
     )
 }
 
-pub async fn list_memories<W>(
+pub async fn list_memories(
     category: Option<&str>,
     namespaces: &[&str],
-    _tx: &mut W,
-) -> anyhow::Result<ToolCallOutcome>
-where
-    W: tokio::io::AsyncWriteExt + Unpin,
-{
+) -> anyhow::Result<ToolCallOutcome> {
     let cat = match category {
         None => None,
         Some(s) => match crate::memory::MemoryCategory::from_str(s) {
@@ -367,10 +363,7 @@ mod tests {
         let tmp = TmpHome::new();
         with_home(&tmp, || {
             let rt = tokio::runtime::Runtime::new().unwrap();
-            let out = rt.block_on(async {
-                let mut sink = tokio::io::sink();
-                list_memories(None, &["global"], &mut sink).await.unwrap()
-            });
+            let out = rt.block_on(async { list_memories(None, &["global"]).await.unwrap() });
             match out {
                 ToolCallOutcome::Result(s) => {
                     assert_eq!(s, "No memory entries found.", "got: {s}")

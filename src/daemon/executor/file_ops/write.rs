@@ -130,16 +130,14 @@ fn validate_edit_file_request(
     Ok(host_id)
 }
 
-pub async fn run_edit_file<W, R>(
+pub async fn run_edit_file<C>(
     args: EditArgs<'_>,
     session_id: Option<&str>,
     ghost_ctx: GhostCtx<'_>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWrite + Unpin + Send,
-    R: tokio::io::AsyncBufRead + Unpin + Send,
+    C: super::super::client::ToolClient,
 {
     let host_id = match validate_edit_file_request(&args, ghost_ctx.is_ghost) {
         Ok(id) => id,
@@ -158,9 +156,9 @@ where
     } = args;
 
     match operation {
-        "create" => super::ops::run_create(id, path, content, &host_id, session_id, tx, rx).await,
-        "delete" => super::ops::run_delete(id, path, &host_id, session_id, tx, rx).await,
-        "copy" => super::ops::run_copy(id, path, dest_path, &host_id, session_id, tx, rx).await,
+        "create" => super::ops::run_create(id, path, content, &host_id, session_id, client).await,
+        "delete" => super::ops::run_delete(id, path, &host_id, session_id, client).await,
+        "copy" => super::ops::run_copy(id, path, dest_path, &host_id, session_id, client).await,
         _ => {
             let old =
                 match old_string {
@@ -181,8 +179,7 @@ where
                     sudo,
                 },
                 session_id,
-                tx,
-                rx,
+                client,
             )
             .await
         }
@@ -193,19 +190,15 @@ where
 // await_edit_file_response — shared response-await helper
 // ---------------------------------------------------------------------------
 
-pub(super) async fn await_edit_file_response<R>(
+pub(super) async fn await_edit_file_response<C>(
     id: &str,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<Result<bool, ToolCallOutcome>>
 where
-    R: tokio::io::AsyncBufRead + Unpin,
+    C: super::super::client::ToolClient,
 {
     let mut line = Vec::new();
-    let read_result = tokio::time::timeout(
-        USER_PROMPT_TIMEOUT,
-        crate::ipc::read_bounded_line(rx, &mut line, crate::ipc::MAX_IPC_MESSAGE_BYTES),
-    )
-    .await;
+    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
     if matches!(read_result, Ok(Ok(0))) {
         return Err(anyhow::anyhow!("EOF"));
     }
@@ -405,9 +398,11 @@ mod tests {
             tokio::io::repeat(b'a'),
             64 << 20,
         ));
+        let mut sink = tokio::io::sink();
+        let mut client = super::super::super::client::StreamClient::new(&mut sink, &mut rx);
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            await_edit_file_response("t-1", &mut rx),
+            await_edit_file_response("t-1", &mut client),
         )
         .await
         .expect("the reply is refused within 10 s, not read to the end");

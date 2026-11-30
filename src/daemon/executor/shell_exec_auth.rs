@@ -125,18 +125,18 @@ const CONNECT_POLL: Duration = Duration::from_millis(20);
 /// both `Permission denied` and a fresh prompt, so "denied before prompt"
 /// would abort a recoverable login.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn drive_connect<W, C>(
+pub(super) async fn drive_connect<C, F>(
     program: &str,
     argv: &[String],
-    connected: C,
+    connected: F,
     host_name: &str,
     prompt_id: &str,
-    client: &mut W,
+    client: &mut C,
     timeout: Duration,
 ) -> Result<(), String>
 where
-    W: super::super::client::ToolClient,
-    C: Fn() -> bool,
+    C: super::super::client::ToolClient,
+    F: Fn() -> bool,
 {
     let mut child = match crate::shell::PtyShell::spawn(program, argv, (24, 80)) {
         Ok(c) => c,

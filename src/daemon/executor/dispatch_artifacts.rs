@@ -14,39 +14,70 @@ pub(super) async fn dispatch<W, R>(
     artifact_ctx: &knowledge::ArtifactCtx<'_>,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    W: tokio::io::AsyncWriteExt + Unpin + Send,
+    R: tokio::io::AsyncBufReadExt + Unpin + Send,
 {
     let session_id = artifact_ctx.session_id;
     match call {
         ArtifactCall::WriteScript {
             script_name,
             content,
-        } => knowledge::write_script(id, script_name, content, artifact_ctx, tx, rx).await,
+        } => {
+            knowledge::write_script(
+                id,
+                script_name,
+                content,
+                artifact_ctx,
+                &mut super::client::StreamClient::new(tx, rx),
+            )
+            .await
+        }
 
-        ArtifactCall::ListScripts {} => knowledge::list_scripts(tx).await,
+        ArtifactCall::ListScripts {} => knowledge::list_scripts().await,
 
         ArtifactCall::ReadScript { script_name } => {
             Ok(ToolCallOutcome::Result(knowledge::read_script(script_name)))
         }
 
         ArtifactCall::DeleteScript { script_name } => {
-            knowledge::delete_script(id, script_name, is_ghost, session_id, tx, rx).await
+            knowledge::delete_script(
+                id,
+                script_name,
+                is_ghost,
+                session_id,
+                &mut super::client::StreamClient::new(tx, rx),
+            )
+            .await
         }
 
         ArtifactCall::WriteRunbook { name, content } => {
-            knowledge::write_runbook(id, name, content, artifact_ctx, tx, rx).await
+            knowledge::write_runbook(
+                id,
+                name,
+                content,
+                artifact_ctx,
+                &mut super::client::StreamClient::new(tx, rx),
+            )
+            .await
         }
 
         ArtifactCall::DeleteRunbook { name } => {
-            knowledge::delete_runbook(id, name, is_ghost, session_id, schedule_store, tx, rx).await
+            knowledge::delete_runbook(
+                id,
+                name,
+                is_ghost,
+                session_id,
+                schedule_store,
+                &mut super::client::StreamClient::new(tx, rx),
+            )
+            .await
         }
 
         ArtifactCall::ReadRunbook { name } => {
             Ok(ToolCallOutcome::Result(knowledge::read_runbook(name)))
         }
 
-        ArtifactCall::ListRunbooks {} => knowledge::list_runbooks(tx).await,
+        ArtifactCall::ListRunbooks {} => knowledge::list_runbooks().await,
 
         ArtifactCall::CreateAgent {
             name,
@@ -71,8 +102,7 @@ where
                     auto_approve_scripts,
                 },
                 artifact_ctx,
-                tx,
-                rx,
+                &mut super::client::StreamClient::new(tx, rx),
             )
             .await
         }
@@ -81,10 +111,17 @@ where
             Ok(ToolCallOutcome::Result(knowledge::read_agent(name)))
         }
 
-        ArtifactCall::ListAgents {} => knowledge::list_agents_tool(tx).await,
+        ArtifactCall::ListAgents {} => knowledge::list_agents_tool().await,
 
         ArtifactCall::DeleteAgent { name } => {
-            knowledge::delete_agent(id, name, is_ghost, session_id, tx, rx).await
+            knowledge::delete_agent(
+                id,
+                name,
+                is_ghost,
+                session_id,
+                &mut super::client::StreamClient::new(tx, rx),
+            )
+            .await
         }
     }
 }

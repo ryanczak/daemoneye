@@ -69,7 +69,7 @@ where
         }
 
         MemoryCall::ListMemories { category } => {
-            knowledge::list_memories(category.as_deref(), memory_namespaces, tx).await
+            knowledge::list_memories(category.as_deref(), memory_namespaces).await
         }
 
         MemoryCall::SearchRepository { query, kind } => {

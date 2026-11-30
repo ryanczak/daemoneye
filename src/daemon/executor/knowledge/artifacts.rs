@@ -1,7 +1,6 @@
 use super::super::{ToolCallOutcome, USER_PROMPT_TIMEOUT, reply_approval};
 use super::{ArtifactCtx, track_artifact};
 use crate::daemon::utils::log_event;
-use crate::daemon::utils::send_response_split;
 use crate::ipc::Response;
 use crate::scheduler::ScheduleStore;
 use crate::scripts;
@@ -11,17 +10,15 @@ use std::sync::Arc;
 // Scripts
 // ---------------------------------------------------------------------------
 
-pub async fn write_script<W, R>(
+pub async fn write_script<C>(
     id: &str,
     script_name: &str,
     content: &str,
     artifact_ctx: &ArtifactCtx<'_>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufRead + Unpin,
+    C: crate::daemon::executor::client::ToolClient,
 {
     if artifact_ctx.is_ghost {
         return Ok(ToolCallOutcome::Result(
@@ -29,24 +26,18 @@ where
         ));
     }
     let existing_content = scripts::read_script(script_name).ok();
-    send_response_split(
-        tx,
-        Response::ScriptWritePrompt {
+    client
+        .send(Response::ScriptWritePrompt {
             id: id.to_string(),
             script_name: script_name.to_string(),
             content: content.to_string(),
             existing_content,
             agent: false,
-        },
-    )
-    .await?;
+        })
+        .await?;
 
     let mut line = Vec::new();
-    let read_result = tokio::time::timeout(
-        USER_PROMPT_TIMEOUT,
-        crate::ipc::read_bounded_line(rx, &mut line, crate::ipc::MAX_IPC_MESSAGE_BYTES),
-    )
-    .await;
+    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
     if matches!(read_result, Ok(Ok(0))) {
         return Err(anyhow::anyhow!("EOF"));
     }
@@ -110,10 +101,7 @@ pub fn sudo_copy_note(
     }
 }
 
-pub async fn list_scripts<W>(_tx: &mut W) -> anyhow::Result<ToolCallOutcome>
-where
-    W: tokio::io::AsyncWriteExt + Unpin,
-{
+pub async fn list_scripts() -> anyhow::Result<ToolCallOutcome> {
     let script_list = scripts::list_scripts().unwrap_or_default();
     let count = script_list.len();
     Ok(ToolCallOutcome::Result(format!(
@@ -129,39 +117,31 @@ pub fn read_script(script_name: &str) -> String {
     }
 }
 
-pub async fn delete_script<W, R>(
+pub async fn delete_script<C>(
     id: &str,
     script_name: &str,
     is_ghost: bool,
     session_id: Option<&str>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufRead + Unpin,
+    C: crate::daemon::executor::client::ToolClient,
 {
     if is_ghost {
         return Ok(ToolCallOutcome::Result(
             "Error: cannot delete scripts in a Ghost Shell (requires user approval).".to_string(),
         ));
     }
-    send_response_split(
-        tx,
-        Response::ScriptDeletePrompt {
+    client
+        .send(Response::ScriptDeletePrompt {
             id: id.to_string(),
             script_name: script_name.to_string(),
             agent: false,
-        },
-    )
-    .await?;
+        })
+        .await?;
 
     let mut line = Vec::new();
-    let read_result = tokio::time::timeout(
-        USER_PROMPT_TIMEOUT,
-        crate::ipc::read_bounded_line(rx, &mut line, crate::ipc::MAX_IPC_MESSAGE_BYTES),
-    )
-    .await;
+    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
     if matches!(read_result, Ok(Ok(0))) {
         return Err(anyhow::anyhow!("EOF"));
     }
@@ -204,17 +184,15 @@ where
 // Runbooks
 // ---------------------------------------------------------------------------
 
-pub async fn write_runbook<W, R>(
+pub async fn write_runbook<C>(
     id: &str,
     name: &str,
     content: &str,
     artifact_ctx: &ArtifactCtx<'_>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufRead + Unpin,
+    C: crate::daemon::executor::client::ToolClient,
 {
     if artifact_ctx.is_ghost {
         return Ok(ToolCallOutcome::Result(
@@ -222,23 +200,17 @@ where
         ));
     }
     let existing_content = crate::runbook::load_runbook(name).ok().map(|rb| rb.content);
-    send_response_split(
-        tx,
-        Response::RunbookWritePrompt {
+    client
+        .send(Response::RunbookWritePrompt {
             id: id.to_string(),
             runbook_name: name.to_string(),
             content: content.to_string(),
             existing_content,
-        },
-    )
-    .await?;
+        })
+        .await?;
 
     let mut line = Vec::new();
-    let read_result = tokio::time::timeout(
-        USER_PROMPT_TIMEOUT,
-        crate::ipc::read_bounded_line(rx, &mut line, crate::ipc::MAX_IPC_MESSAGE_BYTES),
-    )
-    .await;
+    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
     if matches!(read_result, Ok(Ok(0))) {
         return Err(anyhow::anyhow!("EOF"));
     }
@@ -284,18 +256,16 @@ where
     }
 }
 
-pub async fn delete_runbook<W, R>(
+pub async fn delete_runbook<C>(
     id: &str,
     name: &str,
     is_ghost: bool,
     session_id: Option<&str>,
     schedule_store: &Arc<ScheduleStore>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufRead + Unpin,
+    C: crate::daemon::executor::client::ToolClient,
 {
     let active_jobs: Vec<String> = schedule_store
         .list()
@@ -309,22 +279,16 @@ where
             "Error: cannot delete runbooks in a Ghost Shell (requires user approval).".to_string(),
         ));
     }
-    send_response_split(
-        tx,
-        Response::RunbookDeletePrompt {
+    client
+        .send(Response::RunbookDeletePrompt {
             id: id.to_string(),
             runbook_name: name.to_string(),
             active_jobs,
-        },
-    )
-    .await?;
+        })
+        .await?;
 
     let mut line = Vec::new();
-    let read_result = tokio::time::timeout(
-        USER_PROMPT_TIMEOUT,
-        crate::ipc::read_bounded_line(rx, &mut line, crate::ipc::MAX_IPC_MESSAGE_BYTES),
-    )
-    .await;
+    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
     if matches!(read_result, Ok(Ok(0))) {
         return Err(anyhow::anyhow!("EOF"));
     }
@@ -370,10 +334,7 @@ pub fn read_runbook(name: &str) -> String {
     }
 }
 
-pub async fn list_runbooks<W>(_tx: &mut W) -> anyhow::Result<ToolCallOutcome>
-where
-    W: tokio::io::AsyncWriteExt + Unpin,
-{
+pub async fn list_runbooks() -> anyhow::Result<ToolCallOutcome> {
     let items = crate::runbook::list_runbooks().unwrap_or_default();
     let count = items.len();
     Ok(ToolCallOutcome::Result(format!(
@@ -423,7 +384,9 @@ mod tests {
         .expect("reply serialises");
         let mut reader =
             tokio::io::BufReader::new(std::io::Cursor::new(format!("{reply}\n").into_bytes()));
-        let outcome = write_script("c1", "x.sh", "echo hi", &ctx, &mut Vec::new(), &mut reader)
+        let mut out = Vec::new();
+        let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
+        let outcome = write_script("c1", "x.sh", "echo hi", &ctx, &mut client)
             .await
             .expect("mismatched-id reply returns Ok");
         let ToolCallOutcome::Result(msg) = outcome else {
@@ -495,10 +458,7 @@ mod tests {
         let tmp = TmpHome::new();
         with_home(&tmp, || {
             let rt = tokio::runtime::Runtime::new().unwrap();
-            let out = rt.block_on(async {
-                let mut sink = tokio::io::sink();
-                list_scripts(&mut sink).await.unwrap()
-            });
+            let out = rt.block_on(async { list_scripts().await.unwrap() });
             match out {
                 ToolCallOutcome::Result(s) => {
                     assert!(s.contains("0 script(s)"), "got: {s}")
@@ -518,10 +478,7 @@ mod tests {
         let tmp = TmpHome::new();
         with_home(&tmp, || {
             let rt = tokio::runtime::Runtime::new().unwrap();
-            let out = rt.block_on(async {
-                let mut sink = tokio::io::sink();
-                list_runbooks(&mut sink).await.unwrap()
-            });
+            let out = rt.block_on(async { list_runbooks().await.unwrap() });
             match out {
                 ToolCallOutcome::Result(s) => {
                     assert!(s.contains("0 runbook(s)"), "got: {s}")
@@ -540,11 +497,15 @@ mod tests {
     fn delete_script_refuses_in_ghost_shell() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let out = rt.block_on(async {
-            let mut tx = tokio::io::sink();
-            let mut rx = tokio::io::BufReader::new(tokio::io::empty());
-            delete_script("id1", "some-script", true, None, &mut tx, &mut rx)
-                .await
-                .unwrap()
+            delete_script(
+                "id1",
+                "some-script",
+                true,
+                None,
+                &mut crate::daemon::executor::client::NoClient,
+            )
+            .await
+            .unwrap()
         });
         match out {
             ToolCallOutcome::Result(s) => {

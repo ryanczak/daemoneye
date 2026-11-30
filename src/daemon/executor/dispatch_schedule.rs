@@ -14,8 +14,8 @@ pub(super) async fn dispatch<W, R>(
     schedule_store: &Arc<ScheduleStore>,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    W: tokio::io::AsyncWriteExt + Unpin + Send,
+    R: tokio::io::AsyncBufReadExt + Unpin + Send,
 {
     let call_id = &call.id;
     match schedule {
@@ -47,13 +47,12 @@ where
                 session_id,
                 is_ghost,
                 schedule_store,
-                tx,
-                rx,
+                &mut super::client::StreamClient::new(tx, rx),
             )
             .await
         }
 
-        ScheduleCall::ListSchedules { .. } => schedule::list_schedules(schedule_store, tx).await,
+        ScheduleCall::ListSchedules { .. } => schedule::list_schedules(schedule_store).await,
 
         ScheduleCall::CancelSchedule { job_id, .. } => {
             schedule::cancel_schedule(
@@ -62,8 +61,7 @@ where
                 is_ghost,
                 schedule_store,
                 session_id,
-                tx,
-                rx,
+                &mut super::client::StreamClient::new(tx, rx),
             )
             .await
         }
@@ -75,8 +73,7 @@ where
                 is_ghost,
                 schedule_store,
                 session_id,
-                tx,
-                rx,
+                &mut super::client::StreamClient::new(tx, rx),
             )
             .await
         }

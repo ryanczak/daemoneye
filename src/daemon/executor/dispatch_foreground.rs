@@ -326,9 +326,9 @@ where
                 .await
             } else {
                 // Non-sudo: the run never touches the transport (`prompts:
-                // None`), so the client is a ghost's `NoClient` and the real
-                // writer stays free for the keepalive ticks — a long command
-                // no longer runs silent past the client's silence budget.
+                // None`), so it is handed `NoClient` and the real writer
+                // stays free for the keepalive ticks — a long command no
+                // longer runs silent past the client's silence budget.
                 crate::daemon::utils::with_keepalive(
                     tx,
                     shell_exec::run_in_shell_with_prompts(
@@ -474,9 +474,9 @@ where
         .await
     } else {
         // Non-sudo: the run never touches the transport (`prompts: None`), so
-        // a ghost's `NoClient` stands in and the real writer stays free
-        // for the keepalive ticks — a long command no longer runs silent past
-        // the client's silence budget.
+        // it is handed `NoClient` and the real writer stays free for the
+        // keepalive ticks — a long command no longer runs silent past the
+        // client's silence budget.
         crate::daemon::utils::with_keepalive(
             tx,
             shell_exec::run_in_shell_with_prompts(

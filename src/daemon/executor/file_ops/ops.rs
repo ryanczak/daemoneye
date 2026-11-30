@@ -1,5 +1,4 @@
 use super::super::ToolCallOutcome;
-use crate::daemon::utils::send_response_split;
 use crate::ipc::Response;
 use crate::shell::Owner;
 
@@ -137,52 +136,46 @@ fn root_edit_error_text(path: &str, host: &str, e: &anyhow::Error) -> String {
     }
 }
 
-pub(super) async fn run_edit<W, R>(
+pub(super) async fn run_edit<C>(
     args: RunEditArgs<'_>,
     session_id: Option<&str>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWrite + Unpin + Send,
-    R: tokio::io::AsyncBufRead + Unpin + Send,
+    C: super::super::client::ToolClient,
 {
     let spawn = production_spawn_for(args.host);
-    run_edit_with_spawn(args, session_id, tx, rx, spawn).await
+    run_edit_with_spawn(args, session_id, client, spawn).await
 }
 
 /// `run_edit` with the spawn seam explicit — tests inject an in-process PTY
 /// host here instead of the production ssh spawn.
-pub(super) async fn run_edit_with_spawn<W, R>(
+pub(super) async fn run_edit_with_spawn<C>(
     args: RunEditArgs<'_>,
     session_id: Option<&str>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
     spawn: WriteSpawn,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWrite + Unpin + Send,
-    R: tokio::io::AsyncBufRead + Unpin + Send,
+    C: super::super::client::ToolClient,
 {
     match args.host {
-        crate::host::HostId::Local => run_local_edit(args, session_id, tx, rx).await,
+        crate::host::HostId::Local => run_local_edit(args, session_id, client).await,
         crate::host::HostId::Named(name) => {
-            run_remote_edit(&args, name, session_id, tx, rx, spawn).await
+            run_remote_edit(&args, name, session_id, client, spawn).await
         }
     }
 }
 
-async fn run_remote_edit<W, R>(
+async fn run_remote_edit<C>(
     args: &RunEditArgs<'_>,
     name: &str,
     session_id: Option<&str>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
     spawn: WriteSpawn,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWrite + Unpin + Send,
-    R: tokio::io::AsyncBufRead + Unpin + Send,
+    C: super::super::client::ToolClient,
 {
     let &RunEditArgs {
         id,
@@ -197,9 +190,8 @@ where
     } else {
         format!("{} (remote via host {})", path, name)
     };
-    send_response_split(
-        tx,
-        Response::EditFilePrompt {
+    client
+        .send(Response::EditFilePrompt {
             id: id.to_string(),
             path: prompt_path,
             operation: "edit".to_string(),
@@ -208,11 +200,10 @@ where
             dest_path: None,
             sudo,
             always_asked: false,
-        },
-    )
-    .await?;
+        })
+        .await?;
 
-    if let Err(outcome) = super::write::await_edit_file_response(id, rx).await? {
+    if let Err(outcome) = super::write::await_edit_file_response(id, client).await? {
         return Ok(outcome);
     }
 
@@ -229,7 +220,7 @@ where
             None,
             Some(REMOTE_WRITE_TIMEOUT_SECS),
             id,
-            &mut super::super::client::StreamClient::new(tx, rx),
+            client,
             host.clone(),
             spawn,
         )
@@ -294,15 +285,13 @@ where
     .await)
 }
 
-async fn run_local_edit<W, R>(
+async fn run_local_edit<C>(
     args: RunEditArgs<'_>,
     session_id: Option<&str>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    C: super::super::client::ToolClient,
 {
     let RunEditArgs {
         id,
@@ -363,9 +352,8 @@ where
             s.to_string()
         }
     };
-    send_response_split(
-        tx,
-        Response::EditFilePrompt {
+    client
+        .send(Response::EditFilePrompt {
             id: id.to_string(),
             path: path.to_string(),
             operation: "edit".to_string(),
@@ -374,11 +362,10 @@ where
             dest_path: None,
             sudo: false,
             always_asked: is_config,
-        },
-    )
-    .await?;
+        })
+        .await?;
 
-    if let Err(outcome) = super::write::await_edit_file_response(id, rx).await? {
+    if let Err(outcome) = super::write::await_edit_file_response(id, client).await? {
         return Ok(outcome);
     }
 
@@ -529,39 +516,35 @@ fn build_remote_create_cmd(path: &str, content: &str) -> String {
     )
 }
 
-pub(super) async fn run_create<W, R>(
+pub(super) async fn run_create<C>(
     id: &str,
     path: &str,
     content: Option<&str>,
     host: &crate::host::HostId,
     session_id: Option<&str>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    C: super::super::client::ToolClient,
 {
     let spawn = production_spawn_for(host);
-    run_create_with_spawn(id, path, content, host, session_id, tx, rx, spawn).await
+    run_create_with_spawn(id, path, content, host, session_id, client, spawn).await
 }
 
 /// `run_create` with the spawn seam explicit — tests inject an in-process
 /// PTY host here instead of the production ssh spawn.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn run_create_with_spawn<W, R>(
+pub(super) async fn run_create_with_spawn<C>(
     id: &str,
     path: &str,
     content: Option<&str>,
     host: &crate::host::HostId,
     session_id: Option<&str>,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
     spawn: WriteSpawn,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    C: super::super::client::ToolClient,
 {
     let content = match content {
         Some(c) => c,
@@ -576,9 +559,8 @@ where
     match host {
         crate::host::HostId::Local => {}
         crate::host::HostId::Named(name) => {
-            send_response_split(
-                tx,
-                Response::EditFilePrompt {
+            client
+                .send(Response::EditFilePrompt {
                     id: id.to_string(),
                     path: format!("{} (remote via host {})", path, name),
                     operation: "create".to_string(),
@@ -587,11 +569,10 @@ where
                     dest_path: None,
                     sudo: false,
                     always_asked: false,
-                },
-            )
-            .await?;
+                })
+                .await?;
 
-            if let Err(outcome) = super::write::await_edit_file_response(id, rx).await? {
+            if let Err(outcome) = super::write::await_edit_file_response(id, client).await? {
                 return Ok(outcome);
             }
             return Ok(execute_remote_host_write(
@@ -628,9 +609,8 @@ where
         )));
     }
 
-    send_response_split(
-        tx,
-        Response::EditFilePrompt {
+    client
+        .send(Response::EditFilePrompt {
             id: id.to_string(),
             path: path.to_string(),
             operation: "create".to_string(),
@@ -639,11 +619,10 @@ where
             dest_path: None,
             sudo: false,
             always_asked: false,
-        },
-    )
-    .await?;
+        })
+        .await?;
 
-    if let Err(outcome) = super::write::await_edit_file_response(id, rx).await? {
+    if let Err(outcome) = super::write::await_edit_file_response(id, client).await? {
         return Ok(outcome);
     }
 
