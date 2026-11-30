@@ -1,7 +1,7 @@
 # Phase 08a — webhook-state: `WebhookState` carries the daemon's `Arc<DaemonState>`; `DAEMON_START` folds into `started_at`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** in-progress (bounced at review — [bug-08a-1](bugs/bug-08a-1.md))
 **Drafted:** 2026-11-30
 **Depends on:** phase 09a (done); the PE's 08 decisions (2026-11-30)
 **Estimated diff:** about ±250 lines across `src/webhook/`, `src/daemon/`,
@@ -171,6 +171,17 @@ Update Log before you edit it.
       1. paste it;
       2. re-run it by its exact name, and paste the result;
       3. run `cargo test --bins --tests` once, and paste that.
+- [ ] **bug-08a-1 (1): the isolation test fails when the constructor drops
+      the store it is given.** In `DaemonState::new_for_test_with`
+      (`src/daemon/state.rs`), change `sessions,` to
+      `sessions: { let _ = sessions; SessionStore::new() },`, then run
+      `cargo test --lib webhook_state_reads_the_daemon_state_it_was_given 2>&1 | grep -E '^test result:'`.
+      It prints `FAILED. 0 passed; 1 failed`. Paste that line, then
+      restore the line with the edit tool. On the current tree, the
+      mutated run prints `ok. 1 passed`.
+- [ ] **bug-08a-1 (2):** `grep -c 'started_at' CLAUDE.md` prints `1` or
+      more. It prints `0` on the current tree. Add nothing else to
+      CLAUDE.md.
 - [ ] **Paste only runs you made.**
 
 ## Spec
@@ -547,3 +558,45 @@ kill: (-2784885): No such process
 **Commit:** 86b9c7c36c04491dd649222ecde943e9eb292390
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-30 (bounced: bug-08a-1)
+
+- **Verdict:** bounced, one major defect:
+  [bug-08a-1](bugs/bug-08a-1.md).
+  - `webhook_state_reads_the_daemon_state_it_was_given` writes and reads
+    through `state_a.daemon.sessions`, so it stays green when
+    `new_for_test_with` drops the `sessions` it is given. So do the
+    integration, isolation and `--lib webhook` suites. This was checked by
+    mutation at review.
+  - CLAUDE.md lost the `DAEMON_START` section, but no line says that
+    uptime comes from `DaemonState.started_at`.
+  - Two new acceptance criteria above cover the fix. Both fail on the
+    current tree.
+- **Code (rules 1–3):** correct.
+  - `WebhookState` holds `daemon: Arc<DaemonState>`, and `serve` stores
+    the `Arc` with no copies.
+  - Every webhook reader goes through `state.daemon`.
+  - The 15 test constructions keep their own parts.
+  - `DAEMON_START` and `daemon_uptime_secs` are gone, and `handle_status`
+    reads `state.started_at`.
+  - `status_uptime_comes_from_started_at` backdates `started_at` by 5 s,
+    so it would fail if uptime came from anywhere else.
+  - `tests/layering.rs` is green with no new allowlist line.
+- **`86b9c7c3` (seven `discard_test_alert` calls, header trim):**
+  legitimate.
+  - It touches tests only and removes no assertion.
+  - The leak predates the phase. It reproduces under load (8 parallel
+    loops × 40 runs of the integration binary):
+    - pre-phase `32cb1725`: 2/320 failures;
+    - refactor-only `2543befc`: 10/320;
+    - `86b9c7c3`: 0/320.
+  - The failures are always `attach_sends_session_counters_after_ok` or
+    `a_second_connection_gets_session_counters_at_attach` receiving a
+    leaked `AlertState`.
+- **The mid-phase "external revert":** this was the `lint_fix` post-write
+  hook (`cargo clippy --fix`, lib only) stripping a test-only import. It
+  was not a host process.
+- **Gates (review re-run on `e38abb75`):**
+  - `fmt --check`, `build` and `clippy -D warnings` all exit 0.
+  - `cargo test`: lib 3291 passed / 10 ignored; integration 45; isolation
+    13; layering 10; every binary `ok`.

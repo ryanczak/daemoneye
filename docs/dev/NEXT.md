@@ -11,7 +11,7 @@ M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
 **Active phase:** M43 phase 08a, webhook-state
 ([`phase-08a-webhook-state.md`](milestones/M43-architecture/phase-08a-webhook-state.md)),
-in-progress. Phase 09a (the layering gate) is done; the order is 08a–08e, then
+in-progress, bounced at review ([bug-08a-1](milestones/M43-architecture/bugs/bug-08a-1.md)). Phase 09a (the layering gate) is done; the order is 08a–08e, then
 09b–09g (PE decisions 2026-11-30).
 Phase 07b, ghost-lifecycle
 ([`phase-07b-ghost-lifecycle.md`](milestones/M43-architecture/phase-07b-ghost-lifecycle.md)),
