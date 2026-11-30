@@ -130,8 +130,9 @@ pub enum ToolCallOutcome {
     /// tool error.
     UserMessage(String),
     /// A ghost shell session was created and is ready to run its turn loop.
-    /// The caller (`handle_client` or `trigger_ghost_turn`) must `tokio::spawn`
-    /// `trigger_ghost_turn` for the returned session ID.
+    /// The chat consumer (`handle_client`) `tokio::spawn`s
+    /// `trigger_ghost_turn` for the returned session ID; a ghost caller
+    /// (`execute_ghost_tool_batch`) awaits the turn inline instead.
     SpawnGhostSession {
         session_id: String,
         runbook_name: String,

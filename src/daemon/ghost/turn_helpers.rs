@@ -484,7 +484,7 @@ pub(super) async fn execute_ghost_tool_batch(
             }
             crate::daemon::executor::ToolCallOutcome::SpawnGhostSession {
                 session_id: ghost_sid,
-                runbook_name: _,
+                runbook_name,
                 tool_result,
                 job_id: _,
             } => {
@@ -492,6 +492,8 @@ pub(super) async fn execute_ghost_tool_batch(
                 let store2 = Arc::clone(schedule_store);
                 let config2 = config.clone();
                 let notices = spawn::NestedSpawnNotices {
+                    bus: crate::bus::global(),
+                    runbook_name,
                     session_id: session_id.to_string(),
                     turn,
                 };

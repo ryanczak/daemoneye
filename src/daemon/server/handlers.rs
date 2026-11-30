@@ -385,9 +385,12 @@ where
 /// `Response::Error` carrying the reason and returns; none aborts the
 /// connection. The client surfaces it and exits non-zero.
 ///
-/// On success the reply goes out **before** the first AI turn is spawned:
-/// `trigger_ghost_turn` runs a whole AI loop and the client is waiting for
-/// its `Ok`, so the reply must not sit behind it.
+/// Once the session has started, the replies are sent, the first AI turn is
+/// spawned regardless of whether the sends succeed (the turn releases the
+/// concurrency slot, so a failed send must not leave it held), and the first
+/// send error, if any, is returned. The reply going out **before** the turn
+/// is spawned is about not waiting on the turn: `trigger_ghost_turn` runs a
+/// whole AI loop and the client is waiting for its `Ok`.
 pub(super) async fn handle_resume_run<W>(
     tx: &mut W,
     sessions: &SessionStore,
@@ -415,7 +418,11 @@ where
             return send_response_split(tx, Response::Error(format!("resume: {e}"))).await;
         }
     };
-    let notices = spawn::ResumeNotices;
+    let notices = spawn::ResumeNotices {
+        bus: crate::bus::global(),
+        run_id: id.to_string(),
+        runbook_name: plan.runbook.clone(),
+    };
     let Some(slot) = spawn::reserve(config, &notices) else {
         return send_response_split(
             tx,
@@ -452,28 +459,40 @@ where
         "resume of run {id} started ghost session {sid} (runbook: {})",
         plan.runbook
     );
-    send_response_split(
-        tx,
+    let replies = vec![
         Response::SystemMsg(format!(
             "Resumed run {id} as ghost session {sid} (runbook: {}). First turn is starting.",
             plan.runbook
         )),
-    )
-    .await?;
-    send_response_split(tx, Response::Ok).await?;
+        Response::Ok,
+    ];
     let schedule_store = Arc::clone(schedule_store);
     let sessions = sessions.clone();
     let config = config.clone();
-    tokio::spawn(async move {
-        let _ = spawn::run_turn(
-            &sid,
-            &sessions,
-            &config,
-            &schedule_store,
-            &spawn::ResumeNotices,
-        )
-        .await;
-    });
+    let turn_notices = spawn::ResumeNotices {
+        bus: crate::bus::global(),
+        run_id: id.to_string(),
+        runbook_name: plan.runbook.clone(),
+    };
+    let turn = async move {
+        let _ = spawn::run_turn(&sid, &sessions, &config, &schedule_store, &turn_notices).await;
+    };
+    reply_then_run(tx, replies, turn).await
+}
+
+/// Send the resume replies, then spawn the turn.
+async fn reply_then_run<W, F>(tx: &mut W, replies: Vec<Response>, turn: F) -> anyhow::Result<()>
+where
+    W: tokio::io::AsyncWriteExt + Unpin,
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    for reply in replies {
+        if let Err(e) = send_response_split(tx, reply).await {
+            tokio::spawn(turn);
+            return Err(e);
+        }
+    }
+    tokio::spawn(turn);
     Ok(())
 }
 
@@ -481,6 +500,49 @@ where
 mod tests {
     use super::*;
     use crate::ipc::Response;
+
+    /// A writer whose every write fails — the "client went away" case.
+    struct BrokenWriter;
+    impl tokio::io::AsyncWrite for BrokenWriter {
+        fn poll_write(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            _buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            std::task::Poll::Ready(Err(std::io::Error::other("client went away")))
+        }
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_resume_whose_reply_fails_still_runs_its_turn() {
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+        let turn = async move {
+            let _ = done_tx.send(());
+        };
+        let result = reply_then_run(&mut BrokenWriter, vec![Response::Ok, Response::Ok], turn)
+            .await
+            .expect_err("a failed write is an error");
+        assert!(
+            result.to_string().contains("client went away"),
+            "the send error must name the write failure: {result}"
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(5), done_rx)
+            .await
+            .expect("the turn must still run within 5s")
+            .expect("the turn's signal fires");
+    }
 
     #[tokio::test]
     async fn a_resume_with_a_bad_run_id_replies_one_error() {

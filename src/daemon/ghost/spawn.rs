@@ -240,12 +240,63 @@ impl SpawnNotices for ScheduledNotices<'_> {
     }
 }
 
-/// The resume path: no notices today, only the turn-error log line.
-pub(crate) struct ResumeNotices;
+/// The resume path: publishes on the resume run's bus (production passes
+/// `crate::bus::global()`; tests inject a private bus), named after the
+/// runbook; its turn failure keeps the log line.
+pub(crate) struct ResumeNotices<'a> {
+    pub bus: &'a crate::bus::Bus,
+    pub run_id: String,
+    pub runbook_name: String,
+}
 
-impl SpawnNotices for ResumeNotices {
-    fn failed(&self, session_id: &str, _session_log: &str, error: &anyhow::Error) {
+impl SpawnNotices for ResumeNotices<'_> {
+    fn skipped(&self, _max: usize) {
+        publish_ghost_event(
+            self.bus,
+            GhostEvent::Skipped,
+            &self.runbook_name,
+            &format!(
+                "[Ghost Shell Skipped] Resumed run {} skipped — concurrency limit reached",
+                self.run_id
+            ),
+        );
+    }
+
+    fn started(&self, session_id: &str, session_log: &str) {
+        publish_ghost_event(
+            self.bus,
+            GhostEvent::Started,
+            &self.runbook_name,
+            &format!(
+                "[Ghost Shell Started] Resumed run {} as ghost session {} — session log: {}",
+                self.run_id, session_id, session_log
+            ),
+        );
+    }
+
+    fn completed(&self, _session_id: &str, session_log: &str) {
+        publish_ghost_event(
+            self.bus,
+            GhostEvent::Completed,
+            &self.runbook_name,
+            &format!(
+                "[Ghost Shell Completed] Resumed run {} finished — session log: {}",
+                self.run_id, session_log
+            ),
+        );
+    }
+
+    fn failed(&self, session_id: &str, session_log: &str, error: &anyhow::Error) {
         log::error!("resumed ghost turn failed for {session_id}: {error}");
+        publish_ghost_event(
+            self.bus,
+            GhostEvent::Failed,
+            &self.runbook_name,
+            &format!(
+                "[Ghost Shell Failed] Resumed run {} error: {} — session log: {}",
+                self.run_id, error, session_log
+            ),
+        );
     }
 }
 
@@ -266,6 +317,18 @@ pub(crate) struct ToolNotices<'a> {
 }
 
 impl SpawnNotices for ToolNotices<'_> {
+    fn skipped(&self, _max: usize) {
+        publish_ghost_event(
+            self.bus,
+            GhostEvent::Skipped,
+            &self.runbook_name,
+            &format!(
+                "[Ghost Shell Skipped] AI-requested ghost shell skipped for runbook: {} — concurrency limit reached",
+                self.runbook_name
+            ),
+        );
+    }
+
     fn started(&self, _session_id: &str, _session_log: &str) {
         publish_ghost_event(
             self.bus,
@@ -317,14 +380,26 @@ impl SpawnNotices for ChatSpawnNotices<'_> {
     }
 }
 
-/// The tool's nested-ghost consumer: no publishes, only the log pair.
-pub(crate) struct NestedSpawnNotices {
+/// The tool's nested-ghost consumer: publishes the same Completed/Failed
+/// titles as the chat consumer (the same tool, a different consumer), keeps
+/// the `ghost_error` log pair, and names its skipped/started silent.
+pub(crate) struct NestedSpawnNotices<'a> {
+    pub bus: &'a crate::bus::Bus,
+    pub runbook_name: String,
     pub session_id: String,
     pub turn: usize,
 }
 
-impl SpawnNotices for NestedSpawnNotices {
-    fn failed(&self, ghost_sid: &str, _session_log: &str, error: &anyhow::Error) {
+impl SpawnNotices for NestedSpawnNotices<'_> {
+    fn completed(&self, session_id: &str, session_log: &str) {
+        ChatSpawnNotices {
+            bus: self.bus,
+            runbook_name: self.runbook_name.clone(),
+        }
+        .completed(session_id, session_log);
+    }
+
+    fn failed(&self, ghost_sid: &str, session_log: &str, error: &anyhow::Error) {
         log::error!("nested SpawnGhost failed for {}: {}", ghost_sid, error);
         crate::daemon::utils::log_event(
             "ghost_error",
@@ -334,6 +409,11 @@ impl SpawnNotices for NestedSpawnNotices {
                 "error": format!("nested SpawnGhost failed for {ghost_sid}: {error}"),
             }),
         );
+        ChatSpawnNotices {
+            bus: self.bus,
+            runbook_name: self.runbook_name.clone(),
+        }
+        .failed(ghost_sid, session_log, error);
     }
 }
 
@@ -344,7 +424,7 @@ mod tests {
     use std::sync::Mutex;
 
     #[test]
-    fn each_paths_notices_keep_their_kind_name_and_text() {
+    fn each_paths_notices_name_kind_and_text() {
         let (_guard, _tmp) = crate::test_home();
         let bus = Bus::new();
         let seen: Arc<Mutex<Vec<Notice>>> = Arc::new(Mutex::new(Vec::new()));
@@ -466,21 +546,78 @@ mod tests {
             n.title,
             "[Ghost Shell Failed] Scheduled job 'nightly' error: exit 1 — session log: /tmp/s.jsonl"
         );
+        // Resume: all four moments publish.
+        ResumeNotices {
+            bus: &bus,
+            run_id: "r-1".to_string(),
+            runbook_name: "rotate-logs".to_string(),
+        }
+        .skipped(3);
+        let n = last(&seen, 9, "resume skipped");
+        assert_eq!(n.name, "rotate-logs");
+        assert_eq!(n.labels.get("kind").map(String::as_str), Some("skipped"));
+        assert_eq!(
+            n.title,
+            "[Ghost Shell Skipped] Resumed run r-1 skipped — concurrency limit reached"
+        );
 
-        // Resume: nothing publishes.
-        ResumeNotices.skipped(3);
-        ResumeNotices.started("g-1", session_log);
-        ResumeNotices.completed("g-1", session_log);
-        ResumeNotices.failed("g-1", session_log, &error);
-        last(&seen, 8, "resume silence");
+        ResumeNotices {
+            bus: &bus,
+            run_id: "r-1".to_string(),
+            runbook_name: "rotate-logs".to_string(),
+        }
+        .started("g-1", session_log);
+        let n = last(&seen, 10, "resume started");
+        assert_eq!(n.name, "rotate-logs");
+        assert_eq!(n.labels.get("kind").map(String::as_str), Some("started"));
+        assert_eq!(
+            n.title,
+            "[Ghost Shell Started] Resumed run r-1 as ghost session g-1 — session log: /tmp/s.jsonl"
+        );
 
-        // Tool: only Started publishes.
+        ResumeNotices {
+            bus: &bus,
+            run_id: "r-1".to_string(),
+            runbook_name: "rotate-logs".to_string(),
+        }
+        .completed("g-1", session_log);
+        let n = last(&seen, 11, "resume completed");
+        assert_eq!(n.name, "rotate-logs");
+        assert_eq!(n.labels.get("kind").map(String::as_str), Some("completed"));
+        assert_eq!(
+            n.title,
+            "[Ghost Shell Completed] Resumed run r-1 finished — session log: /tmp/s.jsonl"
+        );
+
+        ResumeNotices {
+            bus: &bus,
+            run_id: "r-1".to_string(),
+            runbook_name: "rotate-logs".to_string(),
+        }
+        .failed("g-1", session_log, &error);
+        let n = last(&seen, 12, "resume failed");
+        assert_eq!(n.name, "rotate-logs");
+        assert_eq!(n.labels.get("kind").map(String::as_str), Some("failed"));
+        assert_eq!(
+            n.title,
+            "[Ghost Shell Failed] Resumed run r-1 error: exit 1 — session log: /tmp/s.jsonl"
+        );
+
+        // Tool: Skipped and Started publish; Completed/Failed stay silent
+        // (their consumers report them).
         ToolNotices {
             bus: &bus,
             runbook_name: "rotate-logs".to_string(),
             job_id: "j-1".to_string(),
         }
         .skipped(3);
+        let n = last(&seen, 13, "tool skipped");
+        assert_eq!(n.name, "rotate-logs");
+        assert_eq!(n.labels.get("kind").map(String::as_str), Some("skipped"));
+        assert_eq!(
+            n.title,
+            "[Ghost Shell Skipped] AI-requested ghost shell skipped for runbook: rotate-logs — concurrency limit reached"
+        );
         ToolNotices {
             bus: &bus,
             runbook_name: "rotate-logs".to_string(),
@@ -493,14 +630,14 @@ mod tests {
             job_id: "j-1".to_string(),
         }
         .failed("g-1", session_log, &error);
-        last(&seen, 8, "tool skipped/completed/failed silence");
+        last(&seen, 13, "tool completed/failed silence");
         ToolNotices {
             bus: &bus,
             runbook_name: "rotate-logs".to_string(),
             job_id: "j-1".to_string(),
         }
         .started("g-1", session_log);
-        let n = last(&seen, 9, "tool started");
+        let n = last(&seen, 14, "tool started");
         assert_eq!(n.name, "rotate-logs");
         assert_eq!(n.labels.get("kind").map(String::as_str), Some("started"));
         assert_eq!(
@@ -514,7 +651,7 @@ mod tests {
             runbook_name: "rotate-logs".to_string(),
         }
         .completed("g-1", session_log);
-        let n = last(&seen, 10, "chat completed");
+        let n = last(&seen, 15, "chat completed");
         assert_eq!(n.labels.get("kind").map(String::as_str), Some("completed"));
         assert_eq!(
             n.title,
@@ -526,7 +663,7 @@ mod tests {
             runbook_name: "rotate-logs".to_string(),
         }
         .failed("g-1", session_log, &error);
-        let n = last(&seen, 11, "chat failed");
+        let n = last(&seen, 16, "chat failed");
         assert_eq!(n.labels.get("kind").map(String::as_str), Some("failed"));
         assert_eq!(
             n.title,
@@ -544,36 +681,59 @@ mod tests {
             runbook_name: "rotate-logs".to_string(),
         }
         .started("g-1", session_log);
-        last(&seen, 11, "chat skipped/started silence");
+        last(&seen, 16, "chat skipped/started silence");
 
         // The tool path's `start`: nothing publishes.
         SilentNotices.skipped(3);
         SilentNotices.started("g-1", session_log);
         SilentNotices.completed("g-1", session_log);
         SilentNotices.failed("g-1", session_log, &error);
-        last(&seen, 11, "silent-notices silence");
+        last(&seen, 16, "silent-notices silence");
 
-        // Nested consumer: nothing publishes.
+        // Nested consumer: Skipped/Started publish nothing;
+        // Completed/Failed carry the chat consumer's two titles.
         NestedSpawnNotices {
+            bus: &bus,
+            runbook_name: "rotate-logs".to_string(),
             session_id: "g-1".to_string(),
             turn: 1,
         }
         .skipped(3);
         NestedSpawnNotices {
+            bus: &bus,
+            runbook_name: "rotate-logs".to_string(),
             session_id: "g-1".to_string(),
             turn: 1,
         }
         .started("g-1", session_log);
+        last(&seen, 16, "nested skipped/started silence");
         NestedSpawnNotices {
+            bus: &bus,
+            runbook_name: "rotate-logs".to_string(),
             session_id: "g-1".to_string(),
             turn: 1,
         }
         .completed("g-1", session_log);
+        let n = last(&seen, 17, "nested completed");
+        assert_eq!(n.name, "rotate-logs");
+        assert_eq!(n.labels.get("kind").map(String::as_str), Some("completed"));
+        assert_eq!(
+            n.title,
+            "[Ghost Shell Completed] AI-requested ghost shell finished for runbook: rotate-logs — session log: /tmp/s.jsonl"
+        );
         NestedSpawnNotices {
+            bus: &bus,
+            runbook_name: "rotate-logs".to_string(),
             session_id: "g-1".to_string(),
             turn: 1,
         }
         .failed("g-1", session_log, &error);
-        last(&seen, 11, "nested-spawn silence");
+        let n = last(&seen, 18, "nested failed");
+        assert_eq!(n.name, "rotate-logs");
+        assert_eq!(n.labels.get("kind").map(String::as_str), Some("failed"));
+        assert_eq!(
+            n.title,
+            "[Ghost Shell Failed] AI-requested ghost shell error for runbook: rotate-logs — exit 1 — session log: /tmp/s.jsonl"
+        );
     }
 }
