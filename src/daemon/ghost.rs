@@ -14,7 +14,6 @@ use crate::daemon::session::{
 };
 use crate::daemon::utils::daemon_hostname;
 use crate::runbook::Runbook;
-use crate::scheduler::ScheduleStore;
 use crate::sys_context::get_or_init_sys_context;
 
 mod prompt;
@@ -457,9 +456,8 @@ pub fn uncovered_steps(transcript: &str, step_count: usize) -> Vec<usize> {
 /// Results and tool outcomes are persisted to the session file.
 pub async fn trigger_ghost_turn(
     session_id: &str,
-    sessions: &SessionStore,
+    state: &std::sync::Arc<crate::daemon::state::DaemonState>,
     config: &Config,
-    schedule_store: &Arc<ScheduleStore>,
 ) -> Result<()> {
     // The concurrency slot `start_session_with_config` claimed is held from
     // here on. Whatever way this run ends — `Ok`, `Err`, or this future being
@@ -467,7 +465,9 @@ pub async fn trigger_ghost_turn(
     // otherwise), so a cancelled or errored run can never strand the cap
     // until restart (M36 phase-13 B2).
     let _slot = crate::daemon::stats::GhostSlot::held();
-    let ghost_s = with_sessions(sessions, |store| store.get(session_id)?.as_ghost().cloned());
+    let ghost_s = with_sessions(&state.sessions, |store| {
+        store.get(session_id)?.as_ghost().cloned()
+    });
     let kind = ghost_s.as_ref().map_or_else(
         || ghost_run_kind(None, None, None, GhostTrigger::default()),
         |g| {
@@ -496,11 +496,11 @@ pub async fn trigger_ghost_turn(
     ));
     let mut outcome = GhostLoopOutcome::default();
     let run_id = run_log.run_id().clone();
+    let daemon_state = state;
     let result = turn::do_ghost_turn(
         session_id,
-        sessions,
+        daemon_state,
         config,
-        schedule_store,
         &run_id,
         &cancel_signal,
         &mut outcome,
@@ -512,15 +512,15 @@ pub async fn trigger_ghost_turn(
         Err(_) => crate::daemon::stats::GhostEnd::Failed,
     };
     _slot.finish(end);
-    let state = ghost_terminal_state(
+    let terminal = ghost_terminal_state(
         &result,
         &outcome,
         cancel_stage(run_log.run_id()),
         session_id,
     );
     record_ghost_sandbox_egress(config, session_id, run_log.run_id()).await;
-    run_log.finish(state.clone());
-    let summary = with_sessions(sessions, |store| {
+    run_log.finish(terminal.clone());
+    let summary = with_sessions(&daemon_state.sessions, |store| {
         store
             .get(session_id)
             .and_then(|e| {
@@ -547,12 +547,12 @@ pub async fn trigger_ghost_turn(
         .fold_into_budget(&mut budget, run_log.elapsed_secs());
     write_mailbox_on_exit(
         session_id,
-        sessions,
+        &daemon_state.sessions,
         result.as_ref().err(),
         crate::daemon::run::RunResult::from_state(
             run_log.run_id().clone(),
             kind,
-            state,
+            terminal,
             summary,
             outcome.turns,
             budget,

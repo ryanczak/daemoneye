@@ -10,7 +10,6 @@ use crate::daemon::session::{
 };
 use crate::daemon::utils::{log_event, send_response_split};
 use crate::ipc::Response;
-use crate::scheduler::ScheduleStore;
 use anyhow::Result;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -82,8 +81,7 @@ pub struct ConversationLoopCtx<'a> {
     pub needs_compaction: bool,
     pub wants_background_compaction: bool,
     pub config: &'a Config,
-    pub sessions: SessionStore,
-    pub schedule_store: Arc<ScheduleStore>,
+    pub state: Arc<crate::daemon::state::DaemonState>,
     pub cost_attribution: CostAttribution,
 }
 

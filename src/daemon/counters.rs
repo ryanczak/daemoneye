@@ -118,28 +118,19 @@ pub fn presence_push_to_session(
     pushed
 }
 
-/// The daemon's last-pushed counters per session. Process-global like the
-/// presence map itself, and the **one** record: the attach writes it, the 1 s
-/// task diffs against it and the last close forgets it (bug-02b-1). Tests
-/// drive a fresh [`CountersTracker`], since cargo runs tests in parallel.
-static COUNTERS_TRACKER: std::sync::OnceLock<Mutex<CountersTracker>> = std::sync::OnceLock::new();
-
-pub(crate) fn counters_tracker() -> &'static Mutex<CountersTracker> {
-    COUNTERS_TRACKER.get_or_init(|| Mutex::new(CountersTracker::default()))
-}
-
 /// Push `value` to `session_id`'s presence connections and record it as the
 /// session's last-pushed counters. The attach send uses this: the send is
 /// unconditional — every connection that attaches gets one `SessionCounters`
 /// after its `Ok` — and the value it records is the one the 1 s task diffs
 /// against.
 pub fn record_session_counters(
+    tracker: &Mutex<CountersTracker>,
     session_id: &str,
     value: SessionCounters,
     push: impl FnOnce(&Response),
 ) {
     {
-        let mut tracker = counters_tracker().lock().unwrap_or_log();
+        let mut tracker = tracker.lock().unwrap_or_log();
         tracker.record_push(session_id, value);
     }
     push(&Response::SessionCounters {
@@ -152,8 +143,8 @@ pub fn record_session_counters(
 /// Forget a session's last-pushed counters. Called by the attach handler when
 /// `presence_unregister` reports the session's last connection closed, so a
 /// re-attach starts fresh.
-pub fn forget_session_counters(session_id: &str) {
-    counters_tracker().lock().unwrap_or_log().forget(session_id);
+pub fn forget_session_counters(tracker: &Mutex<CountersTracker>, session_id: &str) {
+    tracker.lock().unwrap_or_log().forget(session_id);
 }
 
 /// One pass of the 1 s counters task: for each session with a live presence
@@ -167,13 +158,14 @@ pub fn forget_session_counters(session_id: &str) {
 /// attach writes and the last close forgets (bug-02b-1). The tracker lock is
 /// held for the pass and never across a client send: the pushes only queue on
 /// the connections' channels.
-pub fn counters_tick_with_global(
+pub fn counters_tick_with_state(
+    state: &crate::daemon::state::DaemonState,
     reg: &ShellRegistry,
     ghosts_active: u32,
     session_ids: &[String],
     push: impl FnMut(&str, &Response),
 ) {
-    let mut tracker = counters_tracker().lock().unwrap_or_log();
+    let mut tracker = state.counters.lock().unwrap_or_log();
     counters_tick(reg, ghosts_active, session_ids, &mut tracker, push)
 }
 
@@ -282,7 +274,7 @@ mod tests {
     }
 
     #[test]
-    fn counters_tracker_pushes_a_value_once_and_again_on_change() {
+    fn tracker_pushes_a_value_once_and_again_on_change() {
         let mut tracker = CountersTracker::default();
         let first = SessionCounters {
             background: 0,
@@ -340,16 +332,41 @@ mod tests {
         assert!(rx_b.try_recv().is_err());
     }
 
+    use crate::config::Config;
+
+    /// The isolation this phase buys: each `DaemonState` owns its own
+    /// `CountersTracker`, so a record written through one state's tracker is
+    /// invisible to another state's.
+    #[test]
+    fn two_states_keep_separate_counters_trackers() {
+        let a = crate::daemon::state::DaemonState::new_for_test(Config::default());
+        let b = crate::daemon::state::DaemonState::new_for_test(Config::default());
+        let value = SessionCounters {
+            background: 1,
+            ghosts: 2,
+            shells: 3,
+        };
+        {
+            let mut tracker = a.counters.lock().unwrap_or_log();
+            assert!(tracker.wants_push("sess", value));
+            tracker.record_push("sess", value);
+        }
+        let a_holds = a.counters.lock().unwrap_or_log().wants_push("sess", value);
+        let b_holds = b.counters.lock().unwrap_or_log().wants_push("sess", value);
+        assert!(!a_holds, "state A's tracker recorded the value");
+        assert!(b_holds, "state B's tracker does not hold state A's record");
+    }
+
     /// bug-02b-1, the production tick-and-forget pair: after an attach's
     /// record, a tick with the same counts pushes nothing; after the forget,
     /// the next tick pushes again. Drives the production
-    /// [`counters_tick_with_global`] and [`forget_session_counters`] — the
-    /// same seam the startup loop and the attach handler call — against the
-    /// global tracker. The session id is unique to this test so the
-    /// process-global record carries only its own values.
+    /// [`counters_tick_with_state`] and [`forget_session_counters`] — the
+    /// same seam the startup loop and the attach handler call — against a
+    /// test state's tracker.
     #[test]
     fn a_tick_after_an_attach_pushes_nothing_and_after_the_forget_pushes_again() {
         let sid = "m37-tick-forget";
+        let state = crate::daemon::state::DaemonState::new_for_test(Config::default());
         let reg = registry_with(vec![record(40, Owner::Chat(sid.to_string()), false, false)]);
         let pushed: Mutex<Vec<(String, u32, u32, u32)>> = Mutex::new(Vec::new());
         let record_push =
@@ -370,7 +387,9 @@ mod tests {
         // The attach records one value unconditionally (the same call the
         // attach handler makes).
         let value = counters_for_session(&reg, sid, 0);
-        record_session_counters(sid, value, |frame| record_push(&pushed, sid, frame));
+        record_session_counters(&state.counters, sid, value, |frame| {
+            record_push(&pushed, sid, frame)
+        });
         assert_eq!(
             pushed.lock().unwrap().len(),
             1,
@@ -378,7 +397,7 @@ mod tests {
         );
 
         // A tick with unchanged counts pushes nothing.
-        counters_tick_with_global(&reg, 0, &[sid.to_string()], |sid, frame| {
+        counters_tick_with_state(&state, &reg, 0, &[sid.to_string()], |sid, frame| {
             record_push(&pushed, sid, frame)
         });
         assert_eq!(
@@ -388,8 +407,8 @@ mod tests {
         );
 
         // The last close forgets; the next tick pushes again.
-        forget_session_counters(sid);
-        counters_tick_with_global(&reg, 0, &[sid.to_string()], |sid, frame| {
+        forget_session_counters(&state.counters, sid);
+        counters_tick_with_state(&state, &reg, 0, &[sid.to_string()], |sid, frame| {
             record_push(&pushed, sid, frame)
         });
         let pushes = pushed.lock().unwrap();

@@ -1,7 +1,6 @@
 use crate::config::Config;
 use crate::daemon::ghost::spawn;
 use crate::daemon::run::{Briefing, RunId, RunKind, RunLogGuard, RunState};
-use crate::daemon::session::*;
 use crate::daemon::utils::*;
 use crate::scheduler::{ActionOn, JobStatus, ScheduleStore, ScheduledJob};
 use crate::scripts;
@@ -264,14 +263,7 @@ pub async fn run_scheduled_job(
     // The config goes through the handle at each tick, so a reload follows
     // the next due job.
     let config = (*state.config.current()).clone();
-    let refusal = run_scheduled_job_inner(
-        job,
-        Arc::clone(&state.schedules),
-        state.sessions.clone(),
-        config,
-        &state.bus,
-    )
-    .await;
+    let refusal = run_scheduled_job_inner(job, state, config).await;
     let record = state
         .schedules
         .list()
@@ -291,16 +283,14 @@ pub async fn run_scheduled_job(
 
 async fn run_scheduled_job_inner(
     job: ScheduledJob,
-    store: Arc<ScheduleStore>,
-    sessions: SessionStore,
+    state: &Arc<crate::daemon::DaemonState>,
     config: Config,
-    bus: &crate::bus::Bus,
 ) -> Option<String> {
     crate::daemon::stats::inc_schedules_executed();
 
     // Ghost-mode: hand off entirely to the ghost shell infrastructure.
     if let ActionOn::Ghost { runbook: rb_name } = &job.action {
-        run_scheduled_ghost_job(&job, rb_name, &store, &sessions, &config, bus).await;
+        run_scheduled_ghost_job(&job, rb_name, state, &config).await;
         return None;
     }
 
@@ -311,9 +301,9 @@ async fn run_scheduled_job_inner(
     match &job.action {
         ActionOn::Alert => {
             // Pure alert: no command to run.
-            store.mark_done(&job.id, true, None);
+            state.schedules.mark_done(&job.id, true, None);
             let msg = format!("Watchdog alert: {}", job.name);
-            notify_job_result(bus, alert_job_notice(&job, &msg)).await;
+            notify_job_result(&state.bus, alert_job_notice(&job, &msg)).await;
             None
         }
         ActionOn::Command(_) => {
@@ -335,8 +325,8 @@ async fn run_scheduled_job_inner(
             );
             fail_job_terminal(
                 &job,
-                &store,
-                bus,
+                &state.schedules,
+                &state.bus,
                 format!("refused: {}", COMMAND_REFUSAL_REASON),
             )
             .await;
@@ -348,11 +338,18 @@ async fn run_scheduled_job_inner(
                 Err(e) => {
                     let msg = resolve_failure(&job.name, &format!("{e:#}"));
                     log::error!("{}", msg);
-                    fail_job(&job, &store, bus, msg).await;
+                    fail_job(&job, &state.schedules, &state.bus, msg).await;
                     return None;
                 }
             };
-            run_script_job(&job, &host_path.to_string_lossy(), &store, &config, bus).await
+            run_script_job(
+                &job,
+                &host_path.to_string_lossy(),
+                &state.schedules,
+                &config,
+                &state.bus,
+            )
+            .await
         }
         ActionOn::Ghost { .. } => None,
     }
@@ -364,11 +361,12 @@ async fn run_scheduled_job_inner(
 async fn run_scheduled_ghost_job(
     job: &ScheduledJob,
     rb_name: &str,
-    store: &Arc<ScheduleStore>,
-    sessions: &SessionStore,
+    state: &Arc<crate::daemon::DaemonState>,
     config: &Config,
-    bus: &crate::bus::Bus,
 ) {
+    let store = &state.schedules;
+    let sessions = &state.sessions;
+    let bus = &state.bus;
     let notices = spawn::ScheduledNotices {
         bus,
         job_name: &job.name,
@@ -414,15 +412,7 @@ async fn run_scheduled_ghost_job(
         &notices,
     )
     .await;
-    match spawn::run_turn(
-        &started.session_id,
-        sessions,
-        config,
-        &Arc::clone(store),
-        &notices,
-    )
-    .await
-    {
+    match spawn::run_turn(&started.session_id, state, config, &notices).await {
         Ok(()) => {
             store.mark_done(&job.id, true, None);
         }

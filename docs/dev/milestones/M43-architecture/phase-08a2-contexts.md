@@ -1,7 +1,7 @@
 # Phase 08a2 — contexts-carry-state: the chat turn, the ghost spawner and the scheduled-job path carry `&Arc<DaemonState>`; `COUNTERS_TRACKER` becomes a `DaemonState` field
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-30
 **Depends on:** phase 08a (done)
 **Estimated diff:** about ±350 lines across `src/daemon/` and
@@ -224,3 +224,138 @@ Update Log before you edit it.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-30 12:55 (started)
+
+Work on 08a2 has begun: status flipped to in-progress here and in the
+milestone README's 08a2 row.
+
+**Task breakdown:**
+1. Add `counters: Mutex<CountersTracker>` to `DaemonState` (`new` and
+   `new_for_test_with` build it with `Default`) plus the red test
+   `two_states_keep_separate_counters_trackers`; build and see it fail.
+2. Convert the counters functions: delete `COUNTERS_TRACKER` /
+   `counters_tracker()`; `record_session_counters`, `forget_session_counters`
+   and the tick wrapper take the state or tracker; update `counters.rs`'s
+   tests that used the `_with_global` wrapper to drive
+   `DaemonState::new_for_test`; green the new test.
+3. Thread the state to `chat_presence.rs` (`handle_chat_attach`, last close)
+   from `server/mod.rs`; update `startup_tasks.rs`'s counters task.
+4. Ghost spawner chain bottom-up: `execute_ghost_tool_batch` →
+   `do_ghost_turn` → `trigger_ghost_turn` → `spawn::run_turn`, then its five
+   callers (webhook, scheduled, resume, chat consumer, nested consumer).
+5. Chat path: `ConversationLoopCtx` (owned `Arc<DaemonState>`), then
+   `AskContext` → `{ state, config }`.
+6. Scheduled path: `run_scheduled_job_inner` and
+   `run_scheduled_ghost_job` take the state (bus folds in); the
+   `scheduled_tests.rs` caller gets `DaemonState::new_for_test_with(…)`;
+   leaf helpers keep their parameters.
+7. Docs: CLAUDE.md counters row, design doc §4 08a row "(08a2)",
+   `docs/dev/NEXT.md`.
+8. Run the acceptance-criteria greps, the four gates, write the `(evidence)`
+   entry, commit.
+
+### Update — 2026-11-30 13:05 (progress)
+
+Counters work landed. `DaemonState` gained `counters: Mutex<CountersTracker>`
+(built with `Default` in `new` and `new_for_test_with`);
+`COUNTERS_TRACKER` / `counters_tracker()` are deleted;
+`record_session_counters` and `forget_session_counters` take the tracker,
+`counters_tick_with_global` became `counters_tick_with_state(&state, …)`,
+and the counters.rs tests drive a `DaemonState::new_for_test` instead of the
+static. `two_states_keep_separate_counters_trackers` is green:
+
+```
+test daemon::counters::tests::two_states_keep_separate_counters_trackers ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3301 filtered out; finished in 0.00s
+```
+
+`handle_chat_attach` now takes `Arc<DaemonState>` (threaded from
+`dispatch_client_request` in `server/mod.rs`); its tests build the state with
+`new_for_test_with`.
+
+**File outside the closed list, with reason:** `tests/integration.rs` — its
+six M37 attach tests call the public `handle_chat_attach`, whose signature
+this phase changes; they build the state with a local `attach_state` helper
+over `new_for_test_with`.
+
+### Update — 2026-11-30 13:05 (progress, 2)
+
+Ghost spawner, chat and scheduled paths landed. `spawn::run_turn`,
+`trigger_ghost_turn`, `do_ghost_turn` and `execute_ghost_tool_batch` each
+carry `&Arc<DaemonState>`; all five `run_turn` callers (webhook, scheduled,
+resume, chat consumer, nested consumer) pass the state. `ConversationLoopCtx`
+holds an owned `state: Arc<DaemonState>`; `AskContext` is now
+`{ state: &Arc<DaemonState>, config: &Config }`. `run_scheduled_job_inner`
+and `run_scheduled_ghost_job` take the state (store, sessions and bus read
+off it); the leaf helpers keep their parameters and the
+`scheduled_tests.rs` caller builds a `DaemonState::new_for_test_with` from
+the same parts. `handle_resume_run` and `handle_chat_attach` take the state
+from `dispatch_client_request`. `SessionCtx` and `spawn::start` untouched,
+per scope.
+
+Two hygiene caps would have tripped: `handle_chat_attach` grew past the
+150-line function cap (the attach-counters block became a
+`record_attach_counters` helper), and `tests/integration.rs` grew past its
+3016-line allowlist (the six attach tests share a `spawn_attach` helper).
+Both stay under the caps; the allowlist counts are unchanged.
+
+### Update — 2026-11-30 13:46 (evidence)
+
+**Acceptance-criteria greps (final tree):**
+
+- `grep -rn 'COUNTERS_TRACKER\|fn counters_tracker' src` → no output.
+- `grep -rn 'schedule_store: &Arc<ScheduleStore>' src/daemon/ghost
+  src/daemon/ghost.rs src/daemon/stream src/daemon/stream.rs
+  src/daemon/scheduled.rs` → no output.
+- `grep -n 'async fn run_scheduled_job_inner\|async fn
+  run_scheduled_ghost_job' -A9 src/daemon/scheduled.rs | grep -c
+  'ScheduleStore\|SessionStore\|bus:'` → `0`.
+- `grep -n 'pub sessions\|pub schedule_store' src/daemon/stream.rs
+  src/daemon/server/ask.rs` → no output.
+- `cargo test --lib two_states_keep_separate_counters_trackers 2>&1 | grep
+  -E '^test result:'`:
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3301 filtered out; finished in 0.00s
+```
+
+**Four gates, each run once, each in its own tool call:**
+
+`cargo fmt --all -- --check` → clean (exit 0, no output).
+
+`cargo build`:
+
+```
+   Compiling daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.43s
+```
+
+`cargo clippy --all-targets --all-features -- -D warnings`:
+
+```
+    Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.39s
+```
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`
+— every line it prints:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3292 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.08s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.41s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.42s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+The lib count rose from 08a's 3291 to 3292 — the new
+`two_states_keep_separate_counters_trackers` only. The `isolation` (2) and
+`integration` (45) counts are unchanged from 08a's final run.

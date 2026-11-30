@@ -445,16 +445,15 @@ pub(super) fn log_ghost_tool_batch(session_id: &str, turn: usize, pending_calls:
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn execute_ghost_tool_batch(
     session_id: &str,
     turn: usize,
     pending_calls: &[PendingCall],
-    sessions: &SessionStore,
+    state: &std::sync::Arc<crate::daemon::state::DaemonState>,
     config: &Config,
-    schedule_store: &Arc<ScheduleStore>,
     metrics: &mut RunMetrics,
 ) -> Result<Vec<ToolResult>> {
+    let sessions = &state.sessions;
     // Ghost shells never have a real IPC client — `NoClient` discards every
     // frame and reads EOF (ghost policy bypasses all approval prompts anyway).
     let mut tool_results: Vec<ToolResult> = Vec::new();
@@ -468,7 +467,7 @@ pub(super) async fn execute_ghost_tool_batch(
                 sessions,
                 crate::shell::registry(),
             ),
-            schedule_store,
+            &state.schedules,
         )
         .await?;
 
@@ -488,9 +487,8 @@ pub(super) async fn execute_ghost_tool_batch(
                 tool_result,
                 job_id: _,
             } => {
-                let sessions2 = sessions.clone();
-                let store2 = Arc::clone(schedule_store);
                 let config2 = config.clone();
+                let nested_state = state.clone();
                 let notices = spawn::NestedSpawnNotices {
                     bus: crate::bus::global(),
                     runbook_name,
@@ -498,7 +496,10 @@ pub(super) async fn execute_ghost_tool_batch(
                     turn,
                 };
                 let _ = Box::pin(spawn::run_turn(
-                    &ghost_sid, &sessions2, &config2, &store2, &notices,
+                    &ghost_sid,
+                    &nested_state,
+                    &config2,
+                    &notices,
                 ))
                 .await;
                 tool_results.push(ToolResult {

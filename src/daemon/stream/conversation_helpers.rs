@@ -71,7 +71,7 @@ pub(super) fn spawn_chat_model_task(
         .session_id
         .as_deref()
         .and_then(|sid| {
-            with_sessions(&ctx.sessions, |store| {
+            with_sessions(&ctx.state.sessions, |store| {
                 store
                     .get(sid)
                     .map(|e| e.loaded_tools.iter().cloned().collect())
@@ -116,7 +116,7 @@ pub(super) async fn handle_turn_cancelled<W: AsyncWrite + Unpin>(
     // a trace in the session history on disk.
     if let Some(ref id) = ctx.session_id {
         let msgs_snapshot = ctx.messages.clone();
-        with_sessions(&ctx.sessions, |store| {
+        with_sessions(&ctx.state.sessions, |store| {
             if let Some(entry) = store.get_mut(id) {
                 entry.finish_turn(msgs_snapshot);
                 entry.persistence.dirty = true;
@@ -177,7 +177,7 @@ pub(super) fn collect_terminal_tool_call(
 
 fn persist_final_turn_history(ctx: &ConversationLoopCtx<'_>, id: &str, usage: &TokenBreakdown) {
     let mut merged: Option<Vec<Message>> = None;
-    with_sessions(&ctx.sessions, |store| {
+    with_sessions(&ctx.state.sessions, |store| {
         if let Some(entry) = store.get_mut(id) {
             entry.finish_turn(ctx.messages.clone());
             if ctx.needs_compaction {
@@ -198,7 +198,7 @@ fn persist_final_turn_history(ctx: &ConversationLoopCtx<'_>, id: &str, usage: &T
         }
     }
     if !ctx.is_ghost_session {
-        let meta = with_sessions(&ctx.sessions, |store| {
+        let meta = with_sessions(&ctx.state.sessions, |store| {
             store
                 .get(id)
                 .map(|entry| crate::daemon::session::SessionMeta {
@@ -217,7 +217,7 @@ fn persist_final_turn_history(ctx: &ConversationLoopCtx<'_>, id: &str, usage: &T
     if ctx.wants_background_compaction {
         crate::daemon::context::background::spawn_compaction(
             id.to_string(),
-            ctx.sessions.clone(),
+            ctx.state.sessions.clone(),
             Arc::new(ctx.config.clone()),
         );
     }
@@ -231,7 +231,7 @@ async fn maybe_suggest_auto_name<W: AsyncWrite + Unpin>(
         && ctx.config.sessions.auto_name_enabled
         && ctx.config.sessions.auto_name_turn_threshold > 0
     {
-        let should_suggest = with_sessions(&ctx.sessions, |store| {
+        let should_suggest = with_sessions(&ctx.state.sessions, |store| {
             if let Some(ref id) = ctx.session_id
                 && let Some(entry) = store.get_mut(id)
                 && entry.persistence.saved_name.is_none()
@@ -303,7 +303,7 @@ async fn finish_final_answer<W: AsyncWrite + Unpin>(
         &ctx.cost_attribution,
         ctx.session_id.as_deref(),
         run_log,
-        &ctx.sessions,
+        &ctx.state.sessions,
     );
     state.turn_output_tokens = state.turn_output_tokens.saturating_add(usage.output_tokens);
 
@@ -351,7 +351,7 @@ fn check_tool_call_budgets(
             .session_id
             .as_deref()
             .and_then(|id| {
-                with_sessions(&ctx.sessions, |store| {
+                with_sessions(&ctx.state.sessions, |store| {
                     store.get(id).map(|e| e.ledger.tool_calls_this_session)
                 })
             })
@@ -427,22 +427,14 @@ fn check_tool_call_budgets(
 }
 
 fn spawn_chat_ghost_session(ctx: &ConversationLoopCtx<'_>, ghost_sid: String, ghost_rb: String) {
-    let ghost_sessions = ctx.sessions.clone();
-    let ghost_store = Arc::clone(&ctx.schedule_store);
+    let ghost_state = ctx.state.clone();
     let ghost_config = ctx.config.clone();
     tokio::spawn(async move {
         let notices = spawn::ChatSpawnNotices {
             bus: crate::bus::global(),
             runbook_name: ghost_rb,
         };
-        let _ = spawn::run_turn(
-            &ghost_sid,
-            &ghost_sessions,
-            &ghost_config,
-            &ghost_store,
-            &notices,
-        )
-        .await;
+        let _ = spawn::run_turn(&ghost_sid, &ghost_state, &ghost_config, &notices).await;
     });
 }
 
@@ -483,10 +475,10 @@ where
             &mut client,
             SessionCtx::new(
                 ctx.session_id.as_deref(),
-                &ctx.sessions,
+                &ctx.state.sessions,
                 crate::shell::registry(),
             ),
-            &ctx.schedule_store,
+            &ctx.state.schedules,
         )
         .await
         {
@@ -506,7 +498,7 @@ where
                     pending_calls,
                     tool_results,
                     result_char_cap,
-                    sessions: &ctx.sessions,
+                    sessions: &ctx.state.sessions,
                 };
                 return ToolBatchControl::EndTurn(
                     endings::end_client_gone(tx, gone, cstate, run_log).await,
@@ -534,7 +526,7 @@ where
                 if !is_budget_exempt(call)
                     && let Some(ref id) = ctx.session_id
                 {
-                    with_sessions(&ctx.sessions, |store| {
+                    with_sessions(&ctx.state.sessions, |store| {
                         if let Some(entry) = store.get_mut(id) {
                             entry.ledger.tool_calls_this_session += 1;
                         }
@@ -620,13 +612,13 @@ where
         &ctx.cost_attribution,
         ctx.session_id.as_deref(),
         run_log,
-        &ctx.sessions,
+        &ctx.state.sessions,
     );
     state.turn_output_tokens = state.turn_output_tokens.saturating_add(usage.output_tokens);
 
     if let Some(ref id) = ctx.session_id {
         let msgs_ref = &ctx.messages;
-        with_sessions(&ctx.sessions, |store| {
+        with_sessions(&ctx.state.sessions, |store| {
             if let Some(entry) = store.get_mut(id) {
                 entry.ledger.last_prompt_tokens =
                     usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens;

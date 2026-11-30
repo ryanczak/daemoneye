@@ -1816,6 +1816,42 @@ async fn alert_list_request_returns_the_snapshot() {
     }
 }
 
+fn attach_state(
+    sessions: daemoneye::daemon::session::SessionStore,
+) -> std::sync::Arc<daemoneye::daemon::state::DaemonState> {
+    daemoneye::daemon::state::DaemonState::new_for_test_with(
+        std::sync::Arc::new(daemoneye::config::ConfigHandle::new(
+            daemoneye::config::Config::default(),
+        )),
+        sessions,
+        std::sync::Arc::new(daemoneye::scheduler::ScheduleStore::new_empty()),
+        std::sync::Arc::new(daemoneye::bus::Bus::new()),
+    )
+}
+
+/// Spawn the daemon side of `handle_chat_attach` over a duplex; returns the
+/// client halves and the task handle.
+fn spawn_attach(
+    state: std::sync::Arc<daemoneye::daemon::state::DaemonState>,
+    session_id: &str,
+    client: tokio::io::DuplexStream,
+    server: tokio::io::DuplexStream,
+) -> (
+    tokio::io::BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>,
+    tokio::io::WriteHalf<tokio::io::DuplexStream>,
+    tokio::task::JoinHandle<anyhow::Result<()>>,
+) {
+    let (server_r, server_w) = tokio::io::split(server);
+    let sid = session_id.to_string();
+    let task = tokio::spawn(async move {
+        let mut rx = tokio::io::BufReader::new(server_r);
+        let mut tx = server_w;
+        daemoneye::daemon::handle_chat_attach(state, sid, &mut rx, &mut tx).await
+    });
+    let (client_r, client_w) = tokio::io::split(client);
+    (tokio::io::BufReader::new(client_r), client_w, task)
+}
+
 /// On `ChatAttach` the daemon sends one `AlertState` frame after the reply's
 /// `Ok` when the registry is non-empty — and nothing extra when it is empty.
 /// Drives the real `handle_chat_attach` over a duplex, as the M27 presence
@@ -1837,22 +1873,9 @@ async fn presence_attach_sends_alert_state_when_alerts_are_active() {
     // Empty registry → the attach reply is `Ok` alone (no brief, no
     // AlertState). Each attach uses its own session id so concurrent tests
     // cannot share it.
-    let sessions = daemoneye::daemon::session::SessionStore::new();
+    let state = attach_state(daemoneye::daemon::session::SessionStore::new());
     let (client, server) = tokio::io::duplex(1 << 16);
-    let (server_r, server_w) = tokio::io::split(server);
-    let task = tokio::spawn(async move {
-        let mut rx = tokio::io::BufReader::new(server_r);
-        let mut tx = server_w;
-        daemoneye::daemon::handle_chat_attach(
-            sessions,
-            "m37-attach-empty".to_string(),
-            &mut rx,
-            &mut tx,
-        )
-        .await
-    });
-    let (client_r, mut client_w) = tokio::io::split(client);
-    let mut rx = tokio::io::BufReader::new(client_r);
+    let (mut rx, mut client_w, task) = spawn_attach(state, "m37-attach-empty", client, server);
     let mut line = String::new();
     tokio::time::timeout(std::time::Duration::from_secs(5), rx.read_line(&mut line))
         .await
@@ -1875,22 +1898,9 @@ async fn presence_attach_sends_alert_state_when_alerts_are_active() {
         .unwrap_or_default()
         .as_secs();
     daemoneye::webhook::active_alerts_firing("m37-attach-fp", "AttachProbe", "critical", now);
-    let sessions = daemoneye::daemon::session::SessionStore::new();
+    let state = attach_state(daemoneye::daemon::session::SessionStore::new());
     let (client, server) = tokio::io::duplex(1 << 16);
-    let (server_r, server_w) = tokio::io::split(server);
-    let task = tokio::spawn(async move {
-        let mut rx = tokio::io::BufReader::new(server_r);
-        let mut tx = server_w;
-        daemoneye::daemon::handle_chat_attach(
-            sessions,
-            "m37-attach-live".to_string(),
-            &mut rx,
-            &mut tx,
-        )
-        .await
-    });
-    let (client_r, mut client_w) = tokio::io::split(client);
-    let mut rx = tokio::io::BufReader::new(client_r);
+    let (mut rx, mut client_w, task) = spawn_attach(state, "m37-attach-live", client, server);
     let mut ok_seen = false;
     let alerts = loop {
         let mut line = String::new();
@@ -1948,22 +1958,9 @@ async fn presence_attach_sends_ok_before_alert_state() {
         .as_secs();
     daemoneye::webhook::active_alerts_firing("m37-ok-first-fp", "OkFirstProbe", "critical", now);
 
-    let sessions = daemoneye::daemon::session::SessionStore::new();
+    let state = attach_state(daemoneye::daemon::session::SessionStore::new());
     let (client, server) = tokio::io::duplex(1 << 16);
-    let (server_r, server_w) = tokio::io::split(server);
-    let task = tokio::spawn(async move {
-        let mut rx = tokio::io::BufReader::new(server_r);
-        let mut tx = server_w;
-        daemoneye::daemon::handle_chat_attach(
-            sessions,
-            "m37-attach-ok-first".to_string(),
-            &mut rx,
-            &mut tx,
-        )
-        .await
-    });
-    let (client_r, mut client_w) = tokio::io::split(client);
-    let mut rx = tokio::io::BufReader::new(client_r);
+    let (mut rx, mut client_w, task) = spawn_attach(state, "m37-attach-ok-first", client, server);
 
     // Frame order, as the client's parser reads them: the optional brief
     // first (none here), then `Ok`, then `AlertState`.
@@ -2012,22 +2009,9 @@ async fn attach_sends_session_counters_after_ok() {
     }
     daemoneye::config::Config::ensure_dirs().ok();
 
-    let sessions = daemoneye::daemon::session::SessionStore::new();
+    let state = attach_state(daemoneye::daemon::session::SessionStore::new());
     let (client, server) = tokio::io::duplex(1 << 16);
-    let (server_r, server_w) = tokio::io::split(server);
-    let task = tokio::spawn(async move {
-        let mut rx = tokio::io::BufReader::new(server_r);
-        let mut tx = server_w;
-        daemoneye::daemon::handle_chat_attach(
-            sessions,
-            "m37-attach-counters".to_string(),
-            &mut rx,
-            &mut tx,
-        )
-        .await
-    });
-    let (client_r, mut client_w) = tokio::io::split(client);
-    let mut rx = tokio::io::BufReader::new(client_r);
+    let (mut rx, mut client_w, task) = spawn_attach(state, "m37-attach-counters", client, server);
 
     // Frame order: `Ok` first (no brief, no alerts), then `SessionCounters`.
     let mut line = String::new();
@@ -2095,16 +2079,9 @@ async fn a_second_connection_gets_session_counters_at_attach() {
     let sid = "m37-attach-second";
 
     // First connection: `Ok`, then `SessionCounters`.
-    let sessions = daemoneye::daemon::session::SessionStore::new();
+    let state = attach_state(daemoneye::daemon::session::SessionStore::new());
     let (client1, server1) = tokio::io::duplex(1 << 16);
-    let (server_r1, server_w1) = tokio::io::split(server1);
-    let task1 = tokio::spawn(async move {
-        let mut rx = tokio::io::BufReader::new(server_r1);
-        let mut tx = server_w1;
-        daemoneye::daemon::handle_chat_attach(sessions, sid.to_string(), &mut rx, &mut tx).await
-    });
-    let (client_r1, mut client_w1) = tokio::io::split(client1);
-    let mut rx1 = tokio::io::BufReader::new(client_r1);
+    let (mut rx1, mut client_w1, task1) = spawn_attach(state, sid, client1, server1);
 
     let mut line = String::new();
     tokio::time::timeout(std::time::Duration::from_secs(5), rx1.read_line(&mut line))
@@ -2126,16 +2103,9 @@ async fn a_second_connection_gets_session_counters_at_attach() {
 
     // Second connection to the same session, unchanged counts: `Ok`, then
     // `SessionCounters` again.
-    let sessions2 = daemoneye::daemon::session::SessionStore::new();
+    let state2 = attach_state(daemoneye::daemon::session::SessionStore::new());
     let (client2, server2) = tokio::io::duplex(1 << 16);
-    let (server_r2, server_w2) = tokio::io::split(server2);
-    let task2 = tokio::spawn(async move {
-        let mut rx = tokio::io::BufReader::new(server_r2);
-        let mut tx = server_w2;
-        daemoneye::daemon::handle_chat_attach(sessions2, sid.to_string(), &mut rx, &mut tx).await
-    });
-    let (client_r2, mut client_w2) = tokio::io::split(client2);
-    let mut rx2 = tokio::io::BufReader::new(client_r2);
+    let (mut rx2, mut client_w2, task2) = spawn_attach(state2, sid, client2, server2);
 
     line.clear();
     tokio::time::timeout(std::time::Duration::from_secs(5), rx2.read_line(&mut line))

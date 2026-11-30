@@ -568,8 +568,8 @@ fn spawn_webhook_ghost(
     let alert_msg = alert_msg.to_string();
     let rb_clone = rb.clone();
     let config_clone = state.daemon.config.current();
-    let schedule_store_clone = state.daemon.schedules.clone();
     let bus = state.daemon.bus.clone();
+    let daemon_state = state.daemon.clone();
 
     let _handle = tokio::spawn(async move {
         let merged_config = crate::agents::merge_runbook_ghost_config(&rb_clone);
@@ -591,14 +591,7 @@ fn spawn_webhook_ghost(
         )
         .await;
 
-        let _ = spawn::run_turn(
-            &started.session_id,
-            &sessions,
-            &config_clone,
-            &schedule_store_clone,
-            &notices,
-        )
-        .await;
+        let _ = spawn::run_turn(&started.session_id, &daemon_state, &config_clone, &notices).await;
     });
     true
 }
@@ -936,13 +929,21 @@ mod tests {
         tokio::io::WriteHalf<tokio::io::DuplexStream>,
         tokio::task::JoinHandle<anyhow::Result<()>>,
     ) {
+        let state = crate::daemon::state::DaemonState::new_for_test_with(
+            std::sync::Arc::new(crate::config::ConfigHandle::new(
+                crate::config::Config::default(),
+            )),
+            sessions,
+            std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+            std::sync::Arc::new(crate::bus::Bus::new()),
+        );
         let (client, server) = tokio::io::duplex(1 << 16);
         let (server_r, server_w) = tokio::io::split(server);
         let sid = session_id.to_string();
         let task = tokio::spawn(async move {
             let mut rx = tokio::io::BufReader::new(server_r);
             let mut tx = server_w;
-            crate::daemon::server::handle_chat_attach(sessions, sid, &mut rx, &mut tx).await
+            crate::daemon::server::handle_chat_attach(state, sid, &mut rx, &mut tx).await
         });
         let (client_r, client_w) = tokio::io::split(client);
         (tokio::io::BufReader::new(client_r), client_w, task)

@@ -8,9 +8,7 @@ use crate::config::Config;
 use crate::daemon::ghost::{GhostManager, reserve_ghost_slot, trigger_ghost_turn};
 use crate::daemon::session::SessionStore;
 use crate::runbook::Runbook;
-use crate::scheduler::ScheduleStore;
 use crate::webhook::{GhostEvent, publish_ghost_event};
-use std::sync::Arc;
 
 /// What a spawn path publishes and logs at each lifecycle moment.
 ///
@@ -91,15 +89,14 @@ pub(crate) async fn start(
 /// own `Result` comes back so the path can do its bookkeeping (`mark_done`).
 pub(crate) async fn run_turn(
     session_id: &str,
-    sessions: &SessionStore,
+    state: &std::sync::Arc<crate::daemon::state::DaemonState>,
     config: &Config,
-    schedule_store: &Arc<ScheduleStore>,
     notices: &impl SpawnNotices,
 ) -> anyhow::Result<()> {
     let session_log = crate::daemon::session::session_file(session_id)
         .display()
         .to_string();
-    match trigger_ghost_turn(session_id, sessions, config, schedule_store).await {
+    match trigger_ghost_turn(session_id, state, config).await {
         Ok(()) => {
             notices.completed(session_id, &session_log);
             Ok(())
@@ -429,7 +426,7 @@ impl SpawnNotices for NestedSpawnNotices<'_> {
 mod tests {
     use super::*;
     use crate::bus::{Bus, Filter, Notice};
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn each_paths_notices_name_kind_and_text() {

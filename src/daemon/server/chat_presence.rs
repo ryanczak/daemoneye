@@ -50,6 +50,32 @@ fn join_brief_and_digest(brief: Option<String>, digest: Option<String>) -> Optio
     }
 }
 
+/// Record and push the session's counters once at attach. The same call the
+/// 1 s task's tracker diffs against afterwards.
+fn record_attach_counters(
+    state: &std::sync::Arc<crate::daemon::state::DaemonState>,
+    session_id: &str,
+) {
+    let reg = crate::shell::registry().clone();
+    let counters = crate::daemon::counters::counters_for_session(
+        &reg,
+        session_id,
+        crate::daemon::stats::get_ghosts_active() as u32,
+    );
+    crate::daemon::counters::record_session_counters(
+        &state.counters,
+        session_id,
+        counters,
+        |frame| {
+            crate::daemon::counters::presence_push_to_session(
+                crate::daemon::session::global_presence(),
+                session_id,
+                frame,
+            );
+        },
+    );
+}
+
 /// Handle `ChatAttach { session_id }`.
 ///
 /// Registers the connection as present for the session, replies with the
@@ -60,7 +86,7 @@ fn join_brief_and_digest(brief: Option<String>, digest: Option<String>) -> Optio
 /// detach state on the entry (if it exists) so a later re-attach can be
 /// briefed. The step's result is returned last.
 pub async fn handle_chat_attach<R, W>(
-    sessions: SessionStore,
+    state: std::sync::Arc<crate::daemon::state::DaemonState>,
     session_id: String,
     rx: &mut R,
     tx: &mut W,
@@ -78,13 +104,13 @@ where
     // before the lock: probe with `contains_key` (no I/O), build outside
     // `with_sessions`, then insert — keeping an entry another task created in
     // between.
-    let absent = !with_sessions(&sessions, |store| store.contains_key(&session_id));
+    let absent = !with_sessions(&state.sessions, |store| store.contains_key(&session_id));
     let built = if absent {
         Some(SessionEntry::from_disk(&session_id))
     } else {
         None
     };
-    with_sessions(&sessions, |store| {
+    with_sessions(&state.sessions, |store| {
         if let Some(built) = built {
             store.entry(session_id.clone()).or_insert(built);
         }
@@ -101,7 +127,9 @@ where
     // `presence_register` may skip the unregister, so this runs to completion
     // (either way) before the bookkeeping below.
     let held = async {
-        if let Some(msg) = join_brief_and_digest(attach_brief_for(&sessions, &session_id), digest) {
+        if let Some(msg) =
+            join_brief_and_digest(attach_brief_for(&state.sessions, &session_id), digest)
+        {
             send_response_split(tx, Response::SystemMsg(msg)).await?;
         }
         send_response_split(tx, Response::Ok).await?;
@@ -118,19 +146,7 @@ where
         // `Ok` (and after the `AlertState` when one is sent). This value
         // seeds the 1 s task's last-pushed record, so a session whose
         // counters are already stable gets no duplicate push a second later.
-        let reg = crate::shell::registry().clone();
-        let counters = crate::daemon::counters::counters_for_session(
-            &reg,
-            &session_id,
-            crate::daemon::stats::get_ghosts_active() as u32,
-        );
-        crate::daemon::counters::record_session_counters(&session_id, counters, |frame| {
-            crate::daemon::counters::presence_push_to_session(
-                crate::daemon::session::global_presence(),
-                &session_id,
-                frame,
-            );
-        });
+        record_attach_counters(&state, &session_id);
 
         // Hold the connection for the client's lifetime. Any bytes the client
         // sends are read and discarded — the channel carries daemon→client
@@ -180,8 +196,8 @@ where
     // leaves no presence connection anywhere bounds the digest window.
     crate::daemon::away_digest::stamp_on_last_detach();
     if was_last {
-        crate::daemon::counters::forget_session_counters(&session_id);
-        record_chat_detach(&session_id, &sessions);
+        crate::daemon::counters::forget_session_counters(&state.counters, &session_id);
+        record_chat_detach(&session_id, &state.sessions);
         // B11 (M36 phase-17a): the session's shells get a grace. The task
         // owns the id; no lock — presence or registry — crosses the sleep.
         // `0` keeps today's behaviour: never close on detach.
@@ -307,13 +323,21 @@ mod tests {
         sessions: SessionStore,
         session_id: &str,
     ) -> (ClientRx, ClientTx, tokio::task::JoinHandle<Result<()>>) {
+        let state = crate::daemon::state::DaemonState::new_for_test_with(
+            std::sync::Arc::new(crate::config::ConfigHandle::new(
+                crate::config::Config::default(),
+            )),
+            sessions,
+            std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+            std::sync::Arc::new(crate::bus::Bus::new()),
+        );
         let (client, server) = tokio::io::duplex(1 << 16);
         let (server_r, server_w) = tokio::io::split(server);
         let sid = session_id.to_string();
         let task = tokio::spawn(async move {
             let mut rx = tokio::io::BufReader::new(server_r);
             let mut tx = server_w;
-            handle_chat_attach(sessions, sid, &mut rx, &mut tx).await
+            handle_chat_attach(state, sid, &mut rx, &mut tx).await
         });
         let (client_r, client_w) = tokio::io::split(client);
         (tokio::io::BufReader::new(client_r), client_w, task)
@@ -714,7 +738,14 @@ mod tests {
         let (client, server) = tokio::io::duplex(1 << 16);
         let (server_r, server_w) = tokio::io::split(server);
         let fail = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let store = sessions.clone();
+        let store = crate::daemon::state::DaemonState::new_for_test_with(
+            std::sync::Arc::new(crate::config::ConfigHandle::new(
+                crate::config::Config::default(),
+            )),
+            sessions.clone(),
+            std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+            std::sync::Arc::new(crate::bus::Bus::new()),
+        );
         let sid = "s-io".to_string();
         let reader = FailOnDemand {
             inner: server_r,
@@ -1457,7 +1488,14 @@ mod tests {
 
         let (client, server) = tokio::io::duplex(1 << 20);
         let (server_r, server_w) = tokio::io::split(server);
-        let store = sessions.clone();
+        let store = crate::daemon::state::DaemonState::new_for_test_with(
+            std::sync::Arc::new(crate::config::ConfigHandle::new(
+                crate::config::Config::default(),
+            )),
+            sessions.clone(),
+            std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+            std::sync::Arc::new(crate::bus::Bus::new()),
+        );
         let sid = "s-big".to_string();
         let task = tokio::spawn(async move {
             let mut rx = tokio::io::BufReader::new(server_r);

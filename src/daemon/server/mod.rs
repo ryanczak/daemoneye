@@ -272,7 +272,7 @@ where
     if dispatch_shell_or_bus_request(&request, state, config, rx, tx).await? {
         return Ok(());
     }
-    let (sessions, schedule_store) = (&state.sessions, &state.schedules);
+    let (sessions, _schedule_store) = (&state.sessions, &state.schedules);
 
     match request {
         Request::Cancel { session_id } => {
@@ -284,7 +284,7 @@ where
             send_response_split(tx, Response::Ok).await?;
         }
         Request::ResumeRun { run_id, directive } => {
-            handle_resume_run(tx, sessions, schedule_store, config, &run_id, &directive).await?;
+            handle_resume_run(tx, state, config, &run_id, &directive).await?;
         }
         Request::SetModel {
             session_id,
@@ -320,7 +320,7 @@ where
             handle_rename_saved_session(tx, sessions, old_name, new_name).await?;
         }
         Request::ChatAttach { session_id, .. } => {
-            handle_chat_attach(sessions.clone(), session_id, rx, tx).await?;
+            handle_chat_attach(Arc::clone(state), session_id, rx, tx).await?;
         }
         Request::Ask {
             query,
@@ -335,11 +335,7 @@ where
                 prompt_override: prompt,
                 chat_width,
             };
-            let ctx = ask::AskContext {
-                sessions,
-                schedule_store: Arc::clone(schedule_store),
-                config,
-            };
+            let ctx = ask::AskContext { state, config };
             handle_ask(req, ctx, tx, rx).await?;
         }
         _ => {}

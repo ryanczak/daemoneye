@@ -8,10 +8,8 @@ use crate::daemon::session::*;
 use crate::daemon::utils::*;
 use crate::ipc::{DaemonStatusReport, Response};
 use crate::runbook::load_runbook;
-use crate::scheduler::ScheduleStore;
 use anyhow::Result;
 use libc;
-use std::sync::Arc;
 // ── Quick-return request handlers ─────────────────────────────────────────────
 
 pub(super) async fn handle_ping<W>(tx: &mut W) -> Result<()>
@@ -394,8 +392,7 @@ where
 /// whole AI loop and the client is waiting for its `Ok`.
 pub(super) async fn handle_resume_run<W>(
     tx: &mut W,
-    sessions: &SessionStore,
-    schedule_store: &Arc<ScheduleStore>,
+    state: &std::sync::Arc<crate::daemon::DaemonState>,
     config: &Config,
     run_id: &str,
     directive: &str,
@@ -443,7 +440,7 @@ where
     };
     let merged = merge_runbook_ghost_config(&rb);
     let started = spawn::start(
-        sessions.clone(),
+        state.sessions.clone(),
         spawn::StartArgs {
             runbook: &rb,
             ghost_config: &merged,
@@ -467,8 +464,7 @@ where
         )),
         Response::Ok,
     ];
-    let schedule_store = Arc::clone(schedule_store);
-    let sessions = sessions.clone();
+    let daemon_state = state.clone();
     let config = config.clone();
     let turn_notices = spawn::ResumeNotices {
         bus: crate::bus::global(),
@@ -476,7 +472,7 @@ where
         runbook_name: plan.runbook.clone(),
     };
     let turn = async move {
-        let _ = spawn::run_turn(&sid, &sessions, &config, &schedule_store, &turn_notices).await;
+        let _ = spawn::run_turn(&sid, &daemon_state, &config, &turn_notices).await;
     };
     reply_then_run(tx, replies, turn).await
 }
@@ -550,8 +546,7 @@ mod tests {
         let mut tx: Vec<u8> = Vec::new();
         handle_resume_run(
             &mut tx,
-            &SessionStore::new(),
-            &Arc::new(ScheduleStore::new_empty()),
+            &crate::daemon::state::DaemonState::new_for_test(Config::default()),
             &Config::default(),
             "not-a-run",
             "keep going",
@@ -592,6 +587,7 @@ mod tests {
             bus: state.bus.clone(),
             alerts: crate::webhook::alert_registry().clone(),
             metrics: state.metrics.clone(),
+            counters: std::sync::Mutex::new(crate::daemon::counters::CountersTracker::default()),
             started_at: state.started_at - std::time::Duration::from_secs(5),
         };
 

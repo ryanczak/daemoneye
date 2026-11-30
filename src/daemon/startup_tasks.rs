@@ -65,7 +65,8 @@ async fn session_counters_loop(state: Arc<DaemonState>) {
     loop {
         tick.tick().await;
         let session_ids = state.presence.session_ids();
-        crate::daemon::counters::counters_tick_with_global(
+        crate::daemon::counters::counters_tick_with_state(
+            &state,
             &state.shells,
             state.metrics.ghosts.active() as u32,
             &session_ids,

@@ -12,17 +12,16 @@ pub(super) use helpers::ghost_event_to_pending_call;
 pub(crate) use helpers::persist_ghost_turn_message;
 use helpers::*;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn do_ghost_turn(
     session_id: &str,
-    sessions: &SessionStore,
+    state: &std::sync::Arc<crate::daemon::state::DaemonState>,
     config: &Config,
-    schedule_store: &Arc<ScheduleStore>,
     run_id: &RunId,
     cancel: &crate::daemon::run::RunCancelSignal,
     outcome: &mut GhostLoopOutcome,
     metrics: &mut RunMetrics,
 ) -> Result<()> {
+    let sessions = &state.sessions;
     let Some((ghost_config, ghost_active_model)) = with_sessions(sessions, |store| {
         let entry = store.get(session_id)?;
         let g = entry.as_ghost()?;
@@ -121,16 +120,9 @@ pub(super) async fn do_ghost_turn(
         };
 
         log_ghost_tool_batch(session_id, turn, &pending_calls);
-        let tool_results = execute_ghost_tool_batch(
-            session_id,
-            turn,
-            &pending_calls,
-            sessions,
-            config,
-            schedule_store,
-            metrics,
-        )
-        .await?;
+        let tool_results =
+            execute_ghost_tool_batch(session_id, turn, &pending_calls, state, config, metrics)
+                .await?;
 
         persist_ghost_turn_message(
             session_id,

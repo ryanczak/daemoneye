@@ -7,9 +7,7 @@ use crate::daemon::session::*;
 use crate::daemon::stream;
 use crate::daemon::utils::*;
 use crate::ipc::Response;
-use crate::scheduler::ScheduleStore;
 use anyhow::Result;
-use std::sync::Arc;
 use tokio::io::{AsyncBufRead, AsyncWrite};
 
 #[path = "ask_helpers.rs"]
@@ -27,8 +25,7 @@ pub(super) struct AskRequest {
 }
 
 pub(super) struct AskContext<'a> {
-    pub sessions: &'a SessionStore,
-    pub schedule_store: Arc<ScheduleStore>,
+    pub state: &'a std::sync::Arc<crate::daemon::state::DaemonState>,
     pub config: &'a Config,
 }
 
@@ -42,11 +39,8 @@ where
     W: AsyncWrite + Unpin + Send,
     R: AsyncBufRead + Unpin + Send,
 {
-    let AskContext {
-        sessions,
-        schedule_store,
-        config,
-    } = ctx;
+    let AskContext { state, config } = ctx;
+    let sessions = &state.sessions;
 
     let AskSessionState {
         mut messages,
@@ -163,8 +157,7 @@ where
         needs_compaction: compaction.needs_compaction,
         wants_background_compaction: compaction.wants_background_compaction,
         config,
-        sessions: sessions.clone(),
-        schedule_store,
+        state: state.clone(),
         cost_attribution,
     };
     stream::run_conversation_loop(ctx, tx, rx).await

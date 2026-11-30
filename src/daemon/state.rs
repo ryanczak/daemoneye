@@ -1,10 +1,11 @@
 //! Consolidated runtime state for a DaemonEye daemon instance (`DaemonState`).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::bus::Bus;
 use crate::config::{Config, ConfigHandle};
+use crate::daemon::counters::CountersTracker;
 use crate::daemon::session::{PresenceRegistry, SessionStore};
 use crate::daemon::stats::DaemonMetrics;
 use crate::scheduler::ScheduleStore;
@@ -26,6 +27,7 @@ pub struct DaemonState {
     pub bus: Arc<Bus>,
     pub alerts: AlertRegistry,
     pub metrics: Arc<DaemonMetrics>,
+    pub counters: Mutex<CountersTracker>,
     pub started_at: Instant,
 }
 
@@ -52,6 +54,7 @@ impl DaemonState {
             bus,
             alerts,
             metrics,
+            counters: Mutex::new(CountersTracker::default()),
             started_at,
         })
     }
@@ -85,6 +88,7 @@ impl DaemonState {
             bus,
             alerts: AlertRegistry::new(),
             metrics: Arc::new(DaemonMetrics::new()),
+            counters: Mutex::new(CountersTracker::default()),
             started_at: Instant::now(),
         })
     }

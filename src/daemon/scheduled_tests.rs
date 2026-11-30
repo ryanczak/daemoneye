@@ -13,14 +13,14 @@ async fn drive_sched_presence(
     tokio::io::WriteHalf<tokio::io::DuplexStream>,
     tokio::task::JoinHandle<anyhow::Result<()>>,
 ) {
-    let sessions = SessionStore::new();
+    let state = crate::daemon::state::DaemonState::new_for_test(crate::config::Config::default());
     let (client, server) = tokio::io::duplex(1 << 16);
     let (server_r, server_w) = tokio::io::split(server);
     let sid = session_id.to_string();
     let task = tokio::spawn(async move {
         let mut rx = BufReader::new(server_r);
         let mut tx = server_w;
-        crate::daemon::server::handle_chat_attach(sessions, sid, &mut rx, &mut tx).await
+        crate::daemon::server::handle_chat_attach(state, sid, &mut rx, &mut tx).await
     });
     let (client_r, client_w) = tokio::io::split(client);
     (BufReader::new(client_r), client_w, task)
@@ -54,8 +54,10 @@ async fn scheduled_job_result_is_pushed_to_attached_clients() {
     );
     assert_eq!(presence_count("sched-notify-1"), 1);
 
-    let sessions = SessionStore::new();
-    let bus = crate::daemon::notice_sinks::test_bus(sessions, crate::bus::Severity::Warning);
+    let bus = crate::daemon::notice_sinks::test_bus(
+        crate::daemon::SessionStore::new(),
+        crate::bus::Severity::Warning,
+    );
     notify_job_result(
         &bus,
         alert_job_notice(
@@ -817,8 +819,13 @@ async fn run_scheduled_job_inner_propagates_watchdog_budget_refusal() {
 
     let _spend = crate::daemon::spend::TestSpendGuard::set(3.0);
     let (bus, _journal) = recording_bus();
-    let refusal =
-        run_scheduled_job_inner(job, Arc::clone(&store), SessionStore::new(), config, &bus).await;
+    let state = crate::daemon::state::DaemonState::new_for_test_with(
+        Arc::new(crate::config::ConfigHandle::new(config)),
+        crate::daemon::SessionStore::new(),
+        Arc::clone(&store),
+        Arc::new(bus),
+    );
+    let refusal = run_scheduled_job_inner(job, &state, (*state.config.current()).clone()).await;
 
     let expected = crate::daemon::spend::refusal_message(3.0, 2.0);
     assert_eq!(
