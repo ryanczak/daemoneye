@@ -455,18 +455,14 @@ pub(super) async fn execute_ghost_tool_batch(
     schedule_store: &Arc<ScheduleStore>,
     metrics: &mut RunMetrics,
 ) -> Result<Vec<ToolResult>> {
-    // Ghost shells never have a real IPC client — use sink/empty so that
-    // send_response_split writes never block (they're discarded) and reads
-    // immediately return EOF (ghost policy bypasses all approval prompts anyway).
-    let mut tx = tokio::io::sink();
-    let mut rx = BufReader::new(tokio::io::empty());
+    // Ghost shells never have a real IPC client — `NoClient` discards every
+    // frame and reads EOF (ghost policy bypasses all approval prompts anyway).
     let mut tool_results: Vec<ToolResult> = Vec::new();
 
     for call in pending_calls {
         let outcome = crate::daemon::executor::execute_tool_call(
             call,
-            &mut tx,
-            &mut rx,
+            &mut crate::daemon::executor::client::NoClient,
             crate::daemon::executor::SessionCtx::new(
                 Some(session_id),
                 sessions,

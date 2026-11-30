@@ -485,6 +485,7 @@ where
     W: AsyncWrite + Unpin + Send,
     R: AsyncBufRead + Unpin + Send,
 {
+    let mut client = executor::client::StreamClient::new(tx, rx);
     let mut tool_results = Vec::new();
     let mut user_message_redirect: Option<String> = None;
 
@@ -501,8 +502,7 @@ where
 
         let outcome = match executor::execute_tool_call(
             call,
-            tx,
-            rx,
+            &mut client,
             SessionCtx::new(
                 ctx.session_id.as_deref(),
                 &ctx.sessions,

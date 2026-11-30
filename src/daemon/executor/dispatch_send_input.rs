@@ -61,18 +61,16 @@ async fn read_modes_and_screen(shell: &str) -> (crate::shell::ShellModes, Option
     }
 }
 
-pub(super) async fn dispatch<W, R>(
+pub(super) async fn dispatch<C>(
     call: &PendingCall,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
     session_id: Option<&str>,
     ghost_policy: &Option<GhostPolicy>,
     tool_policy: &Option<crate::agents::ToolPolicy>,
     is_ghost: bool,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWrite + Unpin + Send,
-    R: tokio::io::AsyncBufRead + Unpin + Send,
+    C: super::client::ToolClient,
 {
     let id = &call.id;
     match &call.kind {
@@ -160,7 +158,7 @@ where
                     session_id,
                 },
                 None,
-                &mut super::client::StreamClient::new(tx, rx),
+                client,
             )
             .await?
             {
@@ -203,10 +201,11 @@ mod tests {
         };
         let (mut daemon_tx, mut client_rx) = tokio::io::duplex(64 * 1024);
         let mut daemon_rx = std::io::Cursor::new(Vec::<u8>::new());
+        let mut client =
+            crate::daemon::executor::client::StreamClient::new(&mut daemon_tx, &mut daemon_rx);
         let outcome = execute_tool_call(
             &call,
-            &mut daemon_tx,
-            &mut daemon_rx,
+            &mut client,
             SessionCtx {
                 session_id: Some("sess-03"),
                 sessions: &store,
@@ -267,10 +266,11 @@ mod tests {
         };
         let (mut daemon_tx, mut client_rx) = tokio::io::duplex(64 * 1024);
         let mut daemon_rx = std::io::Cursor::new(Vec::<u8>::new());
+        let mut client =
+            crate::daemon::executor::client::StreamClient::new(&mut daemon_tx, &mut daemon_rx);
         let outcome = execute_tool_call(
             &call,
-            &mut daemon_tx,
-            &mut daemon_rx,
+            &mut client,
             SessionCtx {
                 session_id: Some("sess-03"),
                 sessions: &store,
@@ -351,10 +351,11 @@ mod tests {
         let store = SessionStore::new();
         let (mut daemon_tx, mut client_rx) = tokio::io::duplex(64 * 1024);
         let mut daemon_rx = std::io::Cursor::new(Vec::<u8>::new());
+        let mut client =
+            crate::daemon::executor::client::StreamClient::new(&mut daemon_tx, &mut daemon_rx);
         let outcome = execute_tool_call(
             call,
-            &mut daemon_tx,
-            &mut daemon_rx,
+            &mut client,
             SessionCtx {
                 session_id: Some("sess-03"),
                 sessions: &store,

@@ -4,18 +4,16 @@
 use super::*;
 use crate::ai::ScheduleCall;
 
-pub(super) async fn dispatch<W, R>(
+pub(super) async fn dispatch<C>(
     schedule: &ScheduleCall,
     call: &PendingCall,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
     session_id: Option<&str>,
     is_ghost: bool,
     schedule_store: &Arc<ScheduleStore>,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin + Send,
-    R: tokio::io::AsyncBufReadExt + Unpin + Send,
+    C: super::client::ToolClient,
 {
     let call_id = &call.id;
     match schedule {
@@ -47,7 +45,7 @@ where
                 session_id,
                 is_ghost,
                 schedule_store,
-                &mut super::client::StreamClient::new(tx, rx),
+                client,
             )
             .await
         }
@@ -61,7 +59,7 @@ where
                 is_ghost,
                 schedule_store,
                 session_id,
-                &mut super::client::StreamClient::new(tx, rx),
+                client,
             )
             .await
         }
@@ -73,7 +71,7 @@ where
                 is_ghost,
                 schedule_store,
                 session_id,
-                &mut super::client::StreamClient::new(tx, rx),
+                client,
             )
             .await
         }

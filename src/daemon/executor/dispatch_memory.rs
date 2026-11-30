@@ -4,15 +4,15 @@
 use super::*;
 use crate::ai::MemoryCall;
 
-pub(super) async fn dispatch<W>(
+pub(super) async fn dispatch<C>(
     call: &MemoryCall,
-    tx: &mut W,
+    client: &mut C,
     session_id: Option<&str>,
     artifact_ctx: &knowledge::ArtifactCtx<'_>,
     memory_namespaces: &[&str],
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
+    C: super::client::ToolClient,
 {
     match call {
         MemoryCall::AddMemory {
@@ -115,8 +115,8 @@ where
             agent_name,
             timeout_secs,
         } => {
-            crate::daemon::utils::with_keepalive(
-                tx,
+            crate::daemon::executor::client::with_keepalive_client(
+                client,
                 knowledge::await_agent_result(job_id, agent_name, *timeout_secs, memory_namespaces),
             )
             .await?

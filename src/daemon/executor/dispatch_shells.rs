@@ -4,15 +4,15 @@
 use super::*;
 use crate::ai::ShellCall;
 
-pub(super) async fn dispatch<W>(
+pub(super) async fn dispatch<C>(
     shells_call: &ShellCall,
-    tx: &mut W,
+    client: &mut C,
     session_id: Option<&str>,
     shells: &crate::shell::ShellRegistry,
     is_ghost: bool,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
+    C: super::client::ToolClient,
 {
     // The one owner rule: a ghost call's shells are owned by
     // `Owner::Ghost(<session id>)`, so list/find/close see the ghost's own
@@ -49,8 +49,8 @@ where
             timeout_secs,
             ..
         } => Ok(ToolCallOutcome::Result(
-            crate::daemon::utils::with_keepalive(
-                tx,
+            super::client::with_keepalive_client(
+                client,
                 knowledge::read_shell_screen(
                     shell,
                     *lines,
@@ -78,8 +78,8 @@ where
             pattern,
             timeout_secs,
         } => Ok(ToolCallOutcome::Result(
-            crate::daemon::utils::with_keepalive(
-                tx,
+            super::client::with_keepalive_client(
+                client,
                 knowledge::watch_shell(shell, pattern.as_deref(), *timeout_secs),
             )
             .await?,

@@ -3,7 +3,7 @@ use super::tests::{
 };
 use super::*;
 use crate::daemon::executor::ToolCallOutcome;
-use crate::daemon::executor::client::StreamClient;
+use crate::daemon::executor::client::{NoClient, StreamClient};
 use crate::daemon::executor::file_ops::run_in_host_shell;
 use std::os::unix::fs::PermissionsExt as _;
 
@@ -561,10 +561,7 @@ async fn edit_file_config_refuses_create_delete_copy_host_and_sudo() {
                 policy: None,
                 is_ghost: false,
             },
-            &mut StreamClient::new(
-                &mut tokio::io::sink(),
-                &mut tokio::io::BufReader::new(tokio::io::empty()),
-            ),
+            &mut NoClient,
         )
         .await
         .unwrap_or_else(|e| panic!("{out} must resolve: {e}"));
@@ -709,10 +706,7 @@ async fn edit_file_still_refuses_other_daemoneye_paths() {
                 policy: None,
                 is_ghost: false,
             },
-            &mut StreamClient::new(
-                &mut tokio::io::sink(),
-                &mut tokio::io::BufReader::new(tokio::io::empty()),
-            ),
+            &mut NoClient,
         )
         .await
         .unwrap_or_else(|e| panic!("{name} must resolve: {e}"));
@@ -748,10 +742,7 @@ async fn edit_file_config_refuses_an_unparseable_result_and_leaves_the_file() {
             policy: None,
             is_ghost: false,
         },
-        &mut StreamClient::new(
-            &mut tokio::io::sink(),
-            &mut tokio::io::BufReader::new(tokio::io::empty()),
-        ),
+        &mut NoClient,
     )
     .await
     .unwrap_or_else(|e| panic!("the refusal resolves: {e}"));
@@ -795,10 +786,7 @@ async fn edit_file_config_masked_placeholder_never_matches() {
             policy: None,
             is_ghost: false,
         },
-        &mut StreamClient::new(
-            &mut tokio::io::sink(),
-            &mut tokio::io::BufReader::new(tokio::io::empty()),
-        ),
+        &mut NoClient,
     )
     .await
     .unwrap_or_else(|e| panic!("the refusal resolves: {e}"));

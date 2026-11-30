@@ -52,17 +52,15 @@ pub(super) fn load_snapshot(session_id: Option<&str>, sessions: &SessionStore) -
 /// The tool call itself: the per-call memory namespaces and artifact
 /// context, then one arm per tool family. `execute_tool_call` runs the
 /// policy refusals and the `ToolStarted` / `ToolFinished` feedback around it.
-pub(super) async fn route<W, R>(
+pub(super) async fn route<C>(
     call: &PendingCall,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
     ctx: SessionCtx<'_>,
     schedule_store: &Arc<ScheduleStore>,
     snap: DispatchSnapshot,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWrite + Unpin + Send,
-    R: tokio::io::AsyncBufRead + Unpin + Send,
+    C: super::client::ToolClient,
 {
     let SessionCtx {
         session_id,
@@ -85,8 +83,7 @@ where
         CallKind::InvalidArgs { .. } | CallKind::LoadTools { .. } | CallKind::SpawnGhost { .. } => {
             dispatch_meta::dispatch(
                 call,
-                tx,
-                rx,
+                client,
                 session_id,
                 sessions,
                 &snap.ghost_policy,
@@ -97,20 +94,19 @@ where
             .await
         }
         CallKind::Foreground { .. } => {
-            dispatch_foreground::dispatch(call, tx, rx, ctx, &snap.ghost_policy, is_ghost).await
+            dispatch_foreground::dispatch(call, client, ctx, &snap.ghost_policy, is_ghost).await
         }
         CallKind::Background { .. } => {
-            dispatch_background::dispatch(call, tx, rx, ctx, &snap.ghost_policy, is_ghost).await
+            dispatch_background::dispatch(call, client, ctx, &snap.ghost_policy, is_ghost).await
         }
         CallKind::Schedule(c) => {
-            dispatch_schedule::dispatch(c, call, tx, rx, session_id, is_ghost, schedule_store).await
+            dispatch_schedule::dispatch(c, call, client, session_id, is_ghost, schedule_store).await
         }
         CallKind::Artifact(c) => {
             dispatch_artifacts::dispatch(
                 c,
                 &call.id,
-                tx,
-                rx,
+                client,
                 is_ghost,
                 schedule_store,
                 &artifact_ctx,
@@ -118,26 +114,26 @@ where
             .await
         }
         CallKind::File(c) => {
-            dispatch_files::dispatch(c, call, tx, rx, session_id, &snap.ghost_policy, is_ghost)
+            dispatch_files::dispatch(c, call, client, session_id, &snap.ghost_policy, is_ghost)
                 .await
         }
         CallKind::Memory(c) => {
-            dispatch_memory::dispatch(c, tx, session_id, &artifact_ctx, &memory_namespaces).await
+            dispatch_memory::dispatch(c, client, session_id, &artifact_ctx, &memory_namespaces)
+                .await
         }
         CallKind::GetShellContext { .. } => {
             dispatch_context::dispatch(call, session_id, ctx.shells, is_ghost)
         }
         CallKind::Shell(c) => {
-            dispatch_shells::dispatch(c, tx, session_id, ctx.shells, is_ghost).await
+            dispatch_shells::dispatch(c, client, session_id, ctx.shells, is_ghost).await
         }
         CallKind::OpenShell { .. } => {
-            dispatch_open_shell::dispatch(call, tx, rx, ctx, &snap.ghost_policy, is_ghost).await
+            dispatch_open_shell::dispatch(call, client, ctx, &snap.ghost_policy, is_ghost).await
         }
         CallKind::SendInput { .. } => {
             dispatch_send_input::dispatch(
                 call,
-                tx,
-                rx,
+                client,
                 session_id,
                 &snap.ghost_policy,
                 &snap.tool_policy,
@@ -192,16 +188,14 @@ pub(crate) fn ghost_may_run_foreground(is_ghost: bool, sandbox_enabled: bool) ->
 
 /// Connect first for a named host; `None`, `"local"` and a malformed name
 /// pass through untouched.
-pub(super) async fn connect_named_host<W, R>(
+pub(super) async fn connect_named_host<C>(
     host: Option<&str>,
     batch: bool,
     id: &str,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> Result<(), String>
 where
-    W: tokio::io::AsyncWrite + Unpin + Send,
-    R: tokio::io::AsyncBufRead + Unpin + Send,
+    C: super::client::ToolClient,
 {
     let Ok(crate::host::HostId::Named(name)) = host
         .map(crate::host::HostId::parse)
@@ -209,13 +203,7 @@ where
     else {
         return Ok(());
     };
-    shell_exec::ensure_connected(
-        &name,
-        batch,
-        id,
-        &mut super::client::StreamClient::new(tx, rx),
-    )
-    .await
+    shell_exec::ensure_connected(&name, batch, id, client).await
 }
 
 /// Does the `edit_file` arm run its connect step?

@@ -5,17 +5,15 @@
 
 use super::*;
 
-pub(super) async fn dispatch<W, R>(
+pub(super) async fn dispatch<C>(
     call: &PendingCall,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
     ctx: SessionCtx<'_>,
     ghost_policy: &Option<GhostPolicy>,
     is_ghost: bool,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWrite + Unpin + Send,
-    R: tokio::io::AsyncBufRead + Unpin + Send,
+    C: super::client::ToolClient,
 {
     let SessionCtx {
         session_id,
@@ -43,13 +41,13 @@ where
                         session_id,
                     },
                     ghost_policy.as_ref(),
-                    &mut super::client::StreamClient::new(tx, rx),
+                    client,
                 )
                 .await?
                 {
                     Err(outcome) => return Ok(outcome),
                     Ok(cmd_id) => {
-                        return start_approved(id, cmd, cmd_id, session_id, sessions, tx).await;
+                        return start_approved(id, cmd, cmd_id, session_id, sessions, client).await;
                     }
                 }
             }
@@ -67,7 +65,7 @@ where
                     policy: ghost_policy.as_ref(),
                     is_ghost,
                 },
-                &mut super::client::StreamClient::new(tx, rx),
+                client,
             )
             .await
         }
@@ -81,16 +79,16 @@ where
 /// The approved start: the owner, the chat sandbox or the plain dedicated
 /// shell, then the dispatch reply and the completion watcher, or the
 /// start-error reply.
-async fn start_approved<W>(
+async fn start_approved<C>(
     id: &str,
     cmd: &str,
     cmd_id: usize,
     session_id: Option<&str>,
     sessions: &SessionStore,
-    tx: &mut W,
+    client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
+    C: super::client::ToolClient,
 {
     let owner = chat_owner(session_id);
     let max_per_owner = crate::config::current().shells.max_per_owner;
@@ -122,14 +120,12 @@ where
                 start.shell_id.as_str(),
                 start.run_id
             );
-            send_response_split(
-                tx,
-                Response::ToolResult {
+            client
+                .send(Response::ToolResult {
                     tool_call_id: id.to_string(),
                     output: text.clone(),
-                },
-            )
-            .await?;
+                })
+                .await?;
             crate::daemon::utils::log_shell_command(
                 session_id,
                 start.shell_id.as_str(),
@@ -179,14 +175,12 @@ where
                                      {e:#}. Nothing was started, so retrying is safe."
             );
             crate::daemon::stats::finish_command(cmd_id, 1);
-            send_response_split(
-                tx,
-                Response::ToolResult {
+            client
+                .send(Response::ToolResult {
                     tool_call_id: id.to_string(),
                     output: msg.clone(),
-                },
-            )
-            .await?;
+                })
+                .await?;
             crate::daemon::utils::log_shell_command(
                 session_id,
                 &shell_id,

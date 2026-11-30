@@ -7,36 +7,28 @@ use super::*;
 /// await the reply under `USER_PROMPT_TIMEOUT`, and accept only an explicit
 /// `GhostSpawnResponse { approved: true }`. A ghost caller never reaches
 /// this.
-async fn ask_chat_approval<W, R>(
+async fn ask_chat_approval<C>(
     call: &PendingCall,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
     runbook: &str,
     agent: Option<&str>,
     host: Option<&str>,
     message: &str,
 ) -> anyhow::Result<bool>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    C: super::client::ToolClient,
 {
-    send_response_split(
-        tx,
-        Response::GhostSpawnPrompt {
+    client
+        .send(Response::GhostSpawnPrompt {
             id: call.id().to_string(),
             runbook: runbook.to_string(),
             agent: agent.map(str::to_string),
             host: host.map(str::to_string),
             message: message.to_string(),
-        },
-    )
-    .await?;
+        })
+        .await?;
     let mut line = Vec::new();
-    let read_result = tokio::time::timeout(
-        USER_PROMPT_TIMEOUT,
-        crate::ipc::read_bounded_line(rx, &mut line, crate::ipc::MAX_IPC_MESSAGE_BYTES),
-    )
-    .await;
+    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
     if matches!(read_result, Ok(Ok(0))) {
         return Err(anyhow::anyhow!("EOF"));
     }
@@ -50,10 +42,9 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn dispatch<W, R>(
+pub(super) async fn dispatch<C>(
     call: &PendingCall,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
     session_id: Option<&str>,
     sessions: &SessionStore,
     ghost_policy: &Option<GhostPolicy>,
@@ -62,8 +53,7 @@ pub(super) async fn dispatch<W, R>(
     effective_parent_job_id: &Option<String>,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
-    R: tokio::io::AsyncBufReadExt + Unpin,
+    C: super::client::ToolClient,
 {
     let id = &call.id;
     match &call.kind {
@@ -72,14 +62,12 @@ where
                 "Error: invalid arguments for {name}: {error}. Fix the arguments and call {name} again."
             );
             log::warn!("model sent invalid arguments for tool '{name}': {error}");
-            send_response_split(
-                tx,
-                Response::ToolResult {
+            client
+                .send(Response::ToolResult {
                     tool_call_id: id.to_string(),
                     output: msg.clone(),
-                },
-            )
-            .await?;
+                })
+                .await?;
             Ok(ToolCallOutcome::Result(msg))
         }
         CallKind::LoadTools { groups, .. } => {
@@ -133,8 +121,7 @@ where
             let approved = if ghost_policy.is_none() {
                 let approved = ask_chat_approval(
                     call,
-                    tx,
-                    rx,
+                    client,
                     runbook,
                     agent.as_deref(),
                     host.as_deref(),
@@ -206,10 +193,11 @@ mod tests {
         let call = spawn_ghost_call();
 
         let daemon = async move {
+            let mut client =
+                crate::daemon::executor::client::StreamClient::new(&mut daemon_tx, &mut daemon_rx);
             dispatch(
                 &call,
-                &mut daemon_tx,
-                &mut daemon_rx,
+                &mut client,
                 Some("chat-1"),
                 &sessions,
                 &None,
@@ -290,19 +278,22 @@ mod tests {
         });
         let ghost_policy = Some(policy);
 
-        let outcome = dispatch(
-            &spawn_ghost_call(),
-            &mut daemon_tx,
-            &mut daemon_rx,
-            Some("gsid-1"),
-            &sessions,
-            &ghost_policy,
-            &None,
-            1,
-            &None,
-        )
-        .await
-        .expect("dispatch must not error");
+        let outcome = {
+            let mut client =
+                crate::daemon::executor::client::StreamClient::new(&mut daemon_tx, &mut daemon_rx);
+            dispatch(
+                &spawn_ghost_call(),
+                &mut client,
+                Some("gsid-1"),
+                &sessions,
+                &ghost_policy,
+                &None,
+                1,
+                &None,
+            )
+            .await
+            .expect("dispatch must not error")
+        };
         let ToolCallOutcome::Result(text) = outcome else {
             panic!("expected Result");
         };
@@ -333,19 +324,22 @@ mod tests {
         });
         let ghost_policy = Some(policy);
 
-        let outcome = dispatch(
-            &spawn_ghost_call(),
-            &mut daemon_tx,
-            &mut daemon_rx,
-            Some("gsid-1"),
-            &sessions,
-            &ghost_policy,
-            &None,
-            1,
-            &None,
-        )
-        .await
-        .expect("dispatch must not error");
+        let outcome = {
+            let mut client =
+                crate::daemon::executor::client::StreamClient::new(&mut daemon_tx, &mut daemon_rx);
+            dispatch(
+                &spawn_ghost_call(),
+                &mut client,
+                Some("gsid-1"),
+                &sessions,
+                &ghost_policy,
+                &None,
+                1,
+                &None,
+            )
+            .await
+            .expect("dispatch must not error")
+        };
         let ToolCallOutcome::Result(text) = outcome else {
             panic!("expected Result");
         };

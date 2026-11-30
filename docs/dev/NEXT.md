@@ -11,7 +11,7 @@ M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
 **Active phase:** M43 phase 06c, tool-client-3
 ([`phase-06c-tool-client-3.md`](milestones/M43-architecture/phase-06c-tool-client-3.md)),
-todo.
+in-progress (executor run complete, awaiting review).
 Phase 06b, tool-client-2
 ([`phase-06b-tool-client-2.md`](milestones/M43-architecture/phase-06b-tool-client-2.md)),
 is done (escalated: executor hard_fail in `knowledge/artifacts.rs`, architect

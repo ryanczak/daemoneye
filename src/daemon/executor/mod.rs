@@ -37,7 +37,6 @@ pub(crate) use prompt_reply::reply_approval;
 use crate::ai::{CallKind, PendingCall, RunLogCall};
 use crate::daemon::policy::GhostPolicy;
 use crate::daemon::session::{SessionStore, with_sessions};
-use crate::daemon::utils::send_response_split;
 use crate::ipc::{APPROVAL_TIMEOUT, Request, Response};
 use crate::scheduler::ScheduleStore;
 use crate::shell::Owner;
@@ -399,16 +398,14 @@ pub(crate) fn ghost_shell_open_refusal(
     })
 }
 
-pub async fn execute_tool_call<W, R>(
+pub async fn execute_tool_call<C>(
     call: &PendingCall,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
     ctx: SessionCtx<'_>,
     schedule_store: &Arc<ScheduleStore>,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWrite + Unpin + Send,
-    R: tokio::io::AsyncBufRead + Unpin + Send,
+    C: crate::daemon::executor::client::ToolClient,
 {
     let SessionCtx {
         session_id,
@@ -431,14 +428,12 @@ where
             session_id,
             msg
         );
-        send_response_split(
-            tx,
-            Response::ToolResult {
+        client
+            .send(Response::ToolResult {
                 tool_call_id: call.id().to_string(),
                 output: msg.clone(),
-            },
-        )
-        .await?;
+            })
+            .await?;
         return Ok(ToolCallOutcome::Result(msg));
     }
 
@@ -447,34 +442,30 @@ where
     // because they have their own richer UI (ToolCallPrompt, EditFilePrompt, …).
     let emit_feedback = call.should_emit_tool_feedback();
     if emit_feedback
-        && let Err(e) = send_response_split(
-            tx,
-            Response::ToolStarted {
+        && let Err(e) = client
+            .send(Response::ToolStarted {
                 id: call.id().to_string(),
                 tool: call.tool_name().to_string(),
                 summary: call.summary(),
-            },
-        )
-        .await
+            })
+            .await
     {
         log::debug!("ToolStarted frame not sent: {e}");
     }
     let tool_start = Instant::now();
 
-    let outcome = route::route(call, tx, rx, ctx, schedule_store, snap).await?;
+    let outcome = route::route(call, client, ctx, schedule_store, snap).await?;
 
     if emit_feedback {
         let (ok, detail) = tool_outcome_detail(&outcome);
-        if let Err(e) = send_response_split(
-            tx,
-            Response::ToolFinished {
+        if let Err(e) = client
+            .send(Response::ToolFinished {
                 id: call.id().to_string(),
                 ok,
                 elapsed_ms: tool_start.elapsed().as_millis() as u64,
                 detail,
-            },
-        )
-        .await
+            })
+            .await
         {
             log::debug!("ToolFinished frame not sent: {e}");
         }
@@ -1169,10 +1160,11 @@ mod tests {
         let (mut daemon_tx, _client_rx) = tokio::io::duplex(64 * 1024);
         let (_client_tx, daemon_rx) = tokio::io::duplex(64 * 1024);
         let mut daemon_rx = tokio::io::BufReader::new(daemon_rx);
+        let mut client =
+            crate::daemon::executor::client::StreamClient::new(&mut daemon_tx, &mut daemon_rx);
         let outcome = execute_tool_call(
             &call,
-            &mut daemon_tx,
-            &mut daemon_rx,
+            &mut client,
             SessionCtx {
                 session_id: Some("sess-a"),
                 sessions: &store,
@@ -1226,10 +1218,11 @@ mod tests {
         let (mut daemon_tx, mut client_rx) = tokio::io::duplex(64 * 1024);
         let (_client_tx, daemon_rx) = tokio::io::duplex(64 * 1024);
         let mut daemon_rx = tokio::io::BufReader::new(daemon_rx);
+        let mut client =
+            crate::daemon::executor::client::StreamClient::new(&mut daemon_tx, &mut daemon_rx);
         let _outcome = execute_tool_call(
             &call,
-            &mut daemon_tx,
-            &mut daemon_rx,
+            &mut client,
             SessionCtx {
                 session_id: Some("sess-a"),
                 sessions: &store,

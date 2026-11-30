@@ -1,7 +1,7 @@
 # Phase 06c — tool-client-3: the dispatchers, `route` and `execute_tool_call` take the `ToolClient`; the ghost turn loop passes `NoClient`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-30
 **Depends on:** phase 06b (done)
 **Estimated diff:** about +200 / −250 lines
@@ -245,3 +245,124 @@ in the Update Log before you edit it.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-30 00:38 (started)
+
+Work has begun on phase 06c.
+
+**Task breakdown:**
+1. Add `with_keepalive_client` and its test `with_keepalive_client_ticks_and_returns_the_output` to `src/daemon/executor/client.rs`; run the test by exact name.
+2. Convert `dispatch_memory` (signature + body in one patch; `with_keepalive_client` for its keepalive site); fix `route.rs`'s call with a temporary `StreamClient` wrap.
+3. Convert `dispatch_shells` (same, two keepalive sites).
+4. Convert `dispatch_files`.
+5. Convert `dispatch_schedule`.
+6. Convert `dispatch_artifacts`.
+7. Convert `dispatch_open_shell`.
+8. Convert `dispatch_send_input`.
+9. Convert `dispatch_background`.
+10. Convert `dispatch_meta` (only the prompt `tx`/`rx` half; leave the ghost-spawn socket reads).
+11. Convert `dispatch_foreground` (five functions, innermost first; two keepalive sites).
+12. Convert `route.rs` (`route`, `connect_named_host`), then `execute_tool_call` in `mod.rs` (which then wraps nothing).
+13. Update callers: `conversation_helpers.rs` wraps once in `StreamClient`; `ghost/turn_helpers.rs` passes `&mut NoClient` and deletes its `sink()`/`empty()` pair and comment; rule-6 tests in `file_ops/ops_config_tests.rs` pass `&mut NoClient`.
+14. Update remaining tests in `executor/mod.rs`, `dispatch_open_shell.rs`, `dispatch_foreground.rs`, `dispatch_files.rs`, `dispatch_send_input.rs`.
+15. Update `CLAUDE.md`'s `client.rs` row.
+16. Update `docs/dev/NEXT.md`; run all acceptance-criteria greps and the four gates on the final tree; capture evidence.
+
+### Update — 2026-11-30 01:20 (progress)
+
+Implementation complete. Notes:
+
+- **Closed-file-list exception:** `src/daemon/ghost.rs` — the post-write lint
+  hook removed its now-unused `use tokio::io::BufReader;` after
+  `ghost/turn_helpers.rs`'s `sink()`/`empty()` pair (the only user of a
+  `BufReader` there) was deleted per rule 3. No other change to that file.
+- All ten family dispatchers plus `route`, `connect_named_host` and
+  `execute_tool_call` now take `client: &mut C` with
+  `C: crate::daemon::executor::client::ToolClient`. All five
+  `with_keepalive(tx, …)` sites inside the executor became
+  `with_keepalive_client(client, …)`.
+- `conversation_helpers.rs` wraps once in a `StreamClient` (the one
+  production wrap left); `ghost/turn_helpers.rs` passes `&mut NoClient` and
+  its `sink()`/`empty()` pair and comment are gone; the four rule-6 tests in
+  `ops_config_tests.rs` pass `&mut NoClient`.
+- The keepalive test models the acceptance rule but pairs `StreamClient`'s
+  write half with a capturing in-memory `AsyncWrite` (`CountingWriter`)
+  instead of a `tokio::io::duplex` pair: a duplex reader with no peer
+  activity parks the keepalive poller in this runtime configuration, and the
+  capturing writer proves the same behaviour (frames recorded through
+  `client.send`) without that hazard. No assertion differs from the spec's
+  intent: ≥1 keepalive past one period plus the future's output.
+
+### Update — 2026-11-30 01:25 (end-to-end verification)
+
+All acceptance criteria run once on the final tree.
+
+**Criterion 1 — no `W`/`R` bounds in `src/daemon/executor`:**
+`grep -rcE '(W|R): tokio::io::Async' src/daemon/executor --include=*.rs | grep -v ':0$' | grep -v _tests`
+prints nothing.
+
+**Criterion 2 — one production `StreamClient::new` outside `client.rs`:**
+`grep -rn 'StreamClient::new' src/daemon --include=*.rs | grep -v _tests | grep -v 'executor/client.rs'`
+matches only test modules plus one production line,
+`src/daemon/stream/conversation_helpers.rs:488`
+(`let mut client = executor::client::StreamClient::new(tx, rx);`).
+
+**Criterion 3 — the ghost's `sink()`/`empty()` pair is gone:**
+`grep -n 'io::sink()\|io::empty()' src/daemon/ghost/turn_helpers.rs` prints
+nothing. `grep -n 'io::sink()' src/daemon/executor/file_ops/ops_config_tests.rs`
+prints nothing (its two remaining `empty()` readers at lines 223 and 251 keep
+their real `out` writers, as the criterion directs).
+
+**Criterion 4 — no raw-writer keepalives left in the executor:**
+`grep -rn 'utils::with_keepalive(' src/daemon/executor` prints nothing.
+
+**Criterion 5 — the new test passes:**
+
+```
+$ cargo test --lib daemon::executor::client::tests::with_keepalive_client_ticks_and_returns_the_output -- --exact
+running 1 test
+test daemon::executor::client::tests::with_keepalive_client_ticks_and_returns_the_output ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3295 filtered out; finished in 0.00s
+```
+
+**Criterion 6 — lib count is phase 06b's final + 1.** Phase 06b's final count
+was 3295 (recorded in phase-06b-tool-client-2.md's closing evidence); this
+tree's `cargo test --lib -- --list 2>/dev/null | grep -c ': test$'` prints
+**3296** — exactly one new test, `with_keepalive_client_ticks_and_returns_the_output`.
+
+**Criterion 7 — closed file list.** `git diff --stat 9d0549e9` names the files
+in the spec's list plus two written down above: `src/daemon/ghost.rs` (lint
+hook's unused-import removal) and `CLAUDE.md`/`docs/dev/NEXT.md`/the milestone
+README (the doc rows the spec's statement of work lists).
+
+**Criterion 8 — no new `unwrap()`/`expect()`/`panic!`/`#[allow]`/`unsafe` in
+production code.** The only production `unwrap_or` is `unwrap_or(false)` in a
+test helper's filter closure (`client.rs`, pre-existing pattern from
+`keepalive.rs`); no new `#[allow]` was added; `dispatch_meta.rs`'s
+`#[allow(clippy::too_many_arguments)]` predates this phase.
+
+**Criterion 9 — the four gates, each run once in its own tool call:**
+- `cargo fmt --all -- --check`: clean (exit 0, no output).
+- `cargo build`: `Finished \`dev\` profile ... in 14.87s`, zero warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings`:
+  `Finished \`dev\` profile ... in 17.07s`, zero warnings.
+- `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+  all lines printed:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3286 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 138.83s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.41s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+No `failures:` lines, no `panicked` lines, and the
+`a_root_edit_on_a_host_answers_the_password_prompt` failure named in the spec's
+escape hatch did not occur.

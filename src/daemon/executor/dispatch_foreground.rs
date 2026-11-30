@@ -111,36 +111,32 @@ fn build_shell_label(host: &crate::host::HostId, picked: Option<&crate::shell::S
 /// Refuse the call before anything runs: the `ToolResult` frame carrying
 /// `msg`, then the same text as the outcome. Shared by the pre-prompt gates
 /// (a malformed host, a ghost's forbidden host, an unparseable shell).
-async fn refuse_before_prompt<W>(
-    tx: &mut W,
+async fn refuse_before_prompt<C>(
+    client: &mut C,
     id: &str,
     msg: String,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
+    C: super::client::ToolClient,
 {
-    send_response_split(
-        tx,
-        Response::ToolResult {
+    client
+        .send(Response::ToolResult {
             tool_call_id: id.to_string(),
             output: msg.clone(),
-        },
-    )
-    .await?;
+        })
+        .await?;
     Ok(ToolCallOutcome::Result(msg))
 }
 
-pub(super) async fn dispatch<W, R>(
+pub(super) async fn dispatch<C>(
     call: &PendingCall,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
     ctx: SessionCtx<'_>,
     ghost_policy: &Option<GhostPolicy>,
     is_ghost: bool,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWrite + Unpin + Send,
-    R: tokio::io::AsyncBufRead + Unpin + Send,
+    C: super::client::ToolClient,
 {
     let session_id = ctx.session_id;
     let id = &call.id;
@@ -175,7 +171,7 @@ where
             // connects on approval using the bare name (06c).
             let host = match resolve_host(host.as_deref()) {
                 Ok(host) => host,
-                Err(msg) => return refuse_before_prompt(tx, id, format!("Error: {msg}")).await,
+                Err(msg) => return refuse_before_prompt(client, id, format!("Error: {msg}")).await,
             };
             // A runbook's `hosts:` list is a boundary, not advice: a ghost
             // reaching a host its runbook did not name is refused here, with
@@ -184,7 +180,7 @@ where
                 && let Some(msg) =
                     refuse_ghost_host(policy, &host, "run_terminal_command", session_id)
             {
-                return refuse_before_prompt(tx, id, msg).await;
+                return refuse_before_prompt(client, id, msg).await;
             }
             // The PTY shell substrate, the only substrate. A ghost session
             // falls through to `refuse_foreground`, which refuses.
@@ -195,7 +191,7 @@ where
                 // then pinned to exactly this id (or "new").
                 let picked = match pick_shell_for_run(&host, shell.as_deref(), session_id).await {
                     Ok(picked) => picked,
-                    Err(msg) => return refuse_before_prompt(tx, id, msg).await,
+                    Err(msg) => return refuse_before_prompt(client, id, msg).await,
                 };
                 let shell_label = build_shell_label(&host, picked.as_ref());
                 let run_shell = Some(pinned_shell(picked.as_ref()));
@@ -214,7 +210,7 @@ where
                         session_id,
                     },
                     ghost_policy.as_ref(),
-                    &mut super::client::StreamClient::new(tx, rx),
+                    client,
                 )
                 .await?
                 {
@@ -230,7 +226,7 @@ where
                             session_id,
                             max_per_owner: config.shells.max_per_owner,
                         };
-                        let outcome = run_approved(run, host, tx, rx).await?;
+                        let outcome = run_approved(run, host, client).await?;
                         return Ok(ToolCallOutcome::Result(outcome));
                     }
                 }
@@ -243,7 +239,7 @@ where
                     policy: ghost_policy.as_ref(),
                     is_ghost,
                 },
-                &mut super::client::StreamClient::new(tx, rx),
+                client,
             )
             .await
         }
@@ -257,15 +253,13 @@ where
 
 /// The approved run: the owner, the post-approval host lookup, then the
 /// local or named host's run. Returns the tool result's text.
-async fn run_approved<W, R>(
+async fn run_approved<C>(
     a: ApprovedRun<'_>,
     host: crate::host::HostId,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<String>
 where
-    W: tokio::io::AsyncWrite + Unpin + Send,
-    R: tokio::io::AsyncBufRead + Unpin + Send,
+    C: super::client::ToolClient,
 {
     let ApprovedRun {
         id,
@@ -304,10 +298,10 @@ where
                 )
                 .await
             } else if crate::daemon::utils::command_has_sudo(cmd) {
-                // The sudo arm: `tx` travels inside `SudoPromptArgs` for the
-                // credential round trip, so the wait cannot also tick
-                // keepalives on the same transport. A long sudo command can
-                // still silence the client (issue #1 leaves this gap).
+                // The sudo arm: the credential round trip reads the client,
+                // so the wait cannot also tick keepalives on the same
+                // transport. A long sudo command can still silence the
+                // client (issue #1 leaves this gap).
                 shell_exec::run_in_shell_with_prompts(
                     crate::shell::registry(),
                     owner.clone(),
@@ -316,7 +310,7 @@ where
                     shell.as_deref(),
                     *timeout_secs,
                     id.as_str(),
-                    &mut super::client::StreamClient::new(tx, rx),
+                    client,
                     crate::host::HostId::Local,
                     |id| {
                         let (rows, cols) = crate::shell::spawn_size();
@@ -326,11 +320,11 @@ where
                 .await
             } else {
                 // Non-sudo: the run never touches the transport (`prompts:
-                // None`), so it is handed `NoClient` and the real writer
-                // stays free for the keepalive ticks — a long command no
-                // longer runs silent past the client's silence budget.
-                crate::daemon::utils::with_keepalive(
-                    tx,
+                // None`), so the wait drives keepalives while the shell work
+                // borrows the client (`NoClient`) — a long command no longer
+                // runs silent past the client's silence budget.
+                crate::daemon::executor::client::with_keepalive_client(
+                    client,
                     shell_exec::run_in_shell_with_prompts(
                         crate::shell::registry(),
                         owner.clone(),
@@ -349,10 +343,10 @@ where
                 )
                 .await?
             };
-            finish_run(run, owner, a, tx).await?
+            finish_run(run, owner, a, client).await?
         }
         crate::host::HostId::Named(name) => {
-            run_on_named_host(a, name, &host, owner, tx, rx).await?
+            run_on_named_host(a, name, &host, owner, client).await?
         }
     };
     Ok(outcome)
@@ -360,17 +354,15 @@ where
 
 /// A named host's run: the permissive lookup, the connect, then the run
 /// over ssh. Returns the tool result's text.
-async fn run_on_named_host<W, R>(
+async fn run_on_named_host<C>(
     a: ApprovedRun<'_>,
     name: &str,
     host: &crate::host::HostId,
     owner: Owner,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
 ) -> anyhow::Result<String>
 where
-    W: tokio::io::AsyncWrite + Unpin + Send,
-    R: tokio::io::AsyncBufRead + Unpin + Send,
+    C: super::client::ToolClient,
 {
     let ApprovedRun {
         id,
@@ -388,14 +380,12 @@ where
     // empty-ssh half-written entry refuse here.
     if let Err(e) = crate::shell::host_entry_or_bare(name) {
         let msg = format!("Error: {e}");
-        send_response_split(
-            tx,
-            Response::ToolResult {
+        client
+            .send(Response::ToolResult {
                 tool_call_id: id.to_string(),
                 output: msg.clone(),
-            },
-        )
-        .await?;
+            })
+            .await?;
         crate::daemon::stats::finish_command(cmd_id, 1);
         crate::daemon::utils::log_shell_command(
             session_id,
@@ -408,23 +398,14 @@ where
         );
         return Ok(msg);
     }
-    if let Err(msg) = shell_exec::ensure_connected(
-        name,
-        false,
-        id.as_str(),
-        &mut super::client::StreamClient::new(tx, rx),
-    )
-    .await
-    {
+    if let Err(msg) = shell_exec::ensure_connected(name, false, id.as_str(), client).await {
         let msg = format!("Error: {msg}");
-        send_response_split(
-            tx,
-            Response::ToolResult {
+        client
+            .send(Response::ToolResult {
                 tool_call_id: id.to_string(),
                 output: msg.clone(),
-            },
-        )
-        .await?;
+            })
+            .await?;
         crate::daemon::stats::finish_command(cmd_id, 1);
         crate::daemon::utils::log_shell_command(
             session_id,
@@ -452,10 +433,10 @@ where
         )
         .await
     } else if crate::daemon::utils::command_has_sudo(cmd) {
-        // The sudo arm: the client travels inside `SudoPromptArgs` for the
-        // credential round trip, so the wait cannot also tick keepalives on
-        // the same transport. A long sudo command can still silence the
-        // client (issue #1 leaves this gap).
+        // The sudo arm: the credential round trip reads the client, so the
+        // wait cannot also tick keepalives on the same transport. A long
+        // sudo command can still silence the client (issue #1 leaves this
+        // gap).
         shell_exec::run_in_shell_with_prompts(
             crate::shell::registry(),
             owner.clone(),
@@ -464,7 +445,7 @@ where
             shell.as_deref(),
             *timeout_secs,
             id.as_str(),
-            &mut super::client::StreamClient::new(tx, rx),
+            client,
             host.clone(),
             |id| {
                 let (rows, cols) = crate::shell::spawn_size();
@@ -473,12 +454,12 @@ where
         )
         .await
     } else {
-        // Non-sudo: the run never touches the transport (`prompts: None`), so
-        // it is handed `NoClient` and the real writer stays free for the
-        // keepalive ticks — a long command no longer runs silent past the
-        // client's silence budget.
-        crate::daemon::utils::with_keepalive(
-            tx,
+        // Non-sudo: the run never touches the transport (`prompts: None`),
+        // so the wait drives keepalives while the shell work borrows the
+        // client (`NoClient`) — a long command no longer runs silent past
+        // the client's silence budget.
+        crate::daemon::executor::client::with_keepalive_client(
+            client,
             shell_exec::run_in_shell_with_prompts(
                 crate::shell::registry(),
                 owner.clone(),
@@ -497,19 +478,19 @@ where
         )
         .await?
     };
-    finish_run(run, owner, a, tx).await
+    finish_run(run, owner, a, client).await
 }
 
 /// The reply for a finished run, local or named: the result text with its
 /// shell line, the stats, the `ToolResult` frame and the shell log line.
-async fn finish_run<W>(
+async fn finish_run<C>(
     run: anyhow::Result<(crate::shell::ShellId, shell_exec::ShellRunResult)>,
     owner: Owner,
     a: ApprovedRun<'_>,
-    tx: &mut W,
+    client: &mut C,
 ) -> anyhow::Result<String>
 where
-    W: tokio::io::AsyncWriteExt + Unpin,
+    C: super::client::ToolClient,
 {
     let ApprovedRun {
         id,
@@ -523,14 +504,12 @@ where
         Ok((shell_id, result)) => {
             let text = with_shell_line(&result.text, shell_id.as_str(), *interactive);
             crate::daemon::stats::finish_command(cmd_id, result.exit_code);
-            send_response_split(
-                tx,
-                Response::ToolResult {
+            client
+                .send(Response::ToolResult {
                     tool_call_id: id.to_string(),
                     output: text.clone(),
-                },
-            )
-            .await?;
+                })
+                .await?;
             crate::daemon::utils::log_shell_command(
                 session_id,
                 shell_id.as_str(),
@@ -547,14 +526,12 @@ where
                 .unwrap_or_else(|| "s?".to_string());
             let msg = shell_run_error_text(shell_id.as_str(), &e);
             crate::daemon::stats::finish_command(cmd_id, 1);
-            send_response_split(
-                tx,
-                Response::ToolResult {
+            client
+                .send(Response::ToolResult {
                     tool_call_id: id.to_string(),
                     output: msg.clone(),
-                },
-            )
-            .await?;
+                })
+                .await?;
             crate::daemon::utils::log_shell_command(
                 session_id,
                 &shell_id,
@@ -696,10 +673,11 @@ mod approved_path_tests {
         let store = SessionStore::new();
         let (mut daemon_tx, mut client_rx) = tokio::io::duplex(64 * 1024);
         let mut daemon_rx = std::io::Cursor::new(reply.as_bytes().to_vec());
+        let mut client =
+            crate::daemon::executor::client::StreamClient::new(&mut daemon_tx, &mut daemon_rx);
         execute_tool_call(
             call,
-            &mut daemon_tx,
-            &mut daemon_rx,
+            &mut client,
             SessionCtx {
                 session_id: Some(sid),
                 sessions: &store,

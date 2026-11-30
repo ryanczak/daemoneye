@@ -4,18 +4,16 @@
 use super::*;
 use crate::ai::FileCall;
 
-pub(super) async fn dispatch<W, R>(
+pub(super) async fn dispatch<C>(
     files: &FileCall,
     call: &PendingCall,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
     session_id: Option<&str>,
     ghost_policy: &Option<GhostPolicy>,
     is_ghost: bool,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWrite + Unpin + Send,
-    R: tokio::io::AsyncBufRead + Unpin + Send,
+    C: super::client::ToolClient,
 {
     let id = &call.id;
     match files {
@@ -38,7 +36,7 @@ where
             {
                 break 'arm Ok(ToolCallOutcome::Result(msg));
             }
-            if let Err(msg) = connect_named_host(host.as_deref(), is_ghost, call.id(), tx, rx).await
+            if let Err(msg) = connect_named_host(host.as_deref(), is_ghost, call.id(), client).await
             {
                 log_connect_failure("read_file", session_id, host_id.as_str(), &msg);
                 let outcome = format!("Error: {msg}");
@@ -67,7 +65,7 @@ where
             // even use). Only a chat session connects first.
             if edit_file_connects_first(is_ghost, host.as_deref())
                 && let Err(msg) =
-                    connect_named_host(host.as_deref(), false, id.as_str(), tx, rx).await
+                    connect_named_host(host.as_deref(), false, id.as_str(), client).await
             {
                 log_connect_failure(
                     "edit_file",
@@ -76,14 +74,12 @@ where
                     &msg,
                 );
                 let outcome = format!("Error: {msg}");
-                send_response_split(
-                    tx,
-                    Response::ToolResult {
+                client
+                    .send(Response::ToolResult {
                         tool_call_id: id.to_string(),
                         output: outcome.clone(),
-                    },
-                )
-                .await?;
+                    })
+                    .await?;
                 return Ok(ToolCallOutcome::Result(outcome));
             }
             file_ops::run_edit_file(
@@ -103,7 +99,7 @@ where
                     policy: ghost_policy.as_ref(),
                     is_ghost,
                 },
-                &mut super::client::StreamClient::new(tx, rx),
+                client,
             )
             .await
         }
@@ -176,19 +172,22 @@ mod tests {
         let store = SessionStore::new();
         let (mut daemon_tx, mut client_rx) = tokio::io::duplex(64 * 1024);
         let mut daemon_rx = tokio::io::BufReader::new(std::io::Cursor::new(Vec::new()));
-        let outcome = super::super::execute_tool_call(
-            &call,
-            &mut daemon_tx,
-            &mut daemon_rx,
-            crate::daemon::executor::SessionCtx {
-                session_id: Some("sess-79"),
-                sessions: &store,
-                shells: crate::shell::registry(),
-            },
-            &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
-        )
-        .await
-        .expect("the connect failure is a tool result, not a transport error");
+        let outcome = {
+            let mut client =
+                crate::daemon::executor::client::StreamClient::new(&mut daemon_tx, &mut daemon_rx);
+            super::super::execute_tool_call(
+                &call,
+                &mut client,
+                crate::daemon::executor::SessionCtx {
+                    session_id: Some("sess-79"),
+                    sessions: &store,
+                    shells: crate::shell::registry(),
+                },
+                &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+            )
+            .await
+            .expect("the connect failure is a tool result, not a transport error")
+        };
         drop(daemon_tx);
         let mut raw = Vec::new();
         client_rx

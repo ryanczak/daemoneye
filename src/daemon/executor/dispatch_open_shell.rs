@@ -4,17 +4,15 @@
 use super::*;
 use crate::ai::CallKind;
 
-pub(super) async fn dispatch<W, R>(
+pub(super) async fn dispatch<C>(
     call: &PendingCall,
-    tx: &mut W,
-    rx: &mut R,
+    client: &mut C,
     ctx: SessionCtx<'_>,
     ghost_policy: &Option<GhostPolicy>,
     is_ghost: bool,
 ) -> anyhow::Result<ToolCallOutcome>
 where
-    W: tokio::io::AsyncWrite + Unpin + Send,
-    R: tokio::io::AsyncBufRead + Unpin + Send,
+    C: super::client::ToolClient,
 {
     let SessionCtx {
         session_id, shells, ..
@@ -44,7 +42,7 @@ where
                     break 'arm Ok(ToolCallOutcome::Result(msg));
                 }
             }
-            if let Err(msg) = connect_named_host(host.as_deref(), is_ghost, call.id(), tx, rx).await
+            if let Err(msg) = connect_named_host(host.as_deref(), is_ghost, call.id(), client).await
             {
                 crate::daemon::utils::log_event(
                     "ssh_connect_failed",
@@ -163,10 +161,10 @@ pub(super) mod harness {
         let (mut tx, _client_rx) = tokio::io::duplex(64 * 1024);
         let (_client_tx, rx) = tokio::io::duplex(64 * 1024);
         let mut rx = tokio::io::BufReader::new(rx);
+        let mut client = crate::daemon::executor::client::StreamClient::new(&mut tx, &mut rx);
         let outcome = execute_tool_call(
             call,
-            &mut tx,
-            &mut rx,
+            &mut client,
             SessionCtx {
                 session_id: Some(session_id),
                 sessions: store,
