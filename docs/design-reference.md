@@ -201,9 +201,6 @@ The tree is created by `Config::ensure_dirs()`, which is called at the top of `m
   - `RunbookWritePrompt { id, runbook_name, content }` — daemon shows full runbook content to user before writing; requires `RunbookWriteResponse`.
   - `RunbookDeletePrompt { id, runbook_name, active_jobs }` — daemon warns if active scheduled jobs reference the runbook before deletion; requires `RunbookDeleteResponse`.
   - `EditFilePrompt { id, path, operation, existing_content, new_content, dest_path }` — daemon requests user approval for a file operation. `operation` is `"edit"` | `"create"` | `"delete"` | `"copy"`. `existing_content` / `new_content` carry the before/after file content so the client can call `render_diff()` without any filesystem access. `dest_path` is set for `"copy"` operations. Requires `EditFileResponse`.
-  - `ScheduleList { jobs: Vec<ScheduleListItem> }` — list of scheduled jobs with id, name, kind, action, status, last_run, next_run.
-  - `ScriptList { scripts: Vec<ScriptListItem> }` — list of scripts in `~/.daemoneye/scripts/` with name and size.
-  - `RunbookList { runbooks: Vec<RunbookListItem> }` — list of runbooks in `~/.daemoneye/runbooks/` with name and tags.
   - `MemoryList { entries: Vec<MemoryListItem> }` — list of memory entries with category, key, and optional summary.
   - `UsageUpdate { prompt_tokens: u32 }` — sent once per completed AI turn immediately before `Ok`; carries the prompt token count so the CLI can display an accurate context-budget indicator.
   - `ModelChanged { model }` — confirmation that the session's active model was switched (response to `SetModel`).

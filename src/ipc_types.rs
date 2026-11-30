@@ -37,28 +37,6 @@ pub struct ContainerStatusReport {
     pub containers: Vec<ContainerInfo>,
 }
 
-/// Summary of a scheduled job for the `ScheduleList` response.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
-pub struct ScheduleListItem {
-    pub id: String,
-    pub name: String,
-    /// Human-readable schedule kind (e.g. "every 5m", "once at 2026-03-01 12:00 UTC").
-    pub kind: String,
-    /// Human-readable action description.
-    pub action: String,
-    /// Human-readable status.
-    pub status: String,
-    pub last_run: Option<String>,
-    pub next_run: Option<String>,
-}
-
-/// Summary of a script file for the `ScriptList` response.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
-pub struct ScriptListItem {
-    pub name: String,
-    pub size: u64,
-}
-
 /// One PTY shell the daemon runs, as the client sees it (M23).
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct ShellInfo {
@@ -327,14 +305,6 @@ pub struct DaemonStatusReport {
     pub daemon_cost_cap_usd: f64,
 }
 
-/// Summary of a runbook for the `RunbookList` response.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
-pub struct RunbookListItem {
-    pub name: String,
-    pub tags: Vec<String>,
-    pub ghost_config: GhostConfig,
-}
-
 /// Summary of a saved named session for `/session list`.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct SessionSummary {
@@ -393,13 +363,9 @@ impl Response {
             Response::ScriptWritePrompt { .. } => "ScriptWritePrompt",
             Response::ScheduleWritePrompt { .. } => "ScheduleWritePrompt",
             Response::ScheduleRemovePrompt { .. } => "ScheduleRemovePrompt",
-            Response::ScheduleRemoveResponse { .. } => "ScheduleRemoveResponse",
             Response::GhostSpawnPrompt { .. } => "GhostSpawnPrompt",
-            Response::ScheduleList { .. } => "ScheduleList",
-            Response::ScriptList { .. } => "ScriptList",
             Response::RunbookWritePrompt { .. } => "RunbookWritePrompt",
             Response::RunbookDeletePrompt { .. } => "RunbookDeletePrompt",
-            Response::RunbookList { .. } => "RunbookList",
             Response::AlertState { .. } => "AlertState",
             Response::EditFilePrompt { .. } => "EditFilePrompt",
             Response::UsageUpdate { .. } => "UsageUpdate",

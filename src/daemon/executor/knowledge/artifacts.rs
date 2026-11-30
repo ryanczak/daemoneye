@@ -2,7 +2,7 @@ use super::super::{ToolCallOutcome, USER_PROMPT_TIMEOUT, reply_approval};
 use super::{ArtifactCtx, track_artifact};
 use crate::daemon::utils::log_event;
 use crate::daemon::utils::send_response_split;
-use crate::ipc::{Response, RunbookListItem, ScriptListItem};
+use crate::ipc::Response;
 use crate::scheduler::ScheduleStore;
 use crate::scripts;
 use std::sync::Arc;
@@ -110,20 +110,12 @@ pub fn sudo_copy_note(
     }
 }
 
-pub async fn list_scripts<W>(tx: &mut W) -> anyhow::Result<ToolCallOutcome>
+pub async fn list_scripts<W>(_tx: &mut W) -> anyhow::Result<ToolCallOutcome>
 where
     W: tokio::io::AsyncWriteExt + Unpin,
 {
     let script_list = scripts::list_scripts().unwrap_or_default();
-    let items: Vec<ScriptListItem> = script_list
-        .iter()
-        .map(|s| ScriptListItem {
-            name: s.name.clone(),
-            size: s.size,
-        })
-        .collect();
-    let count = items.len();
-    let _ = send_response_split(tx, Response::ScriptList { scripts: items }).await;
+    let count = script_list.len();
     Ok(ToolCallOutcome::Result(format!(
         "{} script(s) in ~/.daemoneye/scripts/",
         count
@@ -378,27 +370,12 @@ pub fn read_runbook(name: &str) -> String {
     }
 }
 
-pub async fn list_runbooks<W>(tx: &mut W) -> anyhow::Result<ToolCallOutcome>
+pub async fn list_runbooks<W>(_tx: &mut W) -> anyhow::Result<ToolCallOutcome>
 where
     W: tokio::io::AsyncWriteExt + Unpin,
 {
     let items = crate::runbook::list_runbooks().unwrap_or_default();
     let count = items.len();
-    let runbook_items: Vec<RunbookListItem> = items
-        .iter()
-        .map(|r| RunbookListItem {
-            name: r.name.clone(),
-            tags: r.tags.clone(),
-            ghost_config: r.ghost_config.clone(),
-        })
-        .collect();
-    let _ = send_response_split(
-        tx,
-        Response::RunbookList {
-            runbooks: runbook_items,
-        },
-    )
-    .await;
     Ok(ToolCallOutcome::Result(format!(
         "{} runbook(s) in ~/.daemoneye/runbooks/",
         count

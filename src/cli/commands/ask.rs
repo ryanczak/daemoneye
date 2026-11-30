@@ -127,7 +127,6 @@ async fn run_ask_raw(query: String) -> Result<()> {
             session_id: None,
             prompt: None,
             chat_width: None,
-            model: None,
         },
     )
     .await?;

@@ -376,32 +376,12 @@ where
     Ok(())
 }
 
-pub(super) async fn handle_reset_tool_count<W>(
-    tx: &mut W,
-    sessions: &SessionStore,
-    session_id: String,
-) -> Result<()>
-where
-    W: tokio::io::AsyncWriteExt + Unpin,
-{
-    with_sessions(sessions, |store| {
-        if let Some(entry) = store.get_mut(&session_id) {
-            entry.ledger.tool_calls_this_session = 0;
-            log::info!(
-                "Session {}: per-session tool call counter reset",
-                session_id
-            );
-        }
-    });
-    send_response_split(tx, Response::Ok).await?;
-    Ok(())
-}
-
 // ── Run resume handler ───────────────────────────────────────────────────────
 
 /// `Request::ResumeRun` — restart a finished ghost run from the briefing it
-/// recorded and a fresh directive. Every failure path replies with a
-/// `SystemMsg` the user can read and returns; none aborts the connection.
+/// recorded and a fresh directive. Every refusal path replies with one
+/// `Response::Error` carrying the reason and returns; none aborts the
+/// connection. The client surfaces it and exits non-zero.
 ///
 /// On success the reply goes out **before** the first AI turn is spawned:
 /// `trigger_ghost_turn` runs a whole AI loop and the client is waiting for
@@ -420,38 +400,34 @@ where
     let id = match RunId::parse(run_id) {
         Ok(id) => id,
         Err(e) => {
-            send_response_split(
+            return send_response_split(
                 tx,
-                Response::SystemMsg(format!("resume: not a run id: {run_id} — {e}")),
+                Response::Error(format!("resume: not a run id: {run_id} — {e}")),
             )
-            .await?;
-            return send_response_split(tx, Response::Ok).await;
+            .await;
         }
     };
     let plan = match resume_plan(&id, directive) {
         Ok(plan) => plan,
         Err(e) => {
-            send_response_split(tx, Response::SystemMsg(format!("resume: {e}"))).await?;
-            return send_response_split(tx, Response::Ok).await;
+            return send_response_split(tx, Response::Error(format!("resume: {e}"))).await;
         }
     };
     let Some(slot) = reserve_ghost_slot(config) else {
-        send_response_split(
+        return send_response_split(
             tx,
-            Response::SystemMsg("resume: ghost concurrency limit reached".to_string()),
+            Response::Error("resume: ghost concurrency limit reached".to_string()),
         )
-        .await?;
-        return send_response_split(tx, Response::Ok).await;
+        .await;
     };
     let rb = match load_runbook(&plan.runbook) {
         Ok(rb) => rb,
         Err(e) => {
-            send_response_split(
+            return send_response_split(
                 tx,
-                Response::SystemMsg(format!("resume: runbook '{}' is gone — {e}", plan.runbook)),
+                Response::Error(format!("resume: runbook '{}' is gone — {e}", plan.runbook)),
             )
-            .await?;
-            return send_response_split(tx, Response::Ok).await;
+            .await;
         }
     };
     let merged = merge_runbook_ghost_config(&rb);
@@ -467,11 +443,11 @@ where
     .await
     {
         Err(e) => {
-            send_response_split(
+            return send_response_split(
                 tx,
-                Response::SystemMsg(format!("resume: failed to start the resumed ghost — {e}")),
+                Response::Error(format!("resume: failed to start the resumed ghost — {e}")),
             )
-            .await?;
+            .await;
         }
         Ok(sid) => {
             log::info!(
@@ -496,8 +472,46 @@ where
                     log::error!("resumed ghost turn failed for {sid}: {e}");
                 }
             });
-            return Ok(());
+            Ok(())
         }
     }
-    send_response_split(tx, Response::Ok).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ipc::Response;
+
+    #[tokio::test]
+    async fn a_resume_with_a_bad_run_id_replies_one_error() {
+        let mut tx: Vec<u8> = Vec::new();
+        handle_resume_run(
+            &mut tx,
+            &SessionStore::new(),
+            &Arc::new(ScheduleStore::new_empty()),
+            &Config::default(),
+            "not-a-run",
+            "keep going",
+        )
+        .await
+        .expect("handler runs");
+        let text = String::from_utf8(tx).expect("reply is utf-8");
+        let replies: Vec<Response> = text
+            .split('\n')
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).expect("each line parses as a Response"))
+            .collect();
+        assert_eq!(
+            replies.len(),
+            1,
+            "expected exactly one reply line, got: {text}"
+        );
+        match &replies[0] {
+            Response::Error(msg) => assert!(
+                msg.contains("not a run id"),
+                "error text should name the bad id, got: {msg}"
+            ),
+            other => panic!("expected Response::Error, got: {other:?}"),
+        }
+    }
 }

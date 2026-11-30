@@ -292,9 +292,6 @@ where
         Request::QueryLimits { session_id: sid } => {
             handle_query_limits(tx, sessions, config, sid).await?;
         }
-        Request::ResetSessionToolCount { session_id: sid } => {
-            handle_reset_tool_count(tx, sessions, sid).await?;
-        }
         Request::SaveSession {
             session_id: sid,
             name,
@@ -324,7 +321,6 @@ where
             session_id,
             prompt,
             chat_width,
-            ..
         } => {
             let req = ask::AskRequest {
                 query,

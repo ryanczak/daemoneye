@@ -56,7 +56,6 @@ fn request_ask_roundtrip() {
         session_id: Some("deadbeef".to_string()),
         prompt: Some("sre".to_string()),
         chat_width: Some(54),
-        model: Some("opus".to_string()),
     };
     match roundtrip_req(&req) {
         Request::Ask {
@@ -64,13 +63,11 @@ fn request_ask_roundtrip() {
             session_id,
             prompt,
             chat_width,
-            model,
         } => {
             assert_eq!(query, "what is load avg?");
             assert_eq!(session_id, Some("deadbeef".to_string()));
             assert_eq!(prompt, Some("sre".to_string()));
             assert_eq!(chat_width, Some(54));
-            assert_eq!(model, Some("opus".to_string()));
         }
         _ => panic!("wrong variant"),
     }
@@ -83,7 +80,6 @@ fn request_ask_optional_fields_none() {
         session_id: None,
         prompt: None,
         chat_width: None,
-        model: None,
     };
     match roundtrip_req(&req) {
         Request::Ask {
@@ -130,14 +126,30 @@ fn request_ask_backward_compat_ignores_removed_tmux_fields() {
             session_id,
             prompt,
             chat_width,
-            model,
         } => {
             assert_eq!(query, "hi");
             assert_eq!(session_id.as_deref(), Some("abc"));
             assert!(prompt.is_none());
             assert!(chat_width.is_none());
-            assert!(model.is_none());
         }
+        _ => panic!("wrong variant"),
+    }
+}
+
+#[test]
+fn ask_from_a_2_14_client_still_parses() {
+    // A 2.14 client still sends the `model` field after it is removed from
+    // `Request::Ask`; serde must ignore the unknown field and parse the Ask.
+    let with_null = r#"{"Ask":{"query":"disk?","session_id":"abc","prompt":null,"chat_width":80,"model":null}}"#;
+    let parsed: Request = serde_json::from_str(with_null).expect("model:null Ask must deserialize");
+    match parsed {
+        Request::Ask { query, .. } => assert_eq!(query, "disk?"),
+        _ => panic!("wrong variant"),
+    }
+    let with_opus = r#"{"Ask":{"query":"mem?","session_id":"abc","prompt":null,"chat_width":80,"model":"opus"}}"#;
+    let parsed: Request = serde_json::from_str(with_opus).expect("model:opus Ask must deserialize");
+    match parsed {
+        Request::Ask { query, .. } => assert_eq!(query, "mem?"),
         _ => panic!("wrong variant"),
     }
 }
@@ -753,53 +765,6 @@ fn schedule_remove_prompt_round_trips() {
         Request::ScheduleRemoveResponse { id, approved } => {
             assert_eq!(id, "sr_2");
             assert!(approved);
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
-fn response_schedule_list_roundtrip() {
-    let resp = Response::ScheduleList {
-        jobs: vec![ScheduleListItem {
-            id: "job-1".to_string(),
-            name: "disk-check".to_string(),
-            kind: "every 5m".to_string(),
-            action: "cmd: df -h".to_string(),
-            status: "pending".to_string(),
-            last_run: None,
-            next_run: Some("2026-03-01 12:00 UTC".to_string()),
-        }],
-    };
-    match roundtrip_resp(&resp) {
-        Response::ScheduleList { jobs } => {
-            assert_eq!(jobs.len(), 1);
-            assert_eq!(jobs[0].name, "disk-check");
-            assert_eq!(jobs[0].next_run, Some("2026-03-01 12:00 UTC".to_string()));
-        }
-        _ => panic!("wrong variant"),
-    }
-}
-
-#[test]
-fn response_script_list_roundtrip() {
-    let resp = Response::ScriptList {
-        scripts: vec![
-            ScriptListItem {
-                name: "check-disk.sh".to_string(),
-                size: 42,
-            },
-            ScriptListItem {
-                name: "monitor.sh".to_string(),
-                size: 128,
-            },
-        ],
-    };
-    match roundtrip_resp(&resp) {
-        Response::ScriptList { scripts } => {
-            assert_eq!(scripts.len(), 2);
-            assert_eq!(scripts[0].name, "check-disk.sh");
-            assert_eq!(scripts[0].size, 42);
         }
         _ => panic!("wrong variant"),
     }

@@ -1,7 +1,7 @@
 use super::{ToolCallOutcome, USER_PROMPT_TIMEOUT, reply_approval};
 use crate::daemon::utils::log_event;
 use crate::daemon::utils::send_response_split;
-use crate::ipc::{Response, ScheduleListItem};
+use crate::ipc::Response;
 use crate::scheduler::{ActionOn, JobStatus, ScheduleKind, ScheduleStore, ScheduledJob};
 use std::sync::Arc;
 
@@ -280,52 +280,39 @@ where
 
 pub(super) async fn list_schedules<W>(
     schedule_store: &Arc<ScheduleStore>,
-    tx: &mut W,
+    _tx: &mut W,
 ) -> anyhow::Result<ToolCallOutcome>
 where
     W: tokio::io::AsyncWriteExt + Unpin,
 {
     let jobs = schedule_store.list();
-    let items: Vec<ScheduleListItem> = jobs
-        .iter()
-        .map(|j| ScheduleListItem {
-            id: j.id.clone(),
-            name: j.name.clone(),
-            kind: j.kind.describe(),
-            action: j.action.describe(),
-            status: j.status.describe(),
-            last_run: j
-                .last_run
-                .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string()),
-            next_run: if matches!(j.status, JobStatus::Pending) {
-                describe_next_run(&j.kind)
-            } else {
-                None
-            },
-        })
-        .collect();
-    let count = items.len();
-    let _ = send_response_split(
-        tx,
-        Response::ScheduleList {
-            jobs: items.clone(),
-        },
-    )
-    .await;
+    let count = jobs.len();
     if count == 0 {
-        Ok(ToolCallOutcome::Result("No scheduled jobs.".to_string()))
-    } else {
-        let mut lines = format!("{} scheduled job(s):\n", count);
-        for item in &items {
-            let next = item.next_run.as_deref().unwrap_or("n/a");
-            let last = item.last_run.as_deref().unwrap_or("never");
-            lines.push_str(&format!(
-                "- {} (id: {}): {}, status: {}, next: {}, last: {}\n",
-                item.name, item.id, item.kind, item.status, next, last
-            ));
-        }
-        Ok(ToolCallOutcome::Result(lines))
+        return Ok(ToolCallOutcome::Result("No scheduled jobs.".to_string()));
     }
+    let mut lines = format!("{} scheduled job(s):\n", count);
+    for j in &jobs {
+        let next = if matches!(j.status, JobStatus::Pending) {
+            describe_next_run(&j.kind)
+        } else {
+            None
+        };
+        let next = next.as_deref().unwrap_or("n/a");
+        let last = j
+            .last_run
+            .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string());
+        let last = last.as_deref().unwrap_or("never");
+        lines.push_str(&format!(
+            "- {} (id: {}): {}, status: {}, next: {}, last: {}\n",
+            j.name,
+            j.id,
+            j.kind.describe(),
+            j.status.describe(),
+            next,
+            last
+        ));
+    }
+    Ok(ToolCallOutcome::Result(lines))
 }
 
 pub(super) async fn cancel_schedule<W, R>(

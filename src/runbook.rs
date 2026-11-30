@@ -26,7 +26,6 @@ pub struct Runbook {
 pub struct RunbookInfo {
     pub name: String,
     pub tags: Vec<String>,
-    pub ghost_config: GhostConfig,
 }
 
 /// Return the path to the runbooks directory: `~/.daemoneye/runbooks/`.
@@ -302,17 +301,13 @@ pub fn list_runbooks() -> Result<Vec<RunbookInfo>> {
             }
             let stem = path.file_stem()?.to_string_lossy().to_string();
             // Best-effort tag extraction — ignore errors
-            let (tags, ghost_config) = if let Ok(raw) = std::fs::read_to_string(&path) {
-                let (t, _, gc, _) = parse_frontmatter(&raw);
-                (t, gc)
+            let tags = if let Ok(raw) = std::fs::read_to_string(&path) {
+                let (t, _, _, _) = parse_frontmatter(&raw);
+                t
             } else {
-                (Vec::new(), GhostConfig::default())
+                Vec::new()
             };
-            Some(RunbookInfo {
-                name: stem,
-                tags,
-                ghost_config,
-            })
+            Some(RunbookInfo { name: stem, tags })
         })
         .collect();
     entries.sort_by(|a, b| a.name.cmp(&b.name));

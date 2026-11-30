@@ -1,7 +1,7 @@
 # Phase 04 — ipc-protocol: the dead and one-sided IPC variants go, `Ask.model` goes, and a refused resume is an error
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 03 (done)
 **Estimated diff:** about +90 / −200 lines
@@ -239,3 +239,150 @@ under 150.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-29 18:52 (started)
+
+Work has begun. Status flipped to `in-progress` here and in the milestone README's row 04.
+
+**Task breakdown:**
+
+1. Flip phase doc status to `in-progress` and update the milestone README row (done).
+2. Write the two new tests first, red-first:
+   - `ask_from_a_2_14_client_still_parses` in `src/ipc_tests.rs` (preservation test, passes before and after).
+   - `a_resume_with_a_bad_run_id_replies_one_error` in a new `#[cfg(test)] mod tests` in `src/daemon/server/handlers.rs` (fails today: sees `SystemMsg` + `Ok`).
+   Run each once by exact name; paste both results.
+3. Rule 4: `handle_resume_run` sends one `Response::Error(reason)` per refusal path, no trailing `Ok`; `run_resume.rs` gains a `Response::Error(e) => Err(anyhow!(e))` arm. Re-run the resume test, paste the pass.
+4. Rule 3: remove `Ask.model`; strip `model:` lines from every `Ask` fixture/sender; enumerate all remaining `Ask` fields in the `server/mod.rs` dispatch arm, dropping its `..`.
+5. Rule 2: remove `Request::ResetSessionToolCount`, its dispatch arm, ingress arm, and `handle_reset_tool_count`.
+6. Rule 1: remove `Response::ScheduleRemoveResponse` and the `ScheduleList`/`ScriptList`/`RunbookList` variants, their sends in `executor/schedule.rs` and `executor/knowledge/artifacts.rs`, their `name()` arms, and any item struct left with no user (`ScheduleListItem` / `ScriptListItem` / `RunbookListItem` per the Facts). Model-facing list text unchanged.
+   After each rule, `cargo test --no-run`.
+7. Rule 6: remove the three bullet lines in `docs/design-reference.md`.
+8. Update `docs/dev/NEXT.md` if it references the removed items.
+9. Acceptance criteria on the final tree; four gates in four separate calls; commit.
+
+### Update — 2026-11-29 19:20 (closed file list addition)
+
+`src/runbook.rs` is outside the closed file list, but the compiler names it:
+`RunbookInfo.ghost_config` had exactly one reader — the removed
+`Response::RunbookList` send in `executor/knowledge/artifacts.rs` — and after
+that send went, `cargo test --no-run` reports `field 'ghost_config' is never
+read` on `RunbookInfo`, which fails the zero-new-warnings gate. The Facts'
+"any lines only those sends used" rule covers it; removing the field from
+`RunbookInfo` and its construction in `list_runbooks()`. `Runbook.ghost_config`
+(load_runbook's full struct) stays — the webhook and ghost paths read that one.
+
+### Update — 2026-11-29 19:18 (end-to-end verification)
+
+Red-first evidence, captured mechanically:
+
+```
+$ cargo test --lib a_resume_with_a_bad_run_id_replies_one_error 2>&1 | tail -15
+thread 'daemon::server::handlers::tests::a_resume_with_a_bad_run_id_replies_one_error' (1915468) panicked at src/daemon/server/handlers.rs:529:9:
+assertion `left == right` failed: expected exactly one reply line, got: {"SystemMsg":"resume: not a run id: not-a-run — Invalid run id: 'not-a-run' — expected exactly 16 lowercase hex characters"}
+"Ok"
+
+  left: 2
+ right: 1
+...
+test result: FAILED. 0 passed; 1 failed; ...
+```
+
+After rule 4 (one `Response::Error`, no trailing `Ok`):
+
+```
+$ cargo test --lib a_resume_with_a_bad_run_id_replies_one_error 2>&1 | tail -4
+test daemon::server::handlers::tests::a_resume_with_a_bad_run_id_replies_one_error ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3289 filtered out; finished in 0.00s
+```
+
+Preservation test (passes before and after the field removal):
+
+```
+$ cargo test --lib ask_from_a_2_14_client_still_parses 2>&1 | tail -4
+test ipc::tests::ask_from_a_2_14_client_still_parses ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3289 filtered out; finished in 0.00s
+```
+
+Acceptance-criteria greps on the final tree (each run once):
+
+```
+$ grep -rnE 'ResetSessionToolCount|handle_reset_tool_count|Response::(ScheduleRemoveResponse|ScheduleList|ScriptList|RunbookList)\b' src tests docs/design-reference.md
+(no output)
+
+$ grep -nE '^\s+(ScheduleList|ScriptList|RunbookList) \{' src/ipc.rs
+(no output)
+$ grep -c 'ScheduleRemoveResponse' src/ipc.rs
+2
+
+$ grep -nE '(ScheduleList|ScriptList|RunbookList) \{' docs/design-reference.md
+(no output)
+
+$ grep -rn 'model: None' src/cli/commands/ask.rs src/cli/commands/stream_ask.rs src/daemon/server/ingress.rs
+(no output)
+
+$ grep -n 'chat_width,$' -A1 src/daemon/server/mod.rs
+323:            chat_width,
+324-        } => {
+329:                chat_width,
+330-            };
+```
+
+The `Ask` dispatch arm at line 319 is:
+
+```rust
+        Request::Ask {
+            query,
+            session_id,
+            prompt,
+            chat_width,
+        } => {
+```
+
+— every field named, no `..`.
+
+Lib test count (3280 running + 10 ignored = 3290, matching phase 03):
+
+```
+$ cargo test --lib -- --list 2>/dev/null | grep -c ': test$'
+3290
+```
+
+`git diff --stat` names only the closed file list plus `src/runbook.rs`
+(`RunbookInfo.ghost_config` lost its only reader with the `RunbookList` send —
+see the 19:20 closed-file-list note; the compiler named it) and the two
+bookkeeping docs the phase owns.
+
+No new `unwrap()`/`expect()`/`panic!`/`#[allow]`/`unsafe` in production code:
+the `expect`/`panic!` hits grepped in `handlers.rs` are all inside the new
+`#[cfg(test)] mod tests`; the `unsafe` and `#[allow]` hits in `schedule.rs`/
+`handlers.rs` predate this phase (confirmed absent from the diff).
+
+Four gates, four separate calls, on the final tree:
+
+```
+$ cargo fmt --all -- --check
+(no output, exit 0)
+
+$ cargo build 2>&1 | tail -5
+   Compiling daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 20.26s
+
+$ cargo clippy --all-targets --all-features -- -D warnings 2>&1 | tail -5
+    Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 24.69s
+
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3280 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.42s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.39s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.42s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```

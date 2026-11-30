@@ -37,7 +37,6 @@ pub fn ingress_name_error(req: &Request) -> Option<String> {
         Request::SetModel { session_id, .. }
         | Request::ListModels { session_id }
         | Request::QueryLimits { session_id }
-        | Request::ResetSessionToolCount { session_id }
         | Request::Cancel { session_id }
         | Request::ChatAttach { session_id } => check("session id", session_id),
         _ => None,
@@ -55,7 +54,6 @@ mod tests {
             session_id: session_id.map(str::to_string),
             prompt: prompt.map(str::to_string),
             chat_width: None,
-            model: None,
         }
     }
 

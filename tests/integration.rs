@@ -72,7 +72,6 @@ fn ipc_ask_round_trip() {
         session_id: Some("abc123".to_string()),
         prompt: None,
         chat_width: Some(120),
-        model: None,
     };
 
     let json = serde_json::to_string(&req).expect("serialize Ask");

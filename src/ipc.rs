@@ -90,11 +90,6 @@ pub enum Request {
         /// Passed to the AI so it formats prose for the actual display width.
         #[serde(default)]
         chat_width: Option<usize>,
-        /// Optional model override for this session.  When set on the first turn, the
-        /// daemon pins this model for the lifetime of the session.  Later turns with a
-        /// different or absent value have no effect once the session model is pinned.
-        #[serde(default)]
-        model: Option<String>,
     },
     /// Approve or deny a tool call.  When `approved` is false and `user_message`
     /// is `Some`, the daemon discards the pending tool chain and injects the
@@ -178,11 +173,6 @@ pub enum Request {
     /// Query the effective limits config and this session's live counters.
     /// The daemon responds with `Response::LimitsInfo`.
     QueryLimits {
-        session_id: String,
-    },
-    /// Reset the per-session cumulative tool-call counter to zero for the given session.
-    /// The daemon responds with `Response::Ok`.
-    ResetSessionToolCount {
         session_id: String,
     },
     /// Save the current session under `name`.
@@ -492,8 +482,6 @@ pub enum Response {
         action: String,
         delete: bool,
     },
-    /// Approve or deny a schedule removal proposed by the AI.
-    ScheduleRemoveResponse { id: String, approved: bool },
     /// The AI wants to spawn a ghost shell; the client MUST prompt the user
     /// for approval, then return `Request::GhostSpawnResponse`.
     GhostSpawnPrompt {
@@ -505,10 +493,6 @@ pub enum Response {
         host: Option<String>,
         message: String,
     },
-    /// The current list of scheduled jobs.
-    ScheduleList { jobs: Vec<ScheduleListItem> },
-    /// The current list of scripts in `~/.daemoneye/scripts/`.
-    ScriptList { scripts: Vec<ScriptListItem> },
     /// The AI wants to write a runbook; the client MUST show the content and
     /// prompt the user for approval, then return `Request::RunbookWriteResponse`.
     /// `existing_content` is `Some` when the runbook already exists on disk so
@@ -528,8 +512,6 @@ pub enum Response {
         /// Names of scheduled jobs that reference this runbook.
         active_jobs: Vec<String>,
     },
-    /// The current list of runbooks in `~/.daemoneye/runbooks/`.
-    RunbookList { runbooks: Vec<RunbookListItem> },
     /// The alerts the daemon currently holds as firing, worst first (response
     /// to `Request::AlertList`, M37 phase 01). Also pushed over the presence
     /// connection whenever the active-alert record changes.

@@ -10,8 +10,8 @@ use super::ipc_client::{connect, recv, send_request};
 
 /// Resume a finished ghost run: connect, send
 /// `Request::ResumeRun { run_id, directive }`, print every `SystemMsg`
-/// (the daemon's read reason for each refusal, or the new session id), and
-/// stop after `Ok`.
+/// (the daemon's confirmation of the new session id), and stop after `Ok`.
+/// A `Response::Error` is a refusal: surface its reason and exit non-zero.
 pub async fn run_resume(run: &str, directive: &str) -> Result<()> {
     let stream = connect().await?;
     let (rx, mut tx) = stream.into_split();
@@ -27,6 +27,7 @@ pub async fn run_resume(run: &str, directive: &str) -> Result<()> {
     loop {
         match recv(&mut rx).await? {
             Response::SystemMsg(msg) => println!("{msg}"),
+            Response::Error(msg) => anyhow::bail!("{msg}"),
             Response::Ok => return Ok(()),
             other => anyhow::bail!("unexpected reply to a resume request: {other:?}"),
         }
