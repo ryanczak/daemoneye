@@ -1,0 +1,261 @@
+# Phase 06 — tool-client: a `ToolClient` trait carries the executor's prompts and feedback, starting with the command path
+
+**Milestone:** M43 — Architecture & debt
+**Status:** todo
+**Drafted:** 2026-11-29
+**Depends on:** phase 05c (done)
+**Estimated diff:** about +250 / −200 lines
+**Tags:** language=rust, kind=refactor, size=m
+
+## Goal
+
+This is ledger row A5, the first of three phases.
+
+**Today,** `execute_tool_call<W, R>` and everything beneath it take the
+client connection as raw stream halves: `tx: &mut W` and `rx: &mut R`.
+- They send frames with `send_response_split(tx, …)`, and read replies
+  with `crate::ipc::read_bounded_line(rx, &mut line, MAX_IPC_MESSAGE_BYTES)`.
+- A ghost has no client. Every ghost path fakes one, with
+  `tokio::io::sink()` for `tx` and `BufReader::new(tokio::io::empty())`
+  for `rx`: writes vanish, and every read is EOF.
+
+**After the three phases,** the executor talks to "the client" through
+one trait:
+- a chat connection is one implementation;
+- a ghost's absent client is another, `NoClient`, which states that
+  sink-and-EOF behaviour once.
+
+The conversion goes **bottom-up**, so every step compiles. A function
+that still holds `tx`/`rx` wraps them as
+`&mut StreamClient::new(tx, rx)` when it calls a converted function.
+- **06 (this phase):** the trait, its two implementations, and the
+  command path: `shell_exec`, `shell_exec_auth`, `ghost_exec`,
+  `ghost_exec_helpers`, `ghost_remote` and `ghost_sandbox`.
+- **06b:** `file_ops`, `knowledge/*`, `schedule.rs`, and the approval
+  helpers in `executor/mod.rs`.
+- **06c:** the family dispatchers, `route`, `execute_tool_call`, and the
+  ghost turn loop. The temporary wraps go.
+
+**Behaviour is unchanged.** Every frame sent, every reply read, every
+timeout and every error message stays the same. A ghost's commands still
+see EOF where they read, exactly as with `tokio::io::empty()` today.
+
+## Facts (pre-verified 2026-11-29; do not re-derive)
+
+- **The reply reader** is
+  `crate::ipc::read_bounded_line(reader: &mut R, buf: &mut Vec<u8>, cap: usize) -> std::io::Result<usize>`,
+  with `R: AsyncBufRead + Unpin`. Every executor read uses
+  `cap = crate::ipc::MAX_IPC_MESSAGE_BYTES`, and `Ok(0)` is EOF. Each
+  call site wraps it in its own `tokio::time::timeout`. **Keep the
+  timeouts at the call sites.** The trait reads one line, nothing more.
+- **The frame writer** is `send_response_split(tx, response)` in
+  `src/daemon/utils/response.rs`. It serializes `response`, appends
+  `\n`, and calls `write_all`.
+- **The functions this phase converts**, each taking `tx`/`rx` today:
+  - `src/daemon/executor/shell_exec.rs`: `run_in_shell_with_prompts` and
+    `run_in_shell_core`. Both carry a `'p` lifetime, because the halves
+    are captured by the prompt handler.
+  - `src/daemon/executor/shell_exec_auth.rs`: `credential_round_trip`,
+    `drive_connect`, `run_sudo_command`, and `ensure_connected` (which
+    `shell_exec.rs` re-exports).
+  - `src/daemon/executor/ghost_exec.rs`: `refuse_foreground` and
+    `run_background`.
+  - `src/daemon/executor/ghost_exec_helpers.rs`: the five `<W>`
+    functions. They send only, with no reads.
+- **Production code that fakes a client today** (every one becomes
+  `NoClient`):
+  - `ghost_remote.rs`, in `run_ghost_remote`;
+  - `ghost_sandbox.rs`, in `run_ghost_in_sandbox`;
+  - `ghost_exec.rs`, around line 292;
+  - `ghost_exec_helpers.rs`, around line 218;
+  - `dispatch_foreground.rs`, in two places, around lines 335 and 480.
+- **Callers that keep `tx`/`rx` in this phase,** and wrap them in
+  `StreamClient` when they call a converted function:
+  `dispatch_foreground.rs`, `dispatch_background.rs`, `route.rs` (its
+  `ensure_connected` call) and `file_ops/ops.rs`. `cargo test --no-run`
+  names any others.
+- **Tests that pass `sink()`/`empty()`** to these functions pass
+  `&mut NoClient` instead. They are:
+  - `shell_exec_tests.rs`, `shell_exec_hosted_tests.rs`,
+    `shell_exec_connect_tests.rs`;
+  - possibly `file_ops/ops_tests.rs` and
+    `knowledge/shell_lifecycle_tests.rs`. The compiler says.
+
+  A test that passes a real duplex or a scripted reader wraps it in
+  `StreamClient`.
+- **The `Send` gotcha.**
+  - The daemon spawns each chat turn with `tokio::spawn`, so a future
+    that holds a client must be `Send`. Writing the trait methods as
+    `fn … -> impl Future<Output = …> + Send` makes that provable
+    everywhere.
+  - A plain `async fn` in a `pub` trait trips the `async_fn_in_trait`
+    lint, which fails `-D warnings`, and `#[allow]` is not permitted.
+  - So `StreamClient`'s impl needs `W: Send, R: Send`. A generic caller
+    that wraps its halves gains `+ Send` on `W` and `R`. Every concrete
+    type passed today (socket halves, `tokio::io::duplex`, `Vec<u8>`,
+    `Cursor`) is `Send`.
+
+## Required behaviour
+
+1. **`src/daemon/executor/client.rs`** (new, `pub mod client;` in
+   `executor/mod.rs`, with a `//!` doc) holds:
+
+   ```rust
+   pub trait ToolClient: Send {
+       /// Send one frame to the client.
+       fn send(&mut self, response: Response) -> impl Future<Output = anyhow::Result<()>> + Send;
+       /// Read one reply line into `line`, capped at `MAX_IPC_MESSAGE_BYTES`. `Ok(0)` is EOF.
+       fn read_reply(&mut self, line: &mut Vec<u8>) -> impl Future<Output = std::io::Result<usize>> + Send;
+   }
+   ```
+
+   - **`StreamClient<'a, W, R>`** borrows the two halves, through
+     `StreamClient::new(tx, rx)`.
+     - `send` is `send_response_split(self.tx, response)`.
+     - `read_reply` is `read_bounded_line(self.rx, line, MAX_IPC_MESSAGE_BYTES)`.
+   - **`NoClient`** is a unit struct. `send` returns `Ok(())` and
+     discards the frame. `read_reply` returns `Ok(0)` and leaves `line`
+     untouched.
+   - Each type gets a doc comment. `NoClient`'s says it is the ghost's
+     client, and that every prompt read through it sees EOF.
+2. **The command-path functions** in the Facts list take
+   `client: &mut C` with `C: ToolClient` (or `&'p mut C` where the `'p`
+   lifetime is needed), in place of `tx`/`rx`.
+   - `send_response_split(tx, f)` becomes `client.send(f)`.
+   - `read_bounded_line(rx, &mut line, MAX_IPC_MESSAGE_BYTES)` becomes
+     `client.read_reply(&mut line)`, inside the same timeout as before.
+3. **Every production `sink()`/`empty()` pair** in the Facts list
+   becomes `NoClient`.
+   - `ghost_remote.rs`'s doc comment, which names `tokio::io::sink()`,
+     now names `NoClient`.
+   - So does `shell_exec_auth.rs`'s comment "every ghost reads from
+     `tokio::io::empty()`".
+4. **Callers that keep their halves** wrap them, as in the Facts, and
+   gain `+ Send` bounds where the compiler asks.
+5. **New test, `no_client_discards_frames_and_reads_eof`,** in
+   `client.rs`:
+   - `NoClient::send` returns `Ok(())`;
+   - `read_reply` on a non-empty `line` returns `Ok(0)` and leaves `line`
+     unchanged;
+   - a `StreamClient` over a `tokio::io::duplex` pair round-trips one
+     frame: what `send` writes, the other end reads back as one JSON line
+     plus `\n`.
+6. **CLAUDE.md** gains a row for `src/daemon/executor/client.rs`, in the
+   Key files table, next to the `executor/` rows.
+
+## Statement of work
+
+**Closed file list.** If the compiler names another file, write down why
+in the Update Log before you edit it.
+- `src/daemon/executor/client.rs` (new), `src/daemon/executor/mod.rs`
+  (the `mod` line only)
+- `src/daemon/executor/shell_exec.rs`, `shell_exec_auth.rs`,
+  `ghost_exec.rs`, `ghost_exec_helpers.rs`, `ghost_remote.rs`,
+  `ghost_sandbox.rs`
+- `src/daemon/executor/dispatch_foreground.rs`, `dispatch_background.rs`,
+  `route.rs`, `file_ops/ops.rs`
+- `src/daemon/executor/shell_exec_tests.rs`,
+  `shell_exec_hosted_tests.rs`, `shell_exec_connect_tests.rs`, and any
+  other test file the compiler names (write it down)
+- `CLAUDE.md` (the one row)
+- This doc, the milestone README's row 06, and `docs/dev/NEXT.md`.
+
+**How to work** (innermost first; each step compiles):
+1. **First edit by turn 6:** create `client.rs` with the trait, both
+   types and the rule 5 test. Run `cargo test --lib no_client_discards_frames_and_reads_eof`
+   once, and paste the pass.
+2. Convert `shell_exec_auth.rs`. Run `cargo test --no-run`, and fix every
+   caller it names: wrap callers that hold halves, and give tests
+   `NoClient`. Repeat for `shell_exec.rs`, then
+   `ghost_exec_helpers.rs`, then `ghost_exec.rs`.
+3. Replace the production `sink()`/`empty()` pairs (rule 3).
+4. Run `cargo test --lib executor::shell_exec` once.
+5. Rule 6.
+6. Make a file edit at least every 10 turns.
+
+**Running commands** (lessons from phases 03 to 05b):
+- Pass `timeout_secs: 600` for every `cargo` call.
+- Never background a command and then poll it.
+- **`cargo build` does not compile tests.** Use `cargo test --no-run` to
+  find the sites.
+- **No scripted rewrites of source files.** No `python`/`perl`/`awk`
+  `str.replace` and no `sed -i`. Make each edit with the edit tools, with
+  enough context to match exactly one place.
+- **Never run `git stash`, `git checkout` or `git reset`.** To undo a
+  broken file, run `git show HEAD:<path>`, write that content back with
+  the whole-file write tool, and redo your edits.
+- **Edit the narrowest span you can.** A wide replacement in a test file
+  can delete a neighbouring test. Before you finish, check that
+  `cargo test --lib -- --list 2>/dev/null | grep -c ': test$'` prints
+  phase 05c's final value **plus 1**.
+- The post-write lint hook can delete an import that only tests use. Keep
+  any test-only `use` inside a `#[cfg(test)]` item.
+- **A test killed by a timeout is a hang, not a slow test.**
+- **Run every acceptance command on the final tree.**
+
+**Budget:** you have **1200 turns** (`max_turns`). Budget about 4 turns
+per call site. This phase has about 60, counting the test files.
+
+## Acceptance criteria
+
+- [ ] `grep -cE '(W|R): tokio::io::Async' src/daemon/executor/shell_exec.rs src/daemon/executor/shell_exec_auth.rs src/daemon/executor/ghost_exec.rs src/daemon/executor/ghost_exec_helpers.rs`
+      prints `0` for each file.
+- [ ] `grep -n 'io::sink()\|io::empty()' src/daemon/executor/ghost_remote.rs src/daemon/executor/ghost_sandbox.rs src/daemon/executor/ghost_exec.rs src/daemon/executor/ghost_exec_helpers.rs src/daemon/executor/dispatch_foreground.rs src/daemon/executor/shell_exec_auth.rs`
+      prints nothing.
+- [ ] `grep -c 'impl.*ToolClient for' src/daemon/executor/client.rs`
+      prints `2`.
+- [ ] `no_client_discards_frames_and_reads_eof` passes. Paste the run.
+- [ ] **Lib count is phase 05c's final count + 1.** Paste both numbers.
+- [ ] **Closed file list.** `git diff --stat` against this doc's drafting
+      commit names only the files above, plus the test files you wrote
+      down.
+- [ ] **No new `unwrap()` / `expect()` / `panic!` / `#[allow]` / `unsafe`**
+      in production code.
+- [ ] **All four gates pass.** Run each once, in four separate tool
+      calls, each with `timeout_secs: 600`, exactly as:
+      - `cargo fmt --all -- --check`
+      - `cargo build`
+      - `cargo clippy --all-targets --all-features -- -D warnings`
+      - `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`
+
+      Paste **every** line the last command prints. A `panicked` line
+      that ends in `... ok` is a test name, not a failure. If the only
+      failure is `a_root_edit_on_a_host_answers_the_password_prompt`:
+      1. paste it;
+      2. re-run it by its exact name, and paste the result;
+      3. run `cargo test --bins --tests` once, and paste that.
+- [ ] **Paste only runs you made.**
+
+## Spec
+
+1. **Break down.** Write a numbered task list into one Update Log entry.
+2. **Implement.** Work in the "How to work" order. Done when the step 4
+   command passes.
+3. **Meet the acceptance criteria.** Run each command **once**, on the
+   final tree.
+4. **Capture the evidence.** Run the four gates in four separate tool
+   calls, and paste their results into a new Update Log entry. Done when
+   that entry is written and the tree is committed.
+
+## Authorizations
+
+- The new `client.rs` module, the `ToolClient` trait, `StreamClient` and
+  `NoClient` (ledger A5).
+- Changing the command-path functions' signatures, and adding `+ Send`
+  to callers' `W`/`R` bounds.
+- The one new test.
+
+## Out of scope
+
+- Phase 06b's and 06c's files: `file_ops/*` (apart from `ops.rs`'s
+  wrap), `knowledge/*`, `schedule.rs`, the approval helpers, the other
+  dispatchers, `execute_tool_call`, and the ghost turn loop's
+  `sink()`/`empty()`.
+- `with_keepalive` and `maybe_keepalive` (06c).
+- Any change to a timeout, a frame, or a message.
+- `src/shell/client_read.rs`. Its `W` is the shell host socket, not the
+  chat client.
+
+## Update Log
+
+<!-- entries appended below this line -->
