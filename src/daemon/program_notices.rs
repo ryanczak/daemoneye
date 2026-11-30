@@ -200,8 +200,7 @@ async fn program_notices_tick(reg: &ShellRegistry, watcher: &mut ProgramWatcher)
 
 /// The 2 s `Shell`-notice tick (M38 phase 06), supervised like the daemon's
 /// other background loops. Its own loop owns one [`ProgramWatcher`].
-async fn program_notices_loop() {
-    let reg = crate::shell::registry().clone();
+async fn program_notices_loop(reg: crate::shell::ShellRegistry) {
     let mut watcher = ProgramWatcher::default();
     let mut tick = tokio::time::interval(Duration::from_secs(2));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -214,11 +213,14 @@ async fn program_notices_loop() {
 /// Spawn the 2 s `Shell`-notice task (M38 phase 06), supervised as
 /// `"program-notices"`. Kept out of `run_daemon` so its hygiene-cap line
 /// does not grow, like `spawn_session_counters_task` beside it.
-pub(crate) fn spawn_program_notices_task(shutdown: Arc<AtomicBool>) {
+pub(crate) fn spawn_program_notices_task(
+    shutdown: Arc<AtomicBool>,
+    shells: crate::shell::ShellRegistry,
+) {
     tokio::spawn(crate::daemon::supervise(
         "program-notices",
         shutdown,
-        program_notices_loop,
+        move || program_notices_loop(shells.clone()),
     ));
 }
 

@@ -83,8 +83,8 @@ pub(super) fn spawn_session_counters_task(shutdown: Arc<AtomicBool>, state: Arc<
     }));
 }
 
-pub(super) fn spawn_program_notices_task(shutdown: Arc<AtomicBool>) {
-    crate::daemon::program_notices::spawn_program_notices_task(shutdown);
+pub(super) fn spawn_program_notices_task(shutdown: Arc<AtomicBool>, state: &DaemonState) {
+    crate::daemon::program_notices::spawn_program_notices_task(shutdown, state.shells.clone());
 }
 
 async fn run_hourly_cleanup_sweep(

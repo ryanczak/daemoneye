@@ -348,6 +348,7 @@ async fn run_scheduled_job_inner(
                 &state.schedules,
                 &config,
                 &state.bus,
+                &state.shells,
             )
             .await
         }
@@ -432,9 +433,10 @@ async fn run_script_job(
     store: &Arc<ScheduleStore>,
     config: &Config,
     bus: &crate::bus::Bus,
+    shells: &crate::shell::ShellRegistry,
 ) -> Option<String> {
     let owner = Owner::Scheduler(job.id.clone());
-    let reg = crate::shell::registry();
+    let reg = shells;
     let script_name = std::path::Path::new(host_path)
         .file_name()
         .and_then(|n| n.to_str())

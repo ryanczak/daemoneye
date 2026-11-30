@@ -1,7 +1,7 @@
 # Phase 08b2 — state-shells: the daemon's last nine shell-registry reads use `state.shells`; `shell::registry()` becomes test-only
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-30
 **Depends on:** phase 08b (done)
 **Estimated diff:** about ±120 lines in five `src/daemon/` files and
@@ -172,3 +172,67 @@ reading files instead of editing them.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-30 23:03 (started)
+
+Work on phase 08b2 has begun: status flipped to `in-progress` here and in the
+milestone README's phase table.
+
+**Task breakdown:**
+1. Add `#[cfg(test)]` to `REGISTRY` / `registry()` in `src/shell/mod.rs` (with the rewritten doc comment); run `cargo build` to enumerate the nine sites.
+2. Fix `src/daemon/startup.rs` (`adopt_shells_and_sandboxes` → `ShellRegistry::default()`).
+3. Fix `src/daemon/prompt.rs` + `src/daemon/server/ask_helpers.rs` / `ask.rs` (registry parameters on the wrappers and `assemble_ask_prompts_off_runtime`; gate wrappers `#[cfg(test)]`).
+4. Fix `src/daemon/server/chat_presence.rs` (two sites → `state.shells`).
+5. Fix `src/daemon/program_notices.rs` (registry parameter through `spawn_program_notices_task`, threaded from `startup.rs`).
+6. Fix `src/daemon/scheduled.rs` (`run_script_job` gains `shells: &ShellRegistry`; pass `&state` instead if clippy's `too_many_arguments` fires).
+7. Update `docs/design/m43-daemon-state.md` §2 and `docs/dev/NEXT.md`.
+8. Run the acceptance-criteria greps and the four gates; write the `(evidence)` entry; commit.
+
+<!-- entries appended below this line -->
+
+### Update — 2026-11-30 23:2x (evidence)
+
+All four gates, run once each on the final tree, in four separate tool calls.
+
+**Gate 1 — `cargo fmt --all -- --check`:** clean, no output.
+
+**Gate 2 — `cargo build`:**
+```
+   Compiling daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.31s
+```
+(The non-test build succeeding is the proof of required behaviour 1: no
+production code can name the now-`#[cfg(test)]` `shell::REGISTRY` /
+`registry()`.)
+
+**Gate 3 — `cargo clippy --all-targets --all-features -- -D warnings`:**
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+```
+
+**Gate 4 — `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:**
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3293 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 140.19s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.43s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.64s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+Lib count stays **3293**; integration stays **45**; isolation stays **13**.
+No failures. `tests/layering.rs` green (10 passed).
+
+**Acceptance-criteria greps:**
+```
+$ grep -n -B2 'static REGISTRY\|pub fn registry()' src/shell/mod.rs | grep -c 'cfg(test)'
+2
+
+$ for f in src/daemon/startup.rs src/daemon/prompt.rs src/daemon/program_notices.rs src/daemon/scheduled.rs src/daemon/server/chat_presence.rs; do sed -n '1,/#\[cfg(test)\]/p' $f | grep -c 'shell::registry()'; done | grep -v '^0$'
+(no output — all five files count 0)
+```

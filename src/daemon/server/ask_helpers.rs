@@ -348,6 +348,7 @@ pub(super) async fn assemble_ask_prompts_off_runtime(
     req: &AskRequest,
     sessions: &SessionStore,
     config: &Config,
+    shells: crate::shell::ShellRegistry,
     is_first_turn: bool,
     is_ghost_session_initial: bool,
     effective_prompt_tokens: u32,
@@ -360,6 +361,7 @@ pub(super) async fn assemble_ask_prompts_off_runtime(
             &req,
             &sessions,
             &config,
+            &shells,
             is_first_turn,
             is_ghost_session_initial,
             effective_prompt_tokens,
@@ -376,6 +378,7 @@ pub(super) fn assemble_ask_prompts(
     req: &AskRequest,
     sessions: &SessionStore,
     config: &Config,
+    shells: &crate::shell::ShellRegistry,
     is_first_turn: bool,
     is_ghost_session_initial: bool,
     effective_prompt_tokens: u32,
@@ -446,9 +449,9 @@ pub(super) fn assemble_ask_prompts(
     };
 
     let user_prompt = if is_first_turn {
-        build_first_turn_prompt(&prompt_ctx)
+        crate::daemon::prompt::build_first_turn_prompt_in(&prompt_ctx, shells)
     } else {
-        build_subsequent_turn_prompt(&prompt_ctx)
+        crate::daemon::prompt::build_subsequent_turn_prompt_in(&prompt_ctx, shells)
     };
     let prompt_name = req.prompt_override.as_deref().unwrap_or(&config.ai.prompt);
     let sys_prompt = load_named_prompt(prompt_name).system;
@@ -633,10 +636,28 @@ mod off_runtime_tests {
             prompt_override: None,
             chat_width: None,
         };
-        let inline = assemble_ask_prompts(&req, &sessions, &config, false, false, 1000, 2, 3);
+        let inline = assemble_ask_prompts(
+            &req,
+            &sessions,
+            &config,
+            &crate::shell::ShellRegistry::default(),
+            false,
+            false,
+            1000,
+            2,
+            3,
+        );
         let off = rt
             .block_on(assemble_ask_prompts_off_runtime(
-                &req, &sessions, &config, false, false, 1000, 2, 3,
+                &req,
+                &sessions,
+                &config,
+                crate::shell::ShellRegistry::default(),
+                false,
+                false,
+                1000,
+                2,
+                3,
             ))
             .expect("off-runtime assembly succeeds in tests");
         assert_eq!(off.user_prompt, inline.user_prompt, "user prompt matches");

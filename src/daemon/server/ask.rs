@@ -2,7 +2,7 @@ use crate::ai::Message;
 use crate::ai::filter::mask_sensitive;
 use crate::config::{Config, load_named_prompt};
 use crate::cost::CostAttribution;
-use crate::daemon::prompt::{PromptCtx, build_first_turn_prompt, build_subsequent_turn_prompt};
+use crate::daemon::prompt::PromptCtx;
 use crate::daemon::session::*;
 use crate::daemon::stream;
 use crate::daemon::utils::*;
@@ -111,6 +111,7 @@ where
         &req,
         sessions,
         config,
+        state.shells.clone(),
         is_first_turn,
         is_ghost_session,
         effective_prompt_tokens,

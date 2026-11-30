@@ -2445,7 +2445,7 @@ fn g4_briefing_injection_block_format() {
 fn g4_briefing_injects_on_next_run() {
     use daemoneye::agents;
     use daemoneye::config::Config;
-    use daemoneye::daemon::prompt::{PromptCtx, build_first_turn_prompt};
+    use daemoneye::daemon::prompt::{PromptCtx, build_first_turn_prompt_in};
 
     let _lock = daemoneye::test_home_guard();
     let tmp = temp_daemoneye_home();
@@ -2478,7 +2478,7 @@ fn g4_briefing_injects_on_next_run() {
         agent_name: Some("inject-test-agent"),
     };
 
-    let prompt = build_first_turn_prompt(&ctx);
+    let prompt = build_first_turn_prompt_in(&ctx, &daemoneye::shell::ShellRegistry::default());
     assert!(
         prompt.contains("## Previous Session Summary"),
         "prompt should contain briefing injection block"

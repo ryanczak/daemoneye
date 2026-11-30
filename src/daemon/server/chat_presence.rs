@@ -56,7 +56,7 @@ fn record_attach_counters(
     state: &std::sync::Arc<crate::daemon::state::DaemonState>,
     session_id: &str,
 ) {
-    let reg = crate::shell::registry().clone();
+    let reg = state.shells.clone();
     let counters = crate::daemon::counters::counters_for_session(
         &reg,
         session_id,
@@ -204,8 +204,8 @@ where
         let grace_secs = crate::config::current().shells.detach_close_secs;
         if grace_secs > 0 {
             let sid = session_id.clone();
+            let reg = state.shells.clone();
             tokio::spawn(async move {
-                let reg = crate::shell::registry().clone();
                 let closed = crate::daemon::executor::knowledge::close_after_detach(
                     &reg,
                     &sid,

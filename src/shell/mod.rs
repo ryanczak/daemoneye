@@ -64,14 +64,15 @@ pub use session::{
     spawn_ghost_ssh_host, spawn_sbx_host, spawn_size, spawn_ssh_host, which_sbx, which_ssh,
 };
 
+#[cfg(test)]
 use std::sync::OnceLock;
 
+#[cfg(test)]
 static REGISTRY: OnceLock<ShellRegistry> = OnceLock::new();
 
-/// The daemon's single live shell registry. `ShellRegistry` is `Default` and
-/// holds its own `Arc<Mutex<…>>`, so this needs no initialisation step and
-/// has no ordering hazard: the first caller creates it, everyone gets the
-/// same one.
+/// The registry the unit tests share. The daemon's live registry lives in
+/// `DaemonState.shells`; production code no longer reads this static.
+#[cfg(test)]
 pub fn registry() -> &'static ShellRegistry {
     REGISTRY.get_or_init(ShellRegistry::default)
 }

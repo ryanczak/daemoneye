@@ -200,7 +200,7 @@ fn adopt_shells_and_sandboxes(sandbox_enabled: bool) -> crate::shell::ShellRegis
             swept.len()
         );
     }
-    let reg = crate::shell::registry().clone();
+    let reg = crate::shell::ShellRegistry::default();
     let adopted = crate::shell::adopt_at_startup(
         &reg,
         &crate::config::shells_dir(),
@@ -401,7 +401,7 @@ pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
     spawn_scheduler_task(Arc::clone(&shutdown), Arc::clone(&state));
     spawn_webhook_task(Arc::clone(&shutdown), Arc::clone(&state), &startup_config).await?;
     spawn_session_counters_task(Arc::clone(&shutdown), Arc::clone(&state));
-    spawn_program_notices_task(Arc::clone(&shutdown));
+    spawn_program_notices_task(Arc::clone(&shutdown), &state);
     spawn_session_cleanup_task(Arc::clone(&shutdown), Arc::clone(&state), log_file);
 
     bind_and_serve_ipc(state, shutdown).await

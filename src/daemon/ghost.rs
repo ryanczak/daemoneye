@@ -560,7 +560,7 @@ pub async fn trigger_ghost_turn(
         .ok(),
     )
     .await;
-    teardown_ghost_resources(config, session_id).await;
+    teardown_ghost_resources(daemon_state, config, session_id).await;
     result
 }
 
@@ -602,10 +602,14 @@ async fn record_ghost_sandbox_egress(config: &Config, session_id: &str, run_id: 
 
 /// 08c + 06c: close the ghost's PTY shells and tear down its sbx sandbox when
 /// the run ends.
-async fn teardown_ghost_resources(config: &Config, session_id: &str) {
+async fn teardown_ghost_resources(
+    daemon_state: &crate::daemon::state::DaemonState,
+    config: &Config,
+    session_id: &str,
+) {
     let owner = crate::shell::Owner::Ghost(session_id.to_string());
     let closed = crate::daemon::executor::knowledge::close_owner_shells(
-        crate::shell::registry(),
+        &daemon_state.shells,
         &owner,
         Duration::from_secs(5),
     )
