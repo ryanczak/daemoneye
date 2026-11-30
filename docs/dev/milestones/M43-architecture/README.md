@@ -73,8 +73,18 @@ module cycles are broken.
 | 06c | tool-client-3 — the dispatchers, `route`, `execute_tool_call` and the ghost turn loop take the client; the temporary `StreamClient` wraps and the last `sink()`/`empty()` go | A5 | done |
 | 07 | [ghost-spawners](phase-07-ghost-spawners.md) — the four production spawn paths go through one spawner (`ghost/spawn.rs`); each keeps its own notices behind a `SpawnNotices` impl; pure refactor (PE decision 2026-11-30: split 07 / 07b) | A4b | done |
 | 07b | [ghost-lifecycle](phase-07b-ghost-lifecycle.md) — every spawn path publishes one set of lifecycle events (Skipped / Started / Completed / Failed, incl. resume, the tool's Skipped and the nested Completed/Failed); the resume slot leak on a failed reply send is fixed | A4b | done |
-| 08 | daemon-state — series: the remaining globals move behind `DaemonState`, one family per phase, after the design note | A2 | todo |
-| 09 | module-cycles — series: a low-level domain/storage layer breaks the cycles, starting with `daemon -> cli` and `config -> cli`, after the design note | A1 | todo |
+| 08a | contexts-carry-state — `AskContext`, `SessionCtx`, `ConversationLoopCtx`, the ghost and scheduler paths carry `&Arc<DaemonState>`; `DAEMON_START` folds into `started_at`, `COUNTERS_TRACKER` into the counters loop ([design](../../../design/m43-daemon-state.md), PE decisions 2026-11-30) | A2 | todo |
+| 08b | state-shells — `crate::shell::registry()` in the daemon becomes `state.shells`; `shell::REGISTRY` goes | A2 | todo |
+| 08c | state-bus-alerts-presence — `bus::global()`/`publish()`, `alert_registry()`/`active_alerts_*()`, `global_presence()` read the state; `BUS`, `ACTIVE_ALERTS`, `CHAT_PRESENCE` go | A2 | todo |
+| 08d | state-runs — a `RunRegistry` `DaemonState` field replaces `run::{ACTIVE, DOORS}`, `run::cancel::REGISTRY`, `run::pause::PAUSES` | A2 | todo |
+| 08e | state-spend-sandboxes — `spend::LEDGER` and the sandbox maps become `DaemonState` fields | A2 | todo |
+| 09a | layering-gate — `tests/layering.rs` holds the layer table ([design](../../../design/m43-module-layering.md), PE decisions 2026-11-30) and an allowlist of today's back edges that may only shrink; no code moves. **Runs before 08a** (D6) | A1 | todo |
+| 09b | leaf-inversions — `daemon → cli`, `config → cli`, `config → agents`, `config → webhook`, `config ↔ host`, `agents → daemon`, `ipc ↔ agents`, `session_store → daemon`, `memory → search` | A1 | todo |
+| 09c | events — the event log becomes `crate::events` (L0), re-exported from `daemon::utils` | A1 | todo |
+| 09d | metrics — the counters become `crate::metrics` (L0), re-exported from `daemon::stats` (08 D4 (a)) | A1 | todo |
+| 09e | shell-down — `InstanceLock`, `check_peer_identity`, `PromptKind` and the pure `sbx` move below `daemon` | A1 | todo |
+| 09f | storage-knots — `read_epochs` into `memory`, `archive_file`, `bus`'s lock guard, `cost`'s ledger | A1 | todo |
+| 09g | webhook-under-daemon — `src/webhook/` becomes `src/daemon/webhook/` (D3 (a)); the allowlist is empty | A1 | todo |
 
 ## Notes
 

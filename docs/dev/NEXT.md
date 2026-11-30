@@ -9,10 +9,11 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 08, daemon-state: design notes drafted, awaiting the PE's decisions
-([`m43-daemon-state.md`](../design/m43-daemon-state.md) for 08/A2,
-[`m43-module-layering.md`](../design/m43-module-layering.md) for 09/A1).
-No phase is drafted until the PE decides.
+**Active phase:** M43 phase 09a, layering-gate, not yet drafted. The PE decided the
+08/09 design notes on 2026-11-30 (all recommendations:
+[`m43-daemon-state.md`](../design/m43-daemon-state.md),
+[`m43-module-layering.md`](../design/m43-module-layering.md)); the order is
+09a, then 08a–08e, then 09b–09g.
 Phase 07b, ghost-lifecycle
 ([`phase-07b-ghost-lifecycle.md`](milestones/M43-architecture/phase-07b-ghost-lifecycle.md)),
 is done (escalated: bounced once on

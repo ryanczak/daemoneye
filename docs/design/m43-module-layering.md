@@ -1,6 +1,13 @@
 # M43 09 (A1) — module layering: which modules may import which
 
-**Status:** proposed. This note awaits the PE's decisions in § 6.
+**Status:** decided. The PE took every recommendation on 2026-11-30:
+- D1: the layer table and the `tests/layering.rs` gate;
+- D2 (a): inside L4, no cycles, with no strict order;
+- D3 (a): `src/webhook/` moves under `src/daemon/webhook/` (09g);
+- D4 (a): `memory`, `runbook` and `scripts` form one knowledge unit;
+- D5: `cli → daemon` is out of M43, and a new ledger row tracks it;
+- D6: 09a first, then 08a–08e, then 09b–09g.
+
 **Drafted:** 2026-11-30, against `e46c61e0`.
 **Ledger:** A1, "20 bidirectional module cycles; `daemon` as utility
 bag; `daemon -> cli`, `config -> cli` inversions".

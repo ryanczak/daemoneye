@@ -1,6 +1,13 @@
 # M43 08 (A2) — the daemon's globals and `DaemonState`
 
-**Status:** proposed. This note is awaiting the PE's decisions in § 6.
+**Status:** decided. The PE took every recommendation on 2026-11-30:
+- D1: adopt the series 08a–08e;
+- D2: contexts carry the whole `&Arc<DaemonState>`;
+- D3: `config::current()` stays, with no phase;
+- D4 (a): the counters become a low-level `metrics` facade (09d), with
+  no 08f;
+- D5: 09a first, then 08a–08e, then 09b–09g.
+
 **Drafted:** 2026-11-30, against `e46c61e0`.
 **Ledger:** A2, "~28 mutable globals bypass `DaemonState` (254 call
 sites)".

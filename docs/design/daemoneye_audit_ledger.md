@@ -101,8 +101,8 @@ check confirmed all ten rows marked `yes`.
 
 | ID | Finding | Where | Target | Verified | Triage |
 |----|---------|-------|--------|----------|--------|
-| A1 | 20 bidirectional module cycles; `daemon` as utility bag; `daemon -> cli`, `config -> cli` inversions | crate-wide | M43 09 | | |
-| A2 | ~28 mutable globals bypass `DaemonState` (254 call sites) | `daemon/`, `webhook/` | M43 08 | | |
+| A1 | 20 bidirectional module cycles; `daemon` as utility bag; `daemon -> cli`, `config -> cli` inversions | crate-wide | M43 09a–09g | yes: 20 pairs re-counted 2026-11-30 ([design](m43-module-layering.md)) | split: 09a–09g (PE decisions 2026-11-30) |
+| A2 | ~28 mutable globals bypass `DaemonState` (254 call sites) | `daemon/`, `webhook/` | M43 08a–08e | yes: 18 daemon runtime statics of 59 re-counted 2026-11-30 ([design](m43-daemon-state.md)) | split: 08a–08e (PE decisions 2026-11-30) |
 | A3 | `spawn_webhook_task` supervises a single-use listener, spinning every 30 s if `serve` exits | `daemon/startup_tasks.rs` | M41 09 | yes (structure): `supervise` restarts on every `Ok(())` exit; the listener is `take()`n on the first run, so every restart logs "consumed" and exits; a restarted `serve` would also re-register the ghost trigger | act: M41 phase-09 |
 | A4a | `max_concurrent_ghosts` TOCTOU across spawn sites | `daemon/ghost.rs` · `check_ghost_capacity` | M41 13 | yes (structure): all four sites read `active < max`, and the increment happens later in `start_session_with_config` after awaits; the webhook checks synchronously, then starts in a `tokio::spawn` | act: M41 phase-13 |
 | A4b | ghost spawning duplicated across five sites | ghost spawners | M43 07 | | |
@@ -110,6 +110,7 @@ check confirmed all ten rows marked `yes`.
 | A6 | `PendingCall` repeats `id`/`thought_signature` on every variant (plus dead `_credential`); route double-match with `bail!` fallbacks | `ai/types/pending.rs`, `executor/route.rs` | M43 05 | | |
 | A7 | IPC protocol debt: unversioned enums, dead/asymmetric variants, ignored `Ask.model`, `handle_resume_run` errors as `SystemMsg` | `ipc.rs`, `server/` | M43 04 | | |
 | A8 | documentation drift in `AGENTS.md` and `docs/architecture.md` (socket path, removed globals, `notify`, tmux invariant) | docs | M43 01 | yes: re-checked 2026-11-29 at the M43 refresh | act: M43 phase-01 |
+| A9 | `cli` reaches into daemon internals (60 production `crate::daemon` references: run ids, paths, formatting); a client/runtime split | `cli/` | unscheduled (after M43) | yes: counted 2026-11-30 | new: PE decision 2026-11-30 (09 D5), out of M43 |
 
 ## Code quality & testing (audit § 5)
 
