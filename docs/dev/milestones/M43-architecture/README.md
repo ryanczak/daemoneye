@@ -66,7 +66,7 @@ module cycles are broken.
 | 04 | [ipc-protocol](phase-04-ipc-protocol.md) — the dead and one-sided variants go (`Response::ScheduleRemoveResponse`, the `ScheduleList`/`ScriptList`/`RunbookList` frames, `Request::ResetSessionToolCount`), `Ask.model` goes, and a refused `run resume` is one `Response::Error` and a non-zero exit | A7 | done        |
 | 04b | [protocol-version](phase-04b-protocol-version.md) — `ipc::PROTOCOL_VERSION`; `Ask` and `ChatAttach` carry the client's protocol (0 = pre-versioning, accepted); a different protocol is refused at ingress naming both and the restart; `DaemonStatus` carries the daemon's protocol and version, shown by `status` (PE decision 2026-11-29: version on the first messages, no extra round trip) | A7 | done        |
 | 05 | pending-call — `id` and `thought_signature` lifted out of the 45 variants into a `PendingCall` struct around `CallKind`; dead `_credential` removed (architect takeover, PE decision 2026-11-29) | A6 | done |
-| 05b | call-families — `RunLog`, `File`, `Schedule` and `Shell` become sub-enums of `CallKind`; `route` hands each family its sub-enum, and the four family fallbacks go | A6 | todo |
+| 05b | call-families — `RunLog`, `File`, `Schedule` and `Shell` become sub-enums of `CallKind`; `route` hands each family its sub-enum, and the four family fallbacks go | A6 | in-progress |
 | 05c | call-families-2 — the same for the memory and artifacts families | A6 | todo |
 | 06 | tool-interaction — `execute_tool_call` takes a prompt/feedback trait instead of raw reader/writer; ghosts stop passing `sink()`/`empty()` | A5 | todo |
 | 07 | ghost-spawners — the five spawn sites go through one spawner with one set of lifecycle events | A4b | todo |

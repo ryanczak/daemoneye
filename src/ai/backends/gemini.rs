@@ -399,6 +399,7 @@ impl AiClient for GeminiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::ShellCall;
     use crate::ai::ToolResult;
 
     /// Whether a Gemini SSE frame counts as real output (a non-empty text part or a
@@ -649,7 +650,7 @@ mod tests {
         assert!(matches!(
             rx.try_recv(),
             Ok(AiEvent::Tool(crate::ai::PendingCall {
-                kind: crate::ai::CallKind::ListShells { .. },
+                kind: crate::ai::CallKind::Shell(ShellCall::ListShells { .. }),
                 ..
             }))
         ));

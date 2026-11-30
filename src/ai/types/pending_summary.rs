@@ -1,4 +1,4 @@
-use super::{CallKind, PendingCall};
+use super::{CallKind, FileCall, PendingCall, RunLogCall, ScheduleCall, ShellCall};
 
 impl PendingCall {
     /// Returns a short human-readable argument summary for the `ToolStarted` event.
@@ -7,18 +7,17 @@ impl PendingCall {
             return s;
         }
         match &self.kind {
-            CallKind::CancelSchedule { job_id, .. } | CallKind::DeleteSchedule { job_id, .. } => {
-                job_id.clone()
-            }
+            CallKind::Schedule(ScheduleCall::CancelSchedule { job_id, .. })
+            | CallKind::Schedule(ScheduleCall::DeleteSchedule { job_id, .. }) => job_id.clone(),
             CallKind::ReadScript { script_name, .. }
             | CallKind::DeleteScript { script_name, .. } => script_name.clone(),
-            CallKind::ReadFile {
+            CallKind::File(FileCall::ReadFile {
                 path,
                 offset,
                 limit,
                 pattern,
                 ..
-            } => {
+            }) => {
                 let mut s = path.clone();
                 match (offset, limit) {
                     (Some(o), Some(l)) if *o > 0 || *l > 0 => {
@@ -57,14 +56,14 @@ impl PendingCall {
             CallKind::LoadTools { groups, .. } => {
                 format!("load_tools: {}", groups.join(", "))
             }
-            CallKind::RunLogTail { run_id, limit, .. } => match limit {
+            CallKind::RunLog(RunLogCall::RunLogTail { run_id, limit, .. }) => match limit {
                 Some(n) => format!("tail {run_id} limit={n}"),
                 None => format!("tail {run_id} (default limit)"),
             },
-            CallKind::RunLogSearch { run_id, query, .. } => {
+            CallKind::RunLog(RunLogCall::RunLogSearch { run_id, query, .. }) => {
                 format!("search {run_id} \"{query}\"")
             }
-            CallKind::GetTurn { run_id, turn, .. } => {
+            CallKind::RunLog(RunLogCall::GetTurn { run_id, turn, .. }) => {
                 format!("turn {turn} of {run_id}")
             }
             CallKind::InvalidArgs { name, .. } => format!("invalid arguments for {name}"),
@@ -89,12 +88,11 @@ impl PendingCall {
                     (None, None) => format!("\"{q}\""),
                 }
             }
-            CallKind::WatchShell {
+            CallKind::Shell(ShellCall::WatchShell {
                 shell,
                 timeout_secs,
                 pattern,
-                ..
-            } => {
+            }) => {
                 if let Some(pat) = pattern {
                     format!("{shell} pattern=\"{pat}\"")
                 } else {
@@ -102,7 +100,7 @@ impl PendingCall {
                 }
             }
             CallKind::GetShellContext { .. } => String::new(),
-            CallKind::ListShells { scope, .. } => scope.clone().unwrap_or_default(),
+            CallKind::Shell(ShellCall::ListShells { scope }) => scope.clone().unwrap_or_default(),
             // A close shows which shell; an open shows which host, when one
             // was named — the ordinary case is local, i.e. nothing to show.
             CallKind::OpenShell {
@@ -112,14 +110,14 @@ impl PendingCall {
                 ..
             } => format!("{host:?} rows={r} cols={c}"),
             CallKind::OpenShell { host, .. } => host.clone().unwrap_or_default(),
-            CallKind::CloseShell { shell, .. } | CallKind::SendInput { shell, .. } => shell.clone(),
-            CallKind::ReadShell {
+            CallKind::Shell(ShellCall::CloseShell { shell })
+            | CallKind::SendInput { shell, .. } => shell.clone(),
+            CallKind::Shell(ShellCall::ReadShell {
                 shell,
                 lines,
                 since_command,
                 filter,
-                ..
-            } => {
+            }) => {
                 let mut s = shell.clone();
                 if let Some(n) = lines {
                     s.push_str(&format!(" lines={n}"));
@@ -132,7 +130,7 @@ impl PendingCall {
                 }
                 s
             }
-            CallKind::ReadShellScreen {
+            CallKind::Shell(ShellCall::ReadShellScreen {
                 shell,
                 lines,
                 scrollback,
@@ -140,7 +138,7 @@ impl PendingCall {
                 wait_for,
                 settle_ms,
                 ..
-            } => {
+            }) => {
                 let mut s = shell.clone();
                 if let Some(n) = lines {
                     s.push_str(&format!(" lines={n}"));
@@ -159,23 +157,22 @@ impl PendingCall {
                 }
                 s
             }
-            CallKind::FindInShells { pattern, scope, .. } => match scope {
+            CallKind::Shell(ShellCall::FindInShells { pattern, scope }) => match scope {
                 Some(s) => format!("/{pattern}/ scope={s}"),
                 None => format!("/{pattern}/"),
             },
-            CallKind::ListShellLogs { since, limit, .. } => match (since, limit) {
+            CallKind::Shell(ShellCall::ListShellLogs { since, limit }) => match (since, limit) {
                 (Some(s), Some(l)) => format!("since {s} limit={l}"),
                 (Some(s), None) => format!("since {s}"),
                 (None, Some(l)) => format!("limit={l}"),
                 (None, None) => String::new(),
             },
-            CallKind::ReadShellLog {
+            CallKind::Shell(ShellCall::ReadShellLog {
                 log,
                 command_index,
                 lines,
                 filter,
-                ..
-            } => {
+            }) => {
                 let mut s = log.clone();
                 if let Some(i) = command_index {
                     s.push_str(&format!(" command_index={i}"));

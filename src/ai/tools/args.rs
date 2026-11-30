@@ -1,4 +1,6 @@
-use crate::ai::types::{AiEvent, CallKind, PendingCall};
+use crate::ai::types::{
+    AiEvent, CallKind, FileCall, PendingCall, RunLogCall, ScheduleCall, ShellCall,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -421,6 +423,21 @@ macro_rules! impl_tool_args {
             }
         }
     };
+    // Family form: builds `CallKind::$kind($enum::$variant { … })` for a
+    // tool whose variant lives in a family sub-enum (phase 05b).
+    ($args:ty => $kind:ident ($enum:ident :: $variant:ident) { $($field:ident),* $(,)? }) => {
+        impl ToolArgs for $args {
+            fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
+                AiEvent::Tool(PendingCall {
+                    id: id.to_string(),
+                    thought_signature: ts,
+                    kind: CallKind::$kind($enum::$variant {
+                        $($field: self.$field,)*
+                    }),
+                })
+            }
+        }
+    };
 }
 
 impl ToolArgs for RunTerminalCommandArgs {
@@ -555,7 +572,7 @@ pub(super) struct RecallContextArgs {
     pub scope: Option<String>,
 }
 
-impl_tool_args!(ScheduleCommandArgs => ScheduleCommand {
+impl_tool_args!(ScheduleCommandArgs => Schedule(ScheduleCall::ScheduleCommand) {
     name,
     command,
     is_script,
@@ -569,9 +586,9 @@ impl_tool_args!(ScheduleCommandArgs => ScheduleCommand {
 impl_tool_args!(WriteScriptArgs => WriteScript { script_name, content });
 impl_tool_args!(ReadScriptArgs => ReadScript { script_name });
 impl_tool_args!(DeleteScriptArgs => DeleteScript { script_name });
-impl_tool_args!(ReadFileArgs => ReadFile { path, offset, limit, pattern, host });
-impl_tool_args!(ReadShellArgs => ReadShell { shell, lines, since_command, filter });
-impl_tool_args!(ReadShellScreenArgs => ReadShellScreen {
+impl_tool_args!(ReadFileArgs => File(FileCall::ReadFile) { path, offset, limit, pattern, host });
+impl_tool_args!(ReadShellArgs => Shell(ShellCall::ReadShell) { shell, lines, since_command, filter });
+impl_tool_args!(ReadShellScreenArgs => Shell(ShellCall::ReadShellScreen) {
     shell,
     lines,
     scrollback,
@@ -582,14 +599,14 @@ impl_tool_args!(ReadShellScreenArgs => ReadShellScreen {
     timeout_secs,
 });
 impl_tool_args!(GetShellContextArgs => GetShellContext {});
-impl_tool_args!(ListShellsArgs => ListShells { scope });
-impl_tool_args!(FindInShellsArgs => FindInShells { pattern, scope });
+impl_tool_args!(ListShellsArgs => Shell(ShellCall::ListShells) { scope });
+impl_tool_args!(FindInShellsArgs => Shell(ShellCall::FindInShells) { pattern, scope });
 impl_tool_args!(OpenShellArgs => OpenShell { host, rows, cols });
-impl_tool_args!(CloseShellArgs => CloseShell { shell });
-impl_tool_args!(WatchShellArgs => WatchShell { shell, timeout_secs, pattern });
-impl_tool_args!(ListShellLogsArgs => ListShellLogs { since, limit });
-impl_tool_args!(ReadShellLogArgs => ReadShellLog { log, command_index, lines, filter });
-impl_tool_args!(EditFileArgs => EditFile {
+impl_tool_args!(CloseShellArgs => Shell(ShellCall::CloseShell) { shell });
+impl_tool_args!(WatchShellArgs => Shell(ShellCall::WatchShell) { shell, timeout_secs, pattern });
+impl_tool_args!(ListShellLogsArgs => Shell(ShellCall::ListShellLogs) { since, limit });
+impl_tool_args!(ReadShellLogArgs => Shell(ShellCall::ReadShellLog) { log, command_index, lines, filter });
+impl_tool_args!(EditFileArgs => File(FileCall::EditFile) {
     path,
     operation,
     old_string,
@@ -601,9 +618,9 @@ impl_tool_args!(EditFileArgs => EditFile {
 });
 impl_tool_args!(WriteRunbookArgs => WriteRunbook { name, content });
 impl_tool_args!(ReadRunbookArgs => ReadRunbook { name });
-impl_tool_args!(RunLogTailArgs => RunLogTail { run_id, limit });
-impl_tool_args!(RunLogSearchArgs => RunLogSearch { run_id, query, limit });
-impl_tool_args!(GetTurnArgs => GetTurn { run_id, turn });
+impl_tool_args!(RunLogTailArgs => RunLog(RunLogCall::RunLogTail) { run_id, limit });
+impl_tool_args!(RunLogSearchArgs => RunLog(RunLogCall::RunLogSearch) { run_id, query, limit });
+impl_tool_args!(GetTurnArgs => RunLog(RunLogCall::GetTurn) { run_id, turn });
 impl_tool_args!(AddMemoryArgs => AddMemory { key, value, category });
 impl_tool_args!(DeleteMemoryArgs => DeleteMemory { key, category });
 impl_tool_args!(ReadMemoryArgs => ReadMemory { key, category });

@@ -4,6 +4,7 @@ use super::super::schema::{
     render_gemini, select_tools, tools_in_group,
 };
 use super::*;
+use crate::ai::FileCall;
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -189,6 +190,60 @@ fn e2e_shell_context_tool_surface() {
     );
 }
 
+fn minimal_args(name: &str) -> Value {
+    match name {
+        "run_terminal_command" => json!({"command": "echo hi"}),
+        "schedule_command" => json!({"name": "job"}),
+        "list_schedules" => json!({}),
+        "cancel_schedule" => json!({"id": "00000000-0000-0000-0000-000000000000"}),
+        "delete_schedule" => json!({"id": "00000000-0000-0000-0000-000000000000"}),
+        "write_script" => json!({"script_name": "s.sh", "content": "#!/bin/sh"}),
+        "list_scripts" => json!({}),
+        "read_script" => json!({"script_name": "s.sh"}),
+        "delete_script" => json!({"script_name": "s.sh"}),
+        "read_file" => json!({"path": "/tmp/f"}),
+        "edit_file" => json!({"path": "/tmp/f"}),
+        "write_runbook" => json!({"name": "rb", "content": "# RB"}),
+        "delete_runbook" => json!({"name": "rb"}),
+        "read_runbook" => json!({"name": "rb"}),
+        "list_runbooks" => json!({}),
+        "run_log_tail" => json!({"run_id": "a1b2c3d4e5f60718", "limit": 5}),
+        "run_log_search" => json!({"run_id": "a1b2c3d4e5f60718", "query": "q"}),
+        "get_turn" => json!({"run_id": "a1b2c3d4e5f60718", "turn": 1}),
+        "add_memory" => json!({"key": "k", "value": "v", "category": "knowledge"}),
+        "update_memory" => json!({"key": "k", "category": "knowledge"}),
+        "delete_memory" => json!({"key": "k", "category": "knowledge"}),
+        "read_memory" => json!({"key": "k", "category": "knowledge"}),
+        "list_memories" => json!({}),
+        "search_repository" => json!({"query": "x", "kind": "all"}),
+        "get_shell_context" => json!({}),
+        "list_shells" => json!({"scope": "mine"}),
+        "read_shell" => json!({"shell": "s3", "lines": 10, "since_command": 0, "filter": "."}),
+        "read_shell_screen" => {
+            json!({"shell": "s3", "lines": 10, "scrollback": 5, "pattern": ".", "annotated": true})
+        }
+        "find_in_shells" => json!({"pattern": "error", "scope": "all"}),
+        "spawn_ghost_shell" => json!({"runbook": "rb", "message": "investigate"}),
+        "create_agent" => {
+            json!({"name": "analyst", "description": "test", "prompt": "You are a test."})
+        }
+        "read_agent" => json!({"name": "analyst"}),
+        "list_agents" => json!({}),
+        "delete_agent" => json!({"name": "analyst"}),
+        "await_agent_result" => json!({"job_id": "ghost-abc-123", "agent_name": "analyst"}),
+        "open_shell" => json!({}),
+        "close_shell" => json!({"shell": "s3"}),
+        "watch_shell" => json!({"shell": "s3", "timeout_secs": 5, "pattern": "x"}),
+        "send_input" => json!({"shell": "s3", "text": "y", "enter": false}),
+        "list_shell_logs" => json!({"since": 1_788_470_000u64, "limit": 10}),
+        "read_shell_log" => {
+            json!({"log": "s3-1788470000", "command_index": 0, "lines": 10, "filter": "."})
+        }
+        "load_tools" => json!({"groups": ["agents"]}),
+        _ => json!({}),
+    }
+}
+
 /// Every tool in TOOLS must appear in the Gemini render, in order.
 /// This is the regression test that would have caught every previous
 /// "tool missing from Gemini" bug.
@@ -283,62 +338,6 @@ fn render_gemini_no_required_for_empty_params() {
 /// ToolDef schema and the typed arg struct.
 #[test]
 fn dispatch_roundtrip_all_tools() {
-    fn minimal_args(name: &str) -> Value {
-        match name {
-            "run_terminal_command" => json!({"command": "echo hi"}),
-            "schedule_command" => json!({"name": "job"}),
-            "list_schedules" => json!({}),
-            "cancel_schedule" => json!({"id": "00000000-0000-0000-0000-000000000000"}),
-            "delete_schedule" => json!({"id": "00000000-0000-0000-0000-000000000000"}),
-            "write_script" => json!({"script_name": "s.sh", "content": "#!/bin/sh"}),
-            "list_scripts" => json!({}),
-            "read_script" => json!({"script_name": "s.sh"}),
-            "delete_script" => json!({"script_name": "s.sh"}),
-            "read_file" => json!({"path": "/tmp/f"}),
-            "edit_file" => json!({"path": "/tmp/f"}),
-            "write_runbook" => json!({"name": "rb", "content": "# RB"}),
-            "delete_runbook" => json!({"name": "rb"}),
-            "read_runbook" => json!({"name": "rb"}),
-            "list_runbooks" => json!({}),
-            "run_log_tail" => json!({"run_id": "a1b2c3d4e5f60718", "limit": 5}),
-            "run_log_search" => json!({"run_id": "a1b2c3d4e5f60718", "query": "q"}),
-            "get_turn" => json!({"run_id": "a1b2c3d4e5f60718", "turn": 1}),
-            "add_memory" => json!({"key": "k", "value": "v", "category": "knowledge"}),
-            "update_memory" => json!({"key": "k", "category": "knowledge"}),
-            "delete_memory" => json!({"key": "k", "category": "knowledge"}),
-            "read_memory" => json!({"key": "k", "category": "knowledge"}),
-            "list_memories" => json!({}),
-            "search_repository" => json!({"query": "x", "kind": "all"}),
-            "get_shell_context" => json!({}),
-            "list_shells" => json!({"scope": "mine"}),
-            "read_shell" => {
-                json!({"shell": "s3", "lines": 10, "since_command": 0, "filter": "."})
-            }
-            "read_shell_screen" => {
-                json!({"shell": "s3", "lines": 10, "scrollback": 5, "pattern": ".", "annotated": true})
-            }
-            "find_in_shells" => json!({"pattern": "error", "scope": "all"}),
-            "spawn_ghost_shell" => json!({"runbook": "rb", "message": "investigate"}),
-            "create_agent" => {
-                json!({"name": "analyst", "description": "test", "prompt": "You are a test."})
-            }
-            "read_agent" => json!({"name": "analyst"}),
-            "list_agents" => json!({}),
-            "delete_agent" => json!({"name": "analyst"}),
-            "await_agent_result" => json!({"job_id": "ghost-abc-123", "agent_name": "analyst"}),
-            "open_shell" => json!({}),
-            "close_shell" => json!({"shell": "s3"}),
-            "watch_shell" => json!({"shell": "s3", "timeout_secs": 5, "pattern": "x"}),
-            "send_input" => json!({"shell": "s3", "text": "y", "enter": false}),
-            "list_shell_logs" => json!({"since": 1_788_470_000u64, "limit": 10}),
-            "read_shell_log" => {
-                json!({"log": "s3-1788470000", "command_index": 0, "lines": 10, "filter": "."})
-            }
-            "load_tools" => json!({"groups": ["agents"]}),
-            _ => json!({}),
-        }
-    }
-
     for tool in TOOLS {
         let args = minimal_args(tool.name);
         let ev = dispatch_tool_event("tc_1", tool.name, &args, None);
@@ -347,6 +346,36 @@ fn dispatch_roundtrip_all_tools() {
             "dispatch_tool_event returned None for tool '{}'. \
                  Either the dispatch arm is missing or the arg struct's required fields \
                  don't match the ToolDef schema.",
+            tool.name
+        );
+    }
+}
+
+/// Phase 05b rule 4: a tool's arguments must round-trip into a call that
+/// still carries the tool's own name, and must dispatch as a real call —
+/// not `InvalidArgs`. Guards the family sub-enum refactor: a hand-built
+/// `CallKind` arm that loses or renames a tool name fails here.
+/// `run_terminal_command` is exempt: by design it routes to
+/// `AiEvent::ToolCall`, not `AiEvent::Tool`.
+#[test]
+fn every_tool_dispatches_under_its_own_name() {
+    for tool in TOOLS {
+        let args = minimal_args(tool.name);
+        let Some(ev) = dispatch_tool_event("tc_1", tool.name, &args, None) else {
+            panic!("dispatch_tool_event returned None for '{}'", tool.name);
+        };
+        let AiEvent::Tool(call) = ev else {
+            continue;
+        };
+        assert!(
+            !matches!(call.kind, CallKind::InvalidArgs { .. }),
+            "tool '{}' dispatched as InvalidArgs (minimal arguments failed schema)",
+            tool.name
+        );
+        assert_eq!(
+            call.tool_name(),
+            tool.name,
+            "tool '{}' dispatched under a different name",
             tool.name
         );
     }
@@ -1065,25 +1094,25 @@ fn edit_file_takes_a_root_flag() {
     .expect("the args dispatch");
     match ev {
         AiEvent::Tool(PendingCall {
-            kind: CallKind::EditFile { sudo, host, .. },
+            kind: CallKind::File(FileCall::EditFile { sudo, host, .. }),
             ..
         }) => {
             assert_eq!(sudo, Some(true), "the flag lands in the event");
             assert_eq!(host.as_deref(), Some("pinky"), "the host lands too");
         }
-        other => panic!("expected CallKind::EditFile, got {other:?}"),
+        other => panic!("expected CallKind::File(FileCall::EditFile), got {other:?}"),
     }
 
     let ev = dispatch_tool_event("tc_1", "edit_file", &json!({"path": "/tmp/f"}), None)
         .expect("the args dispatch");
     match ev {
         AiEvent::Tool(PendingCall {
-            kind: CallKind::EditFile { sudo, .. },
+            kind: CallKind::File(FileCall::EditFile { sudo, .. }),
             ..
         }) => {
             assert_eq!(sudo, None, "absent is None, never a silent default");
         }
-        other => panic!("expected CallKind::EditFile, got {other:?}"),
+        other => panic!("expected CallKind::File(FileCall::EditFile), got {other:?}"),
     }
 }
 

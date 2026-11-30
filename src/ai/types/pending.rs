@@ -10,71 +10,26 @@ pub struct PendingCall {
     pub kind: CallKind,
 }
 
-/// One tool's arguments: a variant per AI tool, carrying only its own fields.
+/// The run-log tools: `run_log_tail`, `run_log_search`, `get_turn`.
+/// Dispatched by `src/daemon/executor/dispatch_runs.rs`.
 #[derive(Debug)]
-pub enum CallKind {
-    Foreground {
-        cmd: String,
-        shell: Option<String>,
-        host: Option<String>,
-        timeout_secs: Option<u64>,
-        /// `run_terminal_command(interactive: true)` (03e): take the launch
-        /// path — type the command, return the settled screen — instead of
-        /// waiting on the command. Only `Foreground` carries it.
-        interactive: bool,
+pub enum RunLogCall {
+    /// Read the last N records of one run's turn log (M24 phase-02b).
+    RunLogTail { run_id: String, limit: Option<u64> },
+    /// Search one run's turn log for records containing a query substring.
+    RunLogSearch {
+        run_id: String,
+        query: String,
+        limit: Option<u64>,
     },
-    Background {
-        cmd: String,
-        host: Option<String>,
-    },
-    ScheduleCommand {
-        name: String,
-        command: String,
-        is_script: bool,
-        run_at: Option<String>,
-        interval: Option<String>,
-        runbook: Option<String>,
-        /// When set, schedule a Ghost Shell job using this runbook instead of
-        /// running a raw command or script.  Mutually exclusive with `command`/`is_script`.
-        ghost_runbook: Option<String>,
-        /// 5-field cron expression (e.g. `*/5 * * * *`). Mutually exclusive with `interval`.
-        cron: Option<String>,
-        /// IANA time zone for the cron expression (e.g. `America/Los_Angeles`).
-        /// Only valid alongside `cron`; a zoned cron is evaluated in the zone
-        /// and fired in UTC.
-        tz: Option<String>,
-    },
-    /// A call to a known tool whose arguments failed schema validation
-    /// (M27 phase-07d, F10). The raw arguments are kept so history shows the
-    /// call exactly as the model made it; the executor returns the listed
-    /// mistakes as the tool result and runs nothing.
-    InvalidArgs {
-        name: &'static str,
-        arguments: String,
-        error: String,
-    },
-    /// Load a deferred group of tools into the active set for this session.
-    LoadTools {
-        groups: Vec<String>,
-    },
-    ListSchedules {},
-    CancelSchedule {
-        job_id: String,
-    },
-    DeleteSchedule {
-        job_id: String,
-    },
-    WriteScript {
-        script_name: String,
-        content: String,
-    },
-    ListScripts {},
-    ReadScript {
-        script_name: String,
-    },
-    DeleteScript {
-        script_name: String,
-    },
+    /// Read every record one turn logged — the uncapped escape hatch.
+    GetTurn { run_id: String, turn: u32 },
+}
+
+/// The file tools: `read_file`, `edit_file`.
+/// Dispatched by `src/daemon/executor/dispatch_files.rs`.
+#[derive(Debug)]
+pub enum FileCall {
     ReadFile {
         path: String,
         offset: Option<u64>,
@@ -92,6 +47,158 @@ pub enum CallKind {
         host: Option<String>,
         sudo: Option<bool>,
     },
+}
+
+/// The schedule tools: `schedule_command`, `list_schedules`,
+/// `cancel_schedule`, `delete_schedule`.
+/// Dispatched by `src/daemon/executor/dispatch_schedule.rs`.
+#[derive(Debug)]
+pub enum ScheduleCall {
+    ScheduleCommand {
+        name: String,
+        command: String,
+        is_script: bool,
+        run_at: Option<String>,
+        interval: Option<String>,
+        runbook: Option<String>,
+        /// When set, schedule a Ghost Shell job using this runbook instead of
+        /// running a raw command or script.  Mutually exclusive with `command`/`is_script`.
+        ghost_runbook: Option<String>,
+        /// 5-field cron expression (e.g. `*/5 * * * *`). Mutually exclusive with `interval`.
+        cron: Option<String>,
+        /// IANA time zone for the cron expression (e.g. `America/Los_Angeles`).
+        /// Only valid alongside `cron`; a zoned cron is evaluated in the zone
+        /// and fired in UTC.
+        tz: Option<String>,
+    },
+    ListSchedules {},
+    CancelSchedule {
+        job_id: String,
+    },
+    DeleteSchedule {
+        job_id: String,
+    },
+}
+
+/// The shell readers and observers: `list_shells`, `read_shell`,
+/// `read_shell_screen`, `find_in_shells`, `close_shell`, `watch_shell`,
+/// `list_shell_logs`, `read_shell_log`.
+/// Dispatched by `src/daemon/executor/dispatch_shells.rs`.
+#[derive(Debug)]
+pub enum ShellCall {
+    ListShells {
+        scope: Option<String>,
+    },
+    /// Read a shell's recorded command output from its asciicast log (M22
+    /// phase-03b). Reads the **log**, not the live screen — there is no
+    /// protocol frame for a screen read.
+    ReadShell {
+        shell: String,
+        lines: Option<u64>,
+        since_command: Option<u32>,
+        filter: Option<String>,
+    },
+    /// Read a shell's live rendered screen (M28 phase 01c): the viewport as
+    /// of the call, with a header naming what holds the terminal. Lossy by
+    /// design; `ReadShell` reads the record. 03a adds the wait parameters —
+    /// block until the screen shows `wait_for` or goes quiet for
+    /// `settle_ms`, bounded by `timeout_secs`.
+    ReadShellScreen {
+        shell: String,
+        lines: Option<u64>,
+        scrollback: Option<u16>,
+        pattern: Option<String>,
+        annotated: bool,
+        wait_for: Option<String>,
+        settle_ms: Option<u64>,
+        timeout_secs: Option<u64>,
+    },
+    /// Search every in-scope shell's recorded output for a regex (M22
+    /// phase-03c). Reads the **recordings**, like `read_shell` — not live
+    /// screens; shells whose recording cannot be read are skipped and named.
+    FindInShells {
+        pattern: String,
+        scope: Option<String>,
+    },
+    /// Close one of this session's PTY shells (M22 phase-04a). Sends Term and
+    /// reports what it observed; there is no kill frame on this wire.
+    CloseShell {
+        shell: String,
+    },
+    /// Block on a PTY shell's arriving output (M22 phase-04b): with a
+    /// `pattern`, until output written *after the call* matches it; without
+    /// one, until the shell's running command finishes (or is found absent,
+    /// paused, exited); or until `timeout_secs` elapses. Reads the live
+    /// `.cast` recording, never the command index — nothing in production
+    /// writes that index.
+    WatchShell {
+        shell: String,
+        timeout_secs: u64,
+        pattern: Option<String>,
+    },
+    /// List the shell recordings on disk (M22 phase-06b) — the deferred
+    /// `history` group — newest first, each row carrying the recording's
+    /// **log id** (`<shell id>-<started unix>`).
+    ListShellLogs {
+        since: Option<u64>,
+        limit: Option<u64>,
+    },
+    /// Read one shell recording by its **log id** (M22 phase-06b). The log id
+    /// is the filename stem — not the bare shell id, which is reused across
+    /// daemon restarts and refused here.
+    ReadShellLog {
+        log: String,
+        command_index: Option<u32>,
+        lines: Option<u64>,
+        filter: Option<String>,
+    },
+}
+
+/// One tool's arguments: a variant per AI tool, carrying only its own fields.
+#[derive(Debug)]
+pub enum CallKind {
+    Foreground {
+        cmd: String,
+        shell: Option<String>,
+        host: Option<String>,
+        timeout_secs: Option<u64>,
+        /// `run_terminal_command(interactive: true)` (03e): take the launch
+        /// path — type the command, return the settled screen — instead of
+        /// waiting on the command. Only `Foreground` carries it.
+        interactive: bool,
+    },
+    Background {
+        cmd: String,
+        host: Option<String>,
+    },
+    /// The schedule tools — see [`ScheduleCall`].
+    Schedule(ScheduleCall),
+    /// A call to a known tool whose arguments failed schema validation
+    /// (M27 phase-07d, F10). The raw arguments are kept so history shows the
+    /// call exactly as the model made it; the executor returns the listed
+    /// mistakes as the tool result and runs nothing.
+    InvalidArgs {
+        name: &'static str,
+        arguments: String,
+        error: String,
+    },
+    /// Load a deferred group of tools into the active set for this session.
+    LoadTools {
+        groups: Vec<String>,
+    },
+    WriteScript {
+        script_name: String,
+        content: String,
+    },
+    ListScripts {},
+    ReadScript {
+        script_name: String,
+    },
+    DeleteScript {
+        script_name: String,
+    },
+    /// The file tools — see [`FileCall`].
+    File(FileCall),
     WriteRunbook {
         name: String,
         content: String,
@@ -140,9 +247,6 @@ pub enum CallKind {
         scope: Option<String>,
     },
     GetShellContext {},
-    ListShells {
-        scope: Option<String>,
-    },
     /// Spawn an autonomous Ghost Shell session in the background.
     SpawnGhost {
         /// Name of the runbook in `~/.daemoneye/runbooks/` that governs the ghost.
@@ -182,53 +286,10 @@ pub enum CallKind {
         agent_name: String,
         timeout_secs: u64,
     },
-    /// Read the last N records of one run's turn log (M24 phase-02b).
-    RunLogTail {
-        run_id: String,
-        limit: Option<u64>,
-    },
-    /// Search one run's turn log for records containing a query substring.
-    RunLogSearch {
-        run_id: String,
-        query: String,
-        limit: Option<u64>,
-    },
-    /// Read every record one turn logged — the uncapped escape hatch.
-    GetTurn {
-        run_id: String,
-        turn: u32,
-    },
-    /// Read a shell's recorded command output from its asciicast log (M22
-    /// phase-03b). Reads the **log**, not the live screen — there is no
-    /// protocol frame for a screen read.
-    ReadShell {
-        shell: String,
-        lines: Option<u64>,
-        since_command: Option<u32>,
-        filter: Option<String>,
-    },
-    /// Read a shell's live rendered screen (M28 phase 01c): the viewport as
-    /// of the call, with a header naming what holds the terminal. Lossy by
-    /// design; `ReadShell` reads the record. 03a adds the wait parameters —
-    /// block until the screen shows `wait_for` or goes quiet for
-    /// `settle_ms`, bounded by `timeout_secs`.
-    ReadShellScreen {
-        shell: String,
-        lines: Option<u64>,
-        scrollback: Option<u16>,
-        pattern: Option<String>,
-        annotated: bool,
-        wait_for: Option<String>,
-        settle_ms: Option<u64>,
-        timeout_secs: Option<u64>,
-    },
-    /// Search every in-scope shell's recorded output for a regex (M22
-    /// phase-03c). Reads the **recordings**, like `read_shell` — not live
-    /// screens; shells whose recording cannot be read are skipped and named.
-    FindInShells {
-        pattern: String,
-        scope: Option<String>,
-    },
+    /// The run-log tools — see [`RunLogCall`].
+    RunLog(RunLogCall),
+    /// The shell readers and observers — see [`ShellCall`].
+    Shell(ShellCall),
     /// Open a new PTY shell for this session (M22 phase-04a). An empty `host`
     /// opens the shell on the daemon host; a named one must be a configured
     /// `[hosts.<name>]` key (M21 phase-04b), which `open_shell` resolves
@@ -238,22 +299,6 @@ pub enum CallKind {
         host: Option<String>,
         rows: Option<u64>,
         cols: Option<u64>,
-    },
-    /// Close one of this session's PTY shells (M22 phase-04a). Sends Term and
-    /// reports what it observed; there is no kill frame on this wire.
-    CloseShell {
-        shell: String,
-    },
-    /// Block on a PTY shell's arriving output (M22 phase-04b): with a
-    /// `pattern`, until output written *after the call* matches it; without
-    /// one, until the shell's running command finishes (or is found absent,
-    /// paused, exited); or until `timeout_secs` elapses. Reads the live
-    /// `.cast` recording, never the command index — nothing in production
-    /// writes that index.
-    WatchShell {
-        shell: String,
-        timeout_secs: u64,
-        pattern: Option<String>,
     },
     /// Write text, named keys, or both into a live PTY shell's input (M22
     /// phase-05; M28 phase-02e adds `keys` and `paste`). Approval-gated on
@@ -265,22 +310,6 @@ pub enum CallKind {
         keys: Vec<String>,
         paste: Option<bool>,
         enter: bool,
-    },
-    /// List the shell recordings on disk (M22 phase-06b) — the deferred
-    /// `history` group — newest first, each row carrying the recording's
-    /// **log id** (`<shell id>-<started unix>`).
-    ListShellLogs {
-        since: Option<u64>,
-        limit: Option<u64>,
-    },
-    /// Read one shell recording by its **log id** (M22 phase-06b). The log id
-    /// is the filename stem — not the bare shell id, which is reused across
-    /// daemon restarts and refused here.
-    ReadShellLog {
-        log: String,
-        command_index: Option<u32>,
-        lines: Option<u64>,
-        filter: Option<String>,
     },
 }
 
@@ -298,11 +327,11 @@ impl PendingCall {
     pub fn should_emit_tool_feedback(&self) -> bool {
         matches!(
             self.kind,
-            CallKind::CancelSchedule { .. }
-                | CallKind::DeleteSchedule { .. }
+            CallKind::Schedule(ScheduleCall::CancelSchedule { .. })
+                | CallKind::Schedule(ScheduleCall::DeleteSchedule { .. })
                 | CallKind::ReadScript { .. }
-                | CallKind::WatchShell { .. }
-                | CallKind::ReadFile { .. }
+                | CallKind::Shell(ShellCall::WatchShell { .. })
+                | CallKind::File(FileCall::ReadFile { .. })
                 | CallKind::ReadRunbook { .. }
                 | CallKind::AddMemory { .. }
                 | CallKind::UpdateMemory { .. }
@@ -312,22 +341,14 @@ impl PendingCall {
                 | CallKind::SearchRepository { .. }
                 | CallKind::RecallContext { .. }
                 | CallKind::GetShellContext { .. }
-                | CallKind::ListShells { .. }
+                | CallKind::Shell(_)
                 | CallKind::SpawnGhost { .. }
                 | CallKind::ReadAgent { .. }
                 | CallKind::ListAgents { .. }
                 | CallKind::AwaitAgentResult { .. }
-                | CallKind::ReadShell { .. }
-                | CallKind::ReadShellScreen { .. }
-                | CallKind::FindInShells { .. }
                 | CallKind::OpenShell { .. }
-                | CallKind::CloseShell { .. }
                 | CallKind::LoadTools { .. }
-                | CallKind::RunLogTail { .. }
-                | CallKind::RunLogSearch { .. }
-                | CallKind::GetTurn { .. }
-                | CallKind::ListShellLogs { .. }
-                | CallKind::ReadShellLog { .. }
+                | CallKind::RunLog(_)
         )
     }
 
@@ -335,21 +356,21 @@ impl PendingCall {
     pub fn tool_name(&self) -> &'static str {
         match &self.kind {
             CallKind::Foreground { .. } | CallKind::Background { .. } => "run_terminal_command",
-            CallKind::ScheduleCommand { .. } => "schedule_command",
-            CallKind::ListSchedules { .. } => "list_schedules",
+            CallKind::Schedule(ScheduleCall::ScheduleCommand { .. }) => "schedule_command",
+            CallKind::Schedule(ScheduleCall::ListSchedules { .. }) => "list_schedules",
+            CallKind::Schedule(ScheduleCall::CancelSchedule { .. }) => "cancel_schedule",
+            CallKind::Schedule(ScheduleCall::DeleteSchedule { .. }) => "delete_schedule",
             CallKind::LoadTools { .. } => "load_tools",
-            CallKind::CancelSchedule { .. } => "cancel_schedule",
-            CallKind::DeleteSchedule { .. } => "delete_schedule",
             CallKind::WriteScript { .. } => "write_script",
             CallKind::ListScripts { .. } => "list_scripts",
             CallKind::ReadScript { .. } => "read_script",
             CallKind::DeleteScript { .. } => "delete_script",
-            CallKind::WatchShell { .. } => "watch_shell",
+            CallKind::Shell(ShellCall::WatchShell { .. }) => "watch_shell",
             CallKind::SendInput { .. } => "send_input",
-            CallKind::ListShellLogs { .. } => "list_shell_logs",
-            CallKind::ReadShellLog { .. } => "read_shell_log",
-            CallKind::ReadFile { .. } => "read_file",
-            CallKind::EditFile { .. } => "edit_file",
+            CallKind::Shell(ShellCall::ListShellLogs { .. }) => "list_shell_logs",
+            CallKind::Shell(ShellCall::ReadShellLog { .. }) => "read_shell_log",
+            CallKind::File(FileCall::ReadFile { .. }) => "read_file",
+            CallKind::File(FileCall::EditFile { .. }) => "edit_file",
             CallKind::WriteRunbook { .. } => "write_runbook",
             CallKind::DeleteRunbook { .. } => "delete_runbook",
             CallKind::ReadRunbook { .. } => "read_runbook",
@@ -362,21 +383,21 @@ impl PendingCall {
             CallKind::SearchRepository { .. } => "search_repository",
             CallKind::RecallContext { .. } => "recall_context",
             CallKind::GetShellContext { .. } => "get_shell_context",
-            CallKind::ListShells { .. } => "list_shells",
+            CallKind::Shell(ShellCall::ListShells { .. }) => "list_shells",
             CallKind::OpenShell { .. } => "open_shell",
-            CallKind::CloseShell { .. } => "close_shell",
+            CallKind::Shell(ShellCall::CloseShell { .. }) => "close_shell",
             CallKind::SpawnGhost { .. } => "spawn_ghost_shell",
             CallKind::CreateAgent { .. } => "create_agent",
             CallKind::ReadAgent { .. } => "read_agent",
             CallKind::ListAgents { .. } => "list_agents",
             CallKind::DeleteAgent { .. } => "delete_agent",
             CallKind::AwaitAgentResult { .. } => "await_agent_result",
-            CallKind::ReadShell { .. } => "read_shell",
-            CallKind::ReadShellScreen { .. } => "read_shell_screen",
-            CallKind::FindInShells { .. } => "find_in_shells",
-            CallKind::RunLogTail { .. } => "run_log_tail",
-            CallKind::RunLogSearch { .. } => "run_log_search",
-            CallKind::GetTurn { .. } => "get_turn",
+            CallKind::Shell(ShellCall::ReadShell { .. }) => "read_shell",
+            CallKind::Shell(ShellCall::ReadShellScreen { .. }) => "read_shell_screen",
+            CallKind::Shell(ShellCall::FindInShells { .. }) => "find_in_shells",
+            CallKind::RunLog(RunLogCall::RunLogTail { .. }) => "run_log_tail",
+            CallKind::RunLog(RunLogCall::RunLogSearch { .. }) => "run_log_search",
+            CallKind::RunLog(RunLogCall::GetTurn { .. }) => "get_turn",
             CallKind::InvalidArgs { name, .. } => name,
         }
     }
@@ -407,13 +428,13 @@ mod tests {
         PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            kind: CallKind::ReadFile {
+            kind: CallKind::File(FileCall::ReadFile {
                 path: path.to_string(),
                 offset: None,
                 limit: None,
                 pattern: None,
                 host: None,
-            },
+            }),
         }
     }
 
@@ -438,16 +459,16 @@ mod tests {
             PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                kind: CallKind::CancelSchedule {
+                kind: CallKind::Schedule(ScheduleCall::CancelSchedule {
                     job_id: "j1".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                kind: CallKind::DeleteSchedule {
+                kind: CallKind::Schedule(ScheduleCall::DeleteSchedule {
                     job_id: "j2".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: "x".to_string(),
@@ -520,7 +541,7 @@ mod tests {
             PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                kind: CallKind::ListShells { scope: None },
+                kind: CallKind::Shell(ShellCall::ListShells { scope: None }),
             },
             PendingCall {
                 id: "x".to_string(),
@@ -534,9 +555,9 @@ mod tests {
             PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                kind: CallKind::CloseShell {
+                kind: CallKind::Shell(ShellCall::CloseShell {
                     shell: "s9".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: "x".to_string(),
@@ -583,7 +604,7 @@ mod tests {
             PendingCall {
                 id: "x".to_string(),
                 thought_signature: None,
-                kind: CallKind::EditFile {
+                kind: CallKind::File(FileCall::EditFile {
                     path: "/tmp/f".to_string(),
                     operation: "edit".to_string(),
                     old_string: None,
@@ -592,7 +613,7 @@ mod tests {
                     dest_path: None,
                     host: None,
                     sudo: None,
-                },
+                }),
             },
         ];
         for call in cases {
@@ -616,13 +637,13 @@ mod tests {
         let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            kind: CallKind::ReadFile {
+            kind: CallKind::File(FileCall::ReadFile {
                 path: "/var/log/syslog".to_string(),
                 offset: Some(100),
                 limit: Some(50),
                 pattern: None,
                 host: None,
-            },
+            }),
         };
         assert_eq!(call.summary(), "/var/log/syslog lines=100-150");
     }
@@ -632,13 +653,13 @@ mod tests {
         let call = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            kind: CallKind::ReadFile {
+            kind: CallKind::File(FileCall::ReadFile {
                 path: "/etc/hosts".to_string(),
                 offset: None,
                 limit: None,
                 pattern: Some("nameserver".to_string()),
                 host: None,
-            },
+            }),
         };
         assert_eq!(call.summary(), "/etc/hosts grep=\"nameserver\"");
     }
@@ -834,7 +855,7 @@ mod tests {
         let mk = |wait_for: Option<&str>, settle_ms: Option<u64>| PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            kind: CallKind::ReadShellScreen {
+            kind: CallKind::Shell(ShellCall::ReadShellScreen {
                 shell: "s3".to_string(),
                 lines: None,
                 scrollback: None,
@@ -843,7 +864,7 @@ mod tests {
                 wait_for: wait_for.map(|s| s.to_string()),
                 settle_ms,
                 timeout_secs: None,
-            },
+            }),
         };
         assert_eq!(mk(None, None).summary(), "s3");
         assert_eq!(mk(Some("done"), None).summary(), "s3 wait_for=\"done\"");
@@ -854,12 +875,12 @@ mod tests {
         PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            kind: CallKind::ReadShell {
+            kind: CallKind::Shell(ShellCall::ReadShell {
                 shell: "s3".to_string(),
                 lines,
                 since_command: None,
                 filter,
-            },
+            }),
         }
     }
 
@@ -898,10 +919,10 @@ mod tests {
         let find = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            kind: CallKind::FindInShells {
+            kind: CallKind::Shell(ShellCall::FindInShells {
                 pattern: "error".to_string(),
                 scope: Some("all".to_string()),
-            },
+            }),
         };
         assert_eq!(parsed_args(&find)["scope"], "all");
 
@@ -911,7 +932,7 @@ mod tests {
         let screen = PendingCall {
             id: "x".to_string(),
             thought_signature: None,
-            kind: CallKind::ReadShellScreen {
+            kind: CallKind::Shell(ShellCall::ReadShellScreen {
                 shell: "s3".to_string(),
                 lines: Some(10),
                 scrollback: None,
@@ -920,7 +941,7 @@ mod tests {
                 wait_for: Some("done".to_string()),
                 settle_ms: None,
                 timeout_secs: Some(120),
-            },
+            }),
         };
         let args = parsed_args(&screen);
         assert_eq!(args["lines"], 10);
@@ -991,7 +1012,7 @@ mod tests {
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::ScheduleCommand {
+                kind: CallKind::Schedule(ScheduleCall::ScheduleCommand {
                     name: "n".to_string(),
                     command: "c".to_string(),
                     is_script: false,
@@ -1001,7 +1022,7 @@ mod tests {
                     ghost_runbook: None,
                     cron: None,
                     tz: None,
-                },
+                }),
             },
             PendingCall {
                 id: x(),
@@ -1022,21 +1043,21 @@ mod tests {
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::ListSchedules {},
+                kind: CallKind::Schedule(ScheduleCall::ListSchedules {}),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::CancelSchedule {
+                kind: CallKind::Schedule(ScheduleCall::CancelSchedule {
                     job_id: "j".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::DeleteSchedule {
+                kind: CallKind::Schedule(ScheduleCall::DeleteSchedule {
                     job_id: "j".to_string(),
-                },
+                }),
             },
             PendingCall {
                 id: x(),
@@ -1069,7 +1090,7 @@ mod tests {
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::EditFile {
+                kind: CallKind::File(FileCall::EditFile {
                     path: "/tmp/f".to_string(),
                     operation: "edit".to_string(),
                     old_string: None,
@@ -1078,7 +1099,7 @@ mod tests {
                     dest_path: None,
                     host: None,
                     sudo: None,
-                },
+                }),
             },
             PendingCall {
                 id: x(),
@@ -1177,7 +1198,7 @@ mod tests {
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::ListShells { scope: None },
+                kind: CallKind::Shell(ShellCall::ListShells { scope: None }),
             },
             PendingCall {
                 id: x(),
@@ -1235,7 +1256,7 @@ mod tests {
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::ReadShellScreen {
+                kind: CallKind::Shell(ShellCall::ReadShellScreen {
                     shell: "s3".to_string(),
                     lines: None,
                     scrollback: None,
@@ -1244,15 +1265,15 @@ mod tests {
                     wait_for: None,
                     settle_ms: None,
                     timeout_secs: None,
-                },
+                }),
             },
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::FindInShells {
+                kind: CallKind::Shell(ShellCall::FindInShells {
                     pattern: "p".to_string(),
                     scope: None,
-                },
+                }),
             },
         ];
         for call in &all {

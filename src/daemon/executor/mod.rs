@@ -33,7 +33,7 @@ mod prompt_reply;
 
 pub(crate) use prompt_reply::reply_approval;
 
-use crate::ai::{CallKind, PendingCall};
+use crate::ai::{CallKind, PendingCall, RunLogCall};
 use crate::daemon::policy::GhostPolicy;
 use crate::daemon::session::{SessionStore, with_sessions};
 use crate::daemon::utils::send_response_split;
@@ -994,6 +994,7 @@ mod ghost_foreground_gate_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::ScheduleCall;
     use crate::daemon::run::RunMetrics;
 
     #[test]
@@ -1048,7 +1049,7 @@ mod tests {
         let valid = PendingCall {
             id: "t-2".to_string(),
             thought_signature: None,
-            kind: CallKind::ListSchedules {},
+            kind: CallKind::Schedule(ScheduleCall::ListSchedules {}),
         };
 
         let mut m = RunMetrics::default();

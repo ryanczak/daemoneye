@@ -2,8 +2,10 @@
 //! A child module of `src/daemon/executor/mod.rs`.
 
 use super::*;
+use crate::ai::ScheduleCall;
 
 pub(super) async fn dispatch<W, R>(
+    schedule: &ScheduleCall,
     call: &PendingCall,
     tx: &mut W,
     rx: &mut R,
@@ -16,8 +18,8 @@ where
     R: tokio::io::AsyncBufReadExt + Unpin,
 {
     let call_id = &call.id;
-    match &call.kind {
-        CallKind::ScheduleCommand {
+    match schedule {
+        ScheduleCall::ScheduleCommand {
             name,
             command,
             is_script,
@@ -51,9 +53,9 @@ where
             .await
         }
 
-        CallKind::ListSchedules { .. } => schedule::list_schedules(schedule_store, tx).await,
+        ScheduleCall::ListSchedules { .. } => schedule::list_schedules(schedule_store, tx).await,
 
-        CallKind::CancelSchedule { job_id, .. } => {
+        ScheduleCall::CancelSchedule { job_id, .. } => {
             schedule::cancel_schedule(
                 call_id,
                 job_id,
@@ -66,7 +68,7 @@ where
             .await
         }
 
-        CallKind::DeleteSchedule { job_id, .. } => {
+        ScheduleCall::DeleteSchedule { job_id, .. } => {
             schedule::delete_schedule(
                 call_id,
                 job_id,
@@ -78,7 +80,5 @@ where
             )
             .await
         }
-
-        _ => anyhow::bail!("{} is not one of the schedule tools", call.tool_name()),
     }
 }

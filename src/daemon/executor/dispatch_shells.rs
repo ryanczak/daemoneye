@@ -2,9 +2,11 @@
 //! A child module of `src/daemon/executor/mod.rs`.
 
 use super::*;
+use crate::ai::ShellCall;
 
 pub(super) async fn dispatch<W>(
-    call: &PendingCall,
+    shells_call: &ShellCall,
+    _call: &PendingCall,
     tx: &mut W,
     session_id: Option<&str>,
     shells: &crate::shell::ShellRegistry,
@@ -17,13 +19,13 @@ where
     // `Owner::Ghost(<session id>)`, so list/find/close see the ghost's own
     // records and the end-of-run teardown closes what it opened.
     let owner = call_owner(is_ghost, session_id);
-    match &call.kind {
-        CallKind::ListShells { scope, .. } => Ok(ToolCallOutcome::Result(
+    match shells_call {
+        ShellCall::ListShells { scope } => Ok(ToolCallOutcome::Result(
             knowledge::list_shells(shells, scope.as_deref(), &owner, crate::shell::now_unix())
                 .await,
         )),
 
-        CallKind::ReadShell {
+        ShellCall::ReadShell {
             shell,
             lines,
             since_command,
@@ -37,7 +39,7 @@ where
             filter.as_deref(),
         ))),
 
-        CallKind::ReadShellScreen {
+        ShellCall::ReadShellScreen {
             shell,
             lines,
             scrollback,
@@ -64,19 +66,18 @@ where
             .await?,
         )),
 
-        CallKind::FindInShells { pattern, scope, .. } => Ok(ToolCallOutcome::Result(
+        ShellCall::FindInShells { pattern, scope } => Ok(ToolCallOutcome::Result(
             knowledge::find_in_shells(shells, pattern, scope.as_deref(), &owner),
         )),
 
-        CallKind::CloseShell { shell, .. } => Ok(ToolCallOutcome::Result(
+        ShellCall::CloseShell { shell } => Ok(ToolCallOutcome::Result(
             knowledge::close_shell(shell, &owner).await,
         )),
 
-        CallKind::WatchShell {
+        ShellCall::WatchShell {
             shell,
             pattern,
             timeout_secs,
-            ..
         } => Ok(ToolCallOutcome::Result(
             crate::daemon::utils::with_keepalive(
                 tx,
@@ -85,26 +86,20 @@ where
             .await?,
         )),
 
-        CallKind::ListShellLogs { since, limit, .. } => Ok(ToolCallOutcome::Result(
+        ShellCall::ListShellLogs { since, limit } => Ok(ToolCallOutcome::Result(
             knowledge::list_shell_logs(*since, *limit),
         )),
 
-        CallKind::ReadShellLog {
+        ShellCall::ReadShellLog {
             log,
             command_index,
             lines,
             filter,
-            ..
         } => Ok(ToolCallOutcome::Result(knowledge::read_shell_log(
             log,
             *command_index,
             *lines,
             filter.as_deref(),
         ))),
-
-        _ => anyhow::bail!(
-            "{} is not one of the shell readers and observers",
-            call.tool_name()
-        ),
     }
 }

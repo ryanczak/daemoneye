@@ -2,9 +2,10 @@
 //! A child module of `src/daemon/executor/mod.rs`.
 
 use super::*;
-use crate::ai::CallKind;
+use crate::ai::FileCall;
 
 pub(super) async fn dispatch<W, R>(
+    files: &FileCall,
     call: &PendingCall,
     tx: &mut W,
     rx: &mut R,
@@ -17,8 +18,8 @@ where
     R: tokio::io::AsyncBufReadExt + Unpin,
 {
     let id = &call.id;
-    match &call.kind {
-        CallKind::ReadFile {
+    match files {
+        FileCall::ReadFile {
             path,
             offset,
             limit,
@@ -47,7 +48,7 @@ where
                 .await
         }
 
-        CallKind::EditFile {
+        FileCall::EditFile {
             path,
             operation,
             old_string,
@@ -107,8 +108,6 @@ where
             )
             .await
         }
-
-        _ => anyhow::bail!("{} is not one of the file tools", call.tool_name()),
     }
 }
 
@@ -128,7 +127,7 @@ fn log_connect_failure(tool: &str, session_id: Option<&str>, requested_host: &st
 #[cfg(test)]
 mod tests {
     use super::log_connect_failure;
-    use crate::ai::{CallKind, PendingCall};
+    use crate::ai::{CallKind, FileCall, PendingCall};
     use crate::daemon::executor::ToolCallOutcome;
     use crate::daemon::session::SessionStore;
     use crate::ipc::Response;
@@ -167,13 +166,13 @@ mod tests {
         let call = PendingCall {
             id: "rf-79".to_string(),
             thought_signature: None,
-            kind: CallKind::ReadFile {
+            kind: CallKind::File(FileCall::ReadFile {
                 path: "/var/log/syslog".to_string(),
                 offset: None,
                 limit: None,
                 pattern: None,
                 host: Some("de-test-unreachable.invalid".to_string()),
-            },
+            }),
         };
         let store = SessionStore::new();
         let (mut daemon_tx, mut client_rx) = tokio::io::duplex(64 * 1024);

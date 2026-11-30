@@ -236,6 +236,7 @@ fn record_model_call(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::FileCall;
 
     #[test]
     fn an_invalid_args_call_is_never_budget_exempt() {
@@ -256,7 +257,7 @@ mod tests {
         let edit = PendingCall {
             id: "tc_2".into(),
             thought_signature: None,
-            kind: CallKind::EditFile {
+            kind: CallKind::File(FileCall::EditFile {
                 path: "/tmp/f".into(),
                 operation: "replace".into(),
                 old_string: None,
@@ -265,20 +266,20 @@ mod tests {
                 dest_path: None,
                 host: None,
                 sudo: None,
-            },
+            }),
         };
         assert!(is_budget_exempt(&edit), "a gated tool call is exempt");
 
         let read = PendingCall {
             id: "tc_3".into(),
             thought_signature: None,
-            kind: CallKind::ReadFile {
+            kind: CallKind::File(FileCall::ReadFile {
                 path: "/tmp/f".into(),
                 offset: None,
                 limit: None,
                 pattern: None,
                 host: None,
-            },
+            }),
         };
         assert!(!is_budget_exempt(&read), "a non-gated call is not exempt");
     }

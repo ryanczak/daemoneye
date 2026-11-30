@@ -282,6 +282,7 @@ mod arm_gate_tests {
 mod owner_tests {
     use super::super::{CallKind, PendingCall, SessionStore, with_sessions};
     use super::harness::{ghost_session, open_shell_call, run_call};
+    use crate::ai::ShellCall;
     use crate::shell::Owner;
 
     /// The end-to-end owner rule (sandbox off): a ghost's `open_shell` lands a
@@ -319,7 +320,7 @@ mod owner_tests {
             &PendingCall {
                 id: "ls-1".to_string(),
                 thought_signature: None,
-                kind: CallKind::ListShells { scope: None },
+                kind: CallKind::Shell(ShellCall::ListShells { scope: None }),
             },
             "gsid-open-e2e",
             &store,
@@ -339,7 +340,7 @@ mod owner_tests {
             &PendingCall {
                 id: "cs-1".to_string(),
                 thought_signature: None,
-                kind: CallKind::CloseShell { shell: id.clone() },
+                kind: CallKind::Shell(ShellCall::CloseShell { shell: id.clone() }),
             },
             "gsid-open-e2e",
             &store,

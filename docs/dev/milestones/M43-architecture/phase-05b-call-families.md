@@ -1,7 +1,7 @@
 # Phase 05b — call-families: four tool families become sub-enums of `CallKind`, and their dispatchers match once
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-29
 **Depends on:** phase 05 (done)
 **Estimated diff:** about +250 / −200 lines
@@ -235,3 +235,135 @@ under 200.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-30 04:05 (started)
+
+**Executor started phase 05b.** Lib test count on the drafting tree: **3293**.
+
+Task breakdown:
+1. Write `every_tool_dispatches_under_its_own_name` in `dispatch_tests.rs`,
+   lifting `minimal_args` so both tests share it; run it by exact name on
+   the unrefactored tree and paste the pass.
+2. Family by family, smallest first: RunLog → File → Schedule → Shell.
+   For each: add the sub-enum + `CallKind` variant, remove the flat
+   variants, run `cargo test --no-run` and fix every named site, then run
+   the new test once and paste the pass.
+3. Rework `route` to one arm per family; strip the four `bail!`
+   fallbacks; update `tool_name()` / `should_emit_tool_feedback()` /
+   `arguments_value` / `summary` matchers; re-export the sub-enums.
+4. Docs: CLAUDE.md (`src/ai/types/` row, `dispatch_*.rs` row, tool
+   checklist step 1), AGENTS.md (step 1), milestone README row 05b,
+   `docs/dev/NEXT.md`.
+5. Run the four gates on the final tree; capture evidence; verify the
+   acceptance-criteria greps; commit.
+
+### Update — 2026-11-30 04:10 (progress)
+
+The four families are done, one at a time. Notes on sites the compiler
+named beyond the closed list, all of them inside files the list already
+names:
+
+- `src/ai/tools/mod.rs` was NOT touched (a re-export of `FileCall` for the
+  test module was added and then removed — `use crate::ai::FileCall` in
+  the test module itself suffices).
+- The `impl_tool_args!` family form is
+  `impl_tool_args!(ArgsTy => Kind(Enum::Variant) { fields })` — an extra
+  parenthesised pair naming the `CallKind` variant and the sub-enum path,
+  so no new binding is invented in the macro.
+- `dispatch_runs`/`dispatch_schedule`/`dispatch_files` now take the
+  sub-enum plus the `PendingCall` (they still need `call.id` /
+  `call.tool_name()` for logging and the IPC frames);
+  `dispatch_shells` takes the sub-enum plus the `PendingCall` for the
+  same reason. All four match exhaustively, `bail!` gone.
+- Test-only `use` lines stayed inside the `#[cfg(test)]` modules
+  (`stream.rs`, `ghost.rs`, `executor/mod.rs`, `dispatch_open_shell.rs`'s
+  `arm_gate_tests`/`owner_tests`, the three backends, `dispatch_tests.rs`).
+
+Interim checks, one per family:
+- RunLog: `every_tool_dispatches_under_its_own_name` ok (1 passed).
+- File: ok (1 passed). Schedule: ok (1 passed). Shell: ok (1 passed).
+
+### Update — 2026-11-30 04:15 (end-to-end verification)
+
+**Lib count.** Phase 05's final count: **3293**. This phase's final
+count: **3294** (phase 05's count + 1 — the new
+`every_tool_dispatches_under_its_own_name`).
+
+**Positive control.** The new test runs `every_tool_dispatches_under_its_own_name`
+against the real `dispatch_tool_event` on all 43 entries of `TOOLS`, and
+panics on the first tool whose name comes back different — it would fail
+loudly on the drafting tree if a family arm lost its tool name. It was
+written first (turn 6) and passed on the unrefactored tree before any
+variant moved; it passes again on the refactored tree.
+
+**Acceptance-criteria greps** (final tree, run once each):
+
+1. Flat-variant grep over `src tests` — prints nothing (exit 1 = no
+   matches):
+   ```
+   $ grep -rnE 'CallKind::(RunLogTail|RunLogSearch|GetTurn|ReadFile|EditFile|ScheduleCommand|ListSchedules|CancelSchedule|DeleteSchedule|ListShells|ReadShell|ReadShellScreen|FindInShells|CloseShell|WatchShell|ListShellLogs|ReadShellLog)\b' src tests
+   (no output)
+   ```
+2. Family-arm count in route.rs:
+   ```
+   $ grep -cE 'CallKind::(RunLog|File|Schedule|Shell)\(' src/daemon/executor/route.rs
+   4
+   ```
+3. Fallback count per family dispatcher (drafting commit had `1` in each):
+   ```
+   $ grep -c 'bail!' src/daemon/executor/dispatch_runs.rs src/daemon/executor/dispatch_files.rs src/daemon/executor/dispatch_schedule.rs src/daemon/executor/dispatch_shells.rs
+   src/daemon/executor/dispatch_runs.rs:0
+   src/daemon/executor/dispatch_files.rs:0
+   src/daemon/executor/dispatch_schedule.rs:0
+   src/daemon/executor/dispatch_shells.rs:0
+   ```
+4. New test before and after: pasted above (started entry, interim entry)
+   and in the gate output below.
+
+**Closed file list.** `git diff --name-only` against the drafting commit
+(6198dd3f) names exactly the spec's list plus this doc, the milestone
+README, and `docs/dev/NEXT.md` — no other file. `src/ai/tools/mod.rs`
+net-unchanged (a test re-export was added then removed; the diff is
+empty).
+
+**No new unwrap/expect/panic/allow/unsafe in production code.** The
+`expect`/`unwrap` sites remaining in `pending.rs`/`args.rs` are all inside
+`#[cfg(test)]` modules (pre-existing). The one `.unwrap_or_else`-free new
+test uses `let Some(..) = … else { panic! }`, test code only.
+
+**Gates, run once each on the final tree** (four separate calls):
+
+1. `cargo fmt --all -- --check` — clean (exit 0, no output).
+2. `cargo build` — clean:
+   ```
+   Compiling daemoneye v2.14.0 (/home/matt/src/daemoneye)
+   Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.09s
+   ```
+3. `cargo clippy --all-targets --all-features -- -D warnings` — clean:
+   ```
+   Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+   Finished `dev` profile [unoptimized + debuginfo] target(s) in 19.99s
+   ```
+4. `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+   ```
+   test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+   test result: ok. 3284 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.24s
+   test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+   test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+   test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.40s
+   test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.28s
+   test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+   test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+   test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+   test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   ```
+   (The lone `test daemon::tests::run_once_does_not_restart_a_panicked_task … ok`
+   line is a test *name* the grep matched, not a panic.)
+
+**Docs.** CLAUDE.md `src/ai/types/` row names the four sub-enum
+families; CLAUDE.md `dispatch_*.rs` row now says the four families'
+dispatchers match their sub-enum exhaustively and the others match their
+`CallKind` variants; CLAUDE.md and AGENTS.md tool-checklist step 1 both
+say a family tool goes in its sub-enum. Milestone README row 05b and
+`docs/dev/NEXT.md` say in-progress.

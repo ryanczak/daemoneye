@@ -3,21 +3,19 @@
 
 use super::*;
 
-pub(super) fn dispatch(call: &PendingCall) -> anyhow::Result<ToolCallOutcome> {
+pub(super) fn dispatch(run: &RunLogCall) -> anyhow::Result<ToolCallOutcome> {
     use crate::daemon::run::{get_turn, run_log_search, run_log_tail};
-    match &call.kind {
-        CallKind::RunLogTail { run_id, limit, .. } => {
+    match run {
+        RunLogCall::RunLogTail { run_id, limit, .. } => {
             with_run_id(run_id, |id| run_log_tail(id, *limit))
         }
-        CallKind::RunLogSearch {
+        RunLogCall::RunLogSearch {
             run_id,
             query,
             limit,
             ..
         } => with_run_id(run_id, |id| run_log_search(id, query, *limit)),
-        CallKind::GetTurn { run_id, turn, .. } => with_run_id(run_id, |id| get_turn(id, *turn)),
-
-        _ => anyhow::bail!("{} is not one of the run-log tools", call.tool_name()),
+        RunLogCall::GetTurn { run_id, turn, .. } => with_run_id(run_id, |id| get_turn(id, *turn)),
     }
 }
 

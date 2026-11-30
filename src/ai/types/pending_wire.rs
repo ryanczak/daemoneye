@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::wire::ToolCall;
-use super::{CallKind, PendingCall};
+use super::{CallKind, FileCall, PendingCall, RunLogCall, ScheduleCall, ShellCall};
 
 /// Serialize a tool-call argument object, omitting entries whose value is
 /// JSON `null`. Optional parameters the model did not pass must not be
@@ -37,7 +37,7 @@ impl PendingCall {
             return v;
         }
         match &self.kind {
-            CallKind::ScheduleCommand {
+            CallKind::Schedule(ScheduleCall::ScheduleCommand {
                 name,
                 command,
                 is_script,
@@ -47,8 +47,7 @@ impl PendingCall {
                 ghost_runbook,
                 cron,
                 tz,
-                ..
-            } => json!({
+            }) => json!({
                 "name": name,
                 "command": command,
                 "is_script": is_script,
@@ -59,13 +58,14 @@ impl PendingCall {
                 "cron": cron,
                 "tz": tz,
             }),
-            CallKind::ListSchedules { .. }
+            CallKind::Schedule(ScheduleCall::ListSchedules { .. })
             | CallKind::ListScripts { .. }
             | CallKind::ListRunbooks { .. }
             | CallKind::ListAgents { .. }
             | CallKind::InvalidArgs { .. } => json!({}),
             CallKind::LoadTools { groups, .. } => json!({ "groups": groups }),
-            CallKind::CancelSchedule { job_id, .. } | CallKind::DeleteSchedule { job_id, .. } => {
+            CallKind::Schedule(ScheduleCall::CancelSchedule { job_id, .. })
+            | CallKind::Schedule(ScheduleCall::DeleteSchedule { job_id, .. }) => {
                 json!({ "id": job_id })
             }
             CallKind::WriteScript {
@@ -77,21 +77,20 @@ impl PendingCall {
             | CallKind::DeleteScript { script_name, .. } => {
                 json!({ "script_name": script_name })
             }
-            CallKind::ReadFile {
+            CallKind::File(FileCall::ReadFile {
                 path,
                 offset,
                 limit,
                 pattern,
                 host,
-                ..
-            } => json!({
+            }) => json!({
                 "path": path,
                 "offset": offset,
                 "limit": limit,
                 "pattern": pattern,
                 "host": host,
             }),
-            CallKind::EditFile {
+            CallKind::File(FileCall::EditFile {
                 path,
                 operation,
                 old_string,
@@ -100,8 +99,7 @@ impl PendingCall {
                 dest_path,
                 host,
                 sudo,
-                ..
-            } => json!({
+            }) => json!({
                 "path": path,
                 "operation": operation,
                 "old_string": old_string,
@@ -118,16 +116,16 @@ impl PendingCall {
             | CallKind::ReadRunbook { name, .. }
             | CallKind::ReadAgent { name, .. }
             | CallKind::DeleteAgent { name, .. } => json!({ "name": name }),
-            CallKind::RunLogTail { run_id, limit, .. } => {
+            CallKind::RunLog(RunLogCall::RunLogTail { run_id, limit, .. }) => {
                 json!({ "run_id": run_id, "limit": limit })
             }
-            CallKind::RunLogSearch {
+            CallKind::RunLog(RunLogCall::RunLogSearch {
                 run_id,
                 query,
                 limit,
                 ..
-            } => json!({ "run_id": run_id, "query": query, "limit": limit }),
-            CallKind::GetTurn { run_id, turn, .. } => {
+            }) => json!({ "run_id": run_id, "query": query, "limit": limit }),
+            CallKind::RunLog(RunLogCall::GetTurn { run_id, turn, .. }) => {
                 json!({ "run_id": run_id, "turn": turn })
             }
             _ => unreachable!("all other variants handled by shell/knowledge helpers"),
@@ -251,12 +249,11 @@ impl PendingCall {
                 "background": true,
                 "host": host,
             }),
-            CallKind::WatchShell {
+            CallKind::Shell(ShellCall::WatchShell {
                 shell,
                 timeout_secs,
                 pattern,
-                ..
-            } => json!({
+            }) => json!({
                 "shell": shell,
                 "timeout_secs": timeout_secs,
                 "pattern": pattern,
@@ -280,36 +277,34 @@ impl PendingCall {
                     "enter": enter,
                 })
             }
-            CallKind::ListShellLogs { since, limit, .. } => {
+            CallKind::Shell(ShellCall::ListShellLogs { since, limit }) => {
                 json!({ "since": since, "limit": limit })
             }
-            CallKind::ReadShellLog {
+            CallKind::Shell(ShellCall::ReadShellLog {
                 log,
                 command_index,
                 lines,
                 filter,
-                ..
-            } => json!({
+            }) => json!({
                 "log": log,
                 "command_index": command_index,
                 "lines": lines,
                 "filter": filter,
             }),
             CallKind::GetShellContext { .. } => json!({}),
-            CallKind::ListShells { scope, .. } => json!({ "scope": scope }),
-            CallKind::ReadShell {
+            CallKind::Shell(ShellCall::ListShells { scope }) => json!({ "scope": scope }),
+            CallKind::Shell(ShellCall::ReadShell {
                 shell,
                 lines,
                 since_command,
                 filter,
-                ..
-            } => json!({
+            }) => json!({
                 "shell": shell,
                 "lines": lines,
                 "since_command": since_command,
                 "filter": filter,
             }),
-            CallKind::ReadShellScreen {
+            CallKind::Shell(ShellCall::ReadShellScreen {
                 shell,
                 lines,
                 scrollback,
@@ -318,8 +313,7 @@ impl PendingCall {
                 wait_for,
                 settle_ms,
                 timeout_secs,
-                ..
-            } => json!({
+            }) => json!({
                 "shell": shell,
                 "lines": lines,
                 "scrollback": scrollback,
@@ -329,7 +323,7 @@ impl PendingCall {
                 "settle_ms": settle_ms,
                 "timeout_secs": timeout_secs,
             }),
-            CallKind::FindInShells { pattern, scope, .. } => json!({
+            CallKind::Shell(ShellCall::FindInShells { pattern, scope }) => json!({
                 "pattern": pattern,
                 "scope": scope,
             }),
@@ -340,7 +334,7 @@ impl PendingCall {
                 "rows": rows,
                 "cols": cols,
             }),
-            CallKind::CloseShell { shell, .. } => json!({ "shell": shell }),
+            CallKind::Shell(ShellCall::CloseShell { shell }) => json!({ "shell": shell }),
             _ => return None,
         };
         Some(v)

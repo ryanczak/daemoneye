@@ -102,11 +102,8 @@ where
         CallKind::Background { .. } => {
             dispatch_background::dispatch(call, tx, rx, ctx, &snap.ghost_policy, is_ghost).await
         }
-        CallKind::ScheduleCommand { .. }
-        | CallKind::ListSchedules { .. }
-        | CallKind::CancelSchedule { .. }
-        | CallKind::DeleteSchedule { .. } => {
-            dispatch_schedule::dispatch(call, tx, rx, session_id, is_ghost, schedule_store).await
+        CallKind::Schedule(c) => {
+            dispatch_schedule::dispatch(c, call, tx, rx, session_id, is_ghost, schedule_store).await
         }
         CallKind::WriteScript { .. }
         | CallKind::ListScripts { .. }
@@ -131,8 +128,9 @@ where
             )
             .await
         }
-        CallKind::ReadFile { .. } | CallKind::EditFile { .. } => {
-            dispatch_files::dispatch(call, tx, rx, session_id, &snap.ghost_policy, is_ghost).await
+        CallKind::File(c) => {
+            dispatch_files::dispatch(c, call, tx, rx, session_id, &snap.ghost_policy, is_ghost)
+                .await
         }
         CallKind::AddMemory { .. }
         | CallKind::UpdateMemory { .. }
@@ -147,15 +145,8 @@ where
         CallKind::GetShellContext { .. } => {
             dispatch_context::dispatch(call, session_id, ctx.shells, is_ghost)
         }
-        CallKind::ListShells { .. }
-        | CallKind::ReadShell { .. }
-        | CallKind::ReadShellScreen { .. }
-        | CallKind::FindInShells { .. }
-        | CallKind::CloseShell { .. }
-        | CallKind::WatchShell { .. }
-        | CallKind::ListShellLogs { .. }
-        | CallKind::ReadShellLog { .. } => {
-            dispatch_shells::dispatch(call, tx, session_id, ctx.shells, is_ghost).await
+        CallKind::Shell(c) => {
+            dispatch_shells::dispatch(c, call, tx, session_id, ctx.shells, is_ghost).await
         }
         CallKind::OpenShell { .. } => {
             dispatch_open_shell::dispatch(call, tx, rx, ctx, &snap.ghost_policy, is_ghost).await
@@ -172,9 +163,7 @@ where
             )
             .await
         }
-        CallKind::RunLogTail { .. } | CallKind::RunLogSearch { .. } | CallKind::GetTurn { .. } => {
-            dispatch_runs::dispatch(call)
-        }
+        CallKind::RunLog(c) => dispatch_runs::dispatch(c),
     }
 }
 

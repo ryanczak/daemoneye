@@ -25,7 +25,10 @@ mod sse_counters {
 use sse_counters::SSE_BYTES_MOVED;
 
 pub use filter::{mask_json_value, mask_sensitive};
-pub use types::{AiEvent, CallKind, Message, PendingCall, TokenBreakdown, ToolResult};
+pub use types::{
+    AiEvent, CallKind, FileCall, Message, PendingCall, RunLogCall, ScheduleCall, ShellCall,
+    TokenBreakdown, ToolResult,
+};
 
 pub use backends::anthropic::AnthropicClient;
 pub use backends::gemini::GeminiClient;

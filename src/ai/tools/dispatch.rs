@@ -1,7 +1,7 @@
 use super::args::*;
 use super::schema::{ParamTy, ToolDef};
 use crate::ai::tools::defs::TOOLS;
-use crate::ai::types::{AiEvent, CallKind, PendingCall};
+use crate::ai::types::{AiEvent, CallKind, PendingCall, ScheduleCall};
 use serde_json::Value;
 
 // ---------------------------------------------------------------------------
@@ -29,7 +29,7 @@ pub fn dispatch_tool_event(
         "list_schedules" => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),
             thought_signature: ts,
-            kind: CallKind::ListSchedules {},
+            kind: CallKind::Schedule(ScheduleCall::ListSchedules {}),
         })),
         "list_scripts" => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),
@@ -46,12 +46,12 @@ pub fn dispatch_tool_event(
         "cancel_schedule" => schedule_id_event(args, ts.clone(), |jid, t| PendingCall {
             id: id.to_string(),
             thought_signature: t,
-            kind: CallKind::CancelSchedule { job_id: jid },
+            kind: CallKind::Schedule(ScheduleCall::CancelSchedule { job_id: jid }),
         }),
         "delete_schedule" => schedule_id_event(args, ts, |jid, t| PendingCall {
             id: id.to_string(),
             thought_signature: t,
-            kind: CallKind::DeleteSchedule { job_id: jid },
+            kind: CallKind::Schedule(ScheduleCall::DeleteSchedule { job_id: jid }),
         }),
         "write_script" => dispatch::<WriteScriptArgs>(id, args, ts),
         "read_script" => dispatch::<ReadScriptArgs>(id, args, ts),

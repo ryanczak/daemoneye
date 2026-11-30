@@ -765,6 +765,7 @@ fn cancel_stage(run_id: &crate::daemon::run::RunId) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::FileCall;
 
     /// F9: a ghost is background-only, so a tool call asking for the
     /// interactive launch path is refused as invalid args with the reason —
@@ -859,13 +860,13 @@ mod tests {
         let read_file = turn::ghost_event_to_pending_call(AiEvent::Tool(PendingCall {
             id: "tc_rf".into(),
             thought_signature: None,
-            kind: CallKind::ReadFile {
+            kind: CallKind::File(FileCall::ReadFile {
                 path: "/var/log/syslog".into(),
                 offset: None,
                 limit: Some(100),
                 pattern: None,
                 host: None,
-            },
+            }),
         }))
         .expect("ReadFile must be collected in ghost turns");
         assert_eq!(read_file.tool_name(), "read_file");

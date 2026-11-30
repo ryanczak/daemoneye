@@ -370,6 +370,7 @@ impl AiClient for AnthropicClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::ShellCall;
     use crate::ai::ToolResult;
     use crate::ai::types::ToolCall;
 
@@ -495,7 +496,7 @@ mod tests {
         match rx.try_recv().expect("an event must be sent") {
             crate::ai::AiEvent::Tool(crate::ai::PendingCall {
                 id,
-                kind: crate::ai::CallKind::ListShells { .. },
+                kind: crate::ai::CallKind::Shell(ShellCall::ListShells { .. }),
                 ..
             }) => {
                 assert_eq!(id, "tc_2")
@@ -650,7 +651,7 @@ mod tests {
         handler.on_stream_end(&tx);
         assert!(matches!(
             rx.try_recv(),
-            Ok(AiEvent::Tool(crate::ai::PendingCall { id, kind: crate::ai::CallKind::ListShells { .. }, .. })) if id == "tc_9"
+            Ok(AiEvent::Tool(crate::ai::PendingCall { id, kind: crate::ai::CallKind::Shell(ShellCall::ListShells { .. }), .. })) if id == "tc_9"
         ));
 
         let err = handler
