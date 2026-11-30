@@ -51,7 +51,8 @@ where
         } => Ok(ToolCallOutcome::Result(
             super::client::with_keepalive_client(
                 client,
-                knowledge::read_shell_screen(
+                knowledge::read_shell_screen_in(
+                    shells,
                     shell,
                     *lines,
                     *scrollback,
@@ -60,6 +61,7 @@ where
                     wait_for.as_deref(),
                     *settle_ms,
                     *timeout_secs,
+                    knowledge::SCREEN_TIMEOUT,
                 ),
             )
             .await?,
@@ -70,7 +72,7 @@ where
         )),
 
         ShellCall::CloseShell { shell } => Ok(ToolCallOutcome::Result(
-            knowledge::close_shell(shell, &owner).await,
+            knowledge::close_shell_with(shells, shell, &owner, knowledge::SIGNAL_TIMEOUT).await,
         )),
 
         ShellCall::WatchShell {
@@ -80,7 +82,14 @@ where
         } => Ok(ToolCallOutcome::Result(
             super::client::with_keepalive_client(
                 client,
-                knowledge::watch_shell(shell, pattern.as_deref(), *timeout_secs),
+                knowledge::watch_shell_with(
+                    shells,
+                    shell,
+                    pattern.as_deref(),
+                    *timeout_secs,
+                    knowledge::WATCH_POLL,
+                    knowledge::WATCH_START_GRACE,
+                ),
             )
             .await?,
         )),

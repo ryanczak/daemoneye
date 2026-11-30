@@ -36,6 +36,7 @@ fn owner_key() -> String {
 }
 
 pub(super) struct RemoteWriteSpec<'a> {
+    pub shells: &'a crate::shell::ShellRegistry,
     pub stat_label: String,
     pub host: &'a crate::host::HostId,
     pub cmd: String,
@@ -55,7 +56,7 @@ where
 {
     let cmd_id = crate::daemon::stats::start_command(&spec.stat_label, "foreground");
     let snap = match super::run_in_host_shell(
-        crate::shell::registry(),
+        spec.shells,
         Owner::Chat(owner_key()),
         spec.host.clone(),
         &spec.cmd,
@@ -137,6 +138,7 @@ fn root_edit_error_text(path: &str, host: &str, e: &anyhow::Error) -> String {
 }
 
 pub(super) async fn run_edit<C>(
+    shells: &crate::shell::ShellRegistry,
     args: RunEditArgs<'_>,
     session_id: Option<&str>,
     client: &mut C,
@@ -145,12 +147,13 @@ where
     C: super::super::client::ToolClient,
 {
     let spawn = production_spawn_for(args.host);
-    run_edit_with_spawn(args, session_id, client, spawn).await
+    run_edit_with_spawn(shells, args, session_id, client, spawn).await
 }
 
 /// `run_edit` with the spawn seam explicit — tests inject an in-process PTY
 /// host here instead of the production ssh spawn.
 pub(super) async fn run_edit_with_spawn<C>(
+    shells: &crate::shell::ShellRegistry,
     args: RunEditArgs<'_>,
     session_id: Option<&str>,
     client: &mut C,
@@ -162,12 +165,13 @@ where
     match args.host {
         crate::host::HostId::Local => run_local_edit(args, session_id, client).await,
         crate::host::HostId::Named(name) => {
-            run_remote_edit(&args, name, session_id, client, spawn).await
+            run_remote_edit(shells, &args, name, session_id, client, spawn).await
         }
     }
 }
 
 async fn run_remote_edit<C>(
+    shells: &crate::shell::ShellRegistry,
     args: &RunEditArgs<'_>,
     name: &str,
     session_id: Option<&str>,
@@ -213,7 +217,7 @@ where
         let cmd = super::write::build_remote_sudo_edit_cmd(path, old_string, new_string);
         let max_per_owner = crate::config::current().shells.max_per_owner;
         let run = super::super::shell_exec::run_in_shell_with_prompts(
-            crate::shell::registry(),
+            shells,
             Owner::Chat(owner_key()),
             &cmd,
             max_per_owner,
@@ -264,6 +268,7 @@ where
 
     Ok(execute_remote_host_write(
         RemoteWriteSpec {
+            shells,
             stat_label: format!("edit_file {}", path),
             host,
             cmd: super::write::build_remote_edit_cmd(path, old_string, new_string),
@@ -517,6 +522,7 @@ fn build_remote_create_cmd(path: &str, content: &str) -> String {
 }
 
 pub(super) async fn run_create<C>(
+    shells: &crate::shell::ShellRegistry,
     id: &str,
     path: &str,
     content: Option<&str>,
@@ -528,13 +534,14 @@ where
     C: super::super::client::ToolClient,
 {
     let spawn = production_spawn_for(host);
-    run_create_with_spawn(id, path, content, host, session_id, client, spawn).await
+    run_create_with_spawn(shells, id, path, content, host, session_id, client, spawn).await
 }
 
 /// `run_create` with the spawn seam explicit — tests inject an in-process
 /// PTY host here instead of the production ssh spawn.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_create_with_spawn<C>(
+    shells: &crate::shell::ShellRegistry,
     id: &str,
     path: &str,
     content: Option<&str>,
@@ -577,6 +584,7 @@ where
             }
             return Ok(execute_remote_host_write(
                 RemoteWriteSpec {
+                    shells,
                     stat_label: format!("create_file {}", path),
                     host,
                     cmd: build_remote_create_cmd(path, content),

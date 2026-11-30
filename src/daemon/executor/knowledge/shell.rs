@@ -472,8 +472,8 @@ fn format_hosts_context(
 /// The ambient `[HOSTS]` block for a prompt, or the empty string when
 /// `config` has no `[hosts]` entries. Counts come from every shell in the
 /// registry, whoever owns it.
-pub fn hosts_context_block(config: &crate::config::Config) -> String {
-    let rows = with_shells(crate::shell::registry(), |store| {
+pub fn hosts_context_block(reg: &ShellRegistry, config: &crate::config::Config) -> String {
+    let rows = with_shells(reg, |store| {
         store.values().map(collect_row).collect::<Vec<_>>()
     });
     format_hosts_context(&config.hosts, &rows)
@@ -507,14 +507,17 @@ mod readers;
 pub use readers::*;
 #[path = "shell_watch.rs"]
 mod watchers;
+pub(crate) use watchers::watch_shell_with;
 pub use watchers::*;
+pub(crate) use watchers::{WATCH_POLL, WATCH_START_GRACE};
 
 #[path = "shell_input.rs"]
 mod input;
+pub(crate) use input::INPUT_TIMEOUT;
 pub use input::*;
 #[path = "shell_screen.rs"]
 mod screen;
-pub use screen::*;
+pub(crate) use screen::*;
 #[path = "shell_life.rs"]
 mod life;
 pub use life::*;

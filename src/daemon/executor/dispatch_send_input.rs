@@ -10,6 +10,7 @@ use super::*;
 /// also decides the host question: without a record its host cannot be
 /// resolved.
 async fn resolve_send_input_shell(
+    shells: &crate::shell::ShellRegistry,
     shell: &str,
 ) -> Result<(crate::shell::ShellId, crate::host::HostId), ToolCallOutcome> {
     let Ok(sid) = crate::shell::ShellId::parse(shell) else {
@@ -19,13 +20,12 @@ async fn resolve_send_input_shell(
              live ones."
         )));
     };
-    let record = crate::shell::with_shells(crate::shell::registry(), |store| {
+    let record = crate::shell::with_shells(shells, |store| {
         store.get(sid.as_str()).map(|r| r.host.clone())
     });
     let Some(shell_host) = record else {
         return Err(ToolCallOutcome::Result(knowledge::unknown_shell_error(
-            crate::shell::registry(),
-            shell,
+            shells, shell,
         )));
     };
     Ok((sid, shell_host))
@@ -64,7 +64,7 @@ async fn read_modes_and_screen(shell: &str) -> (crate::shell::ShellModes, Option
 pub(super) async fn dispatch<C>(
     call: &PendingCall,
     client: &mut C,
-    session_id: Option<&str>,
+    ctx: SessionCtx<'_>,
     ghost_policy: &Option<GhostPolicy>,
     tool_policy: &Option<crate::agents::ToolPolicy>,
     is_ghost: bool,
@@ -72,6 +72,9 @@ pub(super) async fn dispatch<C>(
 where
     C: super::client::ToolClient,
 {
+    let SessionCtx {
+        session_id, shells, ..
+    } = ctx;
     let id = &call.id;
     match &call.kind {
         CallKind::SendInput {
@@ -98,19 +101,15 @@ where
             //    registry does not hold, is refused before the probe, the
             //    screen read and the approval prompt. The record's host is
             //    what the approval classification needs (S2b, host).
-            let (sid, shell_host) = match resolve_send_input_shell(shell).await {
+            let (sid, shell_host) = match resolve_send_input_shell(shells, shell).await {
                 Ok(pair) => pair,
                 Err(outcome) => return Ok(outcome),
             };
 
             // 3. What actually holds the shell, probed live before any panel
             //    or send (D9).
-            let fg = crate::shell::probe_foreground(
-                crate::shell::registry(),
-                &sid,
-                crate::shell::PROBE_TIMEOUT,
-            )
-            .await;
+            let fg =
+                crate::shell::probe_foreground(shells, &sid, crate::shell::PROBE_TIMEOUT).await;
 
             // 4. The ghost gate: a ghost may type only into a shell at its
             //    prompt, plus into a running program when its runbook opted
@@ -148,7 +147,7 @@ where
                     cmd: &panel,
                     background: false,
                     host: Some(shell_host.as_str()),
-                    user_shell: crate::shell::is_user_shell(crate::shell::registry(), shell)
+                    user_shell: crate::shell::is_user_shell(shells, shell)
                         .then_some(shell.as_str()),
                     interactive: false,
                     shell_label: None,
@@ -168,7 +167,22 @@ where
 
             // 6. Execute.
             Ok(ToolCallOutcome::Result(
-                knowledge::send_input(shell, &input, &call_owner(is_ghost, session_id)).await,
+                knowledge::send_input_with(
+                    shells,
+                    shell,
+                    &input,
+                    &call_owner(is_ghost, session_id),
+                    knowledge::INPUT_TIMEOUT,
+                    |bytes| async move {
+                        crate::shell::send_input(
+                            &crate::shell::socket_path(shell),
+                            &bytes,
+                            knowledge::INPUT_TIMEOUT,
+                        )
+                        .await
+                    },
+                )
+                .await,
             ))
         }
 

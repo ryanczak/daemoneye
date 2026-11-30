@@ -61,6 +61,7 @@ struct ApprovedRun<'a> {
 /// own wording: it is refused before the prompt, as a malformed host is,
 /// never put to the user and never run.
 async fn pick_shell_for_run(
+    shells: &crate::shell::ShellRegistry,
     host: &crate::host::HostId,
     shell_arg: Option<&str>,
     session_id: Option<&str>,
@@ -70,12 +71,7 @@ async fn pick_shell_for_run(
         shell_exec::ShellTarget::Existing(id) => Ok(Some(id)),
         shell_exec::ShellTarget::Reuse => {
             let owner = chat_owner(session_id);
-            Ok(crate::shell::reusable_shell_for_owner(
-                crate::shell::registry(),
-                owner,
-                host.clone(),
-            )
-            .await)
+            Ok(crate::shell::reusable_shell_for_owner(shells, owner, host.clone()).await)
         }
     }
 }
@@ -139,6 +135,7 @@ where
     C: super::client::ToolClient,
 {
     let session_id = ctx.session_id;
+    let shells = ctx.shells;
     let id = &call.id;
     match &call.kind {
         CallKind::Foreground {
@@ -189,10 +186,11 @@ where
                 // explicit id names itself, "new" picks none, and the reuse
                 // rule picks the owner's idle shell on this host. The run is
                 // then pinned to exactly this id (or "new").
-                let picked = match pick_shell_for_run(&host, shell.as_deref(), session_id).await {
-                    Ok(picked) => picked,
-                    Err(msg) => return refuse_before_prompt(client, id, msg).await,
-                };
+                let picked =
+                    match pick_shell_for_run(shells, &host, shell.as_deref(), session_id).await {
+                        Ok(picked) => picked,
+                        Err(msg) => return refuse_before_prompt(client, id, msg).await,
+                    };
                 let shell_label = build_shell_label(&host, picked.as_ref());
                 let run_shell = Some(pinned_shell(picked.as_ref()));
                 match prompt_and_await_approval(
@@ -203,7 +201,7 @@ where
                         host: Some(host.as_str()),
                         user_shell: shell
                             .as_deref()
-                            .filter(|s| crate::shell::is_user_shell(crate::shell::registry(), s)),
+                            .filter(|s| crate::shell::is_user_shell(shells, s)),
                         interactive: is_launch(*interactive, cmd),
                         shell_label: Some(shell_label),
                         sudo: None,
@@ -226,7 +224,7 @@ where
                             session_id,
                             max_per_owner: config.shells.max_per_owner,
                         };
-                        let outcome = run_approved(run, host, client).await?;
+                        let outcome = run_approved(run, host, shells, client).await?;
                         return Ok(ToolCallOutcome::Result(outcome));
                     }
                 }
@@ -256,6 +254,7 @@ where
 async fn run_approved<C>(
     a: ApprovedRun<'_>,
     host: crate::host::HostId,
+    shells: &crate::shell::ShellRegistry,
     client: &mut C,
 ) -> anyhow::Result<String>
 where
@@ -285,7 +284,7 @@ where
         crate::host::HostId::Local => {
             let run = if *interactive {
                 shell_exec::run_interactive_in_shell(
-                    crate::shell::registry(),
+                    shells,
                     owner.clone(),
                     cmd,
                     max_per_owner,
@@ -303,7 +302,7 @@ where
                 // transport. A long sudo command can still silence the
                 // client (issue #1 leaves this gap).
                 shell_exec::run_in_shell_with_prompts(
-                    crate::shell::registry(),
+                    shells,
                     owner.clone(),
                     cmd,
                     max_per_owner,
@@ -326,7 +325,7 @@ where
                 crate::daemon::executor::client::with_keepalive_client(
                     client,
                     shell_exec::run_in_shell_with_prompts(
-                        crate::shell::registry(),
+                        shells,
                         owner.clone(),
                         cmd,
                         max_per_owner,
@@ -343,10 +342,10 @@ where
                 )
                 .await?
             };
-            finish_run(run, owner, a, client).await?
+            finish_run(run, owner, a, shells, client).await?
         }
         crate::host::HostId::Named(name) => {
-            run_on_named_host(a, name, &host, owner, client).await?
+            run_on_named_host(a, name, &host, owner, shells, client).await?
         }
     };
     Ok(outcome)
@@ -359,6 +358,7 @@ async fn run_on_named_host<C>(
     name: &str,
     host: &crate::host::HostId,
     owner: Owner,
+    shells: &crate::shell::ShellRegistry,
     client: &mut C,
 ) -> anyhow::Result<String>
 where
@@ -420,7 +420,7 @@ where
     }
     let run = if *interactive {
         shell_exec::run_interactive_in_shell(
-            crate::shell::registry(),
+            shells,
             owner.clone(),
             cmd,
             max_per_owner,
@@ -438,7 +438,7 @@ where
         // sudo command can still silence the client (issue #1 leaves this
         // gap).
         shell_exec::run_in_shell_with_prompts(
-            crate::shell::registry(),
+            shells,
             owner.clone(),
             cmd,
             max_per_owner,
@@ -461,7 +461,7 @@ where
         crate::daemon::executor::client::with_keepalive_client(
             client,
             shell_exec::run_in_shell_with_prompts(
-                crate::shell::registry(),
+                shells,
                 owner.clone(),
                 cmd,
                 max_per_owner,
@@ -478,7 +478,7 @@ where
         )
         .await?
     };
-    finish_run(run, owner, a, client).await
+    finish_run(run, owner, a, shells, client).await
 }
 
 /// The reply for a finished run, local or named: the result text with its
@@ -487,6 +487,7 @@ async fn finish_run<C>(
     run: anyhow::Result<(crate::shell::ShellId, shell_exec::ShellRunResult)>,
     owner: Owner,
     a: ApprovedRun<'_>,
+    shells: &crate::shell::ShellRegistry,
     client: &mut C,
 ) -> anyhow::Result<String>
 where
@@ -522,7 +523,7 @@ where
             text
         }
         Err(e) => {
-            let shell_id = crate::shell::registry_lookup(&owner, |id| id.to_string())
+            let shell_id = crate::shell::registry_lookup(shells, &owner, |id| id.to_string())
                 .unwrap_or_else(|| "s?".to_string());
             let msg = shell_run_error_text(shell_id.as_str(), &e);
             crate::daemon::stats::finish_command(cmd_id, 1);

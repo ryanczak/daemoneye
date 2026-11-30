@@ -94,7 +94,10 @@ pub fn build_first_turn_prompt_in(ctx: &PromptCtx, shells: &crate::shell::ShellR
         shells,
         &crate::shell::Owner::Chat(ctx.session_id.unwrap_or_default().to_string()),
     );
-    let hosts_block = crate::daemon::executor::knowledge::hosts_context_block(ctx.config);
+    let hosts_block = crate::daemon::executor::knowledge::hosts_context_block(
+        crate::shell::registry(),
+        ctx.config,
+    );
 
     format!(
         "## Host Context\n```\n{sys_ctx}\n```\n\n\
@@ -181,7 +184,10 @@ pub fn build_subsequent_turn_prompt_in(
         shells,
         &crate::shell::Owner::Chat(ctx.session_id.unwrap_or_default().to_string()),
     );
-    let hosts_block = crate::daemon::executor::knowledge::hosts_context_block(ctx.config);
+    let hosts_block = crate::daemon::executor::knowledge::hosts_context_block(
+        crate::shell::registry(),
+        ctx.config,
+    );
 
     // Build session tags for dynamic memory retrieval.
     let recent_keywords: Vec<String> = ctx

@@ -18,6 +18,7 @@ where
     let SessionCtx {
         session_id,
         sessions,
+        shells,
         ..
     } = ctx;
     let id = &call.id;
@@ -47,7 +48,10 @@ where
                 {
                     Err(outcome) => return Ok(outcome),
                     Ok(cmd_id) => {
-                        return start_approved(id, cmd, cmd_id, session_id, sessions, client).await;
+                        return start_approved(
+                            id, cmd, cmd_id, session_id, sessions, shells, client,
+                        )
+                        .await;
                     }
                 }
             }
@@ -85,6 +89,7 @@ async fn start_approved<C>(
     cmd_id: usize,
     session_id: Option<&str>,
     sessions: &SessionStore,
+    shells: &crate::shell::ShellRegistry,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -95,7 +100,7 @@ where
     let sandboxed = chat_sandbox::chat_sandbox_enabled(&crate::config::current().sandbox);
     let started = if sandboxed {
         bg_shell::start_background_sandboxed(
-            crate::shell::registry(),
+            shells,
             owner.clone(),
             session_id.unwrap_or_default(),
             cmd,
@@ -103,8 +108,7 @@ where
         )
         .await
     } else {
-        bg_shell::start_background(crate::shell::registry(), owner.clone(), cmd, max_per_owner)
-            .await
+        bg_shell::start_background(shells, owner.clone(), cmd, max_per_owner).await
     };
     match started {
         Ok((start, handle)) => {
@@ -137,6 +141,7 @@ where
             );
             if sandboxed {
                 let close_owner = owner.clone();
+                let close_reg = shells.clone();
                 tokio::spawn(bg_shell::await_notify_and_close(
                     crate::bus::global().clone(),
                     sessions.clone(),
@@ -146,7 +151,7 @@ where
                     handle,
                     move |id: crate::shell::ShellId| async move {
                         let closed = crate::daemon::executor::knowledge::close_shell_with(
-                            crate::shell::registry(),
+                            &close_reg,
                             id.as_str(),
                             &close_owner,
                             std::time::Duration::from_secs(5),
@@ -168,7 +173,7 @@ where
             Ok(ToolCallOutcome::Result(text))
         }
         Err(e) => {
-            let shell_id = crate::shell::registry_lookup(&owner, |sid| sid.to_string())
+            let shell_id = crate::shell::registry_lookup(shells, &owner, |sid| sid.to_string())
                 .unwrap_or_else(|| "s?".to_string());
             let msg = format!(
                 "Error starting background command in shell {shell_id}: \

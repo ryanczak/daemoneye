@@ -89,7 +89,7 @@ where
     match outcome {
         Ok((_, result)) => (result.text, result.exit_code),
         Err(e) => {
-            let shell_id = crate::shell::registry_lookup(&owner, |id| id.to_string())
+            let shell_id = crate::shell::registry_lookup(reg, &owner, |id| id.to_string())
                 .unwrap_or_else(|| "s?".to_string());
             (super::shell_run_error_text(&shell_id, &e), 1)
         }

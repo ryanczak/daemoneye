@@ -9,6 +9,7 @@ pub(super) async fn dispatch<C>(
     call: &PendingCall,
     client: &mut C,
     session_id: Option<&str>,
+    shells: &crate::shell::ShellRegistry,
     ghost_policy: &Option<GhostPolicy>,
     is_ghost: bool,
 ) -> anyhow::Result<ToolCallOutcome>
@@ -42,8 +43,15 @@ where
                 let outcome = format!("Error: {msg}");
                 break 'arm Ok(ToolCallOutcome::Result(outcome));
             }
-            file_ops::run_read_file(path, *offset, *limit, pattern.as_deref(), host.as_deref())
-                .await
+            file_ops::run_read_file(
+                shells,
+                path,
+                *offset,
+                *limit,
+                pattern.as_deref(),
+                host.as_deref(),
+            )
+            .await
         }
 
         FileCall::EditFile {
@@ -83,6 +91,7 @@ where
                 return Ok(ToolCallOutcome::Result(outcome));
             }
             file_ops::run_edit_file(
+                shells,
                 file_ops::EditArgs {
                     id,
                     path,

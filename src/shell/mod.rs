@@ -76,13 +76,17 @@ pub fn registry() -> &'static ShellRegistry {
     REGISTRY.get_or_init(ShellRegistry::default)
 }
 
-/// The first shell id `owner` currently holds in the daemon's registry, if
-/// any. Read-only convenience over [`registry`] so error paths can name the
-/// shell without reopening the registry lock themselves.
-pub fn registry_lookup<T>(owner: &Owner, f: impl FnOnce(&ShellId) -> T) -> Option<T> {
+/// The first shell id `owner` currently holds in `reg`, if any. Read-only
+/// convenience so error paths can name the shell without reopening the
+/// registry lock themselves.
+pub fn registry_lookup<T>(
+    reg: &ShellRegistry,
+    owner: &Owner,
+    f: impl FnOnce(&ShellId) -> T,
+) -> Option<T> {
     let key = owner.key();
     let mut result: Option<T> = None;
-    with_shells(registry(), |store| {
+    with_shells(reg, |store| {
         if let Some(record) = store.values().find(|record| record.owner.key() == key) {
             result = Some(f(&record.id));
         }

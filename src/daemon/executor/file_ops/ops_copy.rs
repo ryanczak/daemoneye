@@ -7,6 +7,7 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 pub(in super::super) async fn run_copy<C>(
+    shells: &crate::shell::ShellRegistry,
     id: &str,
     src_path: &str,
     dest_path: Option<&str>,
@@ -18,7 +19,10 @@ where
     C: super::super::super::client::ToolClient,
 {
     let spawn = production_spawn_for(host);
-    run_copy_with_spawn(id, src_path, dest_path, host, session_id, client, spawn).await
+    run_copy_with_spawn(
+        shells, id, src_path, dest_path, host, session_id, client, spawn,
+    )
+    .await
 }
 
 /// The one dest-exists message, shared by the local check (before the
@@ -35,6 +39,7 @@ pub(super) fn dest_exists_message(dest: &str) -> String {
 /// host here instead of the production ssh spawn.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_copy_with_spawn<C>(
+    shells: &crate::shell::ShellRegistry,
     id: &str,
     src_path: &str,
     dest_path: Option<&str>,
@@ -65,8 +70,10 @@ where
     match host {
         crate::host::HostId::Local => {}
         crate::host::HostId::Named(name) => {
-            return run_remote_copy(id, src_path, dest, host, name, session_id, client, spawn)
-                .await;
+            return run_remote_copy(
+                shells, id, src_path, dest, host, name, session_id, client, spawn,
+            )
+            .await;
         }
     }
 
@@ -134,6 +141,7 @@ where
 
 #[allow(clippy::too_many_arguments)]
 async fn run_remote_copy<C>(
+    shells: &crate::shell::ShellRegistry,
     id: &str,
     src_path: &str,
     dest: &str,
@@ -173,6 +181,7 @@ where
     );
     Ok(execute_remote_host_write(
         RemoteWriteSpec {
+            shells,
             stat_label: format!("copy_file {} {}", src_path, dest),
             host,
             cmd,

@@ -23,10 +23,12 @@ pub(crate) use shell::reap_idle_shells;
 pub(crate) use shell::{program_line, refresh_programs};
 // The top dashboard's Shells panel reads one recorded line of output through
 // the same cleaner the prompt block uses.
+pub(crate) use shell::INPUT_TIMEOUT;
 pub(crate) use shell::visible_text;
+pub(crate) use shell::{WATCH_POLL, WATCH_START_GRACE};
 pub(super) use shell::{
-    close_shell, compose_input, find_in_shells, input_panel, list_shell_logs, list_shells,
-    open_shell, read_shell_log, read_shell_screen, send_input, watch_shell,
+    compose_input, find_in_shells, input_panel, list_shell_logs, list_shells, open_shell,
+    read_shell_log, send_input_with,
 };
 // `read_shell_screen_in` is the injected-registry form the interactive
 // launch (`shell_exec.rs`) reads the screen through — wider than the group
@@ -34,6 +36,7 @@ pub(super) use shell::{
 pub(crate) use shell::SCREEN_TIMEOUT;
 pub(crate) use shell::read_shell;
 pub(crate) use shell::read_shell_screen_in;
+pub(crate) use shell::watch_shell_with;
 // The launch's change-wait prefix (`wait_screen_change`) and its baseline
 // read (`screen_text`) are the same caller's, for the same reason.
 pub(crate) use shell::{screen_text, wait_screen_change};
@@ -41,6 +44,7 @@ pub(crate) use shell::{screen_text, wait_screen_change};
 // `daemon`, and a `pub(super)` binding cannot be widened on re-export.
 pub use shell::{hosts_context_block, open_shell_id, shell_context_block, shells_only_context};
 
+pub(crate) use shell::SIGNAL_TIMEOUT;
 /// `close_shell_with` is `pub(crate)` in `shell.rs`; the sandboxed chat
 /// background path (07) and the read-file live test (07a) reach it through
 /// this re-export. Not cfg(test)-gated: the chat path is production code.

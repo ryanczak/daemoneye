@@ -131,6 +131,7 @@ fn validate_edit_file_request(
 }
 
 pub async fn run_edit_file<C>(
+    shells: &crate::shell::ShellRegistry,
     args: EditArgs<'_>,
     session_id: Option<&str>,
     ghost_ctx: GhostCtx<'_>,
@@ -156,9 +157,13 @@ where
     } = args;
 
     match operation {
-        "create" => super::ops::run_create(id, path, content, &host_id, session_id, client).await,
-        "delete" => super::ops::run_delete(id, path, &host_id, session_id, client).await,
-        "copy" => super::ops::run_copy(id, path, dest_path, &host_id, session_id, client).await,
+        "create" => {
+            super::ops::run_create(shells, id, path, content, &host_id, session_id, client).await
+        }
+        "delete" => super::ops::run_delete(shells, id, path, &host_id, session_id, client).await,
+        "copy" => {
+            super::ops::run_copy(shells, id, path, dest_path, &host_id, session_id, client).await
+        }
         _ => {
             let old =
                 match old_string {
@@ -170,6 +175,7 @@ where
                 };
             let new = new_string.unwrap_or("");
             super::ops::run_edit(
+                shells,
                 super::ops::RunEditArgs {
                     id,
                     path,

@@ -462,11 +462,7 @@ pub(super) async fn execute_ghost_tool_batch(
         let outcome = crate::daemon::executor::execute_tool_call(
             call,
             &mut crate::daemon::executor::client::NoClient,
-            crate::daemon::executor::SessionCtx::new(
-                Some(session_id),
-                sessions,
-                crate::shell::registry(),
-            ),
+            crate::daemon::executor::SessionCtx::new(Some(session_id), sessions, &state.shells),
             &state.schedules,
         )
         .await?;

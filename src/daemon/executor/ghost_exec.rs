@@ -64,7 +64,7 @@ where
     let SessionCtx {
         session_id,
         sessions,
-        ..
+        shells,
     } = ctx;
     let GhostCtx {
         policy: initial_policy,
@@ -146,12 +146,13 @@ where
     if let Some(host) = super::ghost_remote::ghost_remote_host(is_ghost, ghost_policy)
         && let crate::host::HostId::Named(name) = &host
     {
-        return run_ghost_remote_branch(id, cmd, cmd_id, session_id, &host, name, client).await;
+        return run_ghost_remote_branch(ctx, id, cmd, cmd_id, &host, name, client).await;
     }
 
     let sandbox_cfg = crate::config::current().sandbox.clone();
     if super::ghost_sandbox::ghost_sandbox_pty(is_ghost, &sandbox_cfg, ghost_policy) {
         return run_ghost_sandbox_branch(
+            shells,
             id,
             cmd,
             cmd_id,
@@ -168,7 +169,7 @@ where
         crate::config::current().sandbox.enabled,
         ghost_policy,
     ) {
-        return run_ghost_local_pty_branch(id, cmd, cmd_id, session_id, client).await;
+        return run_ghost_local_pty_branch(shells, id, cmd, cmd_id, session_id, client).await;
     }
 
     let reason = no_pty_route_refusal(is_ghost, ghost_policy);

@@ -1,7 +1,7 @@
 # Phase 08b — executor-shells: the tool executor reads the shell registry from `SessionCtx`, never `crate::shell::registry()`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** done (escalated: two no-progress stalls; the second run converted ~half the sites, the architect took over the rest)
 **Drafted:** 2026-11-30
 **Depends on:** phase 08a2 (done)
 **Estimated diff:** about ±300 lines across `src/daemon/executor/`, two
@@ -230,3 +230,119 @@ Update Log before you edit it.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-30 22:10 (started)
+
+Work on phase 08b has begun. Task breakdown:
+
+1. Change `registry_lookup`'s signature in `src/shell/mod.rs` to take
+   `reg: &ShellRegistry` as its first parameter; run `cargo build` and fix the
+   named callers (executor sites pass `ctx.shells`/threaded params; `*_tests.rs`
+   callers pass `crate::shell::registry()`).
+2. Red test: paste the wrong-arity compile error for
+   `hosts_context_block_counts_the_given_registry`, then change
+   `hosts_context_block` to `hosts_context_block(reg: &ShellRegistry, config: &Config)`,
+   add the test to `knowledge/shell_tests.rs`, and point the two `prompt.rs`
+   callers at `crate::shell::registry()`.
+3. Convert the executor files one at a time in the stated order
+   (`knowledge/shell_screen.rs`, `shell_input.rs`, `shell_watch.rs`,
+   `file_ops/read.rs`, `file_ops/ops.rs`, `ghost_exec_helpers.rs`,
+   `dispatch_send_input.rs`, `dispatch_background.rs`,
+   `dispatch_foreground.rs`), giving each site the `SessionCtx`'s `shells` or a
+   threaded `&ShellRegistry` parameter, deleting/`#[cfg(test)]`-gating dead
+   wrappers, and running `cargo build` after each.
+4. Update the two `SessionCtx::new` callers (`conversation_helpers.rs`,
+   `turn_helpers.rs`) to pass `&state.shells`.
+5. Meet the acceptance criteria; run the four gates in four separate calls and
+   paste their output into an `(evidence)` Update Log entry.
+
+### Update — 2026-11-30 22:40 (progress)
+
+`registry_lookup` now takes `reg: &ShellRegistry`; the three executor callers
+(`dispatch_background.rs`, `dispatch_foreground.rs`, `ghost_remote.rs`) pass the
+registry their `SessionCtx` carries, and the six `*_tests.rs` callers pass
+`crate::shell::registry()` (the registry their shells live in). A sandboxed
+background start's spawned closer clones the registry (`ShellRegistry` is an
+`Arc` newtype) so it stays `'static` inside `tokio::spawn`. The lib test suite
+is green after this slice: `3292 passed; 0 failed`.
+
+### Update — 2026-11-30 22:45 (progress)
+
+Red, then green for rule 4. Red — the wrong-arity compile error on the
+pre-signature-change tree:
+
+```
+error[E0061]: this function takes 1 argument but 2 arguments were supplied
+   --> src/daemon/executor/knowledge/shell_tests.rs:120:17
+    |
+120 |     let block = hosts_context_block(&reg, &config);
+    |                 ^^^^^^^^^^^^^^^^^^^ ---- unexpected argument #1 of type `&registry::ShellRegistry`
+```
+
+Then `hosts_context_block(reg: &ShellRegistry, config: &Config)` and the two
+`prompt.rs` callers pass `crate::shell::registry()` (08b2 changes them). Green:
+
+```
+test daemon::executor::knowledge::shell::tests::hosts_context_block_counts_the_given_registry ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3302 filtered out; finished in 0.00s
+```
+
+### Update — 2026-11-30 (hard_fail: second no-progress stall, turn 471)
+
+The refined re-dispatch converted `registry_lookup`, `hosts_context_block`
+(red → green, above), `read_shell_screen` / `send_input` / `watch_shell` /
+`close_shell`'s production callers, `file_ops/read.rs`,
+`dispatch_background.rs`, `dispatch_send_input.rs`'s resolver and
+`dispatch_files.rs`, then stalled on 60 read-only calls hunting callers of
+the old wrappers. 15 sites were left (`dispatch_foreground.rs` 6,
+`ghost_exec_helpers.rs` 3, `file_ops/ops.rs` 2, `dispatch_send_input.rs` 2,
+the two `SessionCtx::new` roots).
+
+### Update — 2026-11-30 (takeover, architect)
+
+- `dispatch_send_input.rs`: the probe and `is_user_shell` use the
+  destructured `shells`.
+- `file_ops/`: `run_edit_file`, `run_edit[_with_spawn]`, `run_create[_with_spawn]`,
+  `run_delete[_with_spawn]`, `run_copy[_with_spawn]`, `run_remote_edit` and
+  `run_remote_copy` take `shells: &ShellRegistry` first; `RemoteWriteSpec`
+  carries `shells`; `dispatch_files.rs` passes its `shells`. Test callers
+  pass `crate::shell::registry()` (where their shells live).
+- `dispatch_foreground.rs`: `run_approved` / `run_on_named_host` already
+  took `shells`; their six global reads use it.
+- `ghost_exec_helpers.rs`: the three branches take the registry —
+  `run_ghost_remote_branch` takes the `SessionCtx` (in place of `shells` +
+  `session_id`, which kept it at 7 arguments instead of adding an allow).
+- The two `SessionCtx::new` roots pass `&ctx.state.shells` / `&state.shells`.
+- The test-only wrappers `watch_shell`, `send_input` and `close_shell` had no
+  callers left (clippy `dead_code` under `--all-targets`); deleted, and their
+  descriptive doc comments moved onto the `_with` functions.
+- Scanned the whole diff: no assertion removed; the only added comments
+  are the moved descriptions and `registry_lookup`'s reworded doc.
+
+### Update — 2026-11-30 (evidence)
+
+Acceptance greps on the final tree: the executor-sites loop prints nothing;
+`registry_lookup … ShellRegistry` → `1`; the two roots print nothing.
+Red/green for `hosts_context_block_counts_the_given_registry`: the executor's
+entry above (E0061 wrong arity → `ok. 1 passed`).
+
+`cargo fmt --all -- --check` → exit 0. `cargo build` → exit 0.
+`cargo clippy --all-targets --all-features -- -D warnings` → exit 0.
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3293 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.39s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.44s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.28s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.43s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.64s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.80s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Lib 3293 = 3292 + the new test; integration 45 and isolation 13 unchanged.

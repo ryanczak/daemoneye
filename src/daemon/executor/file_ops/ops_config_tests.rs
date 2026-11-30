@@ -36,7 +36,9 @@ async fn seed_fake_root(host: &str) {
 /// not make unrelated PTY tests fail at random (09a's lesson).
 async fn close_tool_shells() {
     let owner = Owner::Chat(owner_key());
-    if let Some(id) = crate::shell::registry_lookup(&owner, |id| id.to_string()) {
+    if let Some(id) =
+        crate::shell::registry_lookup(crate::shell::registry(), &owner, |id| id.to_string())
+    {
         let _ = crate::daemon::executor::knowledge::close_shell_with(
             crate::shell::registry(),
             &id,
@@ -58,6 +60,7 @@ async fn a_root_edit_on_a_host_answers_the_password_prompt() {
     seed_fake_root("web01").await;
     let (mut tx, mut rx, prompts) = approve_and_answer_channel(Some("pw-xyz")).await.unwrap();
     let outcome = run_edit_with_spawn(
+        crate::shell::registry(),
         RunEditArgs {
             id: "t09b-1",
             path: probe.to_str().unwrap(),
@@ -115,6 +118,7 @@ async fn an_unanswered_root_edit_leaves_the_file_unedited() {
     let (mut tx, mut rx, _prompts) = approve_and_answer_channel(None).await.unwrap();
     let started = std::time::Instant::now();
     let outcome = run_edit_with_spawn(
+        crate::shell::registry(),
         RunEditArgs {
             id: "t09b-2",
             path: probe.to_str().unwrap(),
@@ -162,6 +166,7 @@ async fn a_wrong_password_root_edit_leaves_the_file_unedited() {
     seed_fake_root("web01").await;
     let (mut tx, mut rx, _prompts) = approve_and_answer_channel(Some("wrong")).await.unwrap();
     let outcome = run_edit_with_spawn(
+        crate::shell::registry(),
         RunEditArgs {
             id: "t09b-3",
             path: probe.to_str().unwrap(),
@@ -204,6 +209,7 @@ async fn a_root_edit_needs_a_host_and_the_edit_operation() {
     let probe = dir.path().join("never-edited.txt");
     let mut out: Vec<u8> = Vec::new();
     let outcome = super::super::run_edit_file(
+        crate::shell::registry(),
         super::super::EditArgs {
             id: "t09b-4",
             path: probe.to_str().unwrap(),
@@ -232,6 +238,7 @@ async fn a_root_edit_needs_a_host_and_the_edit_operation() {
         "the refusal names the missing host: {s:?}"
     );
     let outcome = super::super::run_edit_file(
+        crate::shell::registry(),
         super::super::EditArgs {
             id: "t09b-4",
             path: probe.to_str().unwrap(),
@@ -403,6 +410,7 @@ async fn a_root_edit_on_pinky_with_nobody_attached_fails_cleanly() {
     let (mut tx, mut rx, _prompts) = approve_and_answer_channel(None).await.unwrap();
     let started = std::time::Instant::now();
     let outcome = run_edit_with_spawn(
+        crate::shell::registry(),
         RunEditArgs {
             id: "t09b-live",
             path: probe,
@@ -445,7 +453,7 @@ async fn a_root_edit_on_pinky_with_nobody_attached_fails_cleanly() {
 
     let _ = crate::daemon::executor::knowledge::close_shell_with(
         &reg,
-        crate::shell::registry_lookup(&owner, |id| id.to_string())
+        crate::shell::registry_lookup(&reg, &owner, |id| id.to_string())
             .unwrap_or_default()
             .as_str(),
         &owner,
@@ -555,6 +563,7 @@ async fn edit_file_config_refuses_create_delete_copy_host_and_sudo() {
     let elsewhere = dir.path().join("elsewhere.toml");
     let refused = |args, out: &'static str| async move {
         let outcome = super::super::run_edit_file(
+            crate::shell::registry(),
             args,
             Some("sess-20a"),
             super::super::super::GhostCtx {
@@ -690,6 +699,7 @@ async fn edit_file_still_refuses_other_daemoneye_paths() {
         let path = etc.join(name);
         std::fs::write(&path, "sibling\n").unwrap();
         let outcome = super::super::run_edit_file(
+            crate::shell::registry(),
             super::super::EditArgs {
                 id: "t20a-other",
                 path: path.to_str().unwrap(),
@@ -726,6 +736,7 @@ async fn edit_file_config_refuses_an_unparseable_result_and_leaves_the_file() {
     let cfg = dir.path().join(".daemoneye/etc/config.toml");
     let before = std::fs::read_to_string(&cfg).unwrap();
     let outcome = super::super::run_edit_file(
+        crate::shell::registry(),
         super::super::EditArgs {
             id: "t20a-bad",
             path: cfg.to_str().unwrap(),
@@ -770,6 +781,7 @@ async fn edit_file_config_masked_placeholder_never_matches() {
     let cfg = dir.path().join(".daemoneye/etc/config.toml");
     let before = std::fs::read_to_string(&cfg).unwrap();
     let outcome = super::super::run_edit_file(
+        crate::shell::registry(),
         super::super::EditArgs {
             id: "t20a-mask",
             path: cfg.to_str().unwrap(),
@@ -810,6 +822,7 @@ async fn edit_file_config_prompt_is_masked_and_always_asked() {
     let cfg = dir.path().join(".daemoneye/etc/config.toml");
     let (mut tx, mut rx, prompts) = auto_approve_channel().await.unwrap();
     let outcome = run_edit_with_spawn(
+        crate::shell::registry(),
         RunEditArgs {
             id: "t20a-prompt",
             path: cfg.to_str().unwrap(),
@@ -865,6 +878,7 @@ async fn edit_file_ordinary_edit_prompt_is_not_masked() {
     std::fs::write(&file, "password = \"hunter2-real\"\n").unwrap();
     let (mut tx, mut rx, prompts) = auto_approve_channel().await.unwrap();
     let outcome = run_edit_with_spawn(
+        crate::shell::registry(),
         RunEditArgs {
             id: "t20a-plain",
             path: file.to_str().unwrap(),
@@ -951,10 +965,16 @@ async fn the_seeded_template_round_trips_through_a_config_edit() {
     let cfg = dir.path().join(".daemoneye/etc/config.toml");
     std::fs::copy("assets/etc/config.toml", &cfg).unwrap();
 
-    let read =
-        super::super::read::run_read_file(cfg.to_str().unwrap(), Some(200), Some(60), None, None)
-            .await
-            .unwrap_or_else(|e| panic!("the seeded template's limits page is readable: {e}"));
+    let read = super::super::read::run_read_file(
+        crate::shell::registry(),
+        cfg.to_str().unwrap(),
+        Some(200),
+        Some(60),
+        None,
+        None,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("the seeded template's limits page is readable: {e}"));
     let ToolCallOutcome::Result(read_text) = read else {
         panic!("expected a Result outcome")
     };
@@ -970,6 +990,7 @@ async fn the_seeded_template_round_trips_through_a_config_edit() {
     let (mut sink_tx, mut sink_rx, _prompts) = auto_approve_channel().await.unwrap();
 
     let outcome = super::super::run_edit_file(
+        crate::shell::registry(),
         super::super::EditArgs {
             id: "t20a-template",
             path: cfg.to_str().unwrap(),

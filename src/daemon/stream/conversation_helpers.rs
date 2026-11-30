@@ -476,7 +476,7 @@ where
             SessionCtx::new(
                 ctx.session_id.as_deref(),
                 &ctx.state.sessions,
-                crate::shell::registry(),
+                &ctx.state.shells,
             ),
             &ctx.state.schedules,
         )

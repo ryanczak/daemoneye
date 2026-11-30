@@ -387,6 +387,7 @@ async fn a_local_edit_keeps_the_files_mode() {
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
         let (mut tx, mut rx, _prompts) = auto_approve_channel().await.unwrap();
         let outcome = run_edit_with_spawn(
+            crate::shell::registry(),
             RunEditArgs {
                 id: "t09a",
                 path: file.to_str().unwrap(),
@@ -427,6 +428,7 @@ async fn a_remote_edit_keeps_the_files_mode() {
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
         let (mut tx, mut rx, _prompts) = auto_approve_channel().await.unwrap();
         let outcome = run_edit_with_spawn(
+            crate::shell::registry(),
             RunEditArgs {
                 id: "t09a",
                 path: file.to_str().unwrap(),
@@ -460,7 +462,9 @@ async fn a_remote_edit_keeps_the_files_mode() {
         );
     }
     let owner = Owner::Chat(owner_key());
-    if let Some(id) = crate::shell::registry_lookup(&owner, |id| id.to_string()) {
+    if let Some(id) =
+        crate::shell::registry_lookup(crate::shell::registry(), &owner, |id| id.to_string())
+    {
         let _ = crate::daemon::executor::knowledge::close_shell_with(
             crate::shell::registry(),
             &id,
@@ -944,6 +948,7 @@ async fn a_remote_write_still_prompts_for_approval() {
     let (mut tx, mut rx, prompts) = auto_approve_channel().await.unwrap();
 
     let outcome = run_create_with_spawn(
+        crate::shell::registry(),
         "t10",
         probe.to_str().unwrap(),
         Some("approved only\n"),
@@ -993,6 +998,7 @@ async fn the_local_write_path_is_unchanged() {
     let path = tmp.path().join("fresh.txt");
     let (mut tx, mut rx, prompts) = auto_approve_channel().await.unwrap();
     let outcome = run_create(
+        crate::shell::registry(),
         "t1",
         path.to_str().unwrap(),
         Some("hello local\n"),
@@ -1031,6 +1037,7 @@ async fn create_on_a_named_host_runs_through_the_shell() {
     let probe = dir.path().join("probe-create.txt");
     let (mut tx, mut rx, prompts) = auto_approve_channel().await.unwrap();
     let outcome = run_create_with_spawn(
+        crate::shell::registry(),
         "t1",
         probe.to_str().unwrap(),
         Some("through the shell\n"),
@@ -1069,6 +1076,7 @@ async fn delete_on_a_named_host_runs_through_the_shell() {
     std::fs::write(&probe, "to be deleted").unwrap();
     let (mut tx, mut rx, prompts) = auto_approve_channel().await.unwrap();
     let outcome = run_delete_with_spawn(
+        crate::shell::registry(),
         "t2",
         probe.to_str().unwrap(),
         &crate::host::HostId::Named("web01".to_string()),
@@ -1140,6 +1148,7 @@ async fn copy_on_a_named_host_reports_an_existing_destination_like_local() {
     std::fs::write(&dst, "already there").unwrap();
     let (mut tx, mut rx, prompts) = auto_approve_channel().await.unwrap();
     let outcome = run_copy_with_spawn(
+        crate::shell::registry(),
         "t37",
         src.to_str().unwrap(),
         Some(dst.to_str().unwrap()),
@@ -1178,6 +1187,7 @@ async fn copy_on_a_named_host_runs_through_the_shell() {
     std::fs::write(&src, "copy me").unwrap();
     let (mut tx, mut rx, prompts) = auto_approve_channel().await.unwrap();
     let outcome = run_copy_with_spawn(
+        crate::shell::registry(),
         "t3",
         src.to_str().unwrap(),
         Some(dst.to_str().unwrap()),
@@ -1221,6 +1231,7 @@ async fn edit_on_a_named_host_runs_through_the_shell() {
     std::fs::write(&probe, "the old string here").unwrap();
     let (mut tx, mut rx, prompts) = auto_approve_channel().await.unwrap();
     let outcome = run_edit_with_spawn(
+        crate::shell::registry(),
         RunEditArgs {
             id: "t4",
             path: probe.to_str().unwrap(),
@@ -1263,6 +1274,7 @@ async fn a_failed_create_on_a_sentinel_path_is_an_error() {
     std::fs::write(&probe, "already here").unwrap();
     let (mut tx, mut rx, _prompts) = auto_approve_channel().await.unwrap();
     let outcome = run_create_with_spawn(
+        crate::shell::registry(),
         "t10a",
         probe.to_str().unwrap(),
         Some("new content\n"),
@@ -1292,6 +1304,7 @@ async fn a_failed_edit_on_a_sentinel_path_is_an_error() {
     std::fs::write(&probe, "nothing to match").unwrap();
     let (mut tx, mut rx, _prompts) = auto_approve_channel().await.unwrap();
     let outcome = run_edit_with_spawn(
+        crate::shell::registry(),
         RunEditArgs {
             id: "t10b",
             path: probe.to_str().unwrap(),
@@ -1327,6 +1340,7 @@ async fn a_remote_write_names_the_host_not_a_pane() {
     let (mut tx, mut rx, prompts) = auto_approve_channel().await.unwrap();
 
     let outcome = run_create_with_spawn(
+        crate::shell::registry(),
         "t7",
         probe.to_str().unwrap(),
         Some("host named\n"),
@@ -1366,6 +1380,7 @@ async fn a_malformed_host_is_refused_by_edit_file() {
     let path = tmp.path().join("never-written.txt");
 
     let outcome = super::super::run_edit_file(
+        crate::shell::registry(),
         super::super::EditArgs {
             id: "t6",
             path: path.to_str().unwrap(),
@@ -1412,6 +1427,7 @@ async fn resolve_edit_host_consults_the_self_host_refusal() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("never-written.txt");
     let outcome = super::super::run_edit_file(
+        crate::shell::registry(),
         super::super::EditArgs {
             id: "t06-self",
             path: path.to_str().unwrap(),
@@ -1465,6 +1481,7 @@ async fn edit_file_on_pinky_end_to_end() {
 
     let (mut tx, mut rx, prompts) = auto_approve_channel().await.unwrap();
     let outcome = run_create_with_spawn(
+        crate::shell::registry(),
         "t-live",
         probe,
         Some("wrote-through-daemoneye\n"),
@@ -1513,7 +1530,7 @@ async fn edit_file_on_pinky_end_to_end() {
 
     let _ = crate::daemon::executor::knowledge::close_shell_with(
         &reg,
-        crate::shell::registry_lookup(&owner, |id| id.to_string())
+        crate::shell::registry_lookup(&reg, &owner, |id| id.to_string())
             .unwrap_or_default()
             .as_str(),
         &owner,
@@ -1567,6 +1584,7 @@ async fn a_remote_edit_keeps_mode_on_pinky() {
 
     let (mut tx, mut rx, _prompts) = auto_approve_channel().await.unwrap();
     let outcome = run_edit_with_spawn(
+        crate::shell::registry(),
         RunEditArgs {
             id: "t09a-live",
             path: probe,
@@ -1608,7 +1626,7 @@ async fn a_remote_edit_keeps_mode_on_pinky() {
 
     let _ = crate::daemon::executor::knowledge::close_shell_with(
         &reg,
-        crate::shell::registry_lookup(&owner, |id| id.to_string())
+        crate::shell::registry_lookup(&reg, &owner, |id| id.to_string())
             .unwrap_or_default()
             .as_str(),
         &owner,
@@ -1651,6 +1669,7 @@ async fn a_local_edit_refuses_a_file_over_the_read_cap() {
     let outcome = tokio::time::timeout(
         std::time::Duration::from_secs(30),
         run_edit_with_spawn(
+            crate::shell::registry(),
             RunEditArgs {
                 id: "t-p6-cap",
                 path: file.to_str().unwrap(),

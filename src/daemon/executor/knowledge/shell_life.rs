@@ -11,7 +11,7 @@ pub(super) const SHELL_READY_TIMEOUT: std::time::Duration = std::time::Duration:
 /// How long `send_signal` may wait for the host to acknowledge the frame.
 /// Short on purpose: the acknowledgement is a socket round-trip, not the job
 /// reacting to the signal.
-pub(super) const SIGNAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+pub(crate) const SIGNAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The PTY geometry this module's test host spawns with — the same 24×80
 /// `shell_exec` uses, so both fixtures produce interchangeable hosts. Test-only:
@@ -335,15 +335,6 @@ fn open_shell_error(max_per_owner: u32, e: &anyhow::Error) -> String {
     )
 }
 
-/// Close one of `caller`'s PTY shells and return the sentence the model reads.
-///
-/// The public form uses the daemon's registry and the standard signal
-/// timeout; the `_in` form takes both, mirroring the `list_shells` /
-/// `list_shells_in` split.
-pub async fn close_shell(shell: &str, caller: &Owner) -> String {
-    close_shell_with(crate::shell::registry(), shell, caller, SIGNAL_TIMEOUT).await
-}
-
 /// Close every shell `owner` holds and return `(id, sentence)` per shell.
 ///
 /// 08c: a ghost's shells are closed when the ghost ends, so a scheduled
@@ -373,7 +364,8 @@ pub(crate) async fn close_owner_shells(
     closed
 }
 
-/// `close_shell` with the registry and the signal timeout injected.
+/// Close one of `caller`'s PTY shells in `reg` and return the sentence the
+/// model reads; `signal_timeout` bounds the hang-up.
 pub(crate) async fn close_shell_with(
     reg: &ShellRegistry,
     shell: &str,

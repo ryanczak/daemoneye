@@ -188,12 +188,12 @@ fn tail_lines(text: &str, max: usize) -> String {
 
 /// How often `watch_shell` polls the cast file and the shell's state. The
 /// removed `watch_pane` used the same interval — its shape proved it out.
-pub(super) const WATCH_POLL: std::time::Duration = std::time::Duration::from_millis(500);
+pub(crate) const WATCH_POLL: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// How long `watch_shell` tolerates an `Idle` shell it has never seen
 /// `Running`: a command sent to the PTY has not taken it yet — the removed
 /// `watch_pane`'s start grace.
-pub(super) const WATCH_START_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+pub(crate) const WATCH_START_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// `watch_shell`'s hard ceiling on `timeout_secs` — `await_agent_result`'s cap.
 pub(super) const WATCH_MAX_SECS: u64 = 3600;
@@ -232,25 +232,8 @@ pub(crate) fn unknown_shell_error(reg: &ShellRegistry, id: &str) -> String {
 /// and carriage-return-normalised) output written **after this call** matches
 /// it; without one, until the shell's running command finishes, the shell
 /// turns out to have none, or it exits/pauses/dies/`timeout_secs` elapses.
-///
-/// `pub` rather than `pub(super)`: `knowledge/mod.rs` re-exports it for
-/// `executor` the way `list_shells` and its siblings are re-exported, and a
-/// `pub(super)` item cannot be given wider visibility on re-export.
-pub async fn watch_shell(shell: &str, pattern: Option<&str>, timeout_secs: u64) -> String {
-    watch_shell_with(
-        crate::shell::registry(),
-        shell,
-        pattern,
-        timeout_secs,
-        WATCH_POLL,
-        WATCH_START_GRACE,
-    )
-    .await
-}
-
-/// `watch_shell` with the registry, poll interval and start grace injected —
-/// the seam the tests drive.
-pub(super) async fn watch_shell_with(
+/// `poll` and `grace` are injected so the tests can shorten them.
+pub(crate) async fn watch_shell_with(
     reg: &ShellRegistry,
     shell: &str,
     pattern: Option<&str>,

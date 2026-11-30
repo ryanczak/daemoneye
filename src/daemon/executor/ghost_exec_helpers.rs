@@ -192,10 +192,10 @@ where
 }
 
 pub(super) async fn run_ghost_remote_branch<C>(
+    ctx: crate::daemon::executor::SessionCtx<'_>,
     id: &str,
     cmd: &str,
     cmd_id: usize,
-    session_id: Option<&str>,
     host: &crate::host::HostId,
     name: &str,
     client: &mut C,
@@ -203,6 +203,9 @@ pub(super) async fn run_ghost_remote_branch<C>(
 where
     C: crate::daemon::executor::client::ToolClient,
 {
+    let crate::daemon::executor::SessionCtx {
+        session_id, shells, ..
+    } = ctx;
     if let Err(msg) = shell_exec::ensure_connected(
         name,
         true,
@@ -230,18 +233,12 @@ where
         return Ok(ToolCallOutcome::Result(output));
     }
     let owner = crate::shell::Owner::Ghost(session_id.unwrap_or_default().to_string());
-    let (output, exit_code) = ghost_remote::run_ghost_remote(
-        crate::shell::registry(),
-        owner,
-        host.clone(),
-        cmd,
-        id,
-        |shell_id| {
+    let (output, exit_code) =
+        ghost_remote::run_ghost_remote(shells, owner, host.clone(), cmd, id, |shell_id| {
             let (rows, cols) = crate::shell::spawn_size();
             crate::shell::spawn_ghost_ssh_host(shell_id, name, rows, cols)
-        },
-    )
-    .await;
+        })
+        .await;
     crate::daemon::stats::finish_command(cmd_id, exit_code);
     client
         .send(Response::ToolResult {
@@ -255,6 +252,7 @@ where
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_ghost_sandbox_branch<C>(
+    shells: &crate::shell::ShellRegistry,
     id: &str,
     cmd: &str,
     cmd_id: usize,
@@ -309,7 +307,7 @@ where
                 Ok(cmd_to_run) => {
                     let spawn_sandbox = sandbox.clone();
                     ghost_sandbox::run_ghost_in_sandbox(
-                        crate::shell::registry(),
+                        shells,
                         crate::shell::Owner::Ghost(sid.clone()),
                         &sandbox,
                         &cmd_to_run,
@@ -341,6 +339,7 @@ where
 }
 
 pub(super) async fn run_ghost_local_pty_branch<C>(
+    shells: &crate::shell::ShellRegistry,
     id: &str,
     cmd: &str,
     cmd_id: usize,
@@ -352,7 +351,7 @@ where
 {
     let owner = crate::shell::Owner::Ghost(session_id.unwrap_or_default().to_string());
     let (output, exit_code) = ghost_remote::run_ghost_remote(
-        crate::shell::registry(),
+        shells,
         owner,
         crate::host::HostId::Local,
         cmd,

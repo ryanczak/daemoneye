@@ -303,6 +303,7 @@ async fn run_local_read_file(
 }
 
 pub async fn run_read_file(
+    shells: &crate::shell::ShellRegistry,
     path: &str,
     offset: Option<u64>,
     limit: Option<u64>,
@@ -337,7 +338,7 @@ pub async fn run_read_file(
             let end = offset_n + limit_n;
             let cmd = build_remote_read_cmd(path, start, end, pattern);
             let snap = match super::run_in_host_shell(
-                crate::shell::registry(),
+                shells,
                 Owner::Chat(host_session_key()),
                 host_id.clone(),
                 &cmd,

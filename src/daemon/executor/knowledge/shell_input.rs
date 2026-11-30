@@ -9,7 +9,7 @@ use super::*;
 /// How long `send_input` may wait for the host to acknowledge the write.
 /// Same reasoning as `SIGNAL_TIMEOUT`, and the same value: the ack is the
 /// socket round-trip, not the program reacting.
-const INPUT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+pub(crate) const INPUT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The words the approval panel shows about what the shell is doing — the
 /// `input_target_note` sentence for the `send_input` panel's `foreground:`
@@ -183,29 +183,10 @@ pub fn compose_input(
 }
 
 /// Write `text` (plus a newline when `enter`) into one of `caller`'s live PTY
-/// shells and return the sentence the model reads.
-///
-/// The public form uses the daemon's registry and the standard input timeout;
-/// the `_with` form takes the registry, the timeout and the send step,
-/// mirroring the `open_shell` / `open_shell_with` split. Injecting `send` is
-/// what makes the newline and the absolute-wrong-target assertions exact
+/// shells in `reg` and return the sentence the model reads. Injecting `send`
+/// is what makes the newline and the absolute-wrong-target assertions exact
 /// checks on the bytes rather than inferences from a message.
-pub async fn send_input(shell: &str, input: &ComposedInput, caller: &Owner) -> String {
-    send_input_with(
-        crate::shell::registry(),
-        shell,
-        input,
-        caller,
-        INPUT_TIMEOUT,
-        |bytes| async move {
-            crate::shell::send_input(&socket_path(shell), &bytes, INPUT_TIMEOUT).await
-        },
-    )
-    .await
-}
-
-/// `send_input` with the registry, timeout and send step injected.
-pub(super) async fn send_input_with<S, Fut>(
+pub(crate) async fn send_input_with<S, Fut>(
     reg: &ShellRegistry,
     shell: &str,
     input: &ComposedInput,

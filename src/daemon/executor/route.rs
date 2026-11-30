@@ -114,8 +114,16 @@ where
             .await
         }
         CallKind::File(c) => {
-            dispatch_files::dispatch(c, call, client, session_id, &snap.ghost_policy, is_ghost)
-                .await
+            dispatch_files::dispatch(
+                c,
+                call,
+                client,
+                session_id,
+                ctx.shells,
+                &snap.ghost_policy,
+                is_ghost,
+            )
+            .await
         }
         CallKind::Memory(c) => {
             dispatch_memory::dispatch(c, client, session_id, &artifact_ctx, &memory_namespaces)
@@ -134,7 +142,7 @@ where
             dispatch_send_input::dispatch(
                 call,
                 client,
-                session_id,
+                ctx,
                 &snap.ghost_policy,
                 &snap.tool_policy,
                 is_ghost,

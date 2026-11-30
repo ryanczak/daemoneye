@@ -61,9 +61,10 @@ async fn read_file_offset_skips_lines() {
     let refs: Vec<&str> = lines.iter().map(|s| s.as_str()).collect();
     let (tmp, path) = simulate_read_file(&refs);
     with_home(&tmp, || async {
-        let result = super::run_read_file(path.to_str().unwrap(), Some(5), None, None, None)
-            .await
-            .unwrap();
+        let result =
+            super::run_read_file(&reg(), path.to_str().unwrap(), Some(5), None, None, None)
+                .await
+                .unwrap();
         let ToolCallOutcome::Result(s) = result else {
             panic!()
         };
@@ -79,9 +80,10 @@ async fn read_file_limit_caps_output() {
     let refs: Vec<&str> = lines.iter().map(|s| s.as_str()).collect();
     let (tmp, path) = simulate_read_file(&refs);
     with_home(&tmp, || async {
-        let result = super::run_read_file(path.to_str().unwrap(), None, Some(3), None, None)
-            .await
-            .unwrap();
+        let result =
+            super::run_read_file(&reg(), path.to_str().unwrap(), None, Some(3), None, None)
+                .await
+                .unwrap();
         let ToolCallOutcome::Result(s) = result else {
             panic!()
         };
@@ -98,9 +100,10 @@ async fn read_file_limit_capped_at_max() {
     let refs: Vec<&str> = lines.iter().map(|s| s.as_str()).collect();
     let (tmp, path) = simulate_read_file(&refs);
     with_home(&tmp, || async {
-        let result = super::run_read_file(path.to_str().unwrap(), None, Some(600), None, None)
-            .await
-            .unwrap();
+        let result =
+            super::run_read_file(&reg(), path.to_str().unwrap(), None, Some(600), None, None)
+                .await
+                .unwrap();
         let ToolCallOutcome::Result(s) = result else {
             panic!()
         };
@@ -114,9 +117,16 @@ async fn read_file_limit_capped_at_max() {
 async fn read_file_pattern_grep_mode_header() {
     let (tmp, path) = simulate_read_file(&["apple", "banana", "cherry"]);
     with_home(&tmp, || async {
-        let result = super::run_read_file(path.to_str().unwrap(), None, None, Some("banana"), None)
-            .await
-            .unwrap();
+        let result = super::run_read_file(
+            &reg(),
+            path.to_str().unwrap(),
+            None,
+            None,
+            Some("banana"),
+            None,
+        )
+        .await
+        .unwrap();
         let ToolCallOutcome::Result(s) = result else {
             panic!()
         };
@@ -131,6 +141,7 @@ async fn read_file_pattern_no_match_returns_message() {
     let (tmp, path) = simulate_read_file(&["apple", "banana"]);
     with_home(&tmp, || async {
         let result = super::run_read_file(
+            &reg(),
             path.to_str().unwrap(),
             None,
             None,
@@ -152,7 +163,7 @@ async fn read_file_rejects_control_chars_in_path() {
     let (tmp, path) = simulate_read_file(&["line1"]);
     with_home(&tmp, || async {
         let evil = format!("{}\n; touch /tmp/pwned; echo", path.display());
-        let result = super::run_read_file(&evil, None, None, None, None)
+        let result = super::run_read_file(&reg(), &evil, None, None, None, None)
             .await
             .unwrap();
         let ToolCallOutcome::Result(s) = result else {
@@ -169,6 +180,7 @@ async fn read_file_rejects_control_chars_in_pattern() {
     let (tmp, path) = simulate_read_file(&["line1"]);
     with_home(&tmp, || async {
         let result = super::run_read_file(
+            &reg(),
             path.to_str().unwrap(),
             None,
             None,
@@ -199,7 +211,7 @@ async fn read_file_rejects_credential_paths() {
     for f in ["id_ed25519", "id_rsa.pub", "config", "known_hosts"] {
         let p = ssh.join(f);
         std::fs::write(&p, "secret").unwrap();
-        let result = super::run_read_file(p.to_str().unwrap(), None, None, None, None)
+        let result = super::run_read_file(&reg(), p.to_str().unwrap(), None, None, None, None)
             .await
             .unwrap();
         let ToolCallOutcome::Result(s) = result else {
@@ -213,7 +225,7 @@ async fn read_file_rejects_credential_paths() {
     // .env file anywhere
     let env_file = tmp.0.join(".env");
     std::fs::write(&env_file, "SECRET=1").unwrap();
-    let result = super::run_read_file(env_file.to_str().unwrap(), None, None, None, None)
+    let result = super::run_read_file(&reg(), env_file.to_str().unwrap(), None, None, None, None)
         .await
         .unwrap();
     let ToolCallOutcome::Result(s) = result else {
@@ -229,7 +241,7 @@ async fn read_file_allows_normal_dotfiles() {
     unsafe { env::set_var("HOME", &tmp.0) };
     let ok = tmp.0.join(".bashrc");
     std::fs::write(&ok, "alias a=b").unwrap();
-    let result = super::run_read_file(ok.to_str().unwrap(), None, None, None, None)
+    let result = super::run_read_file(&reg(), ok.to_str().unwrap(), None, None, None, None)
         .await
         .unwrap();
     let ToolCallOutcome::Result(s) = result else {
@@ -242,9 +254,10 @@ async fn read_file_allows_normal_dotfiles() {
 async fn read_file_offset_beyond_eof_returns_empty() {
     let (tmp, path) = simulate_read_file(&["line1", "line2"]);
     with_home(&tmp, || async {
-        let result = super::run_read_file(path.to_str().unwrap(), Some(1000), None, None, None)
-            .await
-            .unwrap();
+        let result =
+            super::run_read_file(&reg(), path.to_str().unwrap(), Some(1000), None, None, None)
+                .await
+                .unwrap();
         let ToolCallOutcome::Result(s) = result else {
             panic!()
         };
@@ -259,7 +272,7 @@ async fn read_file_offset_beyond_eof_returns_empty() {
 async fn read_bounds_refuses_device() {
     let tmp = TmpHome::new();
     with_home(&tmp, || async {
-        let result = super::run_read_file("/dev/null", None, None, None, None)
+        let result = super::run_read_file(&reg(), "/dev/null", None, None, None, None)
             .await
             .unwrap();
         let ToolCallOutcome::Result(s) = result else {
@@ -275,7 +288,7 @@ async fn read_bounds_refuses_device() {
 async fn read_bounds_refuses_directory() {
     let (tmp, _path) = simulate_read_file(&["line1"]);
     with_home(&tmp, || async {
-        let result = super::run_read_file(tmp.0.to_str().unwrap(), None, None, None, None)
+        let result = super::run_read_file(&reg(), tmp.0.to_str().unwrap(), None, None, None, None)
             .await
             .unwrap();
         let ToolCallOutcome::Result(s) = result else {
@@ -305,9 +318,10 @@ async fn read_bounds_large_file_total_is_open() {
         w.flush().unwrap();
     }
     with_home(&tmp, || async {
-        let result = super::run_read_file(path.to_str().unwrap(), None, Some(10), None, None)
-            .await
-            .unwrap();
+        let result =
+            super::run_read_file(&reg(), path.to_str().unwrap(), None, Some(10), None, None)
+                .await
+                .unwrap();
         let ToolCallOutcome::Result(s) = result else {
             panic!()
         };
@@ -341,7 +355,7 @@ async fn read_bounds_byte_cap_single_line() {
         w.flush().unwrap();
     }
     with_home(&tmp, || async {
-        let result = super::run_read_file(path.to_str().unwrap(), None, None, None, None)
+        let result = super::run_read_file(&reg(), path.to_str().unwrap(), None, None, None, None)
             .await
             .unwrap();
         let ToolCallOutcome::Result(s) = result else {
@@ -370,7 +384,7 @@ async fn read_bounds_symlinked_home_admits_the_masked_config() {
     let cfg = real.join("etc").join("config.toml");
     std::fs::write(&cfg, "api_key = \"sk-secret\"\n").unwrap();
     unsafe { env::set_var("HOME", &tmp.0) };
-    let result = super::run_read_file(cfg.to_str().unwrap(), None, None, None, None)
+    let result = super::run_read_file(&reg(), cfg.to_str().unwrap(), None, None, None, None)
         .await
         .unwrap();
     let ToolCallOutcome::Result(s) = result else {
@@ -413,7 +427,7 @@ async fn read_fifo_refused() {
     assert!(status.success(), "mkfifo failed: {status}");
     with_home(&tmp, || async {
         let started = std::time::Instant::now();
-        let result = super::run_read_file(fifo.to_str().unwrap(), None, None, None, None)
+        let result = super::run_read_file(&reg(), fifo.to_str().unwrap(), None, None, None, None)
             .await
             .unwrap();
         let ToolCallOutcome::Result(s) = result else {
@@ -478,9 +492,10 @@ async fn read_file_refuses_a_symlink_to_an_ssh_key() {
         let innocent = tmp.path().join("innocent.txt");
         std::os::unix::fs::symlink(&key, &innocent).unwrap();
 
-        let result = super::run_read_file(innocent.to_str().unwrap(), None, None, None, None)
-            .await
-            .unwrap();
+        let result =
+            super::run_read_file(&reg(), innocent.to_str().unwrap(), None, None, None, None)
+                .await
+                .unwrap();
         let ToolCallOutcome::Result(s) = result else {
             panic!()
         };
@@ -506,7 +521,7 @@ async fn read_file_refuses_a_file_under_a_symlinked_ssh_dir() {
         std::os::unix::fs::symlink(&ssh, &sshdir).unwrap();
 
         let path = sshdir.join("config");
-        let result = super::run_read_file(path.to_str().unwrap(), None, None, None, None)
+        let result = super::run_read_file(&reg(), path.to_str().unwrap(), None, None, None, None)
             .await
             .unwrap();
         let ToolCallOutcome::Result(s) = result else {
@@ -535,7 +550,7 @@ async fn path_guards_still_allow_ordinary_symlinks_and_missing_dirs() {
 
     with_home(&tmp, || async {
         // An ordinary file symlink is read as its target.
-        let result = super::run_read_file(notes.to_str().unwrap(), None, None, None, None)
+        let result = super::run_read_file(&reg(), notes.to_str().unwrap(), None, None, None, None)
             .await
             .unwrap();
         let ToolCallOutcome::Result(s) = result else {
@@ -547,7 +562,7 @@ async fn path_guards_still_allow_ordinary_symlinks_and_missing_dirs() {
         );
 
         // A file named `config` outside `.ssh` stays allowed.
-        let result = super::run_read_file(config.to_str().unwrap(), None, None, None, None)
+        let result = super::run_read_file(&reg(), config.to_str().unwrap(), None, None, None, None)
             .await
             .unwrap();
         let ToolCallOutcome::Result(s) = result else {
@@ -668,7 +683,7 @@ async fn path_guard_allows_nonexistent_leaf_under_real_parent() {
 async fn read_file_default_reads_from_start() {
     let (tmp, path) = simulate_read_file(&["line1", "line2", "line3"]);
     with_home(&tmp, || async {
-        let result = super::run_read_file(path.to_str().unwrap(), None, None, None, None)
+        let result = super::run_read_file(&reg(), path.to_str().unwrap(), None, None, None, None)
             .await
             .unwrap();
         let ToolCallOutcome::Result(s) = result else {
@@ -737,7 +752,7 @@ fn extract_marked_cuts_between_the_sentinels() {
 /// before any shell is opened.
 #[tokio::test]
 async fn a_malformed_host_is_refused_by_read_file() {
-    let result = super::run_read_file("/tmp/whatever", None, None, None, Some("bad host!"))
+    let result = super::run_read_file(&reg(), "/tmp/whatever", None, None, None, Some("bad host!"))
         .await
         .unwrap();
     let ToolCallOutcome::Result(s) = result else {
@@ -755,7 +770,7 @@ async fn a_malformed_host_is_refused_by_read_file() {
 async fn read_file_without_a_host_takes_the_local_path() {
     let (tmp, path) = simulate_read_file(&["local-only-line"]);
     with_home(&tmp, || async {
-        let result = super::run_read_file(path.to_str().unwrap(), None, None, None, None)
+        let result = super::run_read_file(&reg(), path.to_str().unwrap(), None, None, None, None)
             .await
             .unwrap();
         let ToolCallOutcome::Result(s) = result else {
@@ -780,10 +795,16 @@ async fn read_file_host_local_takes_the_local_path() {
     for spelling in ["local", "Local", "LOCAL"] {
         let (tmp, path) = simulate_read_file(&["still-local-line"]);
         with_home(&tmp, || async {
-            let result =
-                super::run_read_file(path.to_str().unwrap(), None, None, None, Some(spelling))
-                    .await
-                    .unwrap();
+            let result = super::run_read_file(
+                &reg(),
+                path.to_str().unwrap(),
+                None,
+                None,
+                None,
+                Some(spelling),
+            )
+            .await
+            .unwrap();
             let ToolCallOutcome::Result(s) = result else {
                 panic!()
             };
@@ -809,7 +830,7 @@ async fn the_local_read_path_is_unchanged() {
     let refs: Vec<&str> = lines.iter().map(|s| s.as_str()).collect();
     let (tmp, path) = simulate_read_file(&refs);
     with_home(&tmp, || async {
-        let plain = super::run_read_file(path.to_str().unwrap(), None, None, None, None)
+        let plain = super::run_read_file(&reg(), path.to_str().unwrap(), None, None, None, None)
             .await
             .unwrap();
         let ToolCallOutcome::Result(plain) = plain else {
@@ -825,9 +846,10 @@ async fn the_local_read_path_is_unchanged() {
             "the plain label is byte-identical to the pre-07a shape"
         );
 
-        let offset = super::run_read_file(path.to_str().unwrap(), Some(3), Some(2), None, None)
-            .await
-            .unwrap();
+        let offset =
+            super::run_read_file(&reg(), path.to_str().unwrap(), Some(3), Some(2), None, None)
+                .await
+                .unwrap();
         let ToolCallOutcome::Result(offset) = offset else {
             panic!()
         };
@@ -837,10 +859,16 @@ async fn the_local_read_path_is_unchanged() {
         );
         assert!(offset.contains("line03") && offset.contains("line04"));
 
-        let grep =
-            super::run_read_file(path.to_str().unwrap(), None, None, Some("line0[12]"), None)
-                .await
-                .unwrap();
+        let grep = super::run_read_file(
+            &reg(),
+            path.to_str().unwrap(),
+            None,
+            None,
+            Some("line0[12]"),
+            None,
+        )
+        .await
+        .unwrap();
         let ToolCallOutcome::Result(grep) = grep else {
             panic!()
         };
@@ -1163,7 +1191,7 @@ async fn read_file_on_pinky_end_to_end() {
 
     let _ = crate::daemon::executor::knowledge::close_shell_with(
         &reg,
-        crate::shell::registry_lookup(&owner, |id| id.to_string())
+        crate::shell::registry_lookup(&reg, &owner, |id| id.to_string())
             .unwrap_or_default()
             .as_str(),
         &owner,
@@ -1204,7 +1232,7 @@ fn config_read_test_home() -> (crate::TestHomeGuard, tempfile::TempDir) {
 async fn read_file_admits_the_config_with_secrets_masked() {
     let (_home, dir) = config_read_test_home();
     let cfg = dir.path().join(".daemoneye/etc/config.toml");
-    let result = super::run_read_file(cfg.to_str().unwrap(), None, None, None, None)
+    let result = super::run_read_file(&reg(), cfg.to_str().unwrap(), None, None, None, None)
         .await
         .unwrap();
     let ToolCallOutcome::Result(s) = result else {
@@ -1235,7 +1263,7 @@ async fn read_file_still_refuses_the_prompt_file() {
     let sre = dir.path().join(".daemoneye/etc/prompts/sre.toml");
     std::fs::create_dir_all(sre.parent().unwrap()).unwrap();
     std::fs::write(&sre, "system = \"x\"\n").unwrap();
-    let result = super::run_read_file(sre.to_str().unwrap(), None, None, None, None)
+    let result = super::run_read_file(&reg(), sre.to_str().unwrap(), None, None, None, None)
         .await
         .unwrap();
     let ToolCallOutcome::Result(s) = result else {
@@ -1285,4 +1313,9 @@ fn read_text_capped_takes_exactly_the_cap() {
         err.contains("8388608") && err.contains("run_terminal_command"),
         "the refusal must name the cap and the remedy: {err}"
     );
+}
+
+#[cfg(test)]
+fn reg() -> crate::shell::ShellRegistry {
+    crate::shell::registry().clone()
 }

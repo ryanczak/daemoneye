@@ -204,35 +204,6 @@ pub(super) fn wait_note(outcome: &WaitOutcome, pattern: Option<&regex::Regex>) -
     }
 }
 
-/// Return a shell's rendered screen with a header naming what holds its
-/// terminal, masked. The public form uses the daemon's registry and the
-/// standard timeout; `read_shell_screen_in` takes both.
-#[allow(clippy::too_many_arguments)]
-pub async fn read_shell_screen(
-    shell: &str,
-    lines: Option<u64>,
-    scrollback: Option<u16>,
-    pattern: Option<&str>,
-    annotated: bool,
-    wait_for: Option<&str>,
-    settle_ms: Option<u64>,
-    timeout_secs: Option<u64>,
-) -> String {
-    read_shell_screen_in(
-        crate::shell::registry(),
-        shell,
-        lines,
-        scrollback,
-        pattern,
-        annotated,
-        wait_for,
-        settle_ms,
-        timeout_secs,
-        SCREEN_TIMEOUT,
-    )
-    .await
-}
-
 /// `read_shell_screen` against an injected registry and timeout.
 ///
 /// `pub(crate)` rather than `pub(super)`: `shell_exec.rs`'s interactive

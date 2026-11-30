@@ -108,6 +108,23 @@ fn hosts_context_lists_local_then_each_host_with_live_shells() {
 }
 
 #[test]
+fn hosts_context_block_counts_the_given_registry() {
+    let reg = ShellRegistry::default();
+    insert(&reg, 7, Owner::Chat("a".to_string()), NOW);
+    let mut hosts = std::collections::HashMap::new();
+    hosts.insert("web01".to_string(), host_entry("matt@web01.lan"));
+    let config = crate::config::Config {
+        hosts,
+        ..Default::default()
+    };
+    let block = hosts_context_block(&reg, &config);
+    assert!(
+        block.contains("local (1 shell)"),
+        "the block counts the registry it was handed: {block}"
+    );
+}
+
+#[test]
 fn hosts_context_is_empty_without_configured_hosts() {
     let rows = vec![row("s0", "chat:a", NOW, None, false, None)];
     assert_eq!(

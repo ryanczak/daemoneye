@@ -7,6 +7,7 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 pub(in super::super) async fn run_delete<C>(
+    shells: &crate::shell::ShellRegistry,
     id: &str,
     path: &str,
     host: &crate::host::HostId,
@@ -17,12 +18,13 @@ where
     C: super::super::super::client::ToolClient,
 {
     let spawn = production_spawn_for(host);
-    run_delete_with_spawn(id, path, host, session_id, client, spawn).await
+    run_delete_with_spawn(shells, id, path, host, session_id, client, spawn).await
 }
 
 /// `run_delete` with the spawn seam explicit — tests inject an in-process
 /// PTY host here instead of the production ssh spawn.
 pub(super) async fn run_delete_with_spawn<C>(
+    shells: &crate::shell::ShellRegistry,
     id: &str,
     path: &str,
     host: &crate::host::HostId,
@@ -61,6 +63,7 @@ where
             );
             return Ok(execute_remote_host_write(
                 RemoteWriteSpec {
+                    shells,
                     stat_label: format!("delete_file {}", path),
                     host,
                     cmd,
