@@ -72,7 +72,7 @@ module cycles are broken.
 | 06b | tool-client-2 — `file_ops`, `knowledge/*`, `schedule.rs` and the approval helpers take the client | A5 | done |
 | 06c | tool-client-3 — the dispatchers, `route`, `execute_tool_call` and the ghost turn loop take the client; the temporary `StreamClient` wraps and the last `sink()`/`empty()` go | A5 | done |
 | 07 | [ghost-spawners](phase-07-ghost-spawners.md) — the four production spawn paths go through one spawner (`ghost/spawn.rs`); each keeps its own notices behind a `SpawnNotices` impl; pure refactor (PE decision 2026-11-30: split 07 / 07b) | A4b | done |
-| 07b | [ghost-lifecycle](phase-07b-ghost-lifecycle.md) — every spawn path publishes one set of lifecycle events (Skipped / Started / Completed / Failed, incl. resume, the tool's Skipped and the nested Completed/Failed); the resume slot leak on a failed reply send is fixed | A4b | review      |
+| 07b | [ghost-lifecycle](phase-07b-ghost-lifecycle.md) — every spawn path publishes one set of lifecycle events (Skipped / Started / Completed / Failed, incl. resume, the tool's Skipped and the nested Completed/Failed); the resume slot leak on a failed reply send is fixed | A4b | in-progress |
 | 08 | daemon-state — series: the remaining globals move behind `DaemonState`, one family per phase, after the design note | A2 | todo |
 | 09 | module-cycles — series: a low-level domain/storage layer breaks the cycles, starting with `daemon -> cli` and `config -> cli`, after the design note | A1 | todo |
 

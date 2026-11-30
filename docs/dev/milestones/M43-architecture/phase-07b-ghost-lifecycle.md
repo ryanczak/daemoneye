@@ -1,7 +1,7 @@
 # Phase 07b — ghost-lifecycle: every spawn path publishes Skipped / Started / Completed / Failed, and a resume whose reply fails still runs its turn
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** in-progress (bounced on [bug-07b-1](bugs/bug-07b-1.md))
 **Drafted:** 2026-11-30
 **Depends on:** phase 07 (done)
 **Estimated diff:** about +200 / −40 lines
@@ -226,6 +226,14 @@ under 200.
       2. re-run it by its exact name, and paste the result;
       3. run `cargo test --bins --tests` once, and paste that.
 - [ ] **Paste only runs you made.**
+- [ ] **bug-07b-1 (added at review, 2026-11-30).** The CLAUDE.md
+      **Lifecycle events** bullet names only the tool consumers that exist,
+      chat and nested-ghost, and still names resume as a spawn path. Each of
+      these prints exactly the number shown:
+      - `grep 'Lifecycle events' CLAUDE.md | grep -c 'resume consumer'`
+        prints `0`. On the reviewed tree it prints `1`.
+      - `grep 'Lifecycle events' CLAUDE.md | grep -c 'nested'` prints `1`.
+      - `grep 'Lifecycle events' CLAUDE.md | grep -c 'resume'` prints `1`.
 
 ## Spec
 
@@ -520,3 +528,53 @@ kill: (-2601081): No such process
 **Commit:** 517ce430b5d64f3665d5bde50977e28a82e88f13
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-30 (bounced: bug-07b-1)
+
+- **Verdict:** bounced. One minor defect,
+  [bug-07b-1](bugs/bug-07b-1.md). The CLAUDE.md **Lifecycle events**
+  bullet (`CLAUDE.md:254`) names a "resume consumer" of `spawn_ghost_shell`.
+  No such consumer exists: the tool has two consumers, chat and
+  nested-ghost. The bullet also contradicts the **One spawner** bullet
+  directly above it ("its two consumers"). A new acceptance criterion
+  above covers the fix.
+- **Code (rules 1–5):** correct.
+  - Every new title, recomputed from the rule text with the test's
+    arguments (`r-1`, `rotate-logs`, `g-1`, `/tmp/s.jsonl`, `exit 1`),
+    matches the test's expectation.
+  - Each new notice has the right `GhostEvent`, is named after the runbook,
+    and goes on `crate::bus::global()` in production and on the injected bus
+    in the test.
+  - `NestedSpawnNotices` delegates its titles to `ChatSpawnNotices` and
+    keeps its `log::error!` and `ghost_error` event.
+  - `reply_then_run` spawns the turn on both branches and returns the first
+    send error. No slot leaks and none is released twice.
+  - The silence assertions the rule-5 test still needs are all present.
+  - No existing notice, scheduler path or webhook path changed.
+- **Red run:** real. Session `6b0d92cd`, turn 57 failed against
+  `send_response_split(tx, reply).await?; tokio::spawn(turn)`, with
+  `panicked at src/daemon/server/handlers.rs:539:14: the turn's signal fires: RecvError(())`.
+  The fix went in at turn 58, and the turn-59 run passed.
+- **Evidence:** every pasted result matches a real tool output in the
+  session: turns 91/94 (rule-5 tests), 99 (`3299`), 102 (greps 8/2/1),
+  107–110 (the gates). Only the heading's time is wrong. The evidence entry
+  says 15:45, but it was written at turn 113, at 15:35:40 UTC, before the
+  commit at 15:35:47. The executor invented the stamp. That is clerical,
+  not fabricated evidence.
+- **Session audit:** no `python`, `perl`, `sed -i` or `awk` rewrites
+  (turn 104 used `awk` only to filter grep output), and no `git stash`,
+  `git checkout` or `git reset`.
+- **Reviewer gates (final tree `e5f7f0be`):**
+  - `cargo fmt --all -- --check` exits 0.
+  - `cargo build` gives 0 warnings.
+  - `cargo clippy --all-targets --all-features -- -D warnings` exits 0.
+  - `cargo test`: lib 3289 passed, 0 failed, 10 ignored, followed by
+    2/6/19/16/45/13/8/8/0 passed, all 0 failed.
+  - The lib list holds 3299 tests.
+- **Observation, not filed:** `NestedSpawnNotices::failed` delegates to
+  `ChatSpawnNotices::failed`, so a nested failure now logs a second
+  `log::error!`, `SpawnGhost: ghost turn failed …` (`spawn.rs:366-370`, via
+  `:412-416`). This comes on top of the kept
+  `nested SpawnGhost failed …` (`:403`). Rule 3 allowed delegation, so
+  this is not charged to the executor. A fix could share only the
+  publishing helper.
