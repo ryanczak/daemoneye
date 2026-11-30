@@ -9,7 +9,8 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 04b, protocol-version, not yet drafted.
+**Active phase:** M43 phase 04b, protocol-version
+([`phase-04b-protocol-version.md`](milestones/M43-architecture/phase-04b-protocol-version.md)), todo (drafted 2026-11-29).
 Phase 04, ipc-protocol
 ([`phase-04-ipc-protocol.md`](milestones/M43-architecture/phase-04-ipc-protocol.md)),
 is done (approved_first_try).
