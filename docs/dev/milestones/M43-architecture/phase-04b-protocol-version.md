@@ -1,7 +1,7 @@
 # Phase 04b — protocol-version: clients and the daemon state their IPC protocol, and a mismatch says what to restart
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-29
 **Depends on:** phase 04 (done)
 **Estimated diff:** about +140 / −10 lines
@@ -447,3 +447,102 @@ kill: (-2046058): No such process
 **Commit:** b0921394a513243e5e0c016983f35847abdf0827
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-29
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash. It ran 122 turns, with 8 `update_task` state
+  changes across the 4 seeded tasks. Its first source edit came at turn 18,
+  against a turn-6 deadline.
+- **Scope deviations:** two, both nits. Neither changes behaviour.
+  1. `daemon_status_wire_shape_is_unchanged`: its key list gained
+     `"protocol"` and `"version"` (`src/ipc_tests.rs:944-945`), at
+     turn 67. Rule 6 said to update the fixture only and leave the
+     assertions alone. Every original assertion is still there,
+     unchanged, and the two keys only add coverage, so the deviation is
+     accepted. The completion summary disclosed it as "fixture + key list
+     only". The loop's message, "inner object keeps key", reads oddly for
+     a key that is new.
+  2. The red was not pasted into the Update Log, although "How to work"
+     step 2 asked for it. The session log has a real red: at turn 73,
+     `cargo test --no-run` fails with
+     `error[E0425]: cannot find function 'ingress_protocol_error'` (×3).
+     The two ingress tests were written at turn 72, and the function at
+     turn 74, so the order is right. `version_line` was different: it was
+     written at turn 83, before its test at turn 92, so that test never
+     had a compile red. Its one failure, at turn 93, came from its own
+     wrong `protocol 1` assertion, which was corrected to `this client 1`
+     to match the spec's text.
+- **Calibration:** 122 turns, against the spec's estimate of "well under
+  120", with no loops. In a spec, "do not change its assertions" on a test
+  that loops over a key list should say whether the list counts as an
+  assertion.
+
+The reviewer re-ran the gates independently on the final tree:
+- `cargo fmt --all -- --check` exits 0.
+- `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings`
+  both exit 0.
+- `cargo test` exits 0. There was no flake:
+  ```
+  test result: ok. 3283 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.32s
+  test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+  test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+  test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+  test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.44s
+  test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+  test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+  test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+  test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+  test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+  ```
+  The lib test binary's `--list` prints `3293` tests.
+
+What the reviewer checked:
+- **The PE decision holds.** The version travels on the first messages,
+  with no extra round trip, and `Request::Status` is still a unit variant
+  (`src/ipc.rs:180`).
+- **The constant.** `PROTOCOL_VERSION = 1` (`src/ipc.rs:33`) carries the
+  bump rule from rule 1.
+- **The protocol field.** `#[serde(default)] protocol: u32` is on `Ask`
+  and `ChatAttach` only. Each of the three real senders (`ask.rs`,
+  `stream_ask.rs` and `chat_presence.rs`) sets it to `PROTOCOL_VERSION`.
+- **The ingress check.** `ingress_protocol_error` returns `None` for
+  every request except `Ask` and `ChatAttach`. It refuses only a protocol
+  that is neither `0` nor `PROTOCOL_VERSION`.
+  - Its message, with the `\` line continuations joined, is byte for byte
+    the spec's text.
+  - `server/mod.rs:176` calls it right after `ingress_name_error`, and on
+    a refusal sends a bare `Response::Error(msg)`, with no
+    `Invalid request:` prefix.
+- **The status report.** `DaemonStatusReport` gains `protocol` and
+  `version`, both `#[serde(default)]`. `build_daemon_status` fills them
+  from `PROTOCOL_VERSION` and `CARGO_PKG_VERSION`.
+- **The status line.** `version_line` is pure, and its three cases match
+  the spec's text.
+  - RUNTIME gains exactly one `version` line, after `model`. It uses
+    `c_val`, or `c_warn` (the costs' helper) on a mismatch.
+  - No other line of the status output changed.
+- **The tests.** The three new tests assert what rule 6 asks for:
+  - the old-client JSON with no `protocol` key parses to `protocol == 0`
+    and is accepted;
+  - the matching `version_line` case is checked by exact text.
+- **The CLAUDE.md bullet.** Its 8 lines are accurate: the constant, the
+  bump rule, `0` always accepted, and a refusal at ingress.
+- **Production code.** There is no new `unwrap`, `expect`, `panic!`,
+  `#[allow]` or `unsafe`. Every match in the diff is inside a
+  `#[cfg(test)]` module.
+- **The closed file list holds.**
+- **The Update Log's evidence matches the session.** The gate outputs
+  (turns 113–116), the lib counts (3290 at turn 64, 3293 at turns 101 and
+  117) and the four-test run (turn 106) all match the tool results.
+
+**Live E2E** (architect, throwaway HOME, the post-phase binary against a
+pre-phase one):
+- The new `daemoneye status` against a pre-phase daemon prints
+  `version  daemon predates protocol versioning; restart it (daemoneye stop, then daemoneye daemon)`.
+- The new `status` against the new daemon prints
+  `version  daemoneye 2.14.0 · protocol 1`.
+- The old client's `status` against the new daemon exits 0.
+- A hand-sent `{"Ask":{…,"protocol":99}}` got exactly:
+  `{"Error":"this client speaks IPC protocol 99, but the daemon (daemoneye 2.14.0) speaks protocol 1: restart the daemon (daemoneye stop, then daemoneye daemon) so both run the same binary"}`.
