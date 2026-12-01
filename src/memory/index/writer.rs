@@ -203,6 +203,24 @@ pub fn submit_or_run(job: IndexJob) {
     }
 }
 
+/// Build the `IndexJob::Event` for an event-log entry, filling in the
+/// database path from `HOME` at call time, as `log_event` did.
+pub(crate) fn event_job(entry: crate::events::EventIndexEntry) -> IndexJob {
+    IndexJob::Event {
+        db: crate::config::memory_index_path(),
+        segment: entry.segment,
+        offset: entry.offset,
+        event: entry.event,
+        body: entry.body,
+    }
+}
+
+/// Index one event-log entry: submit to the installed writer, or run inline
+/// when none is installed. This is the sink `main` installs.
+pub fn index_event(entry: crate::events::EventIndexEntry) {
+    submit_or_run(event_job(entry));
+}
+
 /// Install the process-wide writer. Called once, by `run_daemon`.
 pub fn install_index_writer() {
     let _ = WRITER.set(Arc::new(IndexWriter::new()));

@@ -329,6 +329,8 @@ enum SchedCommands {
 // (only the calling thread survives in the child but mutex state from other
 // threads may be inconsistent).
 fn main() -> anyhow::Result<()> {
+    daemoneye::events::install_index_sink(cli::index_event_sink);
+
     // Ensure everything this daemon/CLI creates from here on is private:
     // 0600 files, 0700 dirs, even with a permissive shell umask (022).
     // The forked daemon inherits this umask, so logs, session transcripts,

@@ -487,9 +487,8 @@ mod search;
 mod writer;
 pub use reconcile::*;
 pub use search::*;
-pub use writer::{
-    IndexJob, IndexWriter, install_index_writer, installed_index_writer, submit_or_run,
-};
+pub(crate) use writer::index_event as index_event_entry;
+pub use writer::{IndexJob, install_index_writer, installed_index_writer, submit_or_run};
 // `reconcile` reaches these memory items as `super::…`, through this import.
 use super::{memory_dir_for_namespace, parse_memory_frontmatter};
 

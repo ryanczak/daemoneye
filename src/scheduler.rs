@@ -1,4 +1,4 @@
-use crate::daemon::utils::log_event;
+use crate::events::log_event;
 use crate::util::UnpoisonExt;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -1633,7 +1633,7 @@ mod tests {
         store.mark_done(&id, true, None);
 
         let mut found = false;
-        crate::daemon::utils::for_each_event_between(None, None, &mut |v| {
+        crate::events::for_each_event_between(None, None, &mut |v| {
             if v.get("event").and_then(|e| e.as_str()) == Some("schedule_save_failed") {
                 found = true;
             }

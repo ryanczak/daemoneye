@@ -587,7 +587,7 @@ fn search_events_in_segments(
     //
     // Strategy: read each segment's valid lines into a buffer, then take
     // only the tail portion needed to fill our remaining cap.
-    let all_paths = crate::daemon::utils::event_segment_paths_between(None, None);
+    let all_paths = crate::events::event_segment_paths_between(None, None);
 
     // Collect lines newest-first, up to cap.
     let mut collected: Vec<(String, usize, String)> = Vec::new(); // (readable, line_num, segment_name)

@@ -212,7 +212,7 @@ fn rebuild_events(tx: &rusqlite::Connection) -> anyhow::Result<()> {
     tx.execute("DELETE FROM events_map", [])
         .context("clearing events_map index")?;
 
-    let event_paths = crate::daemon::utils::event_segment_paths_between(None, None);
+    let event_paths = crate::events::event_segment_paths_between(None, None);
     for path in event_paths {
         let legacy_path = crate::config::events_path();
         let segment = if path == legacy_path {

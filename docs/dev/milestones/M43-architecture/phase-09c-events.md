@@ -1,7 +1,7 @@
 # Phase 09c — events: the event log becomes `crate::events` (L1), its paths `crate::paths` (L0)
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-01
 **Depends on:** phase 09b3 (done)
 **Estimated diff:** about ±550 lines, mostly moved
@@ -274,3 +274,89 @@ All under ledger A1, PE decision D7 (2026-12-01).
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-01 12:30 (started)
+
+**Executor start of phase 09c.**
+
+**Task breakdown (Spec item 1):**
+1. Create `src/events.rs` with `//!` header + red test `log_event_via_hands_the_index_entry_to_its_sink`; add `pub mod events;` to `lib.rs`; run `cargo test --lib log_event_via_hands`, paste first error (red).
+2. Create `src/paths.rs` (`config_dir`, `dirs_next`, `var_log_dir`, `events_path`, `events_dir`, `current_event_segment_path`); re-export from `config/load.rs`; `cargo build`.
+3. Move event log into `events.rs` (`log_event`, `log_event_via`, `log_shell_command`, `log_command`, `CostSummary`, segment readers, `segment_date_from_path` → `pub(crate)`); leave `sweep_event_segments` + tests in `daemon/utils/event_log.rs` with `pub use crate::events::*;`; `cargo build`.
+4. Add sink: `EventIndexEntry`, `install_index_sink`, OnceLock slot; `log_event_via` takes `Option<&dyn Fn(EventIndexEntry)>`; `#[cfg(test)] default_sink` fallback; `memory::index::{event_job, index_event}`; `main` install as first statement; `writer_tests.rs` call swap; `cargo build --all-targets`.
+5. Move step-4 callers (`bus/mod.rs`, `bus/journal.rs`, `cost.rs`, `scheduler.rs` ×2, `search.rs`, `memory/index/reconcile.rs`); `cargo build`.
+6. Gate table: add `"paths"` to foundation, `"events"` to services; run `cargo test --test layering`; remove allowlist lines the gate names.
+7. Run `cargo test --lib`; then the four gates on the final tree; capture evidence entry.
+
+Status flipped to in-progress here and in the milestone README row.
+
+### Update — 2026-12-01 13:05 (evidence)
+
+All four gates on the final tree, each in its own tool call, `timeout_secs: 600`.
+
+**Gate 1 — `cargo fmt --all -- --check`:** clean (exit 0, no output). `cargo fmt --all` was also run immediately before staging.
+
+**Gate 2 — `cargo build`:**
+```
+   Compiling daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.71s
+```
+
+**Gate 3 — `cargo clippy --all-targets --all-features -- -D warnings`:**
+```
+    Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] in 16.45s
+```
+(one earlier run failed on `let_unit_value` in the `#[cfg(test)] default_sink`; fixed by inlining the call — no allow directive.)
+
+**Gate 4 — `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:**
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3299 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.34s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.43s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.36s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+Lib = **3299** (was 3298; the new `log_event_via_hands_the_index_entry_to_its_sink`). Integration = 45, isolation = 13, layering = 10. No failures, no panics, so no password-prompt re-run was needed.
+
+**Acceptance-criterion greps (final tree):**
+
+1. `grep -rn --include=*.rs 'daemon::utils' src | grep -vE '^src/(daemon|webhook|cli)/|_tests\.rs'`:
+```
+src/memory/index/mod.rs:769:/// Construct a test message for indexing. Used by daemon::utils sweep tests.
+src/shell/backend.rs:47:/// `daemon::utils::sudo::classify_prompt`, which matches only its own
+src/shell/mod.rs:25:pub use crate::daemon::utils::PromptKind;
+```
+(the expected `src/shell/` lines and the doc-comment line only)
+
+2. `grep -n 'crate::memory\|crate::config\|crate::daemon' src/events.rs src/paths.rs`:
+```
+src/events.rs:142:    Some(&|entry: EventIndexEntry| crate::memory::index::index_event_entry(entry))
+src/events.rs:435:        let line = crate::memory::index::read_line_at_offset(&seg, got[0].offset);
+```
+Both lines are inside `#[cfg(test)]` items: line 142 is in `#[cfg(test)] fn default_sink()`, line 435 in the `#[cfg(test)] mod tests` test body. No matches in `src/paths.rs`.
+
+3. `grep -c 'install_index_sink' src/main.rs` → `1`.
+
+4. Red first: `cargo test --lib log_event_via_hands` before `EventIndexEntry`/`log_event_via` existed printed
+```
+error[E0433]: cannot find `paths` in `crate`
+error[E0425]: cannot find type `EventIndexEntry` in this scope
+error[E0425]: cannot find function `log_event_via` in this scope
+```
+then, after the move, green:
+```
+test events::tests::log_event_via_hands_the_index_entry_to_its_sink ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3308 filtered out
+```
+
+5. Allowlist lines removed: **none** — the gate's 10 tests all pass with the allowlist untouched (no "remove it" output was produced; `cargo test --test layering`: `test result: ok. 10 passed; 0 failed`).
+
+6. Integration tests do not touch the index (`grep -n 'events_map\|search_events\|open_index' tests/*.rs` → no matches), as the Facts stated.

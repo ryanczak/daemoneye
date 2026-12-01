@@ -8,7 +8,7 @@
 //! (away digest, catch-up brief).
 
 use super::Notice;
-use crate::daemon::utils::for_each_event_between;
+use crate::events::for_each_event_between;
 
 /// Parse one journal record into the notice it journaled.
 ///

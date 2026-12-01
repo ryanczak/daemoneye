@@ -35,7 +35,8 @@ pub use notice::{Notice, NoticeStatus, Source};
 pub use severity::Severity;
 
 use crate::ai::mask_sensitive;
-use crate::daemon::utils::{UnpoisonExt, log_event};
+use crate::events::log_event;
+use crate::util::UnpoisonExt;
 
 /// One subscriber's counters and delivery kind, as `stats` reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]

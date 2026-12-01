@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::writer::{IndexJob, IndexWriter};
+use super::writer::{IndexJob, IndexWriter, event_job as event_entry_job};
 use crate::memory::index;
 
 /// Open a second connection to the test's index database and hold an
@@ -59,8 +59,8 @@ fn log_event_returns_while_the_index_is_held() {
 
     let writer = IndexWriter::new();
     let start = Instant::now();
-    crate::daemon::utils::log_event_via(
-        Some(&writer),
+    crate::events::log_event_via(
+        Some(&|e| writer.submit(event_entry_job(e))),
         "writer_latency_canary",
         serde_json::json!({ "marker": "latency canary" }),
     );

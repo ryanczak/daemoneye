@@ -177,7 +177,7 @@ pub fn emit_cost(call: CostCall<'_>) -> CostRecord {
     call.spend
         .record_under_lock(record.cost.total_cost_usd, || {
             if let Some(line) = &line {
-                crate::daemon::utils::log_event("ai_cost", line.clone());
+                crate::events::log_event("ai_cost", line.clone());
             }
         });
     record

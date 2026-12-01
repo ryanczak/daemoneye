@@ -22,8 +22,12 @@ use syn::{Attribute, Item, Meta, Token, UseTree};
 
 /// `(name, layer, modules)`, bottom up (D1 in the design note).
 const LAYERS: &[(&str, usize, &[&str])] = &[
-    ("foundation", 0, &["util", "header", "host", "process"]),
-    ("services", 1, &["ai"]),
+    (
+        "foundation",
+        0,
+        &["util", "header", "host", "process", "paths"],
+    ),
+    ("services", 1, &["ai", "events"]),
     ("transport", 2, &["bus", "ipc"]),
     ("config", 3, &["config"]),
     (

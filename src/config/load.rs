@@ -4,12 +4,11 @@ use std::path::PathBuf;
 use super::seeds::SRE_PROMPT_TOML;
 use super::*;
 
-/// Returns `~/.daemoneye/` (or `/tmp/.daemoneye/` if HOME is unset).
-pub fn config_dir() -> PathBuf {
-    let mut p = dirs_next();
-    p.push(".daemoneye");
-    p
-}
+/// `~/.daemoneye/` and the event-log paths live in `crate::paths` (L0);
+/// they are re-exported here so `crate::config::…` keeps working.
+pub use crate::paths::{
+    config_dir, current_event_segment_path, events_dir, events_path, var_log_dir,
+};
 
 /// `~/.daemoneye/etc/` — user-editable configuration files.
 pub fn etc_dir() -> PathBuf {
@@ -19,11 +18,6 @@ pub fn etc_dir() -> PathBuf {
 /// `~/.daemoneye/var/run/` — sockets, lock files, mutable runtime state.
 pub fn var_run_dir() -> PathBuf {
     config_dir().join("var/run")
-}
-
-/// `~/.daemoneye/var/log/` — application and pane interaction logs.
-pub fn var_log_dir() -> PathBuf {
-    config_dir().join("var/log")
 }
 
 /// `~/.daemoneye/var/log/pipe/` — per-pane capture logs left by an older
@@ -87,24 +81,6 @@ pub fn default_pid_path() -> PathBuf {
     var_run_dir().join("daemoneye.pid")
 }
 
-/// Path for the structured event log: `~/.daemoneye/var/log/events.jsonl`.
-pub fn events_path() -> PathBuf {
-    var_log_dir().join("events.jsonl")
-}
-
-/// Directory holding dated event segments (`events-YYYYMMDD.jsonl`).
-pub fn events_dir() -> PathBuf {
-    var_log_dir().join("events")
-}
-
-/// The segment file that `log_event` writes to right now (today, UTC).
-pub fn current_event_segment_path() -> PathBuf {
-    events_dir().join(format!(
-        "events-{}.jsonl",
-        chrono::Utc::now().format("%Y%m%d")
-    ))
-}
-
 /// Directory where user prompt TOML files are stored: `~/.daemoneye/etc/prompts/`.
 pub fn prompts_dir() -> PathBuf {
     etc_dir().join("prompts")
@@ -129,14 +105,6 @@ pub fn agents_dir() -> PathBuf {
 /// `~/.daemoneye/agents/<name>/` — directory for a specific agent.
 pub fn agent_dir(name: &str) -> PathBuf {
     agents_dir().join(name)
-}
-
-/// Resolves the user's home directory from the `HOME` env var.
-/// Falls back to `/tmp` on systems where HOME is unset (unusual but possible).
-fn dirs_next() -> PathBuf {
-    std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/tmp"))
 }
 
 /// A config that still sets a key removed in 2.10.0. Unlike other load

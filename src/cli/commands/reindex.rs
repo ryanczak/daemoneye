@@ -42,6 +42,12 @@ fn format_report(report: &ReconcileReport) -> String {
     }
 }
 
+/// The index sink `main` installs, so every process indexes its events as
+/// they are logged.
+pub fn index_event_sink(entry: crate::events::EventIndexEntry) {
+    crate::memory::index::index_event_entry(entry);
+}
+
 pub fn run_reindex() {
     match reconcile_index() {
         Ok(report) => {
