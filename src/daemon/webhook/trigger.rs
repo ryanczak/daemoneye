@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use crate::webhook::server::WebhookState;
+use crate::daemon::webhook::server::WebhookState;
 
 /// Capacity of the `ghost_trigger` subscriber's queue.
 const QUEUE_CAPACITY: usize = 256;
@@ -46,7 +46,7 @@ async fn ghost_trigger_task(
         if !state.daemon.config.current().webhook.auto_analyze {
             continue;
         }
-        crate::webhook::process::maybe_analyze_alert(&notice, &state).await;
+        crate::daemon::webhook::process::maybe_analyze_alert(&notice, &state).await;
     }
 }
 

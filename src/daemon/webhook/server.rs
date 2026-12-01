@@ -267,7 +267,7 @@ pub async fn serve(
         rate_limit: Mutex::new(HashMap::new()),
         ip_limits: Mutex::new(HashMap::new()),
     });
-    crate::webhook::trigger::register_ghost_trigger(Arc::clone(&state));
+    crate::daemon::webhook::trigger::register_ghost_trigger(Arc::clone(&state));
 
     let app = Router::new()
         .route("/webhook", post(handle_webhook))

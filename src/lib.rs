@@ -20,7 +20,7 @@ pub mod scheduler;
 pub mod scripts;
 pub mod session_store;
 pub mod shell;
-pub mod webhook;
+pub use daemon::webhook;
 
 pub(crate) mod header;
 pub(crate) mod manifest;

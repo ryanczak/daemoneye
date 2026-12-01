@@ -631,7 +631,7 @@ async fn run_watchdog(
         );
         return Err(message);
     }
-    let wd = crate::webhook::run_watchdog_query(
+    let wd = crate::daemon::webhook::run_watchdog_query(
         config,
         &rb,
         format!("Command output:\n```\n{output}\n```"),

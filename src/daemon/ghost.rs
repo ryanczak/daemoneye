@@ -280,7 +280,7 @@ impl GhostManager {
         // webhook it enters the prompt inside an untrusted-data block. The
         // incident-context block is a search query and keeps the raw text.
         let alert_body = if trigger == GhostTrigger::Webhook {
-            crate::webhook::untrusted_alert_block(alert_msg)
+            crate::daemon::webhook::untrusted_alert_block(alert_msg)
         } else {
             alert_msg.to_string()
         };

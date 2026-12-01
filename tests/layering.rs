@@ -47,7 +47,7 @@ const LAYERS: &[(&str, usize, &[&str])] = &[
             "sys_context",
         ],
     ),
-    ("runtime", 5, &["daemon", "webhook"]),
+    ("runtime", 5, &["daemon"]),
     ("client and roots", 6, &["cli", "main", "lib"]),
 ];
 
@@ -615,14 +615,14 @@ fn an_upward_edge_is_a_violation() {
 
 #[test]
 fn a_cycle_in_one_layer_is_a_violation() {
-    let out = classify(&es(&[("daemon", "webhook"), ("webhook", "daemon")]));
+    let out = classify(&es(&[("cli", "main"), ("main", "cli")]));
     assert_eq!(out.len(), 2, "both edges of the cycle are reported");
     assert_eq!(
-        out.get(&("daemon".to_string(), "webhook".to_string())),
+        out.get(&("cli".to_string(), "main".to_string())),
         Some(&Kind::Cycle)
     );
     assert_eq!(
-        out.get(&("webhook".to_string(), "daemon".to_string())),
+        out.get(&("main".to_string(), "cli".to_string())),
         Some(&Kind::Cycle)
     );
 }

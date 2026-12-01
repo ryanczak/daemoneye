@@ -372,7 +372,7 @@ pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
     let shutdown: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
 
     let sessions: SessionStore = SessionStore::new();
-    let alerts = crate::webhook::AlertRegistry::new();
+    let alerts = crate::daemon::webhook::AlertRegistry::new();
     crate::daemon::notice_sinks::replay_alert_registry(&alerts);
     let bus = Arc::new(crate::bus::Bus::new());
     let presence = crate::daemon::session::PresenceRegistry::new();

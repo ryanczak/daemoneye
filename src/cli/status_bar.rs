@@ -17,9 +17,9 @@ use crate::cli::palette::Palette;
 use crate::cli::status_glyphs::SYMBOLS;
 use crate::cli::status_glyphs::{ASCII, EMOJI, GlyphSet};
 pub use crate::config::glyphs::{GLYPH_DIALECTS, glyph_set_by_name, glyph_set_name};
+use crate::daemon::webhook::active_severity_rank;
 use crate::ipc::AlertBadge;
 use crate::shell::now_unix;
-use crate::webhook::active_severity_rank;
 
 /// Which chat state the bar's state slot shows. Set at the points the OSC
 /// 7501 emitter is driven, not inferred a second time.

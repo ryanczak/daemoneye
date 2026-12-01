@@ -13,7 +13,3 @@
 # 09b — leaf inversions
 
 # 09f — storage knots (and the same-layer cycles that close through `daemon`)
-
-# 09g — webhook under daemon
-edge daemon webhook
-edge webhook daemon

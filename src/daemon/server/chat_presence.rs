@@ -1135,7 +1135,7 @@ mod tests {
         });
 
         let alert = msg("[Webhook Alert] disk usage at 95%");
-        crate::webhook::inject_into_sessions(
+        crate::daemon::webhook::inject_into_sessions(
             &sessions,
             crate::daemon::session::global_presence(),
             &alert,

@@ -178,8 +178,8 @@ pub async fn process_alert(alert: InternalAlert, state: Arc<WebhookState>) {
     )
     .source_id(alert.source)
     .status(match alert.status {
-        crate::webhook::parse::AlertStatus::Firing => crate::bus::NoticeStatus::Firing,
-        crate::webhook::parse::AlertStatus::Resolved => crate::bus::NoticeStatus::Resolved,
+        crate::daemon::webhook::parse::AlertStatus::Firing => crate::bus::NoticeStatus::Firing,
+        crate::daemon::webhook::parse::AlertStatus::Resolved => crate::bus::NoticeStatus::Resolved,
     })
     .fingerprint(&alert.fingerprint)
     .body(body)
@@ -445,7 +445,7 @@ pub(crate) async fn run_watchdog_query(
 pub(crate) fn watchdog_message(alert_msg: &str) -> String {
     format!(
         "Incoming alert:\n{}",
-        crate::webhook::untrusted_alert_block(alert_msg)
+        crate::daemon::webhook::untrusted_alert_block(alert_msg)
     )
 }
 

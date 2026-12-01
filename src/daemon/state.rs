@@ -9,9 +9,9 @@ use crate::daemon::counters::CountersTracker;
 use crate::daemon::run::RunRegistry;
 use crate::daemon::session::{PresenceRegistry, SessionStore};
 use crate::daemon::stats::DaemonMetrics;
+use crate::daemon::webhook::AlertRegistry;
 use crate::scheduler::ScheduleStore;
 use crate::shell::ShellRegistry;
-use crate::webhook::AlertRegistry;
 
 /// Consolidated runtime state for a DaemonEye daemon instance.
 ///

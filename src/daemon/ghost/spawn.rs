@@ -7,8 +7,8 @@
 use crate::config::Config;
 use crate::daemon::ghost::{GhostManager, reserve_ghost_slot, trigger_ghost_turn};
 use crate::daemon::session::SessionStore;
+use crate::daemon::webhook::{GhostEvent, publish_ghost_event};
 use crate::runbook::Runbook;
-use crate::webhook::{GhostEvent, publish_ghost_event};
 
 /// What a spawn path publishes and logs at each lifecycle moment.
 ///

@@ -149,7 +149,7 @@ pub fn default_routes(threshold: Severity) -> SinkRoutes {
 /// untrusted-data block; every other source passes through unchanged.
 fn history_message(notice: &Notice) -> Message {
     let content = if notice.source == Source::Webhook {
-        crate::webhook::untrusted_alert_block(&notice.history_text())
+        crate::daemon::webhook::untrusted_alert_block(&notice.history_text())
     } else {
         notice.history_text()
     };
@@ -179,7 +179,7 @@ fn deliver_history(
 ) {
     let msg = history_message(notice);
     match &notice.session {
-        None => crate::webhook::inject_into_sessions(sessions, presence, &msg),
+        None => crate::daemon::webhook::inject_into_sessions(sessions, presence, &msg),
         Some(id) => {
             append_session_message(id, &msg);
             with_sessions(sessions, |store| {
@@ -194,7 +194,7 @@ fn deliver_history(
 /// The chat-notice sink's queued delivery: the presence push `notify_chats` does.
 async fn deliver_chat_notice(presence: crate::daemon::session::PresenceRegistry, line: String) {
     let _ = crate::process::off_runtime("notify-chats", move || {
-        crate::webhook::notify_chats(&presence, &line)
+        crate::daemon::webhook::notify_chats(&presence, &line)
     })
     .await;
 }
@@ -232,7 +232,7 @@ async fn deliver_command(cmd: String, notice: Notice) {
 /// falling back to the parsed severity's name, so an unrankable raw string
 /// is preserved for the snapshot's ranking.
 pub(crate) fn apply_notice_to_registry_in(
-    map: &std::sync::Mutex<std::collections::HashMap<String, crate::webhook::ActiveAlert>>,
+    map: &std::sync::Mutex<std::collections::HashMap<String, crate::daemon::webhook::ActiveAlert>>,
 ) -> impl Fn(&Notice) -> bool + '_ {
     move |notice: &Notice| {
         let severity = notice
@@ -241,7 +241,7 @@ pub(crate) fn apply_notice_to_registry_in(
             .cloned()
             .unwrap_or_else(|| notice.severity.as_str().to_string());
         match notice.status {
-            crate::bus::NoticeStatus::Firing => crate::webhook::active_alerts_firing_in(
+            crate::bus::NoticeStatus::Firing => crate::daemon::webhook::active_alerts_firing_in(
                 map,
                 &notice.fingerprint,
                 &notice.name,
@@ -249,7 +249,7 @@ pub(crate) fn apply_notice_to_registry_in(
                 notice.ts.timestamp() as u64,
             ),
             crate::bus::NoticeStatus::Resolved => {
-                crate::webhook::active_alerts_resolved_in(map, &notice.fingerprint)
+                crate::daemon::webhook::active_alerts_resolved_in(map, &notice.fingerprint)
             }
             crate::bus::NoticeStatus::Event => false,
         }
@@ -262,7 +262,7 @@ pub(crate) fn apply_notice_to_registry_in(
 /// the same frame `process_alert` used to send.
 fn record_alert_registry(
     notice: &Notice,
-    alerts: &crate::webhook::AlertRegistry,
+    alerts: &crate::daemon::webhook::AlertRegistry,
     presence: &crate::daemon::session::PresenceRegistry,
 ) {
     let changed = apply_notice_to_registry_in(alerts.inner())(notice);
@@ -280,10 +280,11 @@ fn record_alert_registry(
 ///
 /// The replay never broadcasts: no chat is attached yet at startup, and the
 /// attach flow reads the registry it just rebuilt.
-pub(crate) fn replay_alert_registry(alerts: &crate::webhook::AlertRegistry) -> usize {
+pub(crate) fn replay_alert_registry(alerts: &crate::daemon::webhook::AlertRegistry) -> usize {
     let routes = default_routes(crate::bus::Severity::Warning).alert_registry;
     let now = chrono::Utc::now();
-    let from = now - chrono::Duration::seconds(crate::webhook::ACTIVE_ALERT_TTL_SECS as i64);
+    let from =
+        now - chrono::Duration::seconds(crate::daemon::webhook::ACTIVE_ALERT_TTL_SECS as i64);
 
     let apply = apply_notice_to_registry_in(alerts.inner());
     crate::bus::for_each_notice_between(Some(from), Some(now), &mut |notice| {
@@ -309,7 +310,7 @@ pub(crate) fn replay_alert_registry(alerts: &crate::webhook::AlertRegistry) -> u
 pub fn test_bus(sessions: SessionStore, threshold: Severity) -> std::sync::Arc<Bus> {
     test_bus_parts(
         sessions,
-        crate::webhook::AlertRegistry::new(),
+        crate::daemon::webhook::AlertRegistry::new(),
         crate::daemon::session::PresenceRegistry::new(),
         threshold,
     )
@@ -320,7 +321,7 @@ pub fn test_bus(sessions: SessionStore, threshold: Severity) -> std::sync::Arc<B
 /// their own registry and snapshot it; tests that don't use [`test_bus`].
 pub fn test_bus_with_alerts(
     sessions: SessionStore,
-    alerts: crate::webhook::AlertRegistry,
+    alerts: crate::daemon::webhook::AlertRegistry,
     threshold: Severity,
 ) -> std::sync::Arc<Bus> {
     test_bus_parts(
@@ -336,7 +337,7 @@ pub fn test_bus_with_alerts(
 /// registry and reads back through the free functions shares it.
 pub fn test_bus_parts(
     sessions: SessionStore,
-    alerts: crate::webhook::AlertRegistry,
+    alerts: crate::daemon::webhook::AlertRegistry,
     presence: crate::daemon::session::PresenceRegistry,
     threshold: Severity,
 ) -> std::sync::Arc<Bus> {
@@ -356,7 +357,7 @@ pub fn test_bus_parts(
 pub fn register_default_sinks(
     bus: &Bus,
     sessions: SessionStore,
-    alerts: crate::webhook::AlertRegistry,
+    alerts: crate::daemon::webhook::AlertRegistry,
     presence: crate::daemon::session::PresenceRegistry,
     routes: SinkRoutes,
 ) {

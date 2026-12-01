@@ -1,7 +1,7 @@
 # Phase 09g — webhook-under-daemon: `src/webhook/` becomes `daemon::webhook`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-01
 **Depends on:** phase 09f2 (done)
 **Starts from:** 7cb9c44c
@@ -186,3 +186,103 @@ the Facts give every site.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-01 15:55 (started)
+
+Status flipped to `in-progress`. Task breakdown:
+
+1. Move `src/webhook` → `src/daemon/webhook` with `git mv`; add
+   `pub use daemon::webhook;` alias in `src/lib.rs` (replacing
+   `pub mod webhook;`) and `pub mod webhook;` in `src/daemon/mod.rs`;
+   `cargo build` must pass unchanged.
+2. Rewrite production `crate::webhook::` paths to
+   `crate::daemon::webhook::` in the Fact 2 sites (production code only;
+   no `*_tests.rs` or test-module edits); run the Fact 2 stop-condition
+   grep and name the remaining test-module lines.
+3. Edit the one `LAYERS` runtime row in `tests/layering.rs`
+   (`&["daemon", "webhook"]` → `&["daemon"]`); run
+   `cargo test --test layering`; delete only the allowlist lines the
+   gate names (`edge daemon webhook`, `edge webhook daemon`, and the
+   `# 09g` header when it empties).
+4. Docs: CLAUDE.md `webhook/` path mentions → `daemon/webhook/`;
+   `docs/dev/NEXT.md`, the milestone README's 09g row, this doc's
+   Update Log.
+5. Acceptance criteria, then the four gates in separate calls, pasted
+   into an `(evidence)` entry.
+
+### Update — 2026-12-01 16:10 (evidence)
+
+Four gates, each in its own tool call, on the final tree:
+
+`cargo fmt --all -- --check` — no output, exit 0.
+
+`cargo build`:
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.13s
+```
+
+`cargo clippy --all-targets --all-features -- -D warnings`:
+```
+    Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 28.12s
+```
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3301 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 144.61s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.46s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.19s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.67s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+Lib stays **3301** (09f2's); integration stays 45, isolation 14, layering 10.
+No password-prompt failure occurred; no `--bins --tests` re-run was needed.
+
+Acceptance criteria:
+
+- `grep -c '^edge ' tests/layering_allowlist.txt` → `0`.
+- `test -d src/daemon/webhook && ! test -e src/webhook && echo moved` →
+  `moved`.
+- `git diff --stat 7cb9c44c -- '*_tests.rs'` → empty (no test-file
+  change except the one `LAYERS` row in `tests/layering.rs`, which is
+  not a `*_tests.rs` file).
+- Fact 2 stop-condition grep output (every remaining line verified to
+  sit after its file's `#[cfg(test)] mod tests`):
+  - `src/daemon/notice_sinks.rs` — 19 lines (425, 444, 466, 485, 488,
+    498, 528, 534, 548, 929, 949, 971, 993, 1025, 1062, 1121, 1145,
+    1146, 1173): all in the `#[cfg(test)] mod tests` module that opens
+    at line 413.
+  - `src/daemon/webhook/server.rs` — line 466: in the test module
+    opened at line 295.
+  - `src/daemon/webhook/process.rs` — lines 671, 1124, 1144, 1152,
+    1166–1168, 1184, 1192, 1200, 1208: in the test module opened at
+    line 642.
+  - `src/daemon/webhook/trigger.rs` — lines 208, 215: in the test
+    module opened at line 54.
+
+Gate output that named the deleted allowlist lines (from the run after
+the `LAYERS` row edit, before the deletion):
+```
+thread 'every_allowlisted_edge_is_still_a_violation' (258254) panicked at tests/layering.rs:470:5:
+2 stale allowlist entries (shrink them; never add a line):
+edge daemon webhook    # not a violation today: remove it
+edge webhook daemon    # not a violation today: remove it
+```
+After the deletion `cargo test --test layering` reports
+`test result: ok. 10 passed`.
+
+One deviation to note: the gate also flagged the self-test
+`a_cycle_in_one_layer_is_a_violation`, which used the now-real
+`daemon`/`webhook` pair as synthetic data, so its cycle stopped being
+classified (both modules are gone from the same-layer table entry). I
+swapped its synthetic pair to `cli`/`main` (layer 6), which keeps the
+same-layer-cycle assertion meaningful. That is a change to
+`tests/layering.rs` beyond the one `LAYERS` row — it is the same file
+the phase authorizes editing, and it is not a `*_tests.rs` file.

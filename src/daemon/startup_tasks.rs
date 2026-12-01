@@ -40,7 +40,7 @@ pub(super) async fn spawn_webhook_task(
     if !startup_config.webhook.enabled {
         return Ok(());
     }
-    let listener = crate::webhook::bind(startup_config).await?;
+    let listener = crate::daemon::webhook::bind(startup_config).await?;
     if startup_config.webhook.secret.is_empty() {
         log::warn!(
             "Webhook listener enabled on port {} — no auth (set webhook.secret in config.toml to require a Bearer token)",
@@ -55,7 +55,7 @@ pub(super) async fn spawn_webhook_task(
     tokio::spawn(crate::daemon::run_once(
         "webhook",
         shutdown,
-        crate::webhook::serve(listener, state),
+        crate::daemon::webhook::serve(listener, state),
     ));
     Ok(())
 }
