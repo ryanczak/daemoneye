@@ -1,7 +1,8 @@
 //! The notice bus's three consumers (M38 phase 02): the chat-history
 //! sink (inline), the chat-notice sink (queued) and the command sink
 //! (queued, configured `command` routes only). [`register_default_sinks`]
-//! subscribes all three on the global bus at daemon startup, with
+//! subscribes them on the bus `run_daemon` builds, alongside the
+//! `AlertRegistry` it hands the alert-registry sink, with
 //! [`default_routes`] reproducing what 2.9.0 delivers. Nothing publishes
 //! until phases 03–05 wire the producers.
 
@@ -250,18 +251,15 @@ pub(crate) fn apply_notice_to_registry_in(
     }
 }
 
-/// The alert-registry sink's inline delivery: a firing notice records the
-/// alert, a resolved notice removes it. When either changes the process-wide
-/// registry, broadcast the new snapshot to every attached chat over the
-/// presence connection — the same frame `process_alert` used to send.
-///
-/// The registry is process-global: tests need a fingerprint no other test
-/// uses.
-fn record_alert_registry(notice: &Notice) {
-    let changed = apply_notice_to_registry_in(crate::webhook::alert_registry().inner())(notice);
+/// The `alert_registry` sink body: a firing notice records the alert, a
+/// resolved notice removes it. When either changes the registry, broadcast
+/// the new snapshot to every attached chat over the presence connection —
+/// the same frame `process_alert` used to send.
+fn record_alert_registry(notice: &Notice, alerts: &crate::webhook::AlertRegistry) {
+    let changed = apply_notice_to_registry_in(alerts.inner())(notice);
     if changed {
         let frame = crate::ipc::Response::AlertState {
-            alerts: crate::webhook::active_alerts_snapshot(),
+            alerts: alerts.snapshot(),
         };
         crate::daemon::session::presence_broadcast_frame(&frame);
     }
@@ -296,12 +294,23 @@ pub(crate) fn replay_alert_registry(alerts: &crate::webhook::AlertRegistry) -> u
 ///
 /// `register_default_sinks` spawns tasks, so this must run inside a Tokio
 /// runtime (inside `rt.block_on(async { .. })` or after `rt.enter()`).
-/// Every test passes its **own** [`SessionStore`]: the sinks on a shared
-/// bus deliver one test's notices into another test's sessions, so tests
-/// never use the global bus.
+/// Every `test_bus` registers the sinks on its own `SessionStore` and its
+/// own `AlertRegistry`, so one test's notices and alerts never reach
+/// another test's sessions or registry.
 pub fn test_bus(sessions: SessionStore, threshold: Severity) -> std::sync::Arc<Bus> {
+    test_bus_with_alerts(sessions, crate::webhook::AlertRegistry::new(), threshold)
+}
+
+/// [`test_bus`] with the caller's `AlertRegistry`: the alert-registry sink
+/// records into it instead of a shared registry. Tests that read alerts pass
+/// their own registry and snapshot it; tests that don't use [`test_bus`].
+pub fn test_bus_with_alerts(
+    sessions: SessionStore,
+    alerts: crate::webhook::AlertRegistry,
+    threshold: Severity,
+) -> std::sync::Arc<Bus> {
     let bus = std::sync::Arc::new(Bus::with_journal(|_| {}));
-    register_default_sinks(&bus, sessions, default_routes(threshold));
+    register_default_sinks(&bus, sessions, alerts, default_routes(threshold));
     bus
 }
 
@@ -309,9 +318,16 @@ pub fn test_bus(sessions: SessionStore, threshold: Severity) -> std::sync::Arc<B
 ///
 /// The inline sinks (`history`, `alert_registry`) run inside `publish`;
 /// each queued sink gets capacity 256 and its subscriber name
-/// (`chat_notice`, `command`). Called once by `run_daemon`, on
-/// [`crate::bus::global`], right after the `SessionStore` is created.
-pub fn register_default_sinks(bus: &Bus, sessions: SessionStore, routes: SinkRoutes) {
+/// (`chat_notice`, `command`). Called once by `run_daemon`, on the
+/// `Arc<Bus>` it builds, with the `AlertRegistry` the replay filled and
+/// `DaemonState.alerts` shares — the sink records into that registry, not
+/// a global.
+pub fn register_default_sinks(
+    bus: &Bus,
+    sessions: SessionStore,
+    alerts: crate::webhook::AlertRegistry,
+    routes: SinkRoutes,
+) {
     let sessions_history = sessions.clone();
     let history_routes = routes.history.clone();
     bus.subscribe_inline("history", Filter::default(), move |n| {
@@ -324,7 +340,7 @@ pub fn register_default_sinks(bus: &Bus, sessions: SessionStore, routes: SinkRou
     let registry_routes = routes.alert_registry.clone();
     bus.subscribe_inline("alert_registry", Filter::default(), move |n| {
         if routes_match(&registry_routes, n) {
-            record_alert_registry(n);
+            record_alert_registry(n, &alerts);
         }
     });
 
@@ -871,7 +887,12 @@ mod tests {
             .status(NoticeStatus::Firing);
         let bus = Bus::with_journal(|_| {});
         let routes = default_routes(Severity::Warning);
-        register_default_sinks(&bus, sessions.clone(), routes);
+        register_default_sinks(
+            &bus,
+            sessions.clone(),
+            crate::webhook::AlertRegistry::new(),
+            routes,
+        );
         bus.publish(notice.clone());
 
         for id in ["a", "b"] {
@@ -907,7 +928,12 @@ mod tests {
             sources: vec![Source::Scheduler],
             ..crate::bus::Filter::default()
         });
-        register_default_sinks(&bus, sessions.clone(), routes);
+        register_default_sinks(
+            &bus,
+            sessions.clone(),
+            crate::webhook::AlertRegistry::new(),
+            routes,
+        );
         bus.publish(webhook);
         bus.publish(scheduler);
 
@@ -955,7 +981,12 @@ mod tests {
         let notice = Notice::new(Severity::Info, Source::Ghost, "note", "ghost note").session("a");
         let bus = Bus::with_journal(|_| {});
         let routes = default_routes(Severity::Warning);
-        register_default_sinks(&bus, sessions.clone(), routes);
+        register_default_sinks(
+            &bus,
+            sessions.clone(),
+            crate::webhook::AlertRegistry::new(),
+            routes,
+        );
         bus.publish(notice);
 
         assert_eq!(
@@ -986,7 +1017,12 @@ mod tests {
         let notice = webhook(Severity::Info, "LowCPU");
         let bus = Bus::with_journal(|_| {});
         let routes = default_routes(Severity::Warning);
-        register_default_sinks(&bus, sessions.clone(), routes);
+        register_default_sinks(
+            &bus,
+            sessions.clone(),
+            crate::webhook::AlertRegistry::new(),
+            routes,
+        );
         bus.publish(notice);
 
         assert_eq!(
@@ -1039,7 +1075,12 @@ mod tests {
 
         let bus = Bus::with_journal(|_| {});
         let sessions = SessionStore::new();
-        register_default_sinks(&bus, sessions, default_routes(Severity::Warning));
+        register_default_sinks(
+            &bus,
+            sessions,
+            crate::webhook::AlertRegistry::new(),
+            default_routes(Severity::Warning),
+        );
         bus.publish(
             Notice::new(Severity::Error, Source::Scheduler, "nightly", "job failed")
                 .status(NoticeStatus::Firing),
@@ -1058,15 +1099,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn two_test_buses_keep_separate_alert_registries() {
+        let _guard = crate::test_home();
+        let alerts_a = crate::webhook::AlertRegistry::new();
+        let alerts_b = crate::webhook::AlertRegistry::new();
+        let sessions = SessionStore::new();
+        let bus_a = test_bus_with_alerts(sessions.clone(), alerts_a.clone(), Severity::Warning);
+        let _bus_b = test_bus_with_alerts(sessions, alerts_b.clone(), Severity::Warning);
+
+        bus_a.publish(
+            webhook(Severity::Warning, "SeparateRegistries")
+                .fingerprint("m43-08c2-bus-a")
+                .status(NoticeStatus::Firing),
+        );
+
+        let snapshot_a = alerts_a.snapshot();
+        assert!(
+            snapshot_a.iter().any(|a| a.fingerprint == "m43-08c2-bus-a"),
+            "bus A's firing alert lands in A's registry: {snapshot_a:?}"
+        );
+        let snapshot_b = alerts_b.snapshot();
+        assert!(
+            !snapshot_b.iter().any(|a| a.fingerprint == "m43-08c2-bus-a"),
+            "bus A's firing alert must not leak into B's registry: {snapshot_b:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn alert_registry_sink_records_firing_and_clears_on_resolve() {
         let _guard = crate::test_home();
         let fingerprint = "m38-p03-registry-sink";
-        let bus = Bus::with_journal(|_| {});
-        let sessions = SessionStore::new();
-        register_default_sinks(&bus, sessions, default_routes(Severity::Warning));
+        let alerts = crate::webhook::AlertRegistry::new();
+        let bus = test_bus_with_alerts(SessionStore::new(), alerts.clone(), Severity::Warning);
 
         bus.publish(webhook(Severity::Warning, "RegistryHighCPU").fingerprint(fingerprint));
-        let snapshot = crate::webhook::active_alerts_snapshot();
+        let snapshot = alerts.snapshot();
         let entry = snapshot
             .iter()
             .find(|a| a.fingerprint == fingerprint)
@@ -1082,7 +1149,7 @@ mod tests {
                 .fingerprint(fingerprint)
                 .status(NoticeStatus::Resolved),
         );
-        let snapshot = crate::webhook::active_alerts_snapshot();
+        let snapshot = alerts.snapshot();
         assert!(
             !snapshot.iter().any(|a| a.fingerprint == fingerprint),
             "the resolved notice removes the entry: {snapshot:?}"

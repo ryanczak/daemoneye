@@ -1,7 +1,7 @@
 # Phase 08c2 — state-alerts: the alert sink records into the registry it is given; the daemon reads `state.alerts`; the alert globals become test-only or go
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-11-30
 **Depends on:** phase 08c (done)
 **Estimated diff:** about ±200 lines across `src/webhook/`, `src/daemon/`
@@ -232,3 +232,100 @@ the Facts came from the compiler.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-30 16:18 (started)
+
+Work on phase 08c2 has begun. Status flipped to `in-progress` here and in the
+milestone README's phase table.
+
+**Task breakdown (Spec 1):**
+1. Add `test_bus_with_alerts` as a stub ignoring its registry plus the red test
+   `two_test_buses_keep_separate_alert_registries` in `notice_sinks.rs`; run it
+   and paste the failure (rule 2, red first).
+2. Thread the registry through `register_default_sinks` (test goes green);
+   `record_alert_registry` takes the registry as a parameter.
+3. `startup.rs`: build one `AlertRegistry`, replay into it, hand it to
+   `register_default_sinks`, move it into `DaemonState::new`.
+4. `server/handlers.rs` and `server/chat_presence.rs`: read `state.alerts`.
+5. Gate the four accessors behind `#[cfg(test)]` in `src/webhook/active.rs`
+   (split the `mod.rs` re-export line); `cargo build` clean.
+6. `cargo build --all-targets`; fix the tests it names (integration attach
+   tests, in-crate snapshot tests); delete `discard_test_alert` and its calls.
+7. Fix the five stale doc comments in `ghost/spawn.rs` and `notice_sinks.rs`,
+   plus the "process-wide registry" / "no other test uses" sentences on
+   `record_alert_registry`.
+8. Docs: CLAUDE.md notice_sinks row, design note §2 `ACTIVE_ALERTS` line,
+   NEXT.md; acceptance criteria once on the final tree; four gates in four
+   separate calls, pasted into an `(evidence)` entry.
+
+### Update — 2026-11-30 (takeover)
+
+The executor run ended `budget_exceeded` at turn 1200. It logged nothing
+after its task list, but its tree was nearly complete:
+- the registry was threaded through `register_default_sinks`;
+- startup builds one `AlertRegistry`;
+- the handlers read `state.alerts`;
+- `test_bus_with_alerts` and the new test were written;
+- `discard_test_alert` and its calls were deleted;
+- the doc comments were reworded.
+
+The tree did not build: a duplicate, ungated `active_alerts_firing` was
+left in `src/webhook/active.rs`. The architect took over and finished it:
+- **Deleted the static outright.** No caller of `alert_registry()` or
+  the three `active_alerts_*` wrappers remained, in production or in
+  tests. So `ACTIVE_ALERTS`, `alert_registry()`, the wrappers and their
+  re-exports are deleted rather than gated, as the doc allowed.
+- **The design note** § 1 now counts three global-backed fields, not four,
+  and § 2 records `ACTIVE_ALERTS` as deleted.
+- **One out-of-list file:** `src/daemon/server/mod.rs`. It is the
+  one-line dispatch call, because `handle_alert_list` now takes `state`.
+- **One assertion changed, and it is stronger.**
+  `alert_list_request_returns_the_snapshot` used to check only that every
+  badge was well-formed, a hedge against the shared registry. It now asserts
+  that a fresh state's registry is empty. That assertion is only possible
+  now that the registry is not shared.
+
+**Red, then green.**
+- Mutation: `test_bus_with_alerts` registered the sinks with a fresh
+  registry instead of the one it was handed. Result:
+  `panicked … bus A's firing alert lands in A's registry: []`,
+  `test result: FAILED. 0 passed; 1 failed`.
+- Restored: `test result: ok. 1 passed; 0 failed`.
+
+### Update — 2026-11-30 (evidence)
+
+Acceptance greps, run on the final tree:
+- accessor count: `0`
+- `discard_test_alert` count: `0`
+- `bus::global` in `spawn.rs` / `notice_sinks.rs`: prints nothing
+
+Gates:
+- `cargo fmt --all -- --check`: clean.
+- `cargo build`: Finished.
+- `cargo clippy --all-targets --all-features -- -D warnings`: Finished.
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+
+```
+test result: ok. 3294 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 138.98s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.44s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.69s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+The race loop, 100 runs of `cargo test --test integration`:
+
+```
+    100 test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; 
+```
+
+### Update — 2026-11-30 (complete)
+
+Done by architect takeover. Approval is recorded as `escalated`.

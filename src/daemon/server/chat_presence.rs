@@ -138,7 +138,7 @@ where
         // attach parser accepts exactly brief-then-`Ok`, and its parked task
         // forwards every later frame. An empty registry sends nothing: the
         // client's bar has no alerts to show.
-        let snapshot = crate::webhook::active_alerts_snapshot();
+        let snapshot = state.alerts.snapshot();
         if !snapshot.is_empty() {
             send_response_split(tx, Response::AlertState { alerts: snapshot }).await?;
         }

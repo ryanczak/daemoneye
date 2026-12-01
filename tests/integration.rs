@@ -776,8 +776,6 @@ fn webhook_alert_to_event_log() {
     assert_eq!(last["severity"], "critical");
     assert!(last["ts"].is_string());
 
-    discard_test_alert("test-fp-001");
-
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
         None => unsafe { std::env::remove_var("HOME") },
@@ -785,15 +783,6 @@ fn webhook_alert_to_event_log() {
 }
 
 // ── M6 Phase 05: Severity-Gate Honesty ─────────────────────────────────────
-
-/// Remove the alert a webhook test recorded in the process-global registry.
-/// The registry is keyed by fingerprint and shared by every test in the
-/// binary; an entry left behind leaks into whichever test snapshots next —
-/// the attach test's empty-registry half ran after one of these and saw
-/// its alert.
-fn discard_test_alert(fingerprint: &str) {
-    daemoneye::webhook::active_alerts_resolved(fingerprint);
-}
 
 // M37 phase 01 moved the gate ahead of history injection and the chat-pane
 // notice; the tests below pin the new order and the fail-closed severity.
@@ -877,8 +866,6 @@ fn webhook_alert_below_threshold_is_not_injected() {
         count, 0,
         "an info alert under threshold warning must not enter chat history"
     );
-
-    discard_test_alert("test-fp-heartbeat");
 
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
@@ -974,8 +961,6 @@ fn webhook_alert_at_threshold_is_injected() {
         "the injected message carries the [Webhook Alert] prefix inside the untrusted-data block: {first_content:?}"
     );
 
-    discard_test_alert("test-fp-diskfull");
-
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
         None => unsafe { std::env::remove_var("HOME") },
@@ -1025,8 +1010,10 @@ fn webhook_alert_below_threshold_is_recorded_active() {
         .build()
         .expect("build current-thread runtime");
     let _guard = rt.enter();
-    let bus = daemoneye::daemon::notice_sinks::test_bus(
+    let alert_reg = daemoneye::webhook::AlertRegistry::new();
+    let bus = daemoneye::daemon::notice_sinks::test_bus_with_alerts(
         sessions.clone(),
+        alert_reg.clone(),
         daemoneye::bus::Severity::Warning,
     );
     let state = std::sync::Arc::new(WebhookState {
@@ -1043,7 +1030,7 @@ fn webhook_alert_below_threshold_is_recorded_active() {
 
     rt.block_on(process_alert(alerts[0].clone(), state));
 
-    let snapshot = daemoneye::webhook::active_alerts_snapshot();
+    let snapshot = alert_reg.snapshot();
     let quiet = snapshot
         .iter()
         .find(|a| a.name == "QuietHeartbeat")
@@ -1058,8 +1045,6 @@ fn webhook_alert_below_threshold_is_recorded_active() {
         quiet.first_seen_unix > 0,
         "the stamps are real unix seconds"
     );
-
-    discard_test_alert("test-fp-quiet");
 
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
@@ -1166,8 +1151,6 @@ fn webhook_alert_no_severity_is_below_threshold() {
         "a below-threshold alert injects nothing into history"
     );
 
-    discard_test_alert("test-fp-no-sev");
-
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
         None => unsafe { std::env::remove_var("HOME") },
@@ -1268,8 +1251,6 @@ fn webhook_alert_unrankable_severity_is_below_threshold() {
         "a below-threshold alert injects nothing into history"
     );
 
-    discard_test_alert("test-fp-banana");
-
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
         None => unsafe { std::env::remove_var("HOME") },
@@ -1320,8 +1301,10 @@ fn webhook_alert_below_threshold_discarded() {
         .build()
         .expect("build current-thread runtime");
     let _guard = rt.enter();
-    let bus = daemoneye::daemon::notice_sinks::test_bus(
+    let alert_reg = daemoneye::webhook::AlertRegistry::new();
+    let bus = daemoneye::daemon::notice_sinks::test_bus_with_alerts(
         sessions.clone(),
+        alert_reg.clone(),
         daemoneye::bus::Severity::Warning,
     );
     let state = std::sync::Arc::new(WebhookState {
@@ -1357,15 +1340,13 @@ fn webhook_alert_below_threshold_discarded() {
 
     // A below-threshold alert is still recorded in the active-alert registry
     // (M37 phase 01): the snapshot names it.
-    let snapshot = daemoneye::webhook::active_alerts_snapshot();
+    let snapshot = alert_reg.snapshot();
     assert!(
         snapshot
             .iter()
             .any(|a| a.name == "LowPriorityAlert" && a.severity == "info"),
         "a below-threshold alert is recorded active: {snapshot:?}"
     );
-
-    discard_test_alert("test-fp-low");
 
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
@@ -1457,8 +1438,6 @@ fn webhook_alert_publishes_one_notice() {
         n.title
     );
 
-    discard_test_alert("test-fp-publish-1");
-
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
         None => unsafe { std::env::remove_var("HOME") },
@@ -1537,8 +1516,6 @@ fn webhook_alert_without_sinks_reaches_no_history() {
         count, 0,
         "a critical alert with no subscribers reaches no history"
     );
-
-    discard_test_alert("test-fp-publish-2");
 
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
@@ -1636,8 +1613,6 @@ fn webhook_alert_unknown_severity_publishes_debug() {
     });
     assert_eq!(count, 0, "an unrankable severity reaches no history");
 
-    discard_test_alert("test-fp-publish-3");
-
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
         None => unsafe { std::env::remove_var("HOME") },
@@ -1729,8 +1704,6 @@ fn webhook_alert_error_severity_passes_warning_gate() {
         "the history message is the notice's history_text inside the untrusted-data block: {first:?}"
     );
 
-    discard_test_alert("test-fp-publish-4");
-
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
         None => unsafe { std::env::remove_var("HOME") },
@@ -1784,7 +1757,7 @@ fn analysis_notice_splits_the_response() {
 // ── M37 phase 01: server-side alert surfaces ────────────────────────────────
 
 /// `Request::AlertList` is answered with `Response::AlertState` over the
-/// current snapshot: the handler is `handle_alert_list` in
+/// state's snapshot: the handler is `handle_alert_list` in
 /// `src/daemon/server/handlers.rs`, dispatched beside `Request::ShellList` in
 /// `handle_client`.
 #[tokio::test]
@@ -1792,8 +1765,9 @@ async fn alert_list_request_returns_the_snapshot() {
     let _lock = daemoneye::test_home_guard();
     daemoneye::config::Config::ensure_dirs().ok();
 
+    let state = attach_state(daemoneye::daemon::session::SessionStore::new());
     let mut tx: Vec<u8> = Vec::new();
-    daemoneye::daemon::handle_alert_list(&mut tx)
+    daemoneye::daemon::handle_alert_list(&mut tx, &state)
         .await
         .expect("the handler writes one line");
     let text = String::from_utf8(tx).expect("the frame is UTF-8");
@@ -1805,12 +1779,7 @@ async fn alert_list_request_returns_the_snapshot() {
     .expect("the response line parses");
     match resp {
         Response::AlertState { alerts } => {
-            // The process-global registry may hold entries from a concurrent
-            // test; the pinned shape is that the frame parses and every row
-            // is well-formed. The attach test pins the non-empty shape.
-            for a in &alerts {
-                assert!(!a.name.is_empty(), "every badge names its alert: {a:?}");
-            }
+            assert!(alerts.is_empty(), "a fresh state's registry is empty");
         }
         other => panic!("expected AlertState, got {other:?}"),
     }
@@ -1897,10 +1866,13 @@ async fn presence_attach_sends_alert_state_when_alerts_are_active() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    daemoneye::webhook::active_alerts_firing("m37-attach-fp", "AttachProbe", "critical", now);
     let state = attach_state(daemoneye::daemon::session::SessionStore::new());
+    state
+        .alerts
+        .firing("m37-attach-fp", "AttachProbe", "critical", now);
     let (client, server) = tokio::io::duplex(1 << 16);
-    let (mut rx, mut client_w, task) = spawn_attach(state, "m37-attach-live", client, server);
+    let (mut rx, mut client_w, task) =
+        spawn_attach(state.clone(), "m37-attach-live", client, server);
     let mut ok_seen = false;
     let alerts = loop {
         let mut line = String::new();
@@ -1927,11 +1899,8 @@ async fn presence_attach_sends_alert_state_when_alerts_are_active() {
     );
     client_w.shutdown().await.unwrap();
     task.await.unwrap().unwrap();
-
-    // The test recorded into the process-global registry; drop its probe so
-    // later tests see an empty registry.
     assert!(
-        daemoneye::webhook::active_alerts_resolved("m37-attach-fp"),
+        state.alerts.resolved("m37-attach-fp"),
         "the probe entry is removed"
     );
 }
@@ -1956,11 +1925,13 @@ async fn presence_attach_sends_ok_before_alert_state() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    daemoneye::webhook::active_alerts_firing("m37-ok-first-fp", "OkFirstProbe", "critical", now);
-
     let state = attach_state(daemoneye::daemon::session::SessionStore::new());
+    state
+        .alerts
+        .firing("m37-ok-first-fp", "OkFirstProbe", "critical", now);
     let (client, server) = tokio::io::duplex(1 << 16);
-    let (mut rx, mut client_w, task) = spawn_attach(state, "m37-attach-ok-first", client, server);
+    let (mut rx, mut client_w, task) =
+        spawn_attach(state.clone(), "m37-attach-ok-first", client, server);
 
     // Frame order, as the client's parser reads them: the optional brief
     // first (none here), then `Ok`, then `AlertState`.
@@ -1990,7 +1961,7 @@ async fn presence_attach_sends_ok_before_alert_state() {
     task.await.unwrap().unwrap();
 
     assert!(
-        daemoneye::webhook::active_alerts_resolved("m37-ok-first-fp"),
+        state.alerts.resolved("m37-ok-first-fp"),
         "the probe entry is removed"
     );
 }

@@ -11,7 +11,7 @@
 //! key.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use crate::ipc::AlertBadge;
 use crate::util::UnpoisonExt;
@@ -65,13 +65,6 @@ impl AlertRegistry {
     }
 }
 
-/// Process-wide registry: fingerprint → the alert's record.
-static ACTIVE_ALERTS: OnceLock<AlertRegistry> = OnceLock::new();
-
-pub fn alert_registry() -> &'static AlertRegistry {
-    ACTIVE_ALERTS.get_or_init(AlertRegistry::new)
-}
-
 /// Rank a severity string, reusing `process.rs`'s table — the one ranking
 /// function. An unrankable severity ranks below `info` so it sorts last and
 /// the gate treats it as below threshold.
@@ -117,11 +110,6 @@ pub(crate) fn active_alerts_firing_in(
     }
 }
 
-/// Record a firing alert in the process-wide registry.
-pub fn active_alerts_firing(fingerprint: &str, name: &str, severity: &str, now_unix: u64) -> bool {
-    alert_registry().firing(fingerprint, name, severity, now_unix)
-}
-
 /// Record a resolved alert: remove its entry. Returns `true` when an entry
 /// with that fingerprint was removed.
 pub(crate) fn active_alerts_resolved_in(
@@ -129,11 +117,6 @@ pub(crate) fn active_alerts_resolved_in(
     fingerprint: &str,
 ) -> bool {
     map.lock().unwrap_or_log().remove(fingerprint).is_some()
-}
-
-/// Record a resolved alert in the process-wide registry.
-pub fn active_alerts_resolved(fingerprint: &str) -> bool {
-    alert_registry().resolved(fingerprint)
 }
 
 /// Prune entries not re-seen within the TTL, then snapshot what is left:
@@ -163,11 +146,6 @@ pub(crate) fn active_alerts_snapshot_in(
             .then(b.first_seen_unix.cmp(&a.first_seen_unix))
     });
     entries
-}
-
-/// Snapshot the process-wide registry.
-pub fn active_alerts_snapshot() -> Vec<AlertBadge> {
-    alert_registry().snapshot()
 }
 
 #[cfg(test)]

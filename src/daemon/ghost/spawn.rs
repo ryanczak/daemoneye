@@ -238,7 +238,7 @@ impl SpawnNotices for ScheduledNotices<'_> {
 }
 
 /// The resume path: publishes on the resume run's bus (production passes
-/// `crate::bus::global()`; tests inject a private bus), named after the
+/// `state.bus`; tests inject a private bus), named after the
 /// runbook; its turn failure keeps the log line.
 pub(crate) struct ResumeNotices<'a> {
     pub bus: &'a crate::bus::Bus,
@@ -305,8 +305,8 @@ pub(crate) struct SilentNotices;
 impl SpawnNotices for SilentNotices {}
 
 /// The spawn-ghost-shell tool path: publishes Started (with the job id) on
-/// the global bus; its consumer reports Completed/Failed. Production passes
-/// `crate::bus::global()`; tests inject a private bus.
+/// the run's bus; its consumer reports Completed/Failed. Production passes
+/// `state.bus`; tests inject a private bus.
 pub(crate) struct ToolNotices<'a> {
     pub bus: &'a crate::bus::Bus,
     pub runbook_name: String,
@@ -339,8 +339,8 @@ impl SpawnNotices for ToolNotices<'_> {
     }
 }
 
-/// The tool's chat consumer: publishes on the global bus. Production passes
-/// `crate::bus::global()`; tests inject a private bus.
+/// The tool's chat consumer: publishes on the run's bus. Production passes
+/// `state.bus`; tests inject a private bus.
 pub(crate) struct ChatSpawnNotices<'a> {
     pub bus: &'a crate::bus::Bus,
     pub runbook_name: String,

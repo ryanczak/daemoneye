@@ -371,11 +371,13 @@ pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
     let shutdown: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
 
     let sessions: SessionStore = SessionStore::new();
-    crate::daemon::notice_sinks::replay_alert_registry(crate::webhook::alert_registry());
+    let alerts = crate::webhook::AlertRegistry::new();
+    crate::daemon::notice_sinks::replay_alert_registry(&alerts);
     let bus = Arc::new(crate::bus::Bus::new());
     crate::daemon::notice_sinks::register_default_sinks(
         &bus,
         sessions.clone(),
+        alerts.clone(),
         crate::daemon::notice_sinks::default_routes(crate::bus::Severity::Warning),
     );
 
@@ -394,7 +396,7 @@ pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
         shells,
         schedule_store,
         bus,
-        crate::webhook::alert_registry().clone(),
+        alerts,
         crate::daemon::stats::global().clone(),
         started_at,
     );

@@ -20,17 +20,17 @@ where
     Ok(())
 }
 
-/// Answer `Request::AlertList` with the current active-alert snapshot (M37
+/// Answer `Request::AlertList` with the state's active-alert snapshot (M37
 /// phase 01). Worst severity first, TTL-pruned — the same ordering the
 /// presence pushes carry.
-pub async fn handle_alert_list<W>(tx: &mut W) -> Result<()>
+pub async fn handle_alert_list<W>(tx: &mut W, state: &crate::daemon::DaemonState) -> Result<()>
 where
     W: tokio::io::AsyncWriteExt + Unpin,
 {
     send_response_split(
         tx,
         Response::AlertState {
-            alerts: crate::webhook::active_alerts_snapshot(),
+            alerts: state.alerts.snapshot(),
         },
     )
     .await?;
@@ -585,7 +585,7 @@ mod tests {
             shells: Default::default(),
             schedules: state.schedules.clone(),
             bus: state.bus.clone(),
-            alerts: crate::webhook::alert_registry().clone(),
+            alerts: state.alerts.clone(),
             metrics: state.metrics.clone(),
             counters: std::sync::Mutex::new(crate::daemon::counters::CountersTracker::default()),
             started_at: state.started_at - std::time::Duration::from_secs(5),
