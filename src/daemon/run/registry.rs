@@ -53,5 +53,8 @@ mod tests {
 
         drop(_cancel_guard);
         drop(_active_guard);
+        assert_eq!(a.run_for_session(session), None);
+        assert!(!a.cancel_run(&run_id, CancelReason::UserStop));
+        assert_eq!(a.take_cancel_door(&run_id), None);
     }
 }

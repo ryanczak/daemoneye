@@ -1,7 +1,7 @@
 # Phase 08d — run-registry: one `RunRegistry` owns the four run maps; the free functions delegate to it; `DaemonState.runs`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress (bounced on [bug-08d-1](bugs/bug-08d-1.md))
+**Status:** done
 **Drafted:** 2026-11-30
 **Depends on:** phase 08c3 (done)
 **Estimated diff:** about ±250 lines in `src/daemon/run/`, plus the
@@ -506,3 +506,35 @@ kill: (-3545659): No such process
   - The free `register_run`/`cancel_run` doc comments gained "on the
     process-wide registry".
   - Neither deviation was logged before the edit. Both are harmless.
+
+### Update — 2026-11-30 (takeover: bug-08d-1)
+
+The architect took this over, because the fix is only test assertions. The
+fix and both mutation reds are recorded in
+[bug-08d-1](bugs/bug-08d-1.md). No production code changed.
+
+Gates on the final tree:
+- `cargo fmt --all -- --check`: clean.
+- `cargo build`: Finished.
+- `cargo clippy --all-targets --all-features -- -D warnings`: Finished.
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+
+```
+test result: ok. 3295 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 140.26s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.46s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.66s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+### Update — 2026-11-30 (complete)
+
+Done. bug-08d-1 was fixed by architect takeover, and the approval is
+recorded as `escalated`.

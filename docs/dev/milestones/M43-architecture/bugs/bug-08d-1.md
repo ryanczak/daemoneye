@@ -1,7 +1,7 @@
 # Bug 1 on phase-08d: `two_run_registries_do_not_share_runs` never checks that dropping A's guards empties A, so a guard that drops from the global passes every test
 
 **Severity:** major
-**Status:** open
+**Status:** fixed
 **Filed:** 2026-11-30
 
 ## What's wrong
@@ -74,3 +74,25 @@ showed it failing for a broken drop.
       prints nothing.
 - [ ] `two_run_registries_do_not_share_runs` passes, and the four gates
       pass with lib still at **3295**.
+
+## Fix — 2026-11-30 (architect takeover)
+
+`two_run_registries_do_not_share_runs` now asserts three things after
+both of A's guards drop:
+- `a.run_for_session(session)` is `None`;
+- `a.cancel_run(&run_id, UserStop)` is `false`;
+- `a.take_cancel_door(&run_id)` is `None`. `cancel_session` set the
+  `Chat` mark, and `ActiveRunGuard` must clear it from its own
+  registry.
+
+The check grep prints `2`. Two mutations, one per guard, each changing
+`self.registry` to `super::registry::global()` in the guard's `drop`:
+
+- `RunCancelGuard::drop`: `panicked at src/daemon/run/registry.rs:57:9`
+  (the `cancel_run` assertion), `test result: FAILED. 0 passed; 1 failed`.
+- `ActiveRunGuard::drop`: `panicked at src/daemon/run/registry.rs:56:9`
+  (the `run_for_session` assertion), `test result: FAILED. 0 passed; 1 failed`.
+
+Both mutations were restored, and
+`git diff -- src/daemon/run/active.rs src/daemon/run/cancel.rs` printed
+nothing. Restored run: `test result: ok. 1 passed; 0 failed`.
