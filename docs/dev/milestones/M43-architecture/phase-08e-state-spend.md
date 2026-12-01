@@ -1,7 +1,7 @@
 # Phase 08e — state-spend: the day's spend ledger becomes `DaemonState.spend`; the spend free functions become test-only
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-30
 **Depends on:** phase 08d2 (done)
 **Estimated diff:** about ±300 lines. It is mostly one added parameter,
@@ -367,3 +367,157 @@ is 45, isolation is 13. No failures; the flaky-root test did not fail.
   `#[cfg(test)]` as the spec's grep prescribes; `LEDGER` itself is
   `pub(crate)`.
 - Files touched outside the closed list: none.
+
+### Update — 2026-12-01 05:52 (complete, server-authored)
+
+**Summary:** Phase 08e is implemented and committed (`12975bf4`, 24 files, +451/−142). `SpendLedger` now owns the ledger mutex with the four former free-function bodies moved verbatim into methods (lock-held seed → write → add order untouched, bug-05-1/06-1); `run_daemon` builds one into `DaemonState.spend`, and every cost gate, cost record (`CostCall.spend`), and the `status` report read the ledger they are handed. `LEDGER` and `spent_today`/`record_under_lock`/`record`/`cost_gate` are `#[cfg(test)]` delegations to a test static, `TestSpendGuard::set` takes the ledger to pin, and the new `two_spend_ledgers_do_not_share_spend` test went red (`E0599: no method named 'record'`) before green. All four gates pass on the final tree: fmt clean, `cargo build` clean, clippy `-D warnings` clean, and `cargo test` shows **3296 lib passed (0 failed)**, integration 45, isolation 13 — evidence quoted in the phase's `(end-to-end verification)` Update Log entry.
+
+**Notes for review:**
+- `#[allow(clippy::too_many_arguments)]` added to `record_model_call`, `record_ghost_turn_cost`, and `apply_turn_compaction_ladder` (each crossed clippy's 7-arg limit by exactly one); rationale in the Update Log notes entry.
+- Mid-run the E0425 "configured out" errors were initially misread as a blocker and logged as one; reclassified immediately as the phase's expected intermediate state and the threading proceeded — the blocker entry remains in the log as an accurate record of that detour.
+- The `cost.rs` ledger test reads the same `spend::LEDGER` it feeds (before/after on one ledger) rather than pinning with `TestSpendGuard`; no assertions changed anywhere.
+- Docs updated per spec: design note §2 LEDGER mention annotated, `NEXT.md` phase row to in-progress, README 08e row to in-progress; `CLAUDE.md` grep found no `spent_today`/`LEDGER` mention, so no rewording was needed.
+- Status left at `in-progress` per the lifecycle split; no `(complete)` entry written.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+TEST
+is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test daemon_boots_in_throwaway_root ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test config_contains_webhook_and_stub_url ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test default_server_unchanged ... ok
+test daemon_webhook_returns_200 ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+
+running 10 tests
+test a_cycle_inside_the_knowledge_unit_is_allowed ... ok
+test a_downward_edge_is_fine ... ok
+test a_cycle_in_one_layer_is_a_violation ... ok
+test a_cycle_through_another_module_is_a_violation ... ok
+test an_upward_edge_is_a_violation ... ok
+test skips_cfg_test_items ... ok
+test extracts_paths_use_groups_and_macro_bodies ... ok
+test every_top_level_module_has_a_layer ... ok
+test every_allowlisted_edge_is_still_a_violation ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.68s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-070561cf21b2a77a)
+kill: (3746482): No such process
+kill: (-3747218): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-8bd32caba60da064)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-689d3f60bb713f9e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f11e8c67dace52d2)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-e4c491d9b34c284f)
+     Running tests/integration.rs (target/debug/deps/integration-4b8140497747dc3e)
+     Running tests/isolation.rs (target/debug/deps/isolation-edbbbe1c5ec17f64)
+     Running tests/layering.rs (target/debug/deps/layering-fee64fa8ceef3747)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-62448b67354428c3)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-aeb2d69deed5a09b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/design/m43-daemon-state.md` — +1 -1
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/README.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/phase-08e-state-spend.md` — +132 -1
+- `src/cost.rs` — +11 -7
+- `src/daemon/auto_name.rs` — +3 -3
+- `src/daemon/briefing.rs` — +5 -4
+- `src/daemon/context/background.rs` — +40 -15
+- `src/daemon/context/epoch_extract.rs` — +2 -1
+- `src/daemon/context/epochs.rs` — +23 -10
+- `src/daemon/digest.rs` — +12 -4
+- `src/daemon/ghost/turn.rs` — +11 -1
+- `src/daemon/ghost/turn_helpers.rs` — +18 -4
+- `src/daemon/scheduled.rs` — +6 -4
+- `src/daemon/scheduled_tests.rs` — +1 -1
+- `src/daemon/server/ask.rs` — +1 -0
+- `src/daemon/server/ask_helpers.rs` — +5 -1
+- `src/daemon/server/handlers.rs` — +5 -2
+- `src/daemon/spend.rs` — +134 -75
+- `src/daemon/startup.rs` — +1 -0
+- `src/daemon/state.rs` — +4 -0
+- `src/daemon/stream/conversation_helpers.rs` — +8 -3
+- `src/daemon/stream.rs` — +13 -0
+- `src/webhook/process.rs` — +13 -3
+
+**Commit:** 12975bf4995640b9480ce74e8d1738bfb738d4c1
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
