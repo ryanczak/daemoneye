@@ -1,7 +1,7 @@
 # Phase 08e2 — state-sandboxes: the sandbox maps become `DaemonState.sandboxes`; the statics become test-only
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-30
 **Depends on:** phase 08e (done)
 **Estimated diff:** about ±200 lines across `src/daemon/executor/`,
@@ -517,3 +517,79 @@ kill: (-3911209): No such process
 **Commit:** 91c6bb292da76f5699264459d6f3b3ec813dd567
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-30
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** (1) two production files outside the closed list
+  were edited without the required Update Log note, and the log says
+  "No other out-of-list file was edited": `src/daemon/executor/route.rs`
+  (`SessionCtx::new` gains `sandboxes`) and
+  `src/daemon/executor/ghost_exec.rs` (destructures `sandboxes` from the
+  `SessionCtx` and passes it to `run_ghost_sandbox_branch`). Both edits
+  are the mechanical cascade the compiler names and are correct; the
+  Facts' map missed both. Inline test literals in `dispatch_files.rs`,
+  `dispatch_foreground.rs`, `dispatch_open_shell.rs`,
+  `dispatch_send_input.rs`, `mod.rs` and `ghost_exec.rs` are tests
+  `cargo build --all-targets` names. (2) Those `SessionCtx` test literals
+  pass a fresh `&SandboxState::default()`, not `test_sandboxes()` as the
+  Facts said; none of those tests reads `created()` / `last_used()` or
+  reaches a sandbox function with `[sandbox] enabled`, so nothing they
+  observe changed. (3) One assertion was reshaped, not changed:
+  `Some(&9999)` became `.copied()` / `Some(9999)` in
+  `reap_skips_a_sandbox_restamped_before_its_teardown`. (4) The two
+  CLAUDE.md rows gained more than the "process-wide" rule asked (neither
+  said "process-wide"); the text is accurate except "the old statics are
+  `#[cfg(test)]`" (they were replaced by one `#[cfg(test)]`
+  `TEST_SANDBOXES`). (5) `run_script_job` took one logged
+  `#[allow(clippy::too_many_arguments)]`, as the spec permits. None
+  bounced.
+- **Calibration:** a cascade's closed list should name every file that
+  destructures or constructs the context struct being widened
+  (`route.rs`'s `SessionCtx::new`, `ghost_exec.rs`'s destructure); the
+  executor again under-reported out-of-list edits.
+
+**Reviewer re-runs (independent, 2026-11-30):** `cargo fmt --all --
+--check` exit 0; `cargo build` exit 0; `cargo clippy --all-targets
+--all-features -- -D warnings` exit 0; `cargo test` (under `prlimit
+--as=24000000000`) lib 3298 passed / 10 ignored, integration 45 / 2
+ignored, isolation 13 / 1 ignored, layering 10, every other binary ok, no
+failures, no flake this run. Static-gate awk prints `0`; `grep -c 'pub
+sandboxes:' src/daemon/state.rs` prints `1`. `git diff a660aff4 -- tests/`
+is empty (no allowlist line). No new `//` comments; new `.expect(` are
+all in tests.
+
+**One-state probe:** in a throwaway worktree, `SandboxState`'s `Default`
+derive was made `#[cfg_attr(test, derive(Default))]`; a non-test `cargo
+build` failed at exactly `startup.rs:406` (`run_daemon`) and
+`state.rs:117` (`new_for_test_parts`). With `Default` restored and the
+three `new_for_test*` constructors marked `#[deprecated]`, a non-test
+build warned only inside the `state.rs` chain itself: no production code
+calls them. The fields are `pub(super)` and `test_sandboxes()` is
+`#[cfg(test)]`, so production holds one `SandboxState`. Every chain reads
+it from a `DaemonState`: the chat turn and ghost tool batch pass
+`&state.sandboxes` into `SessionCtx::new` (→ `dispatch_background` →
+`start_background_sandboxed` → `ensure_chat_sandbox`; → `ghost_exec` →
+`run_ghost_sandbox_branch` → `ensure_ghost_sandbox`); `run_scheduled_job_inner`
+→ `run_script_job` → `run_script_in_sandbox` / `forget_and_teardown`;
+`trigger_ghost_turn` → `record_ghost_sandbox_egress` (`is_created`) and
+`teardown_ghost_resources` (`teardown_ghost_sandbox`); the hourly sweep →
+`reap_idle_chat_sandboxes(&state.sandboxes, …)`.
+
+**Lock order:** compared with `git show a660aff4:src/daemon/executor/chat_sandbox.rs`.
+`ensure_chat_sandbox` takes `sandboxes.lifecycle` first and holds the
+guard through `ensure_sandbox` and the `last_used` stamp to return;
+`reap_idle_in` takes it per candidate before the stale-stamp check, the
+`in_use` probe, the egress read and `forget_and_teardown`. Same points,
+same awaits. The lock tests hold the lifecycle lock of the same instance
+they pass.
+
+**Mutation:** `is_created` changed to read `test_sandboxes().created`
+(ignoring its argument): `cargo test --lib ghost_sandbox::tests::` →
+`two_sandbox_states_do_not_share_created ... FAILED` (panicked at
+`ghost_sandbox.rs:847`, "the state that inserted the name holds it"),
+`test result: FAILED. 19 passed; 1 failed`. Worktree and target dir
+removed. `CreatedSet` (the guard) clears `created()`, the shared state,
+and every test that takes one passes `test_sandboxes()`.
