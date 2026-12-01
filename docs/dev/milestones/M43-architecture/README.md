@@ -181,9 +181,9 @@ module cycles are broken.
 - **Docs: met.** `AGENTS.md` and `docs/architecture.md` name
   `var/run/daemoneye.sock`. Neither names `notify`, `BUFFER_COUNTER`,
   `[OTHER_SESSIONS]` or `src/tmux/` (phase 01).
-  - One stale path is left: `docs/architecture.md` § 1 still lists
-    `webhook/`, now `daemon/webhook/` (09g). The file is protected, so
-    the PE fixes it.
+  - `docs/architecture.md` § 1.4 listed `webhook/`. It was fixed to
+    `daemon/webhook/` after the close, with the PE's approval
+    (2026-12-01).
 - **Dependencies: met.** `cargo tree -d` shows no `base64` and no `nix`
   duplicate, and `Cargo.toml` has no direct `nix` dependency (phase 02).
 - **Parameters: not met as worded.** The criterion was "no production
@@ -192,10 +192,10 @@ module cycles are broken.
   - Phase 03 took only the audit's Q6 functions, the 22- and
     24-parameter status renderers, and listed every other
     `too_many_arguments` allow as out of scope.
-  - 45 allows remain, and about 40 of them carry no stated reason.
-  - **For the PE:** either accept the criterion as Q6, or carry the
-    rest as a ledger row. Decision 1 ("seams, not line counts") argues
-    against a sweep.
+  - 43 production allows remain, and 39 of them carry no stated
+    reason.
+  - **PE decision (2026-12-01):** the rest are carried as ledger row
+    Q14.
 - **Gates: met.** `cargo test` passes: lib 3301, integration 45,
   isolation 14 and layering 10. `tests/hygiene.rs` and
   `tests/doc_truth.rs` pass, and `2.15.0` is released.
@@ -275,12 +275,11 @@ sign-off).**
 **Carried forward.**
 - **A9, `cli → daemon`:** about 60 references, unscheduled. It is the
   client/runtime split.
-- **The other `too_many_arguments` allows,** if the PE carries them (see
-  Exit criteria).
+- **The other `too_many_arguments` allows:** ledger row Q14 (PE,
+  2026-12-01).
 - **A4b leftover:** an unused `GhostSlot` that drops counts as `Failed`
   in the stats.
 - **The gate's alias blind spot** (Calibration 5).
-- **`docs/architecture.md`'s `webhook/` path,** for the PE.
 - **Small doc nits:**
   - the `apply_capped_tail` doc link;
   - an extra `///` on `run_reload`;

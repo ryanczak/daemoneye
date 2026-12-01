@@ -166,7 +166,8 @@ runtime via `/model`.
   `header.rs` (artifact frontmatter / comment-header injection).
 - **`agents/`** — named agents: config CRUD, `ToolPolicy` (allow/deny tool
   lists), and the mailbox for agent-to-agent delegation.
-- **`webhook/`** (`server.rs`, `process.rs`) — axum 0.8 HTTP alert ingestion
+- **`daemon/webhook/`** (`server.rs`, `process.rs`; `crate::webhook` is an
+  alias since M43) — axum 0.8 HTTP alert ingestion
   (Alertmanager / Grafana / generic), dedup, masking, and AI-watchdog routing
   into ghost shells.
 

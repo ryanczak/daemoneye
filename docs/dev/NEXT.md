@@ -4,7 +4,7 @@
 Knowledge (M45). Neither is scoped against the 2.15.0 tree yet.
 M43 Architecture & debt
 ([`README.md`](milestones/M43-architecture/README.md)) closed 2026-12-01 as
-`2.15.0`. It is not pushed yet.
+`2.15.0`, pushed 2026-12-01.
 M42 Performance & concurrency closed 2026-11-29 as `2.14.0`, pushed.
 
 **Active phase:** none (milestone boundary).
