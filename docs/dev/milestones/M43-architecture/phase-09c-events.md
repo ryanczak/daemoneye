@@ -1,7 +1,7 @@
 # Phase 09c — events: the event log becomes `crate::events` (L1), its paths `crate::paths` (L0)
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress (bounced on [bug-09c-1](bugs/bug-09c-1.md))
+**Status:** done
 **Drafted:** 2026-12-01
 **Depends on:** phase 09b3 (done)
 **Estimated diff:** about ±550 lines, mostly moved
@@ -605,3 +605,39 @@ kill: (-4177243): No such process
     entry.
   - `memory::index` no longer re-exports `IndexWriter`. It is
     `pub(crate)`-reachable only, so nothing breaks.
+
+### Update — 2026-12-01 (takeover: bug-09c-1)
+
+The architect took this over. `log_event` now uses the installed
+sink. A new isolation test boots the real daemon and checks that
+`events_map` is filled. The red and green runs are in
+[bug-09c-1](bugs/bug-09c-1.md).
+
+Gates on the final tree:
+- `cargo fmt --all -- --check`: clean.
+- `cargo build`: Finished.
+- `cargo clippy --all-targets --all-features -- -D warnings`: Finished.
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+
+```
+test result: ok. 3299 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.56s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.46s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.42s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.70s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Lib is 3299, isolation 14 (13 plus the bug's test), integration 45 and
+layering 10.
+
+### Update — 2026-12-01 (complete)
+
+Done. bug-09c-1 was fixed by architect takeover, and the approval is
+recorded as `escalated`.

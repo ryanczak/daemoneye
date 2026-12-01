@@ -1,6 +1,6 @@
 //! The structured event log (`log_event` and friends) as its own L1 module,
 //! re-exported from the daemon's `utils`. The index step goes through a one-slot
-//! sink that `main` installs (`memory::index::index_event`).
+//! sink that `main` installs (`cli::index_event_sink`).
 
 /// Write a structured JSONL event record to a dated segment file under
 /// `~/.daemoneye/var/log/events/events-YYYYMMDD.jsonl`.
@@ -12,7 +12,10 @@
 ///
 /// Errors are silently discarded — logging must never crash the daemon.
 pub fn log_event(event: &str, fields: serde_json::Value) {
-    log_event_via(default_sink(), event, fields);
+    let installed = INDEX_SINK
+        .get()
+        .map(|sink| sink as &dyn Fn(EventIndexEntry));
+    log_event_via(installed.or_else(default_sink), event, fields);
 }
 
 /// `log_event` through an explicit sink: `Some` hands the index entry to that
@@ -99,9 +102,9 @@ pub(crate) fn log_event_via(
             }
             let after = f.stream_position().ok().unwrap_or(0);
             if wrote && after >= line.len() as u64 {
-                // Best-effort index the event. With the sink installed this
-                // hands the entry to it and returns at once; inline (CLI,
-                // tests) it indexes on this thread, as before.
+                // Best-effort index the event: hand the entry to the sink,
+                // which submits it to the daemon's background writer or, with
+                // none installed (CLI, tests), indexes it on this thread.
                 let body = crate::util::json_to_readable(line.trim_end());
                 let offset = after - line.len() as u64;
                 let entry = EventIndexEntry {

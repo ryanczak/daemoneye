@@ -281,6 +281,42 @@ async fn daemon_webhook_returns_200() {
     );
 }
 
+/// A real daemon indexes the events it logs: `main` installs the event-index
+/// sink, and `log_event` hands every entry to it (M43 09c, bug-09c-1).
+#[tokio::test]
+async fn a_daemon_indexes_the_events_it_logs() {
+    if !tmux_available() {
+        eprintln!("SKIP: tmux not available");
+        return;
+    }
+
+    let mut env = IsolatedEnv::new();
+    env.set_stub_response("ok".to_string());
+    env.start_stub().await;
+    env.start_daemon("de-test-event-index");
+
+    let body = serde_json::json!({
+        "alerts": [{
+            "status": "firing",
+            "alertname": "event-index-alert",
+            "labels": {}
+        }]
+    });
+    let (status, _body_text) = env.post_webhook(&body).await;
+    assert_eq!(status, 200, "webhook POST returned status {status}");
+    env.stop_daemon();
+
+    let db = env.root().join(".daemoneye/var/index/memory.db");
+    let conn = rusqlite::Connection::open(&db).expect("open the memory index");
+    let rows: i64 = conn
+        .query_row("SELECT count(*) FROM events_map", [], |r| r.get(0))
+        .expect("events_map exists: the daemon indexed its events");
+    assert!(
+        rows >= 1,
+        "no event was indexed: events_map has {rows} rows"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // M6 Phase 06b: Webhook → Ghost End-to-End
 // ---------------------------------------------------------------------------

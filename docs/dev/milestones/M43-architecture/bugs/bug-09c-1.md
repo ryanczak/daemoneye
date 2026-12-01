@@ -1,7 +1,7 @@
 # Bug 1 on phase-09c: `log_event` never reads the installed index sink, so no process indexes its events
 
 **Severity:** blocker
-**Status:** open
+**Status:** fixed
 **Filed:** 2026-12-01
 
 ## What's wrong
@@ -83,3 +83,23 @@ unconditionally, instead of the installed sink.
       `#[cfg(test)]` fallback applies only when none is installed.
 - [ ] All four gates pass. Lib stays **3299**; isolation goes from 13
       to **14**; integration 45; layering 10.
+
+## Fix — 2026-12-01 (architect takeover)
+
+- `log_event` now reads `INDEX_SINK` first and falls back to
+  `default_sink()` only when nothing is installed:
+  `INDEX_SINK.get().map(|sink| sink as &dyn Fn(EventIndexEntry))`, then
+  `.or_else(default_sink)`.
+- The new test `a_daemon_indexes_the_events_it_logs` in `tests/isolation.rs`:
+  - **Red**, before the fix:
+    `panicked at tests/isolation.rs:313:10` ("events_map exists: the
+    daemon indexed its events"), with
+    `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out`.
+  - **Green**, after it:
+    `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out`.
+- The three minor findings are fixed:
+  - the new `///` comment above `config/load.rs`'s re-export is removed;
+  - `log_event_via`'s moved inline comment now describes the sink, the
+    writer and the inline fallback;
+  - CLAUDE.md and `events.rs`'s `//!` header name the real sink,
+    `cli::index_event_sink`, which calls `memory::index::index_event_entry`.

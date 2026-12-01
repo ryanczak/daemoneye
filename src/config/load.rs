@@ -4,8 +4,6 @@ use std::path::PathBuf;
 use super::seeds::SRE_PROMPT_TOML;
 use super::*;
 
-/// `~/.daemoneye/` and the event-log paths live in `crate::paths` (L0);
-/// they are re-exported here so `crate::config::…` keeps working.
 pub use crate::paths::{
     config_dir, current_event_segment_path, events_dir, events_path, var_log_dir,
 };
