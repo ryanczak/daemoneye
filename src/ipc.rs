@@ -24,6 +24,9 @@ pub use types::*;
 mod bounded;
 pub use bounded::*;
 
+pub mod run;
+pub mod tool_policy;
+
 /// The version of the client↔daemon IPC message set. Bump this when a
 /// `Request`/`Response` change is not backward compatible: a renamed or
 /// retyped field, a new field without `#[serde(default)]`, or a removed

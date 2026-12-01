@@ -30,7 +30,7 @@ pub struct MailboxResult {
     // file — serde round-trips must stay faithful, and the tests assert the
     // read-back value, not just parseability.
     #[serde(default)]
-    pub run: Option<crate::daemon::run::RunResult>,
+    pub run: Option<crate::ipc::run::RunResult>,
 }
 
 /// `~/.daemoneye/agents/<name>/mailbox/`

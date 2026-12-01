@@ -11,8 +11,6 @@
 # goes when that upward edge goes, not when the edge itself is touched.
 
 # 09b — leaf inversions
-edge agents daemon
-edge ipc agents
 
 # 09d — metrics (the stats counters; scheduler's log_event goes in 09c)
 edge runbook daemon

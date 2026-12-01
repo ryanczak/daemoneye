@@ -133,7 +133,7 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It fo
 | `src/cli/` | Terminal rendering, readline input, session-level approval state, chat/ask commands |
 | `src/cli/doctor.rs` | `daemoneye doctor` — one line per readiness check (config, api key, shell, daemon, sandbox, hosts, tmux, glyphs, sudo scripts); exit 1 only on a FAIL; tmux is optional and never fails it. The sudo-scripts row reads `scripts::installed_copies_drift` (M39 04b): WARN on a stale, orphaned or unreadable root-owned copy, never a FAIL |
 | `src/agents/mod.rs` | Named agents: `AgentConfig`, CRUD, validation, `apply_agent_to_ghost_config()` |
-| `src/agents/policy.rs` | `ToolPolicy` — agent-level allow/deny tool lists, `permits()`, `format_tool_restriction_block()` |
+| `src/ipc/tool_policy.rs` (re-exported as `agents::policy`) | `ToolPolicy` — agent-level allow/deny tool lists, `permits()`, `format_tool_restriction_block()` |
 | `src/agents/mailbox.rs` | G5 mailbox: `MailboxResult`, `write_mailbox()`, `read_mailbox()` for agent-to-agent delegation |
 
 ### Session context format

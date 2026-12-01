@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 pub mod mailbox;
-pub mod policy;
+pub use crate::ipc::tool_policy as policy;
 pub use policy::ToolPolicy;
 
 /// Configuration for a named agent executor identity.

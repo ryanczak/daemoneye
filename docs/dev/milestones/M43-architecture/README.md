@@ -87,7 +87,7 @@ module cycles are broken.
 | 09a | [layering-gate](phase-09a-layering-gate.md) — `tests/layering.rs` holds the layer table ([design](../../../design/m43-module-layering.md), PE decisions 2026-11-30) and an allowlist of today's back edges that may only shrink; no code moves. **Runs before 08a** (D6) | A1 | done |
 | 09b | [config-leaves](phase-09b-config-leaves.md) — `ai → config`, `config → cli`, `config → agents`, `config → webhook`, `config ↔ host` | A1 | done |
 | 09b2 | [leaf-moves](phase-09b2-leaf-moves.md) — `daemon → cli`, `memory → search`, `session_store → daemon` | A1 | done        |
-| 09b3 | [ipc-vocabulary](phase-09b3-ipc-vocabulary.md) — `ipc ↔ agents` (`ToolPolicy` → `ipc`), `agents → daemon` (the run vocabulary → `ipc`) | A1 | todo |
+| 09b3 | [ipc-vocabulary](phase-09b3-ipc-vocabulary.md) — `ipc ↔ agents` (`ToolPolicy` → `ipc`), `agents → daemon` (the run vocabulary → `ipc`) | A1 | in-progress |
 | 09c | events — the event log becomes `crate::events` (L0), re-exported from `daemon::utils` | A1 | todo |
 | 09d | metrics — the counters become `crate::metrics` (L0), re-exported from `daemon::stats` (08 D4 (a)) | A1 | todo |
 | 09e | shell-down — `InstanceLock`, `check_peer_identity`, `PromptKind` and the pure `sbx` move below `daemon` | A1 | todo |

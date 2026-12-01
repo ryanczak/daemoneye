@@ -154,7 +154,7 @@ pub struct GhostConfig {
     /// Agent-level tool access policy merged from `AgentConfig.tools`.
     /// Enforced in `execute_tool_call()` before the runbook `GhostPolicy` check.
     #[serde(default)]
-    pub tool_policy: Option<crate::agents::ToolPolicy>,
+    pub tool_policy: Option<crate::ipc::tool_policy::ToolPolicy>,
     /// Delegation depth: 0 = top-level coordinator, 1 = specialist, 2+ = blocked.
     #[serde(default)]
     pub spawn_depth: u8,

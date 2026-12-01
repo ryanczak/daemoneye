@@ -1,7 +1,7 @@
 # Phase 09b3 — ipc-vocabulary: `ToolPolicy` and the run vocabulary move into `ipc`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-30
 **Depends on:** phase 09b2 (done)
 **Estimated diff:** about ±1100 lines, nearly all moved. Two files move
@@ -205,3 +205,69 @@ the Facts give every site.
 ## Update Log
 
 <!-- entries appended below this line -->
+### Update — 2026-12-01 00:18 (started)
+
+Status flipped to `in-progress`; milestone README row updated. Work has begun.
+
+**Task breakdown:**
+1. Edit 1: delete the two allowlist lines (`edge agents daemon`, `edge ipc agents`) from `tests/layering_allowlist.txt`; run `cargo test --test layering` to record the remaining references as a checklist.
+2. Move 1: `git mv src/agents/policy.rs src/ipc/tool_policy.rs`; add `pub mod tool_policy;` to `src/ipc.rs`; repoint `ipc_types.rs` to `crate::ipc::tool_policy::ToolPolicy`; alias `pub mod policy;` → `pub use crate::ipc::tool_policy as policy;` in `src/agents/mod.rs`. `cargo build`.
+3. Move 2: write `src/ipc/run.rs` as a byte-for-byte copy of the leading part of `src/daemon/run/mod.rs` (through the `#[cfg(test)] mod tests` block, with `mod result;` → re-export of `result::{…}`); read `daemon/run/mod.rs` in ≤200-line chunks for the copy.
+4. `git mv src/daemon/run/result.rs src/ipc/run/result.rs`; cut `src/daemon/run/mod.rs` down to a one-line `//!` header, its `mod …;` declarations (minus `mod result;`), and its `pub use` lines with the `result::` line replaced by the re-export from `crate::ipc::run::{…}`. Verify the copy with `git show HEAD:src/daemon/run/mod.rs | head -n <N> | diff - <(head -n <N> src/ipc/run.rs)`. `cargo build`.
+5. Point `src/agents/mailbox.rs` at `crate::ipc::run::RunResult`.
+6. Docs: `CLAUDE.md` policy row path change + "(re-exported as `agents::policy`)"; check run rows via `git grep`; `docs/dev/NEXT.md`; phase doc + milestone README rows are server-owned beyond this entry's start flip.
+7. Acceptance criteria on the final tree; four gate runs in four separate tool calls into an `(evidence)` entry.
+
+### Update — 2026-12-01 00:32 (evidence)
+
+**Acceptance criteria, run once on the final tree:**
+
+- `grep -cE '^edge (agents daemon|ipc agents)$' tests/layering_allowlist.txt` → `0`
+  (grep exits 1 on zero matches; the count printed is `0`).
+- `test -f src/ipc/tool_policy.rs && test -f src/ipc/run.rs && test -f src/ipc/run/result.rs && ! test -f src/agents/policy.rs && ! test -f src/daemon/run/result.rs && echo moved` → `moved`
+- `grep -c 'pub struct RunId\|pub struct Budget\b\|pub struct RunResult' src/ipc/run.rs src/ipc/run/result.rs src/daemon/run/mod.rs` →
+  ```
+  src/ipc/run.rs:2
+  src/ipc/run/result.rs:1
+  src/daemon/run/mod.rs:0
+  ```
+
+**Copy check** (before cutting `daemon/run/mod.rs`; N = 489, the line before `mod active;`):
+
+`git show HEAD:src/daemon/run/mod.rs | head -n 489 | diff - <(head -n 489 src/ipc/run.rs)` → no output (`IDENTICAL`).
+
+**Gates — four separate runs, final tree:**
+
+`cargo fmt --all -- --check` → no output, exit 0.
+
+`cargo build`:
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.13s
+```
+(zero warnings; earlier full build `21.66s`, also zero warnings)
+
+`cargo clippy --all-targets --all-features -- -D warnings`:
+```
+    Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 28.23s
+```
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3298 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 138.76s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.44s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.28s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.63s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Lib count 3298 — unchanged from 09b2. Integration 45, isolation 13,
+layering 10, all passing. No failures, no panics.
+

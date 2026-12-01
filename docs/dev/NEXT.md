@@ -11,7 +11,7 @@ M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
 **Active phase:** M43 phase 09b3, ipc-vocabulary
 ([`phase-09b3-ipc-vocabulary.md`](milestones/M43-architecture/phase-09b3-ipc-vocabulary.md)),
-todo.
+in-progress.
 Phase 09b2, leaf-moves
 ([`phase-09b2-leaf-moves.md`](milestones/M43-architecture/phase-09b2-leaf-moves.md)),
 is done (approved_first_try).
