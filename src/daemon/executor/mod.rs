@@ -49,6 +49,7 @@ pub struct SessionCtx<'a> {
     pub session_id: Option<&'a str>,
     pub sessions: &'a SessionStore,
     pub shells: &'a crate::shell::ShellRegistry,
+    pub bus: &'a Arc<crate::bus::Bus>,
 }
 
 /// Ghost shell policy context.
@@ -1170,6 +1171,7 @@ mod tests {
                 session_id: Some("sess-a"),
                 sessions: &store,
                 shells: &reg,
+                bus: crate::bus::global(),
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
@@ -1228,6 +1230,7 @@ mod tests {
                 session_id: Some("sess-a"),
                 sessions: &store,
                 shells: &reg,
+                bus: crate::bus::global(),
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )

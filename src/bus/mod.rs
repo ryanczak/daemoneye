@@ -18,7 +18,9 @@
 //! **Never publish while holding the `SessionStore`.** The inline history
 //! sink takes that lock; `publish` panics when called with it held.
 
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+#[cfg(test)]
+use std::sync::OnceLock;
+use std::sync::{Arc, Condvar, Mutex};
 
 use serde_json::json;
 
@@ -344,13 +346,16 @@ impl Default for Bus {
     }
 }
 
-/// The process-wide bus.
+/// The bus the unit tests share; the daemon's lives in `DaemonState.bus`.
+#[cfg(test)]
 pub fn global() -> &'static Arc<Bus> {
     static BUS: OnceLock<Arc<Bus>> = OnceLock::new();
     BUS.get_or_init(|| Arc::new(Bus::new()))
 }
 
-/// Publish onto [`global`].
+/// Publish onto [`global`]. Test-only; the daemon publishes on
+/// `DaemonState.bus`.
+#[cfg(test)]
 pub fn publish(notice: Notice) -> Arc<Notice> {
     global().publish(notice)
 }

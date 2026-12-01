@@ -65,6 +65,7 @@ where
         session_id,
         sessions,
         shells,
+        bus,
     } = ctx;
     let GhostCtx {
         policy: initial_policy,
@@ -104,7 +105,7 @@ where
         && let Some(script_name) = resolved_sudo_script_name(ghost_policy, cmd)
         && let Some(notice) = local_copy_drift_notice(&script_name)
     {
-        crate::bus::publish(notice);
+        bus.publish(notice);
     }
 
     let cmd_id = match prompt_and_await_approval(
@@ -306,6 +307,7 @@ mod tests {
                 session_id,
                 sessions,
                 shells: crate::shell::registry(),
+                bus: crate::bus::global(),
             },
             GhostCtx {
                 policy: ghost_policy,
@@ -427,6 +429,7 @@ mod refusal_gate_tests {
             session_id: Some(session_id),
             sessions,
             shells: crate::shell::registry(),
+            bus: crate::bus::global(),
         };
         let ghost_ctx = GhostCtx {
             policy: Some(policy),

@@ -429,9 +429,10 @@ fn check_tool_call_budgets(
 fn spawn_chat_ghost_session(ctx: &ConversationLoopCtx<'_>, ghost_sid: String, ghost_rb: String) {
     let ghost_state = ctx.state.clone();
     let ghost_config = ctx.config.clone();
+    let ghost_bus = ctx.state.bus.clone();
     tokio::spawn(async move {
         let notices = spawn::ChatSpawnNotices {
-            bus: crate::bus::global(),
+            bus: &ghost_bus,
             runbook_name: ghost_rb,
         };
         let _ = spawn::run_turn(&ghost_sid, &ghost_state, &ghost_config, &notices).await;
@@ -477,6 +478,7 @@ where
                 ctx.session_id.as_deref(),
                 &ctx.state.sessions,
                 &ctx.state.shells,
+                &ctx.state.bus,
             ),
             &ctx.state.schedules,
         )

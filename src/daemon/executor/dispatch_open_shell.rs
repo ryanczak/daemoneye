@@ -169,6 +169,7 @@ pub(super) mod harness {
                 session_id: Some(session_id),
                 sessions: store,
                 shells: reg,
+                bus: crate::bus::global(),
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )

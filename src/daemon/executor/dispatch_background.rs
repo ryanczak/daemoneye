@@ -19,7 +19,7 @@ where
         session_id,
         sessions,
         shells,
-        ..
+        bus,
     } = ctx;
     let id = &call.id;
     match &call.kind {
@@ -49,7 +49,7 @@ where
                     Err(outcome) => return Ok(outcome),
                     Ok(cmd_id) => {
                         return start_approved(
-                            id, cmd, cmd_id, session_id, sessions, shells, client,
+                            id, cmd, cmd_id, session_id, sessions, shells, bus, client,
                         )
                         .await;
                     }
@@ -83,6 +83,7 @@ where
 /// The approved start: the owner, the chat sandbox or the plain dedicated
 /// shell, then the dispatch reply and the completion watcher, or the
 /// start-error reply.
+#[allow(clippy::too_many_arguments)]
 async fn start_approved<C>(
     id: &str,
     cmd: &str,
@@ -90,6 +91,7 @@ async fn start_approved<C>(
     session_id: Option<&str>,
     sessions: &SessionStore,
     shells: &crate::shell::ShellRegistry,
+    bus: &Arc<crate::bus::Bus>,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -142,8 +144,9 @@ where
             if sandboxed {
                 let close_owner = owner.clone();
                 let close_reg = shells.clone();
+                let close_bus = bus.clone();
                 tokio::spawn(bg_shell::await_notify_and_close(
-                    crate::bus::global().clone(),
+                    close_bus,
                     sessions.clone(),
                     session_id.map(|s| s.to_string()).unwrap_or_default(),
                     cmd.to_string(),
@@ -161,8 +164,9 @@ where
                     },
                 ));
             } else {
+                let bg_bus = bus.clone();
                 tokio::spawn(bg_shell::await_and_notify(
-                    crate::bus::global().clone(),
+                    bg_bus,
                     sessions.clone(),
                     session_id.map(|s| s.to_string()).unwrap_or_default(),
                     cmd.to_string(),

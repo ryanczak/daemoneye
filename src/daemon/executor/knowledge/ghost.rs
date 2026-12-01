@@ -163,12 +163,13 @@ pub async fn spawn_ghost(
     caller_policy: Option<&crate::daemon::policy::GhostPolicy>,
     caller_tool_policy: Option<&crate::agents::ToolPolicy>,
     sessions: &SessionStore,
+    bus: &crate::bus::Bus,
     spawn_depth: u8,
     parent_job_id: Option<&str>,
 ) -> anyhow::Result<ToolCallOutcome> {
     let spawn_config = crate::config::current();
     let notices = spawn::ToolNotices {
-        bus: crate::bus::global(),
+        bus,
         runbook_name: runbook.to_string(),
         job_id: String::new(),
     };
@@ -252,6 +253,7 @@ pub async fn spawn_ghost(
         rb.name.clone(),
         agent_name,
         slot,
+        bus,
     )
     .await
 }
@@ -268,6 +270,7 @@ async fn start_spawn_session(
     rb_name: String,
     agent_name: Option<&str>,
     slot: crate::daemon::stats::GhostSlot,
+    bus: &crate::bus::Bus,
 ) -> anyhow::Result<ToolCallOutcome> {
     let trigger = if ghost_config.parent_job_id.is_some() {
         crate::daemon::GhostTrigger::Delegated
@@ -298,7 +301,7 @@ async fn start_spawn_session(
         }
     });
     let notices = spawn::ToolNotices {
-        bus: crate::bus::global(),
+        bus,
         runbook_name: rb_name.clone(),
         job_id: job_id.clone(),
     };
@@ -676,6 +679,7 @@ mod ghost_host_tests {
                 None,
                 None,
                 &sessions,
+                crate::bus::global(),
                 0,
                 None,
             ))
@@ -740,6 +744,7 @@ mod ghost_host_tests {
                 Some(&caller),
                 None,
                 &sessions,
+                crate::bus::global(),
                 0,
                 None,
             ))
@@ -804,6 +809,7 @@ mod ghost_host_tests {
                 Some(&caller),
                 None,
                 &sessions,
+                crate::bus::global(),
                 0,
                 None,
             ))
@@ -841,7 +847,16 @@ mod ghost_host_tests {
             .expect("build runtime");
         let outcome = rt
             .block_on(crate::daemon::executor::knowledge::spawn_ghost(
-                "rb07-one", "task", None, None, None, None, &sessions, 0, None,
+                "rb07-one",
+                "task",
+                None,
+                None,
+                None,
+                None,
+                &sessions,
+                crate::bus::global(),
+                0,
+                None,
             ))
             .expect("spawn_ghost");
         let crate::daemon::executor::ToolCallOutcome::SpawnGhostSession { job_id, .. } = outcome

@@ -167,7 +167,11 @@ const PROGRAM_PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 /// lock held (a 1 s timeout each, as `refresh_programs` does; a
 /// non-`Programs` reply or an error is `None`), then publish what
 /// [`collect_notices`] returns.
-async fn program_notices_tick(reg: &ShellRegistry, watcher: &mut ProgramWatcher) {
+async fn program_notices_tick(
+    reg: &ShellRegistry,
+    bus: &Arc<crate::bus::Bus>,
+    watcher: &mut ProgramWatcher,
+) {
     let targets: Vec<(String, Owner, std::path::PathBuf)> = with_shells(reg, |store| {
         store
             .values()
@@ -194,19 +198,19 @@ async fn program_notices_tick(reg: &ShellRegistry, watcher: &mut ProgramWatcher)
         .await
     };
     for notice in collect_notices(watcher, probed) {
-        crate::bus::publish(notice);
+        bus.publish(notice);
     }
 }
 
 /// The 2 s `Shell`-notice tick (M38 phase 06), supervised like the daemon's
 /// other background loops. Its own loop owns one [`ProgramWatcher`].
-async fn program_notices_loop(reg: crate::shell::ShellRegistry) {
+async fn program_notices_loop(reg: crate::shell::ShellRegistry, bus: Arc<crate::bus::Bus>) {
     let mut watcher = ProgramWatcher::default();
     let mut tick = tokio::time::interval(Duration::from_secs(2));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
-        program_notices_tick(&reg, &mut watcher).await;
+        program_notices_tick(&reg, &bus, &mut watcher).await;
     }
 }
 
@@ -216,11 +220,12 @@ async fn program_notices_loop(reg: crate::shell::ShellRegistry) {
 pub(crate) fn spawn_program_notices_task(
     shutdown: Arc<AtomicBool>,
     shells: crate::shell::ShellRegistry,
+    bus: Arc<crate::bus::Bus>,
 ) {
     tokio::spawn(crate::daemon::supervise(
         "program-notices",
         shutdown,
-        move || program_notices_loop(shells.clone()),
+        move || program_notices_loop(shells.clone(), bus.clone()),
     ));
 }
 

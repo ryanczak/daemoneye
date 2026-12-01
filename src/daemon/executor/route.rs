@@ -9,11 +9,13 @@ impl<'a> SessionCtx<'a> {
         session_id: Option<&'a str>,
         sessions: &'a SessionStore,
         shells: &'a crate::shell::ShellRegistry,
+        bus: &'a Arc<crate::bus::Bus>,
     ) -> Self {
         Self {
             session_id,
             sessions,
             shells,
+            bus,
         }
     }
 }
@@ -65,6 +67,7 @@ where
     let SessionCtx {
         session_id,
         sessions,
+        bus,
         ..
     } = ctx;
     let is_ghost = snap.ghost_policy.is_some();
@@ -86,6 +89,7 @@ where
                 client,
                 session_id,
                 sessions,
+                bus,
                 &snap.ghost_policy,
                 &snap.tool_policy,
                 snap.spawn_depth,

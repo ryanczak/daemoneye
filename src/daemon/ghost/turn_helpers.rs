@@ -462,7 +462,12 @@ pub(super) async fn execute_ghost_tool_batch(
         let outcome = crate::daemon::executor::execute_tool_call(
             call,
             &mut crate::daemon::executor::client::NoClient,
-            crate::daemon::executor::SessionCtx::new(Some(session_id), sessions, &state.shells),
+            crate::daemon::executor::SessionCtx::new(
+                Some(session_id),
+                sessions,
+                &state.shells,
+                &state.bus,
+            ),
             &state.schedules,
         )
         .await?;
@@ -486,7 +491,7 @@ pub(super) async fn execute_ghost_tool_batch(
                 let config2 = config.clone();
                 let nested_state = state.clone();
                 let notices = spawn::NestedSpawnNotices {
-                    bus: crate::bus::global(),
+                    bus: &state.bus,
                     runbook_name,
                     session_id: session_id.to_string(),
                     turn,

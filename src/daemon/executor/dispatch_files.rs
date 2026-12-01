@@ -191,6 +191,7 @@ mod tests {
                     session_id: Some("sess-79"),
                     sessions: &store,
                     shells: crate::shell::registry(),
+                    bus: crate::bus::global(),
                 },
                 &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
             )

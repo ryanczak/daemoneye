@@ -683,6 +683,7 @@ mod approved_path_tests {
                 session_id: Some(sid),
                 sessions: &store,
                 shells: crate::shell::registry(),
+                bus: crate::bus::global(),
             },
             &Arc::new(ScheduleStore::new_empty()),
         )

@@ -224,6 +224,7 @@ mod tests {
                 session_id: Some("sess-03"),
                 sessions: &store,
                 shells: crate::shell::registry(),
+                bus: crate::bus::global(),
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
@@ -289,6 +290,7 @@ mod tests {
                 session_id: Some("sess-03"),
                 sessions: &store,
                 shells: crate::shell::registry(),
+                bus: crate::bus::global(),
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
@@ -374,6 +376,7 @@ mod tests {
                 session_id: Some("sess-03"),
                 sessions: &store,
                 shells: crate::shell::registry(),
+                bus: crate::bus::global(),
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )

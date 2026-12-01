@@ -417,7 +417,7 @@ where
         }
     };
     let notices = spawn::ResumeNotices {
-        bus: crate::bus::global(),
+        bus: &state.bus,
         run_id: id.to_string(),
         runbook_name: plan.runbook.clone(),
     };
@@ -464,15 +464,15 @@ where
         )),
         Response::Ok,
     ];
-    let daemon_state = state.clone();
+    let state2 = state.clone();
     let config = config.clone();
-    let turn_notices = spawn::ResumeNotices {
-        bus: crate::bus::global(),
-        run_id: id.to_string(),
-        runbook_name: plan.runbook.clone(),
-    };
     let turn = async move {
-        let _ = spawn::run_turn(&sid, &daemon_state, &config, &turn_notices).await;
+        let turn_notices = spawn::ResumeNotices {
+            bus: &state2.bus,
+            run_id: id.to_string(),
+            runbook_name: plan.runbook.clone(),
+        };
+        let _ = spawn::run_turn(&sid, &state2, &config, &turn_notices).await;
     };
     reply_then_run(tx, replies, turn).await
 }

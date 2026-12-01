@@ -1,7 +1,7 @@
 # Phase 08c — state-bus: the daemon publishes on `state.bus`; `bus::global()` / `bus::publish()` become test-only
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-30
 **Depends on:** phase 08b2 (done)
 **Estimated diff:** about ±150 lines across `src/daemon/` and `src/bus/mod.rs`
@@ -197,3 +197,81 @@ The Facts list came from the compiler.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-30 15:35 (started)
+
+**Executor:** (stamped by server)
+
+Flipped the phase and the milestone README's 08c row to `in-progress`.
+
+Task breakdown for the Spec:
+1. Edit 1, by turn 3: gate `bus::global()` / `bus::publish()` behind
+   `#[cfg(test)]` in `src/bus/mod.rs` (gate `OnceLock` too), then
+   `cargo build` to enumerate the production sites.
+2. Fix startup (`startup.rs`): build one `Arc<Bus>` before the sinks are
+   registered; register sinks on it; pass it to `DaemonState::new`.
+3. Fix handlers (`server/handlers.rs`) to `&state.bus`.
+4. Fix `stream/conversation_helpers.rs` and `ghost/turn_helpers.rs` to
+   `&state.bus`.
+5. Fix `program_notices.rs` (`spawn_program_notices_task`,
+   `program_notices_loop` take the bus; publish on it) and its call in
+   `startup_tasks.rs`.
+6. Add `pub bus: &'a Arc<Bus>` to `SessionCtx` and a matching
+   `SessionCtx::new` parameter; update the two production callers to
+   pass `&state.bus`.
+7. Fix the five executor sites: `dispatch_background.rs` (two),
+   `ghost_exec.rs`, `knowledge/ghost.rs` (two), threading the bus through
+   `route.rs` and the family dispatcher.
+8. Fix the test `SessionCtx` constructions `cargo build --all-targets`
+   names.
+9. Docs: CLAUDE.md (`src/bus/`, `notice_sinks.rs`,
+   `program_notices.rs` rows), design note § 2 `BUS` line, NEXT.md
+   active-phase status.
+10. Gates: `cargo fmt --all -- --check`, `cargo build`,
+    `cargo clippy --all-targets --all-features -- -D warnings`,
+    `cargo test`; acceptance-criteria greps; evidence entry.
+
+### Update — 2026-11-30 16:06 (evidence)
+
+Acceptance-criteria greps, run once on the final tree:
+
+- `grep -n -B2 'pub fn global()\|pub fn publish(' src/bus/mod.rs | grep -c 'cfg(test)'`
+  → `2`.
+- `grep -n 'bus::global()\|bus::publish(' src/daemon/startup.rs
+  src/daemon/program_notices.rs src/daemon/server/handlers.rs
+  src/daemon/stream/conversation_helpers.rs` → no output (grep exit 1).
+
+Four gates, four separate tool calls, exactly as specified:
+
+`cargo fmt --all -- --check` — exit 0, no output.
+
+`cargo build`:
+```
+   Compiling daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.41s
+```
+
+`cargo clippy --all-targets --all-features -- -D warnings`:
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+```
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3293 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.59s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.42s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.28s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.64s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Lib stays 3293; integration stays 45; isolation stays 13. `tests/layering.rs`
+green (10 passed). No `a_root_edit_on_a_host_answers_the_password_prompt`
+failure to re-run.

@@ -33,10 +33,11 @@ A1). Decision D4 below depends on it.
 - the IPC accept loop;
 - the scheduler, webhook and session-counters tasks.
 
-**Six of those fields are clones of a process-wide global.** `run_daemon`
-fills them from `config::install`, `shell::registry()`, `bus::global()`,
-`webhook::alert_registry()`, `stats::global()` and
-`session::global_presence()`. Each one is an `Arc` around the same
+**Four of those fields are still clones of a process-wide global.** `run_daemon`
+fills them from `config::install`, `webhook::alert_registry()`,
+`stats::global()` and `session::global_presence()` (`shell::registry()`
+and `bus::global()` dropped out: 08b2 and 08c build their own). Each
+one is an `Arc` around the same
 `Mutex`. So in production the global and the field are **one
 instance**, and nothing disagrees at run time.
 
@@ -65,7 +66,7 @@ daemon-side ones, which are kinds A and B below.
 
 | Kind | What | Statics | Production call sites | Proposal |
 |---|---|---|---|---|
-| **A** | **Runtime state that already has a `DaemonState` field** | `config::HANDLE`, `shell::REGISTRY` (production use removed in 08b/08b2; kept `#[cfg(test)]` for the unit tests), `bus::BUS`, `webhook::ACTIVE_ALERTS`, `stats::GLOBAL_METRICS`, `session::CHAT_PRESENCE`, `DAEMON_START` | 28 / 35 / 12 / ~119 / 14 / 9 / 1 | Callers read the field; the static goes (except D3, D4) |
+| **A** | **Runtime state that already has a `DaemonState` field** | `config::HANDLE`, `shell::REGISTRY` (production use removed in 08b/08b2; kept `#[cfg(test)]` for the unit tests), `bus::BUS` (production use removed in 08c; kept `#[cfg(test)]`), `webhook::ACTIVE_ALERTS`, `stats::GLOBAL_METRICS`, `session::CHAT_PRESENCE`, `DAEMON_START` | 28 / 35 / 12 / ~119 / 14 / 9 / 1 | Callers read the field; the static goes (except D3, D4) |
 | **B** | **Runtime state with no field** | `run::{ACTIVE, DOORS}` (active.rs), `run::cancel::REGISTRY`, `run::pause::PAUSES`, `spend::LEDGER`, `ghost_sandbox::CREATED`, `chat_sandbox::{LAST_USED, CHAT_SANDBOX_LIFECYCLE}`, `counters::COUNTERS_TRACKER` | 26 (run) / 9 (spend) / 15 (sandboxes) / 2 | New `DaemonState` fields; the static goes |
 | B′ | Storage-layer state, used by the CLI too | `memory::index::{INDEX_CONN, WRITER}` | 16 | **Stays.** `daemoneye reindex` and other CLI paths open the index without a daemon |
 | **C** | Process-level caches, sequence counters and guards | regex caches (`CMD_RE`, `BG_RE`, `shell::ansi::RE`, `shell_watch::ANSI`), `SEQ`, `PTY_SENTINEL_COUNTER`, `NEXT_TURN_TOKEN`, `PINNED_DIRTY_SEQ`, `DAEMON_HOSTNAME`, `SYS_CONTEXT`/`SYS_COLLECT`, `ready::REPORTER` (the fork pipe), `config::STARTUP_ERROR`, `ai::circuit::CIRCUIT_BREAKERS`, and the thread-local lock-order guards `bus::IN_PUBLISH` and `session::SESSIONS_LOCK_DEPTH` | — | **Stay.** Each is immutable once set, or process-scoped by nature. The two guards must stay thread-local to work |
