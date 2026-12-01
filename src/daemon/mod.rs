@@ -30,7 +30,7 @@ pub mod situational;
 pub mod spend;
 mod startup;
 pub mod state;
-pub mod stats;
+pub use crate::metrics as stats;
 pub mod stream;
 pub mod utils;
 pub use startup::run_daemon;

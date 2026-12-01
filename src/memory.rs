@@ -373,7 +373,7 @@ pub fn update_memory(args: UpdateMemoryArgs<'_>) -> Result<()> {
     let content = format!("{}{}", frontmatter, existing_body);
     std::fs::write(&path, &content)
         .with_context(|| format!("writing updated memory key '{}'", key))?;
-    crate::daemon::stats::inc_memories_created();
+    crate::metrics::inc_memories_created();
     if let Err(e) = crate::memory::index::index_memory_file(key, category, namespace) {
         log::warn!("memory index update failed for '{key}': {e:#}");
     }
@@ -388,7 +388,7 @@ pub fn add_memory(key: &str, value: &str, category: MemoryCategory, namespace: &
         .with_context(|| format!("creating memory dir {}", dir.display()))?;
     let path = dir.join(format!("{}.md", key));
     std::fs::write(&path, value).with_context(|| format!("writing memory key '{}'", key))?;
-    crate::daemon::stats::inc_memories_created();
+    crate::metrics::inc_memories_created();
     if let Err(e) = crate::memory::index::index_memory_file(key, category, namespace) {
         log::warn!("memory index update failed for '{key}': {e:#}");
     }
@@ -400,7 +400,7 @@ pub fn delete_memory(key: &str, category: MemoryCategory, namespace: &str) -> Re
     let path = memory_dir_for_namespace(namespace, &category).join(format!("{}.md", key));
     if path.exists() {
         std::fs::remove_file(&path)?;
-        crate::daemon::stats::inc_memories_deleted();
+        crate::metrics::inc_memories_deleted();
         if let Err(e) = crate::memory::index::remove_from_index(key, category, namespace) {
             log::warn!("memory index delete failed for '{key}': {e:#}");
         }
@@ -413,7 +413,7 @@ pub fn read_memory(key: &str, category: MemoryCategory, namespace: &str) -> Resu
     let path = memory_dir_for_namespace(namespace, &category).join(format!("{}.md", key));
     let val = std::fs::read_to_string(&path)
         .with_context(|| format!("reading memory key '{}' from {}", key, path.display()))?;
-    crate::daemon::stats::inc_memories_recalled();
+    crate::metrics::inc_memories_recalled();
     Ok(val)
 }
 

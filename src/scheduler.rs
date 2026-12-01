@@ -423,7 +423,7 @@ impl ScheduleStore {
             kind,
             crate::util::truncate_chars(&id, 8)
         );
-        crate::daemon::stats::inc_schedules_created();
+        crate::metrics::inc_schedules_created();
         Ok(id)
     }
 
@@ -447,7 +447,7 @@ impl ScheduleStore {
                 name,
                 crate::util::truncate_chars(id, 8)
             );
-            crate::daemon::stats::inc_schedules_deleted();
+            crate::metrics::inc_schedules_deleted();
         }
         Ok(found)
     }

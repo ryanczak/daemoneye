@@ -89,7 +89,7 @@ module cycles are broken.
 | 09b2 | [leaf-moves](phase-09b2-leaf-moves.md) — `daemon → cli`, `memory → search`, `session_store → daemon` | A1 | done        |
 | 09b3 | [ipc-vocabulary](phase-09b3-ipc-vocabulary.md) — `ipc ↔ agents` (`ToolPolicy` → `ipc`), `agents → daemon` (the run vocabulary → `ipc`) | A1 | done        |
 | 09c | [events](phase-09c-events.md) — the event log becomes `crate::events` (L1, D7), its paths `crate::paths` (L0), the index step behind a sink `main` installs; re-exported from `daemon::utils` | A1 | done |
-| 09d | [metrics](phase-09d-metrics.md) — `daemon/stats.rs` becomes `crate::metrics` (L2, D8), aliased as `daemon::stats` (08 D4 (a)) | A1 | todo |
+| 09d | [metrics](phase-09d-metrics.md) — `daemon/stats.rs` becomes `crate::metrics` (L3, D8), aliased as `daemon::stats` (08 D4 (a)) | A1 | done |
 | 09e | shell-down — `InstanceLock`, `check_peer_identity`, `PromptKind` and the pure `sbx` move below `daemon` | A1 | todo |
 | 09f | storage-knots — the `memory → agents` namespace listing, `read_epochs` into `memory`, `archive_file`, `bus`'s lock guard, `cost`'s ledger | A1 | todo |
 | 09g | webhook-under-daemon — `src/webhook/` becomes `src/daemon/webhook/` (D3 (a)); the allowlist is empty | A1 | todo |

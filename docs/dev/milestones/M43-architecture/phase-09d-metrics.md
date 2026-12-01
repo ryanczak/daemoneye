@@ -1,7 +1,7 @@
 # Phase 09d — metrics: `daemon/stats.rs` becomes `crate::metrics` (L2)
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-01
 **Depends on:** phase 09c (done)
 **Estimated diff:** about ±60 lines, plus one whole-file move
@@ -167,3 +167,85 @@ the Facts give every site.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-01 13:51 (started)
+
+Status flipped `todo → in-progress` in this doc and the milestone README's
+09d row.
+
+**Task breakdown:**
+1. Move `src/daemon/stats.rs` → `src/metrics.rs` with `git mv`; add
+   `pub mod metrics;` to `src/lib.rs`; replace `pub mod stats;` in
+   `src/daemon/mod.rs` with `pub use crate::metrics as stats;`; `cargo build`.
+2. In `src/metrics.rs`, retarget `compute_cost_today`'s
+   `crate::daemon::utils::for_each_event_between` →
+   `crate::events::for_each_event_between`; switch the ten caller sites in
+   `src/runbook.rs`, `src/scripts.rs`, `src/scheduler.rs`, `src/memory.rs`
+   to `crate::metrics::…`; `cargo build`.
+3. Add `"metrics"` to `tests/layering.rs`'s `LAYERS` in `transport` (2);
+   run `cargo test --test layering`; delete the three allowlist lines the
+   gate names (`edge runbook daemon`, `edge scheduler daemon`,
+   `edge scripts daemon`); re-run the gate.
+4. CLAUDE.md: annotate `daemon/stats.rs` / `daemon::stats` file mentions
+   per Fact 5. Update `docs/dev/NEXT.md` and this doc / README as needed.
+5. Run each acceptance-criterion command once on the final tree.
+6. Run the four gates in four separate tool calls; write the `(evidence)`
+   Update Log entry; `cargo fmt --all`; commit.
+
+### Update — 2026-12-01 (takeover: hard_fail, no-progress stall)
+
+The executor stalled at turn 113, after 60 read-only calls in a row. By
+then every move and caller switch was in the tree, and the build was
+green. The architect finished the phase:
+
+- **The gate found a layer-2 cycle**,
+  `edge metrics ipc    # cycle: src/metrics.rs:312, …`. `metrics → ipc`
+  (`RecentCommand`) closes the loop `ipc → bus → daemon → metrics`
+  through the allowlisted `bus → daemon` back edge (09f). Fixing it
+  would need a new allowlist line, and the allowlist may never grow. So
+  `metrics` goes in **L3**, beside `config`, rather than L2. Then
+  `metrics → ipc` points down and is not a same-layer edge. Every caller
+  is still above it, in L4 and L5. D8 is amended to match in the design
+  note.
+- The three lines the gate called "not a violation today: remove it"
+  are deleted: `edge runbook daemon`, `edge scheduler daemon` and
+  `edge scripts daemon`. Their now-empty `# 09d` block header is
+  deleted too.
+- The `metrics.rs` diff against the old `stats.rs` is the one
+  `for_each_event_between` path. rustfmt reflowed the closure around it,
+  because the shorter path fits on one line. The closure body is
+  unchanged.
+- CLAUDE.md names `daemon::stats` only as `stats::get_ghosts_active()`,
+  which the alias keeps true, and no row names the file. No edit was
+  needed.
+
+Acceptance:
+- `moved`;
+- the allowlist grep prints `0`;
+- the caller grep prints nothing.
+
+Gates on the final tree:
+- `cargo fmt --all -- --check`: clean.
+- `cargo build`: Finished.
+- `cargo clippy --all-targets --all-features -- -D warnings`: Finished.
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+
+```
+test result: ok. 3299 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.60s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.49s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.23s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.43s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.68s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+### Update — 2026-12-01 (complete)
+
+Done by architect takeover after a `hard_fail`, and recorded as
+`escalated`.

@@ -616,35 +616,31 @@ impl DaemonMetrics {
             std::collections::HashMap::new();
         let mut by_agent: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
 
-        crate::daemon::utils::for_each_event_between(
-            Some(today_start),
-            Some(today_end),
-            &mut |value| {
-                // Only process ai_cost events.
-                if value.get("event").and_then(|v| v.as_str()) != Some("ai_cost") {
-                    return;
-                }
-                // Extract cost.
-                let cost = value
-                    .get("cost")
-                    .and_then(|c| c.get("total_cost_usd"))
-                    .and_then(|c| c.as_f64())
-                    .unwrap_or(0.0);
-                total += cost;
-                let session_id = value
-                    .get("session_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("-")
-                    .to_string();
-                *by_session.entry(session_id).or_insert(0.0) += cost;
-                if let Some(provider) = value.get("provider").and_then(|v| v.as_str()) {
-                    *by_provider.entry(provider.to_string()).or_insert(0.0) += cost;
-                }
-                if let Some(agent) = value.get("agent_name").and_then(|v| v.as_str()) {
-                    *by_agent.entry(agent.to_string()).or_insert(0.0) += cost;
-                }
-            },
-        );
+        crate::events::for_each_event_between(Some(today_start), Some(today_end), &mut |value| {
+            // Only process ai_cost events.
+            if value.get("event").and_then(|v| v.as_str()) != Some("ai_cost") {
+                return;
+            }
+            // Extract cost.
+            let cost = value
+                .get("cost")
+                .and_then(|c| c.get("total_cost_usd"))
+                .and_then(|c| c.as_f64())
+                .unwrap_or(0.0);
+            total += cost;
+            let session_id = value
+                .get("session_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("-")
+                .to_string();
+            *by_session.entry(session_id).or_insert(0.0) += cost;
+            if let Some(provider) = value.get("provider").and_then(|v| v.as_str()) {
+                *by_provider.entry(provider.to_string()).or_insert(0.0) += cost;
+            }
+            if let Some(agent) = value.get("agent_name").and_then(|v| v.as_str()) {
+                *by_agent.entry(agent.to_string()).or_insert(0.0) += cost;
+            }
+        });
 
         let mut session_costs: Vec<(String, f64)> = by_session.into_iter().collect();
         session_costs.sort_by(|a, b| a.0.cmp(&b.0));

@@ -12,6 +12,7 @@ pub mod daemon;
 pub mod events;
 pub mod host;
 pub mod ipc;
+pub mod metrics;
 pub mod paths;
 pub mod process;
 pub mod scheduler;

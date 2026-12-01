@@ -234,7 +234,7 @@ pub fn load_runbook(name: &str) -> Result<Runbook> {
     let raw = std::fs::read_to_string(&path)
         .with_context(|| format!("reading runbook at {}", path.display()))?;
     let (tags, memories, ghost_config, content) = parse_frontmatter(&raw);
-    crate::daemon::stats::inc_runbooks_executed();
+    crate::metrics::inc_runbooks_executed();
     Ok(Runbook {
         name: name.to_string(),
         content,
@@ -252,7 +252,7 @@ pub fn write_runbook(name: &str, content: &str) -> Result<()> {
     let path = runbooks_dir().join(format!("{}.md", name));
     std::fs::write(&path, content)
         .with_context(|| format!("writing runbook at {}", path.display()))?;
-    crate::daemon::stats::inc_runbooks_created();
+    crate::metrics::inc_runbooks_created();
 
     // Best-effort index the runbook. Tags come from frontmatter parsing.
     let (tags, _, _, _) = parse_frontmatter(content);
@@ -272,7 +272,7 @@ pub fn delete_runbook(name: &str) -> Result<()> {
     if path.exists() {
         std::fs::remove_file(&path)
             .with_context(|| format!("deleting runbook at {}", path.display()))?;
-        crate::daemon::stats::inc_runbooks_deleted();
+        crate::metrics::inc_runbooks_deleted();
 
         // Best-effort remove from index.
         if let Err(e) = crate::memory::index::remove_artifact("runbook", name) {

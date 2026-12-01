@@ -70,7 +70,7 @@ pub fn write_script(name: &str, content: &str) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
         .with_context(|| format!("chmod 700 {}", path.display()))?;
-    crate::daemon::stats::inc_scripts_created();
+    crate::metrics::inc_scripts_created();
 
     // Best-effort index the script. Tags come from inline header parsing.
     let tags = read_script_tags(name);
@@ -96,7 +96,7 @@ pub fn resolve_script(name: &str) -> Result<PathBuf> {
 pub fn delete_script(name: &str) -> Result<()> {
     let path = resolve_script(name)?;
     std::fs::remove_file(&path).with_context(|| format!("deleting script {}", path.display()))?;
-    crate::daemon::stats::inc_scripts_deleted();
+    crate::metrics::inc_scripts_deleted();
 
     // Best-effort remove from index.
     if let Err(e) = crate::memory::index::remove_artifact("script", name) {

@@ -29,7 +29,7 @@ const LAYERS: &[(&str, usize, &[&str])] = &[
     ),
     ("services", 1, &["ai", "events"]),
     ("transport", 2, &["bus", "ipc"]),
-    ("config", 3, &["config"]),
+    ("config", 3, &["config", "metrics"]),
     (
         "domain",
         4,

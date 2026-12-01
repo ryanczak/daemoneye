@@ -12,11 +12,6 @@
 
 # 09b — leaf inversions
 
-# 09d — metrics (the stats counters; scheduler's log_event goes in 09c)
-edge runbook daemon
-edge scheduler daemon
-edge scripts daemon
-
 # 09e — shell below daemon
 edge process shell
 edge shell daemon
