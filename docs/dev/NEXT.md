@@ -11,7 +11,7 @@ M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
 **Active phase:** M43 phase 09f2, memory-knots
 ([`phase-09f2-memory-knots.md`](milestones/M43-architecture/phase-09f2-memory-knots.md)),
-todo.
+in-progress.
 Phase 09f, storage-knots
 ([`phase-09f-storage-knots.md`](milestones/M43-architecture/phase-09f-storage-knots.md)),
 is done (approved_first_try).
