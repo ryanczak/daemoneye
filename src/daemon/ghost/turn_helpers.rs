@@ -25,6 +25,7 @@ pub(super) fn model_fallback_warning(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn prepare_ghost_turn_step(
+    runs: &RunRegistry,
     session_id: &str,
     sessions: &SessionStore,
     config: &Config,
@@ -37,8 +38,8 @@ pub(super) async fn prepare_ghost_turn_step(
     metrics: &mut RunMetrics,
 ) -> bool {
     for notice in [
-        park_while_paused(run_id, cancel).await,
-        typed_notice(run_id),
+        park_while_paused(runs, run_id, cancel).await,
+        typed_notice(runs, run_id),
     ]
     .into_iter()
     .flatten()

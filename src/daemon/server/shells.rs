@@ -5,6 +5,7 @@
 
 use anyhow::Result;
 
+use crate::daemon::run::RunRegistry;
 use crate::daemon::utils::send_response_split;
 use crate::ipc::{LogCommand, LogEvent, Response, ShellInfo, ShellLogInfo};
 use crate::shell::{ShellId, ShellRegistry, meta_path_for, with_shells};
@@ -84,6 +85,7 @@ fn fill_last_command_and_line(mut rows: Vec<ShellInfo>) -> Vec<ShellInfo> {
 pub(super) async fn handle_shell_input<W>(
     tx: &mut W,
     reg: &ShellRegistry,
+    runs: &RunRegistry,
     id: &str,
     bytes: &[u8],
 ) -> Result<()>
@@ -97,7 +99,7 @@ where
     let result =
         crate::shell::send_input(&crate::shell::socket_path(id), bytes, RELAY_TIMEOUT).await;
     if result.is_ok() {
-        record_user_input(reg, id, bytes);
+        record_user_input(reg, runs, id, bytes);
     }
     answer_relay(tx, id, result).await
 }
@@ -107,7 +109,7 @@ where
 /// the shell, told at its next turn boundary. Only the byte count is
 /// recorded, never the bytes: a password typed at a prompt must not reach
 /// either record (the cast log's own scrub covers the `"i"` events).
-fn record_user_input(reg: &ShellRegistry, id: &str, bytes: &[u8]) {
+fn record_user_input(reg: &ShellRegistry, runs: &RunRegistry, id: &str, bytes: &[u8]) {
     let owner_key = with_shells(reg, |store| store.get(id).map(|record| record.owner.key()));
     crate::daemon::utils::log_event(
         "shell_input",
@@ -119,7 +121,7 @@ fn record_user_input(reg: &ShellRegistry, id: &str, bytes: &[u8]) {
         }),
     );
     if let Some(key) = owner_key.as_deref() {
-        crate::daemon::run::note_owner_typed(key, id, bytes.len());
+        runs.note_owner_typed(key, id, bytes.len());
     }
 }
 
@@ -182,6 +184,7 @@ const SIGNAL_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 pub(super) async fn handle_shell_signal<W>(
     tx: &mut W,
     reg: &ShellRegistry,
+    runs: &RunRegistry,
     id: &str,
     signal: &str,
 ) -> Result<()>
@@ -210,12 +213,7 @@ where
     let cancelled_run = if sig == ShellSignal::Int {
         owner_key
             .as_deref()
-            .and_then(|key| {
-                crate::daemon::run::cancel_owner_run(
-                    key,
-                    crate::daemon::run::CancelReason::UserStop,
-                )
-            })
+            .and_then(|key| runs.cancel_owner_run(key, crate::daemon::run::CancelReason::UserStop))
             .map(|run| run.as_str().to_string())
     } else {
         None
@@ -228,7 +226,7 @@ where
     let response = match settled_state(&sock, sig).await {
         Ok(state) => {
             if let Some(key) = owner_key.as_deref() {
-                record_pause(key, id, sig, state);
+                record_pause(runs, key, id, sig, state);
             }
             Response::ShellSignalled {
                 state: state_name(state).to_string(),
@@ -245,6 +243,7 @@ where
 /// attached mode: a `STOP` that really stopped the job parks the run at its
 /// next turn boundary, and a `CONT` wakes it.
 fn record_pause(
+    runs: &RunRegistry,
     owner_key: &str,
     id: &str,
     sig: crate::shell::ShellSignal,
@@ -253,10 +252,10 @@ fn record_pause(
     use crate::shell::{ShellSignal, ShellState};
     match sig {
         ShellSignal::Stop if state == ShellState::Paused => {
-            crate::daemon::run::pause_owner_run(owner_key, id);
+            runs.pause_owner_run(owner_key, id);
         }
         ShellSignal::Cont => {
-            crate::daemon::run::resume_owner_run(owner_key);
+            runs.resume_owner_run(owner_key);
         }
         _ => {}
     }

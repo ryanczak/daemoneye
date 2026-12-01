@@ -39,8 +39,11 @@ use crate::ai::tools::APPROVAL_GATED_TOOLS as APPROVAL_GATED;
 /// The `stage` recorded in `RunState::Cancelled`: the door the cancellation
 /// came through. Both doors fire `CancelReason::UserStop`, so the reason
 /// cannot tell them apart — the mark each door leaves before firing can.
-fn cancel_stage(run_id: &crate::daemon::run::RunId) -> String {
-    crate::daemon::run::take_cancel_door(run_id)
+fn cancel_stage(
+    runs: &crate::daemon::run::RunRegistry,
+    run_id: &crate::daemon::run::RunId,
+) -> String {
+    runs.take_cancel_door(run_id)
         .map(crate::daemon::run::CancelDoor::stage)
         .unwrap_or("unmarked_cancel")
         .to_string()
@@ -286,10 +289,11 @@ mod tests {
     async fn cancel_stage_distinguishes_the_two_doors() {
         use crate::daemon::run::cancel::test_support::{HomeGuard, fresh_run_id};
         use crate::daemon::run::{
-            CancelReason, cancel_session, register_active, register_run, request_stop,
+            CancelReason, cancel_session, global, register_active, register_run, request_stop,
             watch_stop_sentinel,
         };
         let _home = HomeGuard::new();
+        let runs = global();
 
         let chat_run = fresh_run_id();
         let (_chat_cancel, chat_signal) = register_run(&chat_run);
@@ -298,11 +302,12 @@ mod tests {
             "stream-cancel-stage-chat",
             CancelReason::UserStop
         ));
-        let chat_stage = cancel_stage(&chat_run);
+        let chat_stage = cancel_stage(runs, &chat_run);
 
         let sentinel_run = fresh_run_id();
         let (_sentinel_cancel, sentinel_signal) = register_run(&sentinel_run);
         let watcher = tokio::spawn(watch_stop_sentinel(
+            runs.clone(),
             sentinel_run.clone(),
             std::time::Duration::from_millis(10),
         ));
@@ -316,7 +321,7 @@ mod tests {
             watcher.is_finished(),
             "the watcher must fire on the sentinel"
         );
-        let sentinel_stage = cancel_stage(&sentinel_run);
+        let sentinel_stage = cancel_stage(runs, &sentinel_run);
 
         assert_eq!(chat_signal.reason(), Some(CancelReason::UserStop));
         assert_eq!(
@@ -329,7 +334,7 @@ mod tests {
             "the chat door and the sentinel door must record different stages"
         );
         assert_eq!(
-            cancel_stage(&chat_run),
+            cancel_stage(runs, &chat_run),
             "unmarked_cancel",
             "a consumed mark must not be read twice"
         );

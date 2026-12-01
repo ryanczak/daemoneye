@@ -102,7 +102,7 @@ pub(super) async fn handle_turn_cancelled<W: AsyncWrite + Unpin>(
     reason: crate::daemon::run::CancelReason,
     full_response: &str,
 ) -> Result<()> {
-    let stage = cancel_stage(run_log.run_id());
+    let stage = cancel_stage(&ctx.state.runs, run_log.run_id());
     if !full_response.is_empty() {
         ctx.messages.push(Message {
             role: "assistant".to_string(),

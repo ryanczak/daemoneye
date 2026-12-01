@@ -224,13 +224,13 @@ where
             shells::handle_shell_list(tx, &state.shells).await?;
         }
         Request::ShellInput { id, bytes } => {
-            shells::handle_shell_input(tx, &state.shells, id, bytes).await?;
+            shells::handle_shell_input(tx, &state.shells, &state.runs, id, bytes).await?;
         }
         Request::ShellOpen { host } => {
             shells::handle_shell_open(tx, &state.shells, host.as_deref()).await?;
         }
         Request::ShellSignal { id, signal } => {
-            shells::handle_shell_signal(tx, &state.shells, id, signal).await?;
+            shells::handle_shell_signal(tx, &state.shells, &state.runs, id, signal).await?;
         }
         Request::ShellResize { id, rows, cols } => {
             shells::handle_shell_resize(tx, &state.shells, id, *rows, *cols).await?;
@@ -276,10 +276,9 @@ where
 
     match request {
         Request::Cancel { session_id } => {
-            let found = crate::daemon::run::cancel_session(
-                &session_id,
-                crate::daemon::run::CancelReason::UserStop,
-            );
+            let found = state
+                .runs
+                .cancel_session(&session_id, crate::daemon::run::CancelReason::UserStop);
             log::info!("cancel request for session {session_id}: found={found}");
             send_response_split(tx, Response::Ok).await?;
         }

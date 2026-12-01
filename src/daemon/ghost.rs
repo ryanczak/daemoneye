@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use crate::ai::{AiEvent, Message, PendingCall, ToolResult, make_client};
 use crate::config::{Config, PricingSource, load_named_prompt};
 use crate::daemon::run::{
-    Briefing, Budget, BudgetDimension, RunId, RunKind, RunLogGuard, RunMetrics, RunState,
-    TurnLogEvent, TurnLogRecord, append_turn_event, emit_turn_started,
+    Briefing, Budget, BudgetDimension, RunId, RunKind, RunLogGuard, RunMetrics, RunRegistry,
+    RunState, TurnLogEvent, TurnLogRecord, append_turn_event, emit_turn_started,
 };
 use crate::daemon::session::{
     SessionEntry, SessionStore, append_session_message, with_sessions, write_session_file,
@@ -489,13 +489,16 @@ pub async fn trigger_ghost_turn(
         }
     }
     let (_cancel_guard, cancel_signal, _active_guard) =
-        register_ghost_run(session_id, run_log.run_id());
-    tokio::spawn(crate::daemon::run::watch_stop_sentinel(
-        run_log.run_id().clone(),
-        crate::daemon::run::STOP_POLL_INTERVAL,
-    ));
-    let mut outcome = GhostLoopOutcome::default();
+        register_ghost_run(&state.runs, session_id, run_log.run_id());
     let run_id = run_log.run_id().clone();
+    let watcher_runs = state.runs.clone();
+    let watcher_run_id = run_id.clone();
+    tokio::spawn(async move {
+        watcher_runs
+            .watch_stop_sentinel(watcher_run_id, crate::daemon::run::STOP_POLL_INTERVAL)
+            .await
+    });
+    let mut outcome = GhostLoopOutcome::default();
     let daemon_state = state;
     let result = turn::do_ghost_turn(
         session_id,
@@ -515,7 +518,7 @@ pub async fn trigger_ghost_turn(
     let terminal = ghost_terminal_state(
         &result,
         &outcome,
-        cancel_stage(run_log.run_id()),
+        cancel_stage(&daemon_state.runs, run_log.run_id()),
         session_id,
     );
     record_ghost_sandbox_egress(config, session_id, run_log.run_id()).await;
@@ -644,6 +647,7 @@ async fn teardown_ghost_resources(
 /// fires, and by the ghost's session id, so `Ctrl-c` while attached to one of
 /// its shells (owner `ghost:<session>`) reaches it too.
 fn register_ghost_run(
+    runs: &RunRegistry,
     session_id: &str,
     run_id: &RunId,
 ) -> (
@@ -651,8 +655,8 @@ fn register_ghost_run(
     crate::daemon::run::RunCancelSignal,
     crate::daemon::run::ActiveRunGuard,
 ) {
-    let (cancel_guard, signal) = crate::daemon::run::register_run(run_id);
-    let active_guard = crate::daemon::run::register_active(session_id, run_id);
+    let (cancel_guard, signal) = runs.register_run(run_id);
+    let active_guard = runs.register_active(session_id, run_id);
     (cancel_guard, signal, active_guard)
 }
 
@@ -664,6 +668,7 @@ const PAUSE_POLL: Duration = Duration::from_millis(250);
 /// been resumed, or `None` when it was not paused or was cancelled while
 /// parked. Both edges are noted in the run log.
 async fn park_while_paused(
+    runs: &RunRegistry,
     run_id: &RunId,
     cancel: &crate::daemon::run::RunCancelSignal,
 ) -> Option<String> {
@@ -674,16 +679,16 @@ async fn park_while_paused(
             event: TurnLogEvent::Note { text },
         })
     };
-    if crate::daemon::run::is_paused(run_id) {
+    if runs.is_paused(run_id) {
         note("paused by the user from attached mode".to_string());
-        while crate::daemon::run::is_paused(run_id) && !cancel.is_cancelled() {
+        while runs.is_paused(run_id) && !cancel.is_cancelled() {
             tokio::time::sleep(PAUSE_POLL).await;
         }
     }
     if cancel.is_cancelled() {
         return None;
     }
-    let (shell, lasted) = crate::daemon::run::take_pause_notice(run_id)?;
+    let (shell, lasted) = runs.take_pause_notice(run_id)?;
     let secs = lasted.as_secs();
     note(format!("resumed after {secs} s"));
     Some(format!(
@@ -693,8 +698,8 @@ async fn park_while_paused(
 
 /// What to tell the model when the user typed into one of this ghost's shells
 /// from attached mode since its last turn, or `None` when nothing was typed.
-fn typed_notice(run_id: &RunId) -> Option<String> {
-    let (shell, bytes) = crate::daemon::run::take_typed_notice(run_id)?;
+fn typed_notice(runs: &RunRegistry, run_id: &RunId) -> Option<String> {
+    let (shell, bytes) = runs.take_typed_notice(run_id)?;
     Some(format!(
         "[The user typed {bytes} bytes into shell {shell} from attached mode. \
          Read its recent output before relying on what you last saw.]"
@@ -764,8 +769,8 @@ fn ghost_pending_for_tool_call(
     }
 }
 
-fn cancel_stage(run_id: &crate::daemon::run::RunId) -> String {
-    crate::daemon::run::take_cancel_door(run_id)
+fn cancel_stage(runs: &RunRegistry, run_id: &crate::daemon::run::RunId) -> String {
+    runs.take_cancel_door(run_id)
         .map(crate::daemon::run::CancelDoor::stage)
         .unwrap_or("unmarked_cancel")
         .to_string()
@@ -1349,12 +1354,15 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn park_while_paused_waits_for_the_resume_and_says_how_long() {
         use crate::daemon::run::cancel::test_support::{HomeGuard, fresh_run_id};
-        use crate::daemon::run::{CancelReason, cancel_run, pause_run, register_run, resume_run};
+        use crate::daemon::run::{
+            CancelReason, cancel_run, global, pause_run, register_run, resume_run,
+        };
         let _home = HomeGuard::new();
         let id = fresh_run_id();
+        let runs = global();
         let (_cancel_guard, signal) = register_run(&id);
         assert_eq!(
-            park_while_paused(&id, &signal).await,
+            park_while_paused(runs, &id, &signal).await,
             None,
             "a run that is not paused does not wait"
         );
@@ -1368,7 +1376,7 @@ mod tests {
             }
         });
         assert_eq!(
-            park_while_paused(&id, &signal).await.as_deref(),
+            park_while_paused(runs, &id, &signal).await.as_deref(),
             Some("[The user paused shell s5 for 40 s from attached mode. It is running again.]"),
             "it waits for the resume, then says which shell and how long"
         );
@@ -1383,7 +1391,7 @@ mod tests {
             }
         });
         assert_eq!(
-            park_while_paused(&id, &signal).await,
+            park_while_paused(runs, &id, &signal).await,
             None,
             "a cancel ends the wait, and a cancelled run is told nothing"
         );
@@ -1393,28 +1401,32 @@ mod tests {
     #[test]
     fn typed_notice_tells_the_ghost_where_the_user_typed() {
         use crate::daemon::run::cancel::test_support::fresh_run_id;
+        use crate::daemon::run::{global, note_typed};
         let id = fresh_run_id();
-        assert_eq!(typed_notice(&id), None, "nothing typed, nothing said");
-        crate::daemon::run::note_typed(&id, "s5", 12);
+        let runs = global();
+        assert_eq!(typed_notice(runs, &id), None, "nothing typed, nothing said");
+        note_typed(&id, "s5", 12);
         assert_eq!(
-            typed_notice(&id).as_deref(),
+            typed_notice(runs, &id).as_deref(),
             Some(
                 "[The user typed 12 bytes into shell s5 from attached mode. \
                  Read its recent output before relying on what you last saw.]"
             )
         );
-        assert_eq!(typed_notice(&id), None, "said once");
+        assert_eq!(typed_notice(runs, &id), None, "said once");
     }
 
     #[test]
     fn ghost_run_is_cancellable_from_an_attached_shell() {
         use crate::daemon::run::cancel::test_support::{HomeGuard, fresh_run_id};
+        use crate::daemon::run::{cancel_owner_run, global};
         let _home = HomeGuard::new();
         let id = fresh_run_id();
+        let runs = global();
         let session = "gs-attach-cancel-1";
-        let (_cancel_guard, signal, _active_guard) = register_ghost_run(session, &id);
+        let (_cancel_guard, signal, _active_guard) = register_ghost_run(runs, session, &id);
         assert_eq!(
-            crate::daemon::run::cancel_owner_run(
+            cancel_owner_run(
                 &format!("ghost:{session}"),
                 crate::daemon::run::CancelReason::UserStop
             ),
@@ -1422,7 +1434,7 @@ mod tests {
             "the ghost's shell owner key reaches the ghost's run"
         );
         assert!(signal.is_cancelled());
-        assert_eq!(cancel_stage(&id), "user_attached");
+        assert_eq!(cancel_stage(runs, &id), "user_attached");
     }
 
     #[test]
@@ -1922,9 +1934,12 @@ mod tests {
         use std::time::Duration;
         let _home = HomeGuard::new();
         let id = fresh_run_id();
-        let (guard, signal) = crate::daemon::run::register_run(&id);
+        let runs = crate::daemon::run::global();
+        let (guard, signal) = runs.register_run(&id);
         crate::daemon::run::request_stop(id.as_str()).expect("a valid run id writes its sentinel");
+        let watcher_runs = runs.clone();
         let watcher = tokio::spawn(crate::daemon::run::watch_stop_sentinel(
+            watcher_runs,
             id.clone(),
             Duration::from_millis(10),
         ));
@@ -1939,7 +1954,7 @@ mod tests {
             "the sentinel the watcher fired must flip the ghost's registered signal"
         );
         drop(guard);
-        let stage = crate::daemon::run::take_cancel_door(&id);
+        let stage = crate::daemon::run::take_cancel_door(runs, &id);
         assert_eq!(
             stage,
             Some(crate::daemon::run::CancelDoor::Sentinel),

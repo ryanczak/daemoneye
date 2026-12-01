@@ -613,9 +613,12 @@ async fn shell_input_reaches_the_shell() {
     let probe_str = probe.display().to_string();
     let cmd = format!("printf in-ok > {probe_str}\n");
     let mut tx: Vec<u8> = Vec::new();
-    handle_shell_input(&mut tx, &reg, id.as_str(), cmd.as_bytes())
-        .await
-        .unwrap();
+    {
+        use crate::daemon::run::global;
+        handle_shell_input(&mut tx, &reg, global(), id.as_str(), cmd.as_bytes())
+            .await
+            .unwrap();
+    }
     assert!(
         matches!(parse_response(&tx), Response::Ok),
         "an acked write answers Ok, got {tx:?}"
@@ -650,8 +653,12 @@ async fn shell_input_reaches_the_shell() {
 
 /// What `handle_shell_signal` answered: the settled state, or the error.
 async fn signal_state(reg: &ShellRegistry, id: &str, signal: &str) -> Result<String, String> {
+    use crate::daemon::run::global;
+    let runs = global();
     let mut tx: Vec<u8> = Vec::new();
-    handle_shell_signal(&mut tx, reg, id, signal).await.unwrap();
+    handle_shell_signal(&mut tx, reg, runs, id, signal)
+        .await
+        .unwrap();
     match parse_response(&tx) {
         Response::ShellSignalled { state, .. } => Ok(state),
         Response::Error(msg) => Err(msg),
@@ -696,9 +703,12 @@ async fn shell_signal_pauses_resumes_and_interrupts_the_foreground_job() {
     );
 
     let mut tx: Vec<u8> = Vec::new();
-    handle_shell_input(&mut tx, &reg, &id, b"sleep 30\n")
-        .await
-        .unwrap();
+    {
+        use crate::daemon::run::global;
+        handle_shell_input(&mut tx, &reg, global(), &id, b"sleep 30\n")
+            .await
+            .unwrap();
+    }
     assert!(
         status_reaches(&id, ShellState::Running).await,
         "sleep 30 must be running before it is signalled"
@@ -730,9 +740,10 @@ async fn shell_signal_pauses_resumes_and_interrupts_the_foreground_job() {
 
 #[tokio::test]
 async fn shell_signal_int_cancels_the_run_that_owns_the_shell() {
-    use crate::daemon::run::{CancelDoor, register_active, register_run, take_cancel_door};
+    use crate::daemon::run::{CancelDoor, global, register_active, register_run, take_cancel_door};
     let (_guard, _dir) = crate::test_home();
     let reg = ShellRegistry::default();
+    let runs = global();
     let session = "shells-08b-owner";
     let owner = Owner::Chat(session.into());
     let id = crate::shell::spawn_for(&reg, owner.clone(), 5, false, |id| {
@@ -749,14 +760,14 @@ async fn shell_signal_int_cancels_the_run_that_owns_the_shell() {
         other => panic!("unexpected reply {other:?}"),
     };
     let mut tx: Vec<u8> = Vec::new();
-    handle_shell_signal(&mut tx, &reg, id.as_str(), "STOP")
+    handle_shell_signal(&mut tx, &reg, runs, id.as_str(), "STOP")
         .await
         .unwrap();
     assert_eq!(cancelled(&tx), None, "STOP cancels no run");
     assert!(!signal.is_cancelled());
 
     let mut tx: Vec<u8> = Vec::new();
-    handle_shell_signal(&mut tx, &reg, id.as_str(), "INT")
+    handle_shell_signal(&mut tx, &reg, runs, id.as_str(), "INT")
         .await
         .unwrap();
     assert_eq!(
@@ -766,7 +777,7 @@ async fn shell_signal_int_cancels_the_run_that_owns_the_shell() {
     );
     assert!(signal.is_cancelled());
     assert_eq!(
-        take_cancel_door(&run),
+        take_cancel_door(runs, &run),
         Some(CancelDoor::UserAttached),
         "the run records the attached door"
     );
@@ -782,10 +793,11 @@ async fn shell_signal_int_cancels_the_run_that_owns_the_shell() {
 
 #[tokio::test]
 async fn shell_signal_stop_parks_and_cont_wakes_the_owning_run() {
-    use crate::daemon::run::{is_paused, register_active, take_pause_notice};
+    use crate::daemon::run::{global, is_paused, register_active, take_pause_notice};
     use crate::shell::ShellState;
     let (_guard, _dir) = crate::test_home();
     let reg = ShellRegistry::default();
+    let runs = global();
     let session = "shells-08c-owner";
     let owner = Owner::Ghost(session.into());
     let id = crate::shell::spawn_for(&reg, owner.clone(), 5, false, |id| {
@@ -804,7 +816,7 @@ async fn shell_signal_stop_parks_and_cont_wakes_the_owning_run() {
     assert!(!is_paused(&run), "a STOP that paused nothing parks no run");
 
     let mut tx: Vec<u8> = Vec::new();
-    handle_shell_input(&mut tx, &reg, &id, b"sleep 30\n")
+    handle_shell_input(&mut tx, &reg, runs, &id, b"sleep 30\n")
         .await
         .unwrap();
     assert!(status_reaches(&id, ShellState::Running).await);
@@ -837,9 +849,10 @@ async fn shell_signal_stop_parks_and_cont_wakes_the_owning_run() {
 
 #[tokio::test]
 async fn shell_input_records_a_user_input_event_without_its_content() {
-    use crate::daemon::run::{register_active, take_typed_notice};
+    use crate::daemon::run::{global, register_active, take_typed_notice};
     let (_guard, _dir) = crate::test_home();
     let reg = ShellRegistry::default();
+    let runs = global();
     let session = "shells-08d-owner";
     let owner = Owner::Ghost(session.into());
     let id = crate::shell::spawn_for(&reg, owner.clone(), 5, false, |id| {
@@ -860,14 +873,16 @@ async fn shell_input_records_a_user_input_event_without_its_content() {
     };
 
     let mut tx: Vec<u8> = Vec::new();
-    handle_shell_input(&mut tx, &reg, "s99", b"refused\n")
+    handle_shell_input(&mut tx, &reg, runs, "s99", b"refused\n")
         .await
         .unwrap();
     assert!(input_events().is_empty(), "refused input records nothing");
 
     let typed = b"echo secret-xyz\n";
     let mut tx: Vec<u8> = Vec::new();
-    handle_shell_input(&mut tx, &reg, &id, typed).await.unwrap();
+    handle_shell_input(&mut tx, &reg, runs, &id, typed)
+        .await
+        .unwrap();
     let events = input_events();
     assert_eq!(events.len(), 1, "{events:?}");
     let event: serde_json::Value = serde_json::from_str(&events[0]).unwrap();
@@ -984,9 +999,12 @@ async fn shell_ipc_refuses_an_unknown_shell() {
     let (_guard, _dir) = crate::test_home();
     let reg = ShellRegistry::default();
     let mut tx: Vec<u8> = Vec::new();
-    handle_shell_input(&mut tx, &reg, "s99", b"x")
-        .await
-        .unwrap();
+    {
+        use crate::daemon::run::global;
+        handle_shell_input(&mut tx, &reg, global(), "s99", b"x")
+            .await
+            .unwrap();
+    }
     assert!(
         matches!(parse_response(&tx), Response::Error(ref msg) if msg.contains("s99")),
         "an unknown id is refused with the id named: {tx:?}"

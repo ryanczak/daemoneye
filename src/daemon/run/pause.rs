@@ -121,55 +121,74 @@ impl registry::RunRegistry {
 }
 
 /// Mark `run_id` paused by the user through `shell`. A run already paused
-/// keeps its first shell and start time.
+/// keeps its first shell and start time. Unit-test delegate to the shared
+/// test registry; the daemon uses `DaemonState.runs`.
+#[cfg(test)]
 pub fn pause_run(run_id: &RunId, shell: &str) {
     registry::global().pause_run(run_id, shell);
 }
 
 /// Resume `run_id`: clear the pause and leave the run a notice of how long
 /// it lasted. Returns that duration, or `None` when the run was not paused.
+/// Unit-test delegate to the shared test registry; the daemon uses
+/// `DaemonState.runs`.
+#[cfg(test)]
 pub fn resume_run(run_id: &RunId) -> Option<Duration> {
     registry::global().resume_run(run_id)
 }
 
-/// Whether `run_id` is paused now.
+/// Whether `run_id` is paused now. Unit-test delegate to the shared test
+/// registry; the daemon uses `DaemonState.runs`.
+#[cfg(test)]
 pub fn is_paused(run_id: &RunId) -> bool {
     registry::global().is_paused(run_id)
 }
 
 /// Take the notice a resume left for `run_id`: the shell and how long it was
-/// paused. `None` once taken, or when there was no pause.
+/// paused. `None` once taken, or when there was no pause. Unit-test
+/// delegate to the shared test registry; the daemon uses `DaemonState.runs`.
+#[cfg(test)]
 pub fn take_pause_notice(run_id: &RunId) -> Option<(String, Duration)> {
     registry::global().take_pause_notice(run_id)
 }
 
 /// Note that the user typed `bytes` bytes into `shell` while attached to a
 /// shell `run_id` owns. Counts add up until the run takes them; the first
-/// shell named is kept.
+/// shell named is kept. Unit-test delegate to the shared test registry;
+/// the daemon uses `DaemonState.runs`.
+#[cfg(test)]
 pub fn note_typed(run_id: &RunId, shell: &str, bytes: usize) {
     registry::global().note_typed(run_id, shell, bytes);
 }
 
 /// Take what the user typed for `run_id` since it last looked: the shell and
-/// the byte count. `None` once taken, or when nothing was typed.
+/// the byte count. `None` once taken, or when nothing was typed. Unit-test
+/// delegate to the shared test registry; the daemon uses `DaemonState.runs`.
+#[cfg(test)]
 pub fn take_typed_notice(run_id: &RunId) -> Option<(String, usize)> {
     registry::global().take_typed_notice(run_id)
 }
 
 /// Note typing for the run in flight for the owner of an attached shell.
-/// Returns the run noted.
+/// Returns the run noted. Unit-test delegate to the shared test registry;
+/// the daemon uses `DaemonState.runs`.
+#[cfg(test)]
 pub fn note_owner_typed(owner_key: &str, shell: &str, bytes: usize) -> Option<RunId> {
     registry::global().note_owner_typed(owner_key, shell, bytes)
 }
 
 /// Pause the run in flight for the owner of an attached shell (`chat:<s>` or
-/// `ghost:<s>`). Returns the run paused.
+/// `ghost:<s>`). Returns the run paused. Unit-test delegate to the shared
+/// test registry; the daemon uses `DaemonState.runs`.
+#[cfg(test)]
 pub fn pause_owner_run(owner_key: &str, shell: &str) -> Option<RunId> {
     registry::global().pause_owner_run(owner_key, shell)
 }
 
 /// Resume the run in flight for the owner of an attached shell. Returns the
-/// run resumed, if it was paused.
+/// run resumed, if it was paused. Unit-test delegate to the shared test
+/// registry; the daemon uses `DaemonState.runs`.
+#[cfg(test)]
 pub fn resume_owner_run(owner_key: &str) -> Option<RunId> {
     registry::global().resume_owner_run(owner_key)
 }

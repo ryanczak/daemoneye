@@ -64,6 +64,7 @@ pub(super) async fn do_ghost_turn(
     let mut wrap_up_turn = false;
     loop {
         if !prepare_ghost_turn_step(
+            &state.runs,
             session_id,
             sessions,
             config,

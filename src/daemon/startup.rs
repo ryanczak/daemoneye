@@ -8,6 +8,7 @@ use super::session::SessionStore;
 use super::utils::log_event;
 use super::{DaemonState, instance, ready};
 use crate::config::{Config, default_socket_path};
+use crate::daemon::run::RunRegistry;
 use crate::scheduler::ScheduleStore;
 use anyhow::{Context, Result};
 use std::path::PathBuf;
@@ -399,7 +400,7 @@ pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
         schedule_store,
         bus,
         alerts,
-        crate::daemon::run::global().clone(),
+        RunRegistry::default(),
         crate::daemon::stats::global().clone(),
         started_at,
     );

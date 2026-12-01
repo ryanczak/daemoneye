@@ -23,13 +23,16 @@ where
             session: ctx.session_id.clone().unwrap_or_default(),
         },
     );
-    let (_cancel_guard, mut cancel_signal) = crate::daemon::run::register_run(run_log.run_id());
+    let (_cancel_guard, mut cancel_signal) = ctx.state.runs.register_run(run_log.run_id());
     let _active_guard = ctx.session_id.as_deref().map(|sid| {
-        tokio::spawn(crate::daemon::run::watch_stop_sentinel(
-            run_log.run_id().clone(),
-            crate::daemon::run::STOP_POLL_INTERVAL,
-        ));
-        crate::daemon::run::register_active(sid, run_log.run_id())
+        let watcher_runs = ctx.state.runs.clone();
+        let watcher_run_id = run_log.run_id().clone();
+        tokio::spawn(async move {
+            watcher_runs
+                .watch_stop_sentinel(watcher_run_id, crate::daemon::run::STOP_POLL_INTERVAL)
+                .await
+        });
+        ctx.state.runs.register_active(sid, run_log.run_id())
     });
 
     let turn_deadline = (ctx.config.limits.turn_timeout_secs > 0).then(|| {

@@ -142,15 +142,21 @@ impl CancelDoor {
 }
 
 /// Mark which door is about to cancel `run_id`, so the turn can name it in
-/// its recorded stage. Read back by [`take_cancel_door`].
+/// its recorded stage. Read back by [`take_cancel_door`]. Unit-test
+/// delegate to the shared test registry; the daemon uses
+/// `DaemonState.runs`.
+#[cfg(test)]
 pub fn mark_cancel_door(run_id: &RunId, door: CancelDoor) {
     registry::global().mark_cancel_door(run_id, door);
 }
 
 /// Consume the run's door mark. `None` when no door marked it — the signal
-/// can also fire through a bare `cancel_run` that set no mark.
-pub fn take_cancel_door(run_id: &RunId) -> Option<CancelDoor> {
-    registry::global().take_cancel_door(run_id)
+/// can also fire through a bare `cancel_run` that set no mark. Unit-test
+/// delegate to the shared test registry; the daemon uses
+/// `DaemonState.runs`.
+#[cfg(test)]
+pub fn take_cancel_door(runs: &registry::RunRegistry, run_id: &RunId) -> Option<CancelDoor> {
+    runs.take_cancel_door(run_id)
 }
 
 /// Register `run_id` as the run currently in flight for `session_id`.
@@ -158,12 +164,17 @@ pub fn take_cancel_door(run_id: &RunId) -> Option<CancelDoor> {
 /// Registering a second run for the same session **replaces** the first: a
 /// session has at most one turn in flight, and a stale entry would let a
 /// cancel hit a finished run. Deregistration happens on guard drop, so every
-/// exit path of the turn cleans up.
+/// exit path of the turn cleans up. Unit-test delegate to the shared test
+/// registry; the daemon uses `DaemonState.runs`.
+#[cfg(test)]
 pub fn register_active(session_id: &str, run_id: &RunId) -> ActiveRunGuard {
     registry::global().register_active(session_id, run_id)
 }
 
-/// The run currently in flight for `session_id`, if any.
+/// The run currently in flight for `session_id`, if any. Unit-test
+/// delegate to the shared test registry; the daemon uses
+/// `DaemonState.runs`.
+#[cfg(test)]
 pub fn run_for_session(session_id: &str) -> Option<RunId> {
     registry::global().run_for_session(session_id)
 }
@@ -171,7 +182,9 @@ pub fn run_for_session(session_id: &str) -> Option<RunId> {
 /// Cancel whatever run `session_id` has in flight. Returns whether one was
 /// found — the same contract `cancel_turn` had, so the IPC handler's log
 /// line keeps its meaning. Marks the run's door `Chat` before flipping the
-/// signal, so the turn records the chat door's stage.
+/// signal, so the turn records the chat door's stage. Unit-test delegate
+/// to the shared test registry; the daemon uses `DaemonState.runs`.
+#[cfg(test)]
 pub fn cancel_session(session_id: &str, reason: CancelReason) -> bool {
     registry::global().cancel_session(session_id, reason)
 }
@@ -180,7 +193,9 @@ pub fn cancel_session(session_id: &str, reason: CancelReason) -> bool {
 /// `UserAttached` door. `owner_key` is the shell owner's `Owner::key()`:
 /// `chat:<session>` or `ghost:<session>`. An adopted shell (`adopted`) has no
 /// owning run, and neither does a session with nothing in flight. Returns the
-/// run that was cancelled.
+/// run that was cancelled. Unit-test delegate to the shared test registry;
+/// the daemon uses `DaemonState.runs`.
+#[cfg(test)]
 pub fn cancel_owner_run(owner_key: &str, reason: CancelReason) -> Option<RunId> {
     registry::global().cancel_owner_run(owner_key, reason)
 }
@@ -220,6 +235,7 @@ mod tests {
 
     use crate::daemon::run::cancel::test_support::HomeGuard;
     use crate::daemon::run::register_run;
+    use crate::daemon::run::registry::global;
 
     /// A run id no other test in this binary will ever register. The
     /// registries are process-globals, and libtest runs these tests in
@@ -246,6 +262,7 @@ mod tests {
         for kind in ["chat", "ghost"] {
             let session = fresh_session_id();
             let run_id = fresh_run_id();
+            let runs = global();
             let (_cancel_guard, signal) = register_run(&run_id);
             let _active_guard = register_active(&session, &run_id);
             assert_eq!(
@@ -255,7 +272,7 @@ mod tests {
             );
             assert!(signal.is_cancelled());
             assert_eq!(
-                take_cancel_door(&run_id).map(CancelDoor::stage),
+                take_cancel_door(runs, &run_id).map(CancelDoor::stage),
                 Some("user_attached"),
                 "the turn records the attached door"
             );

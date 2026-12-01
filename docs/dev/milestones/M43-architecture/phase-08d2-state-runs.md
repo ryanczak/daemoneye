@@ -1,7 +1,7 @@
 # Phase 08d2 — state-runs: the daemon uses `state.runs`; the `RunRegistry` global and the run free functions become test-only
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-30
 **Depends on:** phase 08d (done)
 **Estimated diff:** about ±150 lines across `src/daemon/ghost.rs`,
@@ -203,3 +203,97 @@ All under ledger A2, PE decisions D1/D2 (2026-11-30).
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-01 04:12 (started)
+
+Work has begun on 08d2: moving the daemon's run-map access from the
+`crate::daemon::run` free functions onto the `RunRegistry` the caller is
+handed (`DaemonState.runs` or a parameter), building the registry at
+startup rather than cloning the global, and gating `global()` plus the
+free functions behind `#[cfg(test)]`.
+
+**Task breakdown:**
+
+1. Add `#[cfg(test)]` to `registry::global()` and the run free
+   functions (`run/{registry,active,cancel,pause,mod}.rs`); run
+   `cargo build` to enumerate the production call sites.
+2. `src/daemon/ghost.rs`: thread `&RunRegistry` through
+   `trigger_ghost_turn`, `register_ghost_run`, `park_while_paused`,
+   `typed_notice`, `cancel_stage`; clone-then-spawn the stop-sentinel
+   watcher.
+3. `src/daemon/ghost/turn_helpers.rs` + `turn.rs`: thread `runs` into
+   `prepare_ghost_turn_step`, pass `&…runs` from `do_ghost_turn`.
+4. `src/daemon/stream/conversation.rs`: use `ctx.state.runs` for
+   `register_run`, `register_active` and the (clone-then-spawn) watcher.
+5. `src/daemon/stream.rs` + `conversation_helpers.rs`: thread `runs`
+   into `cancel_stage`, pass `&ctx.state.runs` at the call site.
+6. `src/daemon/server/mod.rs` + `shells.rs`: `state.runs.cancel_session`;
+   add `runs` params to `handle_shell_input`, `handle_shell_signal`,
+   `record_user_input`, `record_pause`.
+7. `src/daemon/startup.rs`: `DaemonState::new` takes `RunRegistry::default()`.
+8. Gate now-unused `pub use` re-exports in `run/mod.rs` with `#[cfg(test)]`.
+9. `cargo build --all-targets`; fix the test callers it names (pass
+   `crate::daemon::run::global()`), never changing an assertion.
+10. Rewrite `global()`'s and the free functions' doc comments (unit
+    tests' shared registry; daemon's is `DaemonState.runs`).
+11. Docs: design note §2 run line; CLAUDE.md route reword; NEXT.md row.
+12. Run the four gates once each, capture the `(evidence)` entry; run
+    the acceptance-criteria greps; commit.
+
+### Update — 2026-12-01 04:40 (evidence)
+
+The four gates, run once each on the final tree, in four separate
+commands:
+
+**1. `cargo fmt --all -- --check`** — no output, exit 0.
+
+**2. `cargo build`** (the proof of rule 1: no production code reaches
+`run::global()` or a run free function, now that they are
+`#[cfg(test)]`):
+
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+```
+
+**3. `cargo clippy --all-targets --all-features -- -D warnings`**:
+
+```
+    Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+```
+
+**4. `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`**:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3295 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.51s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.43s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.29s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.66s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Lib stays 3295; integration stays 45; isolation stays 13. No failures,
+no panics.
+
+**Acceptance-criteria greps:**
+
+- `grep -n -B1 'pub(crate) fn global' src/daemon/run/registry.rs | grep -c 'cfg(test)'` → `1`.
+- `grep -nE 'crate::daemon::run::(register_run|register_active|cancel_session|cancel_owner_run|note_owner_typed|pause_owner_run|resume_owner_run|is_paused|take_pause_notice|take_typed_notice|take_cancel_door|watch_stop_sentinel|global)\(' src/daemon/startup.rs src/daemon/server/mod.rs src/daemon/stream/conversation.rs` → no output (exit 1).
+- `grep -n 'register_run\|cancel_session\|run::global' CLAUDE.md` → no
+  output: CLAUDE.md names no run free function, so no reword was needed.
+
+**Note on `watch_stop_sentinel`:** the spec's sketch passes
+`&RunRegistry`; the free function is `#[cfg(test)]`-only and its three
+test callers each hold an owned `RunRegistry`, so the test-only wrapper
+takes the registry **by value** (`RunRegistry`, an `Arc` clone) rather
+than by reference — the production callers spawn
+`registry.watch_stop_sentinel(…)` directly through their cloned `Arc`.
+`take_cancel_door`'s test-only wrapper likewise takes
+`&RunRegistry` as a first parameter. No assertion changed.

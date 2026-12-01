@@ -1,11 +1,12 @@
 //! One `RunRegistry` owns the four run maps (`active`, `doors`, `cancels`,
-//! `pauses`) that used to be process-wide statics. The free functions in
-//! `run::{active, cancel, pause}` delegate to [`global()`]; a
-//! `DaemonState` carries its own clone of the global (08d2 threads it to
-//! the call sites).
+//! `pauses`) that used to be process-wide statics. The daemon's registry is
+//! `DaemonState.runs`; [`global()`] and the free functions in
+//! `run::{active, cancel, pause}` are the unit tests' shared registry.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(test)]
+use std::sync::OnceLock;
+use std::sync::{Arc, Mutex};
 
 use super::{CancelDoor, RunId};
 
@@ -23,10 +24,13 @@ pub(super) struct RunMaps {
 #[derive(Clone, Default)]
 pub struct RunRegistry(pub(super) Arc<RunMaps>);
 
+/// The unit tests' shared registry, which the free functions in
+/// `run::{active, cancel, pause}` delegate to; the daemon's registry is
+/// `DaemonState.runs`.
+#[cfg(test)]
 static GLOBAL: OnceLock<RunRegistry> = OnceLock::new();
 
-/// The process-wide registry every free function in `run::{active, cancel,
-/// pause}` delegates to; production's `DaemonState.runs` is a clone of it.
+#[cfg(test)]
 pub(crate) fn global() -> &'static RunRegistry {
     GLOBAL.get_or_init(RunRegistry::default)
 }

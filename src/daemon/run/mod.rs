@@ -501,15 +501,18 @@ mod result;
 mod resume;
 mod scorecard;
 mod turn_log;
+pub use active::{ActiveRunGuard, CancelDoor};
+#[cfg(test)]
 pub use active::{
-    ActiveRunGuard, CancelDoor, cancel_owner_run, cancel_session, mark_cancel_door,
-    register_active, run_for_session, take_cancel_door,
+    cancel_owner_run, cancel_session, mark_cancel_door, register_active, run_for_session,
+    take_cancel_door,
 };
 pub use cancel::{
     RunCancelGuard, RunCancelHandle, RunCancelSignal, STOP_POLL_INTERVAL, STOP_SENTINEL_PREFIX,
-    cancel_run, clear_sentinel, is_stop_sentinel_name, register_run, request_stop,
-    sentinel_present, stop_sentinel_path, watch_stop_sentinel,
+    clear_sentinel, is_stop_sentinel_name, request_stop, sentinel_present, stop_sentinel_path,
 };
+#[cfg(test)]
+pub use cancel::{cancel_run, register_run, watch_stop_sentinel};
 pub use guard::RunLogGuard;
 pub use list::{RunSummary, list_runs, render_runs_table, summarize};
 pub use log_read::{
@@ -517,6 +520,7 @@ pub use log_read::{
     run_log_input_rejected, run_log_search, run_log_tail,
 };
 pub use metrics::RunMetrics;
+#[cfg(test)]
 pub use pause::{
     is_paused, note_owner_typed, note_typed, pause_owner_run, pause_run, resume_owner_run,
     resume_run, take_pause_notice, take_typed_notice,
@@ -524,6 +528,7 @@ pub use pause::{
 pub use profile::{FailureClassCount, ModelProfile, aggregate_profile};
 pub use record::{FAILURE_CLASSES, FailureClass, RunRecord, failure_class, is_model_attributable};
 pub use registry::RunRegistry;
+#[cfg(test)]
 pub(crate) use registry::global;
 pub use result::{CancelReason, Cancellation, RunResult, RunStatus};
 pub use resume::{

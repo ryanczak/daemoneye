@@ -82,14 +82,18 @@ impl registry::RunRegistry {
     }
 }
 
-/// Register a run's cancel handle on the process-wide registry. Returns a
-/// guard that deregisters on drop, so every exit path of the run cleans up.
+/// Register a run's cancel handle on the unit tests' shared registry, which
+/// the free functions delegate to; the daemon's registry is
+/// `DaemonState.runs`. Returns a guard that deregisters on drop, so every
+/// exit path of the run cleans up.
+#[cfg(test)]
 pub fn register_run(id: &RunId) -> (RunCancelGuard, RunCancelSignal) {
     registry::global().register_run(id)
 }
 
-/// Flip the cancel signal for a registered run on the process-wide registry,
-/// naming the reason. Returns whether such a run was found.
+/// Flip the cancel signal for a registered run on the unit tests' shared
+/// registry, naming the reason. Returns whether such a run was found.
+#[cfg(test)]
 pub fn cancel_run(id: &RunId, reason: CancelReason) -> bool {
     registry::global().cancel_run(id, reason)
 }
@@ -219,8 +223,11 @@ pub const STOP_POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// `poll` is injectable for tests. The loop returns — without firing — as
 /// soon as the run is no longer registered, so the task never outlives its
 /// run: the run is gone, there is nobody left to hand the reason to.
-pub async fn watch_stop_sentinel(id: RunId, poll: Duration) {
-    registry::global().watch_stop_sentinel(id, poll).await
+/// Unit-test delegate to the shared test registry; the daemon uses
+/// `DaemonState.runs`.
+#[cfg(test)]
+pub async fn watch_stop_sentinel(registry: registry::RunRegistry, id: RunId, poll: Duration) {
+    registry.watch_stop_sentinel(id, poll).await
 }
 
 #[cfg(test)]
@@ -268,6 +275,7 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::{HomeGuard, fresh_run_id};
     use super::*;
+    use crate::daemon::run::registry::global;
     use std::path::MAIN_SEPARATOR as SEP;
 
     const RUN_ID_STR: &str = "0123456789abcdef";
@@ -421,8 +429,13 @@ mod tests {
     async fn watcher_fires_user_stop_and_clears_the_sentinel() {
         let _guard = HomeGuard::new();
         let id = run_id();
+        let runs = global();
         let (run_guard, signal) = register_run(&id);
-        let watcher = tokio::spawn(watch_stop_sentinel(id.clone(), Duration::from_millis(10)));
+        let watcher = tokio::spawn(watch_stop_sentinel(
+            runs.clone(),
+            id.clone(),
+            Duration::from_millis(10),
+        ));
         request_stop(RUN_ID_STR).expect("sentinel written before the watcher runs");
         tokio::task::yield_now().await;
         for _ in 0..3 {
@@ -449,9 +462,14 @@ mod tests {
     async fn watcher_exits_without_firing_when_the_run_is_gone() {
         let _guard = HomeGuard::new();
         let id = run_id();
+        let runs = global();
         let (run_guard, mut signal) = register_run(&id);
         drop(run_guard);
-        let watcher = tokio::spawn(watch_stop_sentinel(id, Duration::from_millis(10)));
+        let watcher = tokio::spawn(watch_stop_sentinel(
+            runs.clone(),
+            id,
+            Duration::from_millis(10),
+        ));
         tokio::task::yield_now().await;
         for _ in 0..3 {
             tokio::time::advance(Duration::from_millis(10)).await;
@@ -482,8 +500,13 @@ mod tests {
     async fn watcher_cancel_reaches_the_registered_runs_signal() {
         let _guard = HomeGuard::new();
         let id = fresh_run_id();
+        let runs = global();
         let (run_guard, signal) = register_run(&id);
-        let watcher = tokio::spawn(watch_stop_sentinel(id.clone(), Duration::from_millis(10)));
+        let watcher = tokio::spawn(watch_stop_sentinel(
+            runs.clone(),
+            id.clone(),
+            Duration::from_millis(10),
+        ));
         request_stop(id.as_str()).expect("sentinel written before the watcher runs");
         tokio::task::yield_now().await;
         for _ in 0..3 {
@@ -511,11 +534,16 @@ mod tests {
     async fn watcher_on_an_unregistered_run_cancels_nothing() {
         let _guard = HomeGuard::new();
         let id = fresh_run_id();
+        let runs = global();
         let other = fresh_run_id();
         let (_other_guard, other_signal) = register_run(&other);
         let _ = &other_signal;
         request_stop(id.as_str()).expect("sentinel written before the watcher runs");
-        let watcher = tokio::spawn(watch_stop_sentinel(id.clone(), Duration::from_millis(10)));
+        let watcher = tokio::spawn(watch_stop_sentinel(
+            runs.clone(),
+            id.clone(),
+            Duration::from_millis(10),
+        ));
         tokio::task::yield_now().await;
         for _ in 0..3 {
             tokio::time::advance(Duration::from_millis(10)).await;
