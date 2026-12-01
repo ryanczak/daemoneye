@@ -9,7 +9,9 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 09e2, shell-sbx — not yet drafted (see the milestone README's 09e2 row).
+**Active phase:** M43 phase 09e2, shell-sbx
+([`phase-09e2-shell-sbx.md`](milestones/M43-architecture/phase-09e2-shell-sbx.md)),
+todo.
 Phase 09e, shell-down
 ([`phase-09e-shell-down.md`](milestones/M43-architecture/phase-09e-shell-down.md)),
 is done (approved_first_try).
