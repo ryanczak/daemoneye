@@ -37,7 +37,12 @@ struct CompactionSnapshot {
 
 /// Spawn the deferred compaction for `session_id` if none is in flight.
 /// Called from the end-of-turn write-back in stream.rs.
-pub fn spawn_compaction(session_id: String, sessions: SessionStore, config_snapshot: Arc<Config>) {
+pub fn spawn_compaction(
+    session_id: String,
+    sessions: SessionStore,
+    config_snapshot: Arc<Config>,
+    spend: Arc<crate::daemon::spend::SpendLedger>,
+) {
     // Check if already in flight — don't even spawn if so.
     let snapshot = match try_snapshot(&session_id, &sessions) {
         Some(s) => s,
@@ -48,7 +53,7 @@ pub fn spawn_compaction(session_id: String, sessions: SessionStore, config_snaps
     let config_clone = Arc::clone(&config_snapshot);
 
     tokio::spawn(async move {
-        let result = run_compaction(&snapshot, &sessions_clone, &config_clone).await;
+        let result = run_compaction(&snapshot, &sessions_clone, &config_clone, &spend).await;
         match result {
             Ok(_) => {}
             Err(e) => {
@@ -94,6 +99,7 @@ async fn run_compaction(
     snapshot: &CompactionSnapshot,
     sessions: &SessionStore,
     config: &Config,
+    spend: &crate::daemon::spend::SpendLedger,
 ) -> Result<(), String> {
     // Step 1: Async work — build the epoch with narrative.
     let context_window = config
@@ -153,6 +159,7 @@ async fn run_compaction(
             &snapshot.messages[..tail_start],
             config.resolve_model(Some("digest")),
             config,
+            spend,
         )
         .await
     } else {
@@ -189,11 +196,12 @@ async fn run_compaction(
         &record,
         &snapshot.messages[..tail_start],
         config,
+        spend,
     )
     .await;
 
     // Attempt chapter rollup.
-    let _ = epochs::maybe_rollup(&snapshot.session_id, config).await;
+    let _ = epochs::maybe_rollup(&snapshot.session_id, config, spend).await;
 
     // Render context block and compact.
     let chain = epochs::read_epochs(&snapshot.session_id);
@@ -290,6 +298,14 @@ mod tests {
     use super::*;
     use crate::ai::Message;
     use crate::config::Config;
+    use std::sync::LazyLock;
+
+    static TEST_LEDGER: LazyLock<Arc<crate::daemon::spend::SpendLedger>> =
+        LazyLock::new(|| Arc::new(crate::daemon::spend::SpendLedger::default()));
+
+    fn test_ledger() -> &'static Arc<crate::daemon::spend::SpendLedger> {
+        &TEST_LEDGER
+    }
     use crate::daemon::session::SessionEntry;
 
     /// RAII test-home guard: holds `TEST_HOME_LOCK`, points `HOME` at a fresh
@@ -397,7 +413,7 @@ mod tests {
 
         // Run compaction — should discard because turn_count changed.
         let config = Arc::new(Config::default());
-        let result = run_compaction(&snapshot, &sessions, &config).await;
+        let result = run_compaction(&snapshot, &sessions, &config, test_ledger()).await;
         assert!(result.is_ok());
 
         // Verify: compaction_in_flight is cleared, messages untouched.
@@ -427,7 +443,12 @@ mod tests {
         // spawn_compaction should be a no-op (doesn't spawn a task).
         // We verify by checking that the in-flight flag is unchanged.
         let config = Arc::new(Config::default());
-        spawn_compaction(session_id.clone(), sessions.clone(), config);
+        spawn_compaction(
+            session_id.clone(),
+            sessions.clone(),
+            config,
+            Arc::clone(test_ledger()),
+        );
 
         // Yield so a task would get to run if one HAD been spawned.
         tokio::task::yield_now().await;
@@ -495,7 +516,7 @@ mod tests {
             active_model: None,
         };
 
-        let result = run_compaction(&snapshot, &sessions, &hermetic_config()).await;
+        let result = run_compaction(&snapshot, &sessions, &hermetic_config(), test_ledger()).await;
         assert!(result.is_ok());
 
         with_sessions(&sessions, |store| {
@@ -553,7 +574,7 @@ mod tests {
             store.get_mut(&session_id).unwrap().history.turn_count = 6;
         });
 
-        let result = run_compaction(&snapshot, &sessions, &hermetic_config()).await;
+        let result = run_compaction(&snapshot, &sessions, &hermetic_config(), test_ledger()).await;
         assert!(result.is_ok());
 
         with_sessions(&sessions, |store| {
@@ -596,7 +617,9 @@ mod tests {
         let config = hermetic_config();
 
         // First build: appends epoch #1 and swaps.
-        run_compaction(&snapshot, &sessions, &config).await.unwrap();
+        run_compaction(&snapshot, &sessions, &config, test_ledger())
+            .await
+            .unwrap();
         assert_eq!(epochs::read_epochs(&session_id).len(), 1);
 
         // Restore the entry so the staleness check would PASS — isolating the
@@ -610,7 +633,9 @@ mod tests {
         });
 
         // Second build over the same snapshot: the guard must skip it.
-        run_compaction(&snapshot, &sessions, &config).await.unwrap();
+        run_compaction(&snapshot, &sessions, &config, test_ledger())
+            .await
+            .unwrap();
         assert_eq!(
             epochs::read_epochs(&session_id).len(),
             1,
@@ -656,7 +681,7 @@ mod tests {
             store.remove(&session_id);
         });
 
-        let result = run_compaction(&snapshot, &sessions, &hermetic_config()).await;
+        let result = run_compaction(&snapshot, &sessions, &hermetic_config(), test_ledger()).await;
         assert!(result.is_ok(), "clean discard, no panic");
         assert!(
             with_sessions(&sessions, |store| store.get(&session_id).is_none()),
@@ -692,7 +717,7 @@ mod tests {
         });
 
         let snapshot = try_snapshot(&session_id, &sessions).unwrap();
-        run_compaction(&snapshot, &sessions, &hermetic_config())
+        run_compaction(&snapshot, &sessions, &hermetic_config(), test_ledger())
             .await
             .unwrap();
 
@@ -728,10 +753,10 @@ mod tests {
         let small_snap = try_snapshot("small-window", &sessions).unwrap();
         let default_snap = try_snapshot("default-window", &sessions).unwrap();
 
-        run_compaction(&small_snap, &sessions, &config)
+        run_compaction(&small_snap, &sessions, &config, test_ledger())
             .await
             .unwrap();
-        run_compaction(&default_snap, &sessions, &config)
+        run_compaction(&default_snap, &sessions, &config, test_ledger())
             .await
             .unwrap();
 
@@ -775,7 +800,7 @@ mod tests {
             active_model: None,
         };
 
-        run_compaction(&snapshot, &sessions, &hermetic_config())
+        run_compaction(&snapshot, &sessions, &hermetic_config(), test_ledger())
             .await
             .unwrap();
 
@@ -834,7 +859,7 @@ mod tests {
             active_model: None,
         };
 
-        run_compaction(&snapshot, &sessions, &hermetic_config())
+        run_compaction(&snapshot, &sessions, &hermetic_config(), test_ledger())
             .await
             .unwrap();
 

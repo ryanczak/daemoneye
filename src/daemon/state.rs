@@ -30,6 +30,7 @@ pub struct DaemonState {
     pub runs: RunRegistry,
     pub metrics: Arc<DaemonMetrics>,
     pub counters: Mutex<CountersTracker>,
+    pub spend: Arc<crate::daemon::spend::SpendLedger>,
     pub started_at: Instant,
 }
 
@@ -46,6 +47,7 @@ impl DaemonState {
         alerts: AlertRegistry,
         runs: RunRegistry,
         metrics: Arc<DaemonMetrics>,
+        spend: Arc<crate::daemon::spend::SpendLedger>,
         started_at: Instant,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -58,6 +60,7 @@ impl DaemonState {
             alerts,
             runs,
             metrics,
+            spend,
             counters: Mutex::new(CountersTracker::default()),
             started_at,
         })
@@ -106,6 +109,7 @@ impl DaemonState {
             alerts: AlertRegistry::new(),
             runs: RunRegistry::default(),
             metrics: Arc::new(DaemonMetrics::new()),
+            spend: Arc::new(crate::daemon::spend::SpendLedger::new()),
             counters: Mutex::new(CountersTracker::default()),
             started_at: Instant::now(),
         })

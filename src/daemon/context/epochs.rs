@@ -205,7 +205,11 @@ fn build_chapter_fallback(folded: &[&EpochRecord]) -> String {
 /// When uncovered count exceeds `rollup_after`, fold the ROLLUP_FOLD oldest
 /// uncovered epochs into one chapter record and append it. Returns the
 /// chapter record if one was created.
-pub async fn maybe_rollup(id: &str, config: &crate::config::Config) -> Option<EpochRecord> {
+pub async fn maybe_rollup(
+    id: &str,
+    config: &crate::config::Config,
+    spend: &crate::daemon::spend::SpendLedger,
+) -> Option<EpochRecord> {
     let all = read_epochs(id);
     let uncovered = uncovered_epochs(&all);
     let threshold = config.compaction.rollup_after;
@@ -263,7 +267,7 @@ pub async fn maybe_rollup(id: &str, config: &crate::config::Config) -> Option<Ep
         let model_entry =
             config.resolve_model(config.models.contains_key("digest").then_some("digest"));
         let system = "You are compacting an SRE assistant's session history. You will be shown 5 epoch summaries, each covering a span of conversation turns. Write ONE combined summary of at most 3 lines preserving: what was worked on, key outcomes/decisions, and anything still unresolved. Past tense, terse, no preamble.";
-        crate::daemon::digest::summarize_once(system, &user_text, model_entry, config)
+        crate::daemon::digest::summarize_once(system, &user_text, model_entry, config, spend)
             .await
             .or(Some(build_chapter_fallback(&folded)))
     } else {
@@ -760,6 +764,14 @@ pub use extract::extract_memories_from_epoch;
 
 #[cfg(test)]
 mod tests {
+
+    static TEST_LEDGER: std::sync::LazyLock<crate::daemon::spend::SpendLedger> =
+        std::sync::LazyLock::new(crate::daemon::spend::SpendLedger::default);
+
+    fn test_ledger() -> &'static crate::daemon::spend::SpendLedger {
+        &TEST_LEDGER
+    }
+
     use super::*;
     use crate::config::Config;
     use std::io::Write;
@@ -1231,7 +1243,7 @@ mod tests {
         let config = Config::default();
         let result = tokio::runtime::Runtime::new()
             .unwrap()
-            .block_on(maybe_rollup(id, &config));
+            .block_on(maybe_rollup(id, &config, test_ledger()));
         assert!(result.is_none(), "10 epochs should not trigger rollup");
 
         // 11 uncovered epochs — one rollup.
@@ -1239,7 +1251,7 @@ mod tests {
         append_epoch(id, &e11);
         let result = tokio::runtime::Runtime::new()
             .unwrap()
-            .block_on(maybe_rollup(id, &config));
+            .block_on(maybe_rollup(id, &config, test_ledger()));
         assert!(result.is_some(), "11 epochs should trigger rollup");
         let chapter = result.unwrap();
         assert_eq!(chapter.kind, "chapter");
@@ -1271,7 +1283,7 @@ mod tests {
         let config = Config::default();
         let chapter = tokio::runtime::Runtime::new()
             .unwrap()
-            .block_on(maybe_rollup(id, &config))
+            .block_on(maybe_rollup(id, &config, test_ledger()))
             .unwrap();
 
         // Check union of spans. Helper sets turn_start=(seq-1)*5, turn_end=seq*5,
@@ -1303,7 +1315,7 @@ mod tests {
         let config = Config::default();
         let chapter = tokio::runtime::Runtime::new()
             .unwrap()
-            .block_on(maybe_rollup(id, &config))
+            .block_on(maybe_rollup(id, &config, test_ledger()))
             .unwrap();
 
         // Only the first 5 are folded.
@@ -1342,7 +1354,7 @@ mod tests {
         let config = Config::default();
         let _chapter = tokio::runtime::Runtime::new()
             .unwrap()
-            .block_on(maybe_rollup(id, &config))
+            .block_on(maybe_rollup(id, &config, test_ledger()))
             .unwrap();
 
         // Read fresh (includes the chapter).
@@ -1369,7 +1381,7 @@ mod tests {
         let config = Config::default();
         let _chapter = tokio::runtime::Runtime::new()
             .unwrap()
-            .block_on(maybe_rollup(id, &config))
+            .block_on(maybe_rollup(id, &config, test_ledger()))
             .unwrap();
 
         let all = read_epochs(id);
@@ -1594,6 +1606,7 @@ mod tests {
                 &record,
                 &[],
                 &config,
+                test_ledger(),
             ));
         assert_eq!(result, 0, "Should return 0 when flag is off");
 
@@ -1645,7 +1658,7 @@ mod tests {
         let config = Config::default();
         let _chapter = tokio::runtime::Runtime::new()
             .unwrap()
-            .block_on(maybe_rollup(id, &config))
+            .block_on(maybe_rollup(id, &config, test_ledger()))
             .unwrap();
 
         // Read file content after rollup.
@@ -1677,7 +1690,7 @@ mod tests {
 
         let chapter = tokio::runtime::Runtime::new()
             .unwrap()
-            .block_on(maybe_rollup(id, &config))
+            .block_on(maybe_rollup(id, &config, test_ledger()))
             .unwrap();
         // Chapter narrative should be non-empty (structured fallback).
         assert!(

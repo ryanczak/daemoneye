@@ -827,7 +827,6 @@ async fn run_scheduled_job_inner_propagates_watchdog_budget_refusal() {
     config.sandbox.enabled = true;
     config.budget.max_cost_per_day = 2.0;
 
-    let _spend = crate::daemon::spend::TestSpendGuard::set(3.0);
     let (bus, _journal) = recording_bus();
     let state = crate::daemon::state::DaemonState::new_for_test_with(
         Arc::new(crate::config::ConfigHandle::new(config)),
@@ -835,6 +834,7 @@ async fn run_scheduled_job_inner_propagates_watchdog_budget_refusal() {
         Arc::clone(&store),
         Arc::new(bus),
     );
+    let _spend = crate::daemon::spend::TestSpendGuard::set(&state.spend, 3.0);
     let refusal = run_scheduled_job_inner(job, &state, (*state.config.current()).clone()).await;
 
     let expected = crate::daemon::spend::refusal_message(3.0, 2.0);

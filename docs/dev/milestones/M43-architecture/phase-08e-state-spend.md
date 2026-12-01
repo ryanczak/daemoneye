@@ -1,7 +1,7 @@
 # Phase 08e — state-spend: the day's spend ledger becomes `DaemonState.spend`; the spend free functions become test-only
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-30
 **Depends on:** phase 08d2 (done)
 **Estimated diff:** about ±300 lines. It is mostly one added parameter,
@@ -236,3 +236,134 @@ All under ledger A2, PE decisions D1/D2 (2026-11-30).
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-30 20:57 (started)
+
+Work has begun: phase status flipped to in-progress, README row updated.
+
+**Task breakdown:**
+1. Read `src/daemon/spend.rs`, `src/daemon/state.rs`, `src/cost.rs` to confirm the Facts.
+2. Edit 1: add the `SpendLedger` struct (methods may start empty) + the red test `two_spend_ledgers_do_not_share_spend`; run `cargo test --lib two_spend_ledgers`, paste the first error.
+3. Move the four free-function bodies into methods on `SpendLedger`; gate the free functions and `LEDGER` behind `#[cfg(test)]` delegating to a test static.
+4. Add `DaemonState.spend` (`Arc<SpendLedger>`); `new` takes it; `new_for_test_parts` builds one; `run_daemon` passes a fresh one; fix `handlers.rs` literal.
+5. `cargo build`, fix chains in order: cost.rs (`CostCall.spend`, `emit_cost` record), chat (suggest_session_name, check_chat_cost_gate, record_model_call, compaction chain, ask_helpers maybe_rollup), ghost (trigger_ghost_turn, turn, turn_helpers, briefing), scheduled (run_scheduled_job → run_script_job → run_watchdog), webhook (maybe_analyze_alert → run_watchdog_query), status (build_daemon_status).
+6. Fix test callers with fresh `&SpendLedger::default()`; `TestSpendGuard::set` gains a `&SpendLedger` parameter; update `scheduled_tests.rs`; never change assertions.
+7. Docs: design note §2 LEDGER mention; CLAUDE.md grep `spent_today\|LEDGER`; milestone README row; NEXT.md.
+8. Gates: fmt --check, build, clippy -D warnings, full test; capture evidence entry.
+
+### Update — 2026-11-30 21:05 (blocker)
+
+**Blocked on:** A non-test `cargo build` reports the four new `#[cfg(test)]`
+free functions in `src/daemon/spend.rs` as "configured out" — the same
+functions compile fine under `cargo test` — as if `test` were not set
+while building the lib test-free target, which it never should be for
+`cargo build` (it builds the lib without `cfg(test)`; the issue is the
+*free functions still being referenced by production code*, which is
+exactly the state the phase expects mid-flight).
+
+**What I tried:**
+1. Confirmed the `#[cfg(test)]` attributes are syntactically attached
+   (byte-level check) and that `cargo build` errors are E0425 "not
+   found" with "note: found an item that was configured out" — i.e.
+   production callers (`cost.rs:175`, the seven gate sites,
+   `handlers.rs:316`) still reference the free functions, which I have
+   not yet re-pointed at the state's ledger. This is the expected
+   intermediate state per the phase's "run `cargo build`, fix the
+   errors one chain at a time" instruction.
+2. No toolchain/config anomaly found (`rustc 1.97.1`, no `check-cfg`
+   overrides).
+
+**What I need:** None — reclassifying as not a blocker. The E0425
+errors are the expected signal for step 3 of the task list; proceeding
+with the threading edits.
+
+### Update — 2026-11-30 21:35 (end-to-end verification)
+
+**Red, then green, for `two_spend_ledgers_do_not_share_spend`.**
+
+First compile error (written before the methods existed):
+
+```
+error[E0599]: no method named `record` found for struct `spend::SpendLedger` in the current scope
+```
+
+Green:
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3305 filtered out; finished in 0.00s
+```
+
+**Acceptance-criterion greps, on the final tree:**
+
+- `grep -n -B1 '^pub fn spent_today\|^pub fn record_under_lock\|^pub fn record(\|^pub fn cost_gate' src/daemon/spend.rs | grep -c 'cfg(test)'`
+  prints `4`.
+- `grep -rn 'spend::cost_gate(\|spend::spent_today(' src --include=*.rs | grep -v '_tests.rs'`
+  prints nothing (exit 1 — no production callers of the gated free
+  functions remain).
+
+**Four gates, run once each on the final tree:**
+
+`cargo fmt --all -- --check`:
+
+```
+(exit 0, no output)
+```
+
+`cargo build`:
+
+```
+   Compiling daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.45s
+```
+
+`cargo clippy --all-targets --all-features -- -D warnings`:
+
+```
+    Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 26.11s
+```
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3296 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.02s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.45s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.38s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.67s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+The lib count is 3296 (3295 plus the new test), as expected; integration
+is 45, isolation is 13. No failures; the flaky-root test did not fail.
+
+### Update — 2026-11-30 21:40 (notes)
+
+- **`#[allow(clippy::too_many_arguments)]` added to three functions**
+  (`record_model_call`, `record_ghost_turn_cost`,
+  `apply_turn_compaction_ladder`) — each crossed clippy's 7-argument
+  threshold by exactly one with the new `spend` parameter. Passing
+  `&DaemonState` into `record_model_call`/`record_ghost_turn_cost`
+  instead would have widened their signatures to depend on the whole
+  state where callers already hold the individual fields;
+  `apply_turn_compaction_ladder` already carried the allow attribute's
+  sibling on `run_emergency_compaction` in the same file. No new
+  comments beyond doc comments on the new struct and methods.
+- **Test ledgers.** `TestSpendGuard::set` now takes `&SpendLedger`;
+  its one outside user (`scheduled_tests.rs`) pins the state's ledger
+  after building it. `cost.rs`, `stream.rs`, `turn_helpers.rs`,
+  `background.rs` and `epochs.rs` test modules use a fresh
+  `LazyLock<Arc<SpendLedger>>`/`&spend::LEDGER` as appropriate;
+  `cost.rs`'s ledger-feeding test reads the same `spend::LEDGER` it
+  feeds (a `TestSpendGuard`-style pin was not needed — the assertion is
+  before/after on one ledger).
+- The test-only free functions/`LEDGER` are `pub fn` under
+  `#[cfg(test)]` as the spec's grep prescribes; `LEDGER` itself is
+  `pub(crate)`.
+- Files touched outside the closed list: none.

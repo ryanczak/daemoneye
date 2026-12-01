@@ -106,6 +106,7 @@ async fn run_emergency_compaction(
     session_token_scale: f64,
     token_pct: u32,
     pre_trim_len: usize,
+    spend: &crate::daemon::spend::SpendLedger,
 ) {
     let elided = crate::daemon::digest::elide_old_tool_results(messages, true);
     let started_at = session_id.and_then(|id| {
@@ -162,7 +163,7 @@ async fn run_emergency_compaction(
                     "msgs": record.msg_count,
                 }),
             );
-            let _ = crate::daemon::context::epochs::maybe_rollup(id, config).await;
+            let _ = crate::daemon::context::epochs::maybe_rollup(id, config, spend).await;
             let chain = crate::daemon::context::epochs::read_epochs(id);
             let env = config.context.environment.clone();
             let host = crate::daemon::utils::daemon_hostname();
@@ -203,6 +204,7 @@ pub(super) struct CompactionOutcome {
     pub wants_background_compaction: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn apply_turn_compaction_ladder(
     messages: &mut Vec<Message>,
     session_id: Option<&String>,
@@ -211,6 +213,7 @@ pub(super) async fn apply_turn_compaction_ladder(
     session_active_model: Option<&str>,
     effective_prompt_tokens: u32,
     session_token_scale: f64,
+    spend: &crate::daemon::spend::SpendLedger,
 ) -> CompactionOutcome {
     let context_window = config.resolve_model(session_active_model).context_window();
     let token_pct = if context_window > 0 {
@@ -237,6 +240,7 @@ pub(super) async fn apply_turn_compaction_ladder(
             session_token_scale,
             token_pct,
             pre_trim_len,
+            spend,
         )
         .await;
     } else if is_compact && above_floor {

@@ -164,10 +164,9 @@ pub async fn summarize_once(
     user_text: &str,
     model_entry: &crate::config::ModelEntry,
     config: &crate::config::Config,
+    spend: &crate::daemon::spend::SpendLedger,
 ) -> Option<String> {
-    if let Err(message) =
-        crate::daemon::spend::cost_gate(config, crate::daemon::spend::SpendPath::Digest)
-    {
+    if let Err(message) = spend.cost_gate(config, crate::daemon::spend::SpendPath::Digest) {
         log::warn!("Digest: narrative summary skipped — daily cost cap: {message}");
         return None;
     }
@@ -221,6 +220,7 @@ pub async fn summarize_once(
                     session_id: "-",
                     run_id: "",
                     now: chrono::Utc::now(),
+                    spend,
                 });
             }
             _ => {}
@@ -245,6 +245,7 @@ pub async fn build_narrative_summary(
     messages: &[Message],
     model_entry: &crate::config::ModelEntry,
     config: &crate::config::Config,
+    spend: &crate::daemon::spend::SpendLedger,
 ) -> Option<String> {
     if messages.is_empty() {
         return None;
@@ -255,7 +256,14 @@ pub async fn build_narrative_summary(
         return None;
     }
 
-    summarize_once(NARRATIVE_SYSTEM_PROMPT, &transcript, model_entry, config).await
+    summarize_once(
+        NARRATIVE_SYSTEM_PROMPT,
+        &transcript,
+        model_entry,
+        config,
+        spend,
+    )
+    .await
 }
 
 // ── Message compaction ───────────────────────────────────────────────

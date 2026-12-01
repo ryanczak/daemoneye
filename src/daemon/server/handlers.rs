@@ -234,6 +234,7 @@ fn build_daemon_status(
     schedule_count: usize,
     config: &Config,
     started_at: std::time::Instant,
+    spend: &crate::daemon::spend::SpendLedger,
 ) -> Response {
     let uptime_secs = started_at.elapsed().as_secs();
     let pid = std::process::id();
@@ -313,7 +314,7 @@ fn build_daemon_status(
         daemon_total_cost_today_usd: cost_today.total_cost_usd,
         daemon_cost_by_provider: cost_today.cost_by_provider,
         daemon_cost_by_agent: cost_today.cost_by_agent,
-        daemon_spend_today_usd: crate::daemon::spend::spent_today(),
+        daemon_spend_today_usd: spend.spent_today(),
         daemon_cost_cap_usd: config.budget.max_cost_per_day,
         protocol: crate::ipc::PROTOCOL_VERSION,
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -333,7 +334,8 @@ where
         let sessions = state.sessions.clone();
         let config = config.clone();
         let started_at = state.started_at;
-        move || build_daemon_status(&sessions, schedule_count, &config, started_at)
+        let spend = state.spend.clone();
+        move || build_daemon_status(&sessions, schedule_count, &config, started_at, &spend)
     })
     .await;
     let response = match status {
@@ -588,6 +590,7 @@ mod tests {
             alerts: state.alerts.clone(),
             runs: state.runs.clone(),
             metrics: state.metrics.clone(),
+            spend: state.spend.clone(),
             counters: std::sync::Mutex::new(crate::daemon::counters::CountersTracker::default()),
             started_at: state.started_at - std::time::Duration::from_secs(5),
         };

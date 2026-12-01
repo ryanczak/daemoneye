@@ -141,9 +141,7 @@ fn first_instant_of_local_day<Tz: TimeZone>(now: &DateTime<Tz>) -> DateTime<Tz> 
     at(hi)
 }
 
-static LEDGER: Mutex<Option<Ledger>> = Mutex::new(None);
-
-/// Seed the global ledger for `now`'s local day: sum `ai_cost` events from
+/// Seed the ledger for `now`'s local day: sum `ai_cost` events from
 /// local midnight to now. Used both by the lazy first read and by re-seeds
 /// at a day transition.
 fn seed_from_events(now: DateTime<Local>) -> Ledger {
@@ -155,54 +153,117 @@ fn seed_from_events(now: DateTime<Local>) -> Ledger {
     }
 }
 
-/// The total spend for the current local day, USD. Seeds from the event log
-/// the first time it is read in a daemon's life and whenever the local day
-/// rolls over; in-memory adds accumulate on top of the seed.
-pub fn spent_today() -> f64 {
-    let now = Local::now();
-    let mut guard = LEDGER.lock().unwrap_or_log();
-    let ledger = guard.get_or_insert_with(|| seed_from_events(now));
-    ledger.total_for(now, || seed_from_events(now).total)
-}
+/// One daemon's local-day spend ledger. Built once in
+/// [`crate::daemon::run_daemon`] and held in `DaemonState.spend`; every
+/// cost gate, cost record and the status report use the instance they are
+/// handed. Two instances are independent: each seeds from the event log
+/// and accumulates its own adds.
+#[derive(Default)]
+pub struct SpendLedger(Mutex<Option<Ledger>>);
 
-/// Record one model call's cost against the local-day ledger, with the
-/// `ai_cost` line write inside the same critical section.
-///
-/// `write_line` runs after any seed this record triggers and before the
-/// add, all under [`LEDGER`]'s lock — so a `spent_today()` gate read can
-/// never land between the seed and the write and count the cost twice
-/// (bug-05-1). The seed reads the log before the write, so it cannot hold
-/// this call's line and the add is always due (bug-06-1); a line that
-/// failed to serialize is no different — it is not on disk either, so its
-/// cost lands the same way.
-///
-/// Gotcha honoured by the callers: [`crate::daemon::utils::log_event`] must
-/// not take the ledger lock, and nothing it calls may — it runs here under
-/// the lock by design, and re-taking it would deadlock.
-pub fn record_under_lock(cost: f64, write_line: impl FnOnce()) {
-    let now = Local::now();
-    let mut guard = LEDGER.lock().unwrap_or_log();
-    match guard.as_mut() {
-        Some(ledger) => {
-            ledger.record_with_write(now, cost, write_line, || seed_from_events(now).total)
+impl SpendLedger {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The total spend for the current local day, USD. Seeds from the event
+    /// log the first time it is read in a ledger's life and whenever the
+    /// local day rolls over; in-memory adds accumulate on top of the seed.
+    pub fn spent_today(&self) -> f64 {
+        let now = Local::now();
+        let mut guard = self.0.lock().unwrap_or_log();
+        let ledger = guard.get_or_insert_with(|| seed_from_events(now));
+        ledger.total_for(now, || seed_from_events(now).total)
+    }
+
+    /// Record one model call's cost against the local-day ledger, with the
+    /// `ai_cost` line write inside the same critical section.
+    ///
+    /// `write_line` runs after any seed this record triggers and before the
+    /// add, all under the ledger's lock — so a `spent_today()` gate read can
+    /// never land between the seed and the write and count the cost twice
+    /// (bug-05-1). The seed reads the log before the write, so it cannot hold
+    /// this call's line and the add is always due (bug-06-1); a line that
+    /// failed to serialize is no different — it is not on disk either, so its
+    /// cost lands the same way.
+    ///
+    /// Gotcha honoured by the callers: [`crate::daemon::utils::log_event`]
+    /// must not take the ledger lock, and nothing it calls may — it runs
+    /// here under the lock by design, and re-taking it would deadlock.
+    pub fn record_under_lock(&self, cost: f64, write_line: impl FnOnce()) {
+        let now = Local::now();
+        let mut guard = self.0.lock().unwrap_or_log();
+        match guard.as_mut() {
+            Some(ledger) => {
+                ledger.record_with_write(now, cost, write_line, || seed_from_events(now).total)
+            }
+            None => {
+                let mut ledger = seed_from_events(now);
+                write_line();
+                ledger.add(cost);
+                *guard = Some(ledger);
+            }
         }
-        None => {
-            let mut ledger = seed_from_events(now);
-            write_line();
-            ledger.add(cost);
-            *guard = Some(ledger);
+    }
+
+    /// Record one model call's cost against the local-day ledger. Called by
+    /// [`crate::cost::emit_cost`] once the call's outcome is known.
+    ///
+    /// The seed (when this record trips one) runs before the line's write and
+    /// reads the log without it, so the cost is always added on top — a seed
+    /// and an add of the same record land together, and exactly once.
+    pub fn record(&self, cost: f64) {
+        self.record_under_lock(cost, || {});
+    }
+
+    /// One gate for every model call. Reads the ledger's `spent_today()` and
+    /// `[budget] max_cost_per_day`, decides with [`cap_status`], and on `Over`
+    /// returns the shared [`refusal_message`] plus — outside the gate, at the
+    /// one call site — nothing else: the single `budget_refused` event lives
+    /// here, so a refusal is traceable from the event log to this line.
+    ///
+    /// `Ok(())` is the go-ahead every model call site needs before
+    /// `make_client`; `Err(message)` is the refusal to show or log.
+    pub fn cost_gate(&self, config: &crate::config::Config, path: SpendPath) -> Result<(), String> {
+        let spent = self.spent_today();
+        let cap = config.budget.max_cost_per_day;
+        match crate::config::cap_status(spent, cap) {
+            crate::config::CapStatus::Off | crate::config::CapStatus::Under { .. } => Ok(()),
+            crate::config::CapStatus::Over { spent, cap } => {
+                let message = refusal_message(spent, cap);
+                let fields = serde_json::json!({
+                    "path": path.label(),
+                    "spent_usd": spent,
+                    "cap_usd": cap,
+                });
+                crate::daemon::utils::log_event("budget_refused", fields);
+                Err(message)
+            }
         }
     }
 }
 
-/// Record one model call's cost against the local-day ledger. Called by
-/// [`crate::cost::emit_cost`] once the call's outcome is known.
-///
-/// The seed (when this record trips one) runs before the line's write and
-/// reads the log without it, so the cost is always added on top — a seed
-/// and an add of the same record land together, and exactly once.
+#[cfg(test)]
+pub(crate) static LEDGER: SpendLedger = SpendLedger(Mutex::new(None));
+
+#[cfg(test)]
+pub fn spent_today() -> f64 {
+    LEDGER.spent_today()
+}
+
+#[cfg(test)]
+pub fn record_under_lock(cost: f64, write_line: impl FnOnce()) {
+    LEDGER.record_under_lock(cost, write_line)
+}
+
+#[cfg(test)]
 pub fn record(cost: f64) {
-    record_under_lock(cost, || {});
+    LEDGER.record(cost)
+}
+
+#[cfg(test)]
+pub fn cost_gate(config: &crate::config::Config, path: SpendPath) -> Result<(), String> {
+    LEDGER.cost_gate(config, path)
 }
 
 /// Where a refusal to spend came from. The `budget_refused` event's `path`
@@ -246,42 +307,18 @@ pub fn refusal_message(spent: f64, cap: f64) -> String {
     )
 }
 
-/// One gate for every model call. Reads the ledger's `spent_today()` and
-/// `[budget] max_cost_per_day`, decides with [`cap_status`], and on `Over`
-/// returns the shared [`refusal_message`] plus — outside the gate, at the
-/// one call site — nothing else: the single `budget_refused` event lives
-/// here, so a refusal is traceable from the event log to this line.
-///
-/// `Ok(())` is the go-ahead every model call site needs before
-/// `make_client`; `Err(message)` is the refusal to show or log.
-pub fn cost_gate(config: &crate::config::Config, path: SpendPath) -> Result<(), String> {
-    let spent = spent_today();
-    let cap = config.budget.max_cost_per_day;
-    match crate::config::cap_status(spent, cap) {
-        crate::config::CapStatus::Off | crate::config::CapStatus::Under { .. } => Ok(()),
-        crate::config::CapStatus::Over { spent, cap } => {
-            let message = refusal_message(spent, cap);
-            let fields = serde_json::json!({
-                "path": path.label(),
-                "spent_usd": spent,
-                "cap_usd": cap,
-            });
-            crate::daemon::utils::log_event("budget_refused", fields);
-            Err(message)
-        }
-    }
-}
-
-/// Test-only RAII guard that temporarily pins today's spend in [`LEDGER`] and
-/// restores the previous value on drop.
+/// Test-only RAII guard that temporarily pins today's spend in a ledger and
+/// restores the previous value on drop. Pins whichever ledger it is given —
+/// the test static via `spend::LEDGER`, or the ledger of the
+/// `DaemonState` the test drives.
 #[cfg(test)]
 pub(crate) struct TestSpendGuard(Option<Ledger>);
 
 #[cfg(test)]
 impl TestSpendGuard {
-    pub(crate) fn set(spent_today_usd: f64) -> Self {
+    pub(crate) fn set(ledger: &SpendLedger, spent_today_usd: f64) -> Self {
         let today = Local::now().date_naive();
-        let mut guard = LEDGER.lock().unwrap_or_log();
+        let mut guard = ledger.0.lock().unwrap_or_log();
         let prev = guard.replace(Ledger {
             day: today,
             total: spent_today_usd,
@@ -293,7 +330,7 @@ impl TestSpendGuard {
 #[cfg(test)]
 impl Drop for TestSpendGuard {
     fn drop(&mut self) {
-        *LEDGER.lock().unwrap_or_log() = self.0.take();
+        *LEDGER.0.lock().unwrap_or_log() = self.0.take();
     }
 }
 
@@ -554,5 +591,27 @@ mod gate_tests {
         assert_eq!(SpendPath::Briefing.label(), "briefing");
         assert_eq!(SpendPath::Digest.label(), "digest");
         assert_eq!(SpendPath::AutoName.label(), "auto_name");
+    }
+}
+
+#[cfg(test)]
+mod ledger_tests {
+    use super::*;
+
+    #[test]
+    fn two_spend_ledgers_do_not_share_spend() {
+        let _home = crate::test_home_guard();
+        let tmp = tempfile::tempdir().unwrap();
+        unsafe { std::env::set_var("HOME", tmp.path()) };
+
+        let a = SpendLedger::new();
+        let b = SpendLedger::new();
+        a.record(1.25);
+        let a_total = a.spent_today();
+        let b_total = b.spent_today();
+        assert!(
+            (a_total - b_total - 1.25).abs() < 1e-9,
+            "A's total exceeds B's by the recorded 1.25: a={a_total} b={b_total}"
+        );
     }
 }

@@ -17,10 +17,9 @@ pub const AUTONAME_TIMEOUT_SECS: u64 = 20;
 pub async fn suggest_session_name(
     messages: &[crate::ai::Message],
     config: &crate::config::Config,
+    spend: &crate::daemon::spend::SpendLedger,
 ) -> Option<(String, String)> {
-    if let Err(message) =
-        crate::daemon::spend::cost_gate(config, crate::daemon::spend::SpendPath::AutoName)
-    {
+    if let Err(message) = spend.cost_gate(config, crate::daemon::spend::SpendPath::AutoName) {
         log::warn!("Auto-name: suggestion skipped — daily cost cap: {message}");
         return None;
     }
@@ -94,6 +93,7 @@ pub async fn suggest_session_name(
                     session_id: "-",
                     run_id: "",
                     now: chrono::Utc::now(),
+                    spend,
                 });
             }
             _ => {}

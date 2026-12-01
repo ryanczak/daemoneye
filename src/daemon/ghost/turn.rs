@@ -68,6 +68,7 @@ pub(super) async fn do_ghost_turn(
             session_id,
             sessions,
             config,
+            &state.spend,
             run_id,
             cancel,
             max_ghost_turns,
@@ -108,6 +109,7 @@ pub(super) async fn do_ghost_turn(
             model_entry,
             run_id,
             metrics,
+            &state.spend,
         )
         .await?;
         let (assistant_content, pending_calls) = match stream_end {
@@ -142,6 +144,14 @@ pub(super) async fn do_ghost_turn(
         }
     }
 
-    finish_ghost_turn_loop(session_id, turn, &ghost_config, sessions, config).await;
+    finish_ghost_turn_loop(
+        session_id,
+        turn,
+        &ghost_config,
+        sessions,
+        config,
+        &state.spend,
+    )
+    .await;
     Ok(())
 }

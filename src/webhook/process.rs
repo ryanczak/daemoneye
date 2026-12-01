@@ -385,6 +385,7 @@ pub(crate) async fn run_watchdog_query(
     config: &crate::config::Config,
     runbook: &crate::runbook::Runbook,
     user_content: String,
+    spend: &crate::daemon::spend::SpendLedger,
 ) -> WatchdogResult {
     let system = crate::runbook::watchdog_system_prompt(runbook);
     let msgs = vec![Message {
@@ -422,6 +423,7 @@ pub(crate) async fn run_watchdog_query(
                     session_id: "-",
                     run_id: "",
                     now: chrono::Utc::now(),
+                    spend,
                 });
             }
             _ => {}
@@ -475,8 +477,10 @@ pub(crate) async fn maybe_analyze_alert(notice: &crate::bus::Notice, state: &Web
     // The daily cap gates the analysis before the model call: over
     // `[budget] max_cost_per_day` the analysis is skipped and logged, the
     // alert is still logged and the session goes on, nothing is retried.
-    if let Err(message) =
-        crate::daemon::spend::cost_gate(&config, crate::daemon::spend::SpendPath::Webhook)
+    if let Err(message) = state
+        .daemon
+        .spend
+        .cost_gate(&config, crate::daemon::spend::SpendPath::Webhook)
     {
         log::warn!(
             "Webhook: analysis for '{}' skipped — daily cost cap: {message}",
@@ -499,7 +503,13 @@ pub(crate) async fn maybe_analyze_alert(notice: &crate::bus::Notice, state: &Web
         .unwrap_or(&notice.history_text())
         .to_string();
 
-    let wd = run_watchdog_query(&config, &rb, watchdog_message(&alert_msg)).await;
+    let wd = run_watchdog_query(
+        &config,
+        &rb,
+        watchdog_message(&alert_msg),
+        &state.daemon.spend,
+    )
+    .await;
     if let Some(ref e) = wd.api_error {
         log::error!(
             "Webhook: runbook analysis API call failed for '{}': {}",

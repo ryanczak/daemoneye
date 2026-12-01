@@ -349,6 +349,7 @@ async fn run_scheduled_job_inner(
                 &config,
                 &state.bus,
                 &state.shells,
+                &state.spend,
             )
             .await
         }
@@ -434,6 +435,7 @@ async fn run_script_job(
     config: &Config,
     bus: &crate::bus::Bus,
     shells: &crate::shell::ShellRegistry,
+    spend: &crate::daemon::spend::SpendLedger,
 ) -> Option<String> {
     let owner = Owner::Scheduler(job.id.clone());
     let reg = shells;
@@ -486,7 +488,7 @@ async fn run_script_job(
 
     let normalized = normalize_output(&output);
     let success = exit_code == 0;
-    let watchdog_refusal = run_watchdog(job, &normalized, config, bus).await;
+    let watchdog_refusal = run_watchdog(job, &normalized, config, bus, spend).await;
     store.mark_done(
         &job.id,
         success,
@@ -608,6 +610,7 @@ async fn run_watchdog(
     output: &str,
     config: &Config,
     bus: &crate::bus::Bus,
+    spend: &crate::daemon::spend::SpendLedger,
 ) -> Result<(), String> {
     let Some(rb_name) = job.runbook.as_ref() else {
         return Ok(());
@@ -615,9 +618,7 @@ async fn run_watchdog(
     let Ok(rb) = crate::runbook::load_runbook(rb_name) else {
         return Ok(());
     };
-    if let Err(message) =
-        crate::daemon::spend::cost_gate(config, crate::daemon::spend::SpendPath::Scheduled)
-    {
+    if let Err(message) = spend.cost_gate(config, crate::daemon::spend::SpendPath::Scheduled) {
         log::warn!(
             "Scheduled job '{}': watchdog analysis skipped — daily cost cap: {message}",
             job.name
@@ -628,6 +629,7 @@ async fn run_watchdog(
         config,
         &rb,
         format!("Command output:\n```\n{output}\n```"),
+        spend,
     )
     .await;
     log::info!(

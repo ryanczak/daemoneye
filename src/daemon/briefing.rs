@@ -16,6 +16,7 @@ pub async fn generate_and_save_briefing(
     session_id: &str,
     sessions: &SessionStore,
     config: &Config,
+    spend: &crate::daemon::spend::SpendLedger,
 ) {
     let Some((messages, model_key)) = with_sessions(sessions, |store| {
         let entry = store.get(session_id)?;
@@ -33,7 +34,7 @@ pub async fn generate_and_save_briefing(
         return;
     }
 
-    let result = match do_generate_briefing(&messages, config, model_key.as_deref()).await {
+    let result = match do_generate_briefing(&messages, config, model_key.as_deref(), spend).await {
         Ok(summary) => summary,
         Err(e) => {
             log::warn!(
@@ -81,13 +82,12 @@ async fn do_generate_briefing(
     messages: &[Message],
     config: &Config,
     model_key: Option<&str>,
+    spend: &crate::daemon::spend::SpendLedger,
 ) -> Result<String> {
     // The daily cap gates the briefing call before the model call: over
     // `[budget] max_cost_per_day` the briefing is skipped and logged, and
     // the caller keeps its existing no-briefing behavior.
-    if let Err(message) =
-        crate::daemon::spend::cost_gate(config, crate::daemon::spend::SpendPath::Briefing)
-    {
+    if let Err(message) = spend.cost_gate(config, crate::daemon::spend::SpendPath::Briefing) {
         log::warn!("Briefing: skipped — daily cost cap: {message}");
         anyhow::bail!(message);
     }
@@ -137,6 +137,7 @@ async fn do_generate_briefing(
                     session_id: "-",
                     run_id: "",
                     now: chrono::Utc::now(),
+                    spend,
                 });
                 break;
             }

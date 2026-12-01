@@ -61,6 +61,7 @@ where
         session_active_model.as_deref(),
         effective_prompt_tokens,
         session_token_scale,
+        &state.spend,
     )
     .await;
 

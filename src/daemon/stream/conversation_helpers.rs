@@ -18,8 +18,10 @@ pub(super) async fn check_chat_cost_gate<W: AsyncWrite + Unpin>(
     tx: &mut W,
     run_log: &mut RunLogGuard,
 ) -> Result<bool> {
-    if let Err(message) =
-        crate::daemon::spend::cost_gate(ctx.config, crate::daemon::spend::SpendPath::Chat)
+    if let Err(message) = ctx
+        .state
+        .spend
+        .cost_gate(ctx.config, crate::daemon::spend::SpendPath::Chat)
     {
         log::warn!(
             "chat turn for session {}: daily cost cap refuses the model call: {message}",
@@ -219,6 +221,7 @@ fn persist_final_turn_history(ctx: &ConversationLoopCtx<'_>, id: &str, usage: &T
             id.to_string(),
             ctx.state.sessions.clone(),
             Arc::new(ctx.config.clone()),
+            ctx.state.spend.clone(),
         );
     }
 }
@@ -248,7 +251,7 @@ async fn maybe_suggest_auto_name<W: AsyncWrite + Unpin>(
         if should_suggest {
             let suggestion: Option<(String, String)> = crate::daemon::utils::with_keepalive(
                 tx,
-                auto_name::suggest_session_name(&ctx.messages, ctx.config),
+                auto_name::suggest_session_name(&ctx.messages, ctx.config, &ctx.state.spend),
             )
             .await?;
             if let Some((name, desc)) = suggestion {
@@ -304,6 +307,7 @@ async fn finish_final_answer<W: AsyncWrite + Unpin>(
         ctx.session_id.as_deref(),
         run_log,
         &ctx.state.sessions,
+        &ctx.state.spend,
     );
     state.turn_output_tokens = state.turn_output_tokens.saturating_add(usage.output_tokens);
 
@@ -615,6 +619,7 @@ where
         ctx.session_id.as_deref(),
         run_log,
         &ctx.state.sessions,
+        &ctx.state.spend,
     );
     state.turn_output_tokens = state.turn_output_tokens.saturating_add(usage.output_tokens);
 

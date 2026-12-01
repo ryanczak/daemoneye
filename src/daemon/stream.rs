@@ -179,6 +179,7 @@ const AI_TURN_EVENT: &str = "ai_turn";
 /// active model when one is set, the configured default otherwise — so the
 /// cost line and the event line can no longer disagree about which model
 /// answered (M31 #85).
+#[allow(clippy::too_many_arguments)]
 fn record_model_call(
     config: &Config,
     session_active_model: Option<&str>,
@@ -187,6 +188,7 @@ fn record_model_call(
     session_id: Option<&str>,
     run_log: &mut RunLogGuard,
     sessions: &SessionStore,
+    spend: &crate::daemon::spend::SpendLedger,
 ) {
     let active_entry = config.resolve_model(session_active_model);
     let record = crate::cost::emit_cost(crate::cost::CostCall {
@@ -196,6 +198,7 @@ fn record_model_call(
         session_id: session_id.unwrap_or("-"),
         run_id: run_log.run_id().as_str(),
         now: chrono::Utc::now(),
+        spend,
     });
     run_log.metrics_mut().record_model_call(
         active_entry.provider.clone(),
@@ -236,6 +239,14 @@ fn record_model_call(
 
 #[cfg(test)]
 mod tests {
+
+    static TEST_LEDGER: std::sync::LazyLock<crate::daemon::spend::SpendLedger> =
+        std::sync::LazyLock::new(crate::daemon::spend::SpendLedger::default);
+
+    fn test_ledger() -> &'static crate::daemon::spend::SpendLedger {
+        &TEST_LEDGER
+    }
+
     use super::*;
     use crate::ai::FileCall;
 
@@ -554,6 +565,7 @@ mod tests {
             Some("sess-1"),
             &mut run_log,
             &sessions,
+            test_ledger(),
         );
 
         let records = ai_turn_records();
@@ -586,6 +598,7 @@ mod tests {
             None,
             &mut run_log,
             &sessions,
+            test_ledger(),
         );
 
         let records = ai_turn_records();

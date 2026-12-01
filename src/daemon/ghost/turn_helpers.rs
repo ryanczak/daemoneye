@@ -29,6 +29,7 @@ pub(super) async fn prepare_ghost_turn_step(
     session_id: &str,
     sessions: &SessionStore,
     config: &Config,
+    spend: &crate::daemon::spend::SpendLedger,
     run_id: &RunId,
     cancel: &crate::daemon::run::RunCancelSignal,
     max_ghost_turns: usize,
@@ -73,9 +74,7 @@ pub(super) async fn prepare_ghost_turn_step(
     metrics.record_turn();
     emit_turn_started(run_id, *turn);
 
-    if let Err(message) =
-        crate::daemon::spend::cost_gate(config, crate::daemon::spend::SpendPath::Ghost)
-    {
+    if let Err(message) = spend.cost_gate(config, crate::daemon::spend::SpendPath::Ghost) {
         log::warn!(
             "Ghost Shell {}: daily cost cap refuses turn {}: {message}",
             session_id,
@@ -101,6 +100,7 @@ pub(super) async fn finish_ghost_turn_loop(
     ghost_config: &crate::ipc::GhostConfig,
     sessions: &SessionStore,
     config: &Config,
+    spend: &crate::daemon::spend::SpendLedger,
 ) {
     log::info!("Ghost Shell {}: completed in {} turn(s)", session_id, turn);
     crate::daemon::utils::log_event(
@@ -115,7 +115,7 @@ pub(super) async fn finish_ghost_turn_loop(
 
     if let Some(ref agent_name) = ghost_config.agent {
         crate::daemon::briefing::generate_and_save_briefing(
-            agent_name, session_id, sessions, config,
+            agent_name, session_id, sessions, config, spend,
         )
         .await;
     }
@@ -222,6 +222,7 @@ pub(crate) fn ghost_event_to_pending_call(ev: AiEvent) -> Option<PendingCall> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn record_ghost_turn_cost(
     session_id: &str,
     sessions: &SessionStore,
@@ -230,6 +231,7 @@ fn record_ghost_turn_cost(
     usage: &crate::ai::TokenBreakdown,
     run_id: &RunId,
     metrics: &mut RunMetrics,
+    spend: &crate::daemon::spend::SpendLedger,
 ) {
     let attribution = crate::cost::CostAttribution::from_ghost_config(ghost_config);
     let record = crate::cost::emit_cost(crate::cost::CostCall {
@@ -239,6 +241,7 @@ fn record_ghost_turn_cost(
         session_id,
         run_id: run_id.as_str(),
         now: chrono::Utc::now(),
+        spend,
     });
     metrics.record_model_call(
         model_entry.provider.clone(),
@@ -335,6 +338,7 @@ pub(super) async fn collect_ghost_stream_turn(
     model_entry: &crate::config::ModelEntry,
     run_id: &RunId,
     metrics: &mut RunMetrics,
+    spend: &crate::daemon::spend::SpendLedger,
 ) -> Result<GhostStreamEnd> {
     // Held to the end of the turn: every return below drops it, aborting a
     // chat task that is still running.
@@ -390,6 +394,7 @@ pub(super) async fn collect_ghost_stream_turn(
                         &usage,
                         run_id,
                         metrics,
+                        spend,
                     );
                     break;
                 }
@@ -659,6 +664,14 @@ pub(super) fn maybe_nudge_uncovered_steps(
 
 #[cfg(test)]
 mod tests {
+
+    static TEST_LEDGER: std::sync::LazyLock<crate::daemon::spend::SpendLedger> =
+        std::sync::LazyLock::new(crate::daemon::spend::SpendLedger::default);
+
+    fn test_ledger() -> &'static crate::daemon::spend::SpendLedger {
+        &TEST_LEDGER
+    }
+
     use super::*;
     use crate::ai::AiEvent;
 
@@ -722,6 +735,7 @@ mod tests {
             &f.model_entry,
             &f.run_id,
             &mut f.metrics,
+            test_ledger(),
         )
         .await
     }

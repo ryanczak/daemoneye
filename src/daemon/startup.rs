@@ -402,6 +402,7 @@ pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
         alerts,
         RunRegistry::default(),
         crate::daemon::stats::global().clone(),
+        Arc::new(crate::daemon::spend::SpendLedger::default()),
         started_at,
     );
 

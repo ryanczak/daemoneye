@@ -9,6 +9,7 @@ pub async fn extract_memories_from_epoch(
     record: &EpochRecord,
     dropped: &[Message],
     config: &config::Config,
+    spend: &crate::daemon::spend::SpendLedger,
 ) -> u32 {
     if !config.compaction.extract_memories {
         return 0;
@@ -25,7 +26,7 @@ pub async fn extract_memories_from_epoch(
         speculation, or anything already obvious from the runbooks.";
 
     let summary =
-        crate::daemon::digest::summarize_once(system, &user_text, model_entry, config).await;
+        crate::daemon::digest::summarize_once(system, &user_text, model_entry, config, spend).await;
     let Some(summary) = summary else {
         return 0;
     };

@@ -129,6 +129,8 @@ pub struct CostCall<'a> {
     pub run_id: &'a str,
     /// When the call completed.
     pub now: DateTime<Utc>,
+    /// The spend ledger the call's cost is recorded against.
+    pub spend: &'a crate::daemon::spend::SpendLedger,
 }
 
 pub fn emit_cost(call: CostCall<'_>) -> CostRecord {
@@ -172,11 +174,12 @@ pub fn emit_cost(call: CostCall<'_>) -> CostRecord {
             None
         }
     };
-    crate::daemon::spend::record_under_lock(record.cost.total_cost_usd, || {
-        if let Some(line) = &line {
-            crate::daemon::utils::log_event("ai_cost", line.clone());
-        }
-    });
+    call.spend
+        .record_under_lock(record.cost.total_cost_usd, || {
+            if let Some(line) = &line {
+                crate::daemon::utils::log_event("ai_cost", line.clone());
+            }
+        });
     record
 }
 
@@ -478,7 +481,7 @@ mod emit_tests {
         unsafe { std::env::set_var("HOME", tmp.path()) };
         crate::ai::filter::init_masking(&[]);
 
-        let before = spend::spent_today();
+        let before = spend::LEDGER.spent_today();
         let entry = model_entry();
         let usage = TokenBreakdown {
             input_tokens: 1000,
@@ -494,8 +497,9 @@ mod emit_tests {
             session_id: "-",
             run_id: "",
             now: Utc::now(),
+            spend: &spend::LEDGER,
         });
-        let after = spend::spent_today();
+        let after = spend::LEDGER.spent_today();
         assert_eq!(record.agent_name, "digest", "the record names the agent");
         assert_eq!(record.session_id, "-", "a side call carries no session");
         assert_eq!(record.run_id, "", "a side call carries no run id");
