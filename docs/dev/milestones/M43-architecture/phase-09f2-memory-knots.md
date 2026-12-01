@@ -233,3 +233,112 @@ Task breakdown for this dispatch:
 6. Run the four gates in four separate calls, paste into an `(evidence)`
    Update Log entry; lib count 3300.
 7. `cargo fmt --all`, commit, confirm clean tree.
+
+### Update — 2026-12-01 15:45 (progress)
+
+All code work is done. Notes on what actually happened:
+
+- Red first: `reconcile_finds_agent_namespaces_from_disk` failed as
+  expected — `assertion left == right failed: the configless agent's
+  memory must be indexed: left: 0, right: 1` — then went green after the
+  namespace scan replaced `list_agents`.
+- The epoch move: `src/memory/epochs.rs` holds `TALLY_LIST_CAP`,
+  `EpochTally` (+ `merge`), `EpochRecord`, `epochs_file`, `read_epochs`,
+  `append_epoch` byte for byte. The remnant re-exports them with the
+  `pub use` line from the Facts and keeps the rollup, render, extract and
+  tests unchanged. Two `use` additions the compiler asked for in the
+  remnant: `use crate::config;` (lines 524/539/extract still reference
+  it).
+- The gate named `edge memory agents` and `edge memory daemon` (both
+  removed after the reconcile call switched to
+  `crate::memory::epochs::read_epochs`), plus the six stale lines
+  `edge agents runbook`, `edge manifest memory`, `edge manifest runbook`,
+  `edge manifest scripts`, `edge search memory`,
+  `edge session_store memory` — all six deleted as the gate named them,
+  none added. `cargo test --test layering`: 10 passed.
+- Acceptance grep 2: the filtered grep prints **zero** lines — the raw
+  grep's 34 hits are all in `tests.rs` / `*_tests.rs` files, which the
+  criterion's filter excludes (no other `crate::daemon` /
+  `crate::agents` reference exists under `src/memory`).
+
+### Update — 2026-12-01 15:48 (evidence)
+
+Four gates, four separate calls, each with `timeout_secs: 600`, on the
+final tree. Captured to files; pasted below.
+
+**Gate 1 — `cargo fmt --all -- --check`:**
+```
+exit=0
+```
+(no output — clean)
+
+**Gate 2 — `cargo build`:**
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.13s
+exit=0
+```
+
+**Gate 3 — `cargo clippy --all-targets --all-features -- -D warnings`:**
+```
+    Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.08s
+exit=0
+```
+
+**Gate 4 — `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:**
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3300 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.99s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.43s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.42s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.64s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.88s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+exit=0
+```
+
+- Lib count is **3300** (was 3299; the one new test).
+- Integration is 45, isolation 14, layering 10 — all as pinned.
+- The only `panicked` match in the grep is the *passing* test name
+  `run_once_does_not_restart_a_panicked_task`; no `failures:` line.
+
+**Acceptance-criteria greps (run once, on the final tree):**
+
+1. `grep -cE '^edge memory (daemon|agents)$' tests/layering_allowlist.txt` → `0`.
+2. `grep -rn 'crate::daemon\|crate::agents' src/memory.rs src/memory/ | grep -v 'tests\.rs:\|_tests\.rs:'`
+   → prints nothing (0 lines). All 34 raw hits are inside
+   `src/memory/index/tests.rs`, `*_tests.rs` files — exactly the test
+   files the criterion's filter excludes — so there are no lines left to
+   classify: every match is a `#[cfg(test)]` test-module reference.
+3. Red, then green, for the new test:
+   - Red: `assertion left == right failed: the configless agent's memory
+     must be indexed: left: 0, right: 1`
+   - Green: `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;
+     3309 filtered out`
+4. Gate output naming the deleted lines:
+   ```
+   1 stale allowlist entries (shrink them; never add a line):
+   edge memory agents    # not a violation today: remove it
+   ```
+   and, after the reconcile call moved to `crate::memory::epochs`,
+   ```
+   1 module edges that violate the layer table (fix them or allowlist them; never grow the list):
+   edge memory daemon    # upward: src/memory/index/reconcile.rs:162
+   ```
+   then the six stale lines the gate named together:
+   ```
+   6 stale allowlist entries (shrink them; never add a line):
+   edge agents runbook    # not a violation today: remove it
+   edge manifest memory    # not a violation today: remove it
+   edge manifest runbook    # not a violation today: remove it
+   edge manifest scripts    # not a violation today: remove it
+   edge search memory    # not a violation today: remove it
+   edge session_store memory    # not a violation today: remove it
+   ```
+   Exactly those lines were deleted; none added. Final layering run:
+   `test result: ok. 10 passed; 0 failed`.
