@@ -66,6 +66,7 @@ where
         sessions,
         shells,
         bus,
+        sandboxes,
     } = ctx;
     let GhostCtx {
         policy: initial_policy,
@@ -153,6 +154,7 @@ where
     let sandbox_cfg = crate::config::current().sandbox.clone();
     if super::ghost_sandbox::ghost_sandbox_pty(is_ghost, &sandbox_cfg, ghost_policy) {
         return run_ghost_sandbox_branch(
+            sandboxes,
             shells,
             id,
             cmd,
@@ -308,6 +310,7 @@ mod tests {
                 sessions,
                 shells: crate::shell::registry(),
                 bus: crate::bus::global(),
+                sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
             },
             GhostCtx {
                 policy: ghost_policy,
@@ -430,6 +433,7 @@ mod refusal_gate_tests {
             sessions,
             shells: crate::shell::registry(),
             bus: crate::bus::global(),
+            sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
         };
         let ghost_ctx = GhostCtx {
             policy: Some(policy),

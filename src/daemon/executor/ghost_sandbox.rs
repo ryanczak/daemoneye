@@ -10,11 +10,33 @@ use crate::daemon::executor::sbx::{
 use crate::shell::{Owner, SbxRunner, ShellRegistry};
 use crate::util::UnpoisonExt;
 
-static CREATED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
-    std::sync::OnceLock::new();
+/// The daemon's per-sandbox bookkeeping, held in
+/// [`crate::daemon::state::DaemonState::sandboxes`]: the sandboxes this
+/// daemon created or adopted, when each chat sandbox was last handed out,
+/// and the lock that serialises a chat sandbox's create-and-stamp against
+/// the reaper's teardown.
+#[derive(Default)]
+pub struct SandboxState {
+    pub(super) created: std::sync::Mutex<std::collections::HashSet<String>>,
+    pub(super) last_used: std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    pub(super) lifecycle: tokio::sync::Mutex<()>,
+}
 
-fn created() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
-    CREATED.get_or_init(Default::default)
+#[cfg(test)]
+static TEST_SANDBOXES: std::sync::OnceLock<SandboxState> = std::sync::OnceLock::new();
+
+/// The unit tests' shared sandbox state, standing in for the daemon's
+/// `DaemonState.sandboxes`: the same process-wide maps the old statics gave,
+/// reached through one state. Tests that call a changed sandbox function
+/// pass this; tests that read the maps read the accessors.
+#[cfg(test)]
+pub(crate) fn test_sandboxes() -> &'static SandboxState {
+    TEST_SANDBOXES.get_or_init(SandboxState::default)
+}
+
+#[cfg(test)]
+pub(crate) fn created() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    &test_sandboxes().created
 }
 
 /// True for a ghost whose command runs locally (no `ssh_target`) while the
@@ -28,10 +50,10 @@ pub fn ghost_sandbox_pty(
     is_ghost && sandbox.enabled && policy.is_some_and(|p| p.ssh_target.is_none())
 }
 
-/// Whether the process-wide created set holds `name`: true for every sandbox
+/// Whether `state`'s created set holds `name`: true for every sandbox
 /// `ensure_sandbox` created or adopted in this daemon.
-pub fn is_created(name: &str) -> bool {
-    created().lock().unwrap_or_log().contains(name)
+pub fn is_created(state: &SandboxState, name: &str) -> bool {
+    state.created.lock().unwrap_or_log().contains(name)
 }
 
 /// Make sure the sandbox of `kind` for `id` exists, and return its name. The
@@ -39,6 +61,7 @@ pub fn is_created(name: &str) -> bool {
 /// daemon return at once. `Err` is an operator-facing reason, ready to hand
 /// to the model, starting `sandbox unavailable:`.
 pub async fn ensure_sandbox(
+    sandboxes: &SandboxState,
     run: &SbxRunner,
     cfg: &crate::config::SandboxConfig,
     kind: SandboxKind,
@@ -46,7 +69,7 @@ pub async fn ensure_sandbox(
     profile: Option<&str>,
 ) -> Result<String, String> {
     let name = crate::daemon::executor::sbx::sandbox_name(kind, id);
-    if created().lock().unwrap_or_log().contains(&name) {
+    if sandboxes.created.lock().unwrap_or_log().contains(&name) {
         return Ok(name);
     }
     if let Err(r) = crate::daemon::executor::sbx_lifecycle::preflight(run).await {
@@ -55,13 +78,21 @@ pub async fn ensure_sandbox(
     match crate::daemon::executor::sbx_lifecycle::create_sandbox(run, cfg, profile, kind, id).await
     {
         Ok(_) => {
-            created().lock().unwrap_or_log().insert(name.clone());
+            sandboxes
+                .created
+                .lock()
+                .unwrap_or_log()
+                .insert(name.clone());
             Ok(name)
         }
         Err(e) => {
             let detail = format!("{e:#}");
             if detail.contains("already exists") {
-                created().lock().unwrap_or_log().insert(name.clone());
+                sandboxes
+                    .created
+                    .lock()
+                    .unwrap_or_log()
+                    .insert(name.clone());
                 return Ok(name);
             }
             Err(format!("sandbox unavailable: {detail}"))
@@ -74,22 +105,24 @@ pub async fn ensure_sandbox(
 /// in the same daemon return at once. `Err` is an operator-facing reason,
 /// ready to hand to the model, starting `sandbox unavailable:`.
 pub async fn ensure_ghost_sandbox(
+    sandboxes: &SandboxState,
     run: &SbxRunner,
     cfg: &crate::config::SandboxConfig,
     session: &str,
     profile: Option<&str>,
 ) -> Result<String, String> {
-    ensure_sandbox(run, cfg, SandboxKind::Ghost, session, profile).await
+    ensure_sandbox(sandboxes, run, cfg, SandboxKind::Ghost, session, profile).await
 }
 
 /// Remove `name` from the created set, then tear the sandbox down. The
 /// single place that forgets a sandbox, so a name the daemon stops tracking
 /// is the same name it stops running.
 pub async fn forget_and_teardown(
+    sandboxes: &SandboxState,
     run: &SbxRunner,
     name: &str,
 ) -> crate::daemon::executor::sbx_lifecycle::Teardown {
-    created().lock().unwrap_or_log().remove(name);
+    sandboxes.created.lock().unwrap_or_log().remove(name);
     crate::daemon::executor::sbx_lifecycle::teardown_sandbox(run, name).await
 }
 
@@ -97,11 +130,12 @@ pub async fn forget_and_teardown(
 /// sandboxed command gets `rm` of a missing sandbox, which
 /// [`sbx_lifecycle::Teardown::Removed`] covers, so this is harmless for it.
 pub async fn teardown_ghost_sandbox(
+    sandboxes: &SandboxState,
     run: &SbxRunner,
     session: &str,
 ) -> crate::daemon::executor::sbx_lifecycle::Teardown {
     let name = crate::daemon::executor::sbx::sandbox_name(SandboxKind::Ghost, session);
-    forget_and_teardown(run, &name).await
+    forget_and_teardown(sandboxes, run, &name).await
 }
 
 /// `run_ghost_remote`, in this ghost's sandbox shell.
@@ -375,7 +409,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run("Status: running\n"));
         let cfg = enabled_sbx();
 
-        let got = ensure_ghost_sandbox(&runner, &cfg, session, None)
+        let got = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None)
             .await
             .expect("the canned version and daemon runs accept preflight");
 
@@ -391,7 +425,7 @@ mod tests {
         );
 
         calls.lock().unwrap().clear();
-        let again = ensure_ghost_sandbox(&runner, &cfg, session, None)
+        let again = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None)
             .await
             .expect("a second call must return the same sandbox at once");
         assert_eq!(again, name);
@@ -413,7 +447,7 @@ mod tests {
             .push(run(None, "", "spawning sbx: No such file"));
         let cfg = enabled_sbx();
 
-        let got = ensure_ghost_sandbox(&runner, &cfg, session, None).await;
+        let got = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None).await;
 
         let msg = got.expect_err("a failed preflight must fail closed");
         assert!(
@@ -448,7 +482,7 @@ mod tests {
         ));
         let cfg = enabled_sbx();
 
-        let got = ensure_ghost_sandbox(&runner, &cfg, session, None).await;
+        let got = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None).await;
 
         assert_eq!(
             got,
@@ -475,7 +509,7 @@ mod tests {
         canned.lock().unwrap().push(run(Some(1), "", "boom"));
         let cfg = enabled_sbx();
 
-        let first = ensure_ghost_sandbox(&runner, &cfg, session, None).await;
+        let first = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None).await;
 
         let msg = first.expect_err("a failed create must fail closed");
         assert!(
@@ -490,7 +524,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run("Status: running\n"));
         canned.lock().unwrap().push(ok_run("")); // the retried create succeeds
 
-        let second = ensure_ghost_sandbox(&runner, &cfg, session, None)
+        let second = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None)
             .await
             .expect("a later call tries again: failures are not cached");
 
@@ -523,9 +557,10 @@ mod tests {
             },
         );
 
-        let got = ensure_ghost_sandbox(&runner, &cfg, session, Some("researcher"))
-            .await
-            .expect("the researcher profile is a valid proxy profile");
+        let got =
+            ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, Some("researcher"))
+                .await
+                .expect("the researcher profile is a valid proxy profile");
 
         assert_eq!(got, name);
         let calls = calls.lock().unwrap();
@@ -573,7 +608,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run("Status: running\n"));
         let cfg = enabled_sbx();
 
-        ensure_ghost_sandbox(&runner, &cfg, session, None)
+        ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None)
             .await
             .expect("the sandbox is created");
         assert!(
@@ -582,7 +617,7 @@ mod tests {
         );
 
         calls.lock().unwrap().clear();
-        let got = teardown_ghost_sandbox(&runner, session).await;
+        let got = teardown_ghost_sandbox(test_sandboxes(), &runner, session).await;
         assert_eq!(
             got,
             Teardown::Removed,
@@ -603,7 +638,7 @@ mod tests {
         ));
         canned.lock().unwrap().push(ok_run("Status: running\n"));
         calls.lock().unwrap().clear();
-        let again = ensure_ghost_sandbox(&runner, &cfg, session, None)
+        let again = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None)
             .await
             .expect("after a teardown the ghost's sandbox is created again");
         assert_eq!(again, name);
@@ -630,7 +665,7 @@ mod tests {
             "error: sandbox 'de-ghost-t-teardown-2' not found",
         ));
 
-        let got = teardown_ghost_sandbox(&runner, session).await;
+        let got = teardown_ghost_sandbox(test_sandboxes(), &runner, session).await;
 
         assert_eq!(
             got,
@@ -801,15 +836,39 @@ mod tests {
     }
 
     #[test]
+    fn two_sandbox_states_do_not_share_created() {
+        let a = SandboxState::default();
+        let b = SandboxState::default();
+        let name = sbx::sandbox_name(SandboxKind::Ghost, "t-two-states");
+
+        a.created.lock().unwrap_or_log().insert(name.clone());
+
+        assert!(
+            is_created(&a, &name),
+            "the state that inserted the name holds it"
+        );
+        assert!(
+            !is_created(&b, &name),
+            "a second SandboxState must not see the first's created set"
+        );
+    }
+
+    #[test]
     fn is_created_tracks_the_created_set() {
         let name = sbx::sandbox_name(SandboxKind::Ghost, "t-isc");
-        assert!(!is_created(&name), "nothing has created it yet");
+        assert!(
+            !is_created(test_sandboxes(), &name),
+            "nothing has created it yet"
+        );
 
         created().lock().unwrap_or_log().insert(name.clone());
-        assert!(is_created(&name), "the created set holds it");
+        assert!(
+            is_created(test_sandboxes(), &name),
+            "the created set holds it"
+        );
 
         created().lock().unwrap_or_log().remove(&name);
-        assert!(!is_created(&name), "forgetting drops it");
+        assert!(!is_created(test_sandboxes(), &name), "forgetting drops it");
     }
 
     #[tokio::test]
@@ -823,9 +882,16 @@ mod tests {
         canned.lock().unwrap().push(ok_run("Status: running\n"));
         let cfg = enabled_sbx();
 
-        let got = ensure_sandbox(&runner, &cfg, SandboxKind::Chat, "t-chat-kind", None)
-            .await
-            .expect("the canned version and daemon runs accept preflight");
+        let got = ensure_sandbox(
+            test_sandboxes(),
+            &runner,
+            &cfg,
+            SandboxKind::Chat,
+            "t-chat-kind",
+            None,
+        )
+        .await
+        .expect("the canned version and daemon runs accept preflight");
 
         assert_eq!(
             got,
@@ -855,7 +921,7 @@ mod tests {
         let (runner, calls, canned) = fake();
         canned.lock().unwrap().push(ok_run(""));
 
-        let got = forget_and_teardown(&runner, &name).await;
+        let got = forget_and_teardown(test_sandboxes(), &runner, &name).await;
 
         assert_eq!(
             got,

@@ -3,27 +3,29 @@
 //! record names it and it has gone unused for the grace period.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
 
 use crate::shell::{SbxRunner, ShellRegistry};
 use crate::util::UnpoisonExt;
 
-/// Serialises sandbox lifecycle decisions against teardowns: a sandbox is
-/// torn down only after a check run under this lock says no shell record
-/// names it and its stamp is stale, and `ensure_chat_sandbox` holds it so a
-/// session's create-and-stamp cannot interleave with its own teardown.
-static CHAT_SANDBOX_LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+use super::ghost_sandbox::SandboxState;
+#[cfg(test)]
+use super::ghost_sandbox::test_sandboxes;
+
+#[cfg(test)]
+fn lifecycle() -> &'static tokio::sync::Mutex<()> {
+    &super::ghost_sandbox::test_sandboxes().lifecycle
+}
 
 /// How long a chat sandbox stays after its last background command, so
 /// back-to-back commands reuse one sandbox instead of paying a create each
 /// time. The reaper removes it after this much disuse.
 pub const CHAT_SANDBOX_IDLE_GRACE_SECS: u64 = 600;
 
-/// When each chat sandbox was last handed out, in unix seconds.
-static LAST_USED: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
-
-fn last_used() -> &'static Mutex<HashMap<String, u64>> {
-    LAST_USED.get_or_init(Default::default)
+/// When each chat sandbox was last handed out, in unix seconds. Test-only:
+/// production reads `SandboxState.last_used`.
+#[cfg(test)]
+fn last_used() -> &'static std::sync::Mutex<HashMap<String, u64>> {
+    &super::ghost_sandbox::test_sandboxes().last_used
 }
 
 /// True when `[sandbox]` is enabled. The runtime field is ignored: an
@@ -39,13 +41,15 @@ pub fn chat_sandbox_enabled(cfg: &crate::config::SandboxConfig) -> bool {
 /// before the create until after the stamp is written, so a concurrent
 /// reaper pass cannot tear the sandbox down between the two.
 pub async fn ensure_chat_sandbox(
+    sandboxes: &SandboxState,
     run: &SbxRunner,
     cfg: &crate::config::SandboxConfig,
     session: &str,
     now_unix: u64,
 ) -> Result<String, String> {
-    let _lifecycle = CHAT_SANDBOX_LIFECYCLE.lock().await;
+    let _lifecycle = sandboxes.lifecycle.lock().await;
     let name = super::ghost_sandbox::ensure_sandbox(
+        sandboxes,
         run,
         cfg,
         super::sbx::SandboxKind::Chat,
@@ -53,7 +57,8 @@ pub async fn ensure_chat_sandbox(
         None,
     )
     .await?;
-    last_used()
+    sandboxes
+        .last_used
         .lock()
         .unwrap_or_log()
         .insert(name.clone(), now_unix);
@@ -98,11 +103,12 @@ pub struct ReapedSandbox {
 /// the next sandbox's entries. Returns one [`ReapedSandbox`] per teardown
 /// that ran, in sorted order.
 pub async fn reap_idle_in(
-    map: &Mutex<HashMap<String, u64>>,
+    sandboxes: &SandboxState,
     run: &SbxRunner,
     in_use: &(dyn Fn(&str) -> bool + Send + Sync),
     now_unix: u64,
 ) -> Vec<ReapedSandbox> {
+    let map = &sandboxes.last_used;
     let candidates = {
         let stamps = map.lock().unwrap_or_log();
         idle_chat_sandboxes(
@@ -114,7 +120,7 @@ pub async fn reap_idle_in(
     };
     let mut reaped = Vec::with_capacity(candidates.len());
     for name in candidates {
-        let _lifecycle = CHAT_SANDBOX_LIFECYCLE.lock().await;
+        let _lifecycle = sandboxes.lifecycle.lock().await;
         // The stamp is read under the map's mutex and the guard is gone before
         // the probe runs: the production probe takes the shell registry's
         // lock, and the two are never held together (bug-12b-1).
@@ -127,7 +133,7 @@ pub async fn reap_idle_in(
             continue;
         }
         let egress = super::sbx_lifecycle::read_egress(run, &name).await;
-        let teardown = super::ghost_sandbox::forget_and_teardown(run, &name).await;
+        let teardown = super::ghost_sandbox::forget_and_teardown(sandboxes, run, &name).await;
         if matches!(teardown, super::sbx_lifecycle::Teardown::Removed) {
             map.lock().unwrap_or_log().remove(&name);
         }
@@ -141,16 +147,17 @@ pub async fn reap_idle_in(
 }
 
 /// The production form: `in_use` reads `reg` live at each check, then one
-/// pass over the process-wide stamp map. Registry and map locks are never
-/// held together: the probe takes the registry lock only inside its own
-/// closure, and the stamp mutex is never held across `.await`.
+/// pass over the state's stamp map. Registry and map locks are never held
+/// together: the probe takes the registry lock only inside its own closure,
+/// and the stamp mutex is never held across `.await`.
 pub async fn reap_idle_chat_sandboxes(
+    sandboxes: &SandboxState,
     run: &SbxRunner,
     reg: &ShellRegistry,
     now_unix: u64,
 ) -> Vec<ReapedSandbox> {
     reap_idle_in(
-        last_used(),
+        sandboxes,
         run,
         &|name: &str| {
             crate::shell::with_shells(reg, |store| {
@@ -247,7 +254,8 @@ mod tests {
         let cfg = crate::config::SandboxConfig::default();
         assert!(!chat_sandbox_enabled(&cfg));
 
-        let got = ensure_chat_sandbox(&runner, &cfg, session, 4_000_000_000).await;
+        let got =
+            ensure_chat_sandbox(test_sandboxes(), &runner, &cfg, session, 4_000_000_000).await;
 
         assert_eq!(
             got,
@@ -285,7 +293,8 @@ mod tests {
             .push(run(None, "", "spawning sbx: No such file"));
         let cfg = crate::config::SandboxConfig::default();
 
-        let got = ensure_chat_sandbox(&runner, &cfg, session, 4_000_000_001).await;
+        let got =
+            ensure_chat_sandbox(test_sandboxes(), &runner, &cfg, session, 4_000_000_001).await;
 
         let msg = got.expect_err("a failed preflight must fail closed");
         assert!(
@@ -310,14 +319,15 @@ mod tests {
 
     #[tokio::test]
     async fn reap_idle_in_tears_down_only_idle_sandboxes() {
-        let map = Mutex::new(HashMap::from([
+        let sandboxes = SandboxState::default();
+        *sandboxes.last_used.lock().expect("map lock") = HashMap::from([
             ("de-chat-t-old".to_string(), 1000),
             ("de-chat-t-new".to_string(), 9900),
-        ]));
+        ]);
         let not_in_use = |_name: &str| false;
         let (runner, calls, _canned) = fake();
 
-        let got = reap_idle_in(&map, &runner, &not_in_use, 10000).await;
+        let got = reap_idle_in(&sandboxes, &runner, &not_in_use, 10000).await;
 
         assert_eq!(
             got,
@@ -337,7 +347,7 @@ mod tests {
             ],
             "the log is read before the removal, and the reaper removes, it does not stop"
         );
-        let stamps = map.lock().expect("map lock");
+        let stamps = sandboxes.last_used.lock().expect("map lock");
         assert!(
             stamps.contains_key("de-chat-t-new"),
             "the recent sandbox keeps its stamp"
@@ -354,17 +364,20 @@ mod tests {
     async fn reap_probe_runs_without_the_stamp_map_held() {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
-        let map = Arc::new(Mutex::new(HashMap::from([(
-            "de-chat-t-probe-lock".to_string(),
-            1000,
-        )])));
+        let sandboxes = Arc::new(SandboxState::default());
+        *sandboxes.last_used.lock().expect("map lock") =
+            HashMap::from([("de-chat-t-probe-lock".to_string(), 1000)]);
         let called = Arc::new(AtomicBool::new(false));
         let held = Arc::new(AtomicBool::new(false));
         let probe = {
-            let (map, called, held) = (Arc::clone(&map), Arc::clone(&called), Arc::clone(&held));
+            let (sandboxes, called, held) = (
+                Arc::clone(&sandboxes),
+                Arc::clone(&called),
+                Arc::clone(&held),
+            );
             move |_: &str| {
                 called.store(true, Ordering::SeqCst);
-                if map.try_lock().is_err() {
+                if sandboxes.last_used.try_lock().is_err() {
                     held.store(true, Ordering::SeqCst);
                 }
                 false
@@ -372,7 +385,7 @@ mod tests {
         };
         let (runner, _calls, _canned) = fake();
 
-        reap_idle_in(&map, &runner, &probe, 10000).await;
+        reap_idle_in(&sandboxes, &runner, &probe, 10000).await;
 
         assert!(
             called.load(Ordering::SeqCst),
@@ -387,7 +400,8 @@ mod tests {
     #[tokio::test]
     async fn reap_keeps_a_failed_removal_for_the_next_pass() {
         let name = "de-chat-t-failed".to_string();
-        let map = Mutex::new(HashMap::from([(name.clone(), 1000)]));
+        let sandboxes = SandboxState::default();
+        *sandboxes.last_used.lock().expect("map lock") = HashMap::from([(name.clone(), 1000)]);
         let not_in_use = |_n: &str| false;
         let (runner, calls, canned) = fake();
         canned.lock().expect("canned").push(ok_run("")); // the policy log
@@ -400,7 +414,7 @@ mod tests {
             .expect("canned")
             .push(run(Some(1), "", "stop boom")); // stop
 
-        let got = reap_idle_in(&map, &runner, &not_in_use, 10000).await;
+        let got = reap_idle_in(&sandboxes, &runner, &not_in_use, 10000).await;
 
         assert_eq!(
             got,
@@ -423,12 +437,16 @@ mod tests {
             "the log is read, then rm, then stop"
         );
         assert!(
-            map.lock().expect("map lock").contains_key(&name),
+            sandboxes
+                .last_used
+                .lock()
+                .expect("map lock")
+                .contains_key(&name),
             "a failed removal keeps its stamp so the next pass tries again"
         );
 
         calls.lock().expect("calls").clear();
-        let again = reap_idle_in(&map, &runner, &not_in_use, 10000).await;
+        let again = reap_idle_in(&sandboxes, &runner, &not_in_use, 10000).await;
 
         assert_eq!(
             again,
@@ -448,7 +466,11 @@ mod tests {
             "the retry reads the log again, then rm"
         );
         assert!(
-            !map.lock().expect("map lock").contains_key(&name),
+            !sandboxes
+                .last_used
+                .lock()
+                .expect("map lock")
+                .contains_key(&name),
             "only a confirmed removal takes the stamp away"
         );
     }
@@ -459,13 +481,20 @@ mod tests {
         let not_in_use = |_n: &str| false;
         let (runner, calls, _canned) = fake();
 
-        let held = CHAT_SANDBOX_LIFECYCLE.lock().await;
-        let map = std::sync::Arc::new(Mutex::new(HashMap::from([(name.clone(), 1000)])));
-        let task_map = std::sync::Arc::clone(&map);
+        let sandboxes = std::sync::Arc::new(SandboxState::default());
+        *sandboxes.last_used.lock().expect("map lock") = HashMap::from([(name.clone(), 1000)]);
+        let held = sandboxes.lifecycle.lock().await;
+        let task_state = std::sync::Arc::clone(&sandboxes);
         let task =
-            tokio::spawn(async move { reap_idle_in(&task_map, &runner, &not_in_use, 10000).await });
+            tokio::spawn(
+                async move { reap_idle_in(&task_state, &runner, &not_in_use, 10000).await },
+            );
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        map.lock().expect("map lock").insert(name.clone(), 9999);
+        sandboxes
+            .last_used
+            .lock()
+            .expect("map lock")
+            .insert(name.clone(), 9999);
         drop(held);
 
         let got = task.await.expect("reaper task");
@@ -479,8 +508,13 @@ mod tests {
             "no sbx call runs for a skipped sandbox"
         );
         assert_eq!(
-            map.lock().expect("map lock").get(&name),
-            Some(&9999),
+            sandboxes
+                .last_used
+                .lock()
+                .expect("map lock")
+                .get(&name)
+                .copied(),
+            Some(9999),
             "the fresh stamp survives the pass"
         );
     }
@@ -488,10 +522,11 @@ mod tests {
     #[tokio::test]
     async fn reap_skips_a_sandbox_a_shell_took_before_its_teardown() {
         let name = "de-chat-t-shell".to_string();
-        let map_name = name.clone();
-        let map = std::sync::Arc::new(Mutex::new(HashMap::from([(name.clone(), 1000)])));
+        let sandboxes = std::sync::Arc::new(SandboxState::default());
+        *sandboxes.last_used.lock().expect("map lock") = HashMap::from([(name.clone(), 1000)]);
         let in_use = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let probe_in_use = std::sync::Arc::clone(&in_use);
+        let map_name = name.clone();
         let probe = move |n: &str| {
             assert_eq!(
                 n,
@@ -502,10 +537,10 @@ mod tests {
         };
         let (runner, calls, _canned) = fake();
 
-        let held = CHAT_SANDBOX_LIFECYCLE.lock().await;
-        let task_map = std::sync::Arc::clone(&map);
+        let held = sandboxes.lifecycle.lock().await;
+        let task_state = std::sync::Arc::clone(&sandboxes);
         let task =
-            tokio::spawn(async move { reap_idle_in(&task_map, &runner, &probe, 10000).await });
+            tokio::spawn(async move { reap_idle_in(&task_state, &runner, &probe, 10000).await });
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         in_use.store(true, std::sync::atomic::Ordering::SeqCst);
         drop(held);
@@ -521,7 +556,11 @@ mod tests {
             "no sbx call runs for a skipped sandbox"
         );
         assert!(
-            map.lock().expect("map lock").contains_key(&name),
+            sandboxes
+                .last_used
+                .lock()
+                .expect("map lock")
+                .contains_key(&name),
             "the stamp is kept as it is"
         );
     }
@@ -543,12 +582,11 @@ mod tests {
         let cfg = crate::config::SandboxConfig::default();
         assert!(!chat_sandbox_enabled(&cfg));
 
-        let held = CHAT_SANDBOX_LIFECYCLE.lock().await;
+        let held = lifecycle().lock().await;
         let task_runner = std::sync::Arc::clone(&runner);
-        let task =
-            tokio::spawn(
-                async move { ensure_chat_sandbox(&task_runner, &cfg, session, 10_000).await },
-            );
+        let task = tokio::spawn(async move {
+            ensure_chat_sandbox(test_sandboxes(), &task_runner, &cfg, session, 10_000).await
+        });
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert!(
             !task.is_finished(),

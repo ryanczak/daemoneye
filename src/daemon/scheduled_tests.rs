@@ -511,6 +511,7 @@ async fn scheduled_script_fails_closed_when_the_sandbox_is_unavailable() {
         ..Default::default()
     };
     let got = crate::daemon::executor::ghost_sandbox::ensure_sandbox(
+        crate::daemon::executor::ghost_sandbox::test_sandboxes(),
         &runner,
         &cfg,
         crate::daemon::executor::sbx::SandboxKind::Ghost,

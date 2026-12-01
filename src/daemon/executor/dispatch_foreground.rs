@@ -684,6 +684,7 @@ mod approved_path_tests {
                 sessions: &store,
                 shells: crate::shell::registry(),
                 bus: crate::bus::global(),
+                sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
             },
             &Arc::new(ScheduleStore::new_empty()),
         )

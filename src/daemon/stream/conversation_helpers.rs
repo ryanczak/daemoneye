@@ -483,6 +483,7 @@ where
                 &ctx.state.sessions,
                 &ctx.state.shells,
                 &ctx.state.bus,
+                &ctx.state.sandboxes,
             ),
             &ctx.state.schedules,
         )

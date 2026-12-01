@@ -97,6 +97,7 @@ where
 /// reason [`start_background_with`] refuses it, before any spawn: the shell
 /// and the sandbox are never created for a command that cannot run.
 pub(super) async fn start_background_sandboxed(
+    sandboxes: &super::ghost_sandbox::SandboxState,
     reg: &ShellRegistry,
     owner: Owner,
     session: &str,
@@ -107,6 +108,7 @@ pub(super) async fn start_background_sandboxed(
     let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
     let run = crate::shell::real_runner(program);
     let sandbox = super::chat_sandbox::ensure_chat_sandbox(
+        sandboxes,
         &run,
         &cfg,
         session,

@@ -473,6 +473,7 @@ pub(super) async fn execute_ghost_tool_batch(
                 sessions,
                 &state.shells,
                 &state.bus,
+                &state.sandboxes,
             ),
             &state.schedules,
         )

@@ -521,7 +521,13 @@ pub async fn trigger_ghost_turn(
         cancel_stage(&daemon_state.runs, run_log.run_id()),
         session_id,
     );
-    record_ghost_sandbox_egress(config, session_id, run_log.run_id()).await;
+    record_ghost_sandbox_egress(
+        &daemon_state.sandboxes,
+        config,
+        session_id,
+        run_log.run_id(),
+    )
+    .await;
     run_log.finish(terminal.clone());
     let summary = with_sessions(&daemon_state.sessions, |store| {
         store
@@ -571,7 +577,12 @@ pub async fn trigger_ghost_turn(
 /// own — the log survives `rm` and accumulates across sandboxes that reuse
 /// a name. A created set miss (the ghost never ran a sandboxed command)
 /// keeps the "no network requests" note out of runs that had no sandbox.
-async fn record_ghost_sandbox_egress(config: &Config, session_id: &str, run_id: &RunId) {
+async fn record_ghost_sandbox_egress(
+    sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
+    config: &Config,
+    session_id: &str,
+    run_id: &RunId,
+) {
     if !config.sandbox.enabled {
         return;
     }
@@ -579,7 +590,7 @@ async fn record_ghost_sandbox_egress(config: &Config, session_id: &str, run_id: 
         crate::daemon::executor::sbx::SandboxKind::Ghost,
         session_id,
     );
-    if !crate::daemon::executor::ghost_sandbox::is_created(&name) {
+    if !crate::daemon::executor::ghost_sandbox::is_created(sandboxes, &name) {
         return;
     }
     let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
@@ -629,6 +640,7 @@ async fn teardown_ghost_resources(
     if config.sandbox.enabled {
         let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
         let outcome = crate::daemon::executor::ghost_sandbox::teardown_ghost_sandbox(
+            &daemon_state.sandboxes,
             &crate::shell::real_runner(program),
             session_id,
         )

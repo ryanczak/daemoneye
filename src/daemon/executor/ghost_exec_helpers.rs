@@ -252,6 +252,7 @@ where
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_ghost_sandbox_branch<C>(
+    sandboxes: &ghost_sandbox::SandboxState,
     shells: &crate::shell::ShellRegistry,
     id: &str,
     cmd: &str,
@@ -273,6 +274,7 @@ where
     let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
     let run = crate::shell::real_runner(program);
     let (output, exit_code) = match ghost_sandbox::ensure_ghost_sandbox(
+        sandboxes,
         &run,
         sandbox_cfg,
         &sid,

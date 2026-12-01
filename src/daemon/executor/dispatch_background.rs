@@ -20,6 +20,7 @@ where
         sessions,
         shells,
         bus,
+        sandboxes,
     } = ctx;
     let id = &call.id;
     match &call.kind {
@@ -49,7 +50,7 @@ where
                     Err(outcome) => return Ok(outcome),
                     Ok(cmd_id) => {
                         return start_approved(
-                            id, cmd, cmd_id, session_id, sessions, shells, bus, client,
+                            id, cmd, cmd_id, session_id, sessions, shells, sandboxes, bus, client,
                         )
                         .await;
                     }
@@ -91,6 +92,7 @@ async fn start_approved<C>(
     session_id: Option<&str>,
     sessions: &SessionStore,
     shells: &crate::shell::ShellRegistry,
+    sandboxes: &super::ghost_sandbox::SandboxState,
     bus: &Arc<crate::bus::Bus>,
     client: &mut C,
 ) -> anyhow::Result<ToolCallOutcome>
@@ -102,6 +104,7 @@ where
     let sandboxed = chat_sandbox::chat_sandbox_enabled(&crate::config::current().sandbox);
     let started = if sandboxed {
         bg_shell::start_background_sandboxed(
+            sandboxes,
             shells,
             owner.clone(),
             session_id.unwrap_or_default(),

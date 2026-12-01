@@ -349,6 +349,7 @@ async fn run_scheduled_job_inner(
                 &config,
                 &state.bus,
                 &state.shells,
+                &state.sandboxes,
                 &state.spend,
             )
             .await
@@ -428,6 +429,7 @@ async fn run_scheduled_ghost_job(
 /// scheduler-owned PTY shell on the daemon host — inside a sandbox when
 /// `[sandbox] enabled` — and record the job's result from the real exit code
 /// the PTY gives back.
+#[allow(clippy::too_many_arguments)]
 async fn run_script_job(
     job: &ScheduledJob,
     host_path: &str,
@@ -435,6 +437,7 @@ async fn run_script_job(
     config: &Config,
     bus: &crate::bus::Bus,
     shells: &crate::shell::ShellRegistry,
+    sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
     spend: &crate::daemon::spend::SpendLedger,
 ) -> Option<String> {
     let owner = Owner::Scheduler(job.id.clone());
@@ -447,7 +450,7 @@ async fn run_script_job(
 
     let cmd_id = crate::daemon::stats::start_command(host_path, "scheduled");
     let (output, exit_code) = if config.sandbox.enabled {
-        run_script_in_sandbox(reg, &owner, job, host_path, &script_name, config).await
+        run_script_in_sandbox(sandboxes, reg, &owner, job, host_path, &script_name, config).await
     } else {
         run_script_on_host(reg, owner.clone(), host_path).await
     };
@@ -473,6 +476,7 @@ async fn run_script_job(
             &job.id,
         );
         let outcome = crate::daemon::executor::ghost_sandbox::forget_and_teardown(
+            sandboxes,
             &crate::shell::real_runner(program),
             &name,
         )
@@ -554,6 +558,7 @@ async fn run_script_on_host(reg: &ShellRegistry, owner: Owner, cmd: &str) -> (St
 /// the resolved script staged in and the reason carried on failure. The spawn
 /// step is the test seam, as [`run_script_on_host_with`]'s is.
 async fn run_script_in_sandbox(
+    sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
     reg: &ShellRegistry,
     owner: &Owner,
     job: &ScheduledJob,
@@ -564,6 +569,7 @@ async fn run_script_in_sandbox(
     let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
     let run = crate::shell::real_runner(program);
     let ensured = crate::daemon::executor::ghost_sandbox::ensure_sandbox(
+        sandboxes,
         &run,
         &config.sandbox,
         crate::daemon::executor::sbx::SandboxKind::Ghost,

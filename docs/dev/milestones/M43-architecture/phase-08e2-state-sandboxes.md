@@ -1,7 +1,7 @@
 # Phase 08e2 — state-sandboxes: the sandbox maps become `DaemonState.sandboxes`; the statics become test-only
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-30
 **Depends on:** phase 08e (done)
 **Estimated diff:** about ±200 lines across `src/daemon/executor/`,
@@ -242,3 +242,122 @@ All under ledger A2, PE decisions D1/D2 (2026-11-30).
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-30 22:12 (started)
+
+Work has begun on 08e2. Status flipped to `in-progress` here and in the
+milestone README's 08e2 row.
+
+**Task breakdown:**
+1. Add the `SandboxState` struct to `ghost_sandbox.rs` (created / last_used /
+   lifecycle, `pub(super)` fields) and the red test
+   `two_sandbox_states_do_not_share_created`; run
+   `cargo test --lib two_sandbox_states` and paste the first error.
+2. Gate the three statics `#[cfg(test)]`; add the test-shared `SandboxState`
+   behind a `OnceLock` with accessors `created()`, `last_used()`,
+   `lifecycle()`, and `test_sandboxes()`.
+3. `cargo build`; fix the six direct functions (is_created, ensure_sandbox,
+   forget_and_teardown, ensure_chat_sandbox, reap_idle_in,
+   reap_idle_chat_sandboxes) to take `&SandboxState` first; then the
+   cascade one chain at a time (executor `SessionCtx`, scheduled, ghost,
+   reaper), running `cargo build` after each file.
+4. Add `pub sandboxes: Arc<SandboxState>` to `DaemonState` (`new`,
+   `new_for_test_parts`, `run_daemon`, the `handlers.rs` test literal).
+5. `cargo build --all-targets`; fix the tests it names (ghost_sandbox,
+   chat_sandbox, sbx_tests, scheduled_tests, `SessionCtx` test literals)
+   to pass `test_sandboxes()`; no assertion changes.
+6. Docs: design note §2 mentions, CLAUDE.md rows, `NEXT.md`.
+7. Gates: fmt, build, clippy, test; acceptance criteria; evidence entry;
+   commit.
+
+### Update — 2026-11-30 22:20 (red)
+
+`SandboxState` added to `ghost_sandbox.rs` and the red test
+`two_sandbox_states_do_not_share_created` written before the six functions
+changed. `cargo test --lib two_sandbox_states` fails to compile, first error:
+
+```
+error[E0061]: this function takes 1 argument but 2 arguments were supplied
+   --> src/daemon/executor/ghost_sandbox.rs:824:13
+```
+
+### Update — 2026-11-30 23:08 (green, file-list note)
+
+The build and the lib suite are green. One file outside the closed list
+was touched, per the spec's own requirement to fix the tests
+`cargo build --all-targets` names: `src/daemon/server/handlers.rs`'s
+`status_uptime_comes_from_started_at` test literal constructs
+`DaemonState { .. }` directly, so it needed the new
+`sandboxes: state.sandboxes.clone()` field. No other out-of-list file was
+edited, and no assertion changed anywhere.
+
+`two_sandbox_states_do_not_share_created` went red (compile error,
+pasted above) and is green after the threading:
+
+```
+test daemon::executor::ghost_sandbox::tests::two_sandbox_states_do_not_share_created ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3307 filtered out; finished in 0.00s
+```
+
+`run_script_job` took one `#[allow(clippy::too_many_arguments)]`: the
+spec's "prefer passing `&DaemonState`" option does not apply — its caller
+`run_scheduled_job_inner` already holds `state: &Arc<DaemonState>`, but
+`run_script_job` is called with seven unpacked borrow arguments and
+adding `sandboxes` made it 8; repacking the call would rework the
+function's whole body, which the phase does not authorise. The allow
+sits on the function, not at the call.
+
+### Update — 2026-11-30 23:12 (evidence)
+
+Acceptance-criteria commands, each run once on the final tree:
+
+**Static gate** (`awk ...` over the two files) — prints `0`; on the
+pre-phase tree it printed `3`:
+```
+0
+```
+
+**`DaemonState.sandboxes` field gate** (`grep -c 'pub sandboxes:' src/daemon/state.rs`):
+```
+1
+```
+
+**Gate 1 — `cargo fmt --all -- --check`** (exit 0, no output):
+```
+(no output)
+```
+
+**Gate 2 — `cargo build`**:
+```
+   Compiling daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.57s
+```
+
+**Gate 3 — `cargo clippy --all-targets --all-features -- -D warnings`**:
+```
+    Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 18.42s
+```
+
+**Gate 4 — `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`**:
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3298 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 138.99s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.44s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.67s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+Lib is 3298 (3297 + the new test). Integration is 45, isolation is 13.
+The first full-suite run had one failure,
+`daemon::policy::tests::resolve_command_without_sudo_still_uses_scripts_dir`
+(`policy_tests.rs:103`); re-run by exact name it passed, and a full
+re-run was clean — it is a scripts-dirHOME race between test binaries,
+not this phase's code (the phase touches no policy or scripts path).

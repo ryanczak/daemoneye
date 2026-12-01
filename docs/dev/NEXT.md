@@ -11,7 +11,7 @@ M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
 **Active phase:** M43 phase 08e2, state-sandboxes
 ([`phase-08e2-state-sandboxes.md`](milestones/M43-architecture/phase-08e2-state-sandboxes.md)),
-todo.
+in-progress.
 Phase 08e, state-spend
 ([`phase-08e-state-spend.md`](milestones/M43-architecture/phase-08e-state-spend.md)),
 is done (escalated: bounced once on

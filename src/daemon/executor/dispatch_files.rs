@@ -192,6 +192,7 @@ mod tests {
                     sessions: &store,
                     shells: crate::shell::registry(),
                     bus: crate::bus::global(),
+                    sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
                 },
                 &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
             )

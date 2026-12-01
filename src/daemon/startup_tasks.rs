@@ -124,6 +124,7 @@ async fn run_hourly_cleanup_sweep(
     .await;
     let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
     for reaped in crate::daemon::executor::chat_sandbox::reap_idle_chat_sandboxes(
+        &state.sandboxes,
         &crate::shell::real_runner(program),
         &state.shells,
         now,

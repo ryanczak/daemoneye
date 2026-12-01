@@ -170,6 +170,7 @@ pub(super) mod harness {
                 sessions: store,
                 shells: reg,
                 bus: crate::bus::global(),
+                sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )

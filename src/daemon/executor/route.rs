@@ -10,12 +10,14 @@ impl<'a> SessionCtx<'a> {
         sessions: &'a SessionStore,
         shells: &'a crate::shell::ShellRegistry,
         bus: &'a Arc<crate::bus::Bus>,
+        sandboxes: &'a ghost_sandbox::SandboxState,
     ) -> Self {
         Self {
             session_id,
             sessions,
             shells,
             bus,
+            sandboxes,
         }
     }
 }

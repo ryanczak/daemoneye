@@ -50,6 +50,7 @@ pub struct SessionCtx<'a> {
     pub sessions: &'a SessionStore,
     pub shells: &'a crate::shell::ShellRegistry,
     pub bus: &'a Arc<crate::bus::Bus>,
+    pub sandboxes: &'a super::executor::ghost_sandbox::SandboxState,
 }
 
 /// Ghost shell policy context.
@@ -1172,6 +1173,7 @@ mod tests {
                 sessions: &store,
                 shells: &reg,
                 bus: crate::bus::global(),
+                sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
@@ -1231,6 +1233,7 @@ mod tests {
                 sessions: &store,
                 shells: &reg,
                 bus: crate::bus::global(),
+                sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
