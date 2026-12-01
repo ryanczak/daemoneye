@@ -1,7 +1,7 @@
 # Phase 08d — run-registry: one `RunRegistry` owns the four run maps; the free functions delegate to it; `DaemonState.runs`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** in-progress (bounced on [bug-08d-1](bugs/bug-08d-1.md))
 **Drafted:** 2026-11-30
 **Depends on:** phase 08c3 (done)
 **Estimated diff:** about ±250 lines in `src/daemon/run/`, plus the
@@ -179,6 +179,29 @@ the Facts list every symbol.
         1. paste it;
         2. re-run it by its exact name, and paste the result;
         3. run `cargo test --bins --tests` once, and paste that.
+- [ ] **bug-08d-1: dropping A's guards empties A.**
+      - **The assertions.** In `two_run_registries_do_not_share_runs`,
+        after both of A's guards drop, assert that
+        `a.run_for_session(session)` is `None` and that
+        `a.cancel_run(&run_id, CancelReason::UserStop)` is `false`.
+      - **The check.**
+        `grep -cE 'a\.(run_for_session|cancel_run)\(' src/daemon/run/registry.rs`
+        prints `2` or more. On the current tree it prints `0`.
+      - **The first mutation, red.** In `RunCancelGuard::drop`
+        (`cancel.rs`), change `self.registry` to `registry::global()`.
+        Then run, once:
+        `cargo test --lib two_run_registries 2>&1 | grep -E '^test result:'`
+        It must print `FAILED. 0 passed; 1 failed`. Paste that line.
+        Undo the mutation with the edit tool.
+      - **The second mutation, red.** Make the same change in
+        `ActiveRunGuard::drop` (`active.rs`), on its first `self`/`.registry`
+        lines. Run the same command once, and paste its `FAILED` line.
+        Undo the mutation with the edit tool.
+      - On the current tree, both mutations print `ok. 1 passed`.
+      - **After the undo,**
+        `git diff -- src/daemon/run/active.rs src/daemon/run/cancel.rs`
+        prints nothing.
+      - Then re-run the four gates. The lib count stays **3295**.
 - [ ] **Paste only runs you made.**
 
 ## Spec
@@ -439,3 +462,47 @@ kill: (-3545659): No such process
 **Commit:** a6fa4c00d69cac62f0a839f9e4a62486165d73ac
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-30 (bounced: bug-08d-1)
+
+- **Verdict:** bounced on one major defect, in
+  [bug-08d-1](bugs/bug-08d-1.md).
+  - `two_run_registries_do_not_share_runs` drops A's guards and asserts
+    nothing after that. Required behaviour 2's "dropping A's guards
+    empties A" is therefore untested.
+  - A mutation was run at review, on `c59498d9` in a scratch worktree.
+    Both `RunCancelGuard::drop` and `ActiveRunGuard::drop` were changed
+    to remove from `registry::global()` instead of their own registry.
+    With that change, the new test still passes, and so does the whole
+    lib suite (3295 passed).
+  - The new acceptance criterion above covers the fix. Its grep prints
+    `0` on the current tree.
+- **Gates (reviewer re-run on `c59498d9`):**
+  - fmt `--check`: clean.
+  - build: clean.
+  - clippy `--all-targets --all-features -D warnings`: clean.
+  - `cargo test`: all green. lib 3295 passed / 10 ignored; integration 45
+    passed / 2 ignored; isolation 13 passed / 1 ignored; layering 10;
+    hygiene, lock and tmux suites green.
+  - `cargo test --lib run::` ×20: `20 × ok. 132 passed`.
+- **Acceptance greps 1–3:** met as written.
+- **Code otherwise:** correct.
+  - Every method body matches the old free function. Lock order is
+    unchanged, and no lock is held across another acquisition that
+    wasn't before. `cancel_run` still calls `handle.cancel` under the
+    cancels lock, as before.
+  - The guards drop active → doors → pauses, then cancels, as before.
+  - The `impl` blocks call `self.` only. There is no `global()` and no
+    bare free-function call inside them.
+  - `run_daemon` passes `global().clone()`, so production's
+    `DaemonState.runs` shares the free functions' maps.
+  - The one moved `//` comment is relocated, not new.
+- **Scope deviations, accepted:**
+  - The free `clear_pause` was dropped, and one `pause.rs` test line
+    became `registry::global().clear_pause(..)`. Once the guard calls
+    the method, the free function would have had no production caller,
+    so it would have been dead code. The Facts list was wrong to keep
+    it.
+  - The free `register_run`/`cancel_run` doc comments gained "on the
+    process-wide registry".
+  - Neither deviation was logged before the edit. Both are harmless.
