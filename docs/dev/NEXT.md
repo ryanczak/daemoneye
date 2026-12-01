@@ -9,7 +9,9 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 08c3, state-presence, not yet drafted.
+**Active phase:** M43 phase 08c3, state-presence
+([`phase-08c3-state-presence.md`](milestones/M43-architecture/phase-08c3-state-presence.md)),
+todo.
 Phase 08c2, state-alerts
 ([`phase-08c2-state-alerts.md`](milestones/M43-architecture/phase-08c2-state-alerts.md)),
 is done (escalated: architect takeover after budget_exceeded).
