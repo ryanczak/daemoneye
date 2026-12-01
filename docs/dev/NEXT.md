@@ -9,9 +9,10 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 09b3, ipc-vocabulary
+**Active phase:** M43 phase 09c, events — not yet drafted (see the milestone README's 09c row).
+Phase 09b3, ipc-vocabulary
 ([`phase-09b3-ipc-vocabulary.md`](milestones/M43-architecture/phase-09b3-ipc-vocabulary.md)),
-in-progress.
+is done (approved_first_try).
 Phase 09b2, leaf-moves
 ([`phase-09b2-leaf-moves.md`](milestones/M43-architecture/phase-09b2-leaf-moves.md)),
 is done (approved_first_try).

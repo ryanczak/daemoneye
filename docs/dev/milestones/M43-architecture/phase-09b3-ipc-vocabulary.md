@@ -1,7 +1,7 @@
 # Phase 09b3 — ipc-vocabulary: `ToolPolicy` and the run vocabulary move into `ipc`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-30
 **Depends on:** phase 09b2 (done)
 **Estimated diff:** about ±1100 lines, nearly all moved. Two files move
@@ -410,3 +410,22 @@ kill: (-4076252): No such process
 **Commit:** c3cadfd688c83449a87722162ef7c991f5345ac2
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-01
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** the `daemon/run/mod.rs` `//!` header is one
+  four-line sentence rather than one line — a single comment, no other
+  comment added; accepted as a nit, not bounced. Otherwise none: 13 files
+  changed, all on the closed list.
+- **Calibration:** none. Independent re-runs: fmt clean, build clean,
+  clippy `-D warnings` clean, `cargo test` lib 3298 (unchanged),
+  integration 45, isolation 13, layering 10, zero failures.
+  `git show a152d0ae:src/daemon/run/mod.rs | head -n 489` is identical to
+  `head -n 489 src/ipc/run.rs` (no doc link needed re-pointing); both
+  `git mv` files are R100. `#[test]` counts move 10/11/16 → 10/11/16. The
+  `daemon::run` re-export covers all 13 public items of the moved code;
+  `tests/integration.rs`'s `daemoneye::agents::policy::…` paths compile
+  through the alias. Hygiene and its allowlist untouched.
