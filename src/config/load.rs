@@ -121,6 +121,16 @@ pub fn runs_dir() -> PathBuf {
     var_log_dir().join("runs")
 }
 
+/// `~/.daemoneye/agents/` — root directory for agent configs.
+pub fn agents_dir() -> PathBuf {
+    config_dir().join("agents")
+}
+
+/// `~/.daemoneye/agents/<name>/` — directory for a specific agent.
+pub fn agent_dir(name: &str) -> PathBuf {
+    agents_dir().join(name)
+}
+
 /// Resolves the user's home directory from the `HOME` env var.
 /// Falls back to `/tmp` on systems where HOME is unset (unusual but possible).
 fn dirs_next() -> PathBuf {

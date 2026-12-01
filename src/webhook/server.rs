@@ -13,6 +13,7 @@ use axum::{
 use serde_json::Value;
 
 use crate::config::Config;
+use crate::config::validate_webhook_bind;
 use crate::daemon::utils::UnpoisonExt;
 
 use super::*;
@@ -231,27 +232,6 @@ async fn handle_webhook(
 /// Bind the webhook listener. Fatal at startup: a port already in use is the
 /// strongest available signal that another daemon is running
 /// (`docs/design/daemon-instance.md` § 4.2).
-/// Fail-closed guard for the webhook listener (H2). Returns `Err` when the
-/// configured bind would expose an unauthenticated webhook to the network.
-pub(crate) fn validate_webhook_bind(
-    bind_ip: &std::net::IpAddr,
-    secret: &str,
-) -> Result<(), String> {
-    // Every webhook post can launch an autonomous ghost shell that runs
-    // arbitrary commands on this host. Exposing that to the network without
-    // a bearer token is an unauthenticated remote-code-execution vector, so
-    // refuse to start rather than serve it.
-    if !bind_ip.is_loopback() && secret.trim().is_empty() {
-        return Err(format!(
-            "refusing to start webhook listener on {bind_ip}: exposing DaemonEye's \
-             webhook (which can launch ghost shells that run arbitrary commands) \
-             to the network without a bearer token is unsafe. Set webhook.secret \
-             in ~/.daemoneye/etc/config.toml or bind to 127.0.0.1."
-        ));
-    }
-    Ok(())
-}
-
 pub async fn bind(config: &Config) -> anyhow::Result<tokio::net::TcpListener> {
     let port = config.webhook.port;
     let bind_ip: std::net::IpAddr = config

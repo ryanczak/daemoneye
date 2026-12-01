@@ -4,6 +4,27 @@ use super::*;
 use crate::util::UnpoisonExt;
 use std::sync::RwLock;
 
+/// Fail-closed guard for the webhook listener (H2). Returns `Err` when the
+/// configured bind would expose an unauthenticated webhook to the network.
+pub(crate) fn validate_webhook_bind(
+    bind_ip: &std::net::IpAddr,
+    secret: &str,
+) -> Result<(), String> {
+    // Every webhook post can launch an autonomous ghost shell that runs
+    // arbitrary commands on this host. Exposing that to the network without
+    // a bearer token is an unauthenticated remote-code-execution vector, so
+    // refuse to start rather than serve it.
+    if !bind_ip.is_loopback() && secret.trim().is_empty() {
+        return Err(format!(
+            "refusing to start webhook listener on {bind_ip}: exposing DaemonEye's \
+             webhook (which can launch ghost shells that run arbitrary commands) \
+             to the network without a bearer token is unsafe. Set webhook.secret \
+             in ~/.daemoneye/etc/config.toml or bind to 127.0.0.1."
+        ));
+    }
+    Ok(())
+}
+
 /// The handle the daemon installs at startup. `reload()` re-reads
 /// `config.toml`, keeps restart-only sections at their running values, and
 /// reports which keys changed (applied now) and which wait for a restart.
@@ -47,9 +68,7 @@ impl ConfigHandle {
                         .bind_addr
                         .parse()
                         .unwrap_or_else(|_| std::net::Ipv4Addr::LOCALHOST.into());
-                    if let Err(reason) =
-                        crate::webhook::server::validate_webhook_bind(&bind_ip, &fresh_secret)
-                    {
+                    if let Err(reason) = validate_webhook_bind(&bind_ip, &fresh_secret) {
                         return ReloadReport {
                             applied: Vec::new(),
                             restart_required: Vec::new(),
@@ -167,7 +186,7 @@ pub fn daemon_reload() -> anyhow::Result<(Vec<String>, Vec<String>)> {
             // Masking and the stream budgets follow the swap. A turn already
             // streaming keeps the budgets it started with.
             crate::ai::filter::init_masking(&handle.current().masking.extra_patterns);
-            crate::ai::init_stream_timeouts(&handle.current().ai);
+            crate::ai::init_stream_timeouts(handle.current().ai.stream_timeouts());
             Ok((report.applied, report.restart_required))
         }
     }

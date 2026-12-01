@@ -11,13 +11,8 @@
 # goes when that upward edge goes, not when the edge itself is touched.
 
 # 09b — leaf inversions
-edge ai config
 edge agents daemon
-edge config agents
-edge config cli
-edge config webhook
 edge daemon cli
-edge host config
 edge ipc agents
 edge memory search
 edge session_store daemon

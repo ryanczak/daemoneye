@@ -2,6 +2,7 @@
 //! and first-run asset seeding. Split across submodules in phase-09; the
 //! public surface is re-exported here.
 
+pub mod glyphs;
 mod handle;
 mod lifecycle;
 mod load;

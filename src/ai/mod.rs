@@ -93,12 +93,8 @@ static STREAM_TIMEOUTS: RwLock<Option<StreamTimeouts>> = RwLock::new(None);
 /// Install the configured budgets. Safe to call on every reload: a later
 /// call replaces the whole set, and a stream already in flight keeps the
 /// budgets it read when it started
-pub fn init_stream_timeouts(cfg: &crate::config::AiConfig) {
-    *STREAM_TIMEOUTS.write().unwrap_or_log() = Some(StreamTimeouts {
-        first_token: Duration::from_secs(cfg.first_token_timeout_secs),
-        stream_idle: Duration::from_secs(cfg.stream_idle_timeout_secs),
-        connect: Duration::from_secs(cfg.connect_timeout_secs),
-    });
+pub fn init_stream_timeouts(t: StreamTimeouts) {
+    *STREAM_TIMEOUTS.write().unwrap_or_log() = Some(t);
 }
 
 pub fn stream_timeouts() -> StreamTimeouts {
@@ -937,7 +933,7 @@ mod stream_timeout_reinit_tests {
             connect_timeout_secs: 33,
             ..Default::default()
         };
-        init_stream_timeouts(&cfg);
+        init_stream_timeouts(cfg.stream_timeouts());
         let first = stream_timeouts();
         assert_eq!(
             first.first_token,
@@ -957,7 +953,7 @@ mod stream_timeout_reinit_tests {
 
         // A caller that borrowed the set before the re-init keeps its copy.
         let in_flight = first;
-        init_stream_timeouts(&crate::config::AiConfig::default());
+        init_stream_timeouts(crate::config::AiConfig::default().stream_timeouts());
         let after = stream_timeouts();
         assert_eq!(
             after.first_token,

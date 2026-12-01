@@ -144,7 +144,7 @@ fn seed_memory_inner(subdir: &str, key: &str, content: &str, force: bool) -> Res
 /// The agent directory is created if absent. An existing config is never overwritten
 /// so user edits are preserved across upgrades.
 pub fn seed_agent(name: &str, content: &str) -> Result<()> {
-    let dir = crate::agents::agent_dir(name);
+    let dir = super::agent_dir(name);
     std::fs::create_dir_all(&dir).with_context(|| format!("creating agent dir for '{}'", name))?;
     let path = dir.join("config.toml");
     if !path.exists() {

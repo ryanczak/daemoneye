@@ -2,43 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A remote execution target.  Define one or more named entries in
-/// `config.toml` under `[hosts.<name>]`.  The local host is implicit and is
-/// **not** configured here.
-///
-/// Example:
-/// ```toml
-/// [hosts.web01]
-/// ssh = "matt@web01.lan"
-/// tags = ["web", "prod"]
-///
-/// [hosts.db01]
-/// ssh = "db01"
-/// sudo_scripts = ["pg-failover"]
-/// ```
-#[derive(Debug, Deserialize, Serialize, Clone, Default)]
-pub struct HostEntry {
-    /// Any `ssh(1)` destination; `~/.ssh/config` is honoured, so a bare
-    /// `Host` alias is valid.  Required — an entry without it is a config
-    /// error.
-    #[serde(default)]
-    pub ssh: String,
-    /// Free-form labels for grouping.  Not interpreted by the daemon.
-    #[serde(default)]
-    pub tags: Vec<String>,
-    /// Scripts that may be run under `sudo` on this host, the 1.x
-    /// remote-sudoers model. Enforced for ghost runbooks whose `ssh_target`
-    /// resolves to this host: a script not named here is refused before it
-    /// runs. An **empty list restricts nothing** — every entry written before
-    /// this field existed keeps its behaviour.
-    #[serde(default)]
-    pub sudo_scripts: Vec<String>,
-    /// M18 container profile to run this host's commands under, or `"none"`.
-    /// Parsed here; **not enforced** — the container work meets the host
-    /// model in a later milestone.
-    #[serde(default)]
-    pub sandbox_profile: Option<String>,
-}
+pub use crate::host::HostEntry;
 
 /// Per-model AI provider configuration.  Define one or more named entries in
 /// `config.toml` under `[models.<name>]`.  A `[models.default]` entry is
@@ -346,6 +310,19 @@ pub struct AiConfig {
     /// TCP/TLS connect budget in seconds. Defaults to 30.
     #[serde(default = "default_connect_timeout_secs")]
     pub connect_timeout_secs: u64,
+}
+
+impl AiConfig {
+    /// The three stream budget fields converted to the durations `ai`'s
+    /// `StreamTimeouts` holds. Same conversions the old
+    /// `ai::init_stream_timeouts(&AiConfig)` did in place.
+    pub fn stream_timeouts(&self) -> crate::ai::StreamTimeouts {
+        crate::ai::StreamTimeouts {
+            first_token: std::time::Duration::from_secs(self.first_token_timeout_secs),
+            stream_idle: std::time::Duration::from_secs(self.stream_idle_timeout_secs),
+            connect: std::time::Duration::from_secs(self.connect_timeout_secs),
+        }
+    }
 }
 
 fn default_prompt() -> String {

@@ -113,12 +113,12 @@ impl Default for ChatConfig {
 impl ChatConfig {
     /// The configured dialect, or the load error for a name that is not one
     /// of the three. The error names them in the same order the docs do.
-    pub fn glyph_set(&self) -> Result<&'static crate::cli::status_glyphs::GlyphSet, String> {
-        crate::cli::status_bar::glyph_set_by_name(&self.glyphs).ok_or_else(|| {
+    pub fn glyph_set(&self) -> Result<&'static super::glyphs::GlyphSet, String> {
+        super::glyphs::glyph_set_by_name(&self.glyphs).ok_or_else(|| {
             format!(
                 "[chat] glyphs = {:?} is not a dialect — supported values are {}",
                 self.glyphs,
-                crate::cli::status_bar::GLYPH_DIALECTS
+                super::glyphs::GLYPH_DIALECTS
                     .iter()
                     .map(|d| format!("\"{d}\""))
                     .collect::<Vec<_>>()
@@ -764,9 +764,7 @@ mod chat_tests {
     fn chat_config_rejects_an_unknown_glyph_set() {
         let ok: Config = toml::from_str("[chat]\nglyphs = \"emoji\"\n").unwrap();
         assert_eq!(
-            ok.chat
-                .glyph_set()
-                .map(crate::cli::status_bar::glyph_set_name),
+            ok.chat.glyph_set().map(super::glyphs::glyph_set_name),
             Ok("emoji"),
             "\"emoji\" must load"
         );

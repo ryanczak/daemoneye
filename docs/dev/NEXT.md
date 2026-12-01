@@ -11,7 +11,7 @@ M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
 **Active phase:** M43 phase 09b, config-leaves
 ([`phase-09b-config-leaves.md`](milestones/M43-architecture/phase-09b-config-leaves.md)),
-todo.
+in-progress.
 Phase 08e2, state-sandboxes
 ([`phase-08e2-state-sandboxes.md`](milestones/M43-architecture/phase-08e2-state-sandboxes.md)),
 is done (approved_first_try); the last 08-series phase.

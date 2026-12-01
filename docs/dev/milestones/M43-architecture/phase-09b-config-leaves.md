@@ -1,7 +1,7 @@
 # Phase 09b — config-leaves: five moves remove the config-side back edges
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-30
 **Depends on:** phase 08e2 (done)
 **Estimated diff:** about ±350 lines, almost all of it moved. One file
@@ -190,3 +190,101 @@ the Facts give every site.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-30 23:22 (started)
+
+Work has begun on the five config-side leaf moves. Status flipped to
+`in-progress` in this doc and in the milestone README's 09b row.
+
+**Task list:**
+
+1. Edit 1: delete the five allowlist lines (`ai config`, `config agents`,
+   `config cli`, `config webhook`, `host config`) from
+   `tests/layering_allowlist.txt`; run `cargo test --test layering` and
+   use its failure output as the checklist of remaining references.
+2. Move 1 (`ai → config`): `init_stream_timeouts` takes `StreamTimeouts`;
+   add `AiConfig::stream_timeouts()`; update the two callers and the two
+   test calls.
+3. Move 2 (`config → cli`): `git mv src/cli/status_glyphs.rs
+   src/config/glyphs.rs`; move `GLYPH_DIALECTS`, `glyph_set_by_name`,
+   `glyph_set_name` from `cli/status_bar.rs` into it; rewire `cli/mod.rs`
+   (`pub use crate::config::glyphs as status_glyphs;`) and `status_bar.rs`
+   re-exports; fix `config/types.rs`'s three `super::glyphs::…` sites.
+4. Move 3 (`config → agents`): `agents_dir`/`agent_dir` move from
+   `src/agents/mod.rs` to `src/config/load.rs`; re-export from
+   `agents/mod.rs`; point `config/seeds.rs` at `super::agent_dir`.
+5. Move 4 (`config → webhook`): `validate_webhook_bind` moves from
+   `src/webhook/server.rs` to `src/config/handle.rs` (doc comment and
+   inline comment intact); the bind doc lines stay above `bind` in
+   `server.rs`; server imports it from `crate::config`.
+6. Move 5 (`host → config`): `HostEntry` moves from `src/config/models.rs`
+   to `src/host.rs`; `config/models.rs` re-exports it; drop the host-side
+   `use` lines.
+7. Gate re-check: `cargo test --test layering` passes with the five lines
+   gone.
+8. Acceptance criteria + four gates in four separate tool calls, pasted
+   into an `(evidence)` Update Log entry; grep proofs for the byte
+   criteria.
+9. Docs: CLAUDE.md status-bar row note; `docs/dev/NEXT.md` 09b status;
+   milestone README row; commit.
+
+
+### Update — 2026-11-30 23:59 (extra file: tests/doc_truth.rs)
+
+**Why:** `cargo test` surfaced five `doc_truth` failures
+(`config_reference_*`, `seeded_config_template_*`) all panicking with
+"struct HostEntry not found". `tests/doc_truth.rs` derives the documented
+config keys by parsing the source text of `CONFIG_TYPES`
+(`src/config/types.rs`, `sandbox.rs`, `shells.rs`, `models.rs`) with
+`struct_body()`. Move 5 moved the `HostEntry` struct definition to
+`src/host.rs`; the re-export satisfies every Rust path but not a text
+parser, so `[hosts.*]` keys stopped being derivable and the phantom-key
+gates broke. The fix is to add `src/host.rs` to that list — a test-data
+path update forced by the move, not a change to any assertion.
+
+### Update — 2026-11-30 23:59 (evidence)
+
+All four gates run once each on the final tree, in separate tool calls.
+
+`grep -cE '^edge (ai config|config agents|config cli|config webhook|host config)$' tests/layering_allowlist.txt` → `0`
+(exit 1 from grep -c's no-match exit status; count is 0)
+
+`grep -rn 'crate::config' src/ai/ src/host.rs | grep -v '^src/ai/.*tests'` →
+prints nothing (exit 1, no matches outside test modules). The two remaining
+`crate::config` references in `src/ai/` are both inside the
+`#[cfg(test)] mod stream_timeout_reinit_tests` block at lines 930 and 956.
+
+`test -f src/config/glyphs.rs && ! test -f src/cli/status_glyphs.rs && echo moved` → `moved`
+
+`cargo fmt --all -- --check` → no output, exit 0.
+
+`cargo build 2>&1 | tail -3`:
+```
+   Compiling daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.32s
+```
+
+`cargo clippy --all-targets --all-features -- -D warnings 2>&1 | tail -3`:
+```
+    Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.39s
+```
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3298 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.41s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.45s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.66s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+Lib count 3298 (unchanged); integration 45, isolation 13, layering 10 —
+all as required. `cargo test --test layering` on the final tree:
+`test result: ok. 10 passed; 0 failed` with the five allowlist lines gone.

@@ -150,7 +150,7 @@ fn validate_and_init_config(startup_config: &Config) -> Result<()> {
     }
 
     crate::ai::filter::init_masking(&startup_config.masking.extra_patterns);
-    crate::ai::init_stream_timeouts(&startup_config.ai);
+    crate::ai::init_stream_timeouts(startup_config.ai.stream_timeouts());
 
     if let Err(e) = crate::memory::migrate_namespace() {
         log::warn!("Memory namespace migration failed: {e}");

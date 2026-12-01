@@ -5,7 +5,45 @@
 //! this module is identities, validation, and the `ssh` argv a host shell
 //! spawns with.
 
-use crate::config::HostEntry;
+use serde::{Deserialize, Serialize};
+
+/// A remote execution target.  Define one or more named entries in
+/// `config.toml` under `[hosts.<name>]`.  The local host is implicit and is
+/// **not** configured here.
+///
+/// Example:
+/// ```toml
+/// [hosts.web01]
+/// ssh = "matt@web01.lan"
+/// tags = ["web", "prod"]
+///
+/// [hosts.db01]
+/// ssh = "db01"
+/// sudo_scripts = ["pg-failover"]
+/// ```
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+pub struct HostEntry {
+    /// Any `ssh(1)` destination; `~/.ssh/config` is honoured, so a bare
+    /// `Host` alias is valid.  Required — an entry without it is a config
+    /// error.
+    #[serde(default)]
+    pub ssh: String,
+    /// Free-form labels for grouping.  Not interpreted by the daemon.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Scripts that may be run under `sudo` on this host, the 1.x
+    /// remote-sudoers model. Enforced for ghost runbooks whose `ssh_target`
+    /// resolves to this host: a script not named here is refused before it
+    /// runs. An **empty list restricts nothing** — every entry written before
+    /// this field existed keeps its behaviour.
+    #[serde(default)]
+    pub sudo_scripts: Vec<String>,
+    /// M18 container profile to run this host's commands under, or `"none"`.
+    /// Parsed here; **not enforced** — the container work meets the host
+    /// model in a later milestone.
+    #[serde(default)]
+    pub sandbox_profile: Option<String>,
+}
 
 /// The name of a configured host, or the implicit local host.
 ///
@@ -221,8 +259,8 @@ pub fn ghost_ssh_argv(entry: &HostEntry, control_path: &std::path::Path) -> Vec<
 
 #[cfg(test)]
 mod tests {
+    use super::HostEntry;
     use super::*;
-    use crate::config::HostEntry;
     use std::collections::HashMap;
 
     fn hosts_from(pairs: &[(&str, &str)]) -> HashMap<String, HostEntry> {

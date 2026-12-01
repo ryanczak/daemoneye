@@ -574,6 +574,7 @@ const CONFIG_TYPES: &[&str] = &[
     "src/config/sandbox.rs",
     "src/config/shells.rs",
     "src/config/models.rs",
+    "src/host.rs",
 ];
 
 fn config_types_src() -> String {

@@ -61,14 +61,7 @@ pub struct AgentInfo {
 }
 
 /// `~/.daemoneye/agents/` — root directory for agent configs.
-pub fn agents_dir() -> PathBuf {
-    crate::config::config_dir().join("agents")
-}
-
-/// `~/.daemoneye/agents/<name>/` — directory for a specific agent.
-pub fn agent_dir(name: &str) -> PathBuf {
-    agents_dir().join(name)
-}
+pub use crate::config::{agent_dir, agents_dir};
 
 /// Path to the config TOML for a specific agent.
 pub fn config_path(name: &str) -> PathBuf {

@@ -226,3 +226,29 @@ pub fn glyph_sample(g: &GlyphSet) -> String {
     ]
     .join(" ")
 }
+
+/// The dialect names `[chat] glyphs` accepts, in the order the load error
+/// names them.
+pub const GLYPH_DIALECTS: [&str; 3] = ["emoji", "symbols", "ascii"];
+
+/// The set a config name resolves to. `None` for a name that is not one of
+/// the three dialects — the config load turns that into an error.
+pub fn glyph_set_by_name(name: &str) -> Option<&'static GlyphSet> {
+    match name {
+        "emoji" => Some(&EMOJI),
+        "symbols" => Some(&SYMBOLS),
+        "ascii" => Some(&ASCII),
+        _ => None,
+    }
+}
+
+/// The dialect's name, for doctor and the config error paths.
+pub fn glyph_set_name(g: &GlyphSet) -> &'static str {
+    if std::ptr::eq(g, &EMOJI) {
+        "emoji"
+    } else if std::ptr::eq(g, &SYMBOLS) {
+        "symbols"
+    } else {
+        "ascii"
+    }
+}
