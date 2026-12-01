@@ -1,7 +1,7 @@
 # Phase 08c — state-bus: the daemon publishes on `state.bus`; `bus::global()` / `bus::publish()` become test-only
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-30
 **Depends on:** phase 08b2 (done)
 **Estimated diff:** about ±150 lines across `src/daemon/` and `src/bus/mod.rs`
@@ -275,3 +275,155 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 Lib stays 3293; integration stays 45; isolation stays 13. `tests/layering.rs`
 green (10 passed). No `a_root_edit_on_a_host_answers_the_password_prompt`
 failure to re-run.
+
+### Update — 2026-12-01 00:09 (complete, server-authored)
+
+**Summary:** Phase 08c (state-bus) is implemented and committed (`78d6c3cc`). Startup now builds one `Arc<Bus>` before `register_default_sinks` and passes it to `DaemonState::new`; all twelve production reads of `bus::global()` / `bus::publish()` were threaded to the state's bus — handlers, conversation/turn helpers, `program_notices` (task/loop/tick take the bus like the shell registry), and the executor via a new `SessionCtx.bus` field (through `route.rs`, `dispatch_meta`, and `knowledge/ghost.rs`'s spawn path). `global()` / `publish()` / the `OnceLock` import are now `#[cfg(test)]`, with rewritten doc comments, so a non-test `cargo build` proves rule 1. Docs updated: the three CLAUDE.md rows, the design note's §2 `BUS` line (plus the "clones of a process-wide global" count, now four), NEXT.md, and the milestone README row.
+
+**Notes for review:**
+- Both acceptance greps pass (`cfg(test)` count = 2; zero `bus::global()`/`bus::publish(` in the four named files).
+- All four gates pass: fmt clean; `cargo build` clean (the rule-1 proof); clippy `-D warnings` clean; `cargo test` lib 3293 passed / integration 45 / isolation 13, layering green — no failures, so no `a_root_edit_on_a_host_answers_the_password_prompt` re-run was needed. Evidence pasted in the phase doc's `(evidence)` entry.
+- One deviation from the spec's sketch: `start_approved` grew a `bus` parameter (8 args) and needed `#[allow(clippy::too_many_arguments)]`, matching the existing pattern on `spawn_ghost`/`DaemonState::new`. `dispatch_meta::dispatch` and `spawn_ghost`/`start_spawn_session` also take the bus explicitly rather than `SessionCtx` (they're reached from `route.rs`, which destructures it).
+- Closed-file-list edits only: the extra file beyond the list's named ones was `src/daemon/executor/dispatch_meta.rs` (the family dispatcher calling `knowledge/ghost.rs` — the spec's list anticipated it via "the family dispatcher"), plus the test-module `SessionCtx` constructions `cargo build --all-targets` named.
+- No test assertions were changed; the one isolation-sensitive path (`webhook/server.rs` tests) already subscribes on `global()` and drives paths that construct their own state, and the full test run confirms isolation held.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+TEST
+is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test config_contains_webhook_and_stub_url ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test daemon_boots_in_throwaway_root ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test daemon_start_replays_active_alerts ... ok
+test daemon_webhook_returns_200 ... ok
+test default_server_unchanged ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+
+running 10 tests
+test a_cycle_in_one_layer_is_a_violation ... ok
+test a_cycle_through_another_module_is_a_violation ... ok
+test a_cycle_inside_the_knowledge_unit_is_allowed ... ok
+test a_downward_edge_is_fine ... ok
+test an_upward_edge_is_a_violation ... ok
+test skips_cfg_test_items ... ok
+test extracts_paths_use_groups_and_macro_bodies ... ok
+test every_top_level_module_has_a_layer ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+test every_allowlisted_edge_is_still_a_violation ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.64s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-070561cf21b2a77a)
+kill: (3182183): No such process
+kill: (-3183047): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-8bd32caba60da064)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-689d3f60bb713f9e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f11e8c67dace52d2)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-e4c491d9b34c284f)
+     Running tests/integration.rs (target/debug/deps/integration-4b8140497747dc3e)
+     Running tests/isolation.rs (target/debug/deps/isolation-edbbbe1c5ec17f64)
+     Running tests/layering.rs (target/debug/deps/layering-fee64fa8ceef3747)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-62448b67354428c3)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-aeb2d69deed5a09b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +3 -3
+- `docs/design/m43-daemon-state.md` — +6 -5
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/README.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/phase-08c-state-bus.md` — +79 -1
+- `src/bus/mod.rs` — +8 -3
+- `src/daemon/executor/dispatch_background.rs` — +8 -4
+- `src/daemon/executor/dispatch_files.rs` — +1 -0
+- `src/daemon/executor/dispatch_foreground.rs` — +1 -0
+- `src/daemon/executor/dispatch_meta.rs` — +5 -0
+- `src/daemon/executor/dispatch_open_shell.rs` — +1 -0
+- `src/daemon/executor/dispatch_send_input.rs` — +3 -0
+- `src/daemon/executor/ghost_exec.rs` — +4 -1
+- `src/daemon/executor/knowledge/ghost.rs` — +18 -3
+- `src/daemon/executor/mod.rs` — +3 -0
+- `src/daemon/executor/route.rs` — +4 -0
+- `src/daemon/ghost/turn_helpers.rs` — +7 -2
+- `src/daemon/program_notices.rs` — +10 -5
+- `src/daemon/server/handlers.rs` — +8 -8
+- `src/daemon/startup.rs` — +3 -2
+- `src/daemon/startup_tasks.rs` — +5 -1
+- `src/daemon/stream/conversation_helpers.rs` — +3 -1
+
+**Commit:** 78d6c3ccb40c6719e86d67d16e765e69bd0cde45
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
