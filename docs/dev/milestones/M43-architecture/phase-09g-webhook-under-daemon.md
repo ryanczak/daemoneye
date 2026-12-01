@@ -1,7 +1,7 @@
 # Phase 09g — webhook-under-daemon: `src/webhook/` becomes `daemon::webhook`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-01
 **Depends on:** phase 09f2 (done)
 **Starts from:** 7cb9c44c
@@ -286,3 +286,163 @@ swapped its synthetic pair to `cli`/`main` (layer 6), which keeps the
 same-layer-cycle assertion meaningful. That is a change to
 `tests/layering.rs` beyond the one `LAYERS` row — it is the same file
 the phase authorizes editing, and it is not a `*_tests.rs` file.
+
+### Update — 2026-12-01 16:14 (complete, server-authored)
+
+**Summary:** Phase 09g is implemented and committed (`8db79a8d`): `src/webhook/` is now `src/daemon/webhook/` via `git mv` (seven files), `src/lib.rs` declares `pub use daemon::webhook;` as the crate-root alias (test modules and `tests/integration.rs`/`isolation.rs` keep resolving `crate::webhook::…` / `daemoneye::webhook::…`), and `src/daemon/mod.rs` gained `pub mod webhook;` after `utils`. All production `crate::webhook::` paths were rewritten to `crate::daemon::webhook::` across the Fact 2 sites (`notice_sinks.rs`, `startup_tasks.rs` ×2, `state.rs`, `startup.rs`, `server/chat_presence.rs`, `scheduled.rs`, `ghost/spawn.rs`, `ghost.rs`, `cli/status_bar.rs`, plus `server.rs`, `trigger.rs`, `process.rs` inside the moved directory); the Fact 2 stop-condition grep now prints only test-module lines, each verified to sit after its file's `#[cfg(test)] mod tests` and named in the Update Log. The one `LAYERS` runtime row became `&["daemon"]`, the gate named `edge daemon webhook` and `edge webhook daemon` as stale, both were deleted, and `tests/layering_allowlist.txt` now has zero `edge` lines — the design note's A1 exit check. CLAUDE.md's two `webhook/` path mentions became `daemon/webhook/`; `docs/dev/NEXT.md` and the README row were updated. No behaviour changes, no new comments, no `*_tests.rs` changes.
+
+**Notes for review**
+
+- One deviation beyond the literal spec: after the `LAYERS` edit, the gate's self-test `a_cycle_in_one_layer_is_a_violation` failed because it used `daemon`/`webhook` as synthetic same-layer data — with `webhook` no longer a layer member the cycle stopped being classified. I swapped its synthetic pair to `cli`/`main` (layer 6), keeping the assertion's meaning. Same file the phase authorizes, not a `*_tests.rs` file, flagged here for the architect.
+- Mid-run the verifier reported unresolved-import errors because my first turn had made the `lib.rs` alias edit before `daemon/mod.rs` declared the module; fixed by adding `pub mod webhook;` to `src/daemon/mod.rs` and the build passed.
+- All four gates pass in separate calls (lib 3301, integration 45, isolation 14, layering 10; no password-prompt failure, so no `--bins --tests` re-run). Evidence and acceptance-criterion outputs are in the `(evidence)` Update Log entry. Status left at `in-progress`; tree is clean.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+rror_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+
+running 15 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test daemon_boots_in_throwaway_root ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test default_server_unchanged ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test a_daemon_indexes_the_events_it_logs ... ok
+test daemon_webhook_returns_200 ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+
+running 10 tests
+test a_cycle_in_one_layer_is_a_violation ... ok
+test a_cycle_through_another_module_is_a_violation ... ok
+test a_downward_edge_is_fine ... ok
+test an_upward_edge_is_a_violation ... ok
+test a_cycle_inside_the_knowledge_unit_is_allowed ... ok
+test skips_cfg_test_items ... ok
+test extracts_paths_use_groups_and_macro_bodies ... ok
+test every_top_level_module_has_a_layer ... ok
+test every_allowlisted_edge_is_still_a_violation ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.66s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-070561cf21b2a77a)
+kill: (281314): No such process
+kill: (-282050): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-8bd32caba60da064)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-689d3f60bb713f9e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f11e8c67dace52d2)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-e4c491d9b34c284f)
+     Running tests/integration.rs (target/debug/deps/integration-4b8140497747dc3e)
+     Running tests/isolation.rs (target/debug/deps/isolation-edbbbe1c5ec17f64)
+     Running tests/layering.rs (target/debug/deps/layering-fee64fa8ceef3747)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-62448b67354428c3)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-aeb2d69deed5a09b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +2 -2
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/README.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/phase-09g-webhook-under-daemon.md` — +101 -1
+- `src/cli/status_bar.rs` — +1 -1
+- `src/daemon/ghost/spawn.rs` — +1 -1
+- `src/daemon/ghost.rs` — +1 -1
+- `src/daemon/mod.rs` — +1 -0
+- `src/daemon/notice_sinks.rs` — +14 -13
+- `src/daemon/scheduled.rs` — +1 -1
+- `src/daemon/server/chat_presence.rs` — +1 -1
+- `src/daemon/startup.rs` — +1 -1
+- `src/daemon/startup_tasks.rs` — +2 -2
+- `src/daemon/state.rs` — +1 -1
+- `src/daemon/webhook/active.rs` — +281 -0
+- `src/daemon/webhook/mod.rs` — +34 -0
+- `src/daemon/webhook/parse.rs` — +497 -0
+- `src/daemon/webhook/process.rs` — +1215 -0
+- `src/daemon/webhook/server.rs` — +729 -0
+- `src/daemon/webhook/trigger.rs` — +227 -0
+- `src/daemon/webhook/untrusted.rs` — +97 -0
+- `src/lib.rs` — +1 -1
+- `src/webhook/active.rs` — +0 -281
+- `src/webhook/mod.rs` — +0 -34
+- `src/webhook/parse.rs` — +0 -497
+- `src/webhook/process.rs` — +0 -1215
+- `src/webhook/server.rs` — +0 -729
+- `src/webhook/trigger.rs` — +0 -227
+- `src/webhook/untrusted.rs` — +0 -97
+- `tests/layering.rs` — +4 -4
+- `tests/layering_allowlist.txt` — +0 -4
+
+**Commit:** 8db79a8db76b2376ba06fddcadb608896de565e6
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
