@@ -1,7 +1,7 @@
 # Phase 09g — webhook-under-daemon: `src/webhook/` becomes `daemon::webhook`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-01
 **Depends on:** phase 09f2 (done)
 **Starts from:** 7cb9c44c
@@ -446,3 +446,44 @@ kill: (-282050): No such process
 **Commit:** 8db79a8db76b2376ba06fddcadb608896de565e6
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-01
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** two, both accepted without a bounce.
+  1. `tests/layering.rs`'s self-test `a_cycle_in_one_layer_is_a_violation`
+     swapped its synthetic pair from `("daemon", "webhook")` to
+     `("cli", "main")`. The spec said to leave the self-tests alone, but with
+     `webhook` out of `LAYERS` its `layer_of` is `None` and the old pair
+     could no longer classify as a cycle — an architect spec flaw. The swap
+     keeps the same three assertions on a valid same-layer pair (both layer
+     6, neither in the knowledge unit). Logged in the `(evidence)` entry
+     after the edit, not before; it is in a file the phase authorizes.
+     The extractor self-test's `"crate::webhook::x"` literal is untouched
+     and still passes.
+  2. `src/daemon/server/chat_presence.rs:1138` is inside its
+     `#[cfg(test)] mod tests` (opens at line 226), against Required
+     behaviour 3. Fact 2 listed it as a production site, so the executor
+     followed the facts; the edit is path-only and resolves either way.
+- **Calibration:** (a) classify every Fact-list site against its file's
+  test-module boundary at drafting — 09g's Fact 2 misfiled a test-module
+  line as production, as 09f's did. (b) The layering gate gives an
+  unlayered module `None` and skips the edge, so a future production
+  `crate::webhook::…` through the crate-root alias would be invisible to
+  it; today the Fact 2 grep shows none (every remaining hit is in a test
+  module). A follow-up could map aliases or refuse unlayered targets.
+
+Review checks (independent, on HEAD 0e80e9ae): `cargo fmt --all -- --check`
+exit 0; `cargo build` and `cargo clippy --all-targets --all-features -- -D
+warnings` clean; `cargo test` (under `prlimit --as=24000000000`) lib 3301
+passed, integration 45, isolation 14, layering 10, every binary `ok`. The
+seven moved files are renames (four at 100% similarity; `process.rs`,
+`server.rs` and `trigger.rs` change only `crate::webhook::` →
+`crate::daemon::webhook::` lines); `notice_sinks.rs`'s changes all sit above
+its `mod tests` (line 413), path-only plus one rustfmt reflow. `git diff
+--stat 7cb9c44c -- '*_tests.rs'` empty; `tests/integration.rs`,
+`tests/isolation.rs` and `docs/architecture.md` unchanged; CLAUDE.md only
+the two `webhook/process.rs` mentions; no new comments;
+`grep -c '^edge ' tests/layering_allowlist.txt` = 0.

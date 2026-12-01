@@ -9,9 +9,11 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 09g, webhook-under-daemon
+**Active phase:** none — all of M43's phases are done. The milestone close
+(retrospective, `2.15.0` release) awaits the PE's sign-off.
+Phase 09g, webhook-under-daemon
 ([`phase-09g-webhook-under-daemon.md`](milestones/M43-architecture/phase-09g-webhook-under-daemon.md)),
-in-progress.
+is done (approved_first_try).
 Phase 09f2, memory-knots, is done (escalated: bug-09f2-1 fixed by architect takeover).
 Phase 09f, storage-knots
 ([`phase-09f-storage-knots.md`](milestones/M43-architecture/phase-09f-storage-knots.md)),
