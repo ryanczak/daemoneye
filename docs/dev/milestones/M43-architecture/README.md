@@ -85,7 +85,7 @@ module cycles are broken.
 | 08e | [state-spend](phase-08e-state-spend.md) — a `SpendLedger` in `DaemonState.spend` replaces `spend::LEDGER`; threaded to every cost gate and cost record; the spend free functions become `#[cfg(test)]`. Row 08e split in two at drafting | A2 | done |
 | 08e2 | [state-sandboxes](phase-08e2-state-sandboxes.md) — the ghost `CREATED` set and the chat `LAST_USED` map + `CHAT_SANDBOX_LIFECYCLE` lock become a `DaemonState.sandboxes` field | A2 | done |
 | 09a | [layering-gate](phase-09a-layering-gate.md) — `tests/layering.rs` holds the layer table ([design](../../../design/m43-module-layering.md), PE decisions 2026-11-30) and an allowlist of today's back edges that may only shrink; no code moves. **Runs before 08a** (D6) | A1 | done |
-| 09b | [config-leaves](phase-09b-config-leaves.md) — `ai → config`, `config → cli`, `config → agents`, `config → webhook`, `config ↔ host` | A1 | review      |
+| 09b | [config-leaves](phase-09b-config-leaves.md) — `ai → config`, `config → cli`, `config → agents`, `config → webhook`, `config ↔ host` | A1 | done |
 | 09b2 | leaf-inversions — `daemon → cli`, `agents → daemon`, `ipc ↔ agents`, `session_store → daemon`, `memory → search` | A1 | todo |
 | 09c | events — the event log becomes `crate::events` (L0), re-exported from `daemon::utils` | A1 | todo |
 | 09d | metrics — the counters become `crate::metrics` (L0), re-exported from `daemon::stats` (08 D4 (a)) | A1 | todo |

@@ -1,7 +1,7 @@
 # Phase 09b — config-leaves: five moves remove the config-side back edges
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-30
 **Depends on:** phase 08e2 (done)
 **Estimated diff:** about ±350 lines, almost all of it moved. One file
@@ -446,3 +446,39 @@ kill: (-3981294): No such process
 **Commit:** 4a024c23702b2bd1587ad61207f7c8dec2e2e151
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-30
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** (1) one file outside the closed list,
+  `tests/doc_truth.rs` (`"src/host.rs"` added to `CONFIG_TYPES`, so the
+  text parser still finds `struct HostEntry`). It was logged in the Update
+  Log at turn 130, before the patch at turn 132, as the SOW requires; a
+  test-data path the move forced, no assertion changed. (2) One new doc
+  comment, on the authorized new method `AiConfig::stream_timeouts`
+  (three lines, naming the old `init_stream_timeouts(&AiConfig)`); the
+  method is authorized and a doc comment on a new `pub fn` is standard.
+  (3) Nits, not bounced: `agents/mod.rs` keeps the old `agents_dir` doc
+  line above the `pub use crate::config::{agent_dir, agents_dir};`
+  re-export, and `host.rs`'s test module gained a redundant
+  `use super::HostEntry;` beside `use super::*;`.
+- **Review checks:** every moved body diffed against `72371ffa` —
+  `status_glyphs.rs` → `config/glyphs.rs` (first 228 lines identical),
+  `GLYPH_DIALECTS` / `glyph_set_by_name` / `glyph_set_name`, `HostEntry`,
+  `validate_webhook_bind` (doc + inline `//` comment) all byte-identical;
+  the "Bind the webhook listener…" doc lines sit directly above
+  `pub async fn bind`. `AiConfig::stream_timeouts` maps
+  `first_token_timeout_secs` → `first_token`, `stream_idle_timeout_secs` →
+  `stream_idle`, `connect_timeout_secs` → `connect`, as the old body did.
+  Old paths (`agents::agent_dir`, `cli::status_bar::glyph_set_name`,
+  `cli::status_glyphs::*`, `config::HostEntry`) still resolve. Only test
+  change: the two `init_stream_timeouts` calls; no `#[test]` added or
+  removed. Layering allowlist: exactly the five lines removed, none added;
+  hygiene allowlist unchanged. Independent gates: fmt clean, build clean,
+  clippy `-D warnings` clean, `cargo test` lib 3298, integration 45,
+  isolation 13, layering 10, all ok.
+- **Calibration:** the closed file list missed `tests/doc_truth.rs`,
+  whose `CONFIG_TYPES` text-parses struct definitions: moving a config
+  struct out of `src/config/` needs that list in the file list.

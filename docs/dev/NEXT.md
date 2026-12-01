@@ -9,9 +9,10 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 09b, config-leaves
+**Active phase:** M43 phase 09b2, leaf-inversions — not yet drafted (see the milestone README's 09b2 row).
+Phase 09b, config-leaves
 ([`phase-09b-config-leaves.md`](milestones/M43-architecture/phase-09b-config-leaves.md)),
-in-progress.
+is done (approved_first_try).
 Phase 08e2, state-sandboxes
 ([`phase-08e2-state-sandboxes.md`](milestones/M43-architecture/phase-08e2-state-sandboxes.md)),
 is done (approved_first_try); the last 08-series phase.
