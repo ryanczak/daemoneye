@@ -1,0 +1,192 @@
+# Phase 09b — config-leaves: five moves remove the config-side back edges
+
+**Milestone:** M43 — Architecture & debt
+**Status:** todo
+**Drafted:** 2026-11-30
+**Depends on:** phase 08e2 (done)
+**Estimated diff:** about ±350 lines, almost all of it moved. One file
+moves whole.
+**Tags:** language=rust, kind=refactor, size=s
+
+## Goal
+
+Ledger row A1. The design note's "09b leaf inversions" row
+([`docs/design/m43-module-layering.md`](../../../design/m43-module-layering.md)
+§ 3, PE decisions 2026-11-30) is split in two at drafting:
+- **09b** (this phase): the five edges that point out of, or into,
+  `config` and `ai`;
+- **09b2**: the other five.
+
+Each fix is a **move**: a type or function goes to the module that owns
+it, and the old path keeps working through a re-export. No behaviour
+changes. When this phase is done, the gate `tests/layering.rs` no longer
+needs these five lines of `tests/layering_allowlist.txt`:
+
+```
+edge ai config
+edge config agents
+edge config cli
+edge config webhook
+edge host config
+```
+
+## Facts (pre-verified 2026-11-30 — do not re-derive)
+
+1. **`ai → config`.** `src/ai/mod.rs` `init_stream_timeouts(cfg: &crate::config::AiConfig)`
+   reads three fields and builds `ai`'s own `StreamTimeouts`, whose fields
+   are `pub`.
+   - Change it to `init_stream_timeouts(t: StreamTimeouts)`.
+   - Add `pub fn stream_timeouts(&self) -> crate::ai::StreamTimeouts` to
+     `AiConfig` in `src/config/models.rs`. It is the same three
+     `Duration::from_secs` conversions, and `config → ai` is a downward
+     edge.
+   - Its two callers become `crate::ai::init_stream_timeouts(x.ai.stream_timeouts())`:
+     - `src/config/handle.rs` (the reload);
+     - `src/daemon/startup.rs`.
+   - The two test calls in `ai/mod.rs`'s tests build a `StreamTimeouts`
+     directly, or call `.stream_timeouts()` on the `AiConfig` they build.
+2. **`config → cli`.**
+   - `src/cli/status_glyphs.rs` (the `GlyphSet` type, the
+     `EMOJI` / `SYMBOLS` / `ASCII` tables and `glyph_sample`) moves whole
+     to `src/config/glyphs.rs`. Use `git mv`.
+   - Move `GLYPH_DIALECTS`, `glyph_set_by_name` and `glyph_set_name` from
+     `src/cli/status_bar.rs` into the same file.
+   - Then:
+     - `src/config/mod.rs` gets `pub mod glyphs;`;
+     - `src/cli/mod.rs`'s `pub mod status_glyphs;` becomes
+       `pub use crate::config::glyphs as status_glyphs;`;
+     - `status_bar.rs` gets
+       `pub use crate::config::glyphs::{GLYPH_DIALECTS, glyph_set_by_name, glyph_set_name};`.
+   - That way no CLI call site changes: `doctor.rs`, `chat_loop.rs`,
+     `status_words.rs`, `status_grants.rs`, `status_bar_fit.rs` and
+     `status_bar_tests.rs` keep their paths.
+   - `src/config/types.rs` uses `super::glyphs::…`, at its three sites.
+3. **`config → agents`.**
+   - `agents_dir()` and `agent_dir(name)` move from `src/agents/mod.rs`
+     to `src/config/load.rs`, beside the other path constructors.
+   - `agents/mod.rs` re-exports them: `pub use crate::config::{agent_dir, agents_dir};`.
+   - `src/config/seeds.rs` calls `super::agent_dir`, or the re-exported
+     `crate::config::agent_dir`.
+4. **`config → webhook`.**
+   - `validate_webhook_bind`, which is `pub(crate)` and pure, moves from
+     `src/webhook/server.rs` to `src/config/handle.rs`, its config-side
+     caller. Keep its doc comment and its inline `//` comment exactly.
+   - `src/webhook/server.rs` imports it with
+     `use crate::config::validate_webhook_bind;`, so `bind` and the
+     tests there keep calling it unqualified.
+   - **Gotcha.** In `server.rs` today, the three doc lines "Bind the
+     webhook listener. Fatal at startup: …" sit **above**
+     `validate_webhook_bind`, but they describe `bind`. They stay in
+     `server.rs`, and go directly above `pub async fn bind`.
+5. **`host → config`.**
+   - `HostEntry` (`src/config/models.rs`, with its doc comment and
+     `toml` example) moves to `src/host.rs`.
+   - `config/models.rs` re-exports it with `pub use crate::host::HostEntry;`,
+     so every `crate::config::HostEntry` path keeps working.
+   - `host.rs` drops its `use crate::config::HostEntry;` at line 8, and
+     the one in its test module.
+   - Nothing implements methods on `HostEntry`.
+
+**The gate.** Delete the five allowlist lines above from
+`tests/layering_allowlist.txt`. `cargo test --test layering` then passes.
+If a line is still needed, the gate prints the remaining reference, and
+you fix that reference rather than keeping the line.
+
+**Docs.** CLAUDE.md's status-bar row names `status_glyphs.rs`. Add
+"(now `src/config/glyphs.rs`, re-exported as `cli::status_glyphs`)".
+
+## Required behaviour
+
+1. **The five allowlist lines are gone,** and `cargo test --test layering`
+   passes.
+2. **Only moves.** No item's body changes, except
+   `init_stream_timeouts`'s parameter. No public path breaks: every old
+   path resolves through a re-export.
+3. **No new test, and no test changes,** except the two
+   `init_stream_timeouts` calls in `ai/mod.rs`'s tests, which take the
+   new argument. Their assertions stay exactly as they are.
+4. **Add no new comments.** Moved items keep their doc comments.
+
+## Statement of work
+
+**Closed file list.** If you need another file, write down why in the
+Update Log **before** you edit it.
+- `src/ai/mod.rs`
+- `src/config/{mod,models,handle,load,seeds,types}.rs`,
+  `src/config/glyphs.rs` (moved from `src/cli/status_glyphs.rs`)
+- `src/cli/{mod,status_bar}.rs`
+- `src/agents/mod.rs`, `src/webhook/server.rs`, `src/host.rs`,
+  `src/daemon/startup.rs`
+- `tests/layering_allowlist.txt`, `CLAUDE.md`, this doc, the milestone
+  README's 09b row, and `docs/dev/NEXT.md`
+
+**How to work.** Use the edit tools for every change. **Do not survey;**
+the Facts give every site.
+- **Edit 1, by turn 3:** delete the five allowlist lines. Run
+  `cargo test --test layering 2>&1 | tail -20`. It fails, naming each
+  edge's references. That output is your checklist.
+- **Then do moves 1 to 5 in order.** After each move, run `cargo build`
+  and then `cargo test --test layering 2>&1 | tail -5`.
+- **Make a file edit at least every 10 turns.**
+- Pass `timeout_secs: 600` to every `cargo` call. Never background a
+  command and poll it.
+- No `python`/`perl`/`sed -i` rewrites. `git mv` is allowed, for move 2
+  only. Never run `git stash`, `git checkout` or `git reset`.
+- **The `clippy --fix` hook removes test-only imports.** Gate any such
+  import with `#[cfg(test)]`.
+
+**Budget:** you have **1200 turns** (`max_turns`).
+
+## Acceptance criteria
+
+- [ ] `grep -cE '^edge (ai config|config agents|config cli|config webhook|host config)$' tests/layering_allowlist.txt`
+      prints `0`.
+- [ ] `grep -rn 'crate::config' src/ai/ src/host.rs | grep -v '^src/ai/.*tests'`
+      prints nothing outside test modules. Paste it.
+- [ ] `test -f src/config/glyphs.rs && ! test -f src/cli/status_glyphs.rs && echo moved`
+      prints `moved`.
+- [ ] **All four gates pass.** Run each once, in four separate tool calls,
+      each with `timeout_secs: 600`, exactly as:
+      - `cargo fmt --all -- --check`
+      - `cargo build`
+      - `cargo clippy --all-targets --all-features -- -D warnings`
+      - `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`
+
+      Paste **every** line into an Update Log entry headed
+      `### Update — <date> (evidence)`.
+      - The lib count stays **3298**. Integration stays 45, isolation 13,
+        and layering 10.
+      - If the only failure is
+        `a_root_edit_on_a_host_answers_the_password_prompt`:
+        1. paste it;
+        2. re-run it by its exact name, and paste the result;
+        3. run `cargo test --bins --tests` once, and paste that.
+- [ ] **Paste only runs you made.**
+
+## Spec
+
+1. **Break down.** Write a numbered task list into one Update Log entry.
+2. **Implement.** Work in the "How to work" order. Done when
+   `cargo test --test layering` passes with the five lines gone.
+3. **Meet the acceptance criteria.** Run each command **once**, on the
+   final tree.
+4. **Capture the evidence.** Run the four gates in four separate tool
+   calls, and paste their results into the `(evidence)` Update Log entry.
+   Done when that entry is written.
+
+## Authorizations
+
+- The five moves, the new `config::glyphs` module, the
+  `AiConfig::stream_timeouts` method, and deleting the five allowlist
+  lines (ledger A1; PE decisions D1–D4, 2026-11-30).
+
+## Out of scope
+
+- The other five 09b edges (`daemon → cli`, `agents → daemon`,
+  `ipc ↔ agents`, `session_store → daemon`, `memory → search`): that is
+  09b2.
+- Renaming the CLI's `status_glyphs` path.
+
+## Update Log
+
+<!-- entries appended below this line -->
