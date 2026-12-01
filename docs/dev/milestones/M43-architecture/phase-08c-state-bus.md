@@ -1,7 +1,7 @@
 # Phase 08c — state-bus: the daemon publishes on `state.bus`; `bus::global()` / `bus::publish()` become test-only
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-30
 **Depends on:** phase 08b2 (done)
 **Estimated diff:** about ±150 lines across `src/daemon/` and `src/bus/mod.rs`
@@ -427,3 +427,66 @@ kill: (-3183047): No such process
 **Commit:** 78d6c3ccb40c6719e86d67d16e765e69bd0cde45
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-30
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none outside the closed list. `dispatch_meta.rs`
+  is "the family dispatcher that calls `knowledge/ghost.rs`", and
+  `dispatch_files.rs`, `dispatch_foreground.rs`, `dispatch_open_shell.rs`
+  and `dispatch_send_input.rs` carry only test-module `SessionCtx`
+  constructions, which the list also covers. Two small deviations, both
+  accepted:
+  - The design note's "Six of those fields are clones of a process-wide
+    global" paragraph was also rewritten, to "Four". The spec said
+    "Nothing else", but the new text is accurate.
+  - `start_approved` (`dispatch_background.rs`) gained
+    `#[allow(clippy::too_many_arguments)]`. It now has 8 parameters, so the
+    lint really fires. Following the M41 p13 ruling, this is a spec gap
+    (the spec required the parameter and named no alternative), and it
+    matches the repo's ~40 existing sites.
+- **Calibration:** rule 4's "Nothing else" fenced off doc comments that
+  this change made false. Five comments still say production uses the
+  global bus:
+  - `src/daemon/ghost/spawn.rs`: `ResumeNotices` ~l.240, `ToolNotices`
+    ~l.307 and `ChatSpawnNotices` ~l.342 ("Production passes
+    `crate::bus::global()`");
+  - `src/daemon/notice_sinks.rs`: `register_default_sinks` ~l.313 ("on
+    [`crate::bus::global`]") and the module doc l.4 ("on the global bus").
+
+  Both files are outside the closed list. Fold the fix into 08c2's draft,
+  which touches `notice_sinks.rs` anyway. For "gate the static" phases,
+  have the drafting grep cover doc comments that name the static, and put
+  their files on the closed list.
+
+Reviewer checks (independent, on HEAD d7789691):
+- **Gates:** `cargo fmt --all -- --check` clean. `cargo build` and
+  `cargo clippy --all-targets --all-features -- -D warnings` finished
+  clean. `cargo test` under `prlimit --as=24000000000`: lib `3293 passed;
+  0 failed; 10 ignored`, integration `45 passed; 2 ignored`, isolation
+  `13 passed; 1 ignored`, layering `10 passed`, no failures, no flake
+  re-run needed. Both acceptance greps printed `2` and nothing.
+- **One bus, with the sinks on it.** In a throwaway worktree, I gated
+  `Bus::new`, `Bus::with_journal` and `impl Default for Bus` behind
+  `#[cfg(test)]` and ran a non-test `cargo check --lib --bins`. The errors
+  named three callers: `startup.rs:375`, `notice_sinks.rs:303`
+  (`test_bus`) and `state.rs:69` (`new_for_test`). I then also gated
+  `test_bus`, `new_for_test` and `new_for_test_with`, and the only error
+  left was `startup.rs:375`. So production constructs exactly one `Bus`.
+- **The sinks and publishers use that bus.** `run_daemon` passes it to
+  `register_default_sinks(&bus, …)` and moves it into the only production
+  `DaemonState::new` (`startup.rs:390`). The webhook gets that same
+  `Arc<DaemonState>`: `spawn_webhook_task` → `webhook::serve` →
+  `WebhookState { daemon }` → `register_ghost_trigger`, which subscribes
+  on `state.daemon.bus`. Program notices take `state.bus.clone()`; the
+  supervisor closure re-clones the same `Arc` on each restart. The
+  executor's `SessionCtx.bus` comes from `&state.bus` /
+  `&ctx.state.bus`. Since no other bus exists in production, every
+  `&Bus` a production publisher holds is this one.
+- **Tests:** no test asserts through `global().subscribe` (grep: none),
+  so moving publishers off the global bus left no assertion vacuous. The
+  diff changes no assertion, adds no comment beyond the two rewritten
+  bus doc comments, and adds no `unwrap`/`expect`/`panic!`/`unsafe` in
+  production. `tests/` is untouched, so no new allowlist line.
