@@ -414,7 +414,7 @@ pub(crate) fn programs_of(
 /// a raw escape byte nor an invisible one into the panel.
 pub(crate) fn program_line(record: &crate::shell::program_status::Record) -> String {
     use crate::ai::filter::mask_sensitive;
-    use crate::cli::render::escape_controls;
+    use crate::util::escape_controls;
 
     let shown = |text: &Option<String>| -> String {
         text.as_deref()

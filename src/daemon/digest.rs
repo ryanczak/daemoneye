@@ -335,25 +335,7 @@ fn raw_budget_cut(messages: &[Message], budget_tokens: u64, token_scale: f64) ->
     Some(cut)
 }
 
-/// Repair the head of a compacted tail so no `tool_results` message is orphaned
-/// from its (now-dropped) producing `tool_calls`. Strips `tool_results` from
-/// each leading `user` message that carries them, substituting a placeholder
-/// when the message would otherwise be empty. Stops at the first message that
-/// is not a `user`-with-results — a leading `assistant` with `tool_calls` is
-/// kept intact because its results follow inside the tail (pairing preserved).
-pub fn repair_tail_head(tail: &mut [Message]) {
-    for msg in tail.iter_mut() {
-        let is_orphan_user =
-            msg.role == "user" && msg.tool_results.as_ref().is_some_and(|v| !v.is_empty());
-        if !is_orphan_user {
-            break;
-        }
-        msg.tool_results = None;
-        if msg.content.is_empty() {
-            msg.content = "[tool results from a compacted turn were elided]".to_string();
-        }
-    }
-}
+pub use crate::session_store::repair_tail_head;
 
 /// Replace oversized tool_results in older messages with a short placeholder.
 /// This preserves turn structure — the agent still sees which tool was called

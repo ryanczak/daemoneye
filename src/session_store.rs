@@ -298,9 +298,7 @@ pub fn load_session_messages(name: &str, max_count: usize) -> Result<Vec<Message
         .filter(|l| !l.trim().is_empty())
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect();
-    Ok(crate::daemon::session::apply_capped_tail(
-        &messages, max_count,
-    ))
+    Ok(apply_capped_tail(&messages, max_count))
 }
 
 /// Return all saved sessions sorted by `last_updated` descending (most recent first).
@@ -499,6 +497,70 @@ fn humanize_age(secs: i64) -> String {
         return format!("{}h ago", hours);
     }
     format!("{}d ago", hours / 24)
+}
+
+/// Find the first index `>= start` that points at a "clean turn boundary":
+/// a user message whose `tool_results` field is empty.  A user message with
+/// `tool_results` is a response to an assistant tool call — splitting the
+/// history there would leave an orphan tool_result whose corresponding
+/// tool_call has been trimmed, which most backends reject.
+///
+/// Returns `None` if no clean boundary exists in `messages[start..]`.
+pub fn next_clean_turn_start(messages: &[Message], start: usize) -> Option<usize> {
+    let mut idx = start;
+    while idx < messages.len() {
+        let m = &messages[idx];
+        if m.role == "user" && m.tool_results.as_ref().is_none_or(|v| v.is_empty()) {
+            return Some(idx);
+        }
+        idx += 1;
+    }
+    None
+}
+
+/// Apply a tail cap to `messages` the way [`read_session_file`] does:
+/// advance the cut to the nearest clean turn boundary, or, if the tail has
+/// none, repair the raw tail by stripping leading orphaned tool_results.
+/// `max_count = 0` means unbounded — all messages are returned.
+pub fn apply_capped_tail(messages: &[Message], max_count: usize) -> Vec<Message> {
+    match (max_count > 0)
+        .then_some(max_count)
+        .filter(|&c| messages.len() > c)
+    {
+        Some(cap) => {
+            let slice_start = messages.len() - cap;
+            match next_clean_turn_start(messages, slice_start) {
+                Some(idx) => messages[idx..].to_vec(),
+                None => {
+                    // No clean boundary in the tail — repair instead of returning raw.
+                    let mut tail = messages[slice_start..].to_vec();
+                    repair_tail_head(&mut tail);
+                    tail
+                }
+            }
+        }
+        None => messages.to_vec(),
+    }
+}
+
+/// Repair the head of a compacted tail so no `tool_results` message is orphaned
+/// from its (now-dropped) producing `tool_calls`. Strips `tool_results` from
+/// each leading `user` message that carries them, substituting a placeholder
+/// when the message would otherwise be empty. Stops at the first message that
+/// is not a `user`-with-results — a leading `assistant` with `tool_calls` is
+/// kept intact because its results follow inside the tail (pairing preserved).
+pub fn repair_tail_head(tail: &mut [Message]) {
+    for msg in tail.iter_mut() {
+        let is_orphan_user =
+            msg.role == "user" && msg.tool_results.as_ref().is_some_and(|v| !v.is_empty());
+        if !is_orphan_user {
+            break;
+        }
+        msg.tool_results = None;
+        if msg.content.is_empty() {
+            msg.content = "[tool results from a compacted turn were elided]".to_string();
+        }
+    }
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

@@ -1,7 +1,7 @@
 # Phase 09b2 — leaf-moves: four small moves remove three more back edges
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-30
 **Depends on:** phase 09b (done)
 **Estimated diff:** about ±250 lines, almost all of it moved
@@ -189,3 +189,69 @@ the Facts give every site.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-01 (started)
+
+Work has begun on the three back-edge removals (`daemon → cli`, `memory → search`, `session_store → daemon`) via the four authorized pure-function moves.
+
+**Task breakdown (Spec 1):**
+1. Delete the three allowlist lines; run `cargo test --test layering` to get the reference checklist.
+2. Move `escape_controls` + `visible_control` from `src/cli/render.rs` to `src/util.rs` (visible_control → `pub(crate)`), re-export `escape_controls` from `render.rs`, and fix `shell_screen.rs`'s import.
+3. Move `format_reload` from `src/cli/commands/reload.rs` to `src/config/handle.rs`; re-export from `reload.rs`; `ops.rs` calls `crate::config::format_reload`.
+4. Move `json_to_readable` from `src/search.rs` to `src/util.rs`; `pub(crate) use` in `search.rs`; three callers re-point to `crate::util::json_to_readable`.
+5. Move `apply_capped_tail`, `next_clean_turn_start`, `repair_tail_head` into `src/session_store.rs`; re-export from `daemon/session.rs` and `daemon/digest.rs`.
+6. Run the acceptance-criteria greps; run the four gates once each and capture output into an `(evidence)` entry; `cargo fmt --all`; commit.
+
+### Update — 2026-12-01 (evidence)
+
+Acceptance-criteria greps, run once each on the final tree:
+
+```
+$ grep -cE '^edge (daemon cli|memory search|session_store daemon)$' tests/layering_allowlist.txt
+0
+
+$ grep -n 'crate::daemon' src/session_store.rs
+(no output — exit 1, no matches anywhere in the file, test module included)
+
+$ grep -n 'fn escape_controls\|fn visible_control\|fn json_to_readable' src/util.rs | wc -l
+3
+```
+
+The four gates, run once each in four separate tool calls:
+
+```
+$ cargo fmt --all -- --check
+(no output, exit 0)
+
+$ cargo build 2>&1 | tail -20
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.13s
+(zero warnings)
+
+$ cargo clippy --all-targets --all-features -- -D warnings 2>&1 | tail -20
+    Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.88s
+
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3298 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.62s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.47s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.29s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.66s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Counts match the requirement: lib 3298, integration 45, isolation 13, layering 10.
+
+`cargo test --test layering` (after the moves, allowlist lines deleted):
+
+```
+test every_allowlisted_edge_is_still_a_violation ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.67s
+```

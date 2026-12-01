@@ -580,7 +580,7 @@ pub fn index_event_segment(segment: &str) -> Result<()> {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed)
             && let Some(event_val) = v.get("event").and_then(|e| e.as_str())
         {
-            let body = crate::search::json_to_readable(trimmed);
+            let body = crate::util::json_to_readable(trimmed);
             let body = crate::ai::mask_sensitive(&body);
             tx.execute(
                 "INSERT INTO events_map (segment, offset) VALUES (?1, ?2)",

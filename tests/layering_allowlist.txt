@@ -12,10 +12,7 @@
 
 # 09b — leaf inversions
 edge agents daemon
-edge daemon cli
 edge ipc agents
-edge memory search
-edge session_store daemon
 
 # 09d — metrics (the stats counters; scheduler's log_event goes in 09c)
 edge runbook daemon

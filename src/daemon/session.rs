@@ -352,49 +352,7 @@ pub fn append_session_message(id: &str, msg: &Message) {
     }
 }
 
-/// Find the first index `>= start` that points at a "clean turn boundary":
-/// a user message whose `tool_results` field is empty.  A user message with
-/// `tool_results` is a response to an assistant tool call — splitting the
-/// history there would leave an orphan tool_result whose corresponding
-/// tool_call has been trimmed, which most backends reject.
-///
-/// Returns `None` if no clean boundary exists in `messages[start..]`.
-pub fn next_clean_turn_start(messages: &[Message], start: usize) -> Option<usize> {
-    let mut idx = start;
-    while idx < messages.len() {
-        let m = &messages[idx];
-        if m.role == "user" && m.tool_results.as_ref().is_none_or(|v| v.is_empty()) {
-            return Some(idx);
-        }
-        idx += 1;
-    }
-    None
-}
-
-/// Apply a tail cap to `messages` the way [`read_session_file`] does:
-/// advance the cut to the nearest clean turn boundary, or, if the tail has
-/// none, repair the raw tail by stripping leading orphaned tool_results.
-/// `max_count = 0` means unbounded — all messages are returned.
-pub fn apply_capped_tail(messages: &[Message], max_count: usize) -> Vec<Message> {
-    match (max_count > 0)
-        .then_some(max_count)
-        .filter(|&c| messages.len() > c)
-    {
-        Some(cap) => {
-            let slice_start = messages.len() - cap;
-            match next_clean_turn_start(messages, slice_start) {
-                Some(idx) => messages[idx..].to_vec(),
-                None => {
-                    // No clean boundary in the tail — repair instead of returning raw.
-                    let mut tail = messages[slice_start..].to_vec();
-                    crate::daemon::digest::repair_tail_head(&mut tail);
-                    tail
-                }
-            }
-        }
-        None => messages.to_vec(),
-    }
-}
+pub use crate::session_store::{apply_capped_tail, next_clean_turn_start};
 
 /// Load message history from a session file, returning at most `cap`
 /// tail messages.  `cap = None` means unbounded — all messages are returned.

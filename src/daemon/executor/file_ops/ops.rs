@@ -441,13 +441,13 @@ fn commit_local_edit_atomic(
 
 /// Run the phase-19 reload and render its outcome the way `daemoneye
 /// reload` does. The formatting seam takes the error only: the applied /
-/// restart-required lists come out of [`crate::cli::commands::format_reload`]
+/// restart-required lists come out of [`crate::config::format_reload`]
 /// directly, so the wording stays in one place.
 fn format_edit_reload_report() -> String {
     match crate::config::daemon_reload() {
         Ok((applied, restart_required)) => format!(
             "\n\nReload: {}",
-            crate::cli::commands::format_reload(&applied, &restart_required)
+            crate::config::format_reload(&applied, &restart_required)
         ),
         Err(e) => format!(
             "\n\nThe write succeeded, but the reload refused it: {e:#}. \

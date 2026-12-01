@@ -1,39 +1,8 @@
 use ratatui::text::{Line, Span};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-/// Show `ch` as visible text: control and format characters become their
-/// Rust-style escape form, so a reader sees the byte that would otherwise act
-/// invisibly on the terminal. `ch` of width 0 (zero-width format characters)
-/// is shown so it is not silently dropped.
-fn visible_control(ch: char) -> Option<String> {
-    let is_control = ch.is_control() || ('\u{80}'..='\u{9f}').contains(&ch);
-    let is_format = matches!(ch,
-        '\u{200b}'..='\u{200f}'
-        | '\u{202a}'..='\u{202e}'
-        | '\u{2066}'..='\u{2069}'
-        | '\u{feff}'
-    );
-    if !is_control && !is_format {
-        return None;
-    }
-    Some(match ch {
-        '\t' => "\\t".to_string(),
-        '\r' => "\\r".to_string(),
-        '\0' => "\\0".to_string(),
-        '\u{1b}' => "\\x1b".to_string(),
-        '\u{7f}' => "\\x7f".to_string(),
-        '\u{9b}' => "\\u{9b}".to_string(),
-        '\u{85}' => "\\u{85}".to_string(),
-        '\u{feff}' => "\\u{feff}".to_string(),
-        _ => {
-            let mut out = String::new();
-            for b in ch.escape_default() {
-                out.push(b);
-            }
-            out
-        }
-    })
-}
+pub use crate::util::escape_controls;
+use crate::util::visible_control;
 
 /// Hard-wrap `text` at `width` display columns (measured with
 /// `unicode-width`), one row per hard line at least. A character that does
@@ -82,22 +51,6 @@ pub fn visual_len(s: &str) -> usize {
         }
     }
     count
-}
-
-/// Map every control or invisible-format character except `\n` through
-/// [`visible_control`], so text printed with `println!` (`top --once`) can
-/// never carry a raw escape byte to the terminal. Plain text, spaces and
-/// `\n` are unchanged. Pure.
-pub fn escape_controls(text: &str) -> String {
-    text.chars()
-        .map(|ch| {
-            if ch == '\n' {
-                ch.to_string()
-            } else {
-                visible_control(ch).unwrap_or_else(|| ch.to_string())
-            }
-        })
-        .collect()
 }
 
 /// Query the visible column width of the terminal on stdout.

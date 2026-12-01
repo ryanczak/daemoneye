@@ -192,6 +192,36 @@ pub fn daemon_reload() -> anyhow::Result<(Vec<String>, Vec<String>)> {
     }
 }
 
+/// Render the reload report: two labelled lists, or `nothing changed`.
+/// Pure, so the wording is unit-testable.
+pub fn format_reload(applied: &[String], restart_required: &[String]) -> String {
+    if applied.is_empty() && restart_required.is_empty() {
+        return "nothing changed".to_string();
+    }
+    let mut lines = Vec::new();
+    if applied.is_empty() {
+        lines.push("applied: (none)".to_string());
+    } else {
+        lines.push(format!(
+            "applied ({} key{}):",
+            applied.len(),
+            if applied.len() == 1 { "" } else { "s" }
+        ));
+        lines.extend(applied.iter().map(|k| format!("  {k}")));
+    }
+    if restart_required.is_empty() {
+        lines.push("waiting for a restart: (none)".to_string());
+    } else {
+        lines.push(format!(
+            "waiting for a restart ({} key{}):",
+            restart_required.len(),
+            if restart_required.len() == 1 { "" } else { "s" }
+        ));
+        lines.extend(restart_required.iter().map(|k| format!("  {k}")));
+    }
+    lines.join("\n")
+}
+
 #[derive(Debug)]
 pub struct ReloadReport {
     /// Dotted keys swapped into the running config, sorted, values never named.

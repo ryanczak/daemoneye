@@ -103,7 +103,7 @@ pub(crate) fn log_event_via(
                 // installed this hands the job to the background thread and
                 // returns at once; inline (CLI, tests) it indexes on this
                 // thread, as before.
-                let body = crate::search::json_to_readable(line.trim_end());
+                let body = crate::util::json_to_readable(line.trim_end());
                 let offset = after - line.len() as u64;
                 let db = crate::config::memory_index_path();
                 let job = crate::memory::index::IndexJob::Event {
