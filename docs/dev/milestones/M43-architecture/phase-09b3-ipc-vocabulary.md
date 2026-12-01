@@ -1,7 +1,7 @@
 # Phase 09b3 — ipc-vocabulary: `ToolPolicy` and the run vocabulary move into `ipc`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-30
 **Depends on:** phase 09b2 (done)
 **Estimated diff:** about ±1100 lines, nearly all moved. Two files move
@@ -271,3 +271,142 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 Lib count 3298 — unchanged from 09b2. Integration 45, isolation 13,
 layering 10, all passing. No failures, no panics.
 
+### Update — 2026-12-01 08:34 (complete, server-authored)
+
+**Summary:** **Summary + Notes for review**
+
+Phase 09b3 is complete. `src/agents/policy.rs` moved whole via `git mv` to `src/ipc/tool_policy.rs` (byte-identical, rename detected at 100%), and the run vocabulary moved: `src/ipc/run.rs` holds the leading part of `daemon/run/mod.rs` (lines 1–489, verified byte-for-byte with `git show HEAD:… | head -n 489 | diff` → `IDENTICAL` before the cut) plus `mod result;` and its re-export, and `src/daemon/run/result.rs` moved whole to `src/ipc/run/result.rs`. `daemon/run/mod.rs` was cut down to a one-line `//!` header naming the move, its remaining `mod` declarations, and its `pub use` lines with the moved types re-exported from `crate::ipc::run::{…}`; `agents/mod.rs` aliases `pub use crate::ipc::tool_policy as policy;` so every old path still resolves, and `mailbox.rs`'s production field now names `crate::ipc::run::RunResult`. The two allowlist lines (`edge agents daemon`, `edge ipc agents`) are deleted and `cargo test --test layering` passes (10 tests). Docs updated: `CLAUDE.md` policy row repointed with the re-export note (the `git grep` for run rows found none, so no addition was needed), and `NEXT.md`'s active-phase line. All four gates ran clean in separate calls on the final tree — fmt clean, build with zero warnings, clippy `-D warnings` clean, tests: lib 3298 (unchanged from 09b2), integration 45, isolation 13, layering 10, zero failures — and the evidence is pasted in the `(evidence)` Update Log entry. One deviation from the spec's sketch: nothing needed adapting; the `edge ipc agents` remaining-reference check after Edit 1 printed exactly the two predicted sites (`mailbox.rs:33`, `ipc_types.rs:157`). Committed as `c3cadfd6`; `git status` is clean.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+TEST
+is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test daemon_boots_in_throwaway_root ... ok
+test daemon_webhook_returns_200 ... ok
+test config_contains_webhook_and_stub_url ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test default_server_unchanged ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+
+running 10 tests
+test a_cycle_inside_the_knowledge_unit_is_allowed ... ok
+test a_downward_edge_is_fine ... ok
+test a_cycle_in_one_layer_is_a_violation ... ok
+test a_cycle_through_another_module_is_a_violation ... ok
+test an_upward_edge_is_a_violation ... ok
+test skips_cfg_test_items ... ok
+test extracts_paths_use_groups_and_macro_bodies ... ok
+test every_top_level_module_has_a_layer ... ok
+test every_allowlisted_edge_is_still_a_violation ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.66s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-070561cf21b2a77a)
+kill: (4075554): No such process
+kill: (-4076252): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-8bd32caba60da064)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-689d3f60bb713f9e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f11e8c67dace52d2)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-e4c491d9b34c284f)
+     Running tests/integration.rs (target/debug/deps/integration-4b8140497747dc3e)
+     Running tests/isolation.rs (target/debug/deps/isolation-edbbbe1c5ec17f64)
+     Running tests/layering.rs (target/debug/deps/layering-fee64fa8ceef3747)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-62448b67354428c3)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-aeb2d69deed5a09b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +1 -1
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/README.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/phase-09b3-ipc-vocabulary.md` — +67 -1
+- `src/agents/mailbox.rs` — +1 -1
+- `src/agents/mod.rs` — +1 -1
+- `src/agents/policy.rs` — +0 -420
+- `src/daemon/run/mod.rs` — +8 -490
+- `src/daemon/run/result.rs` — +0 -604
+- `src/ipc/run/result.rs` — +604 -0
+- `src/ipc/run.rs` — +491 -0
+- `src/ipc/tool_policy.rs` — +420 -0
+- `src/ipc.rs` — +3 -0
+- `src/ipc_types.rs` — +1 -1
+- `tests/layering_allowlist.txt` — +0 -2
+
+**Commit:** c3cadfd688c83449a87722162ef7c991f5345ac2
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
