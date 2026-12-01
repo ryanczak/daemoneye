@@ -92,7 +92,7 @@ module cycles are broken.
 | 09d | [metrics](phase-09d-metrics.md) — `daemon/stats.rs` becomes `crate::metrics` (L3, D8), aliased as `daemon::stats` (08 D4 (a)) | A1 | done |
 | 09e | [shell-down](phase-09e-shell-down.md) — `InstanceLock` → `instance`, the peer check → `ipc::peer`, `PromptKind` → `shell`, `ansi` → `process` | A1 | done |
 | 09e2 | [shell-sbx](phase-09e2-shell-sbx.md) — the pure `sbx` helpers move to `shell::sbx`; `shell → daemon` is gone | A1 | done |
-| 09f | [storage-knots](phase-09f-storage-knots.md) — `bus`'s lock guard → `util`, `archive_file` → `config`, the spend ledger → `cost::spend` | A1 | review      |
+| 09f | [storage-knots](phase-09f-storage-knots.md) — `bus`'s lock guard → `util`, `archive_file` → `config`, the spend ledger → `cost::spend` | A1 | done |
 | 09f2 | memory-knots — the epoch store → `memory::epochs`, reconcile lists agent namespaces from disk (`memory` stops calling `daemon` and `agents`) | A1 | todo |
 | 09g | webhook-under-daemon — `src/webhook/` becomes `src/daemon/webhook/` (D3 (a)); the allowlist is empty | A1 | todo |
 

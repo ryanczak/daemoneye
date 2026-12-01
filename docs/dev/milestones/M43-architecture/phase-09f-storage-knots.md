@@ -1,7 +1,7 @@
 # Phase 09f — storage-knots: the session lock guard, `archive_file` and the spend ledger move below `daemon`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-01
 **Depends on:** phase 09e2 (done)
 **Estimated diff:** about ±120 lines, plus one whole-file move
@@ -428,3 +428,50 @@ kill: (-173433): No such process
 **Commit:** 72cc3c21f18649f5b556c30714eba7e0bea34952
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-01
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** one, accepted without a bounce. `src/cost.rs`'s
+  inline `#[cfg(test)] mod emit_tests` import changed from
+  `use crate::daemon::spend;` to `use crate::cost::spend;`, against
+  Required behaviour 3 ("do not edit any inline test module"). It names the
+  same item through its new canonical path instead of the alias, so the
+  test is unchanged in behaviour and the lib count holds at 3299; reverting
+  one import is not worth a re-dispatch.
+- **Calibration:** Fact 3 said `spend.rs` held five production code calls
+  into `daemon::utils` (two `log_event`, three `sum_cost_between`); it held
+  two (one of each, lines 149 and 239), the other three were the doc links
+  the Fact said to leave. Count code sites with a grep that excludes `///`
+  and `//!` at drafting.
+
+Independent re-run on `00e46196`: `cargo fmt --all -- --check` exit 0;
+`cargo build` and `cargo clippy --all-targets --all-features -- -D warnings`
+finished clean; `cargo test` (under `prlimit --as`) green — lib 3299 passed /
+10 ignored, main 2, bug_tracker 6, doc_truth 19, hygiene 16, integration 45,
+isolation 14, layering 10, lock_invariant 8, tmux_read_only 8, doc-tests 0.
+
+Checks against the tree:
+- The guard's 40 lines in `src/util.rs` equal the 40 removed from
+  `src/daemon/session.rs` at `d4633d25` (doc comments and the `enter()`
+  assert message included) once the three authorized `pub(crate)` markers
+  are stripped. `archive_file` keeps its doc comment and body; only
+  `std::path::PathBuf` → `PathBuf` (imported in `load.rs`) and
+  `crate::config::sessions_dir()` → `sessions_dir()`, as the Fact directed.
+- `git diff -M d4633d25 HEAD -- src/daemon/spend.rs src/cost/spend.rs` is a
+  99% rename with exactly two changed lines, both `crate::daemon::utils` →
+  `crate::events` code calls; the four doc links are untouched. The test
+  modules' `super::super::super::config` paths still reach the crate root
+  at the same depth.
+- `edge ipc bus` was correctly stale: `bus`'s production references are now
+  only `ai`, `events` and `util`, all below the transport layer, so the
+  `ipc → bus` same-layer edge no longer closes a cycle (it did only through
+  `bus → daemon → ipc`). The layering gate passes with it removed, and no
+  allowlist line was added.
+- `grep -n 'crate::daemon'` over the four files: `src/bus/mod.rs:371` is in
+  `#[cfg(test)] mod tests`; the four `src/cost/spend.rs` hits are doc links.
+- No `*_tests.rs` file changed; no comment was added; CLAUDE.md's grep
+  matches nothing, so CLAUDE.md is correctly unchanged; NEXT.md was not
+  touched by the executor or the server.
