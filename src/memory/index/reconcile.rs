@@ -44,7 +44,10 @@ fn rebuild_memories(tx: &rusqlite::Connection) -> anyhow::Result<()> {
         .context("clearing memories index")?;
 
     let mut namespaces = vec!["global".to_string()];
-    if let Ok(entries) = std::fs::read_dir(crate::config::agents_dir()) {
+    let agents_dir = crate::config::agents_dir();
+    if agents_dir.exists() {
+        let entries = std::fs::read_dir(&agents_dir)
+            .with_context(|| format!("listing agent namespaces in {}", agents_dir.display()))?;
         let mut agents: Vec<String> = entries
             .filter_map(|e| e.ok())
             .filter(|e| e.path().join("memory").is_dir())

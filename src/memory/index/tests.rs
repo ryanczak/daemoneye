@@ -1791,3 +1791,23 @@ fn reconcile_finds_agent_namespaces_from_disk() {
         .unwrap();
     assert_eq!(count, 1, "the configless agent's memory must be indexed");
 }
+
+/// An `agents/` directory that exists but cannot be read fails the
+/// reconcile, as `list_agents()?` did, rather than committing an index
+/// with every agent namespace dropped.
+#[test]
+fn reconcile_propagates_an_unreadable_agents_dir() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_guard, _dir) = crate::test_home();
+
+    let agents = crate::config::agents_dir();
+    std::fs::create_dir_all(agents.join("a").join("memory")).unwrap();
+    std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let result = reconcile_index();
+    std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert!(
+        result.is_err(),
+        "an unreadable agents dir must fail the reconcile, got {result:?}"
+    );
+}

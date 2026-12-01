@@ -1,11 +1,9 @@
-//! Epoch records — append-only persistence, span-windowed tally/scan, and
-//! epoch-chain compaction.
+//! Epoch records — span-windowed tally/scan and epoch-chain compaction.
 //!
-//! This module owns the append-only epoch persistence layer, the span-windowed
-//! tally/artifact-scan functions, and the epoch-chain compaction helpers
-//! (`compact_with_epochs`, `render_context_block`).
-//! The storage half (the record types, the file, the reader and appender)
-//! lives in `crate::memory::epochs` and is re-exported here.
+//! This module owns the span-windowed tally/artifact-scan functions and the
+//! epoch-chain compaction helpers (`compact_with_epochs`,
+//! `render_context_block`); the append-only persistence layer is
+//! `crate::memory::epochs`, re-exported here.
 
 pub use crate::memory::epochs::{
     EpochRecord, EpochTally, TALLY_LIST_CAP, append_epoch, epochs_file, read_epochs,

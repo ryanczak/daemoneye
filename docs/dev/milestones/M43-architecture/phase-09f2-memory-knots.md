@@ -1,7 +1,7 @@
 # Phase 09f2 — memory-knots: the epoch store moves into `memory`; reconcile lists agent namespaces from disk
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress (bounced on [bug-09f2-1](bugs/bug-09f2-1.md))
+**Status:** done
 **Drafted:** 2026-12-01
 **Depends on:** phase 09f (done)
 **Estimated diff:** about ±200 lines, mostly moved
@@ -520,3 +520,40 @@ kill: (-216803): No such process
   with a mode-`000` probe: `Err("Permission denied (os error 13)")` at
   `edc773a6`, `Ok` at `59f585d6`. Two nits are in the bug: two new `//!`
   lines in the remnant, and a test memory file with no frontmatter.
+
+### Update — 2026-12-01 (takeover: bug-09f2-1)
+
+The architect took this over. An unreadable `agents/` now fails the
+reconcile; a missing one still gives no agent namespaces. New test
+`reconcile_propagates_an_unreadable_agents_dir`; the red and green runs
+are in [bug-09f2-1](bugs/bug-09f2-1.md). The remnant
+`daemon/context/epochs.rs` header was rewritten in place.
+
+Gates on the final tree:
+- `cargo fmt --all -- --check`: clean.
+- `cargo build`: Finished.
+- `cargo clippy --all-targets --all-features -- -D warnings`: Finished.
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+
+```
+test result: ok. 3301 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 138.96s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.46s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.67s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Lib is 3301 (3299 + this phase's test + the bug's test), integration 45,
+isolation 14 and layering 10.
+
+### Update — 2026-12-01 (complete)
+
+Done. bug-09f2-1 was fixed by architect takeover, and the approval is
+recorded as `escalated`.
