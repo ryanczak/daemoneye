@@ -94,7 +94,7 @@ module cycles are broken.
 | 09e2 | [shell-sbx](phase-09e2-shell-sbx.md) — the pure `sbx` helpers move to `shell::sbx`; `shell → daemon` is gone | A1 | done |
 | 09f | [storage-knots](phase-09f-storage-knots.md) — `bus`'s lock guard → `util`, `archive_file` → `config`, the spend ledger → `cost::spend` | A1 | done |
 | 09f2 | [memory-knots](phase-09f2-memory-knots.md) — the epoch store → `memory::epochs`, reconcile lists agent namespaces from disk (`memory` stops calling `daemon` and `agents`) | A1 | done |
-| 09g | webhook-under-daemon — `src/webhook/` becomes `src/daemon/webhook/` (D3 (a)); the allowlist is empty | A1 | todo |
+| 09g | [webhook-under-daemon](phase-09g-webhook-under-daemon.md) — `src/webhook/` becomes `src/daemon/webhook/` (D3 (a)); the allowlist is empty | A1 | todo |
 
 ## Notes
 
