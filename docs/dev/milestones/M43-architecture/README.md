@@ -88,7 +88,7 @@ module cycles are broken.
 | 09b | [config-leaves](phase-09b-config-leaves.md) — `ai → config`, `config → cli`, `config → agents`, `config → webhook`, `config ↔ host` | A1 | done |
 | 09b2 | [leaf-moves](phase-09b2-leaf-moves.md) — `daemon → cli`, `memory → search`, `session_store → daemon` | A1 | done        |
 | 09b3 | [ipc-vocabulary](phase-09b3-ipc-vocabulary.md) — `ipc ↔ agents` (`ToolPolicy` → `ipc`), `agents → daemon` (the run vocabulary → `ipc`) | A1 | done        |
-| 09c | [events](phase-09c-events.md) — the event log becomes `crate::events` (L1, D7), its paths `crate::paths` (L0), the index step behind a sink `main` installs; re-exported from `daemon::utils` | A1 | review      |
+| 09c | [events](phase-09c-events.md) — the event log becomes `crate::events` (L1, D7), its paths `crate::paths` (L0), the index step behind a sink `main` installs; re-exported from `daemon::utils` | A1 | in-progress |
 | 09d | metrics — the counters become `crate::metrics` (L0), re-exported from `daemon::stats` (08 D4 (a)) | A1 | todo |
 | 09e | shell-down — `InstanceLock`, `check_peer_identity`, `PromptKind` and the pure `sbx` move below `daemon` | A1 | todo |
 | 09f | storage-knots — the `memory → agents` namespace listing, `read_epochs` into `memory`, `archive_file`, `bus`'s lock guard, `cost`'s ledger | A1 | todo |

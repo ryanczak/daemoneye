@@ -1,7 +1,7 @@
 # Phase 09c — events: the event log becomes `crate::events` (L1), its paths `crate::paths` (L0)
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** in-progress (bounced on [bug-09c-1](bugs/bug-09c-1.md))
 **Drafted:** 2026-12-01
 **Depends on:** phase 09b3 (done)
 **Estimated diff:** about ±550 lines, mostly moved
@@ -236,13 +236,51 @@ the Facts give every site.
       Paste **every** line into an Update Log entry headed
       `### Update — <date> (evidence)`.
       - The lib count is **3299**.
-      - Integration stays 45, isolation 13, and layering 10.
+      - Integration stays 45 and layering 10; isolation goes from 13 to
+        **14** (the bug-09c-1 test).
       - If the only failure is
         `a_root_edit_on_a_host_answers_the_password_prompt`:
         1. paste it;
         2. re-run it by its exact name, and paste the result;
         3. run `cargo test --bins --tests` once, and paste that.
 - [ ] **Paste only runs you made.**
+- [ ] **bug-09c-1: the daemon and CLI index their events through the
+      installed sink.**
+      - **The symptom.** `INDEX_SINK` is set by `install_index_sink` but
+        never read. Outside tests, `log_event` passes the
+        `#[cfg(not(test))]` `default_sink()`, which is always `None`. So
+        no daemon or CLI process indexes any event. A review probe found
+        no index tables at all after a daemon run; before the phase the
+        same run left 5 `events_map` rows.
+      - **The test.** Add `a_daemon_indexes_the_events_it_logs` to
+        `tests/isolation.rs`:
+        1. start the daemon in an `IsolatedEnv`, with the same
+           stub-and-start steps as `daemon_webhook_returns_200`;
+        2. post one webhook alert;
+        3. call `env.stop_daemon()`;
+        4. open `<root>/.daemoneye/var/index/memory.db` with `rusqlite`;
+        5. assert that `SELECT count(*) FROM events_map` succeeds and is
+           at least 1.
+      - **Red first.** Add the test before you change `events.rs`. Run
+        once:
+        `cargo test --test isolation a_daemon_indexes_the_events_it_logs 2>&1 | grep -E '^test result:'`
+        It must print `FAILED. 0 passed; 1 failed`. Paste that line. On
+        the current tree, where the test does not exist yet, it prints
+        `ok. 0 passed`.
+      - **Green.** Make `log_event` use the installed sink when there is
+        one. Keep the `#[cfg(test)]` fallback for when none is
+        installed. The same command then prints `ok. 1 passed`. Paste it.
+      - **Minor, same pass:**
+        - remove the new `///` comment above `config/load.rs`'s
+          `pub use crate::paths::{…}`;
+        - make the moved inline comment at `src/events.rs:102-104`
+          describe what the code does, and change nothing else in it;
+        - in `CLAUDE.md`'s `src/daemon/utils/` row, name the sink `main`
+          really installs (`cli::index_event_sink`, which calls
+          `memory::index::index_event_entry`).
+      - **Scope.** Only `src/events.rs`, `tests/isolation.rs`,
+        `src/config/load.rs` (the comment), `CLAUDE.md` and this doc's
+        Update Log change.
 
 ## Spec
 
@@ -512,3 +550,58 @@ kill: (-4177243): No such process
 **Commit:** 2e93d0010e98cf50461bc67720d3cd4401a4a31f
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-01 (bounced: bug-09c-1)
+
+- **Verdict:** bounced on one blocker, in [bug-09c-1](bugs/bug-09c-1.md).
+  - `install_index_sink` writes `INDEX_SINK`, but nothing reads it.
+    Outside tests, `log_event` passes the `#[cfg(not(test))]`
+    `default_sink()`, which is always `None`. So the daemon and every
+    CLI process index no events. The unit tests pass only because the
+    `#[cfg(test)]` fallback indexes inline.
+  - The review ran a probe in a scratch worktree. It booted the daemon
+    binary in an `IsolatedEnv`, posted one webhook alert, stopped the
+    daemon and read `var/index/memory.db`:
+    - at `2e93d001`: `PROBE webhook_alert lines=1 indexed_rows=-1 events_map_total=-1`
+      (no index tables at all);
+    - at `70e0fee0`: `events_map_total=5`.
+  - The new acceptance criterion above covers the fix.
+- **Gates (reviewer re-run on `c720bfda`):**
+  - `cargo fmt --all -- --check`: exit 0.
+  - `cargo build`: `Finished`.
+  - `cargo clippy --all-targets --all-features -- -D warnings`:
+    `Finished`.
+  - `cargo test`: lib `3299 passed; 0 failed; 10 ignored`, integration
+    `45 passed`, isolation `13 passed`, layering `10 passed`, every
+    other binary `ok`.
+- **Verified, and not part of the bounce:**
+  - The entry `log_event_via` builds matches the old `IndexJob::Event`
+    field for field. The segment is `"legacy"` or the file stem, the
+    offset is `after - line.len()` from the post-write stream position,
+    the body is `json_to_readable(line.trim_end())`, and `event_job`
+    fills `db` from `memory_index_path()` at call time. `index_event`
+    is `submit_or_run(event_job(entry))`. Only the read of the
+    installed sink is missing.
+  - Mutation: with `let offset = after;`, the new test fails
+    ("reading the segment at offset gives back the written line: "). It
+    passes again once restored.
+  - The moved bodies are byte-identical apart from paths, the parameter,
+    the entry-for-job swap and its two comments. That covers
+    `src/events.rs` against `70e0fee0:src/daemon/utils/event_log.rs`,
+    and `src/paths.rs` against the lines removed from `config/load.rs`.
+    `sweep_event_segments` stayed in `daemon/utils/event_log.rs`, and
+    `event_log_tests.rs` is unchanged.
+  - `tests/layering.rs` gained only `"paths"` and `"events"` (with a
+    rustfmt reflow). `tests/layering_allowlist.txt` is unchanged, and
+    `every_allowlisted_edge_is_still_a_violation` passes.
+  - Out-of-list files: `src/cli/commands/reindex.rs` (the
+    `index_event_sink` shim) and `src/cli/commands/mod.rs` (its
+    re-export). The reason holds: `memory` is `pub(crate)`, so the bin
+    cannot name `daemoneye::memory::index::…`. The fn was also renamed
+    `index_event_entry` at the re-export, because a `#[cfg(test)]
+    index_event` already exists in `index/mod.rs`. Both are accepted.
+    But the Update Log did not record the reason before the edit, as
+    the closed list requires. It appears only in the server-authored
+    entry.
+  - `memory::index` no longer re-exports `IndexWriter`. It is
+    `pub(crate)`-reachable only, so nothing breaks.
