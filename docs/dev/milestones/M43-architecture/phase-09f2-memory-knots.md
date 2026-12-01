@@ -1,7 +1,7 @@
 # Phase 09f2 — memory-knots: the epoch store moves into `memory`; reconcile lists agent namespaces from disk
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-01
 **Depends on:** phase 09f (done)
 **Estimated diff:** about ±200 lines, mostly moved
@@ -207,3 +207,29 @@ the Facts give every site.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-01 15:16 (started)
+
+Work has begun. Status flipped to `in-progress` here and in the milestone
+README's phase table. No code touched yet.
+
+Task breakdown for this dispatch:
+
+1. Write the red test `reconcile_finds_agent_namespaces_from_disk` in
+   `src/memory/index/tests.rs`, run it by name, paste the failure.
+2. Item 2 of the Facts: replace the `list_agents` namespace list in
+   `rebuild_memories` with an on-disk scan of `agents_dir()`
+   (`<dir>/memory` is a directory), sorted; missing dir gives none. Run
+   the new test green.
+3. Item 1 of the Facts: move the epoch store (`TALLY_LIST_CAP` through
+   `append_epoch`) byte for byte to the new `src/memory/epochs.rs`, add
+   `pub mod epochs;` to `src/memory.rs`, leave the rollup/render/extract
+   side in `daemon/context/epochs.rs` with the `pub use` re-export, and
+   keep its tests unchanged. `cargo build`.
+4. Run `cargo test --test layering`, delete exactly the allowlist lines
+   the gate names (`edge memory daemon`, `edge memory agents`, plus the
+   stale lines it lists), and update CLAUDE.md's two rows.
+5. Run the four acceptance-criteria greps, paste and classify output.
+6. Run the four gates in four separate calls, paste into an `(evidence)`
+   Update Log entry; lib count 3300.
+7. `cargo fmt --all`, commit, confirm clean tree.

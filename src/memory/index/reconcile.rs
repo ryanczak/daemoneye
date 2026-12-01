@@ -43,14 +43,16 @@ fn rebuild_memories(tx: &rusqlite::Connection) -> anyhow::Result<()> {
     tx.execute("DELETE FROM memories", [])
         .context("clearing memories index")?;
 
-    let namespaces: Vec<String> = {
-        let mut ns = vec!["global".to_string()];
-        let agents = crate::agents::list_agents()?;
-        for a in agents {
-            ns.push(a.name);
-        }
-        ns
-    };
+    let mut namespaces = vec!["global".to_string()];
+    if let Ok(entries) = std::fs::read_dir(crate::config::agents_dir()) {
+        let mut agents: Vec<String> = entries
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().join("memory").is_dir())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        agents.sort();
+        namespaces.extend(agents);
+    }
 
     let categories = [
         crate::memory::MemoryCategory::Session,
@@ -157,7 +159,7 @@ fn rebuild_epochs(tx: &rusqlite::Connection) -> anyhow::Result<()> {
                 continue;
             }
             let session_id = &name_str[..name_str.len() - ".epochs.jsonl".len()];
-            let records = crate::daemon::context::epochs::read_epochs(session_id);
+            let records = crate::memory::epochs::read_epochs(session_id);
             for rec in records {
                 let mut body_parts: Vec<&str> = Vec::new();
                 if let Some(ref narrative) = rec.narrative {

@@ -1762,3 +1762,32 @@ fn map_deletes_use_their_indexes() {
         "events_map plan must use events_map_segment, got {events_details:?}"
     );
 }
+
+/// Reconcile discovers agent namespaces by scanning the disk, so an agent
+/// directory with memories but no `config.toml` is still indexed.
+#[test]
+fn reconcile_finds_agent_namespaces_from_disk() {
+    let (_guard, _dir) = crate::test_home();
+
+    let knowledge_dir = crate::config::agents_dir()
+        .join("configless")
+        .join("memory")
+        .join("knowledge");
+    std::fs::create_dir_all(&knowledge_dir).unwrap();
+    std::fs::write(knowledge_dir.join("disk-only.md"), "quokka body text").unwrap();
+
+    let empty_agent = crate::config::agents_dir().join("empty-agent");
+    std::fs::create_dir_all(&empty_agent).unwrap();
+
+    reconcile_index().expect("reconcile should succeed");
+
+    let conn = open_index().expect("open_index should succeed");
+    let count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM memories WHERE namespace = 'configless' AND key = 'disk-only'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1, "the configless agent's memory must be indexed");
+}

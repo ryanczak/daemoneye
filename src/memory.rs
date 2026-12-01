@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
 
+pub mod epochs;
 pub mod index;
 pub mod review;
 pub mod tags;
