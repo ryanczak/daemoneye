@@ -1,7 +1,7 @@
 # Phase 08e — state-spend: the day's spend ledger becomes `DaemonState.spend`; the spend free functions become test-only
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** in-progress (bounced on [bug-08e-1](bugs/bug-08e-1.md))
 **Drafted:** 2026-11-30
 **Depends on:** phase 08d2 (done)
 **Estimated diff:** about ±300 lines. It is mostly one added parameter,
@@ -199,13 +199,39 @@ the Facts map every chain.
 
       `cargo build` succeeding is the proof of rule 1. Paste **every** line
       into an Update Log entry headed `### Update — <date> (evidence)`.
-      - The lib count is **3296** (3295 plus the new test).
+      - The lib count is **3297** (3295 plus the two new tests, after
+        bug-08e-1).
       - Integration is 45, isolation 13.
       - If the only failure is
         `a_root_edit_on_a_host_answers_the_password_prompt`:
         1. paste it;
         2. re-run it by its exact name, and paste the result;
         3. run `cargo test --bins --tests` once, and paste that.
+- [ ] **bug-08e-1: a `TestSpendGuard` restores the ledger it pinned.**
+      - **The symptom.** `TestSpendGuard::set(&l, …)` pins `l`, but its
+        `Drop` writes the saved value into `LEDGER`. So `l` stays pinned,
+        and `LEDGER` is overwritten.
+      - **The test.** Add `test_spend_guard_restores_the_ledger_it_pinned`
+        to `spend.rs`'s tests. Hold `test_home_guard` and use a throwaway
+        HOME. Then:
+        1. make a fresh ledger `l` and call `l.record(0.5)`;
+        2. read `LEDGER.spent_today()`;
+        3. in an inner scope, `TestSpendGuard::set(&l, 3.0)`, and let it
+           drop;
+        4. assert that `l.spent_today()` is 0.5 again;
+        5. assert that `LEDGER.spent_today()` equals the value from step 2.
+        Compare with an epsilon.
+      - **Red first.** Add the test before you change the guard. Run once:
+        `cargo test --lib test_spend_guard_restores_the_ledger_it_pinned 2>&1 | grep -E '^test result:'`
+        It must print `FAILED. 0 passed; 1 failed`. Paste that line. On
+        the current tree, where the test does not exist yet, it prints
+        `ok. 0 passed`.
+      - **Green.** Make `Drop` restore the ledger the guard was made from.
+        The same command then prints `ok. 1 passed`. Paste it.
+      - **The check.** `grep -n 'LEDGER' src/daemon/spend.rs` shows no
+        match inside `impl Drop for TestSpendGuard`.
+      - **Scope.** Only `src/daemon/spend.rs` changes, plus this doc's
+        Update Log. No other assertion changes.
 - [ ] **Paste only runs you made.**
 
 ## Spec
@@ -521,3 +547,58 @@ kill: (-3747218): No such process
 **Commit:** 12975bf4995640b9480ce74e8d1738bfb738d4c1
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-11-30 (bounced: bug-08e-1)
+
+- **Verdict:** bounced on one major defect, in
+  [bug-08e-1](bugs/bug-08e-1.md).
+  - `TestSpendGuard::set` pins the ledger it is given, but its `Drop`
+    still writes the saved value into `LEDGER`. The pinned ledger is
+    never restored, and the test static is overwritten. The one user
+    pins `state.spend`, so its drop writes `None` into `LEDGER`.
+  - A probe test was run at review, on `e4e33bb8` in a scratch
+    worktree. It records 0.5 on a fresh ledger, pins it at 3.0 and lets
+    the guard drop. It printed `restored: got 3`.
+  - The new acceptance criterion above covers the fix. On the current
+    tree its test filter prints `ok. 0 passed`, and `LEDGER` still
+    appears in the guard's `Drop`.
+- **Gates (reviewer re-run on `e4e33bb8`):**
+  - `cargo fmt --all -- --check`: exit 0.
+  - `cargo build`: `Finished`.
+  - `cargo clippy --all-targets --all-features -- -D warnings`:
+    `Finished`.
+  - `cargo test`: lib `3296 passed; 0 failed; 10 ignored`, integration
+    `45 passed`, isolation `13 passed`, every other binary `ok`.
+- **Verified, and not part of the bounce:**
+  - **One ledger in production.** A compile probe ran in a scratch
+    worktree, building `--lib --bins`. `SpendLedger`'s `Default` was made
+    test-only, and `SpendLedger::new` and the three
+    `DaemonState::new_for_test*` constructors were marked
+    `#[cfg_attr(not(test), deprecated)]`. Results:
+    - the only `Default` error was `src/daemon/startup.rs:405`
+      (`run_daemon`);
+    - the only `new` caller was `new_for_test_parts`;
+    - the `new_for_test*` constructors are called only by each other.
+    `LEDGER` is `#[cfg(test)]`. Every gate and record reads
+    `state.spend`, `ctx.state.spend` or `WebhookState.daemon.spend`, or a
+    `&SpendLedger` threaded down from one of them.
+  - **Lock order.** `record_under_lock` still runs seed, then
+    `write_line()`, then the add, under one lock. `spent_today` still
+    seeds lazily and re-seeds on rollover. Both bodies match `b933154a`
+    except for `self.0` in place of `LEDGER`.
+  - **Mutation.** `SpendLedger::record` was changed to record into
+    `LEDGER` instead of `self`. `two_spend_ledgers_do_not_share_spend`
+    failed: `a=0 b=0`, `FAILED. 0 passed; 1 failed`.
+  - **Assertions.** No assertion changed. The `TestSpendGuard` user pins
+    `state.spend`, which is the ledger `run_scheduled_job_inner` reads.
+- **Not bounced, for the record:**
+  - `src/daemon/server/ask.rs` was edited, with one added argument. It is
+    outside the closed list, was not logged before the edit, and the
+    notes entry says "Files touched outside the closed list: none".
+  - Three `#[allow(clippy::too_many_arguments)]` were added, each with a
+    logged reason. The spec allows this.
+  - `CostCall.spend` got a one-line doc comment, matching its
+    neighbouring fields.
+  - The intra-doc link to `crate::daemon::spend::spent_today` in
+    `src/config/types.rs:150` now points at a `#[cfg(test)]` item. It is
+    outside this phase's file list; it can be fixed when the bug is.

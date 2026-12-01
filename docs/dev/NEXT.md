@@ -11,7 +11,8 @@ M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
 **Active phase:** M43 phase 08e, state-spend
 ([`phase-08e-state-spend.md`](milestones/M43-architecture/phase-08e-state-spend.md)),
-in-progress.
+in-progress (bounced on
+[bug-08e-1](milestones/M43-architecture/bugs/bug-08e-1.md)).
 Phase 08d2, state-runs
 ([`phase-08d2-state-runs.md`](milestones/M43-architecture/phase-08d2-state-runs.md)),
 is done (approved_first_try).
