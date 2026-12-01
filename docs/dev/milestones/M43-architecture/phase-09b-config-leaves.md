@@ -1,7 +1,7 @@
 # Phase 09b — config-leaves: five moves remove the config-side back edges
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-30
 **Depends on:** phase 08e2 (done)
 **Estimated diff:** about ±350 lines, almost all of it moved. One file
@@ -288,3 +288,161 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 Lib count 3298 (unchanged); integration 45, isolation 13, layering 10 —
 all as required. `cargo test --test layering` on the final tree:
 `test result: ok. 10 passed; 0 failed` with the five allowlist lines gone.
+
+### Update — 2026-12-01 07:51 (complete, server-authored)
+
+**Summary:** Phase 09b (config-leaves) is implemented and committed as `4a024c23` — all five config-side back edges are closed by pure moves with re-exports, no behaviour changes, and no test changes except the two `init_stream_timeouts` calls the spec named:
+
+1. **ai → config**: `init_stream_timeouts(t: StreamTimeouts)`; new `AiConfig::stream_timeouts()` in `config/models.rs` does the three `Duration::from_secs` conversions; both callers updated.
+2. **config → cli**: `src/cli/status_glyphs.rs` moved whole via `git mv` to `src/config/glyphs.rs`; `GLYPH_DIALECTS`, `glyph_set_by_name`, `glyph_set_name` moved into it from `status_bar.rs`; `cli::status_glyphs` is now `pub use crate::config::glyphs as status_glyphs`, so no CLI call site changed.
+3. **config → agents**: `agents_dir`/`agent_dir` moved to `config/load.rs`, re-exported from `agents/mod.rs`; `config/seeds.rs` uses `super::agent_dir`.
+4. **config → webhook**: `validate_webhook_bind` (doc + inline comments verbatim) moved to `config/handle.rs`; the bind doc lines stayed above `bind` in `server.rs`, which imports the validator from `crate::config`.
+5. **host → config**: `HostEntry` moved to `src/host.rs`, re-exported from `config/models.rs`.
+
+The five allowlist lines are deleted and `cargo test --test layering` passes (10 passed). All four gates pass on the final tree: `fmt --check` clean, build zero warnings, clippy `-D warnings` clean, and `cargo test` green — lib 3298, integration 45, isolation 13, layering 10. The acceptance greps are pasted in the `(evidence)` Update Log entry; the closed-file-list requirement is intact.
+
+**Notes for review**
+
+- One file outside the closed list was edited: `tests/doc_truth.rs` — documented in its own Update Log entry before the edit. Its `CONFIG_TYPES` list text-parses `config/models.rs` to derive the `[hosts.*]` keys, so after `HostEntry`'s struct definition moved to `src/host.rs` five doc-truth tests panicked with "struct HostEntry not found"; adding `"src/host.rs"` to the list restores it. No assertion changed.
+- One deviation from the Facts: the spec said `config/models.rs` re-exports with `pub use crate::host::HostEntry;` — done exactly, and the struct's doc comment and `toml` example moved verbatim.
+- `status_bar.rs` keeps a `#[cfg(test)] use …SYMBOLS;` import (test-only, gated per the spec's clippy-hook warning) since only tests there still reference `SYMBOLS` through `super::*`.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+test webhook_alert_to_event_log ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_boots_in_throwaway_root ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test default_server_unchanged ... ok
+test daemon_webhook_returns_200 ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+
+running 10 tests
+test a_cycle_in_one_layer_is_a_violation ... ok
+test a_cycle_through_another_module_is_a_violation ... ok
+test a_cycle_inside_the_knowledge_unit_is_allowed ... ok
+test a_downward_edge_is_fine ... ok
+test an_upward_edge_is_a_violation ... ok
+test skips_cfg_test_items ... ok
+test extracts_paths_use_groups_and_macro_bodies ... ok
+test every_top_level_module_has_a_layer ... ok
+test every_allowlisted_edge_is_still_a_violation ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.66s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-070561cf21b2a77a)
+kill: (3980590): No such process
+kill: (-3981294): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-8bd32caba60da064)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-689d3f60bb713f9e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f11e8c67dace52d2)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-e4c491d9b34c284f)
+     Running tests/integration.rs (target/debug/deps/integration-4b8140497747dc3e)
+     Running tests/isolation.rs (target/debug/deps/isolation-edbbbe1c5ec17f64)
+     Running tests/layering.rs (target/debug/deps/layering-fee64fa8ceef3747)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-62448b67354428c3)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-aeb2d69deed5a09b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +1 -1
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/README.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/phase-09b-config-leaves.md` — +99 -1
+- `src/agents/mod.rs` — +1 -8
+- `src/ai/mod.rs` — +4 -8
+- `src/cli/mod.rs` — +1 -1
+- `src/cli/status_bar.rs` — +4 -27
+- `src/cli/status_glyphs.rs` — +0 -228
+- `src/config/glyphs.rs` — +254 -0
+- `src/config/handle.rs` — +23 -4
+- `src/config/load.rs` — +10 -0
+- `src/config/mod.rs` — +1 -0
+- `src/config/models.rs` — +14 -37
+- `src/config/seeds.rs` — +1 -1
+- `src/config/types.rs` — +4 -6
+- `src/daemon/startup.rs` — +1 -1
+- `src/host.rs` — +40 -2
+- `src/webhook/server.rs` — +1 -21
+- `tests/doc_truth.rs` — +1 -0
+- `tests/layering_allowlist.txt` — +0 -5
+
+**Commit:** 4a024c23702b2bd1587ad61207f7c8dec2e2e151
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
