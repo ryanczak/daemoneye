@@ -308,29 +308,30 @@ pub fn refusal_message(spent: f64, cap: f64) -> String {
 }
 
 /// Test-only RAII guard that temporarily pins today's spend in a ledger and
-/// restores the previous value on drop. Pins whichever ledger it is given —
-/// the test static via `spend::LEDGER`, or the ledger of the
+/// restores that ledger's previous value on drop. Pins whichever ledger it is
+/// given — the test static via `spend::LEDGER`, or the ledger of the
 /// `DaemonState` the test drives.
 #[cfg(test)]
-pub(crate) struct TestSpendGuard(Option<Ledger>);
+pub(crate) struct TestSpendGuard<'a>(&'a SpendLedger, Option<Ledger>);
 
 #[cfg(test)]
-impl TestSpendGuard {
-    pub(crate) fn set(ledger: &SpendLedger, spent_today_usd: f64) -> Self {
+impl<'a> TestSpendGuard<'a> {
+    pub(crate) fn set(ledger: &'a SpendLedger, spent_today_usd: f64) -> Self {
         let today = Local::now().date_naive();
         let mut guard = ledger.0.lock().unwrap_or_log();
         let prev = guard.replace(Ledger {
             day: today,
             total: spent_today_usd,
         });
-        Self(prev)
+        drop(guard);
+        Self(ledger, prev)
     }
 }
 
 #[cfg(test)]
-impl Drop for TestSpendGuard {
+impl Drop for TestSpendGuard<'_> {
     fn drop(&mut self) {
-        *LEDGER.0.lock().unwrap_or_log() = self.0.take();
+        *self.0.0.lock().unwrap_or_log() = self.1.take();
     }
 }
 
@@ -612,6 +613,31 @@ mod ledger_tests {
         assert!(
             (a_total - b_total - 1.25).abs() < 1e-9,
             "A's total exceeds B's by the recorded 1.25: a={a_total} b={b_total}"
+        );
+    }
+
+    #[test]
+    fn test_spend_guard_restores_the_ledger_it_pinned() {
+        let _home = crate::test_home_guard();
+        let tmp = tempfile::tempdir().unwrap();
+        unsafe { std::env::set_var("HOME", tmp.path()) };
+
+        let l = SpendLedger::new();
+        l.record(0.5);
+        let static_before = LEDGER.spent_today();
+        {
+            let _pin = TestSpendGuard::set(&l, 3.0);
+            assert!((l.spent_today() - 3.0).abs() < 1e-9);
+        }
+        let restored = l.spent_today();
+        assert!(
+            (restored - 0.5).abs() < 1e-9,
+            "the pinned ledger is restored: got {restored}"
+        );
+        let static_after = LEDGER.spent_today();
+        assert!(
+            (static_after - static_before).abs() < 1e-9,
+            "the test static is untouched: before={static_before} after={static_after}"
         );
     }
 }

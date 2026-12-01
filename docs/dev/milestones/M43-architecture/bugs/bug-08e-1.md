@@ -1,7 +1,7 @@
 # Bug 1 on phase-08e: `TestSpendGuard` pins the ledger it is given but restores the test static on drop
 
 **Severity:** major
-**Status:** open
+**Status:** fixed
 **Filed:** 2026-11-30
 
 ## What's wrong
@@ -77,3 +77,18 @@ pinned, so `Drop` can only name the static.
       `impl Drop for TestSpendGuard`.
 - [ ] The four gates pass, with lib at **3297**, integration 45 and
       isolation 13. No other assertion changes.
+
+## Fix — 2026-11-30 (architect takeover)
+
+- `TestSpendGuard` is now `TestSpendGuard<'a>(&'a SpendLedger, Option<Ledger>)`.
+  It keeps the ledger it pinned, and its `Drop` restores that ledger.
+  `awk '/impl Drop for TestSpendGuard/,/^}/' src/daemon/spend.rs | grep -c LEDGER`
+  prints `0`.
+- The new test `test_spend_guard_restores_the_ledger_it_pinned`:
+  - **Red,** on the old guard: `panicked … the pinned ledger is restored: got 3`,
+    `test result: FAILED. 0 passed; 1 failed`.
+  - **Green:** `test result: ok. 1 passed; 0 failed`.
+- **Also fixed, as the review noted:** `src/config/types.rs`'s
+  `BudgetConfig` doc link now names
+  `SpendLedger::spent_today`, not the test-only free function. It is a
+  one-line doc fix outside the phase list.

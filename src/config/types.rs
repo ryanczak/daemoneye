@@ -147,7 +147,7 @@ impl ChatConfig {
 /// Daily spend budget (`[budget]` in config.toml).
 ///
 /// The cap is compared against the ledger's *local*-day total
-/// ([`crate::daemon::spend::spent_today`]), not the UTC day the
+/// ([`crate::daemon::spend::SpendLedger::spent_today`]), not the UTC day the
 /// `status` cost breakdowns use.
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
 pub struct BudgetConfig {
