@@ -1,7 +1,7 @@
 # Phase 09b2 — leaf-moves: four small moves remove three more back edges
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-30
 **Depends on:** phase 09b (done)
 **Estimated diff:** about ±250 lines, almost all of it moved
@@ -255,3 +255,148 @@ test every_allowlisted_edge_is_still_a_violation ... ok
 test no_layer_violation_beyond_the_allowlist ... ok
 test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.67s
 ```
+
+### Update — 2026-12-01 08:13 (complete, server-authored)
+
+**Summary:** All four authorized moves are done and the three back edges (`daemon → cli`, `memory → search`, `session_store → daemon`) are gone from the layering allowlist, which shrank by exactly three lines. `escape_controls`/`visible_control` moved to `src/util.rs` (`visible_control` now `pub(crate)`, re-exported back through `cli::render`), `format_reload` moved beside the reload report in `src/config/handle.rs` (re-exported from `reload.rs`, so its unchanged tests and `cli/commands/mod.rs` still resolve), `json_to_readable` moved to `src/util.rs` with `pub(crate) use` in `search.rs` and three callers re-pointed, and the tail-repair trio (`apply_capped_tail`, `next_clean_turn_start`, `repair_tail_head`) moved into `src/session_store.rs` with re-exports from `daemon/session.rs` and `daemon/digest.rs`. No test changed, no new test, no new comments; moved bodies are verbatim apart from intra-body `crate::…` paths.
+
+**Notes for review:**
+- End-to-end verification: `cargo test --test layering` passes (10/10) with the allowlist lines deleted; the gate's pre-fix failure output named exactly the references the Facts predicted and each was fixed in turn. All four acceptance greps pass (`0` allowlist matches; `crate::daemon` absent from `session_store.rs` entirely, test module included; 3 function definitions in `util.rs`).
+- All four gates ran once each on the final tree and passed: fmt clean, build zero-warnings, clippy `-D warnings` clean, `cargo test` green with lib 3298 / integration 45 / isolation 13 / layering 10 — all matching the required counts. Evidence pasted in the `(evidence)` Update Log entry.
+- Mid-run the verifier caught two duplicate-definition errors from my move edits (a leftover copy of `escape_controls` in `render.rs` and of `json_to_readable` in `search.rs`); both were fixed by deleting the stale copy, leaving only the re-export. No other deviations from the spec.
+- Committed as `367c9d1c`; `git status` clean; phase doc Status left at `in-progress` for the server's completion tail.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+TEST
+eshold_is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+test webhook_alert_below_threshold_is_not_injected ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test daemon_boots_in_throwaway_root ... ok
+test daemon_webhook_returns_200 ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test config_contains_webhook_and_stub_url ... ok
+test default_server_unchanged ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+
+running 10 tests
+test a_cycle_inside_the_knowledge_unit_is_allowed ... ok
+test a_cycle_in_one_layer_is_a_violation ... ok
+test a_cycle_through_another_module_is_a_violation ... ok
+test a_downward_edge_is_fine ... ok
+test an_upward_edge_is_a_violation ... ok
+test skips_cfg_test_items ... ok
+test extracts_paths_use_groups_and_macro_bodies ... ok
+test every_top_level_module_has_a_layer ... ok
+test every_allowlisted_edge_is_still_a_violation ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.66s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-070561cf21b2a77a)
+kill: (4025888): No such process
+kill: (-4026619): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-8bd32caba60da064)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-689d3f60bb713f9e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f11e8c67dace52d2)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-e4c491d9b34c284f)
+     Running tests/integration.rs (target/debug/deps/integration-4b8140497747dc3e)
+     Running tests/isolation.rs (target/debug/deps/isolation-edbbbe1c5ec17f64)
+     Running tests/layering.rs (target/debug/deps/layering-fee64fa8ceef3747)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-62448b67354428c3)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-aeb2d69deed5a09b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M43-architecture/README.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/phase-09b2-leaf-moves.md` — +67 -1
+- `src/cli/commands/reload.rs` — +2 -29
+- `src/cli/render.rs` — +2 -49
+- `src/config/handle.rs` — +30 -0
+- `src/daemon/digest.rs` — +1 -19
+- `src/daemon/executor/file_ops/ops.rs` — +2 -2
+- `src/daemon/executor/knowledge/shell_screen.rs` — +1 -1
+- `src/daemon/session.rs` — +1 -43
+- `src/daemon/utils/event_log.rs` — +1 -1
+- `src/memory/index/mod.rs` — +1 -1
+- `src/memory/index/reconcile.rs` — +1 -1
+- `src/search.rs` — +2 -20
+- `src/session_store.rs` — +65 -3
+- `src/util.rs` — +70 -0
+- `tests/layering_allowlist.txt` — +0 -3
+
+**Commit:** 367c9d1c8a6a419ee07aeae1691644c9626a099f
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
