@@ -1,7 +1,7 @@
 # Phase 09c — events: the event log becomes `crate::events` (L1), its paths `crate::paths` (L0)
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-01
 **Depends on:** phase 09b3 (done)
 **Estimated diff:** about ±550 lines, mostly moved
@@ -360,3 +360,155 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3308 filtered out
 5. Allowlist lines removed: **none** — the gate's 10 tests all pass with the allowlist untouched (no "remove it" output was produced; `cargo test --test layering`: `test result: ok. 10 passed; 0 failed`).
 
 6. Integration tests do not touch the index (`grep -n 'events_map\|search_events\|open_index' tests/*.rs` → no matches), as the Facts stated.
+
+### Update — 2026-12-01 12:56 (complete, server-authored)
+
+**Summary:** Phase 09c is complete. `src/events.rs` (L1) now holds the event log — `log_event`, `log_event_via`, `log_shell_command`, `log_command`, `CostSummary`, the segment readers, and the new `EventIndexEntry`/`install_index_sink` one-slot sink — while `src/paths.rs` (L0) holds the HOME-derived event paths, re-exported from `config` so every `crate::config::…` call site keeps working. `daemon/utils/event_log.rs` keeps only `sweep_event_segments`, `pub use crate::events::*;` and the unchanged tests. The index step now flows through the sink: `memory::index::{event_job, index_event}` were added, `main` installs the sink as its first statement (via a small `cli::index_event_sink` shim, since `memory` is `pub(crate)`), and the one `writer_tests.rs` call site was swapped as specified. The six step-4 callers moved to the new paths; the layering table gained `paths` (0) and `events` (1); no allowlist lines needed removal.
+
+**Notes for review:**
+- Deviations from the spec's sketch: (1) `main`'s sink install goes through `cli::index_event_sink` because `daemoneye::memory` is `pub(crate)` and `index_event` collided with an existing `#[cfg(test)] fn index_event(segment, offset, …)` in `memory::index::mod` — the new fn is re-exported as `index_event_entry`; (2) integration tests were confirmed not to touch the index (`grep 'events_map\|search_events\|open_index' tests/*.rs` → no matches), so their events are written but not indexed as the Facts predicted.
+- Red-first was honored: the first compile errors (`cannot find paths/EventIndexEntry/log_event_via`) are pasted in the evidence entry.
+- All four gates pass on the final tree: fmt clean, build clean, clippy `-D warnings` clean (one `let_unit_value` fix along the way, no allow directives), lib tests **3299 passed**, integration 45, isolation 13, layering 10 — all pasted in the `(evidence)` Update Log entry. Status left at `in-progress` per the contract; the tree is committed (`2e93d001`, 22 files, ±630/−435) and clean.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.86s
+
+
+LINT
+    Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.87s
+
+
+TEST
+y_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+test webhook_alert_to_event_log ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test webhook_ports_differ_between_environments ... ok
+test held_port_cannot_be_rebound ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_boots_in_throwaway_root ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test daemon_webhook_returns_200 ... ok
+test default_server_unchanged ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+
+running 10 tests
+test a_cycle_through_another_module_is_a_violation ... ok
+test a_cycle_in_one_layer_is_a_violation ... ok
+test an_upward_edge_is_a_violation ... ok
+test a_downward_edge_is_fine ... ok
+test a_cycle_inside_the_knowledge_unit_is_allowed ... ok
+test skips_cfg_test_items ... ok
+test extracts_paths_use_groups_and_macro_bodies ... ok
+test every_top_level_module_has_a_layer ... ok
+test every_allowlisted_edge_is_still_a_violation ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.67s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.99s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-070561cf21b2a77a)
+kill: (4176571): No such process
+kill: (-4177243): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-8bd32caba60da064)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-689d3f60bb713f9e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f11e8c67dace52d2)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-e4c491d9b34c284f)
+     Running tests/integration.rs (target/debug/deps/integration-4b8140497747dc3e)
+     Running tests/isolation.rs (target/debug/deps/isolation-edbbbe1c5ec17f64)
+     Running tests/layering.rs (target/debug/deps/layering-fee64fa8ceef3747)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-62448b67354428c3)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-aeb2d69deed5a09b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +2 -1
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/README.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/phase-09c-events.md` — +87 -1
+- `src/bus/journal.rs` — +1 -1
+- `src/bus/mod.rs` — +2 -1
+- `src/cli/commands/mod.rs` — +1 -1
+- `src/cli/commands/reindex.rs` — +6 -0
+- `src/config/load.rs` — +5 -37
+- `src/cost.rs` — +1 -1
+- `src/daemon/utils/event_log.rs` — +2 -378
+- `src/events.rs` — +441 -0
+- `src/lib.rs` — +2 -0
+- `src/main.rs` — +2 -0
+- `src/memory/index/mod.rs` — +1 -0
+- `src/memory/index/reconcile.rs` — +1 -1
+- `src/memory/index/writer.rs` — +18 -0
+- `src/memory/index/writer_tests.rs` — +3 -3
+- `src/paths.rs` — +43 -0
+- `src/scheduler.rs` — +2 -2
+- `src/search.rs` — +1 -1
+- `tests/layering.rs` — +6 -2
+
+**Commit:** 2e93d0010e98cf50461bc67720d3cd4401a4a31f
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
