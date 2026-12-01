@@ -91,7 +91,7 @@ module cycles are broken.
 | 09c | [events](phase-09c-events.md) — the event log becomes `crate::events` (L1, D7), its paths `crate::paths` (L0), the index step behind a sink `main` installs; re-exported from `daemon::utils` | A1 | done |
 | 09d | [metrics](phase-09d-metrics.md) — `daemon/stats.rs` becomes `crate::metrics` (L3, D8), aliased as `daemon::stats` (08 D4 (a)) | A1 | done |
 | 09e | [shell-down](phase-09e-shell-down.md) — `InstanceLock` → `instance`, the peer check → `ipc::peer`, `PromptKind` → `shell`, `ansi` → `process` | A1 | done |
-| 09e2 | [shell-sbx](phase-09e2-shell-sbx.md) — the pure `sbx` helpers move to `shell::sbx`; `shell → daemon` is gone | A1 | todo |
+| 09e2 | [shell-sbx](phase-09e2-shell-sbx.md) — the pure `sbx` helpers move to `shell::sbx`; `shell → daemon` is gone | A1 | in-progress |
 | 09f | storage-knots — the `memory → agents` namespace listing, `read_epochs` into `memory`, `archive_file`, `bus`'s lock guard, `cost`'s ledger | A1 | todo |
 | 09g | webhook-under-daemon — `src/webhook/` becomes `src/daemon/webhook/` (D3 (a)); the allowlist is empty | A1 | todo |
 

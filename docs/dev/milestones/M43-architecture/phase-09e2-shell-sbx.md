@@ -1,7 +1,7 @@
 # Phase 09e2 — shell-sbx: the pure `sbx` helpers move to `shell::sbx`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-01
 **Depends on:** phase 09e (done)
 **Estimated diff:** about ±80 lines, plus one whole-file move
@@ -165,3 +165,15 @@ the Facts give every site.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-01 14:34 (started)
+
+Work has begun on phase 09e2.
+
+**Task breakdown (Spec item 1):**
+1. `git mv src/daemon/executor/sbx.rs src/shell/sbx.rs`; add `pub mod sbx;` to `src/shell/mod.rs`.
+2. Cut `script_invocation`, `canonicalize_scripts_dir_path` and the `mod tests` declaration out of `shell/sbx.rs`; write the new `daemon/executor/sbx.rs` remnant (`pub use crate::shell::sbx::*;` + those items + `mod tests`). `cargo build`.
+3. Switch the four `shell` callers (`registry.rs`, `sbx_backend.rs`, `session.rs`, `launch.rs`) to `crate::shell::sbx::…`. `cargo build`.
+4. `cargo test --test layering`, delete the `edge shell daemon` allowlist line.
+5. Docs: CLAUDE.md Key-files row, milestone README 09e2 row, NEXT.md, this doc's Update Log.
+6. Acceptance criteria greps + four gates, evidence entry, fmt, commit.
