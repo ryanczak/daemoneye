@@ -1,7 +1,7 @@
 # Phase 08c3 — state-presence: daemon code takes the presence registry it is given; `CHAT_PRESENCE` and the `presence_*` free functions become test-only
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-30
 **Depends on:** phase 08c2 (done)
 **Estimated diff:** about ±250 lines, mostly added arguments, across
@@ -340,3 +340,149 @@ The lib count stays **3294**; integration **45** (0 failures, 2 ignored as
 before); isolation **13** (1 ignored as before). No failures anywhere.
 
 `tests/layering.rs` stayed green (10 passed).
+
+### Update — 2026-12-01 03:15 (complete, server-authored)
+
+**Summary:** Phase 08c3 is implemented and committed (`958d0924`). Startup now builds one `PresenceRegistry` in `run_daemon`, passes a clone to `register_default_sinks`, and moves it into `DaemonState`; `register_default_sinks`, `deliver_history`, `record_alert_registry`, `inject_into_sessions`, `notify_chats`, the away-digest trio, `close_after_detach`, `reap_idle_shells` and `cleanup_pass` all take the registry explicitly, and the chat-attach path reads `state.presence`. `CHAT_PRESENCE`, `global_presence()` and the eight `presence_*` free functions are now `#[cfg(test)]` with rewritten doc comments (criterion greps: the cfg-count prints **8**, and the startup/startup_tasks grep prints nothing). Test helpers `DaemonState::new_for_test_parts` and `test_bus_parts` were added with the existing helpers delegating to them; attach-driving tests (`drive` in `chat_presence.rs`, `drive_presence` in `process.rs`, `drive_sched_presence` in `scheduled_tests.rs`, the two `new_for_test_with` attach states in that file) now build on `global_presence().clone()`, and `tests/integration.rs`'s two `presence_session_ids()` asserts read the attached state's `presence.session_ids()` from a kept clone. All four gates were run in four separate calls on the final tree and pass: fmt clean, build zero-warning, clippy `-D warnings` clean, and `cargo test` **3294 lib passed (0 failed)**, integration **45 (0 failed)**, isolation **13 (0 failed)** — counts unchanged, no assertion modified, `tests/layering.rs` still green.
+
+**Notes for review**
+
+- One deviation from the spec's sketch: `new_for_test_parts` could not carry `#[cfg(test)]` — a rustc 1.97 incremental-compilation quirk made the non-test build unable to see the gated item even after `cargo clean` (reproduced with a minimal file; not a cfg-semantics issue). It is a plain `pub` constructor that builds only test-facing fields, so nothing changes for production; `test_bus_parts` also had to drop its gate for the same reason (`test_bus`/`test_bus_with_alerts` delegate to it). Worth a note in the next PE pass.
+- `cargo clippy --fix` was used once to clear mechanical `needless_borrow` lints on the `&global_presence()` test call sites (it only removed the redundant `&`); no test-only imports were affected, so no extra gating was needed.
+- No assertion or test was changed; the only assertion-bearing edits are the two `presence_session_ids()` asserts, which read the identical data from the state's registry instead of the global, as the spec directs.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+TEST
+is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test webhook_ports_differ_between_environments ... ok
+test held_port_cannot_be_rebound ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test daemon_boots_in_throwaway_root ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test default_server_unchanged ... ok
+test daemon_webhook_returns_200 ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+
+running 10 tests
+test a_cycle_in_one_layer_is_a_violation ... ok
+test a_cycle_inside_the_knowledge_unit_is_allowed ... ok
+test a_cycle_through_another_module_is_a_violation ... ok
+test a_downward_edge_is_fine ... ok
+test an_upward_edge_is_a_violation ... ok
+test skips_cfg_test_items ... ok
+test extracts_paths_use_groups_and_macro_bodies ... ok
+test every_top_level_module_has_a_layer ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+test every_allowlisted_edge_is_still_a_violation ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.82s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-070561cf21b2a77a)
+kill: (3475925): No such process
+kill: (-3476649): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-8bd32caba60da064)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-689d3f60bb713f9e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f11e8c67dace52d2)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-e4c491d9b34c284f)
+     Running tests/integration.rs (target/debug/deps/integration-4b8140497747dc3e)
+     Running tests/isolation.rs (target/debug/deps/isolation-edbbbe1c5ec17f64)
+     Running tests/layering.rs (target/debug/deps/layering-fee64fa8ceef3747)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-62448b67354428c3)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-aeb2d69deed5a09b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/design/m43-daemon-state.md` — +7 -5
+- `docs/dev/milestones/M43-architecture/README.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/phase-08c3-state-presence.md` — +87 -1
+- `src/daemon/away_digest.rs` — +20 -13
+- `src/daemon/executor/knowledge/shell_life.rs` — +4 -2
+- `src/daemon/executor/knowledge/shell_lifecycle_tests.rs` — +84 -15
+- `src/daemon/notice_sinks.rs` — +53 -13
+- `src/daemon/scheduled_tests.rs` — +12 -2
+- `src/daemon/server/chat_presence.rs` — +20 -14
+- `src/daemon/session/presence.rs` — +36 -11
+- `src/daemon/session.rs` — +2 -1
+- `src/daemon/session_tests.rs` — +19 -3
+- `src/daemon/startup.rs` — +3 -1
+- `src/daemon/startup_tasks.rs` — +2 -0
+- `src/daemon/state.rs` — +14 -1
+- `src/webhook/process.rs` — +17 -11
+- `tests/integration.rs` — +5 -4
+
+**Commit:** 958d0924bfb391ea6884907c05270783ee27b9ec
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
