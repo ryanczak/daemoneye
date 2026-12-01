@@ -81,7 +81,7 @@ module cycles are broken.
 | 08c2 | [state-alerts](phase-08c2-state-alerts.md) — `alert_registry()` / `active_alerts_*()` read `state.alerts`; `ACTIVE_ALERTS` becomes test-only (fixes the integration tests' leaked-alert race at its root) | A2 | done |
 | 08c3 | [state-presence](phase-08c3-state-presence.md) — the `presence_*` free functions and `global_presence()` take the state's `PresenceRegistry`; `CHAT_PRESENCE` becomes test-only (~60 call sites) | A2 | done |
 | 08d | [run-registry](phase-08d-run-registry.md) — one `RunRegistry` owns the four run maps (`ACTIVE`, `DOORS`, `cancel::REGISTRY`, `PAUSES`); the free functions delegate to one global; `DaemonState.runs`. Row 08d split in two at drafting | A2 | done |
-| 08d2 | [state-runs](phase-08d2-state-runs.md) — the 15 call sites outside `run/` use `state.runs`; the `RunRegistry` global and the free functions become `#[cfg(test)]` | A2 | in-progress |
+| 08d2 | [state-runs](phase-08d2-state-runs.md) — the 15 call sites outside `run/` use `state.runs`; the `RunRegistry` global and the free functions become `#[cfg(test)]` | A2 | review      |
 | 08e | state-spend-sandboxes — `spend::LEDGER` and the sandbox maps become `DaemonState` fields | A2 | todo |
 | 09a | [layering-gate](phase-09a-layering-gate.md) — `tests/layering.rs` holds the layer table ([design](../../../design/m43-module-layering.md), PE decisions 2026-11-30) and an allowlist of today's back edges that may only shrink; no code moves. **Runs before 08a** (D6) | A1 | done |
 | 09b | leaf-inversions — `ai → config`, `daemon → cli`, `config → cli`, `config → agents`, `config → webhook`, `config ↔ host`, `agents → daemon`, `ipc ↔ agents`, `session_store → daemon`, `memory → search` | A1 | todo |

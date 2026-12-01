@@ -1,7 +1,7 @@
 # Phase 08d2 — state-runs: the daemon uses `state.runs`; the `RunRegistry` global and the run free functions become test-only
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-30
 **Depends on:** phase 08d (done)
 **Estimated diff:** about ±150 lines across `src/daemon/ghost.rs`,
@@ -297,3 +297,149 @@ than by reference — the production callers spawn
 `registry.watch_stop_sentinel(…)` directly through their cloned `Arc`.
 `take_cancel_door`'s test-only wrapper likewise takes
 `&RunRegistry` as a first parameter. No assertion changed.
+
+### Update — 2026-12-01 04:47 (complete, server-authored)
+
+**Summary:** Phase 08d2 is implemented and committed (`refactor:` commit, working tree clean). Every production caller of the `crate::daemon::run` free functions now uses the `RunRegistry` it is handed — `state.runs` in `server/mod.rs`, `startup.rs` (now builds `RunRegistry::default()` instead of cloning the global), `stream/conversation.rs`, `conversation_helpers.rs`, and `ghost/turn.rs`; helpers (`register_ghost_run`, `park_while_paused`, `typed_notice`, both `cancel_stage`s, `handle_shell_input/signal`, `record_user_input`, `record_pause`) gained a `runs: &RunRegistry` parameter; both stop-sentinel spawns use the clone-then-spawn pattern. `registry::global()`, its `OnceLock`, the free functions and the now-test-only `pub use` re-exports are all `#[cfg(test)]`, with doc comments rewritten to say they are the unit tests' shared registry while the daemon's is `DaemonState.runs`.
+
+**End-to-end verification:** all four gates ran clean in separate calls — `cargo fmt --all -- --check` exit 0; `cargo build` succeeds (the proof no production code reaches the gated global); clippy `-D warnings` clean; `cargo test` shows lib **3295** passed (unchanged), integration **45**, isolation **13**, zero failures. Both acceptance greps pass, and CLAUDE.md names no run free function so no reword was needed. Design note §2, the milestone README row, NEXT.md and the phase doc were updated; the `(evidence)` Update Log entry quotes every gate output.
+
+**Notes for review:** one clean adaptation from the spec's sketch — the test-only `watch_stop_sentinel` wrapper takes `RunRegistry` **by value** (an `Arc` clone) rather than `&RunRegistry`, because its three test callers each hold an owned registry and the production callers spawn the method directly through their cloned `Arc`; `take_cancel_door`'s test-only wrapper takes `&RunRegistry` as its first parameter as specified. No assertion was changed anywhere. Phase doc status left at `in-progress` with no `(complete)` entry, per the contract.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+TEST
+is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test daemon_webhook_returns_200 ... ok
+test daemon_boots_in_throwaway_root ... ok
+test default_server_unchanged ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+
+running 10 tests
+test a_cycle_in_one_layer_is_a_violation ... ok
+test an_upward_edge_is_a_violation ... ok
+test a_cycle_through_another_module_is_a_violation ... ok
+test a_downward_edge_is_fine ... ok
+test a_cycle_inside_the_knowledge_unit_is_allowed ... ok
+test skips_cfg_test_items ... ok
+test extracts_paths_use_groups_and_macro_bodies ... ok
+test every_top_level_module_has_a_layer ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+test every_allowlisted_edge_is_still_a_violation ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.63s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+
+
+running 8 tests
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-070561cf21b2a77a)
+kill: (3646360): No such process
+kill: (-3647044): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-8bd32caba60da064)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-689d3f60bb713f9e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f11e8c67dace52d2)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-e4c491d9b34c284f)
+     Running tests/integration.rs (target/debug/deps/integration-4b8140497747dc3e)
+     Running tests/isolation.rs (target/debug/deps/isolation-edbbbe1c5ec17f64)
+     Running tests/layering.rs (target/debug/deps/layering-fee64fa8ceef3747)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-62448b67354428c3)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-aeb2d69deed5a09b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/design/m43-daemon-state.md` — +1 -1
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/README.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/phase-08d2-state-runs.md` — +95 -1
+- `src/daemon/ghost/turn.rs` — +1 -0
+- `src/daemon/ghost/turn_helpers.rs` — +3 -2
+- `src/daemon/ghost.rs` — +46 -31
+- `src/daemon/run/active.rs` — +26 -9
+- `src/daemon/run/cancel.rs` — +38 -10
+- `src/daemon/run/mod.rs` — +9 -4
+- `src/daemon/run/pause.rs` — +27 -8
+- `src/daemon/run/registry.rs` — +11 -7
+- `src/daemon/server/mod.rs` — +5 -6
+- `src/daemon/server/shells.rs` — +11 -12
+- `src/daemon/server/shells_tests.rs` — +37 -19
+- `src/daemon/startup.rs` — +2 -1
+- `src/daemon/stream/conversation.rs` — +9 -6
+- `src/daemon/stream/conversation_helpers.rs` — +1 -1
+- `src/daemon/stream.rs` — +11 -6
+
+**Commit:** f8d3834b74b7dc08716229323bd874d130a52cbd
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
