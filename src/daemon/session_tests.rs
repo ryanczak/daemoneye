@@ -554,7 +554,12 @@ fn cleanup_pass_releases_the_lock() {
     });
 
     let now = Instant::now();
-    let (_evicted, _active) = cleanup_pass(&sessions, now, std::time::Duration::from_secs(1800));
+    let (_evicted, _active) = cleanup_pass(
+        &sessions,
+        global_presence(),
+        now,
+        std::time::Duration::from_secs(1800),
+    );
 
     // Guard from cleanup_pass is dropped; try_lock must succeed.
     assert!(sessions.try_lock().is_ok());
@@ -574,7 +579,12 @@ fn cleanup_pass_evicts_idle_and_keeps_active() {
     });
 
     let now = Instant::now();
-    let (evicted, active_ids) = cleanup_pass(&sessions, now, std::time::Duration::from_secs(1800));
+    let (evicted, active_ids) = cleanup_pass(
+        &sessions,
+        global_presence(),
+        now,
+        std::time::Duration::from_secs(1800),
+    );
 
     assert_eq!(evicted.len(), 1);
     assert!(active_ids.contains("active"));
@@ -690,6 +700,7 @@ fn attached_session_is_not_evicted() {
 
     let (evicted, active_ids) = cleanup_pass(
         &sessions,
+        global_presence(),
         Instant::now(),
         std::time::Duration::from_secs(1800),
     );
@@ -706,6 +717,7 @@ fn attached_session_is_not_evicted() {
 
     let (evicted2, active_ids2) = cleanup_pass(
         &sessions,
+        global_presence(),
         Instant::now(),
         std::time::Duration::from_secs(1800),
     );
@@ -1046,7 +1058,11 @@ fn mid_turn_inject_into_sessions_survives() {
         store.insert("mid-turn".to_string(), entry);
     });
 
-    inject_into_sessions(&sessions, &make_msg("user", "[Webhook Alert] disk 95%"));
+    inject_into_sessions(
+        &sessions,
+        crate::daemon::session::global_presence(),
+        &make_msg("user", "[Webhook Alert] disk 95%"),
+    );
 
     with_sessions(&sessions, |store| {
         let entry = store

@@ -665,6 +665,7 @@ impl Drop for TurnInboxGuard {
 /// handler locks this same store. See `docs/design/daemon-stalls.md` § 1.5c.
 pub fn cleanup_pass(
     sessions: &SessionStore,
+    presence: &crate::daemon::session::PresenceRegistry,
     now: std::time::Instant,
     idle_after: std::time::Duration,
 ) -> (Vec<SessionEntry>, std::collections::HashSet<String>) {
@@ -672,7 +673,7 @@ pub fn cleanup_pass(
         let expired: Vec<String> = store
             .iter()
             .filter(|(k, v)| {
-                now.duration_since(v.last_accessed()) >= idle_after && !presence_live(k)
+                now.duration_since(v.last_accessed()) >= idle_after && presence.count(k) == 0
             })
             .map(|(k, _)| k.clone())
             .collect();

@@ -470,13 +470,14 @@ async fn closed_by_observed_end(
 /// its own short lock.
 pub(crate) async fn close_after_detach(
     reg: &ShellRegistry,
+    presence: &crate::daemon::session::PresenceRegistry,
     session_id: &str,
     grace: Duration,
 ) -> Vec<String> {
     if grace > Duration::ZERO {
         tokio::time::sleep(grace).await;
     }
-    if crate::daemon::session::presence_count(session_id) > 0 {
+    if presence.count(session_id) > 0 {
         return Vec::new();
     }
     let owner = Owner::Chat(session_id.to_string());
@@ -531,6 +532,7 @@ pub(crate) async fn close_after_detach(
 /// run with the lock released.
 pub(crate) async fn reap_idle_shells(
     reg: &ShellRegistry,
+    presence: &crate::daemon::session::PresenceRegistry,
     idle_secs: u64,
     now_unix: u64,
 ) -> Vec<String> {
@@ -556,7 +558,7 @@ pub(crate) async fn reap_idle_shells(
     let candidates: Vec<(ShellId, Owner, u64)> = candidates
         .into_iter()
         .filter(|(_, owner, _)| match owner {
-            Owner::Chat(session) => crate::daemon::session::presence_count(session) == 0,
+            Owner::Chat(session) => presence.count(session) == 0,
             _ => true,
         })
         .collect();

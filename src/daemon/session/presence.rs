@@ -1,12 +1,15 @@
 //! Live chat-presence connections per session id (`PresenceRegistry`).
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use super::{SessionStore, with_sessions};
 use crate::ipc::Response;
 use crate::util::UnpoisonExt;
+
+#[cfg(test)]
+use std::sync::OnceLock;
 
 /// Frames queued per client before pushes drop.
 pub const PRESENCE_QUEUE: usize = 256;
@@ -109,36 +112,54 @@ impl PresenceRegistry {
     }
 }
 
-/// Process-global chat-presence registry.
+/// The unit tests' shared chat-presence registry.
+///
+/// Test-only: the daemon's registry is [`crate::daemon::state::DaemonState`]'s
+/// `presence` field, built once in `run_daemon`. Unit tests attach through
+/// these free functions and read back through them, sharing this registry the
+/// way production shares the state's.
+#[cfg(test)]
 pub static CHAT_PRESENCE: OnceLock<PresenceRegistry> = OnceLock::new();
 
-/// Access the process-global [`PresenceRegistry`].
+/// Access the unit tests' shared [`PresenceRegistry`].
+///
+/// Test-only: the daemon's registry is `DaemonState.presence`.
+#[cfg(test)]
 pub fn global_presence() -> &'static PresenceRegistry {
     CHAT_PRESENCE.get_or_init(PresenceRegistry::new)
 }
 
-/// Register one live presence connection for `session_id`, returning the new
-/// count for that session.
+/// Register one live presence connection for `session_id` on the unit tests'
+/// shared registry, returning the new count for that session.
+#[cfg(test)]
 pub fn presence_register(session_id: &str, conn: PresenceConnection) -> usize {
     global_presence().register(session_id, conn)
 }
 
-/// Unregister one presence connection for `session_id`.
+/// Unregister one presence connection for `session_id` on the unit tests'
+/// shared registry.
+#[cfg(test)]
 pub fn presence_unregister(session_id: &str, conn: &PresenceConnection) -> bool {
     global_presence().unregister(session_id, conn)
 }
 
-/// Live presence-connection count for the session.
+/// Live presence-connection count for the session on the unit tests' shared
+/// registry.
+#[cfg(test)]
 pub fn presence_count(session_id: &str) -> usize {
     global_presence().count(session_id)
 }
 
-/// The session ids that have at least one live presence connection.
+/// The session ids that have at least one live presence connection on the
+/// unit tests' shared registry.
+#[cfg(test)]
 pub fn presence_session_ids() -> Vec<String> {
     global_presence().session_ids()
 }
 
-/// True when the session has at least one live chat-presence connection.
+/// True when the session has at least one live chat-presence connection on
+/// the unit tests' shared registry.
+#[cfg(test)]
 pub fn presence_live(session_id: &str) -> bool {
     presence_count(session_id) > 0
 }
@@ -152,7 +173,9 @@ pub fn presence_broadcast_in(
     presence_broadcast_frame_in(map, &Response::SystemMsg(msg.to_string()))
 }
 
-/// Push `msg` to every live presence connection, across all sessions.
+/// Push `msg` to every live presence connection, across all sessions, on the
+/// unit tests' shared registry.
+#[cfg(test)]
 pub fn presence_broadcast(msg: &str) -> usize {
     global_presence().broadcast(msg)
 }
@@ -185,7 +208,9 @@ pub fn presence_broadcast_frame_in(
     pushed
 }
 
-/// Push one `Response` frame to every live presence connection.
+/// Push one `Response` frame to every live presence connection on the unit
+/// tests' shared registry.
+#[cfg(test)]
 pub fn presence_broadcast_frame(frame: &Response) -> usize {
     global_presence().broadcast_frame(frame)
 }

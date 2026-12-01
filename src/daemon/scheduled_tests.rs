@@ -13,7 +13,15 @@ async fn drive_sched_presence(
     tokio::io::WriteHalf<tokio::io::DuplexStream>,
     tokio::task::JoinHandle<anyhow::Result<()>>,
 ) {
-    let state = crate::daemon::state::DaemonState::new_for_test(crate::config::Config::default());
+    let state = crate::daemon::state::DaemonState::new_for_test_parts(
+        std::sync::Arc::new(crate::config::ConfigHandle::new(
+            crate::config::Config::default(),
+        )),
+        crate::daemon::SessionStore::new(),
+        std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+        std::sync::Arc::new(crate::bus::Bus::new()),
+        crate::daemon::session::global_presence().clone(),
+    );
     let (client, server) = tokio::io::duplex(1 << 16);
     let (server_r, server_w) = tokio::io::split(server);
     let sid = session_id.to_string();
@@ -54,8 +62,10 @@ async fn scheduled_job_result_is_pushed_to_attached_clients() {
     );
     assert_eq!(presence_count("sched-notify-1"), 1);
 
-    let bus = crate::daemon::notice_sinks::test_bus(
+    let bus = crate::daemon::notice_sinks::test_bus_parts(
         crate::daemon::SessionStore::new(),
+        crate::webhook::AlertRegistry::new(),
+        crate::daemon::session::global_presence().clone(),
         crate::bus::Severity::Warning,
     );
     notify_job_result(

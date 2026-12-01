@@ -5,8 +5,8 @@
 
 use super::catchup::build_catchup_brief;
 use crate::daemon::session::{
-    PRESENCE_QUEUE, PresenceConnection, SessionEntry, SessionStore, presence_register,
-    presence_unregister, record_chat_detach, with_sessions,
+    PRESENCE_QUEUE, PresenceConnection, SessionEntry, SessionStore, record_chat_detach,
+    with_sessions,
 };
 use crate::daemon::utils::send_response_split;
 use crate::ipc::Response;
@@ -67,11 +67,7 @@ fn record_attach_counters(
         session_id,
         counters,
         |frame| {
-            crate::daemon::counters::presence_push_to_session(
-                crate::daemon::session::global_presence(),
-                session_id,
-                frame,
-            );
+            crate::daemon::counters::presence_push_to_session(&state.presence, session_id, frame);
         },
     );
 }
@@ -97,7 +93,7 @@ where
 {
     let (push_tx, mut push_rx) = tokio::sync::mpsc::channel::<String>(PRESENCE_QUEUE);
     let conn = PresenceConnection { push: push_tx };
-    presence_register(&session_id, conn.clone());
+    state.presence.register(&session_id, conn.clone());
     // The attach makes the session resident (M29 phase 05): load its disk
     // history and meta into the store now, so injection, the catch-up brief and
     // `handle_ask` all serve one entry. `from_disk` reads files, so it runs
@@ -119,6 +115,7 @@ where
     // the same rule `from_disk` above follows. The attaching connection is
     // already registered, so the gate inside sees every live connection.
     let digest = crate::daemon::away_digest::take_away_digest_on_attach(
+        &state.presence,
         crate::daemon::away_digest::now_unix(),
     );
     log::info!("chat presence attached for session {session_id}");
@@ -190,11 +187,11 @@ where
     };
     let result = held.await;
 
-    let was_last = presence_unregister(&session_id, &conn);
+    let was_last = state.presence.unregister(&session_id, &conn);
     log::info!("chat presence detached for session {session_id} (last={was_last})");
     // Not only when `was_last`: the stamp is daemon-wide, so any close that
     // leaves no presence connection anywhere bounds the digest window.
-    crate::daemon::away_digest::stamp_on_last_detach();
+    crate::daemon::away_digest::stamp_on_last_detach(&state.presence);
     if was_last {
         crate::daemon::counters::forget_session_counters(&state.counters, &session_id);
         record_chat_detach(&session_id, &state.sessions);
@@ -205,9 +202,11 @@ where
         if grace_secs > 0 {
             let sid = session_id.clone();
             let reg = state.shells.clone();
+            let presence = state.presence.clone();
             tokio::spawn(async move {
                 let closed = crate::daemon::executor::knowledge::close_after_detach(
                     &reg,
+                    &presence,
                     &sid,
                     std::time::Duration::from_secs(grace_secs),
                 )
@@ -323,13 +322,14 @@ mod tests {
         sessions: SessionStore,
         session_id: &str,
     ) -> (ClientRx, ClientTx, tokio::task::JoinHandle<Result<()>>) {
-        let state = crate::daemon::state::DaemonState::new_for_test_with(
+        let state = crate::daemon::state::DaemonState::new_for_test_parts(
             std::sync::Arc::new(crate::config::ConfigHandle::new(
                 crate::config::Config::default(),
             )),
             sessions,
             std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
             std::sync::Arc::new(crate::bus::Bus::new()),
+            crate::daemon::session::global_presence().clone(),
         );
         let (client, server) = tokio::io::duplex(1 << 16);
         let (server_r, server_w) = tokio::io::split(server);
@@ -738,13 +738,14 @@ mod tests {
         let (client, server) = tokio::io::duplex(1 << 16);
         let (server_r, server_w) = tokio::io::split(server);
         let fail = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let store = crate::daemon::state::DaemonState::new_for_test_with(
+        let store = crate::daemon::state::DaemonState::new_for_test_parts(
             std::sync::Arc::new(crate::config::ConfigHandle::new(
                 crate::config::Config::default(),
             )),
             sessions.clone(),
             std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
             std::sync::Arc::new(crate::bus::Bus::new()),
+            crate::daemon::session::global_presence().clone(),
         );
         let sid = "s-io".to_string();
         let reader = FailOnDemand {
@@ -1134,7 +1135,11 @@ mod tests {
         });
 
         let alert = msg("[Webhook Alert] disk usage at 95%");
-        crate::webhook::inject_into_sessions(&sessions, &alert);
+        crate::webhook::inject_into_sessions(
+            &sessions,
+            crate::daemon::session::global_presence(),
+            &alert,
+        );
 
         with_sessions(&sessions, |store| {
             let e = store
@@ -1488,13 +1493,14 @@ mod tests {
 
         let (client, server) = tokio::io::duplex(1 << 20);
         let (server_r, server_w) = tokio::io::split(server);
-        let store = crate::daemon::state::DaemonState::new_for_test_with(
+        let store = crate::daemon::state::DaemonState::new_for_test_parts(
             std::sync::Arc::new(crate::config::ConfigHandle::new(
                 crate::config::Config::default(),
             )),
             sessions.clone(),
             std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
             std::sync::Arc::new(crate::bus::Bus::new()),
+            crate::daemon::session::global_presence().clone(),
         );
         let sid = "s-big".to_string();
         let task = tokio::spawn(async move {

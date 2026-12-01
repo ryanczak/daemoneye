@@ -117,6 +117,7 @@ async fn run_hourly_cleanup_sweep(
     );
     crate::daemon::executor::knowledge::reap_idle_shells(
         &state.shells,
+        &state.presence,
         tick_config.shells.idle_reap_secs,
         now,
     )
@@ -170,6 +171,7 @@ pub(super) fn spawn_session_cleanup_task(
                 tokio::time::sleep(Duration::from_secs(60)).await;
                 let (_evicted, active_ids) = crate::daemon::session::cleanup_pass(
                     &state_cleanup.sessions,
+                    &state_cleanup.presence,
                     Instant::now(),
                     Duration::from_secs(1800),
                 );

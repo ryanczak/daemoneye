@@ -172,10 +172,14 @@ fn history_message(notice: &Notice) -> Message {
 /// **A producer must not publish while holding the `SessionStore` lock.**
 /// This sink takes that lock, so `Bus::publish` panics when it is called
 /// with the lock held, instead of deadlocking.
-fn deliver_history(sessions: &SessionStore, notice: &Notice) {
+fn deliver_history(
+    sessions: &SessionStore,
+    presence: &crate::daemon::session::PresenceRegistry,
+    notice: &Notice,
+) {
     let msg = history_message(notice);
     match &notice.session {
-        None => crate::webhook::inject_into_sessions(sessions, &msg),
+        None => crate::webhook::inject_into_sessions(sessions, presence, &msg),
         Some(id) => {
             append_session_message(id, &msg);
             with_sessions(sessions, |store| {
@@ -188,10 +192,11 @@ fn deliver_history(sessions: &SessionStore, notice: &Notice) {
 }
 
 /// The chat-notice sink's queued delivery: the presence push `notify_chats` does.
-async fn deliver_chat_notice(line: String) {
-    let _ =
-        crate::process::off_runtime("notify-chats", move || crate::webhook::notify_chats(&line))
-            .await;
+async fn deliver_chat_notice(presence: crate::daemon::session::PresenceRegistry, line: String) {
+    let _ = crate::process::off_runtime("notify-chats", move || {
+        crate::webhook::notify_chats(&presence, &line)
+    })
+    .await;
 }
 
 /// A route command's environment, in pair form so the test asserts
@@ -255,13 +260,17 @@ pub(crate) fn apply_notice_to_registry_in(
 /// resolved notice removes it. When either changes the registry, broadcast
 /// the new snapshot to every attached chat over the presence connection —
 /// the same frame `process_alert` used to send.
-fn record_alert_registry(notice: &Notice, alerts: &crate::webhook::AlertRegistry) {
+fn record_alert_registry(
+    notice: &Notice,
+    alerts: &crate::webhook::AlertRegistry,
+    presence: &crate::daemon::session::PresenceRegistry,
+) {
     let changed = apply_notice_to_registry_in(alerts.inner())(notice);
     if changed {
         let frame = crate::ipc::Response::AlertState {
             alerts: alerts.snapshot(),
         };
-        crate::daemon::session::presence_broadcast_frame(&frame);
+        presence.broadcast_frame(&frame);
     }
 }
 
@@ -298,7 +307,12 @@ pub(crate) fn replay_alert_registry(alerts: &crate::webhook::AlertRegistry) -> u
 /// own `AlertRegistry`, so one test's notices and alerts never reach
 /// another test's sessions or registry.
 pub fn test_bus(sessions: SessionStore, threshold: Severity) -> std::sync::Arc<Bus> {
-    test_bus_with_alerts(sessions, crate::webhook::AlertRegistry::new(), threshold)
+    test_bus_parts(
+        sessions,
+        crate::webhook::AlertRegistry::new(),
+        crate::daemon::session::PresenceRegistry::new(),
+        threshold,
+    )
 }
 
 /// [`test_bus`] with the caller's `AlertRegistry`: the alert-registry sink
@@ -309,8 +323,25 @@ pub fn test_bus_with_alerts(
     alerts: crate::webhook::AlertRegistry,
     threshold: Severity,
 ) -> std::sync::Arc<Bus> {
+    test_bus_parts(
+        sessions,
+        alerts,
+        crate::daemon::session::PresenceRegistry::new(),
+        threshold,
+    )
+}
+
+/// [`test_bus_with_alerts`] with the caller's `PresenceRegistry` too: the
+/// chat-notice sink pushes into it, so a test that attaches on the global
+/// registry and reads back through the free functions shares it.
+pub fn test_bus_parts(
+    sessions: SessionStore,
+    alerts: crate::webhook::AlertRegistry,
+    presence: crate::daemon::session::PresenceRegistry,
+    threshold: Severity,
+) -> std::sync::Arc<Bus> {
     let bus = std::sync::Arc::new(Bus::with_journal(|_| {}));
-    register_default_sinks(&bus, sessions, alerts, default_routes(threshold));
+    register_default_sinks(&bus, sessions, alerts, presence, default_routes(threshold));
     bus
 }
 
@@ -326,24 +357,28 @@ pub fn register_default_sinks(
     bus: &Bus,
     sessions: SessionStore,
     alerts: crate::webhook::AlertRegistry,
+    presence: crate::daemon::session::PresenceRegistry,
     routes: SinkRoutes,
 ) {
     let sessions_history = sessions.clone();
+    let history_presence = presence.clone();
+    let alert_presence = presence.clone();
     let history_routes = routes.history.clone();
     bus.subscribe_inline("history", Filter::default(), move |n| {
         let cfg = crate::config::current().notifications.clone();
         if sink_routed(&cfg, &history_routes, crate::config::RouteSink::History, n) {
-            deliver_history(&sessions_history, n);
+            deliver_history(&sessions_history, &history_presence, n);
         }
     });
 
     let registry_routes = routes.alert_registry.clone();
     bus.subscribe_inline("alert_registry", Filter::default(), move |n| {
         if routes_match(&registry_routes, n) {
-            record_alert_registry(n, &alerts);
+            record_alert_registry(n, &alerts, &alert_presence);
         }
     });
 
+    let chat_presence = presence.clone();
     let chat_rx = bus.subscribe("chat_notice", Filter::default(), 256);
     let chat_routes = routes.chat_notice.clone();
     tokio::spawn(async move {
@@ -357,7 +392,7 @@ pub fn register_default_sinks(
                 &notice,
             ) {
                 let line = notice.line().to_string();
-                deliver_chat_notice(line).await;
+                deliver_chat_notice(chat_presence.clone(), line).await;
             }
         }
     });
@@ -891,6 +926,7 @@ mod tests {
             &bus,
             sessions.clone(),
             crate::webhook::AlertRegistry::new(),
+            crate::daemon::session::global_presence().clone(),
             routes,
         );
         bus.publish(notice.clone());
@@ -932,6 +968,7 @@ mod tests {
             &bus,
             sessions.clone(),
             crate::webhook::AlertRegistry::new(),
+            crate::daemon::session::global_presence().clone(),
             routes,
         );
         bus.publish(webhook);
@@ -985,6 +1022,7 @@ mod tests {
             &bus,
             sessions.clone(),
             crate::webhook::AlertRegistry::new(),
+            crate::daemon::session::global_presence().clone(),
             routes,
         );
         bus.publish(notice);
@@ -1021,6 +1059,7 @@ mod tests {
             &bus,
             sessions.clone(),
             crate::webhook::AlertRegistry::new(),
+            crate::daemon::session::global_presence().clone(),
             routes,
         );
         bus.publish(notice);
@@ -1079,6 +1118,7 @@ mod tests {
             &bus,
             sessions,
             crate::webhook::AlertRegistry::new(),
+            crate::daemon::session::global_presence().clone(),
             default_routes(Severity::Warning),
         );
         bus.publish(

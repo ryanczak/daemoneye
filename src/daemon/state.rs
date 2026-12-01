@@ -79,10 +79,23 @@ impl DaemonState {
         schedules: Arc<ScheduleStore>,
         bus: Arc<Bus>,
     ) -> Arc<Self> {
+        Self::new_for_test_parts(config, sessions, schedules, bus, PresenceRegistry::new())
+    }
+
+    /// [`new_for_test_with`] with the caller's `PresenceRegistry`: a test
+    /// that attaches through `handle_chat_attach` and reads presence through
+    /// the `#[cfg(test)]` free functions passes the shared registry here.
+    pub fn new_for_test_parts(
+        config: Arc<ConfigHandle>,
+        sessions: SessionStore,
+        schedules: Arc<ScheduleStore>,
+        bus: Arc<Bus>,
+        presence: PresenceRegistry,
+    ) -> Arc<Self> {
         Arc::new(Self {
             config,
             sessions,
-            presence: PresenceRegistry::new(),
+            presence,
             shells: ShellRegistry::default(),
             schedules,
             bus,

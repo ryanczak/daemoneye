@@ -2,9 +2,7 @@ use std::sync::Arc;
 
 use crate::ai::{AiEvent, Message};
 use crate::daemon::ghost::spawn;
-use crate::daemon::session::{
-    SessionStore, append_session_message, presence_broadcast, presence_session_ids, with_sessions,
-};
+use crate::daemon::session::{SessionStore, append_session_message, with_sessions};
 use crate::daemon::utils::{UnpoisonExt, log_event};
 
 use super::parse::AlertStatus;
@@ -227,13 +225,17 @@ fn split_first_line(text: &str) -> (String, String) {
 /// Append the alert message to every active session — both the on-disk JSONL
 /// file and the in-memory entry (so it appears in the next AI turn regardless
 /// of whether the session was idle or active).
-pub(crate) fn inject_into_sessions(sessions: &SessionStore, msg: &Message) {
+pub(crate) fn inject_into_sessions(
+    sessions: &SessionStore,
+    presence: &crate::daemon::session::PresenceRegistry,
+    msg: &Message,
+) {
     // The union of the store's resident ids and every session with a live
     // presence connection. Since M29 phase 05 an attach inserts the entry
     // from disk, so every attached chat is resident: the union still guards
     // a session whose entry was evicted while its connection is live.
     let mut ids: Vec<String> = with_sessions(sessions, |store| store.keys().cloned().collect());
-    ids.extend(presence_session_ids());
+    ids.extend(presence.session_ids());
     ids.sort();
     ids.dedup();
 
@@ -251,8 +253,8 @@ pub(crate) fn inject_into_sessions(sessions: &SessionStore, msg: &Message) {
 
 /// Push a one-line alert notification to every chat attached over the
 /// presence connection (M27 phase 03b).
-pub(crate) fn notify_chats(msg: &str) {
-    presence_broadcast(msg);
+pub(crate) fn notify_chats(presence: &crate::daemon::session::PresenceRegistry, msg: &str) {
+    presence.broadcast(msg);
 }
 
 /// The kind of ghost shell lifecycle event a caller reports.
@@ -821,7 +823,7 @@ mod tests {
         });
 
         let alert = msg("[Webhook Alert] disk usage at 95%");
-        inject_into_sessions(&sessions, &alert);
+        inject_into_sessions(&sessions, crate::daemon::session::global_presence(), &alert);
 
         with_sessions(&sessions, |store| {
             let entry = store.get("resident-1").expect("the entry is resident");
@@ -863,7 +865,7 @@ mod tests {
         );
 
         let alert = msg("[Webhook Alert] disk usage at 95%");
-        inject_into_sessions(&sessions, &alert);
+        inject_into_sessions(&sessions, crate::daemon::session::global_presence(), &alert);
 
         let file = crate::config::sessions_dir().join(format!("{sid}.jsonl"));
         let text = std::fs::read_to_string(&file)
@@ -902,7 +904,10 @@ mod tests {
             "no detach state → Ok alone, got {replies:?}"
         );
 
-        notify_chats("WEBHOOK ALERT: disk usage at 95%");
+        notify_chats(
+            crate::daemon::session::global_presence(),
+            "WEBHOOK ALERT: disk usage at 95%",
+        );
 
         let pushed = read_until_text(&mut rx, "WEBHOOK ALERT: disk usage at 95%").await;
         assert!(
@@ -929,13 +934,14 @@ mod tests {
         tokio::io::WriteHalf<tokio::io::DuplexStream>,
         tokio::task::JoinHandle<anyhow::Result<()>>,
     ) {
-        let state = crate::daemon::state::DaemonState::new_for_test_with(
+        let state = crate::daemon::state::DaemonState::new_for_test_parts(
             std::sync::Arc::new(crate::config::ConfigHandle::new(
                 crate::config::Config::default(),
             )),
             sessions,
             std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
             std::sync::Arc::new(crate::bus::Bus::new()),
+            crate::daemon::session::global_presence().clone(),
         );
         let (client, server) = tokio::io::duplex(1 << 16);
         let (server_r, server_w) = tokio::io::split(server);

@@ -1012,7 +1012,13 @@ async fn last_detach_closes_the_sessions_shells_after_the_grace() {
     assert!(host_is_alive(&crate::shell::lock_path(id_a.as_str())));
     assert!(host_is_alive(&crate::shell::lock_path(id_b.as_str())));
 
-    close_after_detach(&reg, "detach-1", Duration::from_millis(100)).await;
+    close_after_detach(
+        &reg,
+        crate::daemon::session::global_presence(),
+        "detach-1",
+        Duration::from_millis(100),
+    )
+    .await;
 
     assert!(
         !host_is_alive(&crate::shell::lock_path(id_a.as_str())),
@@ -1059,7 +1065,13 @@ async fn last_detach_marks_the_closed_shells_exited() {
         "the precondition is two live hosts"
     );
 
-    let closed = close_after_detach(&reg, "detach-4", Duration::from_millis(100)).await;
+    let closed = close_after_detach(
+        &reg,
+        crate::daemon::session::global_presence(),
+        "detach-4",
+        Duration::from_millis(100),
+    )
+    .await;
     assert_eq!(
         closed,
         vec![plain_id.as_str().to_string()],
@@ -1113,7 +1125,13 @@ async fn a_reattach_within_the_grace_keeps_the_shells() {
     crate::daemon::session::presence_register("detach-2", conn.clone());
     assert_eq!(crate::daemon::session::presence_count("detach-2"), 1);
 
-    close_after_detach(&reg, "detach-2", Duration::from_millis(300)).await;
+    close_after_detach(
+        &reg,
+        crate::daemon::session::global_presence(),
+        "detach-2",
+        Duration::from_millis(300),
+    )
+    .await;
 
     assert!(
         host_is_alive(&crate::shell::lock_path(id.as_str())),
@@ -1171,7 +1189,13 @@ async fn detach_close_leaves_other_owners_and_dedicated_shells() {
     .await
     .expect("the other session's shell spawns");
 
-    close_after_detach(&reg, "detach-3", Duration::from_millis(100)).await;
+    close_after_detach(
+        &reg,
+        crate::daemon::session::global_presence(),
+        "detach-3",
+        Duration::from_millis(100),
+    )
+    .await;
 
     assert!(
         !host_is_alive(&crate::shell::lock_path(session_id.as_str())),
@@ -1330,8 +1354,13 @@ async fn reap_idle_closes_a_silent_adopted_shell_at_its_prompt() {
     let started = with_shells(&reg, |store| store.get(id.as_str()).map(|r| r.started_unix))
         .expect("the record exists");
     reap_backdate_cast(&id, started, 300);
-    let closed =
-        crate::daemon::executor::knowledge::shell::reap_idle_shells(&reg, 30, u64::MAX).await;
+    let closed = crate::daemon::executor::knowledge::shell::reap_idle_shells(
+        &reg,
+        crate::daemon::session::global_presence(),
+        30,
+        u64::MAX,
+    )
+    .await;
     // `u64::MAX` makes the idle window unbounded: the backdated mtime is the
     // only condition that can hold the shell open here, which is the bug
     // report's point — the idle precondition is a fact this test wrote, not a
@@ -1366,7 +1395,13 @@ async fn reap_idle_skips_a_user_shell() {
         .expect("the record exists");
     reap_backdate_cast(&id, started, 300);
     let now = crate::shell::now_unix();
-    let closed = crate::daemon::executor::knowledge::shell::reap_idle_shells(&reg, 30, now).await;
+    let closed = crate::daemon::executor::knowledge::shell::reap_idle_shells(
+        &reg,
+        crate::daemon::session::global_presence(),
+        30,
+        now,
+    )
+    .await;
 
     assert!(
         !closed.contains(&id.as_str().to_owned()),
@@ -1400,7 +1435,13 @@ async fn reap_idle_skips_a_shell_with_a_command_in_flight() {
     reap_backdate_cast(&id, started, 300);
     crate::shell::set_in_flight(&reg, &id, "true", crate::shell::now_unix());
     let now = crate::shell::now_unix();
-    let closed = crate::daemon::executor::knowledge::shell::reap_idle_shells(&reg, 30, now).await;
+    let closed = crate::daemon::executor::knowledge::shell::reap_idle_shells(
+        &reg,
+        crate::daemon::session::global_presence(),
+        30,
+        now,
+    )
+    .await;
 
     assert!(
         !closed.contains(&id.as_str().to_owned()),
@@ -1436,7 +1477,13 @@ async fn reap_idle_skips_a_present_chat_sessions_shell() {
         .expect("the record exists");
     reap_backdate_cast(&id, started, 300);
     let now = crate::shell::now_unix();
-    let closed = crate::daemon::executor::knowledge::shell::reap_idle_shells(&reg, 30, now).await;
+    let closed = crate::daemon::executor::knowledge::shell::reap_idle_shells(
+        &reg,
+        crate::daemon::session::global_presence(),
+        30,
+        now,
+    )
+    .await;
 
     assert!(
         !closed.contains(&id.as_str().to_owned()),
@@ -1472,7 +1519,13 @@ async fn reap_idle_closes_an_absent_chat_sessions_shell() {
         .expect("the record exists");
     reap_backdate_cast(&id, started, 300);
     let now = crate::shell::now_unix();
-    let closed = crate::daemon::executor::knowledge::shell::reap_idle_shells(&reg, 30, now).await;
+    let closed = crate::daemon::executor::knowledge::shell::reap_idle_shells(
+        &reg,
+        crate::daemon::session::global_presence(),
+        30,
+        now,
+    )
+    .await;
 
     assert!(
         closed.contains(&id.as_str().to_owned()),
@@ -1540,8 +1593,13 @@ async fn reap_idle_skips_a_recently_written_shell() {
     drop(touched);
 
     let now = crate::shell::now_unix();
-    let closed =
-        crate::daemon::executor::knowledge::shell::reap_idle_shells(&reg, 5, now + 1).await;
+    let closed = crate::daemon::executor::knowledge::shell::reap_idle_shells(
+        &reg,
+        crate::daemon::session::global_presence(),
+        5,
+        now + 1,
+    )
+    .await;
 
     assert!(
         closed.is_empty(),
@@ -1620,7 +1678,13 @@ async fn reap_idle_skips_a_shell_not_at_its_prompt() {
         .expect("the record exists");
     reap_backdate_cast(&id, started, 300);
     let now = crate::shell::now_unix();
-    let closed = crate::daemon::executor::knowledge::shell::reap_idle_shells(&reg, 30, now).await;
+    let closed = crate::daemon::executor::knowledge::shell::reap_idle_shells(
+        &reg,
+        crate::daemon::session::global_presence(),
+        30,
+        now,
+    )
+    .await;
 
     assert!(
         !closed.contains(&id.as_str().to_owned()),
@@ -1650,8 +1714,13 @@ async fn reap_idle_does_nothing_when_idle_secs_is_zero() {
     let prompt = reap_probe(&reg, &id).await;
     assert_eq!(prompt, Foreground::Prompt, "the precondition is a prompt");
 
-    let closed =
-        crate::daemon::executor::knowledge::shell::reap_idle_shells(&reg, 0, u64::MAX).await;
+    let closed = crate::daemon::executor::knowledge::shell::reap_idle_shells(
+        &reg,
+        crate::daemon::session::global_presence(),
+        0,
+        u64::MAX,
+    )
+    .await;
     assert!(
         closed.is_empty(),
         "0 = never reap, whatever the shell looks like: {closed:?}"

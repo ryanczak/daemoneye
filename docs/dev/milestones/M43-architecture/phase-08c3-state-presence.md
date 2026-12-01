@@ -1,7 +1,7 @@
 # Phase 08c3 — state-presence: daemon code takes the presence registry it is given; `CHAT_PRESENCE` and the `presence_*` free functions become test-only
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-30
 **Depends on:** phase 08c2 (done)
 **Estimated diff:** about ±250 lines, mostly added arguments, across
@@ -254,3 +254,89 @@ All under ledger A2, PE decisions D1/D2 (2026-11-30).
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-11-30 (started)
+
+Phase 08c3 begun. Task breakdown:
+
+1. Gate the nine items (`CHAT_PRESENCE`, `global_presence`, `presence_register`,
+   `presence_unregister`, `presence_count`, `presence_session_ids`,
+   `presence_live`, `presence_broadcast`, `presence_broadcast_frame`) behind
+   `#[cfg(test)]`, rewriting their doc comments; run `cargo build` and collect
+   the production sites.
+2. Site 1: `startup.rs::run_daemon` builds one `PresenceRegistry`, passes it to
+   `register_default_sinks` and moves it into `DaemonState::new`.
+3. Site 2: `notice_sinks.rs` — `register_default_sinks` gains a
+   `presence: PresenceRegistry` parameter after `alerts`; its sinks capture
+   clones; `deliver_history` and `record_alert_registry` take the registry.
+4. Site 3: `webhook/process.rs` — `inject_into_sessions(sessions, presence, msg)`
+   and `notify_chats(presence, msg)`; drop the gated names from the `use`.
+5. Site 4: `away_digest.rs` — `live_presence_connections`,
+   `take_away_digest_on_attach`, `stamp_on_last_detach` gain `&PresenceRegistry`.
+6. Site 5: `knowledge/shell_life.rs` — `close_after_detach` and
+   `reap_idle_shells` gain `presence: &PresenceRegistry` after `reg`.
+7. Site 6: `session.rs::cleanup_pass` gains `presence: &PresenceRegistry`.
+8. Site 7: `server/chat_presence.rs` — production paths use `state.presence`.
+9. Site 8: `startup_tasks.rs` — `reap_idle_shells` / `cleanup_pass` calls pass
+   `&state.presence`.
+10. Add `DaemonState::new_for_test_parts` and `test_bus_parts` test helpers;
+    delegate the existing helpers to them.
+11. Fix test call sites (`cargo build --all-targets`, then `cargo test`),
+    migrating tests per the Test-migration rules; no assertion changes.
+12. Docs: design note § 1 ("Two of those fields…") and § 2's `CHAT_PRESENCE`
+    annotation.
+13. Run the four gates in four separate calls, capture the evidence, run
+    `cargo fmt --all`, commit.
+
+### Update — 2026-12-01 (evidence)
+
+Acceptance-criterion 1's grep (the `#[cfg(test)]` gates, one line before each
+of the eight free functions in `src/daemon/session/presence.rs`):
+
+```
+$ grep -n -B1 'pub fn global_presence\|pub fn presence_register\|pub fn presence_unregister\|pub fn presence_count\|pub fn presence_session_ids\|pub fn presence_live\|pub fn presence_broadcast(\|pub fn presence_broadcast_frame(' src/daemon/session/presence.rs | grep -c 'cfg(test)'
+8
+```
+
+Acceptance-criterion 2's grep (no gated name survives in the two
+no-test-module files):
+
+```
+$ grep -nE 'global_presence|presence_(register|unregister|count|session_ids|live|broadcast)\b' src/daemon/startup.rs src/daemon/startup_tasks.rs
+(no output — exit 1)
+```
+
+The four gates, each run once on the final tree, in four separate calls:
+
+```
+$ cargo fmt --all -- --check
+(no output — pass)
+
+$ cargo build
+   Compiling daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.22s
+(earlier run; the final run was "Finished ... in 0.14s" — cached, zero warnings)
+
+$ cargo clippy --all-targets --all-features -- -D warnings
+   Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.10s
+
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3294 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 138.51s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.45s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.64s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+The lib count stays **3294**; integration **45** (0 failures, 2 ignored as
+before); isolation **13** (1 ignored as before). No failures anywhere.
+
+`tests/layering.rs` stayed green (10 passed).

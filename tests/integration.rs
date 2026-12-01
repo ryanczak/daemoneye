@@ -1981,6 +1981,7 @@ async fn attach_sends_session_counters_after_ok() {
     daemoneye::config::Config::ensure_dirs().ok();
 
     let state = attach_state(daemoneye::daemon::session::SessionStore::new());
+    let presence = state.presence.clone();
     let (client, server) = tokio::io::duplex(1 << 16);
     let (mut rx, mut client_w, task) = spawn_attach(state, "m37-attach-counters", client, server);
 
@@ -2023,7 +2024,8 @@ async fn attach_sends_session_counters_after_ok() {
     // The attach registered a presence connection; its close forgets the
     // session's last-pushed value, so a re-attach starts fresh.
     assert!(
-        daemoneye::daemon::session::presence_session_ids()
+        presence
+            .session_ids()
             .iter()
             .all(|id| id != "m37-attach-counters"),
         "no presence connection remains for the test session"
@@ -2051,6 +2053,7 @@ async fn a_second_connection_gets_session_counters_at_attach() {
 
     // First connection: `Ok`, then `SessionCounters`.
     let state = attach_state(daemoneye::daemon::session::SessionStore::new());
+    let presence = state.presence.clone();
     let (client1, server1) = tokio::io::duplex(1 << 16);
     let (mut rx1, mut client_w1, task1) =
         spawn_attach(std::sync::Arc::clone(&state), sid, client1, server1);
@@ -2110,9 +2113,7 @@ async fn a_second_connection_gets_session_counters_at_attach() {
     client_w2.shutdown().await.unwrap();
     task2.await.unwrap().unwrap();
     assert!(
-        daemoneye::daemon::session::presence_session_ids()
-            .iter()
-            .all(|id| id != sid),
+        presence.session_ids().iter().all(|id| id != sid),
         "no presence connection remains for the test session"
     );
 }

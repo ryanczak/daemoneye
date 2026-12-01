@@ -261,8 +261,8 @@ pub(crate) fn build_away_digest(
 /// The daemon's total live presence-connection count, across all sessions.
 /// The delivery gate counts connections, not sessions: a second tab on the
 /// same session is also receiving live messages.
-fn live_presence_connections() -> usize {
-    crate::daemon::session::global_presence().total_connections()
+fn live_presence_connections(presence: &crate::daemon::session::PresenceRegistry) -> usize {
+    presence.total_connections()
 }
 
 /// The attach-time delivery: one digest for the window since the stamp, or
@@ -278,8 +278,11 @@ fn live_presence_connections() -> usize {
 ///
 /// File I/O runs outside any session lock — the caller invokes this before
 /// the attach reply, the way `SessionEntry::from_disk` is invoked.
-pub(crate) fn take_away_digest_on_attach(now: u64) -> Option<String> {
-    if live_presence_connections() > 1 {
+pub(crate) fn take_away_digest_on_attach(
+    presence: &crate::daemon::session::PresenceRegistry,
+    now: u64,
+) -> Option<String> {
+    if live_presence_connections(presence) > 1 {
         return None;
     }
     let Some(from_secs) = read_last_seen() else {
@@ -298,8 +301,8 @@ pub(crate) fn take_away_digest_on_attach(now: u64) -> Option<String> {
 /// Stamp when the last chat leaves: called after `presence_unregister` when
 /// no presence connection remains in the daemon. Events from while a chat
 /// *was* attached were seen live and are never counted.
-pub(crate) fn stamp_on_last_detach() {
-    if crate::daemon::session::presence_session_ids().is_empty() {
+pub(crate) fn stamp_on_last_detach(presence: &crate::daemon::session::PresenceRegistry) {
+    if presence.session_ids().is_empty() {
         stamp_last_seen(now_unix());
     }
 }
@@ -646,10 +649,11 @@ mod tests {
         crate::config::Config::ensure_dirs().ok();
         // The presence map is process-global; this test runs with no live
         // connections, and registers none.
+        let presence = crate::daemon::session::PresenceRegistry::new();
         let now = 1_700_000_500u64;
 
         assert_eq!(
-            take_away_digest_on_attach(now),
+            take_away_digest_on_attach(&presence, now),
             None,
             "no stamp → nothing delivered"
         );
@@ -682,7 +686,9 @@ mod tests {
         );
 
         stamp_last_seen(stamp);
-        let digest = take_away_digest_on_attach(now).expect("events since the stamp → a digest");
+        let digest =
+            take_away_digest_on_attach(&crate::daemon::session::PresenceRegistry::new(), now)
+                .expect("events since the stamp → a digest");
         assert!(
             digest.contains("tmp-cast-purge (2 ok, 1 failed)"),
             "the digest carries the per-job counts: {digest}"
@@ -701,7 +707,7 @@ mod tests {
         // nothing is delivered again.
         let now2 = now + 60;
         assert_eq!(
-            take_away_digest_on_attach(now2),
+            take_away_digest_on_attach(&crate::daemon::session::PresenceRegistry::new(), now2),
             None,
             "the window is never reported twice"
         );
@@ -734,7 +740,7 @@ mod tests {
         stamp_last_seen(1_700_000_000);
         let now = 1_700_000_999u64;
         assert_eq!(
-            take_away_digest_on_attach(now),
+            take_away_digest_on_attach(crate::daemon::session::global_presence(), now),
             None,
             "another chat present → nothing delivered"
         );
@@ -770,7 +776,7 @@ mod tests {
         stamp_last_seen(1_700_003_600);
         let now = 1_700_007_200u64;
         assert_eq!(
-            take_away_digest_on_attach(now),
+            take_away_digest_on_attach(&crate::daemon::session::PresenceRegistry::new(), now),
             None,
             "an event older than the stamp is outside the window"
         );
@@ -783,12 +789,13 @@ mod tests {
         unsafe { std::env::set_var("HOME", dir.path()) };
         crate::config::Config::ensure_dirs().ok();
 
+        let presence = crate::daemon::session::global_presence();
         let conn = crate::daemon::session::PresenceConnection::test_conn();
         assert_eq!(
             crate::daemon::session::presence_register("away-detach-sess", conn.clone()),
             1
         );
-        stamp_on_last_detach();
+        stamp_on_last_detach(presence);
         assert_eq!(
             read_last_seen(),
             None,
@@ -801,7 +808,7 @@ mod tests {
         );
         let before = 1_700_000_000u64;
         stamp_last_seen(before);
-        stamp_on_last_detach();
+        stamp_on_last_detach(presence);
         let after = read_last_seen().expect("the empty registry stamps last seen");
         assert!(
             after >= before,
