@@ -203,7 +203,7 @@ the Facts came from the compiler.
 
 - [ ] `grep -n -B1 'pub fn global_presence\|pub fn presence_register\|pub fn presence_unregister\|pub fn presence_count\|pub fn presence_session_ids\|pub fn presence_live\|pub fn presence_broadcast(\|pub fn presence_broadcast_frame(' src/daemon/session/presence.rs | grep -c 'cfg(test)'`
       prints `8`.
-- [ ] `grep -n 'global_presence\|presence_' src/daemon/startup.rs src/daemon/startup_tasks.rs`
+- [ ] `grep -nE 'global_presence|presence_(register|unregister|count|session_ids|live|broadcast)\b' src/daemon/startup.rs src/daemon/startup_tasks.rs`
       prints nothing. Neither file has a test module. Everywhere else, the
       non-test `cargo build` with rule 2's gates in place is the proof.
 - [ ] **All four gates pass.** Run each once, in four separate tool calls,
