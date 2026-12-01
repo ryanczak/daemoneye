@@ -74,13 +74,13 @@ pub fn resolve_cast(id: &str, fallback_started_unix: u64) -> PathBuf {
 /// forever; the function returns when the server or the shell dies.
 pub async fn run_host(id: &str, shell: &str, args: &[String], rows: u16, cols: u16) -> Result<()> {
     validate_shell_id(id)?;
-    let _lock = match crate::daemon::instance::InstanceLock::acquire(&lock_path(id)) {
+    let _lock = match crate::instance::InstanceLock::acquire(&lock_path(id)) {
         Ok(lock) => lock,
-        Err(crate::daemon::instance::AcquireError::Held { pid }) => match pid {
+        Err(crate::instance::AcquireError::Held { pid }) => match pid {
             Some(p) => bail!("shell {id} is already hosted (PID {p})"),
             None => bail!("shell {id} is already hosted"),
         },
-        Err(crate::daemon::instance::AcquireError::Io(e)) => {
+        Err(crate::instance::AcquireError::Io(e)) => {
             bail!("acquiring the instance lock for shell {id}: {e}");
         }
     };
@@ -419,9 +419,9 @@ mod tests {
     fn launch_second_host_for_the_same_id_is_refused() {
         let (_guard, _dir) = crate::test_home();
         Config::ensure_dirs().ok();
-        let first = crate::daemon::instance::InstanceLock::acquire(&lock_path("s1"))
+        let first = crate::instance::InstanceLock::acquire(&lock_path("s1"))
             .expect("first acquisition succeeds");
-        let second = crate::daemon::instance::InstanceLock::acquire(&lock_path("s1"));
+        let second = crate::instance::InstanceLock::acquire(&lock_path("s1"));
         assert!(
             second.is_err(),
             "a second lock for the same id must be refused"

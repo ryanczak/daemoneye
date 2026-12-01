@@ -15,8 +15,9 @@ pub mod counters;
 pub mod digest;
 pub mod executor;
 pub mod ghost;
-pub mod instance;
 pub mod memory_prompt;
+
+pub use crate::instance;
 pub mod notice_sinks;
 pub mod policy;
 pub mod program_notices;

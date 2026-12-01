@@ -11,7 +11,7 @@ M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
 **Active phase:** M43 phase 09e, shell-down
 ([`phase-09e-shell-down.md`](milestones/M43-architecture/phase-09e-shell-down.md)),
-todo.
+in-progress.
 Phase 09d, metrics
 ([`phase-09d-metrics.md`](milestones/M43-architecture/phase-09d-metrics.md)),
 is done (escalated: hard_fail on a no-progress stall near the end, finished by architect takeover;

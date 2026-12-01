@@ -13,7 +13,6 @@
 # 09b — leaf inversions
 
 # 09e — shell below daemon
-edge process shell
 edge shell daemon
 
 # 09f — storage knots (and the same-layer cycles that close through `daemon`)

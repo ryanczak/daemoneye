@@ -16,7 +16,7 @@ async fn spawn_in_process_host(id: ShellId) -> anyhow::Result<()> {
     let dir = tempfile::tempdir().context("tempdir for cast")?;
     let cast = dir.path().join(format!("{}.cast", id.as_str()));
     let backend = PtyBackend::spawn("bash", &[], 24, 80, 100, &cast, 0).context("spawning bash")?;
-    let lock = crate::daemon::instance::InstanceLock::acquire(&launch::lock_path(id.as_str()))
+    let lock = crate::instance::InstanceLock::acquire(&launch::lock_path(id.as_str()))
         .context("holding the per-id instance lock")?;
     let socket = launch::socket_path(id.as_str());
     let listener = host::bind(&socket)
@@ -301,7 +301,7 @@ async fn session_honours_the_per_owner_cap() {
         );
     });
     let lock = launch::lock_path("s1");
-    let _held = crate::daemon::instance::InstanceLock::acquire(&lock).expect("hold s1");
+    let _held = crate::instance::InstanceLock::acquire(&lock).expect("hold s1");
 
     let result = shell_for_owner(
         &reg,
@@ -373,7 +373,7 @@ async fn session_dedicated_shell_is_never_reused_by_shell_for_owner() {
         );
     });
     let lock = launch::lock_path("s0");
-    let _held = crate::daemon::instance::InstanceLock::acquire(&lock).expect("hold s0");
+    let _held = crate::instance::InstanceLock::acquire(&lock).expect("hold s0");
 
     let (next_id, _) = shell_for_owner(
         &reg,

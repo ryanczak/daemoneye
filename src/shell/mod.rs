@@ -4,7 +4,6 @@
 //! shell spawned through `portable-pty`, and the marker protocol that returns a
 //! command's real exit code and its exact output bytes.
 
-pub(crate) mod ansi;
 mod backend;
 mod client;
 mod foreground;
@@ -13,6 +12,7 @@ pub mod keys;
 mod launch;
 mod log;
 pub mod program_status;
+pub mod prompt_kind;
 mod proto;
 mod pty;
 mod registry;
@@ -22,7 +22,6 @@ mod screen;
 mod session;
 pub mod status;
 
-pub use crate::daemon::utils::PromptKind;
 pub use backend::PtyBackend;
 pub use client::{
     CommandHandle, CommandTimedOut, PromptGivenUp, PromptReply, ShellExited, close_or_term,
@@ -41,6 +40,7 @@ pub use log::{
 };
 #[cfg(test)]
 pub(crate) use log::{decode_payload, extend_output_line};
+pub use prompt_kind::PromptKind;
 pub use proto::{ShellRequest, ShellResponse, ShellSignal, ShellState, encode};
 pub use pty::{
     CommandOutcome, Nonce, PtyShell, exit_var, parse_outcome, strip_markers, wrap_command,

@@ -25,7 +25,7 @@ const LAYERS: &[(&str, usize, &[&str])] = &[
     (
         "foundation",
         0,
-        &["util", "header", "host", "process", "paths"],
+        &["util", "header", "host", "instance", "process", "paths"],
     ),
     ("services", 1, &["ai", "events"]),
     ("transport", 2, &["bus", "ipc"]),

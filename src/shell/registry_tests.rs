@@ -62,7 +62,7 @@ fn bind_socket(dir: &Path, name: &str) -> std::os::unix::net::UnixListener {
 fn registry_host_is_alive_reports_a_held_lock_as_alive() {
     let dir = tempfile::tempdir().unwrap();
     let lock = dir.path().join("s0.lock");
-    let held = crate::daemon::instance::InstanceLock::acquire(&lock).unwrap();
+    let held = crate::instance::InstanceLock::acquire(&lock).unwrap();
     assert!(
         host_is_alive(&lock),
         "a held lock must read as alive (the flock is the liveness oracle)"
@@ -173,8 +173,7 @@ fn registry_adopt_inserts_live_hosts_with_owner_adopted() {
     let (dir, logs) = fixture_dirs();
     write(dir.path(), "s0.sock");
     write(logs.path(), "s0-1788699323.cast");
-    let _held =
-        crate::daemon::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
+    let _held = crate::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
 
     let reg = ShellRegistry::default();
     let adopted = adopt_at_startup(&reg, dir.path(), logs.path());
@@ -197,8 +196,7 @@ fn adopt_at_startup_adopts_a_real_socket_host() {
     let (dir, logs) = fixture_dirs();
     let _listener = bind_socket(dir.path(), "s0.sock");
     write(logs.path(), "s0-1788699323.cast");
-    let _held =
-        crate::daemon::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
+    let _held = crate::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
 
     let reg = ShellRegistry::default();
     let adopted = adopt_at_startup(&reg, dir.path(), logs.path());
@@ -215,8 +213,7 @@ fn adopt_at_startup_adopts_a_real_socket_host() {
 fn registry_adopt_uses_zero_when_no_cast_file_matches() {
     let (dir, logs) = fixture_dirs();
     write(dir.path(), "s0.sock");
-    let _held =
-        crate::daemon::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
+    let _held = crate::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
 
     let reg = ShellRegistry::default();
     adopt_at_startup(&reg, dir.path(), logs.path());
@@ -247,8 +244,7 @@ fn registry_sweep_never_touches_a_live_host() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "s0.sock");
     write(dir.path(), "s1.sock");
-    let _held_live =
-        crate::daemon::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
+    let _held_live = crate::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
 
     let swept = sweep_stale(dir.path());
     assert_eq!(swept.len(), 1);
@@ -309,8 +305,7 @@ fn adopt_at_startup_recovers_the_sandbox_from_its_sidecar() {
     let (dir, logs) = fixture_dirs();
     write(dir.path(), "s0.sock");
     write_sandbox_sidecar(dir.path(), "s0", "de-ghost-r1").unwrap();
-    let _held =
-        crate::daemon::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
+    let _held = crate::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
 
     let reg = ShellRegistry::default();
     adopt_at_startup(&reg, dir.path(), logs.path());
@@ -329,8 +324,7 @@ fn adopt_at_startup_recovers_the_sandbox_from_its_sidecar() {
 fn adopt_at_startup_without_a_sidecar_has_no_sandbox() {
     let (dir, logs) = fixture_dirs();
     write(dir.path(), "s0.sock");
-    let _held =
-        crate::daemon::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
+    let _held = crate::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
 
     let reg = ShellRegistry::default();
     adopt_at_startup(&reg, dir.path(), logs.path());
@@ -346,8 +340,7 @@ fn adopt_at_startup_marks_a_bad_sidecar_dedicated() {
     let (dir, logs) = fixture_dirs();
     write(dir.path(), "s0.sock");
     std::fs::write(dir.path().join("s0.sandbox"), "claude-x\n").unwrap();
-    let _held =
-        crate::daemon::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
+    let _held = crate::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
 
     let reg = ShellRegistry::default();
     adopt_at_startup(&reg, dir.path(), logs.path());
@@ -371,8 +364,7 @@ fn sweep_stale_removes_a_dead_hosts_sandbox_sidecar() {
     write(dir.path(), "s1.sock");
     write_sandbox_sidecar(dir.path(), "s0", "de-ghost-r1").unwrap();
     write_sandbox_sidecar(dir.path(), "s1", "de-ghost-r2").unwrap();
-    let _held_live =
-        crate::daemon::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
+    let _held_live = crate::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
 
     let swept = sweep_stale(dir.path());
     assert_eq!(swept.len(), 1);
@@ -525,7 +517,7 @@ fn registry_reap_removes_a_dead_shell_past_its_retention() {
 fn registry_reap_keeps_a_live_shell_forever() {
     let (_home, _home_dir) = reaper_home();
     let lock_path = crate::config::shells_dir().join("s2.lock");
-    let _held = crate::daemon::instance::InstanceLock::acquire(&lock_path).unwrap();
+    let _held = crate::instance::InstanceLock::acquire(&lock_path).unwrap();
     let reg = ShellRegistry::default();
     let live = record(2, Owner::Chat("a".into()));
     let live_id = live.id.clone();
@@ -572,7 +564,7 @@ fn registry_reap_clears_the_stamp_when_a_host_reads_alive_again() {
     // Pass 2: the lock is now held — a probe failure reads *alive*. The
     // stale stamp must be cleared, not trusted, or a later pass would
     // reap a live shell.
-    let recovered = crate::daemon::instance::InstanceLock::acquire(&lock_path).unwrap();
+    let recovered = crate::instance::InstanceLock::acquire(&lock_path).unwrap();
     let reaped = reap_exited(&reg, 300, 1_000 + 400);
     assert!(reaped.is_empty());
     let unstamped = with_shells(&reg, |store| {
@@ -961,8 +953,7 @@ fn adopt_at_startup_restores_owner_and_host_from_the_sidecar() {
     let (dir, logs) = fixture_dirs();
     write(dir.path(), "s0.sock");
     std::fs::write(dir.path().join("s0.owner"), "chat:s-abc\nzoidberg\n").unwrap();
-    let _held =
-        crate::daemon::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
+    let _held = crate::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
 
     let reg = ShellRegistry::default();
     adopt_at_startup(&reg, dir.path(), logs.path());
@@ -989,8 +980,7 @@ fn adopt_at_startup_restores_owner_and_host_from_the_sidecar() {
 fn adopt_at_startup_without_an_owner_sidecar_stays_adopted_and_local() {
     let (dir, logs) = fixture_dirs();
     write(dir.path(), "s0.sock");
-    let _held =
-        crate::daemon::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
+    let _held = crate::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
 
     let reg = ShellRegistry::default();
     adopt_at_startup(&reg, dir.path(), logs.path());
@@ -1018,8 +1008,7 @@ fn adopt_at_startup_treats_an_invalid_owner_sidecar_as_adopted() {
     let (dir, logs) = fixture_dirs();
     write(dir.path(), "s0.sock");
     std::fs::write(dir.path().join("s0.owner"), "robot:x\nlocal\n").unwrap();
-    let _held =
-        crate::daemon::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
+    let _held = crate::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
 
     let reg = ShellRegistry::default();
     adopt_at_startup(&reg, dir.path(), logs.path());
@@ -1089,8 +1078,7 @@ fn sweep_stale_removes_a_dead_hosts_owner_sidecar() {
         &crate::host::HostId::Named("zoidberg".to_string()),
     )
     .unwrap();
-    let _held_live =
-        crate::daemon::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
+    let _held_live = crate::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
 
     let swept = sweep_stale(dir.path());
     assert_eq!(swept.len(), 1);
@@ -1194,8 +1182,7 @@ fn sweep_orphaned_never_touches_a_live_host() {
         &crate::host::HostId::Local,
     )
     .unwrap();
-    let _held_live =
-        crate::daemon::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
+    let _held_live = crate::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
 
     let reg = ShellRegistry::default();
     let swept = sweep_orphaned(&reg, dir.path());

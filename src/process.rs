@@ -1,8 +1,10 @@
 /// Convert ANSI colour to semantic markers and strip every other control
 /// sequence, for output that did not come from a pane.
 pub fn annotate_output(s: &str) -> String {
-    crate::shell::ansi::annotate_ansi(s)
+    ansi::annotate_ansi(s)
 }
+
+pub(crate) mod ansi;
 
 /// Ceiling for a single tmux subprocess call made from async code.
 ///

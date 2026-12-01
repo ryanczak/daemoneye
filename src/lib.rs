@@ -11,6 +11,7 @@ pub mod cost;
 pub mod daemon;
 pub mod events;
 pub mod host;
+pub mod instance;
 pub mod ipc;
 pub mod metrics;
 pub mod paths;

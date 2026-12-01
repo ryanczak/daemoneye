@@ -1,7 +1,7 @@
 # Phase 09e — shell-down: the instance lock, the peer check, `PromptKind` and `ansi` move below `shell`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-01
 **Depends on:** phase 09d (done)
 **Estimated diff:** about ±150 lines, plus two whole-file moves
@@ -193,3 +193,65 @@ All under ledger A1, the design note's 09e row (2026-11-30).
 ## Update Log
 
 <!-- entries appended below this line -->
+### Update — 2026-12-01 06:06 (started)
+
+**Executor:** work begun on phase 09e (shell-down).
+
+**Task breakdown (Spec item 1):**
+1. Move 1 — `InstanceLock`: `git mv src/daemon/instance.rs src/instance.rs`; `src/lib.rs` gains `pub mod instance;`; `src/daemon/mod.rs` re-exports `pub use crate::instance;`. Build.
+2. Move 2 — peer check: move `peer_euid` + `check_peer_identity` from `src/daemon/server/mod.rs` to new `src/ipc/peer.rs`; `src/ipc.rs` gains `pub mod peer;`; `daemon/server/mod.rs` re-exports via `pub(crate) use`; `src/shell/host.rs` re-points its import. Build.
+3. Move 3 — `PromptKind`: move the enum from `src/daemon/utils/sudo.rs` to new `src/shell/prompt_kind.rs`; `src/shell/mod.rs` re-points its re-export; `sudo.rs` re-imports. Build.
+4. Move 4 — `ansi`: `git mv src/shell/ansi.rs src/process/ansi.rs`; `src/process.rs` declares `pub(crate) mod ansi;` and calls it locally; `src/shell/mod.rs` re-exports. Build.
+5. Gate — add `"instance"` to `tests/layering.rs` `foundation` row; run `cargo test --test layering`; delete the allowlist line the gate names (`edge process shell`, and the `# 09e` header if its block empties).
+6. Docs — CLAUDE.md path updates (`grep -n 'instance.rs\|ansi.rs'`), this doc's own record, milestone README 09e row, `docs/dev/NEXT.md`.
+7. Acceptance criteria + four gates (fmt/build/clippy/test, separate calls), evidence entry, single conventional commit.
+
+### Update — 2026-12-01 06:30 (evidence)
+
+All four gates, each in its own tool call, on the final tree:
+
+`cargo fmt --all -- --check` — clean (no output, exit 0).
+
+`cargo build` —
+```
+   Compiling daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.07s
+```
+
+`cargo clippy --all-targets --all-features -- -D warnings` —
+```
+    Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 27.09s
+```
+(First clippy run failed: `daemon/server/mod.rs`'s `peer_euid` re-export was
+used only by its tests, so the non-test build had an unused import. Gated the
+`peer_euid` re-export behind `#[cfg(test)]` per the phase doc's How-to-work
+note; `check_peer_identity` re-export stays ungated.)
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'` —
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3299 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.17s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.46s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.42s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.64s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+Lib count stays **3299**; integration 45, isolation 14, layering 10.
+
+Acceptance-criterion commands (run once each, final tree):
+- `test -f src/instance.rs && … && echo moved` → `moved`
+- `grep -c '^edge process shell$' tests/layering_allowlist.txt` → `0`
+- `grep -rn 'daemon::instance\|daemon::server\|daemon::utils::PromptKind' src/shell/` → no output
+- `grep -c 'unsafe' src/ipc/peer.rs src/daemon/server/mod.rs` →
+```
+src/ipc/peer.rs:2
+src/daemon/server/mod.rs:0
+```
+- `cargo test --test layering` mid-phase (after the allowlist edit): `10 passed; 0 failed`.

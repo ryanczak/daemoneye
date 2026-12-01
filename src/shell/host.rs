@@ -12,7 +12,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Semaphore;
 use tokio::sync::broadcast;
 
-use crate::daemon::server::check_peer_identity;
+use crate::ipc::peer::check_peer_identity;
 use crate::shell::proto::{ShellRequest, ShellResponse, ShellSignal, ShellState, encode};
 
 /// What a shell-host must be able to do. Phase-05b implements this over a

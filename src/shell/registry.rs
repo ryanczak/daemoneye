@@ -437,13 +437,13 @@ where
 /// **closed** — we could not prove the host dead, and the caller deletes files
 /// based on this answer, so a probe that cannot verify must not report death.
 pub fn host_is_alive(lock: &Path) -> bool {
-    match crate::daemon::instance::InstanceLock::acquire(lock) {
+    match crate::instance::InstanceLock::acquire(lock) {
         Ok(guard) => {
             drop(guard);
             false
         }
-        Err(crate::daemon::instance::AcquireError::Held { .. }) => true,
-        Err(crate::daemon::instance::AcquireError::Io(_)) => true,
+        Err(crate::instance::AcquireError::Held { .. }) => true,
+        Err(crate::instance::AcquireError::Io(_)) => true,
     }
 }
 

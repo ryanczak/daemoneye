@@ -24,6 +24,7 @@ pub use types::*;
 mod bounded;
 pub use bounded::*;
 
+pub mod peer;
 pub mod run;
 pub mod tool_policy;
 
