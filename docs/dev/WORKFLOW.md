@@ -248,6 +248,13 @@ Before dispatch, with the finished Spec in front of you:
       symbol the phase itself adds that the pattern also matches. Narrow
       the pattern, or switch to a `grep -c` with the count reasoned from
       what stays.
+   4. **When the spec forbids test changes, classify against the test
+      boundary as well.** For every Fact-list site and every hit of a
+      grep over a directory, record whether it is production code or test
+      code: a `*_tests.rs` file, or a line below its file's
+      `#[cfg(test)] mod` line. A test-code hit is either taken off the
+      list or named as allowed. `grep -v _tests` does not count, because
+      it misses inline test modules.
 
    Before the phase is dispatched, the stays column must be empty, or the
    criterion's expected output must name the lines that stay.
@@ -264,6 +271,19 @@ matched code the phase kept or added:
 The M13 and M20 folds already require each criterion to be run against
 the tree. What was missing is the step that reads each hit, so this is a
 drafting-time trigger for those folds, not new content.)*
+
+*(Rule 8.4 folded 2026-12-01 at the M43 close, on PE sign-off. There
+were six occurrences in M43 where a "no test changes" spec listed a
+test-code site or ran a grep over a directory that included test files:
+- 05: `_credential` matched an existing test name;
+- 06c: `grep -v _tests` left 27 inline-test lines;
+- 09e: a grep over `src/shell/` took in two `*_tests.rs` files, which the
+  executor then edited;
+- 09f: `cost.rs`'s `emit_tests` import was listed as production code;
+- 09g: `chat_presence.rs:1138`, in a test module, was listed as
+  production code;
+- 09g: the layering gate's own self-test used the module being removed
+  as sample data.)*
 
 *(Rules 6 and 7 folded 2026-10-25 at M30 close, on PE sign-off. Rule 6:
 four occurrences (bug-07-1, bug-09-1, phase 12's two bounces with seven
@@ -2198,6 +2218,19 @@ block with:
 - an **edit order** whose step 1 is a write and whose every step ends at a
   green build;
 - the line "**your first edit lands within your first 15 turns**".
+
+**Refactor and move phases are held tighter.** When a phase only moves
+code or rewrites paths, its Statement of work carries:
+- a **closed file list**: the executor writes down why in the Update Log
+  *before* it edits any file not on the list;
+- a **first edit by turn 3**: a `git mv`, the first re-export, or the
+  red test.
+
+*(Folded 2026-12-01 at the M43 close, on PE sign-off. M43 had four
+hard_fails after 60 read-only turns (06, 08b twice, 09a, 09d) and one
+1200-turn budget run on a tree that did not build (08c2). The 09b–09g
+move phases carried both lines and went 7 of 10 first try, with one stall
+(09d).)*
 
 The governor cannot see this loop. When the executor reads through `bash`
 (`grep`, `sed -n`, `git show`) instead of the read tools, the stall counter

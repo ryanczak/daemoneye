@@ -231,8 +231,7 @@ module cycles are broken.
   index sink) and D8 (`metrics`) were PE decisions made mid-series. The
   D8 amendment (L3, not L2) was approved on 2026-12-01.
 
-**Calibration (proposals for the PE; nothing is folded without
-sign-off).**
+**Calibration (reviewed by the PE 2026-12-01).**
 1. **The architect's specs were the main source of bounces again.**
    About 17 spec errors fall into four recurring kinds:
    - **Fact or closed lists that missed a site (5):** 04, 06, 08b2,
@@ -243,18 +242,19 @@ sign-off).**
      09e, 09f and 09g, twice.
    - **Loop or test spec gaps:** 02c, 03, 04b and 07.
 
-   **Proposed fold** to `WORKFLOW.md` § "Acceptance criteria": when a
-   spec says "no test changes", every Fact site and every directory grep
-   is classified against its file's `#[cfg(test)]` boundary at drafting.
-   A plain `grep -v _tests` does not count, because it misses inline
-   test modules.
+   **Folded** as rule 8.4 of `WORKFLOW.md` § "Acceptance criteria"
+   (PE, 2026-12-01): when a spec says "no test changes", every Fact
+   site and every directory grep is classified against its file's
+   `#[cfg(test)]` boundary at drafting. A plain `grep -v _tests` does
+   not count, because it misses inline test modules.
 2. **Read paralysis still ends phases.** Four hard_fails came after 60
    read-only turns (06, 08b twice, 09a and 09d), plus one 1200-turn
    budget run on a tree that did not build (08c2). Every one was near
    done when it stopped. The 09b–09g move phases used a "first edit by
    turn 3" rule and a closed site list. They went 7 of 10 first try,
-   and only one of them stalled (09d). **Proposed:** make that the
-   default shape for refactor phases.
+   and only one of them stalled (09d). **Folded** into `WORKFLOW.md`'s
+   Notes-for-executor guidance for refactor and move phases (PE,
+   2026-12-01).
 3. **Tests that cannot fail.** Four bounces were weak tests: 08a, 08a2,
    08d and 08e. Mutation at review caught each one. The M41 review check
    held. **No fold proposed.**
@@ -269,8 +269,8 @@ sign-off).**
 5. **The layering gate is blind to unlayered modules.** It maps a
    module with no layer to `None` and skips the edge. A production
    reference through the `crate::webhook` alias would go unchecked.
-   **Proposed:** a small follow-up that makes the gate refuse a target
-   with no layer.
+   **Carried** as ledger row A10, to schedule with M44 (PE,
+   2026-12-01).
 
 **Carried forward.**
 - **A9, `cli → daemon`:** about 60 references, unscheduled. It is the
@@ -279,7 +279,7 @@ sign-off).**
   2026-12-01).
 - **A4b leftover:** an unused `GhostSlot` that drops counts as `Failed`
   in the stats.
-- **The gate's alias blind spot** (Calibration 5).
+- **The gate's alias blind spot:** ledger row A10 (Calibration 5).
 - **Small doc nits:**
   - the `apply_capped_tail` doc link;
   - an extra `///` on `run_reload`;
