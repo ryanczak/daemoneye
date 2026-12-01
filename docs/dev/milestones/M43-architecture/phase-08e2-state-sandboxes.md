@@ -1,7 +1,7 @@
 # Phase 08e2 — state-sandboxes: the sandbox maps become `DaemonState.sandboxes`; the statics become test-only
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-30
 **Depends on:** phase 08e (done)
 **Estimated diff:** about ±200 lines across `src/daemon/executor/`,
@@ -361,3 +361,159 @@ The first full-suite run had one failure,
 (`policy_tests.rs:103`); re-run by exact name it passed, and a full
 re-run was clean — it is a scripts-dirHOME race between test binaries,
 not this phase's code (the phase touches no policy or scripts path).
+
+### Update — 2026-12-01 07:12 (complete, server-authored)
+
+**Summary:** Implemented M43 phase 08e2: the three process-wide sandbox statics (`ghost_sandbox::CREATED`, `chat_sandbox::LAST_USED`, `CHAT_SANDBOX_LIFECYCLE`) are now one `SandboxState` held in `DaemonState.sandboxes` (built in `run_daemon`), and the six direct sandbox functions (`is_created`, `ensure_sandbox`, `ensure_ghost_sandbox`, `forget_and_teardown`, `ensure_chat_sandbox`, `reap_idle_in`/`reap_idle_chat_sandboxes`) take `&SandboxState` as their first parameter; the cascade (executor `SessionCtx.sandboxes`, scheduled script jobs, ghost egress/teardown, idle reaper) was threaded per the Facts map. The statics are gone; a single `#[cfg(test)]` shared `SandboxState` behind a `OnceLock` provides the old `created()`/`last_used()`/`lifecycle()` accessors plus `test_sandboxes()`, so no test assertion changed. The red-first test `two_sandbox_states_do_not_share_created` failed to compile first (`error[E0061]: this function takes 1 argument but 2 arguments were supplied`, pasted in the phase log) and now passes. All four gates pass: fmt clean, build clean, clippy `-D warnings` clean, `cargo test` — lib **3298** passed, integration **45**, isolation **13**; the static-gate awk prints `0` and `grep -c 'pub sandboxes:' state.rs` prints `1`, both recorded in the `(evidence)` Update Log entry.
+
+**Notes for review**
+- One file outside the closed list was touched: `src/daemon/server/handlers.rs` — its `status_uptime_comes_from_started_at` test constructs `DaemonState { .. }` literally, so it needed the new `sandboxes` field (the spec's test-fix instruction covers this; noted in the log).
+- `run_script_job` took `#[allow(clippy::too_many_arguments)]` at 8 params: passing `&DaemonState` instead would mean reworking the function body, which this phase doesn't authorise; the reason is recorded in the Update Log.
+- One flake observed on the first full `cargo test` run: `policy_tests.rs` `resolve_command_without_sudo_still_uses_scripts_dir` failed once, then passed by exact name and on a clean full re-run — it's a HOME/scripts-dir race unrelated to this phase's code.
+- Status left at `in-progress`; no `(complete)` entry written — server owns that tail. Commit `91c6bb29`, tree clean.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.98s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+TEST
+is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_boots_in_throwaway_root ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test daemon_webhook_returns_200 ... ok
+test default_server_unchanged ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+
+running 10 tests
+test a_cycle_inside_the_knowledge_unit_is_allowed ... ok
+test a_cycle_in_one_layer_is_a_violation ... ok
+test a_cycle_through_another_module_is_a_violation ... ok
+test a_downward_edge_is_fine ... ok
+test an_upward_edge_is_a_violation ... ok
+test skips_cfg_test_items ... ok
+test extracts_paths_use_groups_and_macro_bodies ... ok
+test every_top_level_module_has_a_layer ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+test every_allowlisted_edge_is_still_a_violation ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.67s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-070561cf21b2a77a)
+kill: (3910507): No such process
+kill: (-3911209): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-8bd32caba60da064)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-689d3f60bb713f9e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f11e8c67dace52d2)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-e4c491d9b34c284f)
+     Running tests/integration.rs (target/debug/deps/integration-4b8140497747dc3e)
+     Running tests/isolation.rs (target/debug/deps/isolation-edbbbe1c5ec17f64)
+     Running tests/layering.rs (target/debug/deps/layering-fee64fa8ceef3747)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-62448b67354428c3)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-aeb2d69deed5a09b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +2 -2
+- `docs/design/m43-daemon-state.md` — +2 -2
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/README.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/phase-08e2-state-sandboxes.md` — +120 -1
+- `src/daemon/executor/bg_shell.rs` — +2 -0
+- `src/daemon/executor/chat_sandbox.rs` — +94 -56
+- `src/daemon/executor/dispatch_background.rs` — +4 -1
+- `src/daemon/executor/dispatch_files.rs` — +1 -0
+- `src/daemon/executor/dispatch_foreground.rs` — +1 -0
+- `src/daemon/executor/dispatch_open_shell.rs` — +1 -0
+- `src/daemon/executor/dispatch_send_input.rs` — +3 -0
+- `src/daemon/executor/ghost_exec.rs` — +4 -0
+- `src/daemon/executor/ghost_exec_helpers.rs` — +2 -0
+- `src/daemon/executor/ghost_sandbox.rs` — +100 -34
+- `src/daemon/executor/mod.rs` — +3 -0
+- `src/daemon/executor/route.rs` — +2 -0
+- `src/daemon/ghost/turn_helpers.rs` — +1 -0
+- `src/daemon/ghost.rs` — +15 -3
+- `src/daemon/scheduled.rs` — +7 -1
+- `src/daemon/scheduled_tests.rs` — +1 -0
+- `src/daemon/server/handlers.rs` — +1 -0
+- `src/daemon/startup.rs` — +1 -0
+- `src/daemon/startup_tasks.rs` — +1 -0
+- `src/daemon/state.rs` — +6 -0
+- `src/daemon/stream/conversation_helpers.rs` — +1 -0
+
+**Commit:** 91c6bb292da76f5699264459d6f3b3ec813dd567
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
