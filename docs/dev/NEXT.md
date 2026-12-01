@@ -9,9 +9,13 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 08c3, state-presence
+**Active phase:** M43 phase 08d, state-runs (a `RunRegistry` `DaemonState`
+field replaces `run::{ACTIVE, DOORS}`, `run::cancel::REGISTRY` and
+`run::pause::PAUSES`; [`m43-daemon-state.md`](../design/m43-daemon-state.md)'s
+08d row), not yet drafted.
+Phase 08c3, state-presence
 ([`phase-08c3-state-presence.md`](milestones/M43-architecture/phase-08c3-state-presence.md)),
-todo.
+is done (approved_first_try).
 Phase 08c2, state-alerts
 ([`phase-08c2-state-alerts.md`](milestones/M43-architecture/phase-08c2-state-alerts.md)),
 is done (escalated: architect takeover after budget_exceeded).

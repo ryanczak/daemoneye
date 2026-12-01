@@ -1,7 +1,7 @@
 # Phase 08c3 — state-presence: daemon code takes the presence registry it is given; `CHAT_PRESENCE` and the `presence_*` free functions become test-only
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-30
 **Depends on:** phase 08c2 (done)
 **Estimated diff:** about ±250 lines, mostly added arguments, across
@@ -486,3 +486,80 @@ kill: (-3476649): No such process
 **Commit:** 958d0924bfb391ea6884907c05270783ee27b9ec
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-30
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none outside the closed list. Every changed file is
+  named by it or is a test site the build named. One reviewer fix: the
+  design note's § 2 table row for kind A was split across two lines
+  ("production use removed in" / "08c3; kept …"). A hard line break inside
+  a GFM table row ends the row, so the table rendered wrong. The review
+  commit joins it back into one line. Nothing else was edited.
+- **Calibration:**
+  - The completion note says `new_for_test_parts` and `test_bus_parts`
+    "could not carry `#[cfg(test)]`" because of "a rustc 1.97
+    incremental-compilation quirk". That reason is wrong. Both helpers
+    are called by non-test `pub` helpers (`new_for_test_with`, and
+    `test_bus` / `test_bus_with_alerts`). Those were already ungated
+    before this phase, because `tests/integration.rs` links the non-test
+    library and calls them. A non-test build therefore needs the new
+    helpers too. The outcome is right and matches its siblings, and the
+    spec never asked for the gate. Treat the executor's compiler
+    explanations as claims to check, not facts.
+  - One test comment is now slightly stale. `away_digest.rs` ~l.650 says
+    "The presence map is process-global". The test under it now passes a
+    fresh `PresenceRegistry::new()`. This is a nit, left alone because
+    the spec allowed no new or changed comments.
+
+Reviewer checks (independent, on HEAD ca0fb9ec):
+- **Gates:** `cargo fmt --all -- --check` clean. `cargo build` and
+  `cargo clippy --all-targets --all-features -- -D warnings` finished
+  clean. `cargo test` under `prlimit --as=24000000000`: lib `3294 passed;
+  0 failed; 10 ignored`, integration `45 passed; 2 ignored`, isolation
+  `13 passed; 1 ignored`, layering `10 passed`. No failures, and no flake
+  re-run was needed. Acceptance grep 1 printed `8`; grep 2 printed
+  nothing (exit 1). `CHAT_PRESENCE` is also `#[cfg(test)]`.
+- **Flake loop:** `cargo test --lib server::chat_presence` ×30 gave
+  `30 test result: ok. 20 passed; 0 failed; …` every time.
+- **One registry.** In a throwaway worktree at 958d0924, I took `Default`
+  off `PresenceRegistry`'s derive and marked `PresenceRegistry::new`
+  `#[deprecated]`. A non-test `cargo build` then listed exactly four
+  callers:
+  - `startup.rs:377`;
+  - `notice_sinks.rs:313` and `:329` (`test_bus`, `test_bus_with_alerts`);
+  - `state.rs:82` (`new_for_test_with`).
+
+  I then also deprecated `new_for_test*` and `test_bus*`. Their only
+  callers were each other, so no production code calls a test helper.
+  So production constructs exactly one `PresenceRegistry`. `run_daemon`
+  builds it before `register_default_sinks` and gives that call a clone.
+  The history, alert-registry and chat-notice sinks each capture their
+  own clone. `run_daemon` then moves the original into the only
+  production `DaemonState::new` (`startup.rs:394`). Every other path
+  reads `state.presence` from that one `Arc<DaemonState>`: attach/detach,
+  the away digest, `close_after_detach`, `reap_idle_shells` and
+  `cleanup_pass`.
+- **Tests not vacuous:**
+  - Every attach-driving test state reads presence through the same
+    registry its attach registers on: `chat_presence.rs` (`drive` plus
+    the two direct states), `process.rs` `drive_presence` and
+    `scheduled_tests.rs` `drive_sched_presence` are on
+    `global_presence().clone()`. The integration tests read
+    `state.presence` from a kept clone.
+  - `scheduled_job_result_is_pushed_to_attached_clients` uses
+    `test_bus_parts(…, global_presence().clone(), …)`.
+  - The only other test that mixes `test_bus` with sessions,
+    `publish_ghost_event_reaches_every_session`, asserts on resident
+    sessions only.
+  - The away-digest tests switched to a fresh registry register nothing.
+    The `None` they assert now comes from the window logic alone, which
+    is stricter than before.
+  - The diff changes no assertion and adds no timeout, sleep or retry.
+    It adds no comment beyond the rewritten presence doc comments and
+    the two new helpers' docs, and no `unwrap`/`expect`/`panic!`/`unsafe`
+    in production.
+  - `new_for_test_creates_isolated_state_instances` is unchanged, and
+    `tests/layering_allowlist.txt` is untouched.
