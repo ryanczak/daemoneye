@@ -1,7 +1,7 @@
 # Phase 09e2 — shell-sbx: the pure `sbx` helpers move to `shell::sbx`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-01
 **Depends on:** phase 09e (done)
 **Estimated diff:** about ±80 lines, plus one whole-file move
@@ -372,3 +372,17 @@ kill: (-130145): No such process
 **Commit:** 1ddf0c57f68cae5915bb6d72a5a971667fdc42c9
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-01
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Gates (independent re-run, f70f6e81):** `cargo fmt --all -- --check` exit 0; `cargo build` exit 0; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` (under `prlimit --as=24000000000`) green — lib `3299 passed; 0 failed; 10 ignored`, main 2, bug_tracker 6, doc_truth 19, hygiene 16, integration `45 passed; 2 ignored`, isolation `14 passed; 1 ignored`, layering 10, lock_invariant 8, tmux_read_only 8.
+- **Move verified:** `git show 95bf6bc2:src/daemon/executor/sbx.rs` with l.358–395 (both daemon fns, their doc comments and the blank after) and l.698–701 (the `mod tests` declaration) removed is `cmp`-identical to `src/shell/sbx.rs` (659 lines). No intra-doc link was re-pointed; `shell/sbx.rs` names neither daemon fn. The remnant's two fns are byte-identical to l.358–375 / l.377–394 (order swapped, `script_invocation` first), behind `pub use crate::shell::sbx::*;`, with the `mod tests` declaration unchanged.
+- **Old paths:** the daemon callers still use `crate::daemon::executor::sbx::{sandbox_name, SandboxKind, egress_event, egress_summary, staged_script_command, describe_unavailable, script_invocation, NetworkPlan, …}` and compile; `sbx_tests.rs` resolves the rest through `use super::*`.
+- **Tests:** `git diff 95bf6bc2 HEAD --stat -- '*_tests.rs'` is empty; the `src/shell/*.rs` hunks are all outside their inline test modules.
+- **Layering:** only `edge shell daemon` and its emptied `# 09e` header + blank removed, nothing added. `grep -rn 'crate::daemon' src/shell/` prints nothing at all, test files included.
+- **Files:** all 12 on the closed list. Every added `//` line in the code diff is a moved doc line; no `unwrap`/`expect`/`panic!`/`unsafe`/`#[allow]` added.
+- **Scope deviations:** none.
+- **Calibration:** a nit. The evidence entry says the unfiltered `crate::daemon` grep saw `sbx_backend.rs`'s test module and the `*_tests.rs` files. It sees nothing, so that was prose, not output. The result is correct.
