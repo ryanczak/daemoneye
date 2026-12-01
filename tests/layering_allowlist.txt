@@ -14,15 +14,11 @@
 
 # 09f — storage knots (and the same-layer cycles that close through `daemon`)
 edge agents runbook
-edge bus daemon
-edge cost daemon
-edge ipc bus
 edge manifest memory
 edge manifest runbook
 edge manifest scripts
 edge memory agents
 edge memory daemon
-edge search daemon
 edge search memory
 edge session_store memory
 

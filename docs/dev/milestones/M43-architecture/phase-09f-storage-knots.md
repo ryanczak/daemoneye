@@ -1,7 +1,7 @@
 # Phase 09f — storage-knots: the session lock guard, `archive_file` and the spend ledger move below `daemon`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-01
 **Depends on:** phase 09e2 (done)
 **Estimated diff:** about ±120 lines, plus one whole-file move
@@ -195,3 +195,96 @@ the Facts give every site.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-01 14:56 (started)
+
+Work on phase 09f has begun: status flipped to in-progress.
+
+Task breakdown:
+
+1. Break down — write this task list. (done)
+2. Implement — the three moves in "How to work" order:
+   a. `git mv src/daemon/spend.rs src/cost/spend.rs`; `cost.rs` gets `pub mod spend;`; `daemon/mod.rs` aliases `pub use crate::cost::spend;`; the five `crate::daemon::utils` code paths in `spend.rs` become `crate::events::…`; `cost.rs` field/test paths follow. `cargo build`.
+   b. Move the lock guard (`SESSIONS_LOCK_DEPTH` thread_local, `SessionsLockDepth`, `sessions_lock_held`) to `src/util.rs` as `pub(crate)`; `daemon/session.rs` imports and re-exports; `bus/mod.rs` calls `crate::util::sessions_lock_held()`. `cargo build`.
+   c. Move `archive_file` to `src/config/load.rs` beside `sessions_dir`; `daemon/session.rs` re-exports; `search.rs` calls `crate::config::archive_file`. `cargo build`.
+   d. Run the layering gate; delete exactly the lines it names.
+   e. Docs (CLAUDE.md grep found nothing to change).
+3. Meet the acceptance criteria — run each once on the final tree.
+4. Capture the evidence — four gates in four separate calls, pasted into an `(evidence)` entry.
+
+### Update — 2026-12-01 15:04 (evidence)
+
+Acceptance criteria, each run once on the final tree:
+
+```
+$ grep -cE '^edge (bus|cost|search) daemon$' tests/layering_allowlist.txt
+0
+```
+
+```
+$ test -f src/cost/spend.rs && ! test -f src/daemon/spend.rs && echo moved
+moved
+```
+
+```
+$ grep -n 'crate::daemon' src/bus/mod.rs src/search.rs src/cost.rs src/cost/spend.rs
+src/bus/mod.rs:371:    use crate::daemon::session::{SessionStore, with_sessions};
+src/cost/spend.rs:10://! midnight to now via [`crate::daemon::utils::sum_cost_between`], so a
+src/cost/spend.rs:86:/// [`sum_cost_between`](crate::daemon::utils::sum_cost_between) reads.
+src/cost/spend.rs:157:/// [`crate::daemon::run_daemon`] and held in `DaemonState.spend`; every
+src/cost/spend.rs:190:    /// Gotcha honoured by the callers: [`crate::daemon::utils::log_event`]
+```
+
+Classification: `src/bus/mod.rs:371` is inside the `#[cfg(test)] mod tests`
+block (test code, skipped by the gate); the four `src/cost/spend.rs` lines are
+all `//!`/`///` doc links the spec says to leave.
+
+Gate output that named the deleted allowlist lines (run mid-phase, before the
+deletion):
+
+```
+4 stale allowlist entries (shrink them; never add a line):
+edge bus daemon    # not a violation today: remove it
+edge cost daemon    # not a violation today: remove it
+edge ipc bus    # not a violation today: remove it
+edge search daemon    # not a violation today: remove it
+```
+
+All four lines were deleted; no line was added.
+
+The four gates, in four separate tool calls:
+
+```
+$ cargo fmt --all -- --check
+(no output, exit 0)
+```
+
+```
+$ cargo build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+```
+
+```
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 25.83s
+```
+
+```
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3299 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.02s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.45s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Lib count 3299 (unchanged), integration 45, isolation 14, layering 10 — all as
+pinned. No failures, no re-run needed.

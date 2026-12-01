@@ -28,7 +28,7 @@ pub mod scheduled;
 pub mod server;
 pub mod session;
 pub mod situational;
-pub mod spend;
+pub use crate::cost::spend;
 mod startup;
 pub mod state;
 pub use crate::metrics as stats;

@@ -508,7 +508,7 @@ fn search_turns_fts(query: &str, results: &mut Vec<SearchResult>) {
             break;
         }
 
-        let archive_path = crate::daemon::session::archive_file(&hit.session_id);
+        let archive_path = crate::config::archive_file(&hit.session_id);
         let line = crate::memory::index::read_line_at_offset(&archive_path, hit.offset as u64);
         if line.is_empty() {
             log::warn!(

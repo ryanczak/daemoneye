@@ -251,7 +251,7 @@ impl Bus {
     /// it cannot run under a lock another thread already holds.
     pub fn publish(&self, notice: Notice) -> Arc<Notice> {
         assert!(
-            !crate::daemon::session::sessions_lock_held(),
+            !crate::util::sessions_lock_held(),
             "publish while holding the SessionStore: the inline history sink \
              takes that lock, so this deadlocks the daemon. Collect what you \
              need inside the with_sessions closure and publish after it \

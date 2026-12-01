@@ -3,6 +3,8 @@ use crate::config::Pricing;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+pub mod spend;
+
 /// Per-call cost breakdown in USD.
 ///
 /// Each field represents the cost contribution of one token bucket
@@ -130,7 +132,7 @@ pub struct CostCall<'a> {
     /// When the call completed.
     pub now: DateTime<Utc>,
     /// The spend ledger the call's cost is recorded against.
-    pub spend: &'a crate::daemon::spend::SpendLedger,
+    pub spend: &'a crate::cost::spend::SpendLedger,
 }
 
 pub fn emit_cost(call: CostCall<'_>) -> CostRecord {
@@ -457,7 +459,7 @@ mod tests {
 #[cfg(test)]
 mod emit_tests {
     use super::*;
-    use crate::daemon::spend;
+    use crate::cost::spend;
 
     fn model_entry() -> crate::config::ModelEntry {
         crate::config::ModelEntry {

@@ -224,12 +224,7 @@ pub fn read_session_meta(id: &str) -> Option<SessionMeta> {
     }
 }
 
-/// Path to the append-only archive of every message this session has
-/// exchanged. NEVER rewritten or truncated by any code path — retention
-/// (config `[sessions] archive_retention_days`) deletes whole files only.
-pub fn archive_file(id: &str) -> std::path::PathBuf {
-    crate::config::sessions_dir().join(format!("{}.archive.jsonl", id))
-}
+pub use crate::config::archive_file;
 
 /// Rewrite the entire session file with the current message history.
 /// Used after a compaction pass, when old entries have been dropped.
@@ -513,46 +508,10 @@ pub fn take_turn_snapshot(sessions: &SessionStore, id: &str) -> Option<(Vec<Mess
     })
 }
 
-thread_local! {
-    /// Depth of the current thread's `with_sessions` nesting. Only ever 0 or 1
-    /// in correct code.
-    static SESSIONS_LOCK_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-
-/// RAII depth counter for `with_sessions`. Decrements on drop, so the count is
-/// correct even when the closure panics — otherwise one panicking test would
-/// poison the counter for every later test on the same thread.
-struct SessionsLockDepth;
-
-impl SessionsLockDepth {
-    fn enter() -> Self {
-        SESSIONS_LOCK_DEPTH.with(|d| {
-            assert_eq!(
-                d.get(),
-                0,
-                "re-entrant SessionStore lock: with_sessions() called while this \
-                 thread already holds the store. std::sync::Mutex is not reentrant \
-                 — this would deadlock the whole daemon. Collect what you need \
-                 inside the outer closure and use it after it returns. See \
-                 docs/design/daemon-stalls.md § 1.5c."
-            );
-            d.set(1);
-        });
-        Self
-    }
-}
-
-impl Drop for SessionsLockDepth {
-    fn drop(&mut self) {
-        SESSIONS_LOCK_DEPTH.with(|d| d.set(0));
-    }
-}
-
-/// True when this thread is inside a `with_sessions` closure — i.e. holds the
-/// `SessionStore` lock. `Bus::publish` refuses to run in that state.
-pub(crate) fn sessions_lock_held() -> bool {
-    SESSIONS_LOCK_DEPTH.with(std::cell::Cell::get) > 0
-}
+#[cfg(test)]
+use crate::util::SESSIONS_LOCK_DEPTH;
+use crate::util::SessionsLockDepth;
+pub(crate) use crate::util::sessions_lock_held;
 
 /// Run `f` with exclusive access to the session map.
 ///

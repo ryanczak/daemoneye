@@ -146,7 +146,7 @@ fn first_instant_of_local_day<Tz: TimeZone>(now: &DateTime<Tz>) -> DateTime<Tz> 
 /// at a day transition.
 fn seed_from_events(now: DateTime<Local>) -> Ledger {
     let (from, to) = local_day_bounds(now);
-    let summary = crate::daemon::utils::sum_cost_between(from, to);
+    let summary = crate::events::sum_cost_between(from, to);
     Ledger {
         day: now.date_naive(),
         total: summary.total_cost_usd,
@@ -236,7 +236,7 @@ impl SpendLedger {
                     "spent_usd": spent,
                     "cap_usd": cap,
                 });
-                crate::daemon::utils::log_event("budget_refused", fields);
+                crate::events::log_event("budget_refused", fields);
                 Err(message)
             }
         }

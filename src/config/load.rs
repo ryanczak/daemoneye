@@ -89,6 +89,13 @@ pub fn sessions_dir() -> PathBuf {
     var_log_dir().join("sessions")
 }
 
+/// Path to the append-only archive of every message this session has
+/// exchanged. NEVER rewritten or truncated by any code path — retention
+/// (config `[sessions] archive_retention_days`) deletes whole files only.
+pub fn archive_file(id: &str) -> PathBuf {
+    sessions_dir().join(format!("{}.archive.jsonl", id))
+}
+
 /// Directory where per-run turn logs are stored: `~/.daemoneye/var/log/runs/`.
 /// One `<run-id>.jsonl` file per run.
 pub fn runs_dir() -> PathBuf {
