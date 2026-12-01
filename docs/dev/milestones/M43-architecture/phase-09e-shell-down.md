@@ -1,7 +1,7 @@
 # Phase 09e — shell-down: the instance lock, the peer check, `PromptKind` and `ansi` move below `shell`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-01
 **Depends on:** phase 09d (done)
 **Estimated diff:** about ±150 lines, plus two whole-file moves
@@ -418,3 +418,19 @@ kill: (-79224): No such process
 **Commit:** 42d0a9525f6db8a6e31aa5d9fe4c0a3e10d2ae24
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-01
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Gates (independent re-run, 76533cf5):** `cargo fmt --all -- --check` exit 0; `cargo build` exit 0; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` (under `prlimit --as=24000000000`) green — lib `3299 passed; 0 failed; 10 ignored`, main 2, bug_tracker 6, doc_truth 19, hygiene 16, integration `45 passed; 2 ignored`, isolation `14 passed; 1 ignored`, layering 10, lock_invariant 8, tmux_read_only 8.
+- **Moves verified:** `src/daemon/instance.rs → src/instance.rs` and `src/shell/ansi.rs → src/process/ansi.rs` are R100; `src/ipc/peer.rs` is byte-identical to `daemon/server/mod.rs` l.31–92 at `b50b13ac` (section header, doc comments, both `// SAFETY:` comments); `src/shell/prompt_kind.rs` is byte-identical to `sudo.rs` l.431–450.
+- **unsafe:** `src/ipc/peer.rs:2`, `src/daemon/server/mod.rs:0` (was 2); the only `+…unsafe` lines in the code diff are the two moved blocks.
+- **Old paths (probe, throwaway worktree):** `crate::daemon::instance::{InstanceLock, AcquireError}`, `crate::daemon::server::check_peer_identity`, `crate::daemon::utils::PromptKind` (same type as `crate::shell::PromptKind`) resolve. `crate::shell::ansi` does not (see deviation 2).
+- **Layering:** only `edge process shell` removed; `edge shell daemon` stays for 09e2; `LAYERS` gains only `"instance"`.
+- **Scope deviations:**
+  1. `src/shell/registry_tests.rs` and `src/shell/session_tests.rs` were edited (off the closed list, against Required behaviour 3). The cause was the architect's spec: the acceptance grep over `src/shell/` included test files. Audit: `#[test]` counts 51→51 and 33→33, with the same fn names and assert counts (120/120, 76/76). With `crate::daemon::instance::` → `crate::instance::` substituted and whitespace removed, the files are identical to `b50b13ac`. The edits are path changes plus rustfmt reflow only. The executor did not log the deviation before editing.
+  2. Fact 4's `pub(crate) use crate::process::ansi;` alias in `shell/mod.rs` was not added. The line was deleted, and the server summary says it was added, which is wrong. Probe: adding it gives `warning: unused import: crate::process::ansi`, because `crate::shell::ansi` was crate-private and has no users once `process.rs` calls `ansi::` locally. Under `-D warnings` it cannot exist, so the alias was a spec flaw, and no public path broke.
+  3. `peer_euid`'s re-export in `daemon/server/mod.rs` is `#[cfg(test)]`-gated (`cfg(not(test))` / `cfg(test)` pair), as the How-to-work note authorized.
+- **Calibration:** (a) An acceptance grep over a directory must exclude `*_tests.rs`, or it must list those files on the closed list. Otherwise it contradicts a "no test changes" rule. (b) A Fact that adds a re-export for an alias nobody uses fails the `-D warnings` gate. At drafting, grep for the alias's users and drop the re-export when there are none. (c) The executor's notes claimed things that were not in the Update Log: that the mis-edits were recorded, and that the ansi re-export exists. Read the diff, not the summary. (d) Nits, not bounced: in `sudo.rs`, the enum's first doc line (`/// What a chunk of shell output is asking for, if anything.`) was left behind on the `pub use` re-export. In `daemon/mod.rs`, `pub use crate::instance;` sits in the middle of the `pub mod` list after a blank line.
