@@ -392,7 +392,7 @@ pub async fn spawn_sbx_host(
             sandbox_sidecar_path(&dir, id.as_str()).display()
         )
     })?;
-    let argv = crate::daemon::executor::sbx::tagged_shell_exec_args(sandbox, id.as_str());
+    let argv = crate::shell::sbx::tagged_shell_exec_args(sandbox, id.as_str());
     if let Err(e) = launch::spawn_detached(id.as_str(), &program, &argv, rows, cols).await {
         let _ = std::fs::remove_file(sandbox_sidecar_path(&dir, id.as_str()));
         return Err(e);

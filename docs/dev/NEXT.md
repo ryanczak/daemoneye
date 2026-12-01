@@ -11,7 +11,7 @@ M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
 **Active phase:** M43 phase 09e2, shell-sbx
 ([`phase-09e2-shell-sbx.md`](milestones/M43-architecture/phase-09e2-shell-sbx.md)),
-todo.
+in-progress.
 Phase 09e, shell-down
 ([`phase-09e-shell-down.md`](milestones/M43-architecture/phase-09e-shell-down.md)),
 is done (approved_first_try).

@@ -635,7 +635,7 @@ pub fn read_sandbox_sidecar(dir: &Path, id: &str) -> SandboxSidecar {
         Err(_) => SandboxSidecar::Invalid,
         Ok(content) => {
             let trimmed = content.trim();
-            if crate::daemon::executor::sbx::is_daemon_sandbox(trimmed) {
+            if crate::shell::sbx::is_daemon_sandbox(trimmed) {
                 SandboxSidecar::Sandbox(trimmed.to_string())
             } else {
                 SandboxSidecar::Invalid

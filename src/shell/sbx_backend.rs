@@ -10,9 +10,9 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use tokio::sync::broadcast;
 
-use crate::daemon::executor::sbx::{SbxTarget, VmOp, parse_vm_find, vm_op_outcome, vm_signal_args};
 use crate::shell::host::ShellBackend;
 use crate::shell::proto::{ShellResponse, ShellSignal, ShellState};
+use crate::shell::sbx::{SbxTarget, VmOp, parse_vm_find, vm_op_outcome, vm_signal_args};
 
 /// The result of one `sbx` invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,13 +47,13 @@ impl<B: ShellBackend> SbxBackend<B> {
     /// `Failed` carries the `sbx` detail verbatim.
     fn op_result(&self, run: &VmRun) -> anyhow::Result<()> {
         match vm_op_outcome(run.code, &run.stdout, &run.stderr) {
-            crate::daemon::executor::sbx::VmOpOutcome::Done => Ok(()),
-            crate::daemon::executor::sbx::VmOpOutcome::NoShell => anyhow::bail!(
+            crate::shell::sbx::VmOpOutcome::Done => Ok(()),
+            crate::shell::sbx::VmOpOutcome::NoShell => anyhow::bail!(
                 "no shell tagged {} in sandbox {}",
                 self.target.tag,
                 self.target.sandbox
             ),
-            crate::daemon::executor::sbx::VmOpOutcome::Failed(m) => anyhow::bail!(
+            crate::shell::sbx::VmOpOutcome::Failed(m) => anyhow::bail!(
                 "vm op for tagged shell {} in sandbox {}: {m}",
                 self.target.tag,
                 self.target.sandbox
@@ -113,7 +113,7 @@ impl<B: ShellBackend> ShellBackend for SbxBackend<B> {
             Some(s) if s.has_foreground_job() => ShellState::Running,
             Some(_) => ShellState::Idle,
             None => match vm_op_outcome(run.code, &run.stdout, &run.stderr) {
-                crate::daemon::executor::sbx::VmOpOutcome::NoShell => ShellState::Exited,
+                crate::shell::sbx::VmOpOutcome::NoShell => ShellState::Exited,
                 other => {
                     log::warn!(
                         "shell host: vm status probe for tagged shell {} in sandbox {}: {other:?}; reporting the host's own view",

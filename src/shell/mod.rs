@@ -17,6 +17,7 @@ mod proto;
 mod pty;
 mod registry;
 mod registry_sweep;
+pub mod sbx;
 mod sbx_backend;
 mod screen;
 mod session;

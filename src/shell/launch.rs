@@ -101,7 +101,7 @@ pub async fn run_host(id: &str, shell: &str, args: &[String], rows: u16, cols: u
         now,
     )?;
     let listener = crate::shell::host::bind(&socket_path(id)).await?;
-    match crate::daemon::executor::sbx::sbx_target_from_host(shell, args) {
+    match crate::shell::sbx::sbx_target_from_host(shell, args) {
         Some(target) => {
             let sbx = Arc::new(crate::shell::SbxBackend::new(
                 backend,

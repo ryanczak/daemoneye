@@ -12,9 +12,6 @@
 
 # 09b — leaf inversions
 
-# 09e — shell below daemon
-edge shell daemon
-
 # 09f — storage knots (and the same-layer cycles that close through `daemon`)
 edge agents runbook
 edge bus daemon

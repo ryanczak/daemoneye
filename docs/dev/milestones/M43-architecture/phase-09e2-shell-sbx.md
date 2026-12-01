@@ -177,3 +177,57 @@ Work has begun on phase 09e2.
 4. `cargo test --test layering`, delete the `edge shell daemon` allowlist line.
 5. Docs: CLAUDE.md Key-files row, milestone README 09e2 row, NEXT.md, this doc's Update Log.
 6. Acceptance criteria greps + four gates, evidence entry, fmt, commit.
+
+### Update — 2026-12-01 14:55 (evidence)
+
+Acceptance-criterion commands, run once each on the final tree:
+
+```
+$ grep -c '^edge shell daemon$' tests/layering_allowlist.txt
+0
+
+$ grep -rn 'crate::daemon' src/shell/ | grep -v _tests
+(no output — exit 1, no matches outside test modules; sbx_backend.rs's
+`#[cfg(test)] mod tests` and every other `*_tests.rs` file were the only
+lines the unfiltered grep saw)
+
+$ grep -c 'fn script_invocation\|fn canonicalize_scripts_dir_path' src/daemon/executor/sbx.rs
+2
+$ grep -c 'fn script_invocation\|fn canonicalize_scripts_dir_path' src/shell/sbx.rs
+0
+```
+
+Four gates, four separate calls:
+
+```
+$ cargo fmt --all -- --check
+FMT_OK   (exit 0, no output)
+
+$ cargo build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+   (exit 0; full compile finished clean earlier in the phase, zero warnings)
+
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 27.72s
+
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3299 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 138.82s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.44s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.23s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.42s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.67s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Lib 3299 (unchanged from 09e), integration 45, isolation 14, layering 10 —
+all as required; no failures, no panics, no root-prompt test flake.
+`cargo test --test layering` mid-phase named exactly one stale entry
+(`edge shell daemon`); it was deleted together with the now-empty
+`# 09e` header block. No test file was edited.
