@@ -9,7 +9,9 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 09d, metrics, not yet drafted.
+**Active phase:** M43 phase 09d, metrics
+([`phase-09d-metrics.md`](milestones/M43-architecture/phase-09d-metrics.md)),
+todo (PE decision D8, 2026-12-01).
 Phase 09c, events
 ([`phase-09c-events.md`](milestones/M43-architecture/phase-09c-events.md)),
 is done (escalated: bounced once on
