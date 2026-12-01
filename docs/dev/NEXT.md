@@ -9,9 +9,10 @@ M42 Performance & concurrency
 `2.14.0`, pushed.
 M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
-**Active phase:** M43 phase 08d2, state-runs
+**Active phase:** M43 phase 08e, state-spend-sandboxes, not yet drafted.
+Phase 08d2, state-runs
 ([`phase-08d2-state-runs.md`](milestones/M43-architecture/phase-08d2-state-runs.md)),
-in-progress.
+is done (approved_first_try).
 Phase 08d, run-registry
 ([`phase-08d-run-registry.md`](milestones/M43-architecture/phase-08d-run-registry.md)),
 is done (escalated: bounced once on

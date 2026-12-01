@@ -1,7 +1,7 @@
 # Phase 08d2 — state-runs: the daemon uses `state.runs`; the `RunRegistry` global and the run free functions become test-only
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-30
 **Depends on:** phase 08d (done)
 **Estimated diff:** about ±150 lines across `src/daemon/ghost.rs`,
@@ -443,3 +443,43 @@ kill: (-3647044): No such process
 **Commit:** f8d3834b74b7dc08716229323bd874d130a52cbd
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-11-30
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** two test-only free functions changed signature
+  outside the Facts ("same name and arguments"): `take_cancel_door` now
+  takes `&RunRegistry` and `watch_stop_sentinel` takes a `RunRegistry` by
+  value, so their doc comments' "delegate to the shared test registry" is
+  inaccurate (they use the registry passed in). The Update Log's stated
+  reason ("its three test callers each hold an owned registry") is wrong:
+  every caller passes `global()` / `global().clone()`, so behaviour is
+  unchanged. `global()`'s doc comment moved onto the `GLOBAL` static
+  rather than being rewritten in place. All three are test-only; not
+  bounced.
+- **Calibration:** none
+
+**Reviewer re-runs (independent, 2026-11-30):** `cargo fmt --all --
+--check` exit 0; `cargo build` exit 0; `cargo clippy --all-targets
+--all-features -- -D warnings` exit 0; `cargo test` lib 3295 passed / 10
+ignored, integration 45 / 2 ignored, isolation 13 / 1 ignored, every other
+binary ok, no failures. `cargo test --lib -- run:: ghost:: stream::` 20
+times: `20 test result: ok. 245 passed; 0 failed`. Both acceptance greps
+as specified (`1`; no output).
+
+**One-registry probe:** in a throwaway worktree, `RunRegistry`'s
+`Default` derive was made test-only with a `#[deprecated]` inherent
+`default()` for non-test builds, and `DaemonState::new` plus the three
+`new_for_test*` constructors were marked deprecated outside `cfg(test)`.
+A non-test `cargo build` warned only at `startup.rs:395`
+(`DaemonState::new`), `startup.rs:403` (`RunRegistry::default`) and the
+`new_for_test*` chain inside `state.rs` itself: production builds one
+`DaemonState` and one `RunRegistry`, and `RunMaps` is `pub(super)`. The
+chat turn (`conversation.rs`: register, watcher clone, active),
+`handle_turn_cancelled`'s `cancel_stage`, `Request::Cancel`, the shell
+input/signal handlers, and the ghost path (`trigger_ghost_turn` registers
+on `state.runs`, the watcher spawns on its clone, `do_ghost_turn` gets the
+same `state` and passes `&state.runs` to `prepare_ghost_turn_step`, and
+`cancel_stage` reads `daemon_state.runs`) all reach that instance.
