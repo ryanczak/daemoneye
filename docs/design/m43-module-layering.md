@@ -7,6 +7,17 @@
 - D4 (a): `memory`, `runbook` and `scripts` form one knowledge unit;
 - D5: `cli → daemon` is out of M43, and a new ledger row tracks it;
 - D6: 09a first, then 08a–08e, then 09b–09g.
+- D7 (2026-12-01, found while drafting 09c): the event log cannot sit at
+  L0 as a pure move. It masks through `ai` (L1), takes its paths from
+  `config` (L3), and hands every event to the memory index (L4). The PE
+  chose:
+  - the HOME-derived event paths move to a new L0 module, `paths`, which
+    `config` re-exports;
+  - `events` sits at **L1**, beside `ai`;
+  - the index step goes through a one-slot sink that `main` installs.
+  The sink is the one callback-shaped exception to "every fix is a move".
+  It replaces a slot that already existed: `log_event` read the installed
+  `IndexWriter`.
 
 **Drafted:** 2026-11-30, against `e46c61e0`.
 **Ledger:** A1, "20 bidirectional module cycles; `daemon` as utility
@@ -68,8 +79,8 @@ never above. Layers are listed bottom up.
 
 | Layer | Modules | Notes |
 |---|---|---|
-| **L0 foundation** | `util`, `header`, `host`, `process`, **new** `events` (the event log, moved out of `daemon::utils`), **new** `metrics` (the counters, if 08 decision D4 is (a)), `instance` (the `InstanceLock`, out of `daemon`) | No crate imports above L0. `process` takes `ansi` down with it, or `ansi` moves into `util` |
-| **L1** | `ai` | Already true today |
+| **L0 foundation** | `util`, `header`, `host`, `process`, **new** `paths` (the HOME-derived event paths, D7), **new** `metrics` (the counters, if 08 decision D4 is (a)), `instance` (the `InstanceLock`, out of `daemon`) | No crate imports above L0. `process` takes `ansi` down with it, or `ansi` moves into `util` |
+| **L1** | `ai`, **new** `events` (the event log, moved out of `daemon::utils`; D7) | `events` masks through `ai`. The memory index is reached through the sink `main` installs |
 | **L2** | `bus`, `ipc` | `bus` needs `ai::mask_sensitive` (L1). `ipc` carries bus types |
 | **L3** | `config` | It uses `ai`, `bus` and `host` types, so it sits above them |
 | **L4 domain and storage** | `agents`, `memory`, `runbook`, `scripts`, `scheduler`, `search`, `session_store`, `cost`, `shell`, `manifest`, `sys_context` | Within L4, the rule is "no cycles", not a strict order (D2) |
@@ -91,7 +102,7 @@ it. None is a trait or a callback, apart from one alternative in D4.
 | `agents → daemon` | `RunResult` moves down, to `agents::mailbox` or `ipc_types` |
 | `ipc ↔ agents` | `ToolPolicy`, a data type with `permits()`, moves to `ipc_types` |
 | `session_store → daemon` | `apply_capped_tail` moves to `session_store` |
-| `search / memory / bus / cost / scheduler / webhook → daemon::utils` (event log) | The event log becomes `crate::events` (L0). `daemon::utils` re-exports it, so the ~66 daemon call sites do not change |
+| `search / memory / bus / cost / scheduler / webhook → daemon::utils` (event log) | The event log becomes `crate::events` (L1, D7), with its paths in `crate::paths` (L0) and the index step behind an installed sink. `daemon::utils` re-exports it, so the ~66 daemon call sites do not change |
 | `memory / scripts / runbook / scheduler → daemon::stats` | The counters become `crate::metrics` (L0), per 08 D4 (a). `daemon::stats` re-exports them |
 | `search → daemon::session::archive_file` | The path constructor moves to `config::load` |
 | `memory → daemon::context::epochs::read_epochs` | The epoch file reader (`read_epochs` and its record type) moves to `memory`, as storage. `daemon::context` keeps the logic that builds epochs, and calls down. Its 21 daemon uses keep a re-export |

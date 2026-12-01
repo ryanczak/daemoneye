@@ -1,0 +1,276 @@
+# Phase 09c — events: the event log becomes `crate::events` (L1), its paths `crate::paths` (L0)
+
+**Milestone:** M43 — Architecture & debt
+**Status:** todo
+**Drafted:** 2026-12-01
+**Depends on:** phase 09b3 (done)
+**Estimated diff:** about ±550 lines, mostly moved
+**Tags:** language=rust, kind=refactor, size=m
+
+## Goal
+
+Ledger row A1. This is the design note's 09c row
+([`docs/design/m43-module-layering.md`](../../../design/m43-module-layering.md)),
+as amended by **PE decision D7 (2026-12-01)**:
+- the event log moves out of `daemon::utils` into a new module,
+  `crate::events`, at **L1**, beside `ai`;
+- its HOME-derived paths move to a new L0 module, `crate::paths`;
+- the one step that reaches up to the memory index goes through a
+  one-slot **sink** that `main` installs.
+
+`bus`, `cost`, `scheduler`, `search` and `memory` then stop reaching into
+`daemon` for the event log. Every old path keeps working through
+re-exports, and behaviour is unchanged: every event is still written,
+masked and indexed exactly as today.
+
+## Facts (pre-verified 2026-12-01 — do not re-derive)
+
+**Today.** `src/daemon/utils/event_log.rs` (`daemon::utils` glob
+re-exports it) holds:
+- `log_event`, `log_event_via`, `log_shell_command` and `log_command`;
+- `CostSummary`;
+- the segment readers: `segment_date_from_path` (private),
+  `event_segment_paths_between`, `for_each_event_between` and
+  `sum_cost_between`;
+- `sweep_event_segments`;
+- `#[path = "event_log_tests.rs"] mod tests;`, 821 lines.
+
+Its only references above L1:
+- `crate::config::{current_event_segment_path, events_path, events_dir}`;
+- `crate::config::memory_index_path`, used only to build the index job;
+- `crate::memory::index::{installed_index_writer, IndexWriter, IndexJob::Event}`,
+  in `log_event` and `log_event_via`;
+- `crate::memory::index::remove_event_segment`, in `sweep_event_segments`.
+
+`crate::ai::mask_json_value` (L1) and `crate::util::json_to_readable`
+(L0) are fine where they are. `ai` never calls the event log.
+
+**1. `crate::paths` (new, L0), `src/paths.rs`.** These move there from
+`src/config/load.rs`, with their doc comments, byte for byte:
+- `config_dir` and its private helper `dirs_next`;
+- `var_log_dir`, `events_path`, `events_dir` and
+  `current_event_segment_path`.
+
+`config/load.rs` re-exports them with
+`pub use crate::paths::{config_dir, current_event_segment_path, events_dir, events_path, var_log_dir};`,
+so every `crate::config::…` path and every `super::config_dir()` in
+`config` keeps working. They depend only on `std` and `chrono`.
+
+**2. `crate::events` (new, L1), `src/events.rs`.**
+- Everything in `event_log.rs` moves there except `sweep_event_segments`
+  and the `mod tests` declaration.
+- Path calls become `crate::paths::…`.
+- `segment_date_from_path` becomes `pub(crate)`, because the sweep that
+  stays behind uses it.
+- `daemon/utils/event_log.rs` keeps:
+  - `pub use crate::events::*;`
+  - `sweep_event_segments` (daemon maintenance; it calls `memory`);
+  - its `mod tests`, so `event_log_tests.rs` stays put and **unchanged**.
+
+  `daemon/utils/mod.rs` does not change.
+
+**3. The index sink.** This replaces `log_event`'s read of
+`memory::index::installed_index_writer()`.
+- In `events`:
+  - `pub struct EventIndexEntry { pub segment: String, pub offset: u64, pub event: String, pub body: String }`.
+    These are the `IndexJob::Event` fields minus `db`.
+  - a `OnceLock<fn(EventIndexEntry)>` slot;
+  - `pub fn install_index_sink(sink: fn(EventIndexEntry))`. A second
+    call is ignored.
+  - `log_event_via` takes `sink: Option<&dyn Fn(EventIndexEntry)>`
+    instead of `Option<&IndexWriter>`. Where it built the job, it now
+    builds the entry and calls the sink if one is given.
+  - `log_event` uses the installed sink.
+  - **Under `#[cfg(test)]` only,** when no sink is installed, `log_event`
+    falls back to `crate::memory::index::index_event`. Unit tests then
+    index events inline exactly as today. Make the fallback a
+    `#[cfg(test)]` **item**, for example a
+    `#[cfg(test)] fn default_sink()` with a `#[cfg(not(test))]` twin that
+    returns `None`, because the gate skips `#[cfg(test)]` items.
+- In `memory::index` (`src/memory/index/writer.rs`, re-exported from
+  `index/mod.rs` like its neighbours):
+  - `pub(crate) fn event_job(entry: crate::events::EventIndexEntry) -> IndexJob`,
+    which fills `db` from `crate::config::memory_index_path()` at call
+    time, as `log_event` did;
+  - `pub fn index_event(entry: crate::events::EventIndexEntry)`, which is
+    `submit_or_run(event_job(entry))`. `submit_or_run` already sends the
+    job to the installed writer, or runs it inline when there is none:
+    the same choice `log_event` made.
+- **`src/main.rs`** calls
+  `daemoneye::events::install_index_sink(daemoneye::memory::index::index_event)`
+  as the first statement of `fn main`, before the subcommand dispatch and
+  so before the daemon forks. Every process, CLI or daemon, then indexes
+  its events as today.
+- **The one test seam caller,** `src/memory/index/writer_tests.rs`
+  `log_event_returns_while_the_index_is_held`, calls
+  `crate::events::log_event_via(Some(&|e| writer.submit(event_job(e))), …)`.
+  Change only that call. The test's assertions stay as they are.
+- Integration tests (`tests/*.rs`) link the non-test library and install
+  no sink, so their events are written but not indexed. None of them
+  reads the event index; checked with
+  `grep -n 'events_map\|search_events\|open_index' tests/*.rs`.
+
+**4. The callers outside `daemon`/`webhook`/`cli` move to the new paths:**
+- `src/bus/mod.rs`: `use crate::daemon::utils::{UnpoisonExt, log_event}`
+  becomes `crate::util::UnpoisonExt` and `crate::events::log_event`.
+- `src/bus/journal.rs`
+- `src/cost.rs`
+- `src/scheduler.rs`, at both sites
+- `src/search.rs`
+- `src/memory/index/reconcile.rs`
+
+`src/shell/mod.rs`'s `PromptKind` is 09e's; leave it.
+
+**5. The gate.** `tests/layering.rs`'s `LAYERS` table gains `"paths"` in
+`foundation` (0) and `"events"` in `services` (1). D7 authorizes this
+edit; make no other change to that file. Then run
+`cargo test --test layering`.
+- If it says an allowlist line is **no longer needed** ("remove it"),
+  delete that line, and only lines it names.
+- Never add a line.
+
+**6. A new test** in `src/events.rs`'s own `#[cfg(test)] mod tests`
+(inline):
+`log_event_via_hands_the_index_entry_to_its_sink`.
+- It takes `crate::test_home()`, which `log_event_via` asserts.
+- It calls `log_event_via` with a closure sink that records the entry.
+- It asserts:
+  - the sink got exactly one entry;
+  - its `event` is the name passed;
+  - its `segment` is the segment file's stem;
+  - its `body` contains a field value that was passed;
+  - reading the segment at `offset` gives back the written line.
+- **Red first:** write it before `EventIndexEntry` exists, so it fails
+  to compile, and paste the first error line.
+
+**Docs.**
+- In CLAUDE.md's `src/daemon/utils/` row, `event_log.rs` becomes
+  "`event_log.rs` re-exports `crate::events` and keeps
+  `sweep_event_segments()`". Its sentence about `log_event` submitting
+  to the installed `IndexWriter` becomes "`log_event` hands its index
+  entry to the sink `main` installs (`memory::index::index_event`, which
+  submits to the installed `IndexWriter` or runs inline)".
+- Add one Key-files row: "`src/events.rs`, `src/paths.rs` | The event
+  log (`log_event`, the segment readers, the index sink; L1) and the
+  HOME-derived event paths (L0), M43 09c".
+
+## Required behaviour
+
+1. **Every event is written, masked and indexed as today.** That holds
+   in the daemon, in a CLI process (through `main`'s sink) and in unit
+   tests (through the `#[cfg(test)]` fallback).
+2. **No public path breaks.** Moved items keep their bodies and doc
+   comments. The only changes allowed are paths, `log_event_via`'s
+   parameter, and the entry-for-job swap inside it.
+3. **No test changes** apart from the one `writer_tests.rs` call, plus
+   the new test. The lib count goes from 3298 to **3299**.
+4. **Add no new comments,** beyond doc comments on
+   `EventIndexEntry`, `install_index_sink`, `event_job`, `index_event`
+   and the two new modules' `//!` headers.
+
+## Statement of work
+
+**Closed file list.** If you need another file, write down why in the
+Update Log **before** you edit it.
+- New: `src/paths.rs`, `src/events.rs`
+- `src/lib.rs` (the two `pub mod` lines), `src/main.rs`,
+  `src/config/load.rs`
+- `src/daemon/utils/event_log.rs`, `src/memory/index/writer.rs`,
+  `src/memory/index/mod.rs`, `src/memory/index/writer_tests.rs`
+- `src/bus/mod.rs`, `src/bus/journal.rs`, `src/cost.rs`,
+  `src/scheduler.rs`, `src/search.rs`, `src/memory/index/reconcile.rs`
+- `tests/layering.rs` (the two table names only),
+  `tests/layering_allowlist.txt` (removals only)
+- `CLAUDE.md`, this doc, the milestone README's 09c row, and
+  `docs/dev/NEXT.md`
+
+**How to work.** Use the edit tools for every change. **Do not survey;**
+the Facts give every site.
+- **Edit 1, by turn 3:** create `src/events.rs` holding only the red
+  test and a `//!` header, and add `pub mod events;` to `src/lib.rs`.
+  Run `cargo test --lib log_event_via_hands`, and paste the first error.
+- **Then:**
+  1. create `src/paths.rs`, and re-export it from `config/load.rs`. Run
+     `cargo build`.
+  2. Move the event log into `events.rs`, and leave the remnant. Run
+     `cargo build`.
+  3. Add the sink and the `memory` functions, then the `main` install
+     and the `writer_tests` call. Run `cargo build --all-targets`.
+  4. Move the step-4 callers. Run `cargo build`.
+  5. Edit the gate table, then run `cargo test --test layering`.
+  6. Run `cargo test --lib`.
+- **Make a file edit at least every 10 turns.**
+- Pass `timeout_secs: 600` to every `cargo` call. Never background a
+  command and poll it.
+- No `python`/`perl`/`sed -i` rewrites. Never run `git stash`,
+  `git checkout` or `git reset`.
+- **The `clippy --fix` hook removes imports that only tests use.** Gate
+  any such import with `#[cfg(test)]`.
+- **A `log_event` in a test without `crate::test_home()` panics** with
+  "does not hold the HOME lock". That is the existing guard working, not
+  a bug in your move.
+
+**Budget:** you have **1200 turns** (`max_turns`).
+
+## Acceptance criteria
+
+- [ ] `grep -rn --include=*.rs 'daemon::utils' src | grep -vE '^src/(daemon|webhook|cli)/|_tests\.rs'`
+      prints only the `src/shell/` lines and the doc-comment line in
+      `src/memory/index/mod.rs`. Paste it.
+- [ ] `grep -n 'crate::memory\|crate::config\|crate::daemon' src/events.rs src/paths.rs`
+      prints only lines inside `#[cfg(test)]` items. Paste it, and say
+      which item each line is in.
+- [ ] `grep -c 'install_index_sink' src/main.rs` prints `1`.
+- [ ] Red, then green, for
+      `log_event_via_hands_the_index_entry_to_its_sink`. Paste the first
+      compile error, then the `test result:` line.
+- [ ] The allowlist lines you removed, if any, are each listed in the
+      evidence, next to the gate output that named them.
+- [ ] **All four gates pass.** Run each once, in four separate tool calls,
+      each with `timeout_secs: 600`, exactly as:
+      - `cargo fmt --all -- --check`
+      - `cargo build`
+      - `cargo clippy --all-targets --all-features -- -D warnings`
+      - `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`
+
+      Paste **every** line into an Update Log entry headed
+      `### Update — <date> (evidence)`.
+      - The lib count is **3299**.
+      - Integration stays 45, isolation 13, and layering 10.
+      - If the only failure is
+        `a_root_edit_on_a_host_answers_the_password_prompt`:
+        1. paste it;
+        2. re-run it by its exact name, and paste the result;
+        3. run `cargo test --bins --tests` once, and paste that.
+- [ ] **Paste only runs you made.**
+
+## Spec
+
+1. **Break down.** Write a numbered task list into one Update Log entry.
+2. **Implement.** Work in the "How to work" order. Done when
+   `cargo build --all-targets` and `cargo test --test layering` pass.
+3. **Meet the acceptance criteria.** Run each command **once**, on the
+   final tree.
+4. **Capture the evidence.** Run the four gates in four separate tool
+   calls, and paste their results into the `(evidence)` Update Log entry.
+   Done when that entry is written.
+
+## Authorizations
+
+- The new modules `paths` and `events`, the index sink and
+  `install_index_sink`, `memory::index::{event_job, index_event}`, the
+  `main` install, and the two names added to `tests/layering.rs`'s
+  `LAYERS`.
+- Removing allowlist lines the gate names as no longer needed.
+
+All under ledger A1, PE decision D7 (2026-12-01).
+
+## Out of scope
+
+- `daemon::stats` / `metrics` (09d), and `PromptKind` / `shell` (09e).
+- Moving `event_log_tests.rs`.
+- Any change to what an event record contains.
+
+## Update Log
+
+<!-- entries appended below this line -->
