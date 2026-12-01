@@ -1,7 +1,7 @@
 # Phase 09f2 — memory-knots: the epoch store moves into `memory`; reconcile lists agent namespaces from disk
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** in-progress (bounced on [bug-09f2-1](bugs/bug-09f2-1.md))
 **Drafted:** 2026-12-01
 **Depends on:** phase 09f (done)
 **Estimated diff:** about ±200 lines, mostly moved
@@ -152,6 +152,27 @@ the Facts give every site.
 
 ## Acceptance criteria
 
+**Bounce 1 ([bug-09f2-1](bugs/bug-09f2-1.md)) — outstanding work.**
+Everything else in this phase is done and approved by the review; touch
+only `src/memory/index/reconcile.rs`, `src/memory/index/tests.rs` (the
+one new test below) and this doc.
+
+- [ ] `cargo test --lib reconcile_propagates_an_unreadable_agents_dir 2>&1 | grep '^test result:'`
+      prints `test result: ok. 1 passed; 0 failed; …`. Today it prints
+      `0 passed` (the test does not exist). The test takes
+      `crate::test_home()`, writes one memory under
+      `agents/<name>/memory/knowledge/`, makes `agents/` unreadable
+      (mode `000`), calls `reconcile_index()`, restores the mode, then
+      asserts the result is `Err`. Red first on today's code: paste the
+      failing assertion, then the green line.
+- [ ] A missing `agents/` directory still reconciles `Ok`: name the
+      existing test that reconciles in a fresh `test_home()` with no
+      `agents/`, and paste its `test result:` line.
+      `reconcile_finds_agent_namespaces_from_disk` still passes.
+- [ ] The four gates below pass with the lib count at **3301**.
+
+**Original criteria (met at review, keep them met):**
+
 - [ ] `grep -cE '^edge memory (daemon|agents)$' tests/layering_allowlist.txt`
       prints `0`.
 - [ ] `grep -rn 'crate::daemon\|crate::agents' src/memory.rs src/memory/ | grep -v 'tests\.rs:\|_tests\.rs:'`
@@ -170,7 +191,8 @@ the Facts give every site.
 
       Paste **every** line into an Update Log entry headed
       `### Update — <date> (evidence)`.
-      - The lib count is **3300**.
+      - The lib count is **3301** (3300 after the first dispatch, plus
+        bug-09f2-1's test).
       - Integration stays 45, isolation 14, and layering 10.
       - If the only failure is
         `a_root_edit_on_a_host_answers_the_password_prompt`:
@@ -196,6 +218,8 @@ the Facts give every site.
   with its one design-approved behaviour difference, the new test, and
   deleting the allowlist lines the gate names (ledger A1, the design
   note's 09f rows, PE 2026-11-30).
+- bug-09f2-1: one more test, `reconcile_propagates_an_unreadable_agents_dir`,
+  and the reconcile change that makes it pass (review, 2026-12-01).
 
 ## Out of scope
 
@@ -477,3 +501,22 @@ kill: (-216803): No such process
 **Commit:** d9bec58ee5b7b3c610d0070ca57fadee25440253
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-01 (bounced, bug-09f2-1)
+
+- Gates re-run independently on `59f585d6`: fmt, build and clippy clean;
+  `cargo test` lib 3300, integration 45, isolation 14, layering 10,
+  0 failures.
+- Approved parts: the epoch store moved byte for byte; the new test is red
+  on `edc773a6` (`left: 0, right: 1`, spliced onto a throwaway worktree)
+  and green now; the eight deleted allowlist lines were all present at
+  `edc773a6`, none was added, and the gate passes without them; the
+  `crate::daemon|crate::agents` grep shows no production line under
+  `src/memory`; the CLAUDE.md edits are the two named notes.
+- Bounced on [bug-09f2-1](bugs/bug-09f2-1.md) (major). The namespace scan
+  `if let Ok(entries) = std::fs::read_dir(…)` swallows every error.
+  Reconcile then commits an index with all agent memories deleted, where
+  before it returned the `read_dir` error and rolled back. Reproduced
+  with a mode-`000` probe: `Err("Permission denied (os error 13)")` at
+  `edc773a6`, `Ok` at `59f585d6`. Two nits are in the bug: two new `//!`
+  lines in the remnant, and a test memory file with no frontmatter.
