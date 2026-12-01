@@ -1,7 +1,7 @@
 # Phase 09e2 — shell-sbx: the pure `sbx` helpers move to `shell::sbx`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-01
 **Depends on:** phase 09e (done)
 **Estimated diff:** about ±80 lines, plus one whole-file move
@@ -231,3 +231,144 @@ all as required; no failures, no panics, no root-prompt test flake.
 `cargo test --test layering` mid-phase named exactly one stale entry
 (`edge shell daemon`); it was deleted together with the now-empty
 `# 09e` header block. No test file was edited.
+
+### Update — 2026-12-01 14:49 (complete, server-authored)
+
+**Summary:** Moved the pure `sbx` helpers from `src/daemon/executor/sbx.rs` to `src/shell/sbx.rs` via `git mv` (bodies and doc comments byte-for-byte), added `pub mod sbx;` to `src/shell/mod.rs`, and wrote the `daemon::executor::sbx` remnant holding only `script_invocation`, its private `canonicalize_scripts_dir_path`, and the unchanged `#[path]`-included `sbx_tests` module behind a `pub use crate::shell::sbx::*;` glob — so no daemon call site or test changed. Switched the four `shell` callers (`registry.rs`, `sbx_backend.rs`, `session.rs`, `launch.rs`) to `crate::shell::sbx::…`, deleted the now-stale `edge shell daemon` allowlist line with its emptied `# 09e` header, and updated the CLAUDE.md Key-files row, NEXT.md, and the README phase-table row.
+
+**Notes for review:**
+- All acceptance greps verified on the final tree: allowlist count `0`; `grep -rn 'crate::daemon' src/shell/ | grep -v _tests` returns nothing (exit 1); the two daemon functions grep `2` in `daemon/executor/sbx.rs` and `0` in `shell/sbx.rs`.
+- Four gates in four separate calls: fmt check clean, build clean (zero warnings), clippy `-D warnings` clean, full `cargo test` green — lib **3299** (unchanged from 09e), integration **45**, isolation **14**, layering **10**, no failures/panics, and no root-password-prompt flake appeared.
+- No test file was edited; no new comments or new dependencies; the only adaptation was deleting the `# 09e` header line the gate's block had emptied (removal only, per Fact 4).
+- Status left at `in-progress`; completion bookkeeping is the server's. Working tree is clean; everything committed as `refactor: move the pure sbx helpers to shell::sbx (M43 09e2)`.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+rror_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+
+running 15 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test daemon_boots_in_throwaway_root ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test config_contains_webhook_and_stub_url ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test daemon_webhook_returns_200 ... ok
+test a_daemon_indexes_the_events_it_logs ... ok
+test default_server_unchanged ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+
+running 10 tests
+test a_cycle_inside_the_knowledge_unit_is_allowed ... ok
+test a_cycle_in_one_layer_is_a_violation ... ok
+test a_cycle_through_another_module_is_a_violation ... ok
+test a_downward_edge_is_fine ... ok
+test an_upward_edge_is_a_violation ... ok
+test skips_cfg_test_items ... ok
+test extracts_paths_use_groups_and_macro_bodies ... ok
+test every_top_level_module_has_a_layer ... ok
+test every_allowlisted_edge_is_still_a_violation ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.67s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-070561cf21b2a77a)
+kill: (129463): No such process
+kill: (-130145): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-8bd32caba60da064)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-689d3f60bb713f9e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f11e8c67dace52d2)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-e4c491d9b34c284f)
+     Running tests/integration.rs (target/debug/deps/integration-4b8140497747dc3e)
+     Running tests/isolation.rs (target/debug/deps/isolation-edbbbe1c5ec17f64)
+     Running tests/layering.rs (target/debug/deps/layering-fee64fa8ceef3747)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-62448b67354428c3)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-aeb2d69deed5a09b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +1 -1
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/README.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/phase-09e2-shell-sbx.md` — +67 -1
+- `src/daemon/executor/sbx.rs` — +14 -672
+- `src/shell/launch.rs` — +1 -1
+- `src/shell/mod.rs` — +1 -0
+- `src/shell/registry.rs` — +1 -1
+- `src/shell/sbx.rs` — +659 -0
+- `src/shell/sbx_backend.rs` — +5 -5
+- `src/shell/session.rs` — +1 -1
+- `tests/layering_allowlist.txt` — +0 -3
+
+**Commit:** 1ddf0c57f68cae5915bb6d72a5a971667fdc42c9
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
