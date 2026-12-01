@@ -151,9 +151,9 @@ pub fn mark_cancel_door(run_id: &RunId, door: CancelDoor) {
 }
 
 /// Consume the run's door mark. `None` when no door marked it — the signal
-/// can also fire through a bare `cancel_run` that set no mark. Unit-test
-/// delegate to the shared test registry; the daemon uses
-/// `DaemonState.runs`.
+/// can also fire through a bare `cancel_run` that set no mark. Test-only:
+/// reads `runs`, the registry the test passes; the daemon calls the method
+/// on `DaemonState.runs`.
 #[cfg(test)]
 pub fn take_cancel_door(runs: &registry::RunRegistry, run_id: &RunId) -> Option<CancelDoor> {
     runs.take_cancel_door(run_id)

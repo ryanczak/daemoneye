@@ -223,8 +223,8 @@ pub const STOP_POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// `poll` is injectable for tests. The loop returns — without firing — as
 /// soon as the run is no longer registered, so the task never outlives its
 /// run: the run is gone, there is nobody left to hand the reason to.
-/// Unit-test delegate to the shared test registry; the daemon uses
-/// `DaemonState.runs`.
+/// Test-only: watches in `registry`, the registry the test passes; the
+/// daemon calls the method on `DaemonState.runs`.
 #[cfg(test)]
 pub async fn watch_stop_sentinel(registry: registry::RunRegistry, id: RunId, poll: Duration) {
     registry.watch_stop_sentinel(id, poll).await
