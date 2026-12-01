@@ -8,6 +8,67 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
 
 ## [Unreleased]
 
+## [2.15.0] — 2026-12-01 — M43 Architecture & debt
+
+This release pays down the structural debt that the 2.10.0 audit named, wherever
+there was a real seam to cut along. Most of it is internal: the module graph
+now has layers, and a test holds them. Daemon code reaches shared state through
+`DaemonState`, and ghost runs start through one spawner. The executor reaches
+its client through a `ToolClient` seam instead of raw socket halves. The
+retrospective and the audit ledger are in
+`docs/dev/milestones/M43-architecture/README.md` and
+`docs/design/daemoneye_audit_ledger.md`.
+
+> **Wire protocol.** The client and daemon now carry an IPC protocol
+> version (`PROTOCOL_VERSION = 1`) on `Ask`, `ChatAttach` and the status
+> report.
+> - A request whose protocol is neither `0` nor the daemon's own is
+>   refused at ingress. The refusal names both versions and says to
+>   restart. `0` covers pre-versioning clients, and they are still
+>   accepted.
+> - `daemoneye status` prints the daemon's version and protocol, and
+>   flags a mismatch.
+> - Dead and one-sided messages are removed: the schedule, script and
+>   runbook list frames, `ScheduleRemoveResponse`,
+>   `ResetSessionToolCount`, and the ignored `Ask.model`. A 2.14 client's
+>   `Ask` still parses.
+
+**Changes**
+- **`daemoneye run resume`** with a bad run id answers with one error and
+  exits non-zero, where it printed a system message and exited 0.
+- **Memory index:** a rebuild finds the agent memory namespaces by
+  listing `agents/*/memory/`, so an agent folder with no valid
+  `config.toml` still has its memories indexed.
+- **Dependencies:** the direct `nix` dependency is gone. The instance
+  lock uses `File::try_lock`, and `geteuid` is one wrapped call in
+  `util`.
+
+**Fixes**
+- **Ghost lifecycle:** every spawn path publishes all four lifecycle
+  notices (Started, Completed, Failed and Skipped): the webhook, a
+  scheduled job, a resume, and `spawn_ghost_shell` from a chat or a
+  ghost. A resume whose reply fails to send no longer leaks its
+  concurrency slot.
+- **Masking:** the default masking patterns are installed under one write
+  lock, which fixes a race in the test suite.
+
+**Internal**
+- **Module layers:** `tests/layering.rs` holds the layer table, and its
+  allowlist went from 29 back edges to none. The moves keep every old
+  path working through a re-export or alias:
+  - `events`, `paths`, `metrics` and `instance` are new top-level
+    modules;
+  - the pure `sbx` helpers moved to `shell::sbx`;
+  - the epoch store moved to `memory::epochs`;
+  - the spend ledger moved to `cost::spend`;
+  - `webhook` moved under `daemon`.
+- **`DaemonState`** owns the shell registry, the bus, the alert registry,
+  the presence registry, the run registry, the spend ledger and the
+  sandboxes. Each field has a test that two instances do not share.
+- **`PendingCall`** carries `id` and `thought_signature` once, and wraps
+  a `CallKind` with six family sub-enums that are matched exhaustively.
+- **Removed dead code:** the tmux-era pane classifier and `search_dir`.
+
 ## [2.14.0] — 2026-11-29 — M42 Performance & concurrency
 
 This release stops the daemon's async runtime from doing blocking work, and

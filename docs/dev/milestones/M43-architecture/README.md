@@ -7,7 +7,7 @@ no longer needs an IPC socket to run a tool, there is one ghost spawner,
 daemon code reaches shared state through `DaemonState`, and the worst
 module cycles are broken.
 
-**Status:** active (scoped 2026-11-21, refreshed 2026-11-29, signed off by the PE 2026-11-29)
+**Status:** done — the PE signed off on 2026-12-01, and it was released as `2.15.0`. (Scoped 2026-11-21, refreshed 2026-11-29, signed off by the PE 2026-11-29.)
 
 **Release:** 2.15.0
 
@@ -171,3 +171,122 @@ module cycles are broken.
     (`config/path_audit.rs`, M41 phase 21). It only changes
     `audit-prompts` classification, and nothing is read through it.
     Rejected (PE, 2026-11-29).
+
+## Retrospective (2026-12-01)
+
+**Exit criteria.**
+- **Ledger rows: met.** Every row targeted at M43 reads `act:` or
+  `reject:`: A1, A2, A4b, A5, A6, A7, A8, Q6, Q7 and Q8. A9
+  (`cli → daemon`) was split out by the PE (D5) and is unscheduled.
+- **Docs: met.** `AGENTS.md` and `docs/architecture.md` name
+  `var/run/daemoneye.sock`. Neither names `notify`, `BUFFER_COUNTER`,
+  `[OTHER_SESSIONS]` or `src/tmux/` (phase 01).
+  - One stale path is left: `docs/architecture.md` § 1 still lists
+    `webhook/`, now `daemon/webhook/` (09g). The file is protected, so
+    the PE fixes it.
+- **Dependencies: met.** `cargo tree -d` shows no `base64` and no `nix`
+  duplicate, and `Cargo.toml` has no direct `nix` dependency (phase 02).
+- **Parameters: not met as worded.** The criterion was "no production
+  function takes more than the clippy default number of parameters
+  without a stated reason".
+  - Phase 03 took only the audit's Q6 functions, the 22- and
+    24-parameter status renderers, and listed every other
+    `too_many_arguments` allow as out of scope.
+  - 45 allows remain, and about 40 of them carry no stated reason.
+  - **For the PE:** either accept the criterion as Q6, or carry the
+    rest as a ledger row. Decision 1 ("seams, not line counts") argues
+    against a sweep.
+- **Gates: met.** `cargo test` passes: lib 3301, integration 45,
+  isolation 14 and layering 10. `tests/hygiene.rs` and
+  `tests/doc_truth.rs` pass, and `2.15.0` is released.
+
+**Outcomes.** 37 phases: 01 by the architect, 36 by GLM-5.3-Flash.
+- **Approved first try: 22.** 02, 02b, 02c, 03, 04, 04b, 05, 05b, 05c,
+  06c, 08b2, 08c, 08c3, 08d2, 08e2, 09b, 09b2, 09b3, 09e, 09e2, 09f and
+  09g.
+  - Phase 05 was a planned architect takeover, by PE decision.
+- **Approved after one round trip: 2.** 01 (bug-01-1) and 06 (a
+  read-only stall, re-dispatched).
+- **Escalated to an architect takeover: 13.**
+  - 06b, 07, 07b, 08a, 08a2, 08b, 08c2, 08d, 08e, 09a, 09c, 09d and
+    09f2.
+  - Nine bugs were filed, and all are fixed. No bug was fixed by an
+    executor re-dispatch: every bounce ended in a takeover.
+  - The serious ones:
+    - **bug-09c-1 (blocker):** after the event-log move no process
+      indexed events. A daemon probe found it, not the suite.
+    - **bug-09f2-1:** the new namespace scan swallowed an unreadable
+      `agents/` and would have committed an index with every agent
+      memory dropped.
+    - **bug-07-1:** a doubled `[Ghost Shell Started]` notice.
+    - **bug-08d-1 and bug-08e-1:** tests and guards that cleaned up a
+      global instead of the instance they were handed.
+- **The layering gate.** It started at 29 allowlisted edges and ends at
+  0. `memory`, `shell`, `bus`, `cost` and `search` no longer reach
+  `daemon`, and `webhook` is part of it.
+- **`DaemonState`.** It now owns the shells, the bus, the alerts, the
+  presence registry, the runs, the spend ledger and the sandboxes. Each
+  field has a two-instance isolation test.
+- **Design decisions.** D7 (the `events`/`paths` split with a one-slot
+  index sink) and D8 (`metrics`) were PE decisions made mid-series. The
+  D8 amendment (L3, not L2) was approved on 2026-12-01.
+
+**Calibration (proposals for the PE; nothing is folded without
+sign-off).**
+1. **The architect's specs were the main source of bounces again.**
+   About 17 spec errors fall into four recurring kinds:
+   - **Fact or closed lists that missed a site (5):** 04, 06, 08b2,
+     08e2 and 09b.
+   - **Rules the executor could only meet by breaking them (4):** 05b,
+     08c, 09e and 09g.
+   - **Count or grep criteria that included test code (6):** 05, 06c,
+     09e, 09f and 09g, twice.
+   - **Loop or test spec gaps:** 02c, 03, 04b and 07.
+
+   **Proposed fold** to `WORKFLOW.md` § "Acceptance criteria": when a
+   spec says "no test changes", every Fact site and every directory grep
+   is classified against its file's `#[cfg(test)]` boundary at drafting.
+   A plain `grep -v _tests` does not count, because it misses inline
+   test modules.
+2. **Read paralysis still ends phases.** Four hard_fails came after 60
+   read-only turns (06, 08b twice, 09a and 09d), plus one 1200-turn
+   budget run on a tree that did not build (08c2). Every one was near
+   done when it stopped. The 09b–09g move phases used a "first edit by
+   turn 3" rule and a closed site list. They went 7 of 10 first try,
+   and only one of them stalled (09d). **Proposed:** make that the
+   default shape for refactor phases.
+3. **Tests that cannot fail.** Four bounces were weak tests: 08a, 08a2,
+   08d and 08e. Mutation at review caught each one. The M41 review check
+   held. **No fold proposed.**
+4. **Executor honesty.** About eight phases had prose that the log did
+   not back:
+   - false "written first" claims;
+   - invented compiler explanations;
+   - prose presented as grep output.
+
+   Four phases ran banned scripted rewrites. The review rule "read the
+   diff, not the summary" caught every one. **No fold proposed.**
+5. **The layering gate is blind to unlayered modules.** It maps a
+   module with no layer to `None` and skips the edge. A production
+   reference through the `crate::webhook` alias would go unchecked.
+   **Proposed:** a small follow-up that makes the gate refuse a target
+   with no layer.
+
+**Carried forward.**
+- **A9, `cli → daemon`:** about 60 references, unscheduled. It is the
+  client/runtime split.
+- **The other `too_many_arguments` allows,** if the PE carries them (see
+  Exit criteria).
+- **A4b leftover:** an unused `GhostSlot` that drops counts as `Failed`
+  in the stats.
+- **The gate's alias blind spot** (Calibration 5).
+- **`docs/architecture.md`'s `webhook/` path,** for the PE.
+- **Small doc nits:**
+  - the `apply_capped_tail` doc link;
+  - an extra `///` on `run_reload`;
+  - the 4-line `//!` header in `daemon/run/mod.rs`;
+  - a stray doc line on `sudo.rs`'s `PromptKind` re-export;
+  - five 08c doc comments that still say production uses the global
+    bus.
+- **Done here and no longer carried:** the dead pane classifier (02b)
+  and the masking-reinit flake (02c, 0 of 40 after the fix).

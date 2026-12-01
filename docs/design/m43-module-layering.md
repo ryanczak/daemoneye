@@ -25,7 +25,8 @@
   are in L4. `daemon::stats` becomes an alias of it.
   *Amended at 09d's takeover:* `metrics` sits in **L3**, beside `config`.
   At L2, `metrics → ipc` closed a same-layer cycle through the allowlisted
-  `bus → daemon` edge, and the allowlist may not grow.
+  `bus → daemon` edge, and the allowlist may not grow. The PE approved
+  the amendment on 2026-12-01.
 
 **Drafted:** 2026-11-30, against `e46c61e0`.
 **Ledger:** A1, "20 bidirectional module cycles; `daemon` as utility

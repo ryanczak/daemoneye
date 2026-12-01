@@ -1,16 +1,13 @@
 # NEXT
 
-**Active milestone:** M43 Architecture & debt
-([`README.md`](milestones/M43-architecture/README.md)), release `2.15.0`.
-It was refreshed and signed off by the PE on 2026-11-29. After it come the
-MCP surface (M44) and Knowledge (M45).
-M42 Performance & concurrency
-([`README.md`](milestones/M42-performance/README.md)) closed 2026-11-29 as
-`2.14.0`, pushed.
-M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
+**Active milestone:** none. The MCP surface (M44) is next, then
+Knowledge (M45). Neither is scoped against the 2.15.0 tree yet.
+M43 Architecture & debt
+([`README.md`](milestones/M43-architecture/README.md)) closed 2026-12-01 as
+`2.15.0`. It is not pushed yet.
+M42 Performance & concurrency closed 2026-11-29 as `2.14.0`, pushed.
 
-**Active phase:** none — all of M43's phases are done. The milestone close
-(retrospective, `2.15.0` release) awaits the PE's sign-off.
+**Active phase:** none (milestone boundary).
 Phase 09g, webhook-under-daemon
 ([`phase-09g-webhook-under-daemon.md`](milestones/M43-architecture/phase-09g-webhook-under-daemon.md)),
 is done (approved_first_try).
