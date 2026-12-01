@@ -1,0 +1,244 @@
+# Phase 08e2 — state-sandboxes: the sandbox maps become `DaemonState.sandboxes`; the statics become test-only
+
+**Milestone:** M43 — Architecture & debt
+**Status:** todo
+**Drafted:** 2026-11-30
+**Depends on:** phase 08e (done)
+**Estimated diff:** about ±200 lines across `src/daemon/executor/`,
+`src/daemon/scheduled.rs`, `src/daemon/ghost.rs` and `src/daemon/state.rs`
+**Tags:** language=rust, kind=refactor, size=m
+
+## Goal
+
+Ledger row A2, the sandboxes half of the design note's "08e spend,
+sandboxes" row
+([`docs/design/m43-daemon-state.md`](../../../design/m43-daemon-state.md),
+PE decisions D1/D2, 2026-11-30). This is the **last** phase of the 08
+series.
+
+Three process-wide statics track sbx sandboxes:
+- `CREATED`, in `src/daemon/executor/ghost_sandbox.rs`: the set of
+  sandbox names this daemon created or adopted;
+- `LAST_USED`, in `src/daemon/executor/chat_sandbox.rs`: when each chat
+  sandbox was last handed out;
+- `CHAT_SANDBOX_LIFECYCLE`, in `chat_sandbox.rs`: the `tokio` mutex that
+  serialises a chat sandbox's create-and-stamp against the reaper's
+  teardown.
+
+After this phase:
+- a `SandboxState` owns all three;
+- the daemon builds one, in `run_daemon`, and keeps it in
+  `DaemonState.sandboxes`;
+- every sandbox function uses the `SandboxState` it is handed;
+- the statics become one `#[cfg(test)]` shared `SandboxState` for the unit
+  tests.
+
+**Behaviour is unchanged:** one state, now passed in, and the same lock
+held across the same steps.
+
+## Facts (pre-verified 2026-11-30 by gating the three statics and building — do not re-derive)
+
+**The type.** In `ghost_sandbox.rs`:
+
+```
+#[derive(Default)]
+pub struct SandboxState {
+    created:   std::sync::Mutex<HashSet<String>>,
+    last_used: std::sync::Mutex<HashMap<String, u64>>,
+    lifecycle: tokio::sync::Mutex<()>,
+}
+```
+
+- The fields are `pub(super)`, so `chat_sandbox.rs` can reach them.
+- `DaemonState` gets `pub sandboxes: Arc<SandboxState>`.
+  - `DaemonState::new` takes it, and `run_daemon` passes
+    `Arc::new(SandboxState::default())`.
+  - `new_for_test_parts` builds a fresh one.
+  - The `handlers.rs` test literal clones `state.sandboxes`.
+
+**Direct sites.** A non-test build with the statics gated fails at
+exactly these ten sites, in six functions:
+- `ghost_sandbox.rs`:
+  - `is_created(name)`;
+  - `ensure_sandbox(run, cfg, kind, id, profile)`, which reads and inserts
+    `created` at three sites;
+  - `forget_and_teardown(run, name)`, which removes from `created`.
+- `chat_sandbox.rs`:
+  - `ensure_chat_sandbox(run, cfg, session, now)`, which takes the
+    lifecycle lock and stamps `last_used`;
+  - `reap_idle_in(…)`, which takes the lifecycle lock;
+  - `reap_idle_chat_sandboxes(…)`, which hands `last_used` to
+    `reap_idle_in`.
+  - Also the `use std::sync::OnceLock` import.
+
+Each of the six gains `sandboxes: &SandboxState` as its **first**
+parameter, and reads its fields. The lifecycle lock must be taken at the
+same points, and held across the same awaits, as today.
+
+**The cascade.** Follow the compiler to the callers. Each chain ends in a
+state holder:
+- `ensure_ghost_sandbox` → `ensure_sandbox`, and `teardown_ghost_sandbox`
+  → `forget_and_teardown`. Each gains the parameter too.
+- **The executor:**
+  - `ghost_exec_helpers.rs` `run_ghost_sandbox_branch`, and
+    `bg_shell.rs` `start_background_sandboxed` (called from
+    `dispatch_background.rs`).
+  - Add `pub sandboxes: &'a SandboxState` to `SessionCtx`
+    (`src/daemon/executor/mod.rs`), as 08c added `bus`.
+  - Its production constructions (`conversation_helpers.rs`,
+    `ghost/turn_helpers.rs`) pass `&state.sandboxes`.
+  - Test constructions pass the test-shared state (below).
+- **Scheduled jobs:** `scheduled.rs` `run_script_job` →
+  `run_script_in_sandbox` → `ensure_sandbox`, plus its
+  `forget_and_teardown`. `run_scheduled_job` holds `state`.
+- **Ghost runs:** `ghost.rs` `record_ghost_sandbox_egress` (`is_created`)
+  and `teardown_ghost_resources` (`teardown_ghost_sandbox`). Their
+  caller, `trigger_ghost_turn`, holds `daemon_state`.
+- **The reaper:** `startup_tasks.rs` calls `reap_idle_chat_sandboxes`.
+  Pass `&state.sandboxes`.
+
+**Tests.** Keep one `#[cfg(test)]` shared `SandboxState`, behind a
+`OnceLock`. Give it test-only accessors with the old names: `created()`
+and `last_used()` return its maps, and `lifecycle()` returns its
+`tokio` mutex. Then:
+- tests that read `created()` / `last_used()` keep reading them;
+- `CHAT_SANDBOX_LIFECYCLE.lock()` in tests becomes `lifecycle().lock()`;
+- tests that call a changed function pass `test_sandboxes()`, the shared
+  state, so they still observe what they read.
+
+Do this for the tests in `ghost_sandbox.rs`, `chat_sandbox.rs`,
+`sbx_tests.rs`, `scheduled_tests.rs` and the `SessionCtx` test literals.
+**Never change an assertion.** `tests/integration.rs` uses none of these.
+
+## Required behaviour
+
+1. **No production code reaches a sandbox static.** With them
+   `#[cfg(test)]`, a non-test `cargo build` succeeds. Production builds
+   one `SandboxState`, in `run_daemon`. Ghost runs, chat `wait: false`
+   commands, scheduled script jobs, egress recording, teardown and the
+   idle reaper all share it.
+2. **Lock behaviour is unchanged.**
+   - `ensure_chat_sandbox` holds the lifecycle lock from before the
+     create until after the stamp.
+   - `reap_idle_in` decides and tears down under it.
+3. **Two states are independent.** Add the test
+   `two_sandbox_states_do_not_share_created` to `ghost_sandbox.rs`'s
+   tests:
+   - insert a name into A's `created`, through the same code path
+     `ensure_sandbox` uses, or directly;
+   - `is_created(&a, name)` is true, and `is_created(&b, name)` is false.
+
+   **Red first:** write it before the type exists, so it fails to
+   compile. Paste the first error line.
+4. **No other test assertion changes.**
+5. **Docs.**
+   - The design note § 2's `CREATED`, `LAST_USED` and
+     `CHAT_SANDBOX_LIFECYCLE` mentions get "(`DaemonState.sandboxes`
+     since 08e2; kept `#[cfg(test)]`)".
+   - CLAUDE.md's `ghost_sandbox.rs` / `chat_sandbox.rs` rows: if one says
+     "process-wide", reword it. Check with
+     `grep -n 'process-wide\|CREATED\|LAST_USED' CLAUDE.md`.
+   - Nothing else.
+
+## Statement of work
+
+**Closed file list.** If you need another file, write down why in the
+Update Log **before** you edit it.
+- Production:
+  - `src/daemon/executor/{ghost_sandbox,chat_sandbox,bg_shell,ghost_exec_helpers,dispatch_background,mod}.rs`
+  - `src/daemon/stream/conversation_helpers.rs`,
+    `src/daemon/ghost/turn_helpers.rs`
+  - `src/daemon/scheduled.rs`, `src/daemon/ghost.rs`,
+    `src/daemon/startup_tasks.rs`, `src/daemon/startup.rs`,
+    `src/daemon/state.rs`
+- Tests: those `cargo build --all-targets` names.
+- Docs: `CLAUDE.md`, `docs/design/m43-daemon-state.md`, this doc, the
+  milestone README's 08e2 row, and `docs/dev/NEXT.md`
+
+**How to work.** Use the edit tools for every change. **Do not survey;**
+the Facts map every chain.
+- **Edit 1, by turn 3:** add the `SandboxState` struct and the red test.
+  Run `cargo test --lib two_sandbox_states`, and paste the first error.
+- **Then:**
+  1. gate the statics, and add the test-shared state and its accessors;
+  2. run `cargo build`, and fix the six functions, then the cascade, one
+     chain at a time: executor, scheduled, ghost, reaper. Run
+     `cargo build` after each file;
+  3. add the `DaemonState` field;
+  4. run `cargo build --all-targets`, and fix the tests it names;
+  5. run `cargo test --lib`.
+- **Too many arguments.** If a function passes 7 parameters, prefer
+  passing `&DaemonState`, or a context struct, over adding
+  `#[allow(clippy::too_many_arguments)]`. If you do add one, say why in
+  the Update Log.
+- **Make a file edit at least every 10 turns.** Once the build is green,
+  go to the gates.
+- Pass `timeout_secs: 600` to every `cargo` call. Never background a
+  command and poll it.
+- No `python`/`perl`/`sed -i` rewrites. Never run `git stash`,
+  `git checkout` or `git reset`.
+- **Add no new comments** beyond doc comments on the new struct and the
+  test accessors.
+- **The `clippy --fix` hook removes test-only imports.** Gate any such
+  import with `#[cfg(test)]`.
+- `tests/layering.rs` must stay green, with no new allowlist line.
+
+**Budget:** you have **1200 turns** (`max_turns`).
+
+## Acceptance criteria
+
+- [ ] `awk 'FNR==1{prev=""} /^ *(pub(\(crate\))? )?static /{ if (prev !~ /cfg\(test\)/) c++ } {prev=$0} END{print c+0}' src/daemon/executor/ghost_sandbox.rs src/daemon/executor/chat_sandbox.rs`
+      prints `0`: every `static` in the two files has `#[cfg(test)]` on
+      the line directly above it. Put any doc comment above the
+      attribute, not between the attribute and the `static`. On the
+      current tree it prints `3`.
+- [ ] `grep -c 'pub sandboxes:' src/daemon/state.rs` prints `1`.
+- [ ] Red, then green, for `two_sandbox_states_do_not_share_created`. Paste
+      the first compile error, then the `test result:` line.
+- [ ] **All four gates pass.** Run each once, in four separate tool calls,
+      each with `timeout_secs: 600`, exactly as:
+      - `cargo fmt --all -- --check`
+      - `cargo build`
+      - `cargo clippy --all-targets --all-features -- -D warnings`
+      - `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`
+
+      `cargo build` succeeding is the proof of rule 1. Paste **every** line
+      into an Update Log entry headed `### Update — <date> (evidence)`.
+      - The lib count is **3298** (3297 plus the new test).
+      - Integration is 45, isolation 13.
+      - If the only failure is
+        `a_root_edit_on_a_host_answers_the_password_prompt`:
+        1. paste it;
+        2. re-run it by its exact name, and paste the result;
+        3. run `cargo test --bins --tests` once, and paste that.
+- [ ] **Paste only runs you made.**
+
+## Spec
+
+1. **Break down.** Write a numbered task list into one Update Log entry.
+2. **Implement.** Work in the "How to work" order. Done when
+   `cargo build` and `cargo build --all-targets` succeed.
+3. **Meet the acceptance criteria.** Run each command **once**, on the
+   final tree.
+4. **Capture the evidence.** Run the four gates in four separate tool
+   calls, and paste their results into the `(evidence)` Update Log entry.
+   Done when that entry is written.
+
+## Authorizations
+
+- The `SandboxState` type, the `DaemonState.sandboxes` and
+  `SessionCtx.sandboxes` fields, and the threaded `&SandboxState`
+  parameters.
+- Gating the three statics behind `#[cfg(test)]`, or replacing them with
+  one test-shared `SandboxState`.
+
+All under ledger A2, PE decisions D1/D2 (2026-11-30).
+
+## Out of scope
+
+- The sbx argv builders and runners (`sbx.rs`, `sbx_lifecycle.rs`).
+- Per-test sandbox-state isolation in the unit tests.
+
+## Update Log
+
+<!-- entries appended below this line -->
