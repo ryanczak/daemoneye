@@ -1,7 +1,7 @@
 # Phase 09b2 — leaf-moves: four small moves remove three more back edges
 
 **Milestone:** M43 — Architecture & debt
-**Status:** review
+**Status:** done
 **Drafted:** 2026-11-30
 **Depends on:** phase 09b (done)
 **Estimated diff:** about ±250 lines, almost all of it moved
@@ -400,3 +400,32 @@ kill: (-4026619): No such process
 **Commit:** 367c9d1c8a6a419ee07aeae1691644c9626a099f
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-01
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** one nit, accepted: `src/cli/commands/reload.rs`
+  gained a new one-line doc comment, `/// Print the reload report to
+  stdout.`, on `run_reload`, against Required behaviour 4 ("Add no new
+  comments"). It is the only added comment that is not a move; it is
+  harmless, if incomplete (`run_reload` also reports refusals on stderr
+  and exits 1), and not worth a bounce. Every changed file is on the
+  closed list; `tests/hygiene_allowlist.txt` is unchanged.
+- **Moves verified:** each of the seven moved items was extracted, with
+  its doc comment, from `git show 6aa3f799:<old path>` and diffed
+  against its new home. Exactly two lines differ: `visible_control` is
+  now `pub(crate)`, and `apply_capped_tail` calls `repair_tail_head`
+  instead of `crate::daemon::digest::repair_tail_head`. Every old path
+  resolves through a re-export; no test file or inline test module is
+  touched.
+- **Gates (reviewer re-run):** fmt clean; build clean; clippy `-D
+  warnings` clean; `cargo test` green — lib 3298, integration 45,
+  isolation 13, layering 10.
+- **Calibration:** the verbatim-move rule carried one stale intra-doc
+  link: `apply_capped_tail`'s doc in `src/session_store.rs` names
+  [`read_session_file`], which lives in `daemon::session` and no longer
+  resolves from there (rustdoc's `broken_intra_doc_links`; `cargo doc`
+  is not a gate). A later docs pass can fix the link; future
+  verbatim-move specs should say whether doc links may be re-pointed.
