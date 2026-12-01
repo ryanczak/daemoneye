@@ -1,7 +1,7 @@
 # Phase 08d — run-registry: one `RunRegistry` owns the four run maps; the free functions delegate to it; `DaemonState.runs`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-11-30
 **Depends on:** phase 08c3 (done)
 **Estimated diff:** about ±250 lines in `src/daemon/run/`, plus the
@@ -298,3 +298,144 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 Lib count is 3295 (3294 + the new test) as the phase doc pins; integration
 45, isolation 13. No failures anywhere.
+
+### Update — 2026-12-01 03:58 (complete, server-authored)
+
+**Summary:** Phase 08d (run-registry) is implemented and committed (`a6fa4c00`, 12 files, +452/−155). A new `src/daemon/run/registry.rs` holds `RunRegistry(Arc<RunMaps>)` with the four maps (`active`, `doors`, `cancels`, `pauses`) and one `OnceLock<RunRegistry>` global; all 17 free functions and both drop guards in `active.rs`/`cancel.rs`/`pause.rs` now delegate to it, with the real bodies as `impl RunRegistry` methods in their original files, keeping lock order and cleanup order unchanged. `DaemonState` gained `pub runs: RunRegistry` (`DaemonState::new` takes it after `alerts`; `run_daemon` passes `global().clone()`; `new_for_test_parts` and the handlers.rs test literal build/clone their own). The red-first test `two_run_registries_do_not_share_runs` failed with `E0599: no method named register_run` before the impl blocks, then passed; the design-note 08d row, README row, and NEXT.md were updated per spec.
+
+**Notes for review:**
+- All four gates pass on the final tree, with the pinned counts: lib **3295** (3294 + new test), integration **45**, isolation **13**; greps for the old statics print nothing and `OnceLock<RunRegistry>` / `pub runs:` each count 1. Full output is in the `(evidence)` Update Log entry.
+- One small adaptation: the free `owner_run` helper in `active.rs` had no callers outside the registry methods, so it now exists only as a private-ish method (`pub(super)`) used by the pause/cancel owner methods — the free wrapper was deleted rather than left dead, which `cargo build --all-targets` confirmed.
+- End-to-end verification for this phase is necessarily the gate set plus the two-registries test (no user-visible artifact changed; behaviour is byte-for-byte), so the `(evidence)` entry quotes those rather than a live-artifact transcript.
+- Phase doc status is left at `in-progress`; no `(complete)` entry was written, per the lifecycle split.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+is_recorded_active ... ok
+test webhook_alert_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+
+running 14 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test config_contains_webhook_and_stub_url ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test daemon_webhook_returns_200 ... ok
+test daemon_boots_in_throwaway_root ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test default_server_unchanged ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+
+running 10 tests
+test a_downward_edge_is_fine ... ok
+test a_cycle_through_another_module_is_a_violation ... ok
+test a_cycle_inside_the_knowledge_unit_is_allowed ... ok
+test a_cycle_in_one_layer_is_a_violation ... ok
+test an_upward_edge_is_a_violation ... ok
+test skips_cfg_test_items ... ok
+test extracts_paths_use_groups_and_macro_bodies ... ok
+test every_top_level_module_has_a_layer ... ok
+test every_allowlisted_edge_is_still_a_violation ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.66s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-070561cf21b2a77a)
+kill: (3544934): No such process
+kill: (-3545659): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-8bd32caba60da064)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-689d3f60bb713f9e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f11e8c67dace52d2)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-e4c491d9b34c284f)
+     Running tests/integration.rs (target/debug/deps/integration-4b8140497747dc3e)
+     Running tests/isolation.rs (target/debug/deps/isolation-edbbbe1c5ec17f64)
+     Running tests/layering.rs (target/debug/deps/layering-fee64fa8ceef3747)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-62448b67354428c3)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-aeb2d69deed5a09b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/design/m43-daemon-state.md` — +1 -1
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/README.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/phase-08d-run-registry.md` — +93 -1
+- `src/daemon/run/active.rs` — +119 -60
+- `src/daemon/run/cancel.rs` — +68 -41
+- `src/daemon/run/mod.rs` — +3 -0
+- `src/daemon/run/pause.rs` — +102 -50
+- `src/daemon/run/registry.rs` — +57 -0
+- `src/daemon/server/handlers.rs` — +1 -0
+- `src/daemon/startup.rs` — +1 -0
+- `src/daemon/state.rs` — +5 -0
+
+**Commit:** a6fa4c00d69cac62f0a839f9e4a62486165d73ac
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
