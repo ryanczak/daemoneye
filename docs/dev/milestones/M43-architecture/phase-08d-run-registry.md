@@ -1,7 +1,7 @@
 # Phase 08d — run-registry: one `RunRegistry` owns the four run maps; the free functions delegate to it; `DaemonState.runs`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-11-30
 **Depends on:** phase 08c3 (done)
 **Estimated diff:** about ±250 lines in `src/daemon/run/`, plus the
@@ -206,3 +206,95 @@ the Facts list every symbol.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-01 03:25 (started)
+
+Work on phase 08d has begun: status flipped to `in-progress`, README row
+updated. Task breakdown:
+
+1. Create `src/daemon/run/registry.rs`: `RunRegistry(Arc<RunMaps>)` with
+   `RunMaps { active, doors, cancels, pauses }`, `global()` over one
+   `OnceLock<RunRegistry>`, and the red test
+   `two_run_registries_do_not_share_runs`. Wire `mod registry;` +
+   `pub use registry::RunRegistry;` into `run/mod.rs`. Run
+   `cargo test --lib two_run_registries`, paste the first error.
+2. Move `cancel.rs` free functions into `impl RunRegistry` (same file);
+   free functions delegate to `global()`. `cargo build`.
+3. Move `active.rs` the same way; `ActiveRunGuard` gains a
+   `registry: RunRegistry` field. `cargo build`.
+4. Move `pause.rs` the same way; `PauseEntry` becomes `pub(super)`.
+   `cargo build`.
+5. Add `DaemonState.runs`, parameter to `DaemonState::new` (after
+   `alerts`), `run_daemon` passes `global().clone()`,
+   `new_for_test_parts` builds `RunRegistry::default()`; fix any other
+   construction sites `cargo build --all-targets` names.
+6. Doc touch: design note § 2's 08d row gets "(one `RunRegistry` global
+   since 08d; `DaemonState.runs`)"; milestone README 08d row and
+   `docs/dev/NEXT.md` updated at completion.
+7. Acceptance-criteria greps, four gates (four separate calls,
+   `timeout_secs: 600`), `(evidence)` Update Log entry, `cargo fmt --all`,
+   commit.
+
+### Update — 2026-12-01 03:45 (evidence)
+
+Red first: `cargo test --lib two_run_registries` before the methods
+existed failed with
+
+```
+error[E0599]: no method named `register_run` found for struct `run::registry::RunRegistry` in the current scope
+```
+
+Green after the `impl RunRegistry` blocks landed:
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3304 filtered out; finished in 0.00s
+```
+
+Acceptance-criteria greps (run once, on the final tree):
+
+```
+$ grep -rn 'static ACTIVE\|static DOORS\|static REGISTRY\|static PAUSES' src/daemon/run/
+(no output, exit 1)
+$ grep -c 'OnceLock<RunRegistry>' src/daemon/run/registry.rs
+1
+$ grep -c 'pub runs:' src/daemon/state.rs
+1
+```
+
+Four gates, four separate calls, each `timeout_secs: 600`:
+
+`cargo fmt --all -- --check` — no output, exit 0.
+
+`cargo build`:
+
+```
+   Compiling daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.18s
+```
+
+`cargo clippy --all-targets --all-features -- -D warnings`:
+
+```
+    Checking daemoneye v2.14.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 26.15s
+```
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3295 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 139.35s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.42s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.36s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.66s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Lib count is 3295 (3294 + the new test) as the phase doc pins; integration
+45, isolation 13. No failures anywhere.

@@ -12,27 +12,112 @@
 //! recorded in `RunState::Cancelled` has to. Each door marks just before it
 //! flips the signal, and the turn's cancel branch consumes the mark.
 
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
-
+use super::{CancelReason, RunId, registry};
 use crate::util::UnpoisonExt;
 
-use super::{CancelReason, RunId};
+impl registry::RunRegistry {
+    /// Mark which door is about to cancel `run_id`, so the turn can name it in
+    /// its recorded stage. Read back by [`take_cancel_door`].
+    pub fn mark_cancel_door(&self, run_id: &RunId, door: CancelDoor) {
+        self.0
+            .doors
+            .lock()
+            .unwrap_or_log()
+            .insert(run_id.as_str().to_string(), door);
+    }
 
-static ACTIVE: OnceLock<Mutex<HashMap<String, RunId>>> = OnceLock::new();
-static DOORS: OnceLock<Mutex<HashMap<String, CancelDoor>>> = OnceLock::new();
+    /// Consume the run's door mark. `None` when no door marked it — the signal
+    /// can also fire through a bare `cancel_run` that set no mark.
+    pub fn take_cancel_door(&self, run_id: &RunId) -> Option<CancelDoor> {
+        self.0.doors.lock().unwrap_or_log().remove(run_id.as_str())
+    }
 
-fn active() -> &'static Mutex<HashMap<String, RunId>> {
-    ACTIVE.get_or_init(|| Mutex::new(HashMap::new()))
-}
+    /// Register `run_id` as the run currently in flight for `session_id`.
+    ///
+    /// Registering a second run for the same session **replaces** the first: a
+    /// session has at most one turn in flight, and a stale entry would let a
+    /// cancel hit a finished run. Deregistration happens on guard drop, so every
+    /// exit path of the turn cleans up.
+    pub fn register_active(&self, session_id: &str, run_id: &RunId) -> ActiveRunGuard {
+        self.0
+            .active
+            .lock()
+            .unwrap_or_log()
+            .insert(session_id.to_string(), run_id.clone());
+        ActiveRunGuard {
+            session_id: session_id.to_string(),
+            registry: self.clone(),
+        }
+    }
 
-fn doors() -> &'static Mutex<HashMap<String, CancelDoor>> {
-    DOORS.get_or_init(|| Mutex::new(HashMap::new()))
+    /// The run currently in flight for `session_id`, if any.
+    pub fn run_for_session(&self, session_id: &str) -> Option<RunId> {
+        self.0
+            .active
+            .lock()
+            .unwrap_or_log()
+            .get(session_id)
+            .cloned()
+    }
+
+    /// Cancel whatever run `session_id` has in flight. Returns whether one was
+    /// found — the same contract `cancel_turn` had, so the IPC handler's log
+    /// line keeps its meaning. Marks the run's door `Chat` before flipping the
+    /// signal, so the turn records the chat door's stage.
+    pub fn cancel_session(&self, session_id: &str, reason: CancelReason) -> bool {
+        self.cancel_through(session_id, reason, CancelDoor::Chat)
+            .is_some()
+    }
+
+    /// Cancel the run in flight for the owner of an attached shell, through the
+    /// `UserAttached` door. `owner_key` is the shell owner's `Owner::key()`:
+    /// `chat:<session>` or `ghost:<session>`. An adopted shell (`adopted`) has no
+    /// owning run, and neither does a session with nothing in flight. Returns the
+    /// run that was cancelled.
+    pub fn cancel_owner_run(&self, owner_key: &str, reason: CancelReason) -> Option<RunId> {
+        self.cancel_through(
+            self.owner_session(owner_key)?,
+            reason,
+            CancelDoor::UserAttached,
+        )
+    }
+
+    /// The run in flight for the owner of an attached shell (`chat:<session>`
+    /// or `ghost:<session>`), if any.
+    pub(super) fn owner_run(&self, owner_key: &str) -> Option<RunId> {
+        self.run_for_session(self.owner_session(owner_key)?)
+    }
+
+    /// The session an owner key names: `chat:<session>` and `ghost:<session>`
+    /// name one; `adopted` and anything else name none.
+    fn owner_session<'a>(&self, owner_key: &'a str) -> Option<&'a str> {
+        owner_key
+            .strip_prefix("chat:")
+            .or_else(|| owner_key.strip_prefix("ghost:"))
+    }
+
+    /// Cancel `session_id`'s run in flight through `door`: mark the door, then
+    /// fire the signal. Returns the run cancelled, if one was found.
+    fn cancel_through(
+        &self,
+        session_id: &str,
+        reason: CancelReason,
+        door: CancelDoor,
+    ) -> Option<RunId> {
+        let run_id = self.run_for_session(session_id)?;
+        self.mark_cancel_door(&run_id, door);
+        if self.cancel_run(&run_id, reason) {
+            Some(run_id)
+        } else {
+            // The run deregistered between the lookup and the fire; nobody will
+            // consume the mark, so remove it.
+            self.take_cancel_door(&run_id);
+            None
+        }
+    }
 }
 
 /// The cancel door a run's cancellation arrived through. Both wired doors
-/// fire `CancelReason::UserStop`, so the reason alone cannot distinguish
-/// them; the `stage` recorded in `RunState::Cancelled` names the door.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CancelDoor {
     /// The chat client's `Request::Cancel`, resolved through the session map.
@@ -59,16 +144,13 @@ impl CancelDoor {
 /// Mark which door is about to cancel `run_id`, so the turn can name it in
 /// its recorded stage. Read back by [`take_cancel_door`].
 pub fn mark_cancel_door(run_id: &RunId, door: CancelDoor) {
-    doors()
-        .lock()
-        .unwrap_or_log()
-        .insert(run_id.as_str().to_string(), door);
+    registry::global().mark_cancel_door(run_id, door);
 }
 
 /// Consume the run's door mark. `None` when no door marked it — the signal
 /// can also fire through a bare `cancel_run` that set no mark.
 pub fn take_cancel_door(run_id: &RunId) -> Option<CancelDoor> {
-    doors().lock().unwrap_or_log().remove(run_id.as_str())
+    registry::global().take_cancel_door(run_id)
 }
 
 /// Register `run_id` as the run currently in flight for `session_id`.
@@ -78,18 +160,12 @@ pub fn take_cancel_door(run_id: &RunId) -> Option<CancelDoor> {
 /// cancel hit a finished run. Deregistration happens on guard drop, so every
 /// exit path of the turn cleans up.
 pub fn register_active(session_id: &str, run_id: &RunId) -> ActiveRunGuard {
-    active()
-        .lock()
-        .unwrap_or_log()
-        .insert(session_id.to_string(), run_id.clone());
-    ActiveRunGuard {
-        session_id: session_id.to_string(),
-    }
+    registry::global().register_active(session_id, run_id)
 }
 
 /// The run currently in flight for `session_id`, if any.
 pub fn run_for_session(session_id: &str) -> Option<RunId> {
-    active().lock().unwrap_or_log().get(session_id).cloned()
+    registry::global().run_for_session(session_id)
 }
 
 /// Cancel whatever run `session_id` has in flight. Returns whether one was
@@ -97,7 +173,7 @@ pub fn run_for_session(session_id: &str) -> Option<RunId> {
 /// line keeps its meaning. Marks the run's door `Chat` before flipping the
 /// signal, so the turn records the chat door's stage.
 pub fn cancel_session(session_id: &str, reason: CancelReason) -> bool {
-    cancel_through(session_id, reason, CancelDoor::Chat).is_some()
+    registry::global().cancel_session(session_id, reason)
 }
 
 /// Cancel the run in flight for the owner of an attached shell, through the
@@ -106,51 +182,34 @@ pub fn cancel_session(session_id: &str, reason: CancelReason) -> bool {
 /// owning run, and neither does a session with nothing in flight. Returns the
 /// run that was cancelled.
 pub fn cancel_owner_run(owner_key: &str, reason: CancelReason) -> Option<RunId> {
-    cancel_through(owner_session(owner_key)?, reason, CancelDoor::UserAttached)
-}
-
-/// The run in flight for the owner of an attached shell (`chat:<session>` or
-/// `ghost:<session>`), if any.
-pub(super) fn owner_run(owner_key: &str) -> Option<RunId> {
-    run_for_session(owner_session(owner_key)?)
-}
-
-/// The session an owner key names: `chat:<session>` and `ghost:<session>`
-/// name one; `adopted` and anything else name none.
-fn owner_session(owner_key: &str) -> Option<&str> {
-    owner_key
-        .strip_prefix("chat:")
-        .or_else(|| owner_key.strip_prefix("ghost:"))
-}
-
-/// Cancel `session_id`'s run in flight through `door`: mark the door, then
-/// fire the signal. Returns the run cancelled, if one was found.
-fn cancel_through(session_id: &str, reason: CancelReason, door: CancelDoor) -> Option<RunId> {
-    let run_id = run_for_session(session_id)?;
-    mark_cancel_door(&run_id, door);
-    if super::cancel::cancel_run(&run_id, reason) {
-        Some(run_id)
-    } else {
-        // The run deregistered between the lookup and the fire; nobody will
-        // consume the mark, so remove it.
-        take_cancel_door(&run_id);
-        None
-    }
+    registry::global().cancel_owner_run(owner_key, reason)
 }
 
 /// Guard deregistering a session's active run on drop.
 pub struct ActiveRunGuard {
     session_id: String,
+    registry: registry::RunRegistry,
 }
 
 impl Drop for ActiveRunGuard {
     fn drop(&mut self) {
-        let run_id = active().lock().unwrap_or_log().remove(&self.session_id);
+        let run_id = self
+            .registry
+            .0
+            .active
+            .lock()
+            .unwrap_or_log()
+            .remove(&self.session_id);
         // A mark set by a door whose cancel lost the race with the turn's
         // exit would otherwise sit in the map forever.
         if let Some(run_id) = run_id {
-            doors().lock().unwrap_or_log().remove(run_id.as_str());
-            super::pause::clear_pause(run_id.as_str());
+            self.registry
+                .0
+                .doors
+                .lock()
+                .unwrap_or_log()
+                .remove(run_id.as_str());
+            self.registry.clear_pause(run_id.as_str());
         }
     }
 }

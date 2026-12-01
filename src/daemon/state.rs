@@ -6,6 +6,7 @@ use std::time::Instant;
 use crate::bus::Bus;
 use crate::config::{Config, ConfigHandle};
 use crate::daemon::counters::CountersTracker;
+use crate::daemon::run::RunRegistry;
 use crate::daemon::session::{PresenceRegistry, SessionStore};
 use crate::daemon::stats::DaemonMetrics;
 use crate::scheduler::ScheduleStore;
@@ -26,6 +27,7 @@ pub struct DaemonState {
     pub schedules: Arc<ScheduleStore>,
     pub bus: Arc<Bus>,
     pub alerts: AlertRegistry,
+    pub runs: RunRegistry,
     pub metrics: Arc<DaemonMetrics>,
     pub counters: Mutex<CountersTracker>,
     pub started_at: Instant,
@@ -42,6 +44,7 @@ impl DaemonState {
         schedules: Arc<ScheduleStore>,
         bus: Arc<Bus>,
         alerts: AlertRegistry,
+        runs: RunRegistry,
         metrics: Arc<DaemonMetrics>,
         started_at: Instant,
     ) -> Arc<Self> {
@@ -53,6 +56,7 @@ impl DaemonState {
             schedules,
             bus,
             alerts,
+            runs,
             metrics,
             counters: Mutex::new(CountersTracker::default()),
             started_at,
@@ -100,6 +104,7 @@ impl DaemonState {
             schedules,
             bus,
             alerts: AlertRegistry::new(),
+            runs: RunRegistry::default(),
             metrics: Arc::new(DaemonMetrics::new()),
             counters: Mutex::new(CountersTracker::default()),
             started_at: Instant::now(),

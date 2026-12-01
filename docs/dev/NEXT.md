@@ -11,7 +11,7 @@ M41 Correctness & reliability closed 2026-11-28 as `2.13.0`, pushed.
 
 **Active phase:** M43 phase 08d, run-registry
 ([`phase-08d-run-registry.md`](milestones/M43-architecture/phase-08d-run-registry.md)),
-todo.
+in-progress.
 Phase 08c3, state-presence
 ([`phase-08c3-state-presence.md`](milestones/M43-architecture/phase-08c3-state-presence.md)),
 is done (approved_first_try).

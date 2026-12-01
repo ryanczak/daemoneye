@@ -399,6 +399,7 @@ pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
         schedule_store,
         bus,
         alerts,
+        crate::daemon::run::global().clone(),
         crate::daemon::stats::global().clone(),
         started_at,
     );

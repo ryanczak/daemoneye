@@ -586,6 +586,7 @@ mod tests {
             schedules: state.schedules.clone(),
             bus: state.bus.clone(),
             alerts: state.alerts.clone(),
+            runs: state.runs.clone(),
             metrics: state.metrics.clone(),
             counters: std::sync::Mutex::new(crate::daemon::counters::CountersTracker::default()),
             started_at: state.started_at - std::time::Duration::from_secs(5),

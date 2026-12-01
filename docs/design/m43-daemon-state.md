@@ -128,7 +128,7 @@ deletes the static:
 | **08a** contexts-carry-state | `AskContext`, `SessionCtx`, `ConversationLoopCtx`, `trigger_ghost_turn` / `spawn::run_turn`, the scheduled-job and webhook spawn paths take `&Arc<DaemonState>` in place of their `(sessions, schedule_store[, shells, bus])` tuples. **No static moves yet**: it is pure plumbing, and every later phase needs it. `DAEMON_START` folds into `started_at`. `COUNTERS_TRACKER` becomes state owned by the counters loop (08a2). | ~40 signatures | `DAEMON_START`, `COUNTERS_TRACKER` |
 | **08b** shells | Every `crate::shell::registry()` in the daemon becomes `state.shells`, or `ctx.shells`, through 08a's contexts | 35 | `shell::REGISTRY` |
 | **08c** bus, alerts, presence | `bus::global()` / `bus::publish()`, `alert_registry()` / `active_alerts_*()`, `global_presence()` | 12 + 14 + 9 | `BUS`, `ACTIVE_ALERTS`, `CHAT_PRESENCE` |
-| **08d** runs | `RunRegistry { active, doors, cancels, pauses }` becomes a `DaemonState` field, and the free functions in `run::{active, cancel, pause}` become methods | 26 | `ACTIVE`, `DOORS`, `run::cancel::REGISTRY`, `PAUSES` |
+| **08d** runs | `RunRegistry { active, doors, cancels, pauses }` becomes a `DaemonState` field, and the free functions in `run::{active, cancel, pause}` become methods (one `RunRegistry` global since 08d; `DaemonState.runs`) | 26 | `ACTIVE`, `DOORS`, `run::cancel::REGISTRY`, `PAUSES` |
 | **08e** spend, sandboxes | `spend::LEDGER` → `state.spend`; the sandbox maps → `state.sandboxes` | 9 + 15 | `LEDGER`, `CREATED`, `LAST_USED`, `CHAT_SANDBOX_LIFECYCLE` |
 | *(08f)* metrics | Only if D4 says so | ~104 daemon-side | `GLOBAL_METRICS` |
 

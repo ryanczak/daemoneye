@@ -17,59 +17,97 @@
 //! no benefit here. When phase 06 makes a chat turn a `Run`, the two
 //! collapse.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use tokio::sync::watch;
 
+use super::{CancelReason, RunId, registry};
 use crate::util::UnpoisonExt;
 
-use super::{CancelReason, RunId};
-
-static REGISTRY: OnceLock<Mutex<HashMap<String, RunCancelHandle>>> = OnceLock::new();
-
-fn registry() -> &'static Mutex<HashMap<String, RunCancelHandle>> {
-    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// Register a run's cancel handle. Returns a guard that deregisters on drop,
-/// so every exit path of the run cleans up.
-pub fn register_run(id: &RunId) -> (RunCancelGuard, RunCancelSignal) {
-    let (handle, signal) = RunCancelSignal::new();
-    registry()
-        .lock()
-        .unwrap_or_log()
-        .insert(id.as_str().to_string(), handle);
-    (
-        RunCancelGuard {
-            run_id: id.as_str().to_string(),
-        },
-        signal,
-    )
-}
-
-/// Flip the cancel signal for a registered run, naming the reason.
-/// Returns whether such a run was found.
-pub fn cancel_run(id: &RunId, reason: CancelReason) -> bool {
-    match registry().lock().unwrap_or_log().get(id.as_str()) {
-        Some(handle) => {
-            handle.cancel(reason);
-            true
-        }
-        None => false,
+impl registry::RunRegistry {
+    /// Register a run's cancel handle. Returns a guard that deregisters on drop,
+    /// so every exit path of the run cleans up.
+    pub fn register_run(&self, id: &RunId) -> (RunCancelGuard, RunCancelSignal) {
+        let (handle, signal) = RunCancelSignal::new();
+        self.0
+            .cancels
+            .lock()
+            .unwrap_or_log()
+            .insert(id.as_str().to_string(), handle);
+        (
+            RunCancelGuard {
+                run_id: id.as_str().to_string(),
+                registry: self.clone(),
+            },
+            signal,
+        )
     }
+
+    /// Flip the cancel signal for a registered run, naming the reason.
+    /// Returns whether such a run was found.
+    pub fn cancel_run(&self, id: &RunId, reason: CancelReason) -> bool {
+        match self.0.cancels.lock().unwrap_or_log().get(id.as_str()) {
+            Some(handle) => {
+                handle.cancel(reason);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Poll for the run's stop sentinel, and cancel the run through the
+    /// sentinel door when it appears. Returns as soon as the run is no
+    /// longer registered, so the task never outlives its run: the run is
+    /// gone, there is nobody left to hand the reason to.
+    pub async fn watch_stop_sentinel(&self, id: RunId, poll: Duration) {
+        loop {
+            tokio::time::sleep(poll).await;
+            if !self
+                .0
+                .cancels
+                .lock()
+                .unwrap_or_log()
+                .contains_key(id.as_str())
+            {
+                return;
+            }
+            if sentinel_present(&id) {
+                self.mark_cancel_door(&id, crate::daemon::run::CancelDoor::Sentinel);
+                self.cancel_run(&id, CancelReason::UserStop);
+                clear_sentinel(&id);
+                return;
+            }
+        }
+    }
+}
+
+/// Register a run's cancel handle on the process-wide registry. Returns a
+/// guard that deregisters on drop, so every exit path of the run cleans up.
+pub fn register_run(id: &RunId) -> (RunCancelGuard, RunCancelSignal) {
+    registry::global().register_run(id)
+}
+
+/// Flip the cancel signal for a registered run on the process-wide registry,
+/// naming the reason. Returns whether such a run was found.
+pub fn cancel_run(id: &RunId, reason: CancelReason) -> bool {
+    registry::global().cancel_run(id, reason)
 }
 
 /// Guard deregistering a run on drop.
 pub struct RunCancelGuard {
     run_id: String,
+    registry: registry::RunRegistry,
 }
 
 impl Drop for RunCancelGuard {
     fn drop(&mut self) {
-        registry().lock().unwrap_or_log().remove(&self.run_id);
+        self.registry
+            .0
+            .cancels
+            .lock()
+            .unwrap_or_log()
+            .remove(&self.run_id);
     }
 }
 
@@ -182,18 +220,7 @@ pub const STOP_POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// soon as the run is no longer registered, so the task never outlives its
 /// run: the run is gone, there is nobody left to hand the reason to.
 pub async fn watch_stop_sentinel(id: RunId, poll: Duration) {
-    loop {
-        tokio::time::sleep(poll).await;
-        if !registry().lock().unwrap_or_log().contains_key(id.as_str()) {
-            return;
-        }
-        if sentinel_present(&id) {
-            crate::daemon::run::mark_cancel_door(&id, crate::daemon::run::CancelDoor::Sentinel);
-            cancel_run(&id, CancelReason::UserStop);
-            clear_sentinel(&id);
-            return;
-        }
-    }
+    registry::global().watch_stop_sentinel(id, poll).await
 }
 
 #[cfg(test)]

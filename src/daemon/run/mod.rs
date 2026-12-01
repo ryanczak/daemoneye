@@ -496,6 +496,7 @@ mod metrics;
 mod pause;
 mod profile;
 mod record;
+mod registry;
 mod result;
 mod resume;
 mod scorecard;
@@ -522,6 +523,8 @@ pub use pause::{
 };
 pub use profile::{FailureClassCount, ModelProfile, aggregate_profile};
 pub use record::{FAILURE_CLASSES, FailureClass, RunRecord, failure_class, is_model_attributable};
+pub use registry::RunRegistry;
+pub(crate) use registry::global;
 pub use result::{CancelReason, Cancellation, RunResult, RunStatus};
 pub use resume::{
     ResumeError, ResumePlan, render_seed, resumable_runbook, resume_plan, terminal_outcome,
