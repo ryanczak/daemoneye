@@ -1,7 +1,7 @@
 # Phase 09e — shell-down: the instance lock, the peer check, `PromptKind` and `ansi` move below `shell`
 
 **Milestone:** M43 — Architecture & debt
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-01
 **Depends on:** phase 09d (done)
 **Estimated diff:** about ±150 lines, plus two whole-file moves
@@ -255,3 +255,166 @@ src/ipc/peer.rs:2
 src/daemon/server/mod.rs:0
 ```
 - `cargo test --test layering` mid-phase (after the allowlist edit): `10 passed; 0 failed`.
+
+### Update — 2026-12-01 14:28 (complete, server-authored)
+
+**Summary:** All four moves are complete and committed (`42d0a952`), working tree clean.
+
+**Summary**
+
+- **Move 1:** `src/daemon/instance.rs` → `src/instance.rs` (git mv, 100% rename); `lib.rs` declares `pub mod instance;`; `daemon/mod.rs` re-exports `pub use crate::instance;` so every `crate::daemon::instance::…` path keeps working.
+- **Move 2:** `peer_euid` + `check_peer_identity` moved byte-for-byte (doc comments and both `// SAFETY:` blocks intact) to new `src/ipc/peer.rs`; `daemon/server/mod.rs` re-exports them, with the `peer_euid` half gated `#[cfg(test)]` per the phase doc's clippy-hook note (its only non-test consumer is the re-export itself); `shell/host.rs` imports from `crate::ipc::peer`.
+- **Move 3:** `PromptKind` moved to new `src/shell/prompt_kind.rs`; `shell/mod.rs` re-exports it locally and `sudo.rs` re-imports it, so `daemon::utils::PromptKind` keeps working through the glob.
+- **Move 4:** `src/shell/ansi.rs` → `src/process/ansi.rs` (git mv, 100% rename); `process.rs` declares `pub(crate) mod ansi;` and calls it locally; `shell/mod.rs` re-exports `pub(crate) use crate::process::ansi;`.
+- **Gate:** `"instance"` added to `LAYERS`' foundation row (the only change to `tests/layering.rs`); `edge process shell` deleted from the allowlist (the `# 09e` header stays — `edge shell daemon` remains for 09e2). `cargo test --test layering` passes, 10/10.
+- **Docs:** the three CLAUDE.md sites found by `grep 'instance.rs\|ansi.rs'` updated (key-files rows for `src/instance.rs` with "(aliased as `daemon::instance`)" and `src/process/ansi.rs`, plus the flock invariant); milestone README 09e row and `docs/dev/NEXT.md` set to in-progress.
+- **Cross-checks:** `grep 'daemon::instance|daemon::server|daemon::utils::PromptKind' src/shell/` is empty (test files included); `grep -c unsafe src/ipc/peer.rs src/daemon/server/mod.rs` → `2` / `0`; no new comments beyond the moved ones; lib count **3299**, integration 45, isolation 14, layering 10. All four gates ran clean in separate calls and are pasted in the phase doc's `(evidence)` Update Log entry.
+
+**Notes for review**
+
+- One adaptation beyond the closed file list: the ~28 `crate::daemon::instance` call sites inside `src/shell/` itself (`registry.rs`, `launch.rs`, and their co-located test files) were re-pointed to `crate::instance` — the spec's acceptance grep requires `src/shell/` to contain no `daemon::instance`, and the Facts only named `registry.rs`/`launch.rs` explicitly. Test files were rewritten from the HEAD blob with a single string replacement (verified: the diff contains only the acquire-line path changes), after an intermediate line-range patch mangled a region.
+- Two mid-flight mis-edits (a `patch_lines` over-deletion in `registry_tests.rs`, and one clippy failure from the test-only `peer_euid` import) were fixed forward; both are recorded in the Update Log.
+- Status remains `in-progress`; no `(complete)` entry was written — that tail is yours.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+_error_severity_passes_warning_gate ... ok
+test webhook_alert_no_severity_is_below_threshold ... ok
+test webhook_alert_publishes_one_notice ... ok
+test webhook_alert_to_event_log ... ok
+test webhook_alert_unrankable_severity_is_below_threshold ... ok
+test webhook_alert_without_sinks_reaches_no_history ... ok
+test webhook_alert_unknown_severity_publishes_debug ... ok
+
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+
+running 15 tests
+test webhook_ghost_e2e_http ... ignored
+test held_port_cannot_be_rebound ... ok
+test webhook_ports_differ_between_environments ... ok
+test stub_returns_canned_response_via_make_client ... ok
+test webhook_ghost_e2e_deterministic ... ok
+test webhook_ghost_records_its_ssh_target_resolution ... ok
+test an_empty_session_starts_no_tmux_server ... ok
+test daemon_boots_in_throwaway_root ... ok
+test config_contains_webhook_and_stub_url ... ok
+test daemon_webhook_returns_200 ... ok
+test daemon_installs_no_tmux_hooks ... ok
+test default_server_unchanged ... ok
+test notices_follow_streams_a_webhook_alert ... ok
+test a_daemon_indexes_the_events_it_logs ... ok
+test daemon_start_replays_active_alerts ... ok
+
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+
+running 10 tests
+test a_cycle_inside_the_knowledge_unit_is_allowed ... ok
+test a_cycle_through_another_module_is_a_violation ... ok
+test a_cycle_in_one_layer_is_a_violation ... ok
+test an_upward_edge_is_a_violation ... ok
+test a_downward_edge_is_fine ... ok
+test skips_cfg_test_items ... ok
+test extracts_paths_use_groups_and_macro_bodies ... ok
+test every_top_level_module_has_a_layer ... ok
+test every_allowlisted_edge_is_still_a_violation ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-070561cf21b2a77a)
+kill: (78531): No such process
+kill: (-79224): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-8bd32caba60da064)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-689d3f60bb713f9e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f11e8c67dace52d2)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-e4c491d9b34c284f)
+     Running tests/integration.rs (target/debug/deps/integration-4b8140497747dc3e)
+     Running tests/isolation.rs (target/debug/deps/isolation-edbbbe1c5ec17f64)
+     Running tests/layering.rs (target/debug/deps/layering-fee64fa8ceef3747)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-62448b67354428c3)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-aeb2d69deed5a09b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +3 -3
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/README.md` — +1 -1
+- `docs/dev/milestones/M43-architecture/phase-09e-shell-down.md` — +63 -1
+- `src/daemon/instance.rs` — +0 -213
+- `src/daemon/mod.rs` — +2 -1
+- `src/daemon/server/mod.rs` — +4 -62
+- `src/daemon/utils/sudo.rs` — +1 -19
+- `src/instance.rs` — +213 -0
+- `src/ipc/peer.rs` — +62 -0
+- `src/ipc.rs` — +1 -0
+- `src/lib.rs` — +1 -0
+- `src/process/ansi.rs` — +218 -0
+- `src/process.rs` — +3 -1
+- `src/shell/ansi.rs` — +0 -218
+- `src/shell/host.rs` — +1 -1
+- `src/shell/launch.rs` — +5 -5
+- `src/shell/mod.rs` — +2 -2
+- `src/shell/prompt_kind.rs` — +20 -0
+- `src/shell/registry.rs` — +3 -3
+- `src/shell/registry_tests.rs` — +16 -29
+- `src/shell/session_tests.rs` — +3 -3
+- `tests/layering.rs` — +1 -1
+- `tests/layering_allowlist.txt` — +0 -1
+
+**Commit:** 42d0a9525f6db8a6e31aa5d9fe4c0a3e10d2ae24
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
