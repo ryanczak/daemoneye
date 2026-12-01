@@ -1,0 +1,207 @@
+# Phase 09b3 — ipc-vocabulary: `ToolPolicy` and the run vocabulary move into `ipc`
+
+**Milestone:** M43 — Architecture & debt
+**Status:** todo
+**Drafted:** 2026-11-30
+**Depends on:** phase 09b2 (done)
+**Estimated diff:** about ±1100 lines, nearly all moved. Two files move
+whole and one is split.
+**Tags:** language=rust, kind=refactor, size=s
+
+## Goal
+
+Ledger row A1, the last slice of the design note's "09b leaf inversions"
+row ([`docs/design/m43-module-layering.md`](../../../design/m43-module-layering.md)
+§ 3: "`ToolPolicy`, a data type with `permits()`, moves to `ipc_types`" and
+"`RunResult` moves down, to `agents::mailbox` or `ipc_types`").
+
+Two type sets move into child modules of `ipc` (layer 2):
+- **`ToolPolicy`** moves because `ipc_types::GhostConfig` carries one.
+- **The run vocabulary** (`RunId`, `RunResult` and friends) moves because
+  `agents::mailbox` stores a `RunResult`.
+
+Every old path keeps working through a re-export. No behaviour changes.
+When this phase is done, the gate `tests/layering.rs` no longer needs
+these two lines of `tests/layering_allowlist.txt`:
+
+```
+edge agents daemon
+edge ipc agents
+```
+
+## Facts (pre-verified 2026-11-30 — do not re-derive)
+
+**Child modules of `ipc`.** `src/ipc.rs` is a file module, so a child
+declared in it as `pub mod tool_policy;` lives at `src/ipc/tool_policy.rs`.
+The directory `src/ipc/` does not exist yet. The gate maps every
+`src/ipc/…` file to `ipc`, so `tests/layering.rs` needs **no** change.
+Do not add a new top-level module: the gate's layer table does not know
+one.
+
+1. **`ipc ↔ agents`.**
+   - `src/ipc_types.rs` `GhostConfig.tool_policy` names
+     `crate::agents::ToolPolicy`.
+   - `src/agents/policy.rs` (`ToolPolicy`, `format_tool_restriction_block`
+     and its tests) depends only on `anyhow` and `serde`. Move it whole:
+     `git mv src/agents/policy.rs src/ipc/tool_policy.rs`.
+   - `src/ipc.rs` gets `pub mod tool_policy;`.
+   - `ipc_types.rs` names `crate::ipc::tool_policy::ToolPolicy`.
+   - In `src/agents/mod.rs`, `pub mod policy;` becomes
+     `pub use crate::ipc::tool_policy as policy;`. Its
+     `pub use policy::ToolPolicy;` stays. So every
+     `crate::agents::policy::…` and `crate::agents::ToolPolicy` path keeps
+     working, including `tests/integration.rs`'s
+     `daemoneye::agents::policy::…`.
+2. **`agents → daemon`.**
+   - The only production reference is `src/agents/mailbox.rs`'s
+     `pub run: Option<crate::daemon::run::RunResult>`. The other
+     `crate::daemon::run` uses in `mailbox.rs` are in its tests, which
+     the gate skips.
+   - The run vocabulary depends only on `anyhow`, `serde` and `uuid`. It
+     is:
+     - `src/daemon/run/mod.rs` from the top through the end of its
+       `#[cfg(test)] mod tests` block, just before `mod active;`. That
+       covers `RunId`, `RUN_ID_LEN`, `RunKind`, `Briefing`,
+       `MAX_BRIEFING_FILES`, `MAX_BRIEFING_ATTEMPT_CHARS`,
+       `BudgetDimension`, `Budget`, `BUDGET_DIMENSION_ORDER`, `RunState`
+       and their tests;
+     - all of `src/daemon/run/result.rs`: `RunStatus`, `CancelReason`,
+       `Cancellation`, `RunResult`, `impl Briefing` and its tests.
+   - No sibling under `src/daemon/run/` touches a private item of these
+     types (the `Budget` `*_spent` fields, `RUN_ID_LEN`, `RunId`'s tuple
+     field).
+   - The move:
+     - **Create `src/ipc/run.rs`** holding that leading part of
+       `daemon/run/mod.rs`, byte for byte, including its `//!` header and
+       its tests, then `mod result;` and
+       `pub use result::{CancelReason, Cancellation, RunResult, RunStatus};`.
+     - `git mv src/daemon/run/result.rs src/ipc/run/result.rs`. Its
+       `use super::{…}` still resolves. Its test-module
+       `use crate::daemon::run::BudgetDimension;` resolves through the
+       re-export below, so leave it.
+     - `src/ipc.rs` gets `pub mod run;`.
+     - `src/daemon/run/mod.rs` keeps only:
+       - a one-line `//!` header naming the move;
+       - its `mod …;` declarations, minus `mod result;`;
+       - its `pub use` lines, with the `result::` line replaced by
+         `pub use crate::ipc::run::{Briefing, Budget, BudgetDimension, BUDGET_DIMENSION_ORDER, CancelReason, Cancellation, MAX_BRIEFING_ATTEMPT_CHARS, MAX_BRIEFING_FILES, RunId, RunKind, RunResult, RunState, RunStatus};`.
+
+       Siblings' `super::RunId` etc. and every
+       `crate::daemon::run::…` path keep working.
+     - `mailbox.rs` names `crate::ipc::run::RunResult`.
+
+**The gate.** Delete the two allowlist lines above. `cargo test --test layering`
+then passes. If a line is still needed, the gate prints the remaining
+reference; fix that reference rather than keeping the line.
+
+**Docs.** `CLAUDE.md` has a `src/agents/policy.rs` row. Change its path to
+`src/ipc/tool_policy.rs`, and add "(re-exported as `agents::policy`)".
+`git grep -n 'daemon/run/mod.rs\|run/result.rs' CLAUDE.md` shows whether
+a run row names the moved files. If one does, add "(the vocabulary is
+`src/ipc/run.rs` since M43 09b3)".
+
+## Required behaviour
+
+1. **The two allowlist lines are gone,** and `cargo test --test layering`
+   passes.
+2. **Only moves.** No moved item's body or doc comment changes. No
+   public path breaks. **One exception:** a doc-comment intra-doc link
+   that no longer resolves after the move may be re-pointed to its full
+   `crate::…` path.
+3. **No test changes.** Moved tests move byte for byte. The lib test
+   count stays the same.
+4. **Add no new comments,** beyond the one-line `//!` header in
+   `daemon/run/mod.rs`. `tests/hygiene.rs` stays green, with its
+   allowlist unchanged.
+
+## Statement of work
+
+**Closed file list.** If you need another file, write down why in the
+Update Log **before** you edit it.
+- `src/ipc.rs`, `src/ipc_types.rs`, and the new `src/ipc/tool_policy.rs`,
+  `src/ipc/run.rs` and `src/ipc/run/result.rs`
+- `src/agents/mod.rs`, `src/agents/mailbox.rs`, `src/daemon/run/mod.rs`
+- `tests/layering_allowlist.txt`, `CLAUDE.md`, this doc, the milestone
+  README's 09b3 row, and `docs/dev/NEXT.md`
+
+**How to work.** Use the edit tools for every change. **Do not survey;**
+the Facts give every site.
+- **Edit 1, by turn 3:** delete the two allowlist lines. Run
+  `cargo test --test layering 2>&1 | tail -20`, and keep its output as
+  your checklist.
+- **Then:**
+  1. Do move 1 with `git mv`, plus the three small edits. Run
+     `cargo build`.
+  2. Do move 2. Write `src/ipc/run.rs` with the Write tool, as a copy of
+     the leading part of `daemon/run/mod.rs`. Read that part in chunks of
+     at most 200 lines.
+  3. Then `git mv` the result file, and cut `daemon/run/mod.rs` down.
+     Run `cargo build`.
+  4. Run `cargo test --test layering 2>&1 | tail -5`.
+- **Check the copy.** Before you cut `daemon/run/mod.rs`, run
+  `git show HEAD:src/daemon/run/mod.rs | head -n <N> | diff - <(head -n <N> src/ipc/run.rs)`,
+  where `<N>` is the line before `mod active;`. It must print nothing.
+  Paste the command and its empty output.
+- **Make a file edit at least every 10 turns.**
+- Pass `timeout_secs: 600` to every `cargo` call. Never background a
+  command and poll it.
+- No `python`/`perl`/`sed -i` rewrites. `git mv` is allowed for the two
+  whole-file moves. Never run `git stash`, `git checkout` or `git reset`.
+- **The `clippy --fix` hook removes imports that only tests use.** Gate
+  any such import with `#[cfg(test)]`.
+
+**Budget:** you have **1200 turns** (`max_turns`).
+
+## Acceptance criteria
+
+- [ ] `grep -cE '^edge (agents daemon|ipc agents)$' tests/layering_allowlist.txt`
+      prints `0`.
+- [ ] `test -f src/ipc/tool_policy.rs && test -f src/ipc/run.rs && test -f src/ipc/run/result.rs && ! test -f src/agents/policy.rs && ! test -f src/daemon/run/result.rs && echo moved`
+      prints `moved`.
+- [ ] `grep -c 'pub struct RunId\|pub struct Budget\b\|pub struct RunResult' src/ipc/run.rs src/ipc/run/result.rs src/daemon/run/mod.rs`
+      shows `src/daemon/run/mod.rs:0`.
+- [ ] **All four gates pass.** Run each once, in four separate tool calls,
+      each with `timeout_secs: 600`, exactly as:
+      - `cargo fmt --all -- --check`
+      - `cargo build`
+      - `cargo clippy --all-targets --all-features -- -D warnings`
+      - `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`
+
+      Paste **every** line into an Update Log entry headed
+      `### Update — <date> (evidence)`.
+      - The lib count is unchanged from 09b2's evidence (3298 unless 09b2
+        changed it).
+      - Integration stays 45, isolation 13, and layering 10.
+      - If the only failure is
+        `a_root_edit_on_a_host_answers_the_password_prompt`:
+        1. paste it;
+        2. re-run it by its exact name, and paste the result;
+        3. run `cargo test --bins --tests` once, and paste that.
+- [ ] **Paste only runs you made.**
+
+## Spec
+
+1. **Break down.** Write a numbered task list into one Update Log entry.
+2. **Implement.** Work in the "How to work" order. Done when
+   `cargo test --test layering` passes with the two lines gone.
+3. **Meet the acceptance criteria.** Run each command **once**, on the
+   final tree.
+4. **Capture the evidence.** Run the four gates in four separate tool
+   calls, and paste their results into the `(evidence)` Update Log entry.
+   Done when that entry is written.
+
+## Authorizations
+
+- The two module moves into `ipc`, their re-exports, the
+  `agents::policy` module alias, and deleting the two allowlist lines
+  (ledger A1; PE decisions D1–D4, 2026-11-30).
+
+## Out of scope
+
+- Renaming any type or path.
+- The rest of `daemon::run` (registry, turn log, records), which stays in
+  `daemon`.
+
+## Update Log
+
+<!-- entries appended below this line -->
