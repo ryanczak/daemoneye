@@ -1,7 +1,7 @@
 # Phase 05a — dynamic-tools: runtime tools reach all three providers, and their calls come back as `CallKind::Mcp`
 
 **Milestone:** M44 — MCP client
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-01
 **Depends on:** phase 04b (done)
 **Estimated diff:** about +450 / −60 lines across many files, mostly mechanical
@@ -361,3 +361,146 @@ Integration stays 45, isolation 14, layering 13, mcp_client 25, doc_truth 19 —
 unchanged. Grep proof of the pinned literals: `mcp_call` at
 `src/ai/types/pending.rs:398` (`tool_name()` bucket), `parametersJsonSchema` in
 `src/ai/tools/dynamic.rs`, `mcp__` dispatch arm in `src/ai/tools/dispatch.rs`.
+
+### Update — 2026-12-02 09:39 (complete, server-authored)
+
+**Summary:** Phase 05a is implemented: `src/ai/tools/dynamic.rs` adds `DynamicTool` / `ToolSelection` (with `Provider`, `clean_schema`, `append_dynamic`), `AiClient::chat` now takes `tools: ToolSelection` and every caller (three backends, conversation loop, ghost turn + test double, auto-name, digest, briefing, webhook, `tests/isolation.rs`) passes only the type change; the three provider renderers append dynamic tools (Gemini via `parametersJsonSchema`) and append non-`always` dynamic group lines to the `load_tools` catalog; `mcp__…` names dispatch to `CallKind::Mcp`, `tool_name()` buckets as `mcp_call`, `to_tool_call()` replays the real name and serialized arguments, `summary()` shows name + compact args, and `PendingCall::wire_name()` is added; the executor's `route` stub answers `mcp_not_enabled(name)`.
+
+**Notes for review:** All seven required tests pass plus the mutation check (renderer ignoring `loaded` turns test 1 red, then restored). One adaptation beyond the closed file list: the OpenAI `load_tools` catalog lookup in `append_group_catalog` had to check `function.name` as well as `name` (OpenAI nests the tool name), and the test asserts the catalog through the same per-provider shape — no other deviations. All four gates pass clean (`fmt --check` exit 0, build exit 0, clippy `-D warnings` exit 0, full test suite 3333 lib + all integration targets green with integration 45 / isolation 14 / layering 13 / mcp_client 25 / doc_truth 19 unchanged); evidence is pasted in the phase doc's `(evidence)` Update Log entry, and the working tree is committed and clean.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.22s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+tements ... ok
+test skips_cfg_test_items ... ok
+test extracts_paths_use_groups_and_macro_bodies ... ok
+test every_crate_reference_resolves_to_a_module ... ok
+test every_top_level_module_has_a_layer ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+test every_allowlisted_edge_is_still_a_violation ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.69s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.90s
+
+test connects_and_lists_every_tool_across_pages ... ok
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-345db69f0311d59c)
+kill: (1049247): No such process
+kill: (-1049949): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-4de7bf042cce9273)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-c301f1a4c79bef7b)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-fcfb8d6393f16386)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-60e2cbb75e4bb809)
+     Running tests/integration.rs (target/debug/deps/integration-4f566e713aec3be9)
+     Running tests/isolation.rs (target/debug/deps/isolation-b44374d4bfb7cb56)
+     Running tests/layering.rs (target/debug/deps/layering-cc9b9d0effc09dac)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-a2359718c9df3d20)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-29207b6524a51070)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-886fd49a22810bb9)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +2 -2
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M44-mcp-client/README.md` — +1 -1
+- `docs/dev/milestones/M44-mcp-client/phase-05a-dynamic-tools.md` — +88 -1
+- `src/ai/backends/anthropic.rs` — +3 -3
+- `src/ai/backends/gemini.rs` — +3 -4
+- `src/ai/backends/openai.rs` — +39 -7
+- `src/ai/mod.rs` — +11 -2
+- `src/ai/tools/dispatch.rs` — +8 -0
+- `src/ai/tools/dispatch_tests.rs` — +263 -5
+- `src/ai/tools/dynamic.rs` — +154 -0
+- `src/ai/tools/mod.rs` — +2 -0
+- `src/ai/tools/schema.rs` — +13 -6
+- `src/ai/types/pending.rs` — +17 -0
+- `src/ai/types/pending_summary.rs` — +4 -0
+- `src/ai/types/pending_wire.rs` — +2 -1
+- `src/daemon/auto_name.rs` — +1 -1
+- `src/daemon/briefing.rs` — +7 -1
+- `src/daemon/digest.rs` — +7 -1
+- `src/daemon/executor/mod.rs` — +18 -0
+- `src/daemon/executor/route.rs` — +6 -0
+- `src/daemon/ghost/turn.rs` — +4 -1
+- `src/daemon/ghost/turn_helpers.rs` — +15 -8
+- `src/daemon/stream/conversation_helpers.rs` — +4 -1
+- `src/daemon/webhook/process.rs` — +7 -1
+- `tests/isolation.rs` — +7 -1
+
+**Commit:** 9435f95e9e845fae4dbb9b16637c4e2ea3fe000c
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
