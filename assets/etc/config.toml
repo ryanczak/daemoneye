@@ -477,8 +477,9 @@ glyphs = "emoji"   # the bar's glyph dialect: "emoji" (default), "symbols"
 # [mcp.servers.rexymcp]
 # transport       = "stdio"                  # "stdio" (a child process) or "http"
 # command         = "rexymcp"                # stdio: the executable to start (required for stdio)
-# args            = ["serve"]                # stdio: arguments passed to command
-# env             = { RUST_LOG = "warn" }    # stdio: environment variables set in the child
+# args            = ["serve", "--config", "/home/user/work/rexymcp.toml"]  # stdio: arguments passed to command
+# env             = { CLAUDE_PROJECT_DIR = "/home/user/work" }  # stdio: variables set in the child
+#                                            # (rexyMCP checks repo_path against CLAUDE_PROJECT_DIR)
 # env_passthrough = ["MCP_TOKEN"]            # stdio: daemon environment variables copied in
 # cwd             = "/home/user/work"        # stdio: the child's working directory (absolute)
 # roots           = ["/home/user/work"]      # directories the server may work in (roots/list)

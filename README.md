@@ -22,7 +22,7 @@ DaemonEye 1.x drove your tmux panes. 2.0 runs its own shells, reaches remote hos
 - **Shell tools for the AI.** New tools: `list_shells`, `read_shell`, `find_in_shells`, `open_shell`, `close_shell`, `watch_shell` and `send_input`. There is also a deferred `history` group, `list_shell_logs` and `read_shell_log`, for reading past shell recordings.
 - **Alerts reach every chat, live.** Webhook alerts route by default at `warning` and above, and ghost lifecycle events and background completions are pushed to every connected chat and written to each session's history. The daemon also tracks which alerts are currently firing and tells an attaching chat about them. A chat reconnects by itself after a daemon restart. `chat --resume` opens with a `[Catch-up]` brief of everything that happened while you were away.
 - **Tool calls that correct themselves.** When the model sends a mistyped argument to a real tool, the error names the bad parameter and the model retries. Before, the call was silently dropped.
-- **`daemoneye doctor`.** Prints one line per readiness check: config, API key, shell, daemon, sandbox, hosts, tmux, and the sudo scripts `install-sudoers` installed, which it warns about when a copy no longer matches its source.
+- **`daemoneye doctor`.** Prints one line per readiness check: config, API key, shell, daemon, sandbox, hosts, MCP servers, tmux, and the sudo scripts `install-sudoers` installed, which it warns about when a copy no longer matches its source.
 
 **Upgrading from 1.x.**
 - `[execution] backend = "tmux"` still loads, with a startup warning, and commands run in PTY shells.
@@ -267,6 +267,7 @@ With it:
 Foreground commands — the ones run in your session's PTY shell — stay on the
 host by design: they are visible, approved, and run in your shell.
 Commands on a configured `[hosts.<name>]` host run there, not in a sandbox.
+MCP servers are not sandboxed either: a `stdio` server runs on the daemon host as you, and an `http` server runs wherever its URL points.
 
 Design of record: [`docs/design/daemoneye-2.0.md`](docs/design/daemoneye-2.0.md) § 2.9.
 
@@ -1147,6 +1148,52 @@ ssh = "pinky"          # any ssh(1) destination; ~/.ssh/config is honoured
 **How a remote host is reached.** A remote shell is a PTY on the daemon host running your own `ssh`, with your keys and agent; nothing is installed on the remote. The first connection opens a ControlMaster under `~/.daemoneye/var/run/ssh/` (kept for 10 minutes), and later shells to the same host reuse it without authenticating again. A password, key passphrase or remote `sudo` password is asked **in the chat** and never reaches a shell log: the answer is recorded as `[redacted]`. An unknown host key is refused; accept it once from your own terminal. Ghost Shells connect with `BatchMode=yes` and may only use hosts their runbook's `hosts:` list names. An entry whose `ssh` names the daemon's own machine (`pinky` on `pinky`, a loopback name) is warned about at daemon startup and its `host:` is refused by every tool before any prompt — omit `host` to run on the daemon host.
 
 A host name that is **not** configured is still usable from chat (it is passed to `ssh` as-is), but its approval panel is classified as a **new host** and is never covered by a session approval.
+
+### `[mcp.servers.<name>]` sections
+
+MCP tool servers the daemon uses as a client: local ones started as a child process over `stdio`, and remote ones over Streamable HTTP. Each enabled server starts with the daemon and is supervised. A server that exits or drops its connection reconnects with backoff (1 s doubling to 30 s), and `daemoneye mcp list` shows each one's state and tools. `daemoneye reload` starts added servers, stops removed ones and restarts changed ones. When the daemon stops, it ends every server it started.
+
+The name becomes part of every tool name, `mcp__<name>__<tool>`. Names are 1–32 characters of ASCII letters, digits, `-` and `_`, with no `__`. A server's tools are the deferred group `mcp:<name>`, pulled in with `load_tools` (see [On-Demand Tool Loading](#-on-demand-tool-loading)).
+
+```toml
+# rexyMCP as a stdio server. rexyMCP checks a repo_path against
+# CLAUDE_PROJECT_DIR (it does not read roots/list), so set it in env.
+[mcp.servers.rexymcp]
+transport    = "stdio"
+command      = "rexymcp"
+args         = ["serve", "--config", "/home/me/work/myrepo/rexymcp.toml"]
+env          = { CLAUDE_PROJECT_DIR = "/home/me/work/myrepo" }
+roots        = ["/home/me/work/myrepo"]
+auto_approve = ["executor_health", "model_scorecard"]
+timeout_secs = 1800       # continue_phase can block this long
+
+# A remote server over Streamable HTTP
+[mcp.servers.remote]
+transport        = "http"
+url              = "https://mcp.example.com/mcp"
+bearer_token_env = "MCP_REMOTE_TOKEN"
+```
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `transport` | `"stdio"` / `"http"` | *(required)* | How the server is reached. |
+| `command` | string | *(required for stdio)* | The program to start; a bare name is looked up on `PATH`. |
+| `args` | list of strings | `[]` | Arguments for `command`. |
+| `env` | table of strings | `{}` | Variables set in the child. |
+| `env_passthrough` | list of strings | `[]` | Daemon environment variables copied into the child. A stdio server starts with a cleared environment: `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL` and `TMPDIR`, then these, then `env`. The daemon's API keys never reach a server unless you pass them. |
+| `cwd` | absolute path | *(the daemon's)* | The child's working directory. |
+| `roots` | list of absolute paths | `[]` | The directories the server is told it may work in, answered through `roots/list`. |
+| `url` | `http(s)://` URL | *(required for http)* | The Streamable HTTP endpoint. |
+| `headers` | table of strings | `{}` | Static, non-secret headers. `Authorization` and the protocol's own headers are refused by name. |
+| `bearer_token_env` | string | *(none)* | The variable holding a bearer token, read from the daemon's environment at connect time. No secret is stored in `config.toml`. |
+| `enabled` | bool | `true` | `false` keeps the entry configured but never started. |
+| `always_load` | bool | `false` | `true` sends the server's tools on every request instead of waiting for `load_tools`. |
+| `auto_approve` | list of strings | `[]` | The server's own tool names (not the `mcp__…` names) that a chat calls without a prompt; `"*"` approves every tool. |
+| `timeout_secs` | integer, 1–3600 | `120` | The per-call timeout. A call past it is cancelled on the server (`notifications/cancelled`), and the model is told it timed out. |
+
+**Approval.** In a chat, every MCP call not in `auto_approve` shows a panel with the server, the tool, any hints the server declares about the tool (shown, never trusted) and the masked arguments. You can answer **Y**, **A** (approve this tool for the rest of the session), **N**, or type a message to redirect the model. `daemoneye ask --raw` denies the panel. A Ghost Shell never prompts: it sees and calls only the MCP tools its agent's tool policy names in an explicit `allow` list. A deny-only policy gives it none.
+
+**Results.** A call's text is masked like every other tool's, cut to 256 KiB, and kept in the session history. Each call writes one `mcp_call` event with the server, the tool, the outcome and the elapsed time, never the arguments or the result. Cancelling a turn (`daemoneye stop`, or a ghost's cancel) cancels an MCP call in flight.
 
 ### `[daemon]` section
 

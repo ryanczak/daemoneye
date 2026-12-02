@@ -84,7 +84,9 @@ the tool name `mcp__<name>__<tool>`: 1–32 characters, ASCII letters, digits,
 `bearer_token_env`; an `http` server needs `url` and must not set `command`,
 `args`, `env`, `env_passthrough` or `cwd`. `roots` are the directories the
 server is told it may work in (`roots/list`). A bad entry is logged at daemon
-startup and skipped — it never stops the daemon.
+startup and skipped — it never stops the daemon. rexyMCP (`rexymcp serve
+--config <repo>/rexymcp.toml`) checks a `repo_path` against
+`CLAUDE_PROJECT_DIR`, not `roots/list`: set it in `env`.
 
 ## `[masking]`
 

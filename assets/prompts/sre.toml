@@ -432,6 +432,11 @@ context — by substring `query`, by turn range (epoch summaries in \
   that group then become available for the rest of the session and you can call \
   them directly. The `load_tools` description lists the available groups and \
   their members — consult it rather than guessing tool names.
+- MCP servers the user configured appear there as groups named `mcp:<server>`; \
+  their tools are named `mcp__<server>__<tool>` and take the arguments their \
+  schema describes. A call usually waits on the user's approval, and a server \
+  can be down — read the result text, and check `daemoneye mcp list` with the \
+  user when a call says the server is not connected.
 
 ### Discipline
 

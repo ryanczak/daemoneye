@@ -293,8 +293,9 @@ sandbox is always sbx — and docker-only keys warn at load.
 - **Signals:** pause/resume act inside the VM; cancel is a PTY `^C`.
 - **Startup** adopts sandbox shells (sidecar) and sweeps only `de-*`
   sandboxes no live record owns.
-- **Not sandboxed:** foreground commands, `[hosts.*]` commands, and
-  broker-native tools. **Refused:** an unresolved ghost `ssh_target` — a
+- **Not sandboxed:** foreground commands, `[hosts.*]` commands,
+  broker-native tools, and MCP servers (a stdio server runs on the daemon
+  host as the user). **Refused:** an unresolved ghost `ssh_target` — a
   runbook target that names no configured host — in every mode.
 
 @REXYMCP.md

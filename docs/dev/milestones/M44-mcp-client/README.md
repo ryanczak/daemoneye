@@ -130,7 +130,7 @@ the approval gate), and ledger row A10.
 | 06a | [mcp-call](phase-06a-mcp-call.md) — the daemon runs an `mcp__…` call: catalog resolve, live connection, chat approval prompt (`McpCallPrompt`) unless `auto_approve`, ghost allow-list by exact name, the entry's timeout under keepalive, result text masked + capped, an `mcp_call` event; policy and `ToolStarted` use the wire name; ghosts see allowed MCP tools; userinfo-URL masking | — | done |
 | 06b | [mcp-call-client](phase-06b-mcp-call-client.md) — the chat client renders `McpCallPrompt` (Y / A / N / typed message), session-approves per tool, `--raw` auto-denies | [bug-06b-1](bugs/bug-06b-1.md) | done |
 | 06c | [mcp-call-cancel](phase-06c-mcp-call-cancel.md) — the turn's `RunCancelSignal` reaches the executor; a turn cancel cancels an in-flight MCP call (exit criterion: the server gets `notifications/cancelled`) | — | done |
-| 07 | mcp-docs-live — sre.toml, README, CLAUDE.md, architecture.md (PE-approved text); the live rexyMCP check | — | todo |
+| 07 | [mcp-docs-live](phase-07-mcp-docs-live.md) — sre.toml, README, CLAUDE.md, architecture.md (PE-approved text); the live rexyMCP check | — | done |
 
 Drafted one at a time. 03, 05 and 06 are the large ones and are likely
 to split.
@@ -171,3 +171,66 @@ to split.
   refactor fold, both 2026-12-01): every phase carries a closed file
   list, its first edit lands early, and every Fact site and grep is
   classified against the test boundary.
+
+## Retrospective (2026-12-02, architect; awaiting PE sign-off)
+
+**Every exit criterion is met:**
+- **Both transports start and are listed.** `daemoneye mcp list` shows
+  each server's state, transport and tools. Live for stdio; for HTTP,
+  through the `mcp_client` fixture tests.
+- **A chat loads, prompts and records.** A chat loads `mcp:<name>`,
+  prompts, and records the masked result in the history (live with
+  rexyMCP; 06a/06b tests).
+- **rexyMCP works live.** `executor_health` (through the panel) and
+  `model_scorecard` (through `auto_approve`) were called live, and
+  rexyMCP's roots check refused an out-of-project `repo_path` through
+  `env`. See phase 07.
+- **The ghost allow-by-name gate holds.** Unit tests in
+  `dispatch_mcp` and `catalog`; not run live.
+- **Supervision works.** A killed server restarts (live and test),
+  `reload` restarts a changed entry (live), and shutdown leaves no
+  orphan (live and test).
+- **Timeouts and cancels reach the server.** A timeout cancels on the
+  server, and a run cancel cancels an in-flight call (06c, with
+  `notifications/cancelled` asserted).
+- **The layering gate holds.** `tests/layering.rs` has the `mcp`
+  layer and refuses unlayered modules (A10), and its allowlist is
+  empty.
+- **Every gate passes.** `cargo test`, hygiene and doc_truth: lib 3366
+  and mcp_client 29.
+
+**Phases:**
+- 01, 02, 03a, 03b, 05b and 06c were approved first try.
+- 04a, 04b, 05a and 06b bounced once each, and the architect took each
+  bounce over.
+- 06a hard-failed on a read-only stall at turn 60 and was finished by
+  architect takeover.
+- 07 was architect-run by design.
+
+**What went well:**
+- **The fixture server.** The test binary re-execs itself as a stdio
+  server and serves the same fixture in-process over HTTP, which made
+  every transport behaviour testable without a network.
+- **Keeping `ai` free of `mcp`.** The `DynamicTool` seam kept the
+  layering allowlist empty.
+
+**What to carry forward:**
+- **GLM's read paralysis is unchanged.** 06a stalled despite the
+  "edit by turn 3" rule. Small bounces were cheaper to take over than
+  to re-dispatch, and that held for all four.
+- **Live checks find what the unit tests cannot.**
+  - F1: rexyMCP 0.9.1 never calls `roots/list`, so the docs now say to
+    set `CLAUDE_PROJECT_DIR` in `env`. Worth fixing on the rexyMCP side.
+  - F2: the seeded example's `args = ["serve"]` lacked `--config`.
+    Fixed.
+- **One per-call item was left undone.** The scoping note's per-call
+  timeout override ("up to a hard cap") was not built: `timeout_secs`
+  is per server, 1–3600 s. A rexyMCP entry that uses `continue_phase`
+  should set `timeout_secs = 1800`, as the README example does.
+
+**Still to do at the close:**
+- The PE approves the `docs/architecture.md` text in
+  [`architecture-proposal.md`](architecture-proposal.md), and it is
+  applied.
+- The 2.16.0 release follows REXYMCP.md § Versioning.
+- Push only on the PE's go-ahead.

@@ -9,7 +9,8 @@ M43 Architecture & debt
 `2.15.0`, pushed 2026-12-01.
 M42 Performance & concurrency closed 2026-11-29 as `2.14.0`, pushed.
 
-**Active phase:** M44 phase 07 (docs and live check), not yet drafted.
+**Active phase:** none. M44 is at its boundary: every in-scope phase is done, and it is awaiting the PE's sign-off, the `docs/architecture.md` text and the 2.16.0 release.
+Phase 07, mcp-docs-live, is done (architect-run: docs plus the live rexyMCP check).
 Phase 06c, mcp-call-cancel, is done (approved first try).
 Phase 06b, mcp-call-client, is done (bounced once on bug-06b-1, fixed by architect takeover).
 Phase 06a, mcp-call, is done (escalated: hard_fail on a read-only stall at turn 60, finished by architect takeover).
