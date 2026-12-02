@@ -508,6 +508,8 @@ async fn http_sends_the_bearer_token_from_the_environment() {
 
 async fn http_a_wrong_token_is_refused() {
     let url = start_http_fixture(Some("s3cret"), None).await;
+    // SAFETY: the tests run one at a time on this thread's runtime; nothing
+    // else reads the environment concurrently.
     unsafe {
         std::env::set_var("DE_MCP_HTTP_TOKEN_TEST", "wrong");
     }
@@ -524,6 +526,8 @@ async fn http_a_wrong_token_is_refused() {
 }
 
 async fn http_an_unset_token_variable_is_a_connect_error() {
+    // SAFETY: the tests run one at a time on this thread's runtime; nothing
+    // else reads the environment concurrently.
     unsafe {
         std::env::remove_var("DE_MCP_HTTP_TOKEN_UNSET_TEST");
     }
@@ -587,6 +591,48 @@ async fn http_a_bad_or_reserved_header_is_refused_by_name() {
     }
 }
 
+async fn http_an_authorization_header_is_refused_by_name() {
+    let e = http_entry(
+        "http://127.0.0.1:9/mcp",
+        "headers = { Authorization = \"v3\" }",
+    );
+    let start = Instant::now();
+    let err = match McpConnection::connect("remote", &e).await {
+        Ok(_) => panic!("the Authorization header must be refused before connecting"),
+        Err(err) => format!("{err:#}"),
+    };
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        start.elapsed()
+    );
+    assert!(err.contains("Authorization"), "{err}");
+    assert!(!err.contains("v3"), "{err}");
+}
+
+async fn http_an_empty_token_variable_is_a_connect_error() {
+    // SAFETY: the tests run one at a time on this thread's runtime; nothing
+    // else reads the environment concurrently.
+    unsafe {
+        std::env::set_var("DE_MCP_HTTP_EMPTY_TEST", "");
+    }
+    let e = http_entry(
+        "http://127.0.0.1:9/mcp",
+        "bearer_token_env = \"DE_MCP_HTTP_EMPTY_TEST\"",
+    );
+    let start = Instant::now();
+    let err = match McpConnection::connect("remote", &e).await {
+        Ok(_) => panic!("an empty token variable must not connect"),
+        Err(err) => format!("{err:#}"),
+    };
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        start.elapsed()
+    );
+    assert!(err.contains("DE_MCP_HTTP_EMPTY_TEST"), "{err}");
+}
+
 async fn http_a_call_past_its_timeout_is_timed_out() {
     let url = start_http_fixture(None, None).await;
     let conn = connect(&http_entry(&url, "timeout_secs = 20")).await;
@@ -606,6 +652,297 @@ async fn http_a_call_past_its_timeout_is_timed_out() {
         start.elapsed()
     );
     conn.close().await;
+}
+
+// ── The supervisor (phase 04a) ──────────────────────────────────────────────
+
+use daemoneye::mcp::{McpServerState, McpSupervisor};
+
+fn status_of<'a>(
+    snap: &'a [daemoneye::mcp::McpServerStatus],
+    name: &str,
+) -> &'a daemoneye::mcp::McpServerStatus {
+    snap.iter()
+        .find(|s| s.name == name)
+        .unwrap_or_else(|| panic!("no status for {name} in {snap:?}"))
+}
+
+async fn wait_for(
+    sup: &std::sync::Arc<McpSupervisor>,
+    name: &str,
+    within: Duration,
+    want: impl Fn(&McpServerState) -> bool,
+) -> daemoneye::mcp::McpServerStatus {
+    let start = Instant::now();
+    loop {
+        let snap = sup.snapshot();
+        if let Some(s) = snap.iter().find(|s| s.name == name)
+            && want(&s.state)
+        {
+            return s.clone();
+        }
+        assert!(
+            start.elapsed() < within,
+            "{name} did not reach the wanted state within {within:?}: {:?}",
+            sup.snapshot()
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn stdio_map(
+    entries: &[(&str, &McpServerEntry)],
+) -> std::collections::BTreeMap<String, McpServerEntry> {
+    entries
+        .iter()
+        .map(|(n, e)| ((*n).to_string(), (*e).clone()))
+        .collect()
+}
+
+async fn supervisor_connects_every_enabled_server() {
+    let sup = McpSupervisor::new();
+    let mut bad = http_entry("not a url", "");
+    bad.url = None;
+    let servers = stdio_map(&[
+        ("a", &entry("")),
+        ("b", &entry("")),
+        ("off", &disabled_entry()),
+        ("bad", &bad),
+    ]);
+    sup.reconcile(&servers);
+    for name in ["a", "b"] {
+        let status = wait_for(
+            &sup,
+            name,
+            Duration::from_secs(10),
+            |st| matches!(st, McpServerState::Connected { tools, .. } if tools.len() == 6),
+        )
+        .await;
+        let McpServerState::Connected { tools, pid, .. } = &status.state else {
+            unreachable!("wait_for matched");
+        };
+        assert_eq!(tools.len(), 6, "{name}: {tools:?}");
+        assert!(pid.is_some(), "{name} is stdio: it must have a pid");
+    }
+    let off = wait_for(&sup, "off", Duration::from_secs(2), |st| {
+        matches!(st, McpServerState::Disabled)
+    })
+    .await;
+    assert!(matches!(off.state, McpServerState::Disabled));
+    let bad = wait_for(&sup, "bad", Duration::from_secs(2), |st| {
+        matches!(st, McpServerState::Invalid { .. })
+    })
+    .await;
+    let McpServerState::Invalid { problems } = &bad.state else {
+        unreachable!("wait_for matched");
+    };
+    assert!(problems.iter().any(|p| p.contains("url")), "{problems:?}");
+    sup.shutdown().await;
+}
+
+fn disabled_entry() -> McpServerEntry {
+    let mut e = entry("");
+    e.enabled = false;
+    e
+}
+
+async fn supervisor_restarts_a_killed_server() {
+    let sup = McpSupervisor::new();
+    let servers = stdio_map(&[("a", &entry(""))]);
+    sup.reconcile(&servers);
+    let first = wait_for(&sup, "a", Duration::from_secs(10), |st| {
+        matches!(st, McpServerState::Connected { .. })
+    })
+    .await;
+    let McpServerState::Connected { pid: Some(pid), .. } = first.state else {
+        unreachable!("wait_for matched");
+    };
+    // SAFETY: the test process owns this child; SIGKILL is the point.
+    unsafe {
+        libc::kill(pid as i32, libc::SIGKILL);
+    }
+    let second = wait_for(
+        &sup,
+        "a",
+        Duration::from_secs(10),
+        |st| matches!(st, McpServerState::Connected { pid: Some(p), .. } if *p != pid),
+    )
+    .await;
+    let McpServerState::Connected {
+        pid: Some(new_pid), ..
+    } = second.state
+    else {
+        unreachable!("wait_for matched");
+    };
+    assert_ne!(new_pid, pid);
+    let conn = sup.connection("a").expect("connected again");
+    match conn
+        .call(
+            "echo",
+            args(json!({"text": "back"})),
+            Duration::from_secs(10),
+            std::future::pending(),
+        )
+        .await
+    {
+        McpCallOutcome::Done(r) => assert_eq!(r.blocks, vec![McpBlock::Text("back".into())]),
+        other => panic!("expected Done after the restart, got {other:?}"),
+    }
+    sup.shutdown().await;
+}
+
+async fn supervisor_reconcile_applies_added_removed_and_changed() {
+    let sup = McpSupervisor::new();
+    let initial = stdio_map(&[("a", &entry("")), ("b", &entry(""))]);
+    sup.reconcile(&initial);
+    let a_first = wait_for(&sup, "a", Duration::from_secs(10), |st| {
+        matches!(st, McpServerState::Connected { .. })
+    })
+    .await;
+    let a_pid = match &a_first.state {
+        McpServerState::Connected { pid: Some(p), .. } => *p,
+        other => panic!("a should have been Connected, got {other:?}"),
+    };
+    wait_for(&sup, "b", Duration::from_secs(10), |st| {
+        matches!(st, McpServerState::Connected { .. })
+    })
+    .await;
+    let b_snapshot = sup.snapshot();
+    let b_old = status_of(&b_snapshot, "b");
+    let b_old_pid = match &b_old.state {
+        McpServerState::Connected { pid: Some(p), .. } => *p,
+        other => panic!("b should have been Connected, got {other:?}"),
+    };
+
+    let mut b_changed = entry("");
+    b_changed.timeout_secs = 42;
+    let second = stdio_map(&[("a", &entry("")), ("b", &b_changed), ("c", &entry(""))]);
+    sup.reconcile(&second);
+    let a_again = wait_for(
+        &sup,
+        "a",
+        Duration::from_secs(10),
+        |st| matches!(st, McpServerState::Connected { pid: Some(p), .. } if *p == a_pid),
+    )
+    .await;
+    let McpServerState::Connected {
+        pid: Some(a_pid2), ..
+    } = a_again.state
+    else {
+        unreachable!("wait_for matched");
+    };
+    assert_eq!(a_pid2, a_pid, "an unchanged entry keeps its server");
+
+    wait_for(
+        &sup,
+        "b",
+        Duration::from_secs(10),
+        |st| matches!(st, McpServerState::Connected { pid: Some(p), .. } if *p != b_old_pid),
+    )
+    .await;
+    wait_for(&sup, "c", Duration::from_secs(10), |st| {
+        matches!(st, McpServerState::Connected { .. })
+    })
+    .await;
+    let c_snapshot = sup.snapshot();
+    let c_status = status_of(&c_snapshot, "c");
+    let McpServerState::Connected {
+        pid: Some(c_pid), ..
+    } = c_status.state
+    else {
+        unreachable!("wait_for matched");
+    };
+
+    let final_map = stdio_map(&[("a", &entry("")), ("b", &b_changed)]);
+    sup.reconcile(&final_map);
+    let start = Instant::now();
+    while sup.snapshot().iter().any(|s| s.name == "c") {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "c's status is still in the snapshot after removal"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    while process_alive(c_pid) {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "c's pid {c_pid} is still alive after removal"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        !sup.snapshot().iter().any(|s| s.name == "c"),
+        "c's status must leave the snapshot"
+    );
+    sup.shutdown().await;
+}
+
+async fn supervisor_shutdown_leaves_no_process() {
+    let sup = McpSupervisor::new();
+    let servers = stdio_map(&[("a", &entry("")), ("b", &entry(""))]);
+    sup.reconcile(&servers);
+    let mut pids = Vec::new();
+    for name in ["a", "b"] {
+        let s = wait_for(&sup, name, Duration::from_secs(10), |st| {
+            matches!(st, McpServerState::Connected { .. })
+        })
+        .await;
+        let McpServerState::Connected { pid: Some(p), .. } = s.state else {
+            unreachable!("wait_for matched");
+        };
+        pids.push(p);
+    }
+    let start = Instant::now();
+    sup.shutdown().await;
+    assert!(
+        start.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        start.elapsed()
+    );
+    for pid in pids {
+        assert!(!process_alive(pid), "pid {pid} survived shutdown");
+    }
+    assert!(sup.snapshot().is_empty(), "{:?}", sup.snapshot());
+}
+
+async fn supervisor_backs_off_a_server_that_cannot_start() {
+    let sup = McpSupervisor::new();
+    let toml = "transport = \"stdio\"\ncommand = \"false\"\n";
+    let e: McpServerEntry =
+        toml::from_str(toml).unwrap_or_else(|err| panic!("entry parses: {err}"));
+    let servers = stdio_map(&[("dead", &e)]);
+    sup.reconcile(&servers);
+    let s = wait_for(
+        &sup,
+        "dead",
+        Duration::from_secs(4),
+        |st| matches!(st, McpServerState::Restarting { attempt, .. } if *attempt >= 2),
+    )
+    .await;
+    let McpServerState::Restarting {
+        attempt,
+        last_error,
+        ..
+    } = s.state
+    else {
+        unreachable!("wait_for matched");
+    };
+    assert!(attempt >= 2, "{attempt}");
+    assert!(!last_error.is_empty(), "{last_error}");
+    assert!(
+        !matches!(
+            status_of(&sup.snapshot(), "dead").state,
+            McpServerState::Connected { .. }
+        ),
+        "a server that cannot start must never reach Connected"
+    );
+    let start = Instant::now();
+    sup.shutdown().await;
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "shutdown must end even mid-backoff: {:?}",
+        start.elapsed()
+    );
 }
 
 // ── main ────────────────────────────────────────────────────────────────────
@@ -654,7 +991,14 @@ fn main() {
         http_an_unset_token_variable_is_a_connect_error,
         http_sends_the_static_headers,
         http_a_bad_or_reserved_header_is_refused_by_name,
+        http_an_authorization_header_is_refused_by_name,
+        http_an_empty_token_variable_is_a_connect_error,
         http_a_call_past_its_timeout_is_timed_out,
+        supervisor_connects_every_enabled_server,
+        supervisor_restarts_a_killed_server,
+        supervisor_reconcile_applies_added_removed_and_changed,
+        supervisor_shutdown_leaves_no_process,
+        supervisor_backs_off_a_server_that_cannot_start,
     );
     println!("test result: ok. {passed} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out");
 }

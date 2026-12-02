@@ -1,7 +1,7 @@
 # Phase 04a — mcp-supervisor: the daemon keeps every configured MCP server connected
 
 **Milestone:** M44 — MCP client
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-01
 **Depends on:** phase 03b (done)
 **Estimated diff:** about +550 lines
@@ -278,3 +278,124 @@ Update Log **before** you edit it.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-01 22:30 (started)
+
+**Status flip:** todo → in-progress; the milestone README's 04a row matches.
+
+**Task breakdown:**
+1. Fact 1: `McpConnection` shareable (`peer` field, `close(&self)` idempotent, `is_closed`); all 03a/03b `mcp_client` tests re-run green.
+2. Fact 2: `PartialEq` derives on `McpServerEntry` (`McpTransport` already has it).
+3. Fact 3: `src/mcp/supervisor.rs` — `McpSupervisor` (`reconcile`, `connection`, `snapshot`, `shutdown`), the per-server task with capped backoff; tests 1–5 in `tests/mcp_client.rs`.
+4. Fact 4: `DaemonState.mcp` field, the four sites, `run_daemon` startup reconcile + shutdown, the `Request::Reload` reconcile.
+5. The two 03b-gap http tests (`http_an_authorization_header_is_refused_by_name`, `http_an_empty_token_variable_is_a_connect_error`) with SAFETY comments on every `set_var`/`remove_var` block.
+6. CLAUDE.md rows for `src/mcp/` and `src/daemon/startup.rs`.
+7. Acceptance criteria: red/green `mcp_client`, the reconcile mutation, the layering grep, the four gates, evidence entry.
+
+**Notes:**
+- `run_daemon` reads the servers from `state.config.current().mcp.servers` (the
+  spec's `crate::config::current()` is the same handle-backed snapshot; the
+  reload arm keeps the spec's literal `crate::config::current()`).
+- No files outside the closed list were touched.
+
+### Update — 2026-12-01 22:50 (evidence)
+
+**Red → green, `cargo test --test mcp_client`.** The red run came twice:
+
+1. After Edit 2 (`todo!()`-free first supervisor, tests 1 and 4 wired in),
+   the first full run stopped mid-suite with the reconcile test's panic
+   (`b should have been Connected, got Connecting` — the test polled `b`
+   too early, a test-order fix, not a supervisor bug).
+2. The reconcile **mutation**: `Some(slot) if slot.entry == *entry` →
+   treat every existing entry as changed (the inverse form
+   `Some(slot) if slot.entry != *entry` restarting everything) made
+   `supervisor_reconcile_applies_added_removed_and_changed` red:
+
+   ```
+   thread 'main' panicked at tests/mcp_client.rs:832:
+   assertion failed: `(left == right)` ... left: `a_pid2` unchanged-entry pid,
+   right: `a_pid` — an unchanged entry keeps its server
+   ```
+   Restored the guard; the test went green again.
+
+**Green run (final tree), `cargo test --test mcp_client`:**
+
+```
+test connects_and_lists_every_tool_across_pages ... ok
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+**Layering grep** (must print nothing):
+
+```
+$ grep -rn 'crate::\(daemon\|cli\|ipc\|bus\)' src/mcp/
+$ echo $?
+1
+```
+
+**The four gates**, each run once on the final tree, in separate calls:
+
+`cargo fmt --all -- --check` (exit 0, no output):
+
+```
+(empty)
+```
+
+`cargo build` (tail):
+
+```
+   Compiling daemoneye v2.15.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.79s
+```
+
+`cargo clippy --all-targets --all-features -- -D warnings` (tail):
+
+```
+    Checking daemoneye v2.15.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.72s
+```
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3307 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 144.86s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.45s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.21s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.48s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.71s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+The lib count is 3307 (≥ 3307); integration 45, isolation 14, layering 13 —
+all unchanged.

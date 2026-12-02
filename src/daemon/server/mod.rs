@@ -144,6 +144,7 @@ where
         Request::Refresh => handle_refresh(tx).await?,
         Request::Reload => match crate::config::daemon_reload() {
             Ok((applied, restart_required)) => {
+                state.mcp.reconcile(&crate::config::current().mcp.servers);
                 send_response_split(
                     tx,
                     Response::Reloaded {

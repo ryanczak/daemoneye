@@ -25,7 +25,7 @@ pub enum McpTransport {
 
 /// One `[mcp.servers.<name>]` entry. `deny_unknown_fields` refuses a typo'd
 /// key at load, naming it — the same choice as `RouteConfig` in types.rs.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct McpServerEntry {
     pub transport: McpTransport,

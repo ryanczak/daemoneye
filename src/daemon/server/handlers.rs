@@ -592,6 +592,7 @@ mod tests {
             metrics: state.metrics.clone(),
             spend: state.spend.clone(),
             sandboxes: state.sandboxes.clone(),
+            mcp: state.mcp.clone(),
             counters: std::sync::Mutex::new(crate::daemon::counters::CountersTracker::default()),
             started_at: state.started_at - std::time::Duration::from_secs(5),
         };

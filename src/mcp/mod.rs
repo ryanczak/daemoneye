@@ -10,9 +10,13 @@ mod convert;
 mod handler;
 mod http;
 mod stdio;
+mod supervisor;
+
+pub use supervisor::{McpServerState, McpServerStatus, McpSupervisor};
 
 use crate::config::{McpServerEntry, McpTransport};
 use anyhow::{Context, Result, anyhow, bail};
+use rmcp::Peer;
 use rmcp::ServiceExt;
 use rmcp::model::CallToolRequestParams;
 use rmcp::service::{RoleClient, RunningService};
@@ -68,9 +72,13 @@ pub enum McpCallOutcome {
 }
 
 /// One live connection to one MCP server.
+///
+/// Shareable behind an `Arc`: `peer` answers calls without the service, and
+/// `service` stays in a mutex until [`close`](Self::close) takes it out.
 pub struct McpConnection {
     name: String,
-    service: RunningService<RoleClient, handler::DaemonEyeClient>,
+    peer: Peer<RoleClient>,
+    service: tokio::sync::Mutex<Option<RunningService<RoleClient, handler::DaemonEyeClient>>>,
     tools: Vec<McpToolInfo>,
     pid: Option<u32>,
 }
@@ -122,9 +130,11 @@ impl McpConnection {
             .iter()
             .map(convert::tool_info)
             .collect();
+        let peer = service.peer().clone();
         Ok(Self {
             name: name.to_string(),
-            service,
+            peer,
+            service: tokio::sync::Mutex::new(Some(service)),
             tools,
             pid,
         })
@@ -157,7 +167,7 @@ impl McpConnection {
     ) -> McpCallOutcome {
         let params = CallToolRequestParams::new(tool.to_string()).with_arguments(arguments);
         tokio::select! {
-            result = self.service.call_tool(params) => match result {
+            result = self.peer.call_tool(params) => match result {
                 Ok(result) => McpCallOutcome::Done(convert::call_result(result)),
                 Err(e) => McpCallOutcome::Failed(format!("mcp server {}: {e}", self.name)),
             },
@@ -167,14 +177,20 @@ impl McpConnection {
     }
 
     /// End the connection and the server: stdio closes, then SIGTERM, then
-    /// a kill, within about ten seconds.
-    pub async fn close(mut self) {
-        if let Err(e) = self
-            .service
-            .close_with_timeout(Duration::from_secs(10))
-            .await
-        {
+    /// a kill, within about ten seconds. Idempotent — a second `close` (or a
+    /// close after the server itself exited) is a no-op.
+    pub async fn close(&self) {
+        let Some(mut service) = self.service.lock().await.take() else {
+            return;
+        };
+        if let Err(e) = service.close_with_timeout(Duration::from_secs(10)).await {
             log::warn!("mcp server {}: close: {e}", self.name);
         }
+    }
+
+    /// True once the server process has exited or the HTTP transport has
+    /// ended; the supervisor polls this to notice a dead server.
+    pub fn is_closed(&self) -> bool {
+        self.peer.is_transport_closed()
     }
 }

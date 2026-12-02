@@ -409,8 +409,11 @@ pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
         crate::daemon::stats::global().clone(),
         Arc::new(crate::daemon::spend::SpendLedger::default()),
         std::sync::Arc::new(crate::daemon::executor::ghost_sandbox::SandboxState::default()),
+        crate::mcp::McpSupervisor::new(),
         started_at,
     );
+
+    state.mcp.reconcile(&state.config.current().mcp.servers);
 
     spawn_scheduler_task(Arc::clone(&shutdown), Arc::clone(&state));
     spawn_webhook_task(Arc::clone(&shutdown), Arc::clone(&state), &startup_config).await?;
@@ -418,5 +421,8 @@ pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
     spawn_program_notices_task(Arc::clone(&shutdown), &state);
     spawn_session_cleanup_task(Arc::clone(&shutdown), Arc::clone(&state), log_file);
 
-    bind_and_serve_ipc(state, shutdown).await
+    let mcp = Arc::clone(&state.mcp);
+    let served = bind_and_serve_ipc(state, shutdown).await;
+    mcp.shutdown().await;
+    served
 }

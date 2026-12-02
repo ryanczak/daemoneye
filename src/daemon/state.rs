@@ -32,6 +32,7 @@ pub struct DaemonState {
     pub counters: Mutex<CountersTracker>,
     pub spend: Arc<crate::daemon::spend::SpendLedger>,
     pub sandboxes: std::sync::Arc<crate::daemon::executor::ghost_sandbox::SandboxState>,
+    pub mcp: Arc<crate::mcp::McpSupervisor>,
     pub started_at: Instant,
 }
 
@@ -50,6 +51,7 @@ impl DaemonState {
         metrics: Arc<DaemonMetrics>,
         spend: Arc<crate::daemon::spend::SpendLedger>,
         sandboxes: std::sync::Arc<crate::daemon::executor::ghost_sandbox::SandboxState>,
+        mcp: Arc<crate::mcp::McpSupervisor>,
         started_at: Instant,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -64,6 +66,7 @@ impl DaemonState {
             metrics,
             spend,
             sandboxes,
+            mcp,
             counters: Mutex::new(CountersTracker::default()),
             started_at,
         })
@@ -116,6 +119,7 @@ impl DaemonState {
             sandboxes: std::sync::Arc::new(
                 crate::daemon::executor::ghost_sandbox::SandboxState::default(),
             ),
+            mcp: crate::mcp::McpSupervisor::new(),
             counters: Mutex::new(CountersTracker::default()),
             started_at: Instant::now(),
         })
