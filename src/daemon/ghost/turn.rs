@@ -97,7 +97,10 @@ pub(super) async fn do_ghost_turn(
             chat_messages,
             crate::ai::ToolSelection {
                 loaded: loaded_tools,
-                dynamic: Vec::new(),
+                dynamic: state
+                    .mcp
+                    .catalog()
+                    .allowed_for_ghost(ghost_config.tool_policy.as_ref()),
             },
         );
 

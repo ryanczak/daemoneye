@@ -687,6 +687,65 @@ fn ghost_spawn_prompt_round_trips() {
 }
 
 #[test]
+fn ipc_mcp_call_prompt_round_trips() {
+    let prompt = Response::McpCallPrompt {
+        id: "mc_1".to_string(),
+        server: "srv".to_string(),
+        tool: "echo".to_string(),
+        arguments: "{\n  \"text\": \"hi\"\n}".to_string(),
+        read_only_hint: Some(true),
+        destructive_hint: None,
+    };
+    match roundtrip_resp(&prompt) {
+        Response::McpCallPrompt {
+            id,
+            server,
+            tool,
+            arguments,
+            read_only_hint,
+            destructive_hint,
+        } => {
+            assert_eq!(id, "mc_1");
+            assert_eq!(server, "srv");
+            assert_eq!(tool, "echo");
+            assert!(arguments.contains("\"text\""));
+            assert_eq!(read_only_hint, Some(true));
+            assert!(destructive_hint.is_none());
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+    let reply = Request::McpCallResponse {
+        id: "mc_1".to_string(),
+        approved: false,
+        user_message: Some("use the other tool".to_string()),
+    };
+    match roundtrip_req(&reply) {
+        Request::McpCallResponse {
+            id,
+            approved,
+            user_message,
+        } => {
+            assert_eq!(id, "mc_1");
+            assert!(!approved);
+            assert_eq!(user_message.as_deref(), Some("use the other tool"));
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+    // A reply without `user_message` (an older or minimal client) parses.
+    let bare: Request =
+        serde_json::from_str(r#"{"McpCallResponse":{"id":"mc_2","approved":true}}"#)
+            .expect("a reply without user_message parses");
+    assert!(matches!(
+        bare,
+        Request::McpCallResponse {
+            approved: true,
+            user_message: None,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn response_schedule_write_prompt_roundtrip() {
     let resp = Response::ScheduleWritePrompt {
         id: "sch_2".to_string(),

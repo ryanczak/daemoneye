@@ -112,6 +112,23 @@ impl McpCatalog {
         Some((server.as_str(), tool.as_str()))
     }
 
+    /// The tools a ghost may see: those its agent's tool policy names in an
+    /// explicit allow list, by mangled name. No policy, or a deny-only one,
+    /// shows none — a ghost never calls an MCP tool it was not given.
+    pub fn allowed_for_ghost(
+        &self,
+        policy: Option<&crate::ipc::tool_policy::ToolPolicy>,
+    ) -> Vec<DynamicTool> {
+        let Some(policy) = policy else {
+            return Vec::new();
+        };
+        self.tools
+            .iter()
+            .filter(|t| policy.explicitly_allows(&t.name))
+            .cloned()
+            .collect()
+    }
+
     /// The mangled names in one group, in catalog order.
     pub fn group_members(&self, group: &str) -> Vec<&str> {
         self.tools
@@ -126,6 +143,36 @@ impl McpCatalog {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_ghost_sees_only_the_tools_its_policy_allows_by_name() {
+        use crate::ipc::tool_policy::ToolPolicy;
+        let tools = [tool("echo", ""), tool("fail", "")];
+        let e = entry(false);
+        let catalog = McpCatalog::build(&[("srv", &e, &tools)]);
+        assert!(
+            catalog.allowed_for_ghost(None).is_empty(),
+            "no policy, no tools"
+        );
+        let deny_only = ToolPolicy {
+            allow: None,
+            deny: Some(vec!["mcp__srv__fail".to_string()]),
+        };
+        assert!(
+            catalog.allowed_for_ghost(Some(&deny_only)).is_empty(),
+            "a deny list allows nothing by name"
+        );
+        let allow = ToolPolicy {
+            allow: Some(vec!["mcp__srv__echo".to_string(), "mcp_call".to_string()]),
+            deny: None,
+        };
+        let names: Vec<String> = catalog
+            .allowed_for_ghost(Some(&allow))
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(names, vec!["mcp__srv__echo".to_string()]);
+    }
 
     fn entry(always_load: bool) -> McpServerEntry {
         McpServerEntry {

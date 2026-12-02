@@ -349,6 +349,8 @@ DaemonEye's AI tools are split into a **core** set (sent with every request) and
 
 See [AI tools](#ai-tools) for the full inventory.
 
+**MCP server tools** join the same scheme. Each connected `[mcp.servers.<name>]` server's tools are a deferred group, `mcp:<name>`, named `mcp__<name>__<tool>`; an entry with `always_load = true` sends them on every request instead. A chat call to an MCP tool asks for approval, unless the entry's `auto_approve` names the tool (or `"*"`). A Ghost Shell sees and calls an MCP tool only when its agent's tool policy lists it by its `mcp__…` name in an explicit `allow` list.
+
 ---
 
 ### 🧠 Context Management

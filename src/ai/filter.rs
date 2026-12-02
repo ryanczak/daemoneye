@@ -113,6 +113,9 @@ fn builtin_defs() -> &'static [(&'static str, &'static str)] {
             r"(?i)(postgresql|postgres|mysql|mongodb(\+srv)?|redis|amqps?|rabbitmq)://[^:@\s]+:[^@\s]+@\S+",
             "<DB_URL>",
         ),
+        // Credentials in an http(s) URL's userinfo (`https://user:secret@host`);
+        // an `@` after the authority (a path or query) is not userinfo
+        (r"(?i)https?://[^\s/@:]+:[^\s/@]+@", "<URL_CREDENTIALS>"),
         // Generic key=value / key: value secret assignments
         (
             r"(?i)(password|passwd|secret|token|api[_\-]?key|apikey)\s*[=:]\s*\S+",
@@ -381,6 +384,24 @@ mod tests {
     #[test]
     fn github_pat_fine_grained() {
         assert!(mask("github_pat_11ABCDEFG0abcdefghijklmnopqrst").contains("<GITHUB_TOKEN>"));
+    }
+
+    #[test]
+    fn the_userinfo_of_a_url_is_masked() {
+        let masked = mask("fetch https://bob:hunter2@example.com/x failed");
+        assert!(!masked.contains("hunter2"), "{masked}");
+        assert!(
+            masked.contains("<URL_CREDENTIALS>example.com/x"),
+            "{masked}"
+        );
+        for untouched in [
+            "https://example.com/a@b",
+            "https://host:8443/a@b",
+            "mailto:a@b.c",
+            "user@host",
+        ] {
+            assert_eq!(mask(untouched), untouched, "{untouched} has no userinfo");
+        }
     }
 
     #[test]

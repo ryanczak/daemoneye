@@ -1,7 +1,7 @@
 # Phase 06a — mcp-call: the daemon runs an MCP tool call, gated and bounded
 
 **Milestone:** M44 — MCP client
-**Status:** todo
+**Status:** done (hard_fail on a read-only stall at turn 60, finished by architect takeover, 2026-12-02)
 **Drafted:** 2026-12-02
 **Depends on:** phase 05b (done)
 **Estimated diff:** about +550 lines
@@ -266,14 +266,14 @@ Update Log **before** you edit it.
 
 ## Acceptance criteria
 
-- [ ] Tests 1–10 pass. Paste their `test result:` lines.
-- [ ] A mutation: make the ghost gate use `permits` instead of
+- [x] Tests 1–10 pass. Paste their `test result:` lines.
+- [x] A mutation: make the ghost gate use `permits` instead of
       `explicitly_allows`. Test 3 goes red. Paste the red, then restore.
-- [ ] A mutation: drop `mask_sensitive` in `outcome_text`. Test 5 goes
+- [x] A mutation: drop `mask_sensitive` in `outcome_text`. Test 5 goes
       red. Paste the red, then restore.
-- [ ] `grep -n 'arguments' src/daemon/executor/dispatch_mcp.rs | grep log_event`
+- [x] `grep -n 'arguments' src/daemon/executor/dispatch_mcp.rs | grep log_event`
       prints nothing.
-- [ ] **All four gates pass.** Run each once, in four separate tool calls,
+- [x] **All four gates pass.** Run each once, in four separate tool calls,
       each with `timeout_secs: 600`, exactly as:
       - `cargo fmt --all -- --check`
       - `cargo build`
@@ -285,7 +285,7 @@ Update Log **before** you edit it.
       re-run by exact name, are
       `a_root_edit_on_a_host_answers_the_password_prompt` and
       `an_unanswered_root_edit_leaves_the_file_unedited`.
-- [ ] **Paste only runs you made.**
+- [x] **Paste only runs you made.**
 
 ## Spec
 
@@ -315,3 +315,68 @@ Update Log **before** you edit it.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-02 (evidence, architect takeover)
+
+The executor hard-failed at turn 60 on read paralysis: 60 read-only turns and no edit. The architect took the phase over.
+
+**Deviations from the Facts, each deliberate:**
+- **Outcome text.** It lives on the outcome type as `McpCallOutcome::to_text(name, timeout_secs)` in `src/mcp/mod.rs`, with `event_outcome()` and `MAX_RESULT_BYTES`, rather than as `outcome_text` in `dispatch_mcp.rs`. That way `tests/mcp_client.rs` can reach it.
+- **EOF on the prompt read ends the turn (`Err("EOF")`).** Fact 2 said it declines. The codebase's convention is the other way: `ask_chat_approval` and `approval_reply` both treat a vanished client as the end of the turn.
+- **Tests 2 and 4 are pure functions:** `call_arguments` and `parse_mcp_reply`.
+- **The ghost filter** is `McpCatalog::allowed_for_ghost(policy)`, pure and with its own test. The agent-policy check moved into `tool_policy_refusal` in `executor/mod.rs`, so test 6 can test it.
+- **Tests 9–10 run at the supervisor level:** catalog resolve, then `connection`, then `call`, then `to_text`. The `dispatch_mcp` gate is private to the lib and is unit-tested there.
+- **Removed:** `route::mcp_not_enabled` and its test (`mcp_stub_tests`). Test 1 replaces it.
+
+**Tests added:**
+- `mcp::tests::outcome_text_*` (×6) and `event_outcome_names_each_outcome`
+- `dispatch_mcp::tests::{an_unknown_mcp_tool_is_named, non_object_arguments_are_refused, a_ghost_without_an_allowing_policy_is_refused, a_ghost_policy_must_name_the_tool_exactly, a_declined_prompt_and_a_typed_message, auto_approve_names_the_servers_own_tool_or_star}`
+- `tool_policy_wire_name_tests::tool_policy_refusal_uses_the_wire_name`
+- `catalog::tests::a_ghost_sees_only_the_tools_its_policy_allows_by_name`
+- `ipc_mcp_call_prompt_round_trips`
+- `filter::tests::the_userinfo_of_a_url_is_masked`
+- In `mcp_client`: `an_mcp_call_through_the_catalog_gives_the_model_text` and `an_mcp_call_past_its_timeout_reports_timed_out`
+
+Every run below is on the final (formatted) tree, its output redirected to a file and pasted from that file. Each mutation was restored afterwards; `cmp` matched.
+
+**Red: the ghost gate uses `permits`** instead of `explicitly_allows`, then `cargo test --lib dispatch_mcp`:
+```
+thread 'daemon::executor::dispatch_mcp::tests::a_ghost_without_an_allowing_policy_is_refused' (1224184) panicked at src/daemon/executor/dispatch_mcp.rs:299:66:
+not allowed by name: ()
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 3365 filtered out; finished in 0.04s
+```
+**Red: `mask_sensitive` dropped** from `to_text`, then `cargo test --lib outcome_text_masks_secrets`:
+```
+thread 'mcp::tests::outcome_text_masks_secrets' (1224509) panicked at src/mcp/mod.rs:332:9:
+connect failed: token=abc123SECRETxyz
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3370 filtered out; finished in 0.00s
+```
+**`grep -n arguments src/daemon/executor/dispatch_mcp.rs | grep log_event`** prints nothing (exit 1).
+
+**Gate 1** `cargo fmt --all -- --check`: exit 0, no output.
+
+**Gate 2** `cargo build`: exit 0
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.11s
+```
+**Gate 3** `cargo clippy --all-targets --all-features -- -D warnings`: exit 0
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 25.79s
+```
+**Gate 4** `cargo test 2>&1 | grep -E …` (under `prlimit --as=24000000000`), exit 0:
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3361 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 144.68s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.56s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.47s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.92s
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.81s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+The lib count is 3361: 3345, plus 17 new, minus the 1 stub test removed. `mcp_client` is 28 (26 + 2). Integration 45, isolation 14 and layering 13 are unchanged.

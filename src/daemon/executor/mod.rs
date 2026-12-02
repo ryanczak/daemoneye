@@ -6,6 +6,7 @@ mod dispatch_background;
 mod dispatch_context;
 mod dispatch_files;
 mod dispatch_foreground;
+mod dispatch_mcp;
 mod dispatch_memory;
 mod dispatch_meta;
 mod dispatch_open_shell;
@@ -419,16 +420,14 @@ where
     // ── Pre-fetch session state in one acquisition ───────────────────────────
     let snap = route::load_snapshot(session_id, sessions);
     // ── Tool Policy Enforcement (agent-level) ────────────────────────────────
-    if let Some(policy) = &snap.tool_policy
-        && !policy.permits(call.tool_name())
+    if let Some(msg) = snap
+        .tool_policy
+        .as_ref()
+        .and_then(|policy| tool_policy_refusal(policy, call))
     {
-        let msg = format!(
-            "Tool '{}' is not permitted for this agent.",
-            call.tool_name()
-        );
         log::info!(
             "Tool policy denied '{}' in session {:?}: {}",
-            call.tool_name(),
+            call.wire_name(),
             session_id,
             msg
         );
@@ -449,7 +448,7 @@ where
         && let Err(e) = client
             .send(Response::ToolStarted {
                 id: call.id().to_string(),
-                tool: call.tool_name().to_string(),
+                tool: call.wire_name().to_string(),
                 summary: call.summary(),
             })
             .await
@@ -476,6 +475,21 @@ where
     }
 
     Ok(outcome)
+}
+
+/// The agent tool policy's refusal for `call`, keyed on the name the model
+/// used: an MCP call is judged by its `mcp__<server>__<tool>` name, never by
+/// the `mcp_call` budget bucket.
+fn tool_policy_refusal(
+    policy: &crate::agents::policy::ToolPolicy,
+    call: &PendingCall,
+) -> Option<String> {
+    (!policy.permits(call.wire_name())).then(|| {
+        format!(
+            "Tool '{}' is not permitted for this agent.",
+            call.wire_name()
+        )
+    })
 }
 
 /// Extract a human-readable result summary from a tool outcome.
@@ -1756,19 +1770,41 @@ mod edit_file_connects_first_tests {
 }
 
 #[cfg(test)]
-mod mcp_stub_tests {
-    use super::route::mcp_not_enabled;
+mod tool_policy_wire_name_tests {
+    use super::*;
+    use crate::agents::policy::ToolPolicy;
+
+    fn mcp_call(name: &str) -> PendingCall {
+        PendingCall {
+            id: "mc-1".to_string(),
+            thought_signature: None,
+            kind: CallKind::Mcp {
+                name: name.to_string(),
+                arguments: serde_json::json!({}),
+            },
+        }
+    }
 
     #[test]
-    fn the_executor_refuses_mcp_until_phase_06() {
-        let msg = mcp_not_enabled("mcp__srv__echo");
+    fn tool_policy_refusal_uses_the_wire_name() {
+        let deny = ToolPolicy {
+            allow: None,
+            deny: Some(vec!["mcp__srv__echo".to_string()]),
+        };
+        let msg = tool_policy_refusal(&deny, &mcp_call("mcp__srv__echo"))
+            .expect("a deny-list naming the tool refuses it");
+        assert!(msg.contains("mcp__srv__echo"), "{msg}");
         assert!(
-            msg.contains("mcp__srv__echo"),
-            "the refusal names the tool: {msg}"
+            tool_policy_refusal(&deny, &mcp_call("mcp__srv__ping")).is_none(),
+            "another MCP tool is not denied"
         );
+        let allow = ToolPolicy {
+            allow: Some(vec!["mcp_call".to_string()]),
+            deny: None,
+        };
         assert!(
-            msg.contains("phase 06"),
-            "the refusal names phase 06: {msg}"
+            tool_policy_refusal(&allow, &mcp_call("mcp__srv__echo")).is_some(),
+            "the budget bucket does not allow an MCP tool"
         );
     }
 }

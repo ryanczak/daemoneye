@@ -149,6 +149,14 @@ pub enum Request {
         id: String,
         approved: bool,
     },
+    /// Approve or deny an MCP tool call (M44). `user_message` redirects the
+    /// turn instead, as `ToolCallResponse` does.
+    McpCallResponse {
+        id: String,
+        approved: bool,
+        #[serde(default)]
+        user_message: Option<String>,
+    },
     /// Approve or deny a runbook write proposed by the AI.
     RunbookWriteResponse {
         id: String,
@@ -516,6 +524,20 @@ pub enum Response {
         #[serde(default)]
         host: Option<String>,
         message: String,
+    },
+    /// The AI wants to call an MCP server's tool (M44); the client MUST
+    /// prompt the user, then return `Request::McpCallResponse`. `arguments` is
+    /// pretty JSON, masked and cut; the hints are the server's own and
+    /// display-only.
+    McpCallPrompt {
+        id: String,
+        server: String,
+        tool: String,
+        arguments: String,
+        #[serde(default)]
+        read_only_hint: Option<bool>,
+        #[serde(default)]
+        destructive_hint: Option<bool>,
     },
     /// The AI wants to write a runbook; the client MUST show the content and
     /// prompt the user for approval, then return `Request::RunbookWriteResponse`.

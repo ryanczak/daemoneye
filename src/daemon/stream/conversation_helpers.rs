@@ -359,7 +359,6 @@ fn check_tool_call_budgets(
     if is_budget_exempt(call) {
         return ToolBudgetDecision::Allowed(None);
     }
-    let _call_id = call.id().to_string();
     let tool_name = call.tool_name();
     state.total_turn_call_count += 1;
 
@@ -478,8 +477,6 @@ where
     let mut user_message_redirect: Option<String> = None;
 
     for call in pending_calls.iter() {
-        let _call_id = call.id().to_string();
-        let _tool_name = call.tool_name();
         let tool_budget_hint = match check_tool_call_budgets(call, ctx, state) {
             ToolBudgetDecision::Allowed(hint) => hint,
             ToolBudgetDecision::Blocked(blocked_res) => {

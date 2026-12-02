@@ -746,6 +746,67 @@ fn disabled_entry() -> McpServerEntry {
     e
 }
 
+/// The path the daemon's MCP arm takes after its gate: resolve the mangled
+/// name through the catalog, take the server's live connection, call, and
+/// give the model `to_text`. (The gate itself is unit-tested in
+/// `src/daemon/executor/dispatch_mcp.rs`, which `tests/` cannot reach.)
+async fn mcp_call_text(
+    sup: &std::sync::Arc<McpSupervisor>,
+    name: &str,
+    a: Value,
+    timeout_secs: u64,
+) -> String {
+    let catalog = sup.catalog();
+    let (server, tool) = catalog
+        .resolve(name)
+        .unwrap_or_else(|| panic!("{name} is in the catalog: {:?}", catalog.tools));
+    let conn = sup.connection(server).expect("the server is connected");
+    conn.call(
+        tool,
+        args(a),
+        Duration::from_secs(timeout_secs),
+        std::future::pending(),
+    )
+    .await
+    .to_text(name, timeout_secs)
+}
+
+async fn an_mcp_call_through_the_catalog_gives_the_model_text() {
+    let sup = McpSupervisor::new();
+    sup.reconcile(&stdio_map(&[("a", &entry(""))]));
+    wait_for(&sup, "a", Duration::from_secs(10), |st| {
+        matches!(st, McpServerState::Connected { .. })
+    })
+    .await;
+    assert_eq!(
+        mcp_call_text(&sup, "mcp__a__echo", json!({"text": "hi"}), 10).await,
+        "hi"
+    );
+    assert_eq!(
+        mcp_call_text(&sup, "mcp__a__fail", json!({}), 10).await,
+        "MCP tool mcp__a__fail reported an error:\nthe fixture failed on purpose"
+    );
+    sup.shutdown().await;
+}
+
+async fn an_mcp_call_past_its_timeout_reports_timed_out() {
+    let sup = McpSupervisor::new();
+    sup.reconcile(&stdio_map(&[("a", &entry(""))]));
+    wait_for(&sup, "a", Duration::from_secs(10), |st| {
+        matches!(st, McpServerState::Connected { .. })
+    })
+    .await;
+    let start = Instant::now();
+    let text = mcp_call_text(&sup, "mcp__a__slow", json!({"ms": 5000}), 1).await;
+    assert_eq!(text, "MCP tool mcp__a__slow timed out after 1s");
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        start.elapsed()
+    );
+    sup.shutdown().await;
+}
+
 async fn supervisor_restarts_a_killed_server() {
     let sup = McpSupervisor::new();
     let servers = stdio_map(&[("a", &entry(""))]);
@@ -1054,6 +1115,8 @@ fn main() {
         http_a_call_past_its_timeout_is_timed_out,
         supervisor_connects_every_enabled_server,
         supervisor_catalog_lists_a_connected_servers_tools,
+        an_mcp_call_through_the_catalog_gives_the_model_text,
+        an_mcp_call_past_its_timeout_reports_timed_out,
         supervisor_restarts_a_killed_server,
         supervisor_reconcile_applies_added_removed_and_changed,
         supervisor_shutdown_leaves_no_process,

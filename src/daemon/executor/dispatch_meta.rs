@@ -77,7 +77,7 @@ where
             let mut unknown: Vec<String> = Vec::new();
             let mut result_parts = Vec::new();
             for g in groups {
-                let members = if let Some(_server) = g.strip_prefix("mcp:") {
+                let members = if g.starts_with("mcp:") {
                     catalog
                         .group_members(g)
                         .into_iter()

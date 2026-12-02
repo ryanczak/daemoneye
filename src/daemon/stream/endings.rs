@@ -49,7 +49,7 @@ fn complete_results_with_filler(
             }
             None => results.push(ToolResult {
                 tool_call_id: call.id().to_string(),
-                tool_name: call.tool_name().to_string(),
+                tool_name: call.wire_name().to_string(),
                 content: filler(call),
             }),
         }

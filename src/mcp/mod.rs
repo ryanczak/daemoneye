@@ -73,6 +73,66 @@ pub enum McpCallOutcome {
     Failed(String),
 }
 
+/// The most text one MCP result gives the model; history applies its own
+/// `limits.tool_result_chars` cap after this.
+pub const MAX_RESULT_BYTES: usize = 256 * 1024;
+
+impl McpCallOutcome {
+    /// The text the model gets for this outcome, the call named `name`
+    /// (the mangled name the model used): the blocks joined (a non-text
+    /// block named, never dropped; structured content when no block is
+    /// text), a server-side error flagged, then masked and cut to
+    /// [`MAX_RESULT_BYTES`].
+    pub fn to_text(&self, name: &str, timeout_secs: u64) -> String {
+        let raw = match self {
+            McpCallOutcome::Done(result) => {
+                let mut parts: Vec<String> = result
+                    .blocks
+                    .iter()
+                    .map(|block| match block {
+                        McpBlock::Text(text) => text.clone(),
+                        McpBlock::Other { kind, note } => format!("[{kind}: {note}]"),
+                    })
+                    .collect();
+                let has_text = result
+                    .blocks
+                    .iter()
+                    .any(|block| matches!(block, McpBlock::Text(_)));
+                if !has_text && let Some(structured) = &result.structured {
+                    parts.push(structured.to_string());
+                }
+                let mut body = parts.join("\n");
+                if body.is_empty() {
+                    body = "(the tool returned no content)".to_string();
+                }
+                if result.is_error {
+                    format!("MCP tool {name} reported an error:\n{body}")
+                } else {
+                    body
+                }
+            }
+            McpCallOutcome::TimedOut => {
+                format!("MCP tool {name} timed out after {timeout_secs}s")
+            }
+            McpCallOutcome::Cancelled => format!("MCP tool {name} was cancelled"),
+            McpCallOutcome::Failed(e) => format!("MCP tool {name} failed: {e}"),
+        };
+        let masked = crate::ai::mask_sensitive(&raw);
+        crate::util::truncate_chars(&masked, MAX_RESULT_BYTES).to_string()
+    }
+
+    /// The `outcome` field of the `mcp_call` event for this outcome.
+    pub fn event_outcome(&self) -> &'static str {
+        match self {
+            McpCallOutcome::Done(result) if result.is_error => "tool_error",
+            McpCallOutcome::Done(_) => "ok",
+            McpCallOutcome::TimedOut => "timeout",
+            McpCallOutcome::Cancelled => "cancelled",
+            McpCallOutcome::Failed(_) => "failed",
+        }
+    }
+}
+
 /// One live connection to one MCP server.
 ///
 /// Shareable behind an `Arc`: `peer` answers calls without the service, and
@@ -194,5 +254,105 @@ impl McpConnection {
     /// ended; the supervisor polls this to notice a dead server.
     pub fn is_closed(&self) -> bool {
         self.peer.is_transport_closed()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn done(blocks: Vec<McpBlock>, structured: Option<Value>, is_error: bool) -> McpCallOutcome {
+        McpCallOutcome::Done(McpCallResult {
+            is_error,
+            structured,
+            blocks,
+        })
+    }
+
+    #[test]
+    fn outcome_text_joins_text_and_names_other_blocks() {
+        let text = done(
+            vec![
+                McpBlock::Text("first".to_string()),
+                McpBlock::Other {
+                    kind: "image".to_string(),
+                    note: "image/png, 68 bytes".to_string(),
+                },
+                McpBlock::Text("second".to_string()),
+            ],
+            Some(serde_json::json!({"ignored": true})),
+            false,
+        )
+        .to_text("mcp__srv__echo", 30);
+        assert_eq!(text, "first\n[image: image/png, 68 bytes]\nsecond");
+    }
+
+    #[test]
+    fn outcome_text_flags_a_tool_error() {
+        let text = done(vec![McpBlock::Text("boom".to_string())], None, true)
+            .to_text("mcp__srv__fail", 30);
+        assert_eq!(text, "MCP tool mcp__srv__fail reported an error:\nboom");
+    }
+
+    #[test]
+    fn outcome_text_gives_structured_content_when_no_block_is_text() {
+        let text = done(Vec::new(), Some(serde_json::json!({"n": 3})), false)
+            .to_text("mcp__srv__count", 30);
+        assert_eq!(text, r#"{"n":3}"#);
+        let empty = done(Vec::new(), None, false).to_text("mcp__srv__count", 30);
+        assert_eq!(empty, "(the tool returned no content)");
+    }
+
+    #[test]
+    fn outcome_text_names_timeouts_cancels_and_failures() {
+        assert_eq!(
+            McpCallOutcome::TimedOut.to_text("mcp__srv__slow", 7),
+            "MCP tool mcp__srv__slow timed out after 7s"
+        );
+        assert_eq!(
+            McpCallOutcome::Cancelled.to_text("mcp__srv__slow", 7),
+            "MCP tool mcp__srv__slow was cancelled"
+        );
+        assert_eq!(
+            McpCallOutcome::Failed("transport closed".to_string()).to_text("mcp__srv__slow", 7),
+            "MCP tool mcp__srv__slow failed: transport closed"
+        );
+    }
+
+    #[test]
+    fn outcome_text_masks_secrets() {
+        let text = done(
+            vec![McpBlock::Text(
+                "connect failed: token=abc123SECRETxyz".to_string(),
+            )],
+            None,
+            false,
+        )
+        .to_text("mcp__srv__echo", 30);
+        assert!(!text.contains("abc123SECRETxyz"), "{text}");
+    }
+
+    #[test]
+    fn outcome_text_is_cut_on_a_char_boundary() {
+        let text = done(
+            vec![McpBlock::Text("é".repeat(MAX_RESULT_BYTES))],
+            None,
+            false,
+        )
+        .to_text("mcp__srv__big", 30);
+        assert!(text.len() <= MAX_RESULT_BYTES);
+        assert!(text.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn event_outcome_names_each_outcome() {
+        assert_eq!(done(Vec::new(), None, false).event_outcome(), "ok");
+        assert_eq!(done(Vec::new(), None, true).event_outcome(), "tool_error");
+        assert_eq!(McpCallOutcome::TimedOut.event_outcome(), "timeout");
+        assert_eq!(McpCallOutcome::Cancelled.event_outcome(), "cancelled");
+        assert_eq!(
+            McpCallOutcome::Failed(String::new()).event_outcome(),
+            "failed"
+        );
     }
 }
