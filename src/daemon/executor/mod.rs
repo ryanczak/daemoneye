@@ -1751,3 +1751,21 @@ mod edit_file_connects_first_tests {
         assert!(!edit_file_connects_first(false, Some("../etc")));
     }
 }
+
+#[cfg(test)]
+mod mcp_stub_tests {
+    use super::route::mcp_not_enabled;
+
+    #[test]
+    fn the_executor_refuses_mcp_until_phase_06() {
+        let msg = mcp_not_enabled("mcp__srv__echo");
+        assert!(
+            msg.contains("mcp__srv__echo"),
+            "the refusal names the tool: {msg}"
+        );
+        assert!(
+            msg.contains("phase 06"),
+            "the refusal names phase 06: {msg}"
+        );
+    }
+}

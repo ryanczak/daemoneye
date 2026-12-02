@@ -156,7 +156,13 @@ where
             .await
         }
         CallKind::RunLog(c) => dispatch_runs::dispatch(c),
+        CallKind::Mcp { name, .. } => Ok(ToolCallOutcome::Result(mcp_not_enabled(name))),
     }
+}
+
+/// Phase 05a stub: MCP calls are recognized and budgeted but not executed yet.
+pub(super) fn mcp_not_enabled(name: &str) -> String {
+    format!("MCP tool calls are not enabled yet (M44 phase 06): {name}")
 }
 
 /// Whether a ghost shell may use `send_input`.

@@ -406,7 +406,13 @@ pub(crate) async fn run_watchdog_query(
 
     let (ai_tx, mut ai_rx) = tokio::sync::mpsc::unbounded_channel::<AiEvent>();
     let api_error = client
-        .chat(&system, msgs, ai_tx, false, Vec::new())
+        .chat(
+            &system,
+            msgs,
+            ai_tx,
+            false,
+            crate::ai::ToolSelection::default(),
+        )
         .await
         .err()
         .map(|e| e.to_string());

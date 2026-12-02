@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::ai::tools::{dispatch_tool_event, get_gemini_tool_definition};
+use crate::ai::tools::{ToolSelection, dispatch_tool_event, get_gemini_tool_definition};
 use crate::ai::types::{AiEvent, Message, TokenBreakdown};
 use crate::ai::{AiClient, http, next_tool_id};
 
@@ -368,7 +368,7 @@ impl AiClient for GeminiClient {
         messages: Vec<Message>,
         tx: UnboundedSender<AiEvent>,
         use_tools: bool,
-        loaded_tools: Vec<String>,
+        tools: ToolSelection,
     ) -> Result<()> {
         let converted = self.convert_messages(messages);
         let mut body = json!({
@@ -377,8 +377,7 @@ impl AiClient for GeminiClient {
             "generationConfig": {"maxOutputTokens": self.max_tokens},
         });
         if use_tools {
-            body["tools"] =
-                json!([{"function_declarations": get_gemini_tool_definition(&loaded_tools)}]);
+            body["tools"] = json!([{"function_declarations": get_gemini_tool_definition(&tools)}]);
         } else {
             // Explicitly disable function calling so the model is forced to
             // respond with plain text (e.g. watchdog analysis calls).

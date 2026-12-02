@@ -284,15 +284,12 @@ pub(super) fn spawn_ghost_chat(
     client: Arc<Box<dyn crate::ai::AiClient>>,
     system: String,
     messages: Vec<Message>,
-    loaded_tools: Vec<String>,
+    tools: crate::ai::ToolSelection,
 ) -> (GhostChatTask, tokio::sync::mpsc::UnboundedReceiver<AiEvent>) {
     let (ai_tx, ai_rx) = tokio::sync::mpsc::unbounded_channel::<AiEvent>();
     let handle = tokio::spawn(async move {
         let err_tx = ai_tx.clone();
-        if let Err(e) = client
-            .chat(&system, messages, ai_tx, true, loaded_tools)
-            .await
-        {
+        if let Err(e) = client.chat(&system, messages, ai_tx, true, tools).await {
             log::error!("Ghost Shell AI error: {}", e);
             let _ = err_tx.send(AiEvent::Error(e.to_string()));
         }
@@ -766,7 +763,7 @@ mod tests {
             _messages: Vec<Message>,
             _tx: tokio::sync::mpsc::UnboundedSender<AiEvent>,
             _use_tools: bool,
-            _loaded_tools: Vec<String>,
+            _loaded_tools: crate::ai::ToolSelection,
         ) -> Result<()> {
             if let Some(msg) = self.fail {
                 anyhow::bail!("{msg}");
@@ -812,7 +809,12 @@ mod tests {
         let mut f = fixture();
         let (_handle, cancel) = crate::daemon::run::RunCancelSignal::new();
         let (client, _) = double(Some("boom"));
-        let (task, mut rx) = spawn_ghost_chat(client, String::new(), Vec::new(), Vec::new());
+        let (task, mut rx) = spawn_ghost_chat(
+            client,
+            String::new(),
+            Vec::new(),
+            crate::ai::ToolSelection::default(),
+        );
         let err = collect(&mut f, &mut rx, task, &cancel)
             .await
             .expect_err("a chat() error must fail the turn");
@@ -825,7 +827,12 @@ mod tests {
         let mut f = fixture();
         let (handle, cancel) = crate::daemon::run::RunCancelSignal::new();
         let (client, dropped) = double(None);
-        let (task, mut rx) = spawn_ghost_chat(client, String::new(), Vec::new(), Vec::new());
+        let (task, mut rx) = spawn_ghost_chat(
+            client,
+            String::new(),
+            Vec::new(),
+            crate::ai::ToolSelection::default(),
+        );
         // Let the task start and park inside chat(): still running.
         for _ in 0..10 {
             tokio::task::yield_now().await;

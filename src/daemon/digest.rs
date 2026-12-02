@@ -190,7 +190,13 @@ pub async fn summarize_once(
     };
     let msgs = vec![user_msg];
 
-    let chat_fut = client.chat(&system_owned, msgs, tx, false, Vec::new());
+    let chat_fut = client.chat(
+        &system_owned,
+        msgs,
+        tx,
+        false,
+        crate::ai::ToolSelection::default(),
+    );
     let chat_result = tokio::time::timeout(NARRATIVE_TIMEOUT, chat_fut).await;
 
     match chat_result {

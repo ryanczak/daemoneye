@@ -88,7 +88,10 @@ pub(super) fn spawn_chat_model_task(
                 messages_clone,
                 ai_tx.clone(),
                 true,
-                loaded_tools,
+                crate::ai::ToolSelection {
+                    loaded: loaded_tools,
+                    dynamic: Vec::new(),
+                },
             )
             .await
         {

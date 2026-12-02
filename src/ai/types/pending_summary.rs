@@ -71,6 +71,10 @@ impl PendingCall {
                 format!("turn {turn} of {run_id}")
             }
             CallKind::InvalidArgs { name, .. } => format!("invalid arguments for {name}"),
+            CallKind::Mcp { name, arguments } => {
+                let args = arguments.to_string();
+                format!("{name} {}", crate::util::truncate_chars(&args, 120))
+            }
             _ => String::new(),
         }
     }

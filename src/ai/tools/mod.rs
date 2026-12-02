@@ -4,12 +4,14 @@
 mod args;
 mod defs;
 mod dispatch;
+mod dynamic;
 pub(crate) mod schema;
 
 pub use defs::{APPROVAL_GATED_TOOLS, TOOLS};
 pub use dispatch::{
     dispatch_tool_event, invalid_args_event, invalid_args_log_line, malformed_args_event,
 };
+pub use dynamic::{DynamicTool, Provider, ToolSelection, clean_schema};
 pub use schema::{
     Category, ParamDef, ParamTy, ToolDef, category_of, deferred_catalog_text,
     get_gemini_tool_definition, get_openai_tool_definition, get_tool_definition, render_gemini,

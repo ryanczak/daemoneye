@@ -118,7 +118,13 @@ async fn do_generate_briefing(
 
     tokio::spawn(async move {
         if let Err(e) = client
-            .chat(system_prompt, recent, tx, false, Vec::new())
+            .chat(
+                system_prompt,
+                recent,
+                tx,
+                false,
+                crate::ai::ToolSelection::default(),
+            )
             .await
         {
             log::error!("Briefing AI call failed: {}", e);

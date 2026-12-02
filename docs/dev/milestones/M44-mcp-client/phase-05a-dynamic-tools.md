@@ -1,7 +1,7 @@
 # Phase 05a — dynamic-tools: runtime tools reach all three providers, and their calls come back as `CallKind::Mcp`
 
 **Milestone:** M44 — MCP client
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-01
 **Depends on:** phase 04b (done)
 **Estimated diff:** about +450 / −60 lines across many files, mostly mechanical
@@ -274,3 +274,90 @@ Update Log **before** you edit it.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-02 08:35 (started)
+
+Work on phase 05a has begun. Task breakdown:
+
+1. Start-of-phase bookkeeping: flip Status to `in-progress`, README row, this entry.
+2. Create `src/ai/tools/dynamic.rs` with `DynamicTool` and `ToolSelection`; re-export
+   from `src/ai/tools/mod.rs` and `crate::ai`.
+3. Change `AiClient::chat`'s last parameter to `tools: ToolSelection` in `src/ai/mod.rs`;
+   fix every caller the compiler names (three backends, conversation_helpers,
+   turn_helpers + its test double, auto_name, digest, briefing, webhook/process,
+   tests/isolation), changing only the type.
+4. Renderers in `src/ai/tools/schema.rs`: three entry points take `&ToolSelection`;
+   add `clean_schema` and the `append_dynamic` helper in `dynamic.rs`; dynamic groups
+   appended to the `load_tools` description. Tests 1–4.
+5. Dispatch: `mcp__` names → `CallKind::Mcp`; `tool_name()` bucket `mcp_call`;
+   `should_emit_tool_feedback`; `pending_wire` real-name replay; `pending_summary`;
+   `PendingCall::wire_name`. Tests 5–6.
+6. Route stub: `CallKind::Mcp` arm returning `mcp_not_enabled(name)`. Test 7.
+7. CLAUDE.md rows; this doc's Update Log; milestone README; `docs/dev/NEXT.md`.
+8. Gates + evidence entry.
+
+### Update — 2026-12-02 08:55 (evidence)
+
+New-test filter (`cargo test --lib -- mcp dynamic clean_schema catalog empty_selection static_call the_executor_refuses`):
+```
+test ai::tools::dispatch::tests::a_non_mcp_unknown_name_still_dispatches_to_none ... ok
+test ai::tools::dispatch::tests::a_static_call_keeps_tool_name_as_its_wire_name ... ok
+test ai::tools::dispatch::tests::an_mcp_call_replays_its_real_name ... ok
+test ai::tools::dispatch::tests::clean_schema_fixes_the_top_level_only ... ok
+test ai::tools::dispatch::tests::an_mcp_name_dispatches_to_call_kind_mcp ... ok
+test ai::tools::dispatch::tests::dynamic_tools_render_for_each_provider ... ok
+test ai::tools::dispatch::tests::the_catalog_lists_dynamic_groups ... ok
+test ai::tools::dispatch::tests::an_empty_selection_renders_exactly_the_static_tools ... ok
+test daemon::executor::mcp_stub_tests::the_executor_refuses_mcp_until_phase_06 ... ok
+test result: ok. 34 passed; 0 failed; ... (includes pre-existing tests matching the filter)
+```
+
+Mutation check (renderer skips the `loaded` check — `tool.always || true || loaded`):
+```
+test ai::tools::dispatch::tests::dynamic_tools_render_for_each_provider ... FAILED
+assertion failed: !names.contains(&"mcp__srv__ping".to_string())
+test result: FAILED. 0 passed; 1 failed
+```
+Restored; the test is green again.
+
+Gate 1 — `cargo fmt --all -- --check` (exit 0, no output):
+```
+exit=0
+```
+
+Gate 2 — `cargo build`:
+```
+   Compiling daemoneye v2.15.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.76s
+exit=0
+```
+
+Gate 3 — `cargo clippy --all-targets --all-features -- -D warnings`:
+```
+    Checking daemoneye v2.15.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.35s
+exit=0
+```
+
+Gate 4 — `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3333 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 145.24s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.48s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.21s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.51s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+exit=0
+```
+
+Integration stays 45, isolation 14, layering 13, mcp_client 25, doc_truth 19 — all
+unchanged. Grep proof of the pinned literals: `mcp_call` at
+`src/ai/types/pending.rs:398` (`tool_name()` bucket), `parametersJsonSchema` in
+`src/ai/tools/dynamic.rs`, `mcp__` dispatch arm in `src/ai/tools/dispatch.rs`.

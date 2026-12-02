@@ -1,4 +1,5 @@
 use super::defs::TOOLS;
+use super::dynamic::{Provider, ToolSelection, append_dynamic};
 use serde_json::{Value, json};
 
 // ---------------------------------------------------------------------------
@@ -257,14 +258,20 @@ pub fn tools_in_group(group: &str) -> Vec<&'static str> {
 // Public API
 // ---------------------------------------------------------------------------
 
-pub fn get_tool_definition(loaded: &[String]) -> Value {
-    render_anthropic(&select_tools(loaded).into_iter().collect::<Vec<_>>())
+pub fn get_tool_definition(sel: &ToolSelection) -> Value {
+    let mut rendered = render_anthropic(&select_tools(&sel.loaded).into_iter().collect::<Vec<_>>());
+    append_dynamic(&mut rendered, sel, Provider::Anthropic);
+    rendered
 }
 
-pub fn get_openai_tool_definition(loaded: &[String]) -> Value {
-    render_openai(&select_tools(loaded).into_iter().collect::<Vec<_>>())
+pub fn get_openai_tool_definition(sel: &ToolSelection) -> Value {
+    let mut rendered = render_openai(&select_tools(&sel.loaded).into_iter().collect::<Vec<_>>());
+    append_dynamic(&mut rendered, sel, Provider::OpenAi);
+    rendered
 }
 
-pub fn get_gemini_tool_definition(loaded: &[String]) -> Value {
-    render_gemini(&select_tools(loaded).into_iter().collect::<Vec<_>>())
+pub fn get_gemini_tool_definition(sel: &ToolSelection) -> Value {
+    let mut rendered = render_gemini(&select_tools(&sel.loaded).into_iter().collect::<Vec<_>>());
+    append_dynamic(&mut rendered, sel, Provider::Gemini);
+    rendered
 }

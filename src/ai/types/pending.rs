@@ -309,6 +309,12 @@ pub enum CallKind {
     },
     /// The run-log tools — see [`RunLogCall`].
     RunLog(RunLogCall),
+    /// A call to an MCP tool named `mcp__<server>__<tool>` discovered at
+    /// runtime. The daemon validates the name against the dynamic list.
+    Mcp {
+        name: String,
+        arguments: serde_json::Value,
+    },
     /// The shell readers and observers — see [`ShellCall`].
     Shell(ShellCall),
     /// Open a new PTY shell for this session (M22 phase-04a). An empty `host`
@@ -337,6 +343,15 @@ pub enum CallKind {
 impl PendingCall {
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    /// The name history replays for this call: the real tool name for an MCP
+    /// call, the canonical static name otherwise.
+    pub fn wire_name(&self) -> &str {
+        match &self.kind {
+            CallKind::Mcp { name, .. } => name,
+            _ => self.tool_name(),
+        }
     }
 
     pub fn thought_signature(&self) -> Option<&str> {
@@ -372,6 +387,7 @@ impl PendingCall {
                 | CallKind::OpenShell { .. }
                 | CallKind::LoadTools { .. }
                 | CallKind::RunLog(_)
+                | CallKind::Mcp { .. }
         )
     }
 
@@ -379,6 +395,7 @@ impl PendingCall {
     pub fn tool_name(&self) -> &'static str {
         match &self.kind {
             CallKind::Foreground { .. } | CallKind::Background { .. } => "run_terminal_command",
+            CallKind::Mcp { .. } => "mcp_call",
             CallKind::Schedule(ScheduleCall::ScheduleCommand { .. }) => "schedule_command",
             CallKind::Schedule(ScheduleCall::ListSchedules { .. }) => "list_schedules",
             CallKind::Schedule(ScheduleCall::CancelSchedule { .. }) => "cancel_schedule",

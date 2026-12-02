@@ -234,7 +234,13 @@ async fn stub_returns_canned_response_via_make_client() {
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     client
-        .chat(system, messages, tx, false, Vec::new())
+        .chat(
+            system,
+            messages,
+            tx,
+            false,
+            daemoneye::ai::ToolSelection::default(),
+        )
         .await
         .expect("chat call to stub succeeded");
 

@@ -98,6 +98,14 @@ pub fn dispatch_tool_event(
             kind: CallKind::Artifact(ArtifactCall::DeleteAgent { name: nm }),
         }),
         "await_agent_result" => dispatch::<AwaitAgentResultArgs>(id, args, ts),
+        _ if name.starts_with("mcp__") => Some(AiEvent::Tool(PendingCall {
+            id: id.to_string(),
+            thought_signature: ts,
+            kind: CallKind::Mcp {
+                name: name.to_string(),
+                arguments: args.clone(),
+            },
+        })),
         _ => None,
     }
 }

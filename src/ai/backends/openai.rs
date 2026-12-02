@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::ai::tools::get_openai_tool_definition;
+use crate::ai::tools::{ToolSelection, get_openai_tool_definition};
 use crate::ai::types::{AiEvent, Message, TokenBreakdown};
 use crate::ai::{AiClient, http};
 
@@ -279,7 +279,7 @@ impl AiClient for OpenAiClient {
         messages: Vec<Message>,
         tx: UnboundedSender<AiEvent>,
         use_tools: bool,
-        loaded_tools: Vec<String>,
+        tools: ToolSelection,
     ) -> Result<()> {
         let converted = self.convert_messages(messages);
         let mut full_messages = vec![json!({"role": "system", "content": system})];
@@ -301,7 +301,7 @@ impl AiClient for OpenAiClient {
         };
         body[max_tokens_key] = json!(self.max_tokens);
         if use_tools {
-            body["tools"] = json!(get_openai_tool_definition(&loaded_tools));
+            body["tools"] = json!(get_openai_tool_definition(&tools));
         }
         // With no `tools` in the body the model cannot call any; sending
         // `tool_choice` without `tools` is a 400 on api.openai.com, so the
@@ -348,7 +348,15 @@ mod tests {
         .await;
         let client = OpenAiClient::new("k".to_string(), "gpt-5".to_string(), base, 16);
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let res = client.chat("sys", vec![], tx, false, vec![]).await;
+        let res = client
+            .chat(
+                "sys",
+                vec![],
+                tx,
+                false,
+                crate::ai::ToolSelection::default(),
+            )
+            .await;
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
         let err = res.expect_err("provider error frame must fail the call");
         assert!(err.to_string().contains("quota exceeded"), "got: {err}");
@@ -367,7 +375,15 @@ mod tests {
         .await;
         let client = OpenAiClient::new("k".to_string(), "gpt-5".to_string(), base, 16);
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let res = client.chat("sys", vec![], tx, false, vec![]).await;
+        let res = client
+            .chat(
+                "sys",
+                vec![],
+                tx,
+                false,
+                crate::ai::ToolSelection::default(),
+            )
+            .await;
         assert_eq!(
             hits.load(std::sync::atomic::Ordering::SeqCst),
             3,
@@ -571,7 +587,15 @@ mod tests {
         .await;
         let client = OpenAiClient::new("k".to_string(), "gpt-5".to_string(), base, 16);
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let res = client.chat("sys", vec![], tx, false, vec![]).await;
+        let res = client
+            .chat(
+                "sys",
+                vec![],
+                tx,
+                false,
+                crate::ai::ToolSelection::default(),
+            )
+            .await;
         assert_eq!(hits.load(Ordering::SeqCst), 4, "1 + 3 transport retries");
         assert!(res.is_err(), "an exhausted transport error fails the call");
     }
@@ -590,7 +614,15 @@ mod tests {
         .await;
         let client = OpenAiClient::new("k".to_string(), "gpt-5".to_string(), base, 16);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let res = client.chat("sys", vec![], tx, false, vec![]).await;
+        let res = client
+            .chat(
+                "sys",
+                vec![],
+                tx,
+                false,
+                crate::ai::ToolSelection::default(),
+            )
+            .await;
         assert!(res.is_ok(), "a null error must not fail the call");
         assert!(matches!(rx.try_recv(), Ok(AiEvent::Token(t)) if t == "hi"));
         assert!(matches!(rx.try_recv(), Ok(AiEvent::Done(_))));

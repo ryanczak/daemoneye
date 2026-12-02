@@ -21,12 +21,13 @@ impl PendingCall {
     pub fn to_tool_call(&self) -> ToolCall {
         let arguments = match &self.kind {
             CallKind::InvalidArgs { arguments, .. } => arguments.clone(),
+            CallKind::Mcp { arguments, .. } => arguments.to_string(),
             _ => args_to_string(self.arguments_value()),
         };
         ToolCall {
             id: self.id().to_string(),
             thought_signature: self.thought_signature().map(str::to_string),
-            name: self.tool_name().to_string(),
+            name: self.wire_name().to_string(),
             arguments,
         }
     }

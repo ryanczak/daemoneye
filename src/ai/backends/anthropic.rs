@@ -4,7 +4,7 @@ use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::ai::tools::get_tool_definition;
+use crate::ai::tools::{ToolSelection, get_tool_definition};
 use crate::ai::types::{AiEvent, Message, TokenBreakdown};
 use crate::ai::{AiClient, http};
 
@@ -333,7 +333,7 @@ impl AiClient for AnthropicClient {
         messages: Vec<Message>,
         tx: UnboundedSender<AiEvent>,
         use_tools: bool,
-        loaded_tools: Vec<String>,
+        tools: ToolSelection,
     ) -> Result<()> {
         let mut headers = HeaderMap::new();
         headers.insert("x-api-key", HeaderValue::from_str(&self.api_key)?);
@@ -350,7 +350,7 @@ impl AiClient for AnthropicClient {
             "messages": converted,
         });
         if use_tools {
-            body["tools"] = json!(get_tool_definition(&loaded_tools));
+            body["tools"] = json!(get_tool_definition(&tools));
         }
 
         drive_sse_stream(

@@ -65,7 +65,7 @@ pub async fn suggest_session_name(
         vec![user_msg],
         ev_tx,
         false,
-        Vec::new(),
+        crate::ai::ToolSelection::default(),
     );
     let timeout = std::time::Duration::from_secs(AUTONAME_TIMEOUT_SECS);
 

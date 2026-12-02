@@ -1,10 +1,11 @@
 use super::super::defs::{APPROVAL_GATED_TOOLS, TOOLS};
+use super::super::dynamic::ToolSelection;
 use super::super::schema::{
     Category, ParamTy, ToolDef, category_of, enum_values, get_tool_definition, render_anthropic,
     render_gemini, select_tools, tools_in_group,
 };
 use super::*;
-use crate::ai::{ArtifactCall, FileCall};
+use crate::ai::{ArtifactCall, FileCall, RunLogCall};
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -680,7 +681,7 @@ fn deferred_group_split_is_total() {
 /// but the load_tools meta-tool is present.
 #[test]
 fn default_render_omits_deferred() {
-    let names = rendered_names(&get_tool_definition(&[]));
+    let names = rendered_names(&get_tool_definition(&ToolSelection::default()));
     assert!(
         names.contains(&"run_terminal_command".to_string()),
         "core tool must be present"
@@ -707,7 +708,10 @@ fn default_render_omits_deferred() {
 #[test]
 fn load_then_render_includes_group() {
     let loaded: Vec<String> = vec!["read_runbook".to_string(), "list_runbooks".to_string()];
-    let names = rendered_names(&get_tool_definition(&loaded));
+    let names = rendered_names(&get_tool_definition(&ToolSelection {
+        loaded,
+        dynamic: Vec::new(),
+    }));
     assert!(names.contains(&"read_runbook".to_string()));
     assert!(names.contains(&"list_runbooks".to_string()));
     // Other deferred groups stay hidden.
@@ -719,7 +723,7 @@ fn load_then_render_includes_group() {
 /// four groups and at least one member of each.
 #[test]
 fn load_tools_catalog_lists_all_groups() {
-    let rendered = get_tool_definition(&[]);
+    let rendered = get_tool_definition(&ToolSelection::default());
     let arr = rendered.as_array().unwrap();
     let load_tools = arr.iter().find(|e| e["name"] == "load_tools").unwrap();
     let desc = load_tools["description"].as_str().unwrap();
@@ -797,7 +801,10 @@ fn loaded_group_names_render_their_schemas() {
         .iter()
         .map(|s| s.to_string())
         .collect();
-    let names = rendered_names(&get_tool_definition(&loaded));
+    let names = rendered_names(&get_tool_definition(&ToolSelection {
+        loaded,
+        dynamic: Vec::new(),
+    }));
     for member in ["create_agent", "read_agent", "list_agents", "delete_agent"] {
         assert!(
             names.contains(&member.to_string()),
@@ -1545,4 +1552,255 @@ fn tool_args_json_cut_respects_char_boundary() {
         std::str::from_utf8(arguments.as_bytes()).is_ok(),
         "the cut arguments are valid UTF-8"
     );
+}
+
+// --- Phase 05a: dynamic tools ----------------------------------------------
+
+use super::super::dynamic::{DynamicTool, clean_schema};
+use super::super::schema::{get_gemini_tool_definition, get_openai_tool_definition};
+
+fn dyn_tool(name: &str, group: &str, always: bool) -> DynamicTool {
+    DynamicTool {
+        name: name.to_string(),
+        description: format!("the {name} tool"),
+        input_schema: json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+                "text": { "type": "string", "additionalProperties": false }
+            }
+        }),
+        group: group.to_string(),
+        always,
+    }
+}
+
+#[test]
+fn dynamic_tools_render_for_each_provider() {
+    let sel = ToolSelection {
+        loaded: vec!["mcp__srv__echo".to_string()],
+        dynamic: vec![
+            dyn_tool("mcp__srv__echo", "mcp:srv", false),
+            dyn_tool("mcp__srv__ping", "mcp:srv", false),
+            dyn_tool("mcp__srv__always", "mcp:srv", true),
+        ],
+    };
+
+    let anthropic = get_tool_definition(&sel);
+    let names = rendered_names(&anthropic);
+    assert!(names.contains(&"mcp__srv__echo".to_string()));
+    assert!(!names.contains(&"mcp__srv__ping".to_string()));
+    assert!(names.contains(&"mcp__srv__always".to_string()));
+    let echo = anthropic
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"] == "mcp__srv__echo")
+        .unwrap();
+    assert_eq!(echo["input_schema"]["type"], "object");
+    assert!(echo["input_schema"]["properties"]["text"].is_object());
+    assert!(echo.get("parameters").is_none());
+
+    let openai = get_openai_tool_definition(&sel);
+    let echo = openai
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["function"]["name"] == "mcp__srv__echo")
+        .unwrap();
+    assert_eq!(echo["type"], "function");
+    assert_eq!(echo["function"]["parameters"]["type"], "object");
+    let ping = openai
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["function"]["name"] == "mcp__srv__ping");
+    assert!(ping.is_none(), "not-loaded dynamic tool stays hidden");
+
+    let gemini = get_gemini_tool_definition(&sel);
+    let echo = gemini
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"] == "mcp__srv__echo")
+        .unwrap();
+    assert_eq!(echo["parametersJsonSchema"]["type"], "object");
+    assert!(echo.get("parameters").is_none());
+}
+
+#[test]
+fn an_empty_selection_renders_exactly_the_static_tools() {
+    let loaded: Vec<String> = tools_in_group("agents")
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    for loaded in [
+        Vec::new(),
+        loaded,
+        vec!["read_runbook".to_string(), "list_runbooks".to_string()],
+    ] {
+        let sel = ToolSelection {
+            loaded: loaded.clone(),
+            dynamic: vec![],
+        };
+        let static_sel = ToolSelection {
+            loaded: loaded.clone(),
+            dynamic: Vec::new(),
+        };
+        assert_eq!(
+            get_tool_definition(&sel),
+            get_tool_definition(&static_sel),
+            "anthropic render unchanged with empty dynamic list"
+        );
+        assert_eq!(
+            get_openai_tool_definition(&sel),
+            get_openai_tool_definition(&static_sel),
+            "openai render unchanged with empty dynamic list"
+        );
+        assert_eq!(
+            get_gemini_tool_definition(&sel),
+            get_gemini_tool_definition(&static_sel),
+            "gemini render unchanged with empty dynamic list"
+        );
+    }
+}
+
+#[test]
+fn clean_schema_fixes_the_top_level_only() {
+    let cleaned = clean_schema(&json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+            "text": { "type": "string", "additionalProperties": false }
+        }
+    }));
+    assert!(cleaned.get("$schema").is_none(), "$schema removed");
+    assert_eq!(cleaned["type"], "object");
+    assert_eq!(
+        cleaned["properties"]["text"]["additionalProperties"],
+        json!(false),
+        "nested keywords left as they are"
+    );
+
+    let no_type = clean_schema(&json!({ "properties": {} }));
+    assert_eq!(no_type["type"], "object", "missing type added");
+    assert!(no_type["properties"].is_object());
+
+    let no_properties = clean_schema(&json!({ "type": "object" }));
+    assert!(
+        no_properties["properties"].is_object(),
+        "empty properties added"
+    );
+
+    let not_an_object = clean_schema(&json!(null));
+    assert_eq!(not_an_object["type"], "object");
+    assert!(not_an_object["properties"].is_object());
+}
+
+#[test]
+fn the_catalog_lists_dynamic_groups() {
+    let mut sel = ToolSelection {
+        loaded: vec![],
+        dynamic: vec![dyn_tool("mcp__srv__echo", "mcp:srv", false)],
+    };
+
+    for render in [
+        get_tool_definition(&sel),
+        get_openai_tool_definition(&sel),
+        get_gemini_tool_definition(&sel),
+    ] {
+        let arr = render.as_array().unwrap();
+        let load = arr
+            .iter()
+            .find(|e| e["name"] == "load_tools" || e["function"]["name"] == "load_tools")
+            .unwrap();
+        let desc = load["description"]
+            .as_str()
+            .or_else(|| load["function"]["description"].as_str())
+            .unwrap();
+        assert!(
+            desc.contains("\n  - mcp:srv: mcp__srv__echo"),
+            "catalog line appended for the non-always group; desc: {desc}"
+        );
+        // The tool itself is not rendered: it was not loaded.
+        assert!(!arr.iter().any(|e| e["name"] == "mcp__srv__echo"));
+    }
+    sel.dynamic = vec![dyn_tool("mcp__srv__echo", "mcp:srv", true)];
+    for render in [
+        get_tool_definition(&sel),
+        get_openai_tool_definition(&sel),
+        get_gemini_tool_definition(&sel),
+    ] {
+        let arr = render.as_array().unwrap();
+        let load = arr
+            .iter()
+            .find(|e| e["name"] == "load_tools" || e["function"]["name"] == "load_tools")
+            .unwrap();
+        let desc = load["description"]
+            .as_str()
+            .or_else(|| load["function"]["description"].as_str())
+            .unwrap();
+        assert!(
+            !desc.contains("mcp:srv"),
+            "an always group needs no catalog line; desc: {desc}"
+        );
+        assert!(arr.iter().any(|e| e["name"] == "mcp__srv__echo" || e["function"]["name"] == "mcp__srv__echo"));
+    }
+}
+
+#[test]
+fn an_mcp_name_dispatches_to_call_kind_mcp() {
+    let ev = dispatch_tool_event("tc_1", "mcp__srv__echo", &json!({"text":"hi"}), None)
+        .expect("an mcp__ name yields an event");
+    let AiEvent::Tool(call) = ev else {
+        panic!("expected a Tool event");
+    };
+    assert_eq!(call.id(), "tc_1");
+    match &call.kind {
+        CallKind::Mcp { name, arguments } => {
+            assert_eq!(name, "mcp__srv__echo");
+            assert_eq!(arguments, &json!({"text":"hi"}));
+        }
+        other => panic!("expected CallKind::Mcp, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_non_mcp_unknown_name_still_dispatches_to_none() {
+    assert!(dispatch_tool_event("tc_1", "not_a_tool", &json!({}), None).is_none());
+}
+
+#[test]
+fn an_mcp_call_replays_its_real_name() {
+    let call = PendingCall {
+        id: "tc_1".to_string(),
+        thought_signature: None,
+        kind: CallKind::Mcp {
+            name: "mcp__srv__echo".to_string(),
+            arguments: json!({"text":"hi"}),
+        },
+    };
+    let wire = call.to_tool_call();
+    assert_eq!(wire.name, "mcp__srv__echo", "history replays the real name");
+    assert_eq!(wire.arguments, "{\"text\":\"hi\"}");
+    assert_eq!(call.tool_name(), "mcp_call", "budget and caps bucket name");
+    assert_eq!(
+        call.wire_name(),
+        "mcp__srv__echo",
+        "wire name is the real name"
+    );
+    assert!(call.should_emit_tool_feedback());
+}
+
+#[test]
+fn a_static_call_keeps_tool_name_as_its_wire_name() {
+    let call = PendingCall {
+        id: "tc_2".to_string(),
+        thought_signature: None,
+        kind: CallKind::RunLog(RunLogCall::GetTurn {
+            run_id: "r".to_string(),
+            turn: 1,
+        }),
+    };
+    assert_eq!(call.wire_name(), call.tool_name());
 }

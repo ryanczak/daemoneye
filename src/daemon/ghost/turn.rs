@@ -95,7 +95,10 @@ pub(super) async fn do_ghost_turn(
             Arc::clone(&client),
             system.clone(),
             chat_messages,
-            loaded_tools,
+            crate::ai::ToolSelection {
+                loaded: loaded_tools,
+                dynamic: Vec::new(),
+            },
         );
 
         let stream_end = collect_ghost_stream_turn(

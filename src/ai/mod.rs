@@ -25,6 +25,7 @@ mod sse_counters {
 use sse_counters::SSE_BYTES_MOVED;
 
 pub use filter::{mask_json_value, mask_sensitive};
+pub use tools::{DynamicTool, ToolSelection};
 pub use types::{
     AiEvent, ArtifactCall, CallKind, FileCall, MemoryCall, Message, PendingCall, RunLogCall,
     ScheduleCall, ShellCall, TokenBreakdown, ToolResult,
@@ -59,7 +60,7 @@ pub trait AiClient: Send + Sync {
         messages: Vec<Message>,
         tx: UnboundedSender<AiEvent>,
         use_tools: bool,
-        loaded_tools: Vec<String>,
+        tools: ToolSelection,
     ) -> Result<()>;
 }
 
@@ -1333,7 +1334,15 @@ mod circuit_request_path_tests {
             base.clone(),
             16,
         );
-        let result = client.chat("sys", vec![], tx, false, vec![]).await;
+        let result = client
+            .chat(
+                "sys",
+                vec![],
+                tx,
+                false,
+                crate::ai::ToolSelection::default(),
+            )
+            .await;
         server.abort();
 
         let err = result.expect_err("the stream failed before its first token");
