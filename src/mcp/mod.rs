@@ -8,6 +8,7 @@
 
 mod convert;
 mod handler;
+mod http;
 mod stdio;
 
 use crate::config::{McpServerEntry, McpTransport};
@@ -89,23 +90,31 @@ impl McpConnection {
     }
 
     async fn connect_unbounded(name: &str, entry: &McpServerEntry) -> Result<Self> {
-        if entry.transport == McpTransport::Http {
-            bail!("mcp server {name}: the http transport is not supported yet (M44 phase 03b)");
-        }
-        let cmd = stdio::command(entry).with_context(|| format!("mcp server {name}"))?;
-        let (transport, stderr) = TokioChildProcess::builder(cmd)
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .with_context(|| format!("mcp server {name}: starting its command"))?;
-        let pid = transport.id();
-        if let Some(stderr) = stderr {
-            stdio::drain_stderr(name.to_string(), stderr);
-        }
         let client = handler::DaemonEyeClient::new(entry.roots.clone());
-        let service = client
-            .serve(transport)
-            .await
-            .map_err(|e| anyhow!("mcp server {name}: handshake failed: {e}"))?;
+        let handshake = |e: rmcp::service::ClientInitializeError| {
+            anyhow!("mcp server {name}: handshake failed: {e}")
+        };
+        let (service, pid) = match entry.transport {
+            McpTransport::Http => {
+                let transport =
+                    http::transport(entry).with_context(|| format!("mcp server {name}"))?;
+                let service = client.serve(transport).await.map_err(handshake)?;
+                (service, None)
+            }
+            McpTransport::Stdio => {
+                let cmd = stdio::command(entry).with_context(|| format!("mcp server {name}"))?;
+                let (child, stderr) = TokioChildProcess::builder(cmd)
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .with_context(|| format!("mcp server {name}: starting its command"))?;
+                let pid = child.id();
+                if let Some(stderr) = stderr {
+                    stdio::drain_stderr(name.to_string(), stderr);
+                }
+                let service = client.serve(child).await.map_err(handshake)?;
+                (service, pid)
+            }
+        };
         let tools = service
             .list_all_tools()
             .await

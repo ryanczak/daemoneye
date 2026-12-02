@@ -66,6 +66,6 @@ tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["test-util"] }
 
 [[test]]
-name = "mcp_stdio"
-path = "tests/mcp_stdio.rs"
+name = "mcp_client"
+path = "tests/mcp_client.rs"
 harness = false

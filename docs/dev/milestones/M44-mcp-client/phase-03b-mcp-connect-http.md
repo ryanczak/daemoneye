@@ -1,7 +1,7 @@
 # Phase 03b — mcp-connect-http: `McpConnection` over Streamable HTTP
 
 **Milestone:** M44 — MCP client
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-01
 **Depends on:** phase 03a (done)
 **Estimated diff:** about +300 lines
@@ -235,3 +235,35 @@ Update Log **before** you edit it.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-02 05:45 (started)
+
+Work on phase 03b has begun.
+
+**Task breakdown:**
+
+1. Rename the test binary: `git mv tests/mcp_stdio.rs tests/mcp_client.rs`,
+   fix the `[[test]]` entry in `Cargo.toml` (name and path), and update the
+   CLAUDE.md `src/mcp/` row's file reference.
+2. Add the `start_http_fixture` helper (axum `Router::nest_service("/mcp", …)`
+   + `axum::middleware::from_fn` auth checks) to the test file, then tests 1
+   (`http_connects_lists_and_calls`) and 4
+   (`http_an_unset_token_variable_is_a_connect_error`); run
+   `cargo test --test mcp_client` and paste the red run.
+3. Write `src/mcp/http.rs` (header building, bearer token from the
+   environment, the `StreamableHttpClientTransport`) and replace the
+   `connect_unbounded` Http refusal with the HTTP path; iterate until tests
+   1 and 4 pass (green run pasted).
+4. Add tests 2, 3, 5, 6, 7 and the renamed test 8
+   (`an_unreachable_http_server_is_a_connect_error`), replacing 03a's
+   `an_http_entry_is_refused_until_03b`; run until all 18 tests pass.
+5. Update the CLAUDE.md `src/mcp/` row (`connect` takes an `http` entry;
+   test file name).
+6. Run the four gates on the final tree (fmt check, build, clippy, test),
+   each once in its own tool call, capture outputs to files.
+7. Mutation check: skip setting the bearer token in `http.rs`, confirm test
+   2 goes red, restore.
+8. Write the `(evidence)` Update Log entry with all pasted outputs; verify
+   `git log --follow` shows the rename and the layering grep prints nothing;
+   commit.
+

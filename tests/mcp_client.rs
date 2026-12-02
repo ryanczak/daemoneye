@@ -1,10 +1,12 @@
-//! The MCP stdio client against a real server process (M44 phase 03a).
+//! The MCP client against a real server (M44 phases 03a stdio and 03b http).
 //!
 //! `harness = false`: a stdio server may write only JSON-RPC to stdout, and
 //! libtest prints `running N tests` there. So this binary is both sides.
 //! With `DE_MCP_FIXTURE=stdio` it serves the fixture on stdin/stdout and
-//! prints nothing else; otherwise it runs the tests, each one starting
-//! `current_exe()` as its server through `McpConnection::connect`.
+//! prints nothing else; otherwise it runs the tests: each stdio test starts
+//! `current_exe()` as its server through `McpConnection::connect`, and each
+//! http test serves the same fixture in-process over Streamable HTTP on a
+//! loopback port.
 
 use daemoneye::config::McpServerEntry;
 use daemoneye::mcp::{McpBlock, McpCallOutcome, McpConnection};
@@ -141,6 +143,85 @@ async fn serve_fixture() {
         .await
         .expect("fixture server starts");
     let _ = server.waiting().await;
+}
+
+/// The Streamable HTTP fixture: the same `Fixture` mounted at `/mcp` on a
+/// loopback port, behind a middleware that 401s any request missing the
+/// expected `Authorization` bearer or `X-Fixture` value. Returns the url.
+async fn start_http_fixture(
+    expect_bearer: Option<&str>,
+    expect_header: Option<(&str, &str)>,
+) -> String {
+    use axum::http::Request;
+    use axum::middleware::Next;
+    use axum::response::Response;
+
+    let service = rmcp::transport::StreamableHttpService::new(
+        || Ok(Fixture::new()),
+        std::sync::Arc::new(
+            rmcp::transport::streamable_http_server::session::local::LocalSessionManager::default(),
+        ),
+        rmcp::transport::StreamableHttpServerConfig::default(),
+    );
+    let (expect_bearer, expect_header) = (
+        expect_bearer.map(str::to_string),
+        expect_header.map(|(k, v)| (k.to_string(), v.to_string())),
+    );
+    let router =
+        axum::Router::new()
+            .nest_service("/mcp", service)
+            .layer(axum::middleware::from_fn(
+                move |req: Request<axum::body::Body>, next: Next| {
+                    let expect_bearer = expect_bearer.clone();
+                    let expect_header = expect_header.clone();
+                    async move {
+                        if let Some(bearer) = &expect_bearer {
+                            let ok = req
+                                .headers()
+                                .get(axum::http::header::AUTHORIZATION)
+                                .and_then(|v| v.to_str().ok())
+                                .is_some_and(|v| v == format!("Bearer {bearer}"));
+                            if !ok {
+                                return Response::builder()
+                                    .status(axum::http::StatusCode::UNAUTHORIZED)
+                                    .body(axum::body::Body::empty())
+                                    .expect("a 401 response");
+                            }
+                        }
+                        if let Some((name, value)) = &expect_header {
+                            let ok = req
+                                .headers()
+                                .get(name)
+                                .and_then(|v| v.to_str().ok())
+                                .is_some_and(|v| v == value);
+                            if !ok {
+                                return Response::builder()
+                                    .status(axum::http::StatusCode::UNAUTHORIZED)
+                                    .body(axum::body::Body::empty())
+                                    .expect("a 401 response");
+                            }
+                        }
+                        next.run(req).await
+                    }
+                },
+            ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("loopback listener");
+    let port = listener.local_addr().expect("local addr").port();
+    tokio::spawn(async move {
+        axum::serve(listener, router)
+            .await
+            .expect("the http fixture serves");
+    });
+    format!("http://127.0.0.1:{port}/mcp")
+}
+
+/// An http entry against `url`, with the given TOML extras (including
+/// `timeout_secs` when needed; the default is 120 s).
+fn http_entry(url: &str, extra: &str) -> McpServerEntry {
+    let toml = format!("transport = \"http\"\nurl = {url:?}\n{extra}");
+    toml::from_str(&toml).unwrap_or_else(|e| panic!("entry parses: {e}\n{toml}"))
 }
 
 // ── Test plumbing ───────────────────────────────────────────────────────────
@@ -381,14 +462,150 @@ async fn a_server_that_exits_at_once_is_a_connect_error() {
     assert!(err.contains("quitter"), "{err}");
 }
 
-async fn an_http_entry_is_refused_until_03b() {
-    let e: McpServerEntry =
-        toml::from_str("transport = \"http\"\nurl = \"http://127.0.0.1:9/mcp\"\n").unwrap();
+async fn an_unreachable_http_server_is_a_connect_error() {
+    let e = http_entry("http://127.0.0.1:9/mcp", "timeout_secs = 5");
+    let start = Instant::now();
     let err = match McpConnection::connect("remote", &e).await {
-        Ok(_) => panic!("http must be refused until 03b"),
+        Ok(_) => panic!("an unreachable http server must not connect"),
         Err(err) => format!("{err:#}"),
     };
+    assert!(
+        start.elapsed() < Duration::from_secs(7),
+        "{:?}",
+        start.elapsed()
+    );
     assert!(err.contains("remote"), "{err}");
+}
+
+// ── The http tests (03b) ────────────────────────────────────────────────────
+
+async fn http_connects_lists_and_calls() {
+    let url = start_http_fixture(None, None).await;
+    let conn = connect(&http_entry(&url, "timeout_secs = 20")).await;
+    let mut names: Vec<&str> = conn.tools().iter().map(|t| t.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["echo", "env", "fail", "image", "roots", "slow"]);
+    assert_eq!(text_of(&conn, "echo", json!({"text": "hi"})).await, "hi");
+    assert_eq!(conn.pid(), None);
+    conn.close().await;
+}
+
+async fn http_sends_the_bearer_token_from_the_environment() {
+    let url = start_http_fixture(Some("s3cret"), None).await;
+    // SAFETY: the tests run one at a time on this thread's runtime; nothing
+    // else reads the environment concurrently.
+    unsafe {
+        std::env::set_var("DE_MCP_HTTP_TOKEN_TEST", "s3cret");
+    }
+    let e = http_entry(
+        &url,
+        "timeout_secs = 20\nbearer_token_env = \"DE_MCP_HTTP_TOKEN_TEST\"",
+    );
+    let conn = connect(&e).await;
+    assert_eq!(text_of(&conn, "echo", json!({"text": "hi"})).await, "hi");
+    conn.close().await;
+}
+
+async fn http_a_wrong_token_is_refused() {
+    let url = start_http_fixture(Some("s3cret"), None).await;
+    unsafe {
+        std::env::set_var("DE_MCP_HTTP_TOKEN_TEST", "wrong");
+    }
+    let e = http_entry(
+        &url,
+        "timeout_secs = 20\nbearer_token_env = \"DE_MCP_HTTP_TOKEN_TEST\"",
+    );
+    let err = match McpConnection::connect("remote", &e).await {
+        Ok(_) => panic!("a wrong token must not connect"),
+        Err(err) => format!("{err:#}"),
+    };
+    assert!(!err.contains("wrong"), "{err}");
+    assert!(!err.contains("s3cret"), "{err}");
+}
+
+async fn http_an_unset_token_variable_is_a_connect_error() {
+    unsafe {
+        std::env::remove_var("DE_MCP_HTTP_TOKEN_UNSET_TEST");
+    }
+    let e = http_entry(
+        "http://127.0.0.1:9/mcp",
+        "bearer_token_env = \"DE_MCP_HTTP_TOKEN_UNSET_TEST\"",
+    );
+    let start = Instant::now();
+    let err = match McpConnection::connect("remote", &e).await {
+        Ok(_) => panic!("an unset token variable must not connect"),
+        Err(err) => format!("{err:#}"),
+    };
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        start.elapsed()
+    );
+    assert!(err.contains("DE_MCP_HTTP_TOKEN_UNSET_TEST"), "{err}");
+}
+
+async fn http_sends_the_static_headers() {
+    let url = start_http_fixture(None, Some(("X-Fixture", "yes"))).await;
+    let conn = connect(&http_entry(
+        &url,
+        "timeout_secs = 20\nheaders = { X-Fixture = \"yes\" }",
+    ))
+    .await;
+    assert_eq!(text_of(&conn, "echo", json!({"text": "hi"})).await, "hi");
+    conn.close().await;
+
+    let url = start_http_fixture(None, Some(("X-Fixture", "yes"))).await;
+    let e = http_entry(&url, "timeout_secs = 20\nheaders = { X-Fixture = \"no\" }");
+    let err = match McpConnection::connect("remote", &e).await {
+        Ok(_) => panic!("a wrong static header value must not connect"),
+        Err(err) => format!("{err:#}"),
+    };
+    let says_no = err
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| w.eq_ignore_ascii_case("no"));
+    assert!(!says_no, "the error names the rejected value: {err}");
+}
+
+async fn http_a_bad_or_reserved_header_is_refused_by_name() {
+    for (name, value) in [("Bad Name", "v1"), ("Accept", "v2")] {
+        let e = http_entry(
+            "http://127.0.0.1:9/mcp",
+            &format!("headers = {{ {name:?} = {value:?} }}"),
+        );
+        let start = Instant::now();
+        let err = match McpConnection::connect("remote", &e).await {
+            Ok(_) => panic!("header {name:?} must be refused before connecting"),
+            Err(err) => format!("{err:#}"),
+        };
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            start.elapsed()
+        );
+        assert!(err.contains(name), "{err}");
+        assert!(!err.contains(value), "{err}");
+    }
+}
+
+async fn http_a_call_past_its_timeout_is_timed_out() {
+    let url = start_http_fixture(None, None).await;
+    let conn = connect(&http_entry(&url, "timeout_secs = 20")).await;
+    let start = Instant::now();
+    let outcome = conn
+        .call(
+            "slow",
+            args(json!({"ms": 5000})),
+            Duration::from_millis(300),
+            std::future::pending(),
+        )
+        .await;
+    assert_eq!(outcome, McpCallOutcome::TimedOut);
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
+    conn.close().await;
 }
 
 // ── main ────────────────────────────────────────────────────────────────────
@@ -430,7 +647,14 @@ fn main() {
         roots_list_answers_from_config,
         close_leaves_no_process,
         a_server_that_exits_at_once_is_a_connect_error,
-        an_http_entry_is_refused_until_03b,
+        an_unreachable_http_server_is_a_connect_error,
+        http_connects_lists_and_calls,
+        http_sends_the_bearer_token_from_the_environment,
+        http_a_wrong_token_is_refused,
+        http_an_unset_token_variable_is_a_connect_error,
+        http_sends_the_static_headers,
+        http_a_bad_or_reserved_header_is_refused_by_name,
+        http_a_call_past_its_timeout_is_timed_out,
     );
     println!("test result: ok. {passed} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out");
 }
