@@ -560,13 +560,11 @@ mod mcp_tests {
             .rows
             .iter()
             .filter_map(|r| match r {
-                Row::KV(k, _) if k == "servers" => Some(r.clone()),
+                Row::KV(k, v) if k == "servers" => Some(v.clone()),
                 _ => None,
             })
             .collect::<Vec<_>>();
-        let Row::KV(_, text) = &servers[0] else {
-            panic!("expected a KV row");
-        };
+        let text = &servers[0];
         let text = plain(text);
         assert!(
             text.contains("1 connected"),
