@@ -1,7 +1,7 @@
 # Phase 06c — mcp-call-cancel: a run cancel cancels an in-flight MCP call
 
 **Milestone:** M44 — MCP client
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-02
 **Depends on:** phase 06a (done), phase 06b (done)
 **Estimated diff:** about +150 lines
@@ -460,3 +460,28 @@ kill: (-1393668): No such process
 **Commit:** 4ae96c8e3d912814e25bbd596db2bac2e0c05175
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-02
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** `do_ghost_turn`'s model setup was extracted to
+  `resolve_ghost_client` (`src/daemon/ghost/turn_helpers.rs`) to keep the
+  function under the 150-line hygiene cap after the `cancel` argument was
+  threaded in. Both files are on the closed list, the extraction keeps
+  behaviour (the entry is now cloned rather than borrowed), and the Update
+  Log records it, though only after the edit. The grep in Fact 2 missed some
+  `SessionCtx {` literals. The compiler's list was followed, and each one
+  only gained `cancel: None,`.
+- **Calibration:** none. The reviewer re-ran everything independently:
+  fmt/build/clippy are clean; `cargo test` (under prlimit) shows lib 3366
+  (+1), mcp_client 29 (+1), integration 45, isolation 14 and layering 13,
+  with no flakes. The mutation (`cancel_future` always awaits `pending`)
+  made `cancel_future_follows_the_run_signal` red at
+  dispatch_mcp.rs:402, which matches the pasted evidence. It was restored
+  and the tree is clean. The chat path (`cancel_signal` →
+  `handle_chat_done_event` → `execute_chat_tool_batch` → `.with_cancel`)
+  and the ghost path (`cancel` → `execute_ghost_tool_batch` →
+  `.with_cancel`) are both threaded. `dispatch` passes
+  `cancel_future(ctx.cancel)`. The hygiene allowlist is unchanged.
