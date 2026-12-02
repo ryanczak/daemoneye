@@ -1,0 +1,293 @@
+# Phase 02 — mcp-config: `[mcp.servers.<name>]` parsed, validated, documented and reloaded
+
+**Milestone:** M44 — MCP client
+**Status:** todo
+**Drafted:** 2026-12-01
+**Depends on:** phase 01 (done)
+**Estimated diff:** about +450 lines, mostly new
+**Tags:** language=rust, kind=feature, size=m
+
+## Goal
+
+The config surface for MCP servers, and nothing that acts on it yet
+(phase 03 connects, phase 04 supervises). After this phase:
+
+- `config.toml` accepts `[mcp.servers.<name>]` tables, one per server.
+- `Config::validate_mcp()` reports every bad entry. The daemon logs its
+  problems at startup, beside the hosts warnings.
+- `daemoneye reload` reports an added, removed or changed server as
+  dotted keys (`mcp.servers.<name>…`).
+- The seeded template (`assets/etc/config.toml`) and the
+  `config-reference` memory document every key, and `tests/doc_truth.rs`
+  holds them to the new struct.
+
+## Facts (pre-verified 2026-12-01 — do not re-derive)
+
+1. **The shape: a new file, `src/config/mcp.rs`.** Declare it `mod mcp;`
+   with `pub use mcp::*;` in `src/config/mod.rs`, beside the other
+   section files. It holds:
+   - **`pub struct McpConfig { pub servers: BTreeMap<String, McpServerEntry> }`**:
+     `Default`, `Serialize`, `Deserialize`, `Clone`, `Debug`;
+     `#[serde(default)]` on `servers`.
+   - **`pub struct McpServerEntry`** with `#[serde(deny_unknown_fields)]`,
+     so a typo'd key fails the load and names the key. This is the same
+     choice as the notification route filter in `types.rs`. The fields,
+     each `pub`:
+
+     | Field | Type | Default |
+     |---|---|---|
+     | `transport` | `McpTransport` | **required** |
+     | `command` | `Option<String>` | none |
+     | `args` | `Vec<String>` | `[]` |
+     | `env` | `BTreeMap<String, String>` | `{}` |
+     | `env_passthrough` | `Vec<String>` | `[]` |
+     | `cwd` | `Option<PathBuf>` | none |
+     | `roots` | `Vec<PathBuf>` | `[]` |
+     | `url` | `Option<String>` | none |
+     | `headers` | `BTreeMap<String, String>` | `{}` |
+     | `bearer_token_env` | `Option<String>` | none |
+     | `enabled` | `bool` | `true` |
+     | `always_load` | `bool` | `false` |
+     | `auto_approve` | `Vec<String>` | `[]` |
+     | `timeout_secs` | `u64` | `120` |
+
+     `McpTransport` is an enum `Stdio | Http` with
+     `#[serde(rename_all = "lowercase")]`.
+   - **Meaning,** for the docs; nothing in this phase acts on it:
+     - `command` + `args` start a stdio server.
+     - `env` is set in its environment.
+     - `env_passthrough` names daemon environment variables to copy in.
+       Phase 03 starts the child with a cleared environment, apart from a
+       small fixed base, so the daemon's API keys never reach a server
+       unasked.
+     - `cwd` is its working directory, and `roots` are the directories
+       it is told it may work in (MCP `roots/list`).
+     - `url` is a Streamable HTTP endpoint. `headers` are static,
+       non-secret header values. `bearer_token_env` names the environment
+       variable holding a bearer token, read at connect time.
+     - `enabled = false` keeps the entry configured but never started.
+       `always_load` renders the server's tools on every request.
+     - `auto_approve` lists tool names called without a prompt.
+       `timeout_secs` bounds one call.
+2. **`Config` gains `pub mcp: McpConfig`** (`#[serde(default)]`) in
+   `src/config/types.rs`, plus its line in `impl Default for Config`.
+   - `types.rs` is at **798** production lines, against the hygiene cap
+     of 800, so those three lines need room. Move
+     `impl Config { validate_hosts, self_host_problems }` (the
+     `[hosts.*]` checks, just after `MaskingConfig`) **byte for byte**
+     into `src/config/models.rs`. That file's `//!` header already says
+     it owns `[hosts.*]`. Carry its `use crate::host::HostId;` along if
+     only the moved code used it.
+   - Never add a `tests/hygiene_allowlist.txt` line.
+3. **Validation: `impl Config { pub fn validate_mcp(&self) -> Vec<String> }`,**
+   in `mcp.rs`, modelled on `validate_hosts`. It never panics and never
+   fails the load. It returns one problem string per fault, each
+   starting `[mcp.servers.<name>]`. It checks **every** entry, enabled
+   or not:
+   - **Name:** 1–32 characters, ASCII letters, digits, `-` and `_` only,
+     and no `__`. The name becomes part of the tool name
+     `mcp__<name>__<tool>` in phase 05.
+   - **`stdio`:** needs a non-empty `command`. It must not set `url`,
+     `headers` or `bearer_token_env`.
+   - **`http`:** needs a `url` starting `http://` or `https://`. It must
+     not set `command`, `args`, `env`, `env_passthrough` or `cwd`.
+   - **`timeout_secs`:** in `1..=3600`.
+   - **`cwd` and every `roots` entry:** absolute paths.
+   - **`bearer_token_env`,** when set, and every `env_passthrough` name:
+     non-empty.
+
+   Also put a per-entry helper on `McpServerEntry` (for example
+   `problems(&self, name) -> Vec<String>`), which `validate_mcp`
+   collects. Phase 04 skips an entry whose list is non-empty.
+4. **Startup.** `src/daemon/startup.rs` `warn_host_problems` logs
+   `validate_hosts()` and `self_host_problems()`. Log `validate_mcp()`
+   there too, the same way (`log::warn!`).
+5. **Reload** (`src/config/handle.rs`). `dotted_diff_map` walks
+   `ALL_SECTIONS` through `section_json`. Add `"mcp"` to both, with
+   `"mcp" => serde_json::to_value(&cfg.mcp)`.
+   - Then an added or removed server reports as `mcp.servers.<name>`, and
+     a changed field as `mcp.servers.<name>.<field>`. `dotted_diff`
+     already walks nested objects.
+   - `mcp` is **not** restart-only. Leave `RESTART_ONLY_SECTIONS` alone.
+6. **Template, in `assets/etc/config.toml`.** Add a commented block after
+   the `# [hosts.db01]` example:
+   - a `# [mcp.servers]` header line with two or three comment lines
+     saying what it is;
+   - `# [mcp.servers.rexymcp]`: a stdio example with
+     `command = "rexymcp"`, `args = ["serve"]`, `roots`, `auto_approve`
+     and `timeout_secs`;
+   - `# [mcp.servers.remote]`: an http example with `url`, `headers` and
+     `bearer_token_env`.
+
+   Every `McpServerEntry` field appears as a commented `key = value` line
+   in one of the two examples. Write `env` and `headers` as **inline
+   tables** on one line (`# env = { RUST_LOG = "warn" }`), so no
+   `[mcp.servers.x.env]` subsection exists.
+7. **Reference memory, in `assets/memory/knowledge/config-reference.md`.**
+   Add a section headed `` ## `[mcp.servers.<name>]` `` after the hosts
+   section. It has one row per field: `` | `mcp.servers.<name>.<field>` | type | range | default | reload | ``.
+   Use the hosts rows as the format.
+8. **The gates (`tests/doc_truth.rs`).** Today they check only the
+   top-level `Config` fields and the `models`, `hosts` and
+   `sandbox.profile` entries. Extend them:
+   - **`CONFIG_TYPES`:** add `"src/config/mcp.rs"`. `struct_body` finds
+     `pub struct <Name> {` text, so both structs must be written exactly
+     that way.
+   - **`seeded_config_template_has_no_phantom_keys`:**
+     - a section starting `mcp.servers.` looks its keys up in the
+       `McpServerEntry` fields, the way `hosts` does;
+     - add an assert, beside the `hosts` one, that this lookup is
+       registered.
+   - **`seeded_config_template_documents_every_config_field`:** every
+     `McpServerEntry` field must appear as a template key. The
+     `# [mcp.servers]` header covers the `servers` field itself, through
+     the existing subtable rule.
+   - **`expected_reference_keys`:** expand `("mcp", "servers")` into
+     `mcp.servers.<name>.<field>` rows from the `McpServerEntry` fields,
+     as the `sandbox.profile` branch does.
+   - **The mutation check:** delete one field's template line and one
+     field's memory row, and confirm each gate goes red naming it. Paste
+     both reds, then restore the lines.
+
+## Required behaviour
+
+New tests. Put the first four in `src/config/mcp.rs`'s own
+`#[cfg(test)] mod tests`, and the fifth with the reload tests in
+`src/config/handle.rs`:
+
+1. **`mcp_config_parses_stdio_and_http_servers`:** a TOML string with
+   one server of each kind parses through `Config`. Assert:
+   - the defaults: `enabled = true`, `always_load = false`,
+     `timeout_secs = 120`, empty lists and maps;
+   - a set `env` and `headers` entry.
+2. **`mcp_server_entry_refuses_an_unknown_key`:** `auto_aprove = []`
+   fails to parse, and the error names `auto_aprove`.
+3. **`validate_mcp_reports_bad_entries`:** one problem each, every one
+   naming its `[mcp.servers.<name>]`, for:
+   - a stdio entry with no command;
+   - an http entry with no url;
+   - an `ftp://` url;
+   - stdio with `url`, and http with `command`;
+   - the names `a__b`, `a.b` and a 33-character name;
+   - `timeout_secs` 0 and 3601;
+   - a relative `cwd`, and a relative root.
+
+   Build the configs in code or from TOML, as you like.
+4. **`validate_mcp_is_silent_on_clean_entries`:** the two template
+   examples, written as TOML, give no problem.
+5. **`reload_reports_added_removed_and_changed_mcp_servers`:** follow
+   the existing reload tests in `handle.rs`. Write a config with servers
+   `a` and `b`, then reload a config that:
+   - removes `a`;
+   - changes `b`'s `args`;
+   - adds `c`.
+
+   `applied` must contain `mcp.servers.a`, `mcp.servers.b.args` and
+   `mcp.servers.c`, and `restart_required` must hold no `mcp` key.
+
+Also:
+- `validate_hosts` and `self_host_problems` keep their bodies and doc
+  comments byte for byte. Only their file changes.
+- No existing test is edited or removed, apart from the `doc_truth.rs`
+  gate extensions in Fact 8.
+- The lib count rises by the tests you add.
+- **Add no new comments,** beyond the doc comments on the new items,
+  the template block and the memory section.
+
+## Statement of work
+
+**Closed file list.** If you need another file, write down why in the
+Update Log **before** you edit it.
+- `src/config/mcp.rs` (new), `src/config/mod.rs`, `src/config/types.rs`,
+  `src/config/models.rs`, `src/config/handle.rs`
+- `src/daemon/startup.rs`
+- `assets/etc/config.toml`, `assets/memory/knowledge/config-reference.md`
+- `tests/doc_truth.rs`
+- `CLAUDE.md`: in the `src/config/` row of the Key files table, add
+  "`mcp.rs` `[mcp.servers.<name>]` + `validate_mcp()`".
+- this doc, the milestone README's 02 row, and `docs/dev/NEXT.md`
+
+**How to work.** Use the edit tools for every change. **Do not survey;**
+the Facts name every site.
+- **Edit 1, by turn 3:** create `src/config/mcp.rs` with the two structs,
+  the enum and the four tests, and write `validate_mcp` as
+  `todo!()`/empty. Wire `mod mcp;` and the `Config` field. Run
+  `cargo test --lib config::mcp`, and paste the red.
+- **Then, in this order:**
+  1. the hosts move into `models.rs`; `cargo build`;
+  2. `validate_mcp`, until the four tests pass;
+  3. the reload sections and the reload test;
+  4. the startup warning;
+  5. the template and the memory;
+  6. the `doc_truth.rs` extensions and the mutation check;
+  7. the CLAUDE.md row.
+- **Make a file edit at least every 10 turns.** If you have read for 8
+  turns without editing, make the next edit from the Facts.
+- Pass `timeout_secs: 600` to every `cargo` call. Never background a
+  command and poll it.
+- No `python`/`perl`/`sed -i` rewrites. Never run `git stash`,
+  `git checkout` or `git reset`.
+- **The post-write `cargo clippy --fix` hook deletes imports that only
+  tests use.** Put a test-only import inside the `mod tests` block, not
+  at file level.
+- **The reload test** uses the same HOME guard the existing reload tests
+  in `handle.rs` take. Copy their setup.
+
+**Budget:** you have **1200 turns** (`max_turns`).
+
+## Acceptance criteria
+
+- [ ] The red run of `cargo test --lib config::mcp`, then the green run
+      of `cargo test --lib mcp`, which shows all five new tests passing.
+      Paste both.
+- [ ] `cargo test --test doc_truth 2>&1 | grep 'test result'` passes.
+      Also paste the two mutation reds (Fact 8), each naming its field.
+- [ ] `grep -n 'fn validate_hosts\|fn self_host_problems' src/config/*.rs`
+      names only `src/config/models.rs`.
+- [ ] `cargo test --test hygiene 2>&1 | grep 'test result'` passes, and
+      `git diff --stat tests/hygiene_allowlist.txt` prints nothing.
+- [ ] **All four gates pass.** Run each once, in four separate tool calls,
+      each with `timeout_secs: 600`, exactly as:
+      - `cargo fmt --all -- --check`
+      - `cargo build`
+      - `cargo clippy --all-targets --all-features -- -D warnings`
+      - `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`
+
+      Paste **every** line into an Update Log entry headed
+      `### Update — <date> (evidence)`.
+      - The lib count is above **3301**.
+      - Integration stays 45, isolation 14, and layering 13.
+      - If the only failure is
+        `a_root_edit_on_a_host_answers_the_password_prompt`:
+        1. paste it;
+        2. re-run it by its exact name, and paste the result;
+        3. run `cargo test --bins --tests` once, and paste that.
+- [ ] **Paste only runs you made.**
+
+## Spec
+
+1. **Break down.** Write a numbered task list into one Update Log entry.
+2. **Implement.** Work in the "How to work" order. Done when the five new
+   tests and `doc_truth` pass.
+3. **Meet the acceptance criteria.** Run each command **once**, on the
+   final tree.
+4. **Capture the evidence.** Run the four gates in four separate tool
+   calls, and paste their results into the `(evidence)` Update Log entry.
+   Done when that entry is written.
+
+## Authorizations
+
+- The new `[mcp.servers.<name>]` section and its validation, the move of
+  the hosts checks into `models.rs`, and the `doc_truth.rs` gate
+  extensions (M44 scope, PE sign-off 2026-12-01).
+
+## Out of scope
+
+- The `rmcp` dependency and the `mcp` module (phase 03).
+- Connecting, starting or supervising anything (phases 03 and 04).
+- A `doctor` row (phase 04).
+- Tool names and their mangling (phase 05).
+
+## Update Log
+
+<!-- entries appended below this line -->

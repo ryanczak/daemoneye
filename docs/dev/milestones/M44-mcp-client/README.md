@@ -120,8 +120,8 @@ the approval gate), and ledger row A10.
 | #  | Phase | Ledger | Status |
 |----|-------|--------|--------|
 | 01 | [layering-unlayered](phase-01-layering-unlayered.md) — `tests/layering.rs` refuses a reference to a module with no layer and resolves the crate-root aliases (`crate::webhook`, `crate::daemon::stats`, …) to their real module | A10 | done |
-| 02 | mcp-config — the `rmcp` dependency; `[mcp.servers.<name>]` parsed and validated (transport, command / args / env / cwd / roots, url / headers / bearer_token_env, enabled, always_load, auto_approve, timeout_secs); `reload` reports added / removed / changed servers; the `mcp` module joins the layer table | — | todo |
-| 03 | mcp-connect — one `McpConnection` over either transport: connect, `tools/list` (all pages), `tools/call` with timeout and cancellation, a `ClientHandler` that answers `roots/list` from config; fixture servers for both transports | — | todo |
+| 02 | [mcp-config](phase-02-mcp-config.md) — `[mcp.servers.<name>]` parsed and validated (transport, command / args / env / env_passthrough / cwd / roots, url / headers / bearer_token_env, enabled, always_load, auto_approve, timeout_secs); `reload` reports added / removed / changed servers; template, config-reference and `doc_truth` gates | — | todo |
+| 03 | mcp-connect — the `rmcp` dependency and the `mcp` module (joins the layer table at L4); one `McpConnection` over either transport: connect, `tools/list` (all pages), `tools/call` with timeout and cancellation, a `ClientHandler` that answers `roots/list` from config; fixture servers for both transports | — | todo |
 | 04 | mcp-supervisor — `DaemonState.mcp`: start at daemon start, restart with capped backoff, reload diff, shutdown with no orphans; `daemoneye mcp list`, a `status` line and a `doctor` row | — | todo |
 | 05 | mcp-tool-surface — MCP tools reach all three providers: the catalog lists `mcp:<name>`, `load_tools` / `always_load`, name mangling and collision refusal, a schema sanitizer for Gemini's subset, and `dispatch_tool_event` routing `mcp__…` names to `CallKind::Mcp` | — | todo |
 | 06 | mcp-call — the executor arm: approval prompt (Y/A/N/redirect, annotations shown), `auto_approve`, ghost `explicitly_allows`, the call with timeout and turn-cancel, result conversion (text, `structuredContent`, `isError`, non-text blocks named, not dropped), masking, the output cap, budgets, an `mcp_call` event | — | todo |
@@ -154,6 +154,11 @@ to split.
   - **Polling tools.** `execute_phase` returns a `run_id` at once, and
     the model polls `get_run_status`. Nothing special is needed beyond
     the approval allow-list.
+- **Phase 02 re-cut (2026-12-01, architect):** the `rmcp` dependency and
+  the `mcp` layer row move to 03, where the module first exists; 02 is
+  config only. `env_passthrough` added: a stdio server starts with a
+  cleared environment plus a fixed base, so the daemon's API keys never
+  reach it unasked.
 - **Not sandboxed.** stdio servers run on the daemon host as the user,
   like `[hosts.*]` commands, not inside sbx. The README and CLAUDE.md
   sandbox section say so at phase 07.
