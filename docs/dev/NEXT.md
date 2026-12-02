@@ -9,7 +9,9 @@ M43 Architecture & debt
 `2.15.0`, pushed 2026-12-01.
 M42 Performance & concurrency closed 2026-11-29 as `2.14.0`, pushed.
 
-**Active phase:** M44 phase 06b, mcp-call-client, not yet drafted.
+**Active phase:** M44 phase 06b, mcp-call-client
+([`phase-06b-mcp-call-client.md`](milestones/M44-mcp-client/phase-06b-mcp-call-client.md)),
+todo.
 Phase 06a, mcp-call, is done (escalated: hard_fail on a read-only stall at turn 60, finished by architect takeover).
 Phase 05b, mcp-tool-catalog, is done (approved first try;
 [`phase-05b-mcp-tool-catalog.md`](milestones/M44-mcp-client/phase-05b-mcp-tool-catalog.md)).
