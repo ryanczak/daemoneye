@@ -137,6 +137,7 @@ where
                         &pending_calls,
                         &mut state,
                         &mut run_log,
+                        &cancel_signal,
                     )
                     .await
                     {

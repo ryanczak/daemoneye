@@ -114,6 +114,24 @@ where
     }
 }
 
+/// The future that ends the in-flight call when the run is cancelled. With
+/// no signal it never resolves, leaving only the entry's timeout. The
+/// signal is cloned because `cancelled` takes `&mut self` and the future
+/// must own it across the await.
+pub(super) fn cancel_future(
+    cancel: Option<&crate::daemon::run::RunCancelSignal>,
+) -> impl Future<Output = ()> + use<> {
+    let mut cancel = cancel.cloned();
+    async move {
+        match cancel.as_mut() {
+            Some(sig) => {
+                sig.cancelled().await;
+            }
+            None => std::future::pending::<()>().await,
+        }
+    }
+}
+
 /// Run one `CallKind::Mcp` call. Every refusal is a plain result the model
 /// reads; this arm sends no `ToolResult` frame (`Mcp` is a feedback tool).
 pub(super) async fn dispatch<C>(
@@ -198,7 +216,7 @@ where
             &tool,
             args,
             Duration::from_secs(timeout_secs),
-            std::future::pending(),
+            cancel_future(ctx.cancel),
         ),
     )
     .await?;
@@ -243,6 +261,7 @@ mod tests {
                     bus: crate::bus::global(),
                     sandboxes: &super::super::ghost_sandbox::SandboxState::default(),
                     mcp: &crate::mcp::McpSupervisor::new(),
+                    cancel: None,
                 },
                 false,
                 &None,
@@ -368,5 +387,46 @@ mod tests {
         );
         entry.auto_approve = vec!["*".to_string()];
         assert!(auto_approved(&entry, "fail"));
+    }
+
+    #[tokio::test]
+    async fn cancel_future_follows_the_run_signal() {
+        let (handle, sig) = crate::daemon::run::RunCancelSignal::new();
+        tokio::time::pause();
+
+        let with_signal = cancel_future(Some(&sig));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(50), with_signal)
+                .await
+                .is_err(),
+            "still pending before the run is cancelled"
+        );
+        tokio::time::advance(std::time::Duration::from_millis(1)).await;
+        handle.cancel(crate::daemon::run::CancelReason::UserStop);
+        let resolved =
+            tokio::time::timeout(std::time::Duration::from_secs(1), cancel_future(Some(&sig)))
+                .await;
+        assert!(
+            resolved.is_ok(),
+            "the future resolves once the run is cancelled"
+        );
+
+        let no_signal = cancel_future(None);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), no_signal)
+                .await
+                .is_err(),
+            "no signal means only the entry timeout ends the call"
+        );
+
+        let (dropped_handle, dropped_sig) = crate::daemon::run::RunCancelSignal::new();
+        drop(dropped_handle);
+        let orphan = cancel_future(Some(&dropped_sig));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), orphan)
+                .await
+                .is_err(),
+            "a dropped handle without a cancel never flips the signal"
+        );
     }
 }

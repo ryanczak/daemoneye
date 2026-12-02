@@ -407,6 +407,37 @@ async fn a_cancel_signal_cancels_the_call() {
     conn.close().await;
 }
 
+async fn a_run_cancel_cancels_an_in_flight_mcp_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let mark = dir.path().join("cancelled");
+    let conn = connect(&entry_with_mark(&mark)).await;
+    let (handle, mut sig) = daemoneye::daemon::run::RunCancelSignal::new();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        handle.cancel(daemoneye::daemon::run::CancelReason::UserStop);
+    });
+    let outcome = conn
+        .call(
+            "slow",
+            args(json!({"ms": 5000})),
+            Duration::from_secs(30),
+            async {
+                sig.cancelled().await;
+            },
+        )
+        .await;
+    assert_eq!(outcome, McpCallOutcome::Cancelled);
+    assert_eq!(
+        outcome.to_text("mcp__a__slow", 30),
+        "MCP tool mcp__a__slow was cancelled"
+    );
+    assert!(
+        wait_for_file(&mark, Duration::from_secs(3)).await,
+        "the server never saw notifications/cancelled"
+    );
+    conn.close().await;
+}
+
 async fn the_server_sees_only_the_allowed_environment() {
     // SAFETY: the tests run one at a time on this thread's runtime; nothing
     // else reads the environment concurrently.
@@ -1099,6 +1130,7 @@ fn main() {
         a_non_text_block_is_named_not_dropped,
         a_call_past_its_timeout_is_cancelled_on_the_server,
         a_cancel_signal_cancels_the_call,
+        a_run_cancel_cancels_an_in_flight_mcp_call,
         the_server_sees_only_the_allowed_environment,
         roots_list_answers_from_config,
         close_leaves_no_process,

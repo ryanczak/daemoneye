@@ -7,6 +7,31 @@ use crate::ai::CallKind;
 
 const GHOST_TURN_TIMEOUT_SECS: u64 = 300;
 
+/// Resolve the turn's model entry and build its AI client. `do_ghost_turn`'s
+/// only model setup, pulled out to keep the turn loop under the size cap.
+pub(super) fn resolve_ghost_client(
+    config: &Config,
+    ghost_active_model: Option<&str>,
+    metrics: &mut RunMetrics,
+    session_id: &str,
+) -> (crate::config::ModelEntry, Arc<Box<dyn crate::ai::AiClient>>) {
+    let model_entry = config.resolve_model(ghost_active_model);
+    metrics.set_model(model_entry.provider.clone(), model_entry.model.clone());
+    let used_model = config.resolve_model_key(ghost_active_model);
+    if let Some(warning) = model_fallback_warning(session_id, ghost_active_model, used_model) {
+        log::warn!("{warning}");
+    }
+    log::info!("Ghost Shell {session_id}: using model '{used_model}'");
+    let client: Arc<Box<dyn crate::ai::AiClient>> = Arc::new(make_client(
+        &model_entry.provider,
+        model_entry.resolve_api_key(),
+        model_entry.model.clone(),
+        model_entry.effective_base_url(),
+        model_entry.effective_max_tokens(),
+    ));
+    (model_entry.clone(), client)
+}
+
 /// Warn message when a ghost's requested model name is not configured and the
 /// fallback entry is used instead. `None` when no lie would be logged.
 pub(super) fn model_fallback_warning(
@@ -455,6 +480,7 @@ pub(super) async fn execute_ghost_tool_batch(
     state: &std::sync::Arc<crate::daemon::state::DaemonState>,
     config: &Config,
     metrics: &mut RunMetrics,
+    cancel: &crate::daemon::run::RunCancelSignal,
 ) -> Result<Vec<ToolResult>> {
     let sessions = &state.sessions;
     // Ghost shells never have a real IPC client — `NoClient` discards every
@@ -472,7 +498,8 @@ pub(super) async fn execute_ghost_tool_batch(
                 &state.bus,
                 &state.sandboxes,
                 &state.mcp,
-            ),
+            )
+            .with_cancel(cancel),
             &state.schedules,
         )
         .await?;

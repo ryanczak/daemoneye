@@ -53,6 +53,7 @@ pub struct SessionCtx<'a> {
     pub bus: &'a Arc<crate::bus::Bus>,
     pub sandboxes: &'a super::executor::ghost_sandbox::SandboxState,
     pub mcp: &'a crate::mcp::McpSupervisor,
+    pub cancel: Option<&'a crate::daemon::run::RunCancelSignal>,
 }
 
 /// Ghost shell policy context.
@@ -1190,6 +1191,7 @@ mod tests {
                 bus: crate::bus::global(),
                 sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
                 mcp: &crate::mcp::McpSupervisor::new(),
+                cancel: None,
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
@@ -1251,6 +1253,7 @@ mod tests {
                 bus: crate::bus::global(),
                 sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
                 mcp: &crate::mcp::McpSupervisor::new(),
+                cancel: None,
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )

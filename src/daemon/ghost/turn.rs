@@ -43,22 +43,8 @@ pub(super) async fn do_ghost_turn(
     .await
     .map_err(|e| anyhow::anyhow!("ghost session {session_id}: prompt build failed: {e}"))?;
 
-    let model_entry = config.resolve_model(ghost_active_model.as_deref());
-    metrics.set_model(model_entry.provider.clone(), model_entry.model.clone());
-    let used_model = config.resolve_model_key(ghost_active_model.as_deref());
-    if let Some(warning) =
-        helpers::model_fallback_warning(session_id, ghost_active_model.as_deref(), used_model)
-    {
-        log::warn!("{warning}");
-    }
-    log::info!("Ghost Shell {}: using model '{}'", session_id, used_model);
-    let client: Arc<Box<dyn crate::ai::AiClient>> = Arc::new(make_client(
-        &model_entry.provider,
-        model_entry.resolve_api_key(),
-        model_entry.model.clone(),
-        model_entry.effective_base_url(),
-        model_entry.effective_max_tokens(),
-    ));
+    let (model_entry, client) =
+        resolve_ghost_client(config, ghost_active_model.as_deref(), metrics, session_id);
 
     let mut turn = 0usize;
     let mut wrap_up_turn = false;
@@ -112,7 +98,7 @@ pub(super) async fn do_ghost_turn(
             cancel,
             sessions,
             &ghost_config,
-            model_entry,
+            &model_entry,
             run_id,
             metrics,
             &state.spend,
@@ -129,9 +115,16 @@ pub(super) async fn do_ghost_turn(
         };
 
         log_ghost_tool_batch(session_id, turn, &pending_calls);
-        let tool_results =
-            execute_ghost_tool_batch(session_id, turn, &pending_calls, state, config, metrics)
-                .await?;
+        let tool_results = execute_ghost_tool_batch(
+            session_id,
+            turn,
+            &pending_calls,
+            state,
+            config,
+            metrics,
+            cancel,
+        )
+        .await?;
 
         persist_ghost_turn_message(
             session_id,

@@ -3,6 +3,7 @@
 //! (`route`). A child module of `src/daemon/executor/mod.rs`.
 
 use super::*;
+use crate::daemon::run::RunCancelSignal;
 
 impl<'a> SessionCtx<'a> {
     pub fn new(
@@ -20,7 +21,15 @@ impl<'a> SessionCtx<'a> {
             bus,
             sandboxes,
             mcp,
+            cancel: None,
         }
+    }
+
+    /// Attaches the run's cancel signal so cancellable arms (the MCP call)
+    /// can observe it. The default context carries `None`.
+    pub fn with_cancel(mut self, cancel: &'a RunCancelSignal) -> Self {
+        self.cancel = Some(cancel);
+        self
     }
 }
 

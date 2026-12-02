@@ -686,6 +686,7 @@ mod approved_path_tests {
                 bus: crate::bus::global(),
                 sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
                 mcp: &crate::mcp::McpSupervisor::new(),
+                cancel: None,
             },
             &Arc::new(ScheduleStore::new_empty()),
         )

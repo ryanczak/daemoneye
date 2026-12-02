@@ -1,7 +1,7 @@
 # Phase 06c — mcp-call-cancel: a run cancel cancels an in-flight MCP call
 
 **Milestone:** M44 — MCP client
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-02
 **Depends on:** phase 06a (done), phase 06b (done)
 **Estimated diff:** about +150 lines
@@ -200,3 +200,122 @@ Update Log **before** you edit it.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-02 12:06 (started)
+
+Work has begun on phase 06c. Status flipped to `in-progress`.
+
+**Task breakdown:**
+1. Add `SessionCtx.cancel: Option<&'a RunCancelSignal>` field and
+   `with_cancel` builder; set `cancel: None` in every struct literal;
+   `cargo build` to enumerate them.
+2. Add `cancel_future` to `dispatch_mcp.rs`, thread it into `conn.call`
+   in `dispatch`, and write test 1 (`cancel_future_follows_the_run_signal`).
+3. Chat threading: pass the signal from `run_conversation_loop` through
+   `handle_chat_done_event` and `execute_chat_tool_batch` into
+   `with_cancel`.
+4. Ghost threading: pass the signal from `do_ghost_turn` through
+   `execute_ghost_tool_batch` into `with_cancel`.
+5. Test 2 (`a_run_cancel_cancels_an_in_flight_mcp_call`) in
+   `tests/mcp_client.rs`, registered in `run_tests!`.
+6. CLAUDE.md executor-families row wording.
+7. Acceptance-criteria greps, mutation check, hygiene test, four gates,
+   evidence entry, commit.
+
+### Update — 2026-12-02 13:05 (end-to-end verification)
+
+Test 1 (`cancel_future_follows_the_run_signal`, `cargo test --lib`):
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3375 filtered out; finished in 0.00s
+```
+
+Test 2 (`a_run_cancel_cancels_an_in_flight_mcp_call`,
+`cargo test --test mcp_client` — 28 → 29 tests):
+
+```
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+Mutation check: made `cancel_future` ignore its argument and always await
+`std::future::pending::<()>()`; test 1 went red:
+
+```
+thread 'daemon::executor::dispatch_mcp::tests::cancel_future_follows_the_run_signal' panicked at src/daemon/executor/dispatch_mcp.rs:402:9:
+the future resolves once the run is cancelled
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3375 filtered out; finished in 0.00s
+```
+
+Restored; test 1 green again (line above).
+
+Acceptance greps:
+
+- `grep -n 'with_cancel' src/daemon/stream/conversation_helpers.rs
+  src/daemon/ghost/turn_helpers.rs` → exactly one line per file:
+  `conversation_helpers.rs:500: .with_cancel(cancel),` and
+  `turn_helpers.rs:502: .with_cancel(cancel),`
+- `grep -n 'std::future::pending()' src/daemon/executor/dispatch_mcp.rs`
+  → one match, line 130, inside `cancel_future`'s `None` arm — no match
+  inside `fn dispatch`.
+- `cargo test --test hygiene` → `test result: ok. 16 passed; 0 failed; …`
+  and `git diff --stat HEAD -- tests/hygiene_allowlist.txt` prints nothing.
+
+A note on the hygiene fix: threading `cancel` into
+`execute_ghost_tool_batch` pushed `do_ghost_turn` over the 150-line cap
+(156 lines), so the model-setup block was extracted to
+`resolve_ghost_client` in `turn_helpers.rs` (no behaviour change; the
+lib test count rises by 1 for test 1, as counted).
+
+### Update — 2026-12-02 13:10 (evidence)
+
+The four gates, run once each on the final tree, in four separate calls,
+each captured to a file.
+
+`cargo fmt --all -- --check` (/tmp/p06c/fmt.txt):
+
+```
+fmt exit: 0
+```
+
+(no output — clean)
+
+`cargo build` (/tmp/p06c/build.txt):
+
+```
+   Compiling daemoneye v2.15.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.28s
+build exit: 0
+```
+
+`cargo clippy --all-targets --all-features -- -D warnings`
+(/tmp/p06c/clippy.txt):
+
+```
+    Checking daemoneye v2.15.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.42s
+clippy exit: 0
+```
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`
+(/tmp/p06c/test.txt):
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3366 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 144.79s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.51s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.46s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.70s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.02s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.80s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test exit: 0
+```
+
+Lib 3366 (was 3365 — +1 for test 1), mcp_client 29 (was 28), integration
+45 / isolation 14 / layering 13 unchanged. No flakes appeared in this run,
+so no re-runs were needed.

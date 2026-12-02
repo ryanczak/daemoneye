@@ -467,6 +467,7 @@ async fn execute_chat_tool_batch<W, R>(
     rx: &mut R,
     state: &mut TurnLoopState,
     run_log: &mut RunLogGuard,
+    cancel: &crate::daemon::run::RunCancelSignal,
 ) -> ToolBatchControl
 where
     W: AsyncWrite + Unpin + Send,
@@ -495,7 +496,8 @@ where
                 &ctx.state.bus,
                 &ctx.state.sandboxes,
                 &ctx.state.mcp,
-            ),
+            )
+            .with_cancel(cancel),
             &ctx.state.schedules,
         )
         .await
@@ -594,6 +596,7 @@ pub(super) async fn handle_chat_done_event<W, R>(
     pending_calls: &[PendingCall],
     state: &mut TurnLoopState,
     run_log: &mut RunLogGuard,
+    cancel: &crate::daemon::run::RunCancelSignal,
 ) -> ToolBatchControl
 where
     W: AsyncWrite + Unpin + Send,
@@ -646,5 +649,5 @@ where
         turn: Some(ctx.this_turn_count),
     });
 
-    execute_chat_tool_batch(ctx, pending_calls, tx, rx, state, run_log).await
+    execute_chat_tool_batch(ctx, pending_calls, tx, rx, state, run_log, cancel).await
 }

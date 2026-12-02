@@ -172,6 +172,7 @@ pub(super) mod harness {
                 bus: crate::bus::global(),
                 sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
                 mcp: &crate::mcp::McpSupervisor::new(),
+                cancel: None,
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
