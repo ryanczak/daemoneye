@@ -43,7 +43,7 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It fo
 |---|---|
 | `src/main.rs` | CLI entry point; forks daemon, routes subcommands |
 | `src/events.rs`, `src/paths.rs` | The event log (`log_event`, the segment readers, the index sink; L1) and the HOME-derived event paths (L0), M43 09c |
-| `src/ipc.rs` | `Request` / `Response` enums — the full wire protocol |
+| `src/ipc.rs` | `Request` / `Response` enums — the full wire protocol (`Ping`, `Status`, `ContainerStatus`, `ShellList`, `AlertList`, `Reload`, `McpList`, …) |
 | `src/ipc_types.rs` | The payload structs the wire enums carry (`ContainerInfo`, `PaneInfo`, `ShellInfo`, `GhostConfig`, `SessionSummary`, `DaemonStatusReport`, …) — a child module of `src/ipc.rs`, glob re-exported from it |
 | `src/ipc_bounded.rs` | The bounded-socket tools (M40): `read_bounded_line` (cap-before-allocation line read, cancel-safe like `read_until`) and `accept_bounded` (a semaphore permit before `accept`), with the caps `MAX_IPC_MESSAGE_BYTES` / `MAX_SHELL_FRAME_BYTES` and connection limits `MAX_DAEMON_CONNECTIONS` / `MAX_SHELL_HOST_CONNECTIONS` — a child module of `src/ipc.rs`, glob re-exported from it |
 | `src/instance.rs` | `InstanceLock` — flock-based single-instance enforcement + PID payload (aliased as `daemon::instance`) |
@@ -114,6 +114,7 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It fo
 | `src/runbook.rs` | TOML runbook loader; `watchdog_system_prompt()` for AI watchdog analysis |
 | `src/session_store.rs` | Named session persistence: `save/load/list/delete/rename_session()`; `ArtifactRef`; `backfill_session_origin()`; `build_resumed_banner()` |
 | `src/cli/commands/slash_session.rs` | The `/session`, `/runs`, `/run` and `/stop` slash commands (`cmd_session`, `cmd_runs`, `cmd_run`, `cmd_stop`); a child module of `src/cli/commands/slash.rs` |
+| `src/cli/commands/mcp.rs` | `daemoneye mcp list` (M44 04b): `run_mcp_list` asks the daemon over IPC (`Request::McpList`) and prints one `<name>  <transport>  <state>  <detail>` line per server with an indented `tools:` line under each connected one; `render_mcp_list` is the pure render |
 | `src/cli/commands/chat_loop.rs` | The ratatui chat loop: `run_chat_ratatui` (one chat session, turn by turn: input, slash commands, the ask stream, the viewers) and `read_input_line_inner_ratatui` (one line of input); a child module of `src/cli/commands/chat.rs` |
 | `src/cli/commands/stream_ask.rs`, `stream_prompts.rs` | The chat turn's client side, child modules of `src/cli/commands/stream.rs` (the context structs and the stream helpers): `stream_ask.rs` `ask_with_session_ratatui` (re-exported), `stream_prompts.rs` the approval primitives and the ratatui prompt functions |
 | `src/cli/commands/top_tui_draw.rs` | Drawing `daemoneye top`: `draw` / `draw_at` (header, five panels or the open detail, footer), the panel windowing (`visible_range`, `runs_window`), `draw_panel` and the non-focusable Alerts panel (`alerts_body_text`, `draw_alerts_panel`, severity colouring); a child module of `src/cli/commands/top_tui.rs`, re-exported from it |
@@ -133,7 +134,7 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It fo
 | `src/header.rs` | Inline header parser/renderer for all artifact types; `inject_yaml_session_origin()` / `inject_comment_session_origin()` |
 | `src/sys_context.rs` | One-shot host audit (OS, uptime, memory, processes, shell history); `OnceLock` |
 | `src/cli/` | Terminal rendering, readline input, session-level approval state, chat/ask commands |
-| `src/cli/doctor.rs` | `daemoneye doctor` — one line per readiness check (config, api key, shell, daemon, sandbox, hosts, tmux, glyphs, sudo scripts); exit 1 only on a FAIL; tmux is optional and never fails it. The sudo-scripts row reads `scripts::installed_copies_drift` (M39 04b): WARN on a stale, orphaned or unreadable root-owned copy, never a FAIL |
+| `src/cli/doctor.rs` | `daemoneye doctor` — one line per readiness check (config, api key, shell, daemon, sandbox, hosts, mcp, tmux, glyphs, sudo scripts); exit 1 only on a FAIL; tmux is optional and never fails it. The mcp row (M44 04b) reads the config, never the daemon: WARN on `validate_mcp()` problems, an enabled stdio command not on PATH, or an http `bearer_token_env` unset in doctor's own environment (the daemon's may differ); never a FAIL. The sudo-scripts row reads `scripts::installed_copies_drift` (M39 04b): WARN on a stale, orphaned or unreadable root-owned copy, never a FAIL |
 | `src/agents/mod.rs` | Named agents: `AgentConfig`, CRUD, validation, `apply_agent_to_ghost_config()` |
 | `src/ipc/tool_policy.rs` (re-exported as `agents::policy`) | `ToolPolicy` — agent-level allow/deny tool lists, `permits()`, `format_tool_restriction_block()` |
 | `src/agents/mailbox.rs` | G5 mailbox: `MailboxResult`, `write_mailbox()`, `read_mailbox()` for agent-to-agent delegation |

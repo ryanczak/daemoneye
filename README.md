@@ -432,6 +432,7 @@ Built-in rates cover Anthropic (Sonnet, Opus, Haiku), OpenAI (GPT-4o, o1, o3-min
 | `daemoneye daemon --session NAME` | Ignored (deprecated): the daemon no longer observes tmux |
 | `daemoneye stop` | Stop the daemon gracefully |
 | `daemoneye sandbox status` | Show the sandbox runtime (the `sbx` version, or why it is unusable) and the daemon's own sandboxes |
+| `daemoneye mcp list` | List every configured `[mcp.servers.<name>]` entry with its state (`connected`, `connecting`, `restarting`, `disabled`, `invalid`), its transport and — when connected — its tools; asks the running daemon, and exits non-zero with `daemon not running` when it is down |
 | `daemoneye ping` | Check whether the daemon is running |
 | `daemoneye status` | Daemon status: uptime, sessions, ghost shells, cost today, redactions, circuit state |
 | `daemoneye logs` | Tail `daemon.log` |
@@ -468,7 +469,7 @@ Built-in rates cover Anthropic (Sonnet, Opus, Haiku), OpenAI (GPT-4o, o1, o3-min
 | `daemoneye reindex` | Rebuild the memory search index from the memory files on disk; reports rows before and after |
 | `daemoneye reload` | Ask the running daemon to re-read `config.toml`; prints the keys that changed and the keys that wait for a restart, and exits non-zero when the file is refused |
 | `daemoneye audit-prompts` | Audit installed prompt and knowledge memory files for stale path references; exits non-zero on findings, never writes |
-| `daemoneye doctor` | One line per readiness check (config, api key, shell, daemon, sandbox, hosts, tmux, sudo scripts); exit 1 only on a FAIL; tmux is optional and never fails it; the sudo-scripts row WARNs on an installed copy that is stale, orphaned or unreadable |
+| `daemoneye doctor` | One line per readiness check (config, api key, shell, daemon, sandbox, hosts, mcp, tmux, sudo scripts); exit 1 only on a FAIL; tmux is optional and never fails it; the mcp row warns on invalid entries, an enabled stdio command not on PATH or an http `bearer_token_env` unset in the shell; the sudo-scripts row WARNs on an installed copy that is stale, orphaned or unreadable |
 
 Both `reindex` and `audit-prompts` run without a daemon. `reindex` is safe to run while one is up: the rebuild is a single transaction, so a concurrent search sees the old index or the new one, never a half-empty one.
 

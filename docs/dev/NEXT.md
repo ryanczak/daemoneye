@@ -11,7 +11,8 @@ M42 Performance & concurrency closed 2026-11-29 as `2.14.0`, pushed.
 
 **Active phase:** M44 phase 04b, mcp-surfaces
 ([`phase-04b-mcp-surfaces.md`](milestones/M44-mcp-client/phase-04b-mcp-surfaces.md)),
-todo.
+in-progress (executor run 2026-12-01; the code, tests and gates are done and
+committed, awaiting review).
 Phase 04a, mcp-supervisor, is done (escalated: bounced once on
 [bug-04a-1](milestones/M44-mcp-client/bugs/bug-04a-1.md), fixed by architect takeover).
 Phase 03b, mcp-connect-http

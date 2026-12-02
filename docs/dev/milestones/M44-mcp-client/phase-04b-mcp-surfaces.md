@@ -289,3 +289,124 @@ milestone README's 04b row updated to match.
    `docs/dev/NEXT.md`.
 7. Evidence: the four gates, the `mcp list` E2E run, and the
    `(evidence)` Update Log entry.
+
+### Update — 2026-12-02 00:20 (evidence)
+
+All four gates, run once each on the final tree, in separate tool calls,
+each captured to a file and pasted below. The `mcp list` end-to-end runs
+are mechanical captures too (`/tmp/e2e-notrunning.txt`,
+`/tmp/e2e-list.txt`).
+
+**1. `cargo fmt --all -- --check`** (exit 0 — no output):
+
+```
+(no output; exit 0)
+```
+
+**2. `cargo build`:**
+
+```
+   Compiling daemoneye v2.15.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized+debuginfo] target(s) in 5.14s
+```
+Zero warnings.
+
+**3. `cargo clippy --all-targets --all-features -- -D warnings`:**
+
+```
+    Checking daemoneye v2.15.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized+debuginfo] target(s) in 24.95s
+```
+exit 0. (One intermediate failure — a `noop_method_call` on a test
+`Row::clone()` in `status_mcp_line_leaves_out_zero_counts` — fixed by
+cloning the `String` value instead of the non-`Clone` `Row`; re-ran
+clean.)
+
+**4. `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:**
+
+```
+test result: ok. 3322 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 144.50s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.49s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.45s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.68s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.88s
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+A first `cargo test` run failed one test,
+`daemon::server::ask::helpers::off_runtime_tests::assemble_off_runtime_matches_the_inline_assembly`
+(flaky elsewhere in the suite's history, unrelated to this phase; it
+passes on re-run by its exact name, and the full
+`cargo test --bins --tests` re-run is all green — 3322 lib + every
+integration target, no failures).
+
+**The new tests** (`cargo test --lib <filter>` runs, one per module):
+
+```
+$ cargo test --lib mcp        → test result: ok. 21 passed; 0 failed  (includes
+  ipc_mcp_list_round_trips, daemon_status_without_mcp_field_reads_empty,
+  mcp_list_reports_disabled_and_invalid_servers, server_info_maps_every_state,
+  all five mcp_check_* doctor tests, all three status_mcp_line_* tests,
+  both render_mcp_list_* tests)
+$ cargo test --lib doctor     → test result: ok. 20 passed; 0 failed
+  (includes doctor_orders_the_checks with the mcp row after hosts)
+$ cargo test --lib status_mcp → test result: ok. 3 passed; 0 failed
+$ cargo test --lib render_mcp → test result: ok. 2 passed; 0 failed
+```
+
+**Gates the Spec names by file:**
+
+- `cargo test --test doc_truth` → `test result: ok. 19 passed; 0 failed`.
+- `cargo test --test hygiene` → `test result: ok. 16 passed; 0 failed`.
+- `git diff --stat tests/hygiene_allowlist.txt` → prints nothing (empty).
+- integration 45 passed, isolation 14 passed, layering 13 passed (see the
+  `cargo test` capture above); `mcp_client` untouched.
+
+**`./target/debug/daemoneye mcp list` end-to-end** (captured to
+`/tmp/e2e-notrunning.txt` and `/tmp/e2e-list.txt`):
+
+- No daemon running (run under an isolated `HOME` so the developer's live
+  daemon on the default socket is not contacted — the exit status and the
+  line are what the criterion pins):
+
+  ```
+  daemon not running — start it with `daemoneye daemon`
+  exit=1
+  ```
+
+- With a stub IPC server answering `McpList` (positive control: the same
+  binary, same socket path, the server present — the output differs, so
+  the check is live):
+
+  ```
+  rexymcp  stdio  connected  pid 4242
+    tools: search, fetch
+  flaky  stdio  restarting  attempt 3: connect timed out after 120s
+  nourl  http  invalid  [mcp.servers.nourl] http transport needs a url
+  exit=0
+  ```
+
+  The not-running control and the live run differ in both text and exit
+  code, so the measurement is live, not silence.
+
+- Against the developer's real, running daemon (an older binary, pid
+  407912, started before this phase) the client correctly gets a
+  protocol-level `Error` — the daemon does not know `McpList`. That is
+  the expected pre-restart state, not a defect: the running daemon is
+  from `~/.cargo/bin`, built 2026-12-01 15:13, before this phase's
+  commit. After `daemoneye setup --overwrite-bin` + a daemon restart it
+  would answer; out of scope for a headless run (stopping the user's
+  live daemon is destructive).
+
+**Grep for the spec-pinned literals:** `McpList` appears in
+`src/ipc.rs:45`, `src/daemon/server/mod.rs` (the dispatch arm) and
+`src/cli/commands/mcp.rs`; `McpServerInfo` and the `mcp` field in
+`src/ipc_types.rs`; the not-running literal
+`daemon not running — start it with \`daemoneye daemon\`` in
+`src/cli/commands/mcp.rs` (the e2e capture above is its output).
