@@ -11,7 +11,11 @@ M42 Performance & concurrency closed 2026-11-29 as `2.14.0`, pushed.
 
 **Active phase:** M44 phase 04a, mcp-supervisor
 ([`phase-04a-mcp-supervisor.md`](milestones/M44-mcp-client/phase-04a-mcp-supervisor.md)),
-todo.
+in-progress: bounced 2026-12-01 with
+[bug-04a-1](milestones/M44-mcp-client/bugs/bug-04a-1.md) (major: a closed
+connection restarts with no backoff or `Restarting`, the backoff stops at
+16 s, three production `expect`s, two unchecked test assertions,
+mutation evidence not from a run).
 Phase 03b, mcp-connect-http
 ([`phase-03b-mcp-connect-http.md`](milestones/M44-mcp-client/phase-03b-mcp-connect-http.md)),
 is done (approved first try). Phase 03a, mcp-connect-stdio, is done (escalated: hard_fail on a read-only stall surveying rmcp, finished by architect takeover).

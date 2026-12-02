@@ -1,7 +1,7 @@
 # Phase 04a — mcp-supervisor: the daemon keeps every configured MCP server connected
 
 **Milestone:** M44 — MCP client
-**Status:** review
+**Status:** in-progress (bounced 2026-12-01 — [bug-04a-1](bugs/bug-04a-1.md))
 **Drafted:** 2026-12-01
 **Depends on:** phase 03b (done)
 **Estimated diff:** about +550 lines
@@ -250,6 +250,44 @@ Update Log **before** you edit it.
         2. re-run it by its exact name, and paste the result;
         3. run `cargo test --bins --tests` once, and paste that.
 - [ ] **Paste only runs you made.**
+
+### Acceptance criteria added by bug-04a-1 (all fail on `cf8169d9`)
+
+- [ ] A connection that closes is handled like a connect `Err`:
+      - the status becomes `Restarting { attempt, last_error, retry_at }`,
+        with a non-empty `last_error`;
+      - the task sleeps the backoff, and still wakes early on a stop
+        signal;
+      - a connection that stayed up at least 60 s resets the next delay
+        to 1 s.
+
+      `supervisor_restarts_a_killed_server` checks that, after the
+      `SIGKILL`, the status reaches `Restarting` with a non-empty
+      `last_error` before it is `Connected` with a different pid.
+      Today the status never shows `Restarting`: a review probe waited
+      10 s for it and timed out.
+- [ ] A test pins the backoff schedule as 1, 2, 4, 8, 16, 30, 30 s. It
+      goes red with the `cf8169d9` formula
+      (`1u64 << attempt.min(4)`, which stops at 16 s). Paste that red.
+- [ ] `sed '/#\[cfg(test)\]/,$d' src/mcp/supervisor.rs | grep -nE '\.(expect|unwrap)\('`
+      prints nothing. It prints three lines today, and the
+      `since.elapsed().expect(…)` among them panics when the wall clock
+      steps back.
+- [ ] `supervisor_reconcile_applies_added_removed_and_changed` checks
+      that `b`'s old pid is gone within 10 s (`process_alive`). Mutate
+      the reconcile's changed branch: replace
+      `let _ = slot.stop.send(true);` with `std::mem::forget(slot);`.
+      The test must then go red. Paste that red, then restore. Today
+      the test stays green under that mutation.
+- [ ] A new Update Log entry, headed
+      `### Update — <date> (evidence, bug-04a-1)`, holds:
+      - the four gates;
+      - the spec's own mutation red (a **changed** entry treated as
+        **unchanged**: test 3 red);
+      - the two reds above.
+
+      Make every run on the final tree. Redirect each run's output to a
+      file, then paste that file's contents. Do not retype output.
 
 ## Spec
 
