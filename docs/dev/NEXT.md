@@ -11,7 +11,7 @@ M42 Performance & concurrency closed 2026-11-29 as `2.14.0`, pushed.
 
 **Active phase:** M44 phase 06c, mcp-call-cancel
 ([`phase-06c-mcp-call-cancel.md`](milestones/M44-mcp-client/phase-06c-mcp-call-cancel.md)),
-todo.
+in-progress (implementation complete, awaiting review).
 Phase 06b, mcp-call-client, is done (bounced once on bug-06b-1, fixed by architect takeover).
 Phase 06a, mcp-call, is done (escalated: hard_fail on a read-only stall at turn 60, finished by architect takeover).
 Phase 05b, mcp-tool-catalog, is done (approved first try;
