@@ -1,7 +1,7 @@
 # Phase 05b — mcp-tool-catalog: connected servers' tools reach the chat model, mangled, grouped and loadable
 
 **Milestone:** M44 — MCP client
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-02
 **Depends on:** phase 05a (done)
 **Estimated diff:** about +450 lines
@@ -536,3 +536,62 @@ kill: (-1200055): No such process
 **Commit:** 60719aebf883c4efcd2d53627d0c2b39bab2f3a4
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-02
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** two test-only files outside the closed list,
+  `src/daemon/stream.rs` and `src/daemon/stream/conversation.rs` (the
+  `#[cfg(test)] tool_result_for_tests` seam for test 12, needed because
+  `conversation_helpers.rs` is a private `#[path]` module). Accepted, but the
+  reason was logged only in the server-authored entry, not before the edit as
+  the closed list requires. `..` was added to two production destructuring
+  sites (`dispatch_background.rs`, `ghost_exec.rs`) that had none; required by
+  the new field, no other change.
+- **Gates (reviewer re-run on `f376268b`):** fmt clean; build clean; clippy
+  `-D warnings` clean; `cargo test` (under `prlimit --as=24000000000`): lib
+  3345, doc_truth 19, hygiene 16, integration 45, isolation 14, layering 13,
+  mcp_client 26, all ok, no failures. Matches the evidence entry.
+- **Checks reproduced:**
+  - Spec mutation (collision branch's `tools.retain` commented out):
+    `tools_that_collide_are_both_refused` goes red; restored, green.
+  - A tool named `a__b` resolves to `("srv", "a__b")` intact (temporary
+    probe test, removed). `resolve` reads the table only.
+  - Wire-name mutation (`tool_result` back to `tool_name()` in
+    `conversation_helpers.rs`): test 12 red with `left: "mcp_call"`,
+    `right: "mcp__srv__echo"`; restored.
+  - `McpSupervisor::catalog`: slots map then each slot's shared state, as
+    `snapshot`; clones out, drops the map lock before `build`; only
+    `Connected` contributes.
+  - Production `SessionCtx::new` callers pass `&state.mcp` (chat and ghost);
+    the ghost turn still passes `dynamic: Vec::new()` (`ghost/turn.rs:100`).
+  - `src/ai/tools/dispatch_tests.rs` is unchanged since `fcf1c7b7`, so 05a's
+    render tests pass unmodified. Allowlists unchanged; no `crate::daemon|cli|
+    ipc|bus` reference in `src/mcp/`. No new production
+    `unwrap`/`expect`/`panic!`/`#[allow]`.
+- **Findings, not blocking (carry into 06, which edits the same loop):**
+  - `src/daemon/stream/endings.rs:52` (`complete_results_with_filler`) still
+    builds the not-run `ToolResult` with `call.tool_name()`. A redirect or a
+    lost client mid-batch would replay an MCP call as `mcp_call`. Fact 6 named
+    only two files, so this is a drafting gap, not an executor miss. Phase 06
+    should switch it to `wire_name()`.
+  - Dead bindings renamed instead of deleted (STANDARDS §2.2):
+    `let _call_id = call.id().to_string();` at
+    `conversation_helpers.rs:362` and `:481`, `let _tool_name =
+    call.tool_name();` at `:482`. Also `if let Some(_server) =
+    g.strip_prefix("mcp:")` in `dispatch_meta.rs` (should be `starts_with`).
+  - Test 6 cannot detect a byte slice. `"[mcp:srv] "` is 10 bytes, so
+    `&full[..2000]` lands on a char boundary of the `é` run and gives 1005
+    chars. Checked by mutation: test 6 stays green. The implementation
+    (`chars().take`) is correct. A sharper test would use an odd-byte prefix
+    or assert exactly 2000 chars.
+  - `refused` holds the mangled name, pushed twice for a pair. A three-way
+    collision gives four identical entries. `ghost_tool_result`
+    (`ghost/turn_helpers.rs`) duplicates the chat helper and no test covers
+    it (the spec allowed one seam).
+- **Calibration:** a "sites in these N files" Fact needs a crate-wide grep at
+  drafting (`grep -rn 'tool_name: .*tool_name()' src/`), or it misses a sibling
+  module such as `endings.rs`. A truncation test with a multibyte payload has
+  to make a byte cut land mid-character, or it proves nothing.
