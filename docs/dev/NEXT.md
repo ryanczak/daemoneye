@@ -9,9 +9,10 @@ M43 Architecture & debt
 `2.15.0`, pushed 2026-12-01.
 M42 Performance & concurrency closed 2026-11-29 as `2.14.0`, pushed.
 
-**Active phase:** M44 phase 03b, mcp-connect-http
+**Active phase:** M44 phase 04, mcp-supervisor, not yet drafted.
+Phase 03b, mcp-connect-http
 ([`phase-03b-mcp-connect-http.md`](milestones/M44-mcp-client/phase-03b-mcp-connect-http.md)),
-todo. Phase 03a, mcp-connect-stdio, is done (escalated: hard_fail on a read-only stall surveying rmcp, finished by architect takeover).
+is done (approved first try). Phase 03a, mcp-connect-stdio, is done (escalated: hard_fail on a read-only stall surveying rmcp, finished by architect takeover).
 Phase 02, mcp-config, is done (escalated: bounced once on
 [bug-02-1](milestones/M44-mcp-client/bugs/bug-02-1.md), fixed by architect takeover).
 Phase 01, layering-unlayered, is done (escalated: hard_fail on a no-progress stall near the end, finished by architect takeover).

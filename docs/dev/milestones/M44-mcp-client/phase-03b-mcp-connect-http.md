@@ -1,7 +1,7 @@
 # Phase 03b — mcp-connect-http: `McpConnection` over Streamable HTTP
 
 **Milestone:** M44 — MCP client
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-01
 **Depends on:** phase 03a (done)
 **Estimated diff:** about +300 lines
@@ -516,3 +516,40 @@ kill: (-643789): No such process
 **Commit:** c99977e1f2709fb56e359ed292e9a684e05a85c3
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-01
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none. Edit 2 added all seven http tests at once
+  rather than tests 1 and 4 first; the red run (turn 49) still predates the
+  first production edit (turn 50). The full-suite gate flaked once on
+  `an_unanswered_root_edit_leaves_the_file_unedited`, a test the doc's flake
+  clause does not name; the executor re-ran the whole suite instead of the
+  named-test procedure. The reviewer's run was green on the first try.
+- **Calibration:** Required behaviour test 6 named only `Accept`, so the
+  `authorization` refusal (Fact 3) has no test. The reviewer dropped
+  `"authorization"` from `RESERVED` in `src/mcp/http.rs:15` and all 18
+  `mcp_client` tests stayed green. The empty-`bearer_token_env` branch
+  (`http.rs:45`) is untested too. The code is correct on reading. Lesson:
+  each refusal a Fact pins needs its own test row. Phase 04 or 05 could add
+  one `authorization` case and one empty-variable case.
+
+Reviewer reproduction: `cargo fmt --all -- --check` exit 0; `cargo build`
+and `cargo clippy --all-targets --all-features -- -D warnings` clean; the full
+`cargo test` (under `prlimit --as=24000000000`) passed first time with lib
+3307, integration 45, isolation 14, layering 13 and `mcp_client` 18. The
+mutations, each restored after:
+- **Token skipped** (`auth_header(token)` removed): test 2 red at
+  `tests/mcp_client.rs:254:31` with `HTTP 401 Unauthorized`. This matches
+  the executor's paste.
+- **Reserved check case-sensitive** (`to_ascii_lowercase` removed): test 6
+  red at `tests/mcp_client.rs:585`. rmcp refused `accept` at request time,
+  but the error did not name `Accept`.
+- **`authorization` not reserved:** 18/18 green. This is the gap above.
+
+`git log --follow` ends at a940cbaf, so the file was renamed. The layering
+grep prints nothing. `src/mcp/http.rs` has no unwrap, expect, panic, allow
+or TODO. Every message in `http.rs` and `mod.rs` names a server, a header
+name or a variable name, never a value.
