@@ -262,6 +262,56 @@ Remote script execution has two mechanisms:
 
 ---
 
+### 2.5 MCP servers as tools
+
+DaemonEye is an MCP **client**: it uses tools that MCP servers provide,
+next to its own. Serving MCP to other agents is a later milestone, with
+its own trust design for unattended callers.
+
+- **Transports.** A `[mcp.servers.<name>]` entry runs a local server as a
+  child process over stdio, or reaches a remote one over Streamable HTTP.
+  The protocol is `rmcp`, client features only; DaemonEye never writes
+  JSON-RPC itself.
+  - A stdio child starts with a cleared environment, plus a fixed base
+    and what the entry passes.
+  - HTTP auth is static headers plus a bearer token read from the
+    daemon's environment at connect time. No secret lives in
+    `config.toml`.
+- **Supervision.** The `mcp` module (layer L4) holds an `McpSupervisor`
+  in `DaemonState`, with one task per enabled server.
+  - A task connects, lists the server's tools, and reconnects with
+    capped backoff (1–30 s) when the server exits or the transport ends.
+  - `daemoneye reload` reconciles the set: it starts added servers,
+    stops removed ones and restarts changed ones.
+  - Daemon shutdown ends every server, with no orphan.
+- **Tools as data.** The provider renderers live in `ai` (L1) and cannot
+  name `mcp`, so the supervisor's catalog hands them plain
+  `DynamicTool`s.
+  - Each server is the deferred group `mcp:<name>`, which `load_tools`
+    pulls in, unless the entry sets `always_load`.
+  - Each tool is `mcp__<name>__<tool>`, sanitized to the providers'
+    common name grammar. A name that would collide after sanitizing,
+    or run past 64 characters, is refused and logged, never merged.
+  - The catalog maps a name back to its server and tool through its own
+    table, never by splitting the string.
+- **The gate.** An MCP call is a tool call like any other: the same
+  per-turn budgets (bucket `mcp_call`), masking and session history.
+  - **In chat it prompts**, with the server, the tool, the masked
+    arguments and the server's hints, which are shown and never
+    trusted. The answers are Y, A (this tool for the session), N, or a
+    typed redirect. The entry's `auto_approve` skips the prompt.
+  - **A ghost never prompts.** It sees and calls only the MCP tools its
+    agent's `ToolPolicy` explicitly allows by name.
+  - The agent tool policy judges an MCP call by its `mcp__…` name.
+- **Bounds.** Each call has the entry's `timeout_secs`. A call past it,
+  or one whose run is cancelled, is cancelled on the server
+  (`notifications/cancelled`).
+  - A result is masked and cut to 256 KiB.
+  - Each call writes one `mcp_call` event with the server, the tool, the
+    outcome and the time taken, never the arguments or the result.
+- **Not sandboxed.** A stdio server runs on the daemon host as the user,
+  like a `[hosts.*]` command. It does not run in sbx.
+
 ## 3. The Ghost Shell subsystem
 
 Ghost shells are autonomous, runbook-driven AI loops that act *without a human at
@@ -291,6 +341,9 @@ What DaemonEye explicitly does **not** do:
 - **No terminal multiplexer of its own.** DaemonEye manages no panes or
   windows: the chat client and `daemoneye top` run in whatever terminal the user
   has, tmux included.
+- **No MCP server (yet).** DaemonEye consumes MCP tools; it does not
+  expose its own tools over MCP. That waits for a trust design for
+  unattended callers.
 - **No web UI.** DaemonEye is terminal-native by deliberate choice; the audit
   log is plain JSONL that existing tools (`grep`, `jq`, Grafana) consume.
 - **No unattended action without a gate, and no global approval-bypass.**
@@ -571,11 +624,11 @@ retrospective.
 | 2.12.0 | 2026-11-27 | M40 Security hardening |
 | 2.13.0 | 2026-11-28 | M41 Correctness & reliability |
 | 2.14.0 | 2026-11-29 | M42 Performance & concurrency |
+| 2.15.0 | 2026-12-01 | M43 Architecture & debt |
+| 2.16.0 | 2026-12-02 | M44 MCP client |
 
 M34 (function caps) was withdrawn by the PE on 2026-10-31.
 
 **Next:**
-- **M43 Architecture & debt** (2.15.0) is active. Its plan is in
-  `docs/dev/milestones/M43-architecture/README.md`, and
-  `docs/dev/NEXT.md` names its active phase.
-- **Then the MCP surface (M44) and Knowledge (M45).**
+- **Knowledge (M45).**
+- **DaemonEye as an MCP server** is a later milestone (M44 decision 2).

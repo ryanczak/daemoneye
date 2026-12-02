@@ -1,15 +1,13 @@
 # NEXT
 
-**Active milestone:** M44 MCP client
-([`README.md`](milestones/M44-mcp-client/README.md)), release `2.16.0`.
-It was scoped and signed off by the PE on 2026-12-01. DaemonEye as an MCP
-server and Knowledge follow it.
-M43 Architecture & debt
-([`README.md`](milestones/M43-architecture/README.md)) closed 2026-12-01 as
-`2.15.0`, pushed 2026-12-01.
-M42 Performance & concurrency closed 2026-11-29 as `2.14.0`, pushed.
+**Active milestone:** none. Knowledge (M45) is next, then DaemonEye as an
+MCP server; neither is scoped against the 2.16.0 tree yet.
+M44 MCP client
+([`README.md`](milestones/M44-mcp-client/README.md)) closed 2026-12-02 as
+`2.16.0`. It is not pushed yet.
+M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none. M44 is at its boundary: every in-scope phase is done, and it is awaiting the PE's sign-off, the `docs/architecture.md` text and the 2.16.0 release.
+**Active phase:** none (milestone boundary).
 Phase 07, mcp-docs-live, is done (architect-run: docs plus the live rexyMCP check).
 Phase 06c, mcp-call-cancel, is done (approved first try).
 Phase 06b, mcp-call-client, is done (bounced once on bug-06b-1, fixed by architect takeover).

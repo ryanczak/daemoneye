@@ -6,8 +6,7 @@ available to a chat session and, where a runbook allows it, to a ghost
 run. They go through the same approval gate, masking and turn log as
 DaemonEye's own tools. The reference server is rexyMCP (`rexymcp serve`).
 
-**Status:** active (scoped 2026-12-01 against the 2.15.0 tree, signed off
-by the PE 2026-12-01)
+**Status:** done — the PE signed off on 2026-12-02, and it was released as `2.16.0`. (Scoped 2026-12-01 against the 2.15.0 tree, signed off by the PE 2026-12-01.)
 
 **Release:** 2.16.0
 
@@ -172,7 +171,7 @@ to split.
   list, its first edit lands early, and every Fact site and grep is
   classified against the test boundary.
 
-## Retrospective (2026-12-02, architect; awaiting PE sign-off)
+## Retrospective (2026-12-02)
 
 **Every exit criterion is met:**
 - **Both transports start and are listed.** `daemoneye mcp list` shows
@@ -228,9 +227,8 @@ to split.
   is per server, 1–3600 s. A rexyMCP entry that uses `continue_phase`
   should set `timeout_secs = 1800`, as the README example does.
 
-**Still to do at the close:**
-- The PE approves the `docs/architecture.md` text in
-  [`architecture-proposal.md`](architecture-proposal.md), and it is
-  applied.
-- The 2.16.0 release follows REXYMCP.md § Versioning.
-- Push only on the PE's go-ahead.
+**Close (2026-12-02).** The PE signed off and approved the
+`docs/architecture.md` text in
+[`architecture-proposal.md`](architecture-proposal.md). It was applied:
+§ 2.5 MCP servers as tools, the non-goal, and the release table (with
+the missing 2.15.0 row). The milestone was released as `2.16.0`.

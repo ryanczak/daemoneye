@@ -8,6 +8,80 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
 
 ## [Unreleased]
 
+## [2.16.0] — 2026-12-02 — M44 MCP client
+
+DaemonEye now uses MCP servers as tools: local servers over stdio and
+remote ones over Streamable HTTP. Their tools go through the same
+approval gate, masking and budgets as DaemonEye's own. The reference
+server is rexyMCP (`rexymcp serve`). The retrospective is in
+`docs/dev/milestones/M44-mcp-client/README.md`.
+
+### Added
+- **`[mcp.servers.<name>]` config.**
+  - **stdio** (`command`, `args`, `env`, `env_passthrough`, `cwd`): the
+    server starts with a cleared environment, so the daemon's API keys
+    never reach it unasked.
+  - **http** (`url`, static `headers`, `bearer_token_env` read at
+    connect time): no secret is stored in `config.toml`, and reserved
+    headers are refused by name.
+  - **Every entry** can also set `roots`, `enabled`, `always_load`,
+    `auto_approve` and `timeout_secs` (1–3600, default 120).
+  - A bad entry is logged and skipped; it never stops the daemon.
+- **Supervised servers.**
+  - Each enabled server starts with the daemon. It reconnects with
+    backoff (1 s doubling to 30 s) when it exits or its connection
+    drops.
+  - `daemoneye reload` starts added servers, stops removed ones and
+    restarts changed ones.
+  - Shutdown ends every server and leaves no orphan process.
+- **`daemoneye mcp list`.** Shows each server's state, transport and
+  tools.
+- **`daemoneye doctor`** has an `mcp` row. It warns on an invalid entry,
+  a stdio command not on `PATH`, or an unset `bearer_token_env`.
+- **MCP tools in the model's tool set.**
+  - Each server is the deferred group `mcp:<name>`, pulled in by
+    `load_tools`, or sent on every request with `always_load`.
+  - Its tools are named `mcp__<name>__<tool>`. Names that would collide
+    or run past 64 characters are refused and logged, never merged.
+  - All three providers render them from the tool's own schema.
+- **The approval panel for MCP calls.** It shows the server, the tool,
+  the server's hints (shown, never trusted) and the masked arguments.
+  - **Y** runs the call; **A** approves this tool for the session;
+    **N** denies it; a typed message redirects the turn.
+  - `auto_approve` skips the panel, and `ask --raw` denies it.
+- **Ghost Shells and MCP.** A ghost sees and calls an MCP tool only when
+  its agent's tool policy explicitly allows it by name. Ghosts never
+  prompt.
+- **Bounds on every call.**
+  - **Timeouts.** Each call has the entry's timeout. A call past it is
+    cancelled on the server (`notifications/cancelled`), and so is a
+    call whose turn or ghost run is cancelled.
+  - **Results** are masked and cut to 256 KiB.
+  - **Events.** Each call writes one `mcp_call` event, without its
+    arguments or result.
+- **Masking.** The userinfo of an `http(s)` URL
+  (`https://user:secret@host`) is masked as `<URL_CREDENTIALS>`.
+
+### Fixed
+- **`cancel_schedule` / `delete_schedule` in chat.** The approval panel
+  for these two tools was never shown, so every call timed out as a
+  denial. Fixed in M44 phase 06b.
+
+### Internal
+- **Layering gate.** `tests/layering.rs` has a layer for the new `mcp`
+  module (domain, L4). It resolves crate-root aliases and fails on any
+  reference to an unlayered module (audit row A10). Its allowlist stays
+  empty.
+- **Dependencies.** `rmcp` 3.12, with client features only. A dev-only
+  `rmcp` with server features runs the test fixtures: one test binary
+  re-execs itself as a stdio server and serves the same fixture
+  in-process over HTTP.
+
+### Notes
+- **rexyMCP.** rexyMCP 0.9.1 checks a `repo_path` against
+  `CLAUDE_PROJECT_DIR`, not `roots/list`. Set it in the server's `env`
+  (see the README example).
+
 ## [2.15.0] — 2026-12-01 — M43 Architecture & debt
 
 This release pays down the structural debt that the 2.10.0 audit named, wherever
