@@ -9,12 +9,11 @@ M43 Architecture & debt
 `2.15.0`, pushed 2026-12-01.
 M42 Performance & concurrency closed 2026-11-29 as `2.14.0`, pushed.
 
-**Active phase:** M44 phase 02, mcp-config
-([`phase-02-mcp-config.md`](milestones/M44-mcp-client/phase-02-mcp-config.md)),
-in-progress: bounced 2026-12-01 with
-[bug-02-1](milestones/M44-mcp-client/bugs/bug-02-1.md) (minor: eight
-untested `validate_mcp` rules, a duplicate-row `doc_truth` gate, evidence
-not from the final tree). Phase 01 done 2026-12-01 (architect takeover).
+**Active phase:** M44 phase 03a, mcp-connect-stdio
+([`phase-03a-mcp-connect-stdio.md`](milestones/M44-mcp-client/phase-03a-mcp-connect-stdio.md)),
+todo. Phase 02, mcp-config, is done (escalated: bounced once on
+[bug-02-1](milestones/M44-mcp-client/bugs/bug-02-1.md), fixed by architect takeover).
+Phase 01, layering-unlayered, is done (escalated: hard_fail on a no-progress stall near the end, finished by architect takeover).
 Phase 09g, webhook-under-daemon
 ([`phase-09g-webhook-under-daemon.md`](milestones/M43-architecture/phase-09g-webhook-under-daemon.md)),
 is done (approved_first_try).
