@@ -1,7 +1,7 @@
 # Phase 06b — mcp-call-client: the chat client answers an MCP call prompt
 
 **Milestone:** M44 — MCP client
-**Status:** review
+**Status:** in-progress (bounced on [bug-06b-1](bugs/bug-06b-1.md), 2026-12-02)
 **Drafted:** 2026-12-02
 **Depends on:** phase 06a (done)
 **Estimated diff:** about +300 lines
@@ -175,6 +175,36 @@ Update Log **before** you edit it.
       `a_root_edit_on_a_host_answers_the_password_prompt` and
       `an_unanswered_root_edit_leaves_the_file_unedited`.
 - [ ] **Paste only runs you made.**
+
+### Acceptance criteria added by bug-06b-1 (the first two fail on `192ed3e8`)
+
+Everything above already passes on `192ed3e8`, and the review reproduced
+every gate and the mutation. Only the items below are open. Change only
+`src/cli/commands/stream.rs` and `src/cli/commands/stream_ask.rs`, plus
+this doc. The bug doc names the defects:
+[bug-06b-1](bugs/bug-06b-1.md).
+
+- [ ] `grep -n 'allow(unused_imports)' src/cli/commands/stream.rs` prints
+      nothing. Today it prints `332:#[allow(unused_imports)]`: it hides an
+      unused `use prompts_mcp::*;`.
+- [ ] `grep -c 'handle_mcp_call_prompt(msg' src/cli/commands/stream_ask.rs`
+      prints `1`. Today it prints `2`, because
+      `handle_script_or_schedule_prompt` holds a dead `McpCallPrompt` arm.
+- [ ] `grep -c 'Response::ScheduleRemovePrompt { .. }' src/cli/commands/stream_ask.rs`
+      still prints `1`. **Keep this dispatch.** It fixes a real bug, since
+      `051e6c5d`.
+- [ ] A new Update Log entry, headed
+      `### Update — <date> (evidence, bug-06b-1)`, holds:
+      - one line that names the `ScheduleRemovePrompt` dispatch as a scope
+        deviation and says what it fixes;
+      - the three greps above;
+      - the four gates, run as above, each run once on the final tree and
+        pasted from a captured file.
+
+      The lib count stays 3365 passed and 10 ignored. Integration 45,
+      isolation 14, layering 13 and mcp_client 28 stay the same.
+      `git diff --stat 192ed3e8 -- tests/hygiene_allowlist.txt` prints
+      nothing.
 
 ## Spec
 
@@ -434,3 +464,36 @@ kill: (-1288081): No such process
 **Commit:** 64c68306c44100935603c5ffdd960c9dfb021ad4
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-02 (review: bounced on bug-06b-1)
+
+The review re-ran all four gates on `192ed3e8`, and each passed:
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo build`: exit 0, no warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings`: exit 0.
+- `cargo test` (under `prlimit --as=24000000000`): lib 3365 passed, 10
+  ignored (+4: the three spec tests and the mutation test), integration
+  45, isolation 14, layering 13, mcp_client 28, doc_truth 19, hygiene 16.
+  No flakes.
+
+No test was removed: the only removed `fn` line in the diff is the
+`read_approval_input` visibility change. `stream_prompts.rs` changed by
+that one `pub(super)` only. `tests/hygiene_allowlist.txt` is unchanged.
+`SessionApproval`'s hand-written `Default` includes `mcp_tools`. Raw mode
+answers `McpCallPrompt` with `approved: false` and no `user_message`.
+`handle_mcp_call_prompt` sends `McpCallResponse` with the prompt's `id`,
+and it calls `status.blocked` / `status.reply` and `sb.prompt_opened` /
+`sb.prompt_answered`. The pasted evidence matches the review's own runs.
+
+Mutations:
+
+| Mutation | Caught by |
+|---|---|
+| `mcp_auto_approved` looks up `tool` alone (the spec's own) | `the_session_grant_check_uses_the_server_and_tool_key`, red at `stream_prompts_mcp.rs:154`; restored, `cmp` identical to HEAD |
+| delete only the `#[allow(unused_imports)]` line in `stream.rs` | clippy: `error: unused import: prompts_mcp::*` (lib and lib test); restored |
+
+Bounced, minor, on [bug-06b-1](bugs/bug-06b-1.md):
+1. an `#[allow(unused_imports)]` hides an unused glob import (DoD);
+2. a dead `McpCallPrompt` arm in `handle_script_or_schedule_prompt`;
+3. an undeclared but correct fix: `ScheduleRemovePrompt` now reaches the
+   chat. It had been unanswered since `051e6c5d`. Keep it, and declare it.
