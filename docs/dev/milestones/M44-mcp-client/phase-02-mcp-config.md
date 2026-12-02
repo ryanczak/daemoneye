@@ -1,7 +1,7 @@
 # Phase 02 — mcp-config: `[mcp.servers.<name>]` parsed, validated, documented and reloaded
 
 **Milestone:** M44 — MCP client
-**Status:** review
+**Status:** in-progress (bounced 2026-12-01 — [bug-02-1](bugs/bug-02-1.md))
 **Drafted:** 2026-12-01
 **Depends on:** phase 01 (done)
 **Estimated diff:** about +450 lines, mostly new
@@ -263,6 +263,29 @@ the Facts name every site.
         2. re-run it by its exact name, and paste the result;
         3. run `cargo test --bins --tests` once, and paste that.
 - [ ] **Paste only runs you made.**
+
+### Acceptance criteria added by bug-02-1 (all fail on `cc5af563`)
+
+- [ ] Every Fact 3 rule has a test that goes red without it. For each of
+      these eight branches in `McpServerEntry::problems`, changing its
+      condition to `false` makes `cargo test --lib config::mcp` fail:
+      stdio `headers`, stdio `bearer_token_env`, http `args`, http `env`,
+      http `env_passthrough`, http `cwd`, an empty `bearer_token_env`, and
+      an empty `env_passthrough` name. Restore each one afterwards. Paste
+      the red for the http `env` branch.
+- [ ] With the `mcp.servers.<name>.auto_approve` row deleted from
+      `assets/memory/knowledge/config-reference.md`,
+      `cargo test --test doc_truth 2>&1 | grep -c '"mcp.servers.<name>.auto_approve",'`
+      prints `1`. It prints `14` today. Restore the row afterwards.
+- [ ] `grep -n '("mcp", "servers")' tests/doc_truth.rs` prints nothing.
+- [ ] `diff <(git show fac0c274:tests/doc_truth.rs | sed -n '/^fn struct_fields/,/^}/p') <(sed -n '/^fn struct_fields/,/^}/p' tests/doc_truth.rs)`
+      prints nothing.
+- [ ] `git diff fac0c274 -- tests/doc_truth.rs src/config/mcp.rs | grep -cE '^\+\s*//[^/!]'`
+      prints `0`.
+- [ ] A new Update Log entry headed `### Update — <date> (evidence, bug-02-1)`
+      holds the four gates, the red above and both Fact 8 mutation reds,
+      all run on the final tree. Capture each run by redirecting its output
+      to a file, then paste that file's contents. Do not retype them.
 
 ## Spec
 
@@ -573,3 +596,39 @@ kill: (-540590): No such process
 **Commit:** e5e22cf3bfd1145f721ccffb47802284929a179e
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-01 (bounced, bug-02-1)
+
+**Reviewer:** Claude Code (architect review).
+
+The four gates were re-run independently, each once:
+- `cargo fmt --all -- --check` exits 0.
+- `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings`
+  are clean.
+- `cargo test` passes: lib 3306, integration 45, isolation 14,
+  layering 13, doc_truth 19 and hygiene 16.
+
+The hosts move is byte for byte: `diff` of the `impl Config` block at
+`fac0c274:src/config/types.rs` against `src/config/models.rs` is
+identical, and `tests/hygiene_allowlist.txt` is unchanged. The struct,
+the defaults, `deny_unknown_fields`, the reload sections and the reload
+test match the Facts.
+
+The review uncommented the template's MCP block and parsed it through
+`Config`: it gives 2 servers and 0 problems. Each Fact 8 mutation, run on
+the final tree, turns its gate red.
+
+Mutation probes:
+- The `timeout_secs` range and the `__` name rule are covered: each
+  mutation turned `validate_mcp_reports_bad_entries` red.
+- The http `env` rule is not covered: its mutation left the tests green.
+
+[bug-02-1](bugs/bug-02-1.md) lists the findings:
+- eight Fact 3 rules have no test;
+- the gate pushes each `mcp.servers.<name>.<field>` row 14 times;
+- a dead `("mcp", "servers")` arm;
+- an unneeded `struct_fields` edit;
+- a new `//` comment;
+- evidence not captured from the final tree.
+
+The acceptance criteria above carry the outstanding work.
