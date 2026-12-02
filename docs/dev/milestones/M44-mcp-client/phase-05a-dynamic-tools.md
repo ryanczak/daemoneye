@@ -1,7 +1,7 @@
 # Phase 05a — dynamic-tools: runtime tools reach all three providers, and their calls come back as `CallKind::Mcp`
 
 **Milestone:** M44 — MCP client
-**Status:** review
+**Status:** in-progress (bounced on [bug-05a-1](bugs/bug-05a-1.md), 2026-12-02)
 **Drafted:** 2026-12-01
 **Depends on:** phase 04b (done)
 **Estimated diff:** about +450 / −60 lines across many files, mostly mechanical
@@ -248,6 +248,58 @@ Update Log **before** you edit it.
         2. re-run it by its exact name, and paste the result;
         3. run `cargo test --bins --tests` once, and paste that.
 - [ ] **Paste only runs you made.**
+
+### Acceptance criteria added by bug-05a-1 (all fail on `6b36927d`)
+
+Everything above already passes on `6b36927d`, and the review reproduced
+every gate. Only the items below are open. Change tests and
+`src/ai/tools/dynamic.rs`. A visibility change in
+`src/ai/tools/schema.rs` is allowed if a test needs one. Do not touch
+the callers.
+
+- [ ] Test 2 is a real comparison. Put this line as the first statement
+      of `append_dynamic` (`src/ai/tools/dynamic.rs`), before the
+      `sel.dynamic.is_empty()` return:
+      `if let Some(a) = rendered.as_array_mut() { for t in a.iter_mut() { if t["name"] == "load_tools" { let d = format!("{}\n  - MUTANT", t["description"].as_str().unwrap_or("")); t["description"] = Value::String(d); } } }`
+      - Then `cargo test --lib an_empty_selection_renders_exactly_the_static_tools`
+        must **fail**. Paste that red, then remove the line.
+      - Today the test stays green, because it compares
+        `get_*_tool_definition(&sel)` with `get_*_tool_definition(&static_sel)`:
+        the same function on equal inputs.
+      - The static side must come from the per-provider renderer on
+        `select_tools(L)`, for all three providers. `render_openai` is
+        private in `schema.rs` today.
+- [ ] The catalog lists loaded tools too. Use `loaded = ["mcp__srv__echo"]`
+      and two non-`always` tools, `mcp__srv__echo` and `mcp__srv__ping`,
+      in `mcp:srv`.
+      - The `load_tools` description of each of the three providers must
+        contain `\n  - mcp:srv: mcp__srv__echo, mcp__srv__ping`.
+      - A test pins this.
+      - Today the line reads `  - mcp:srv: mcp__srv__ping`, because
+        `append_group_catalog` skips loaded tools.
+- [ ] `dynamic_tools_render_for_each_provider` asserts three things for
+      **each** of Anthropic, OpenAI and Gemini:
+      - the loaded tool is present;
+      - the not-loaded tool is absent;
+      - the `always` tool is present.
+
+      Today OpenAI does not check the `always` tool, and Gemini checks
+      neither the not-loaded nor the `always` tool. In
+      `the_catalog_lists_dynamic_groups`, the not-rendered check also
+      reads `function.name` for OpenAI.
+- [ ] A test calls `summary()` on a `CallKind::Mcp` call whose
+      arguments run over 120 bytes of multibyte text, for example
+      `{"t": "é" × 200}`. It asserts that the result contains the tool
+      name and is valid, shorter text. Today no test calls that arm.
+- [ ] A new Update Log entry, headed
+      `### Update — <date> (evidence, bug-05a-1)`, holds:
+      - the mutation red from the first item;
+      - the four gates, run as above.
+
+      The lib count rises only by the tests you add. Integration 45,
+      isolation 14, layering 13, mcp_client 25 and doc_truth 19 stay the
+      same. Make every run on the final tree. Redirect each run's output
+      to a file, then paste the file. Do not retype output.
 
 ## Spec
 
@@ -504,3 +556,32 @@ kill: (-1049949): No such process
 **Commit:** 9435f95e9e845fae4dbb9b16637c4e2ea3fe000c
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-02 (review: bounced on bug-05a-1)
+
+The review re-ran all four gates on `6b36927d`, and each passed:
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo build`: exit 0, no warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings`: exit 0.
+- `cargo test`: lib 3333 (+9), integration 45, isolation 14, layering 13,
+  mcp_client 25, doc_truth 19, hygiene 16.
+
+The allowlists are unchanged, and `dispatch_meta.rs` is untouched.
+Every `AiClient::chat` site changed only its type. The provider shapes,
+the `mcp__` dispatch arm, `tool_name()` = `mcp_call`, `wire_name()`,
+the wire replay and the route stub all match the Facts.
+
+Mutations:
+
+| Mutation | Caught by |
+|---|---|
+| `renders()` ignores `loaded` (the spec's own) | `dynamic_tools_render_for_each_provider` |
+| `append_dynamic` appends a line to `load_tools` even with an empty list | **no test**: test 2 compares the new path with itself |
+
+Bounced, major, on [bug-05a-1](bugs/bug-05a-1.md):
+- test 2 can never fail;
+- the dynamic catalog drops loaded tools, which the static lines never do;
+- test 1 checks every claim only for Anthropic;
+- the `Mcp` summary arm is untested.
+
+See "Acceptance criteria added by bug-05a-1" for the open items.
