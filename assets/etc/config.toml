@@ -467,3 +467,30 @@ glyphs = "emoji"   # the bar's glyph dialect: "emoji" (default), "symbols"
 # ssh            = "db01"
 # sudo_scripts   = ["pg-failover"]
 
+# ── MCP servers ──────────────────────────────────────────────────────────────
+
+# [mcp.servers]
+# MCP tool servers the daemon connects to, one `[mcp.servers.<name>]` table
+# per server. Names become part of the tool name (mcp__<name>__<tool>):
+# 1-32 chars, ASCII letters, digits, `-` and `_`, no `__`.
+
+# [mcp.servers.rexymcp]
+# transport       = "stdio"                  # "stdio" (a child process) or "http"
+# command         = "rexymcp"                # stdio: the executable to start (required for stdio)
+# args            = ["serve"]                # stdio: arguments passed to command
+# env             = { RUST_LOG = "warn" }    # stdio: environment variables set in the child
+# env_passthrough = ["MCP_TOKEN"]            # stdio: daemon environment variables copied in
+# cwd             = "/home/user/work"        # stdio: the child's working directory (absolute)
+# roots           = ["/home/user/work"]      # directories the server may work in (roots/list)
+# enabled         = true                     # false keeps the entry configured but never started
+# always_load     = false                    # true renders the server's tools on every request
+# auto_approve    = ["search"]               # tool names called without a prompt
+# timeout_secs    = 120                      # per-call timeout, 1..=3600
+
+# [mcp.servers.remote]
+# transport        = "http"                  # Streamable HTTP endpoint
+# url              = "https://mcp.example.com/mcp"   # http: required, http(s)://
+# headers          = { X_Api_Version = "2" }         # http: static, non-secret header values
+# bearer_token_env = "MCP_REMOTE_TOKEN"      # http: env var holding the bearer token,
+#                                            # read at connect time
+

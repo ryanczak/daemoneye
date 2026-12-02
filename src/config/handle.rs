@@ -262,6 +262,7 @@ fn section_json(cfg: &Config, name: &str) -> Option<serde_json::Value> {
         "shells" => serde_json::to_value(&cfg.shells),
         "budget" => serde_json::to_value(&cfg.budget),
         "chat" => serde_json::to_value(&cfg.chat),
+        "mcp" => serde_json::to_value(&cfg.mcp),
         _ => return None,
     };
     value.ok()
@@ -288,6 +289,7 @@ const ALL_SECTIONS: &[&str] = &[
     "ai",
     "models",
     "hosts",
+    "mcp",
     "masking",
     "context",
     "notifications",
@@ -383,6 +385,51 @@ mod tests {
             handle.current().limits.total_tool_calls_per_turn,
             42,
             "the value followed the swap"
+        );
+    }
+
+    #[test]
+    fn reload_reports_added_removed_and_changed_mcp_servers() {
+        let (_guard, _home) = crate::test_home();
+        write_config(
+            "[mcp.servers.a]\ntransport = \"stdio\"\ncommand = \"a\"\n\
+             [mcp.servers.b]\ntransport = \"stdio\"\ncommand = \"b\"\n",
+        );
+        let start = Config::load().expect("start config");
+        let handle = std::sync::Arc::new(ConfigHandle::new(start));
+
+        write_config(
+            "[mcp.servers.b]\ntransport = \"stdio\"\ncommand = \"b\"\nargs = [\"-v\"]\n\
+             [mcp.servers.c]\ntransport = \"stdio\"\ncommand = \"c\"\n",
+        );
+        let report = handle.reload();
+
+        assert!(
+            report.error.is_none(),
+            "a valid file reloads cleanly: {:?}",
+            report.error
+        );
+        let mut applied = report.applied.clone();
+        applied.sort();
+        assert!(
+            applied.contains(&"mcp.servers.a".to_string()),
+            "the removed server is named: {applied:?}"
+        );
+        assert!(
+            applied.contains(&"mcp.servers.b.args".to_string()),
+            "the changed field is named: {applied:?}"
+        );
+        assert!(
+            applied.contains(&"mcp.servers.c".to_string()),
+            "the added server is named: {applied:?}"
+        );
+        assert!(
+            report
+                .restart_required
+                .iter()
+                .all(|k| !k.starts_with("mcp")),
+            "mcp is runtime-swappable, got {:?}",
+            report.restart_required
         );
     }
 

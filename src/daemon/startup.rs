@@ -23,12 +23,17 @@ use tasks::{
 
 /// The startup host warnings (M37 phase-06): each `[hosts.<name>]` problem
 /// the config validator finds, then each entry whose `ssh` names the daemon's
-/// own machine — that entry's `host:` is refused by the host gate.
+/// own machine — that entry's `host:` is refused by the host gate. Beside
+/// them, each `[mcp.servers.<name>]` problem (M44 phase-02) is logged; a bad
+/// entry is skipped, never fatal.
 fn warn_host_problems(startup_config: &crate::config::Config) {
     for warn in startup_config.validate_hosts() {
         log::warn!("{warn}");
     }
     for warn in startup_config.self_host_problems(&crate::daemon::utils::daemon_hostname()) {
+        log::warn!("{warn}");
+    }
+    for warn in startup_config.validate_mcp() {
         log::warn!("{warn}");
     }
 }

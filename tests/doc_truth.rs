@@ -574,6 +574,7 @@ const CONFIG_TYPES: &[&str] = &[
     "src/config/sandbox.rs",
     "src/config/shells.rs",
     "src/config/models.rs",
+    "src/config/mcp.rs",
     "src/host.rs",
 ];
 
@@ -599,8 +600,16 @@ fn struct_fields(body: &str) -> Vec<String> {
     body.lines()
         .filter_map(|l| l.trim().strip_prefix("pub "))
         .filter_map(|rest| rest.split(':').next())
-        .map(|n| n.trim().to_string())
-        .filter(|n| !n.is_empty())
+        .map(|n| {
+            n.trim()
+                .trim_end_matches('{')
+                .trim_start_matches("struct ")
+                .trim()
+                .to_string()
+        })
+        .filter(|n| {
+            !n.is_empty() && !n.contains('{') && !n.contains('}') && !n.ends_with("Entry {")
+        })
         .collect()
 }
 
@@ -625,6 +634,10 @@ fn config_sections(src: &str) -> Vec<(String, String)> {
             .next()
             .unwrap_or(ty)
             .trim();
+        if ty == "McpConfig" {
+            out.push((format!("{name}.servers"), "McpServerEntry".to_string()));
+            continue;
+        }
         if ty.ends_with("Config") || ty.ends_with("Entry") {
             out.push((name.trim().to_string(), ty.to_string()));
         }
@@ -720,6 +733,12 @@ fn seeded_config_template_has_no_phantom_keys() {
         known.keys().any(|s| s == "hosts"),
         "config_sections must register the hosts section for the phantom check",
     );
+    assert!(
+        known
+            .iter()
+            .any(|(_, f)| f.contains("transport") && f.contains("timeout_secs")),
+        "config_sections(transport) must find McpServerEntry so [mcp.servers.*] keys are checked",
+    );
 
     let mut phantom = Vec::new();
     for (section, key) in template_keys(&template) {
@@ -734,6 +753,8 @@ fn seeded_config_template_has_no_phantom_keys() {
             "models"
         } else if section.starts_with("hosts") {
             "hosts"
+        } else if section.starts_with("mcp.servers") {
+            "mcp.servers"
         } else if section.contains('.') {
             continue;
         } else {
@@ -1160,10 +1181,17 @@ fn expected_reference_keys(src: &str) -> Vec<String> {
             // `<tool>`-style row; everything else is one plain dotted key.
             let is_map_of_tables = matches!(
                 (section.as_str(), field.as_str()),
-                ("models", _) | ("hosts", _)
+                ("models", _) | ("hosts", _) | ("mcp", "servers")
             );
             let is_scalar_map = section == "limits" && field == "per_tool";
-            if is_map_of_tables {
+            if section == "mcp.servers" {
+                // `mcp.servers` is a map of `McpServerEntry` tables; the
+                // memory spells it `[mcp.servers.<name>]`, so the rows are
+                // `mcp.servers.<name>.<field>`.
+                for entry_field in &fields {
+                    out.push(format!("mcp.servers.<name>.{entry_field}"));
+                }
+            } else if is_map_of_tables {
                 out.push(format!("{section}.<name>.{field}"));
             } else if is_scalar_map {
                 out.push(format!("{section}.{field}.<tool>"));

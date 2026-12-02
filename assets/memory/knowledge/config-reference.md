@@ -58,6 +58,34 @@ restart to land. Everything else swaps into the running config on reload.
 | `hosts.<name>.sudo_scripts` | array of strings | any | `[]` (restricts nothing) | reload |
 | `hosts.<name>.sandbox_profile` | string | any (`"none"` or a profile name) | none | reload |
 
+## `[mcp.servers.<name>]`
+
+| Key | Type | Range | Default | Takes effect |
+|---|---|---|---|---|
+| `mcp.servers.<name>.transport` | string | `stdio` / `http` | required | reload |
+| `mcp.servers.<name>.command` | string | any | none | reload |
+| `mcp.servers.<name>.args` | array of strings | any | `[]` | reload |
+| `mcp.servers.<name>.env` | inline table of strings | any | `{}` | reload |
+| `mcp.servers.<name>.env_passthrough` | array of strings | any | `[]` | reload |
+| `mcp.servers.<name>.cwd` | string (path) | absolute path | none | reload |
+| `mcp.servers.<name>.roots` | array of strings (paths) | absolute paths | `[]` | reload |
+| `mcp.servers.<name>.url` | string (URL) | `http://` / `https://` | none | reload |
+| `mcp.servers.<name>.headers` | inline table of strings | any | `{}` | reload |
+| `mcp.servers.<name>.bearer_token_env` | string | any | none | reload |
+| `mcp.servers.<name>.enabled` | boolean | true/false | true | reload |
+| `mcp.servers.<name>.always_load` | boolean | true/false | false | reload |
+| `mcp.servers.<name>.auto_approve` | array of strings | any | `[]` | reload |
+| `mcp.servers.<name>.timeout_secs` | integer | 1–3600 | 120 | reload |
+
+One `[mcp.servers.<name>]` table per MCP tool server. The name becomes part of
+the tool name `mcp__<name>__<tool>`: 1–32 characters, ASCII letters, digits,
+`-` and `_`, with no `__`. A `stdio` server needs `command` (with optional
+`args`, `env`, `env_passthrough`, `cwd`) and must not set `url`, `headers` or
+`bearer_token_env`; an `http` server needs `url` and must not set `command`,
+`args`, `env`, `env_passthrough` or `cwd`. `roots` are the directories the
+server is told it may work in (`roots/list`). A bad entry is logged at daemon
+startup and skipped — it never stops the daemon.
+
 ## `[masking]`
 
 | Key | Type | Range | Default | Takes effect |

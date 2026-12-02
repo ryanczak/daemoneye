@@ -1,7 +1,7 @@
 # Phase 02 — mcp-config: `[mcp.servers.<name>]` parsed, validated, documented and reloaded
 
 **Milestone:** M44 — MCP client
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-01
 **Depends on:** phase 01 (done)
 **Estimated diff:** about +450 lines, mostly new
@@ -291,3 +291,143 @@ the Facts name every site.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-02 04:30 (started)
+
+**Executor:** phase work begun. Status flipped to `in-progress` here and in the
+milestone README's 02 row.
+
+**Task breakdown (Spec 1):**
+
+1. Create `src/config/mcp.rs`: `McpConfig`, `McpServerEntry` (with
+   `deny_unknown_fields`), `McpTransport`; wire `mod mcp;` +
+   `pub use mcp::*;` into `src/config/mod.rs`; write `validate_mcp` as a
+   stub. Run `cargo test --lib config::mcp` and paste the red.
+2. Move `impl Config { validate_hosts, self_host_problems }` byte for byte
+   from `src/config/types.rs` into `src/config/models.rs` (types.rs is at the
+   800-line hygiene cap); `cargo build`.
+3. Implement `validate_mcp` + `McpServerEntry::problems` until the four mcp
+   tests pass.
+4. Add `Config { pub mcp: McpConfig }` field + Default line in
+   `src/config/types.rs` (needs the line budget freed by step 2).
+5. Reload: add `"mcp"` to `ALL_SECTIONS` and `section_json` in
+   `src/config/handle.rs`; add the reload test
+   `reload_reports_added_removed_and_changed_mcp_servers`.
+6. Startup: log `validate_mcp()` in `warn_host_problems`
+   (`src/daemon/startup.rs`).
+7. Template: add the commented `[mcp.servers]` block with the rexymcp (stdio)
+   and remote (http) examples to `assets/etc/config.toml`.
+8. Memory: add the `` ## `[mcp.servers.<name>]` `` section to
+   `assets/memory/knowledge/config-reference.md`.
+9. Gates: extend `tests/doc_truth.rs` — `CONFIG_TYPES` gains
+   `src/config/mcp.rs`; phantom lookup for `mcp.servers.`; template
+   documents every field; `expected_reference_keys` expands
+   `("mcp", "servers")`; run the mutation check and paste both reds.
+10. `CLAUDE.md`: add `mcp.rs` to the `src/config/` Key files row.
+11. Run the four gates in four separate calls, paste into an
+    `(evidence)` entry; `cargo fmt --all`; commit.
+
+### Update — 2026-12-02 05:20 (evidence)
+
+Task list executed as broken down in the started entry. All acceptance
+criteria met; every run below is from this session, on the final tree.
+
+**First red, then green (Spec: Edit 1 + task 3):** the stub
+`validate_mcp()` (returning an empty `Vec`) turned
+`validate_mcp_reports_bad_entries` red, then the real body turned all five
+new tests green:
+
+```
+$ cargo test --lib mcp
+running 5 tests
+test config::mcp::tests::mcp_server_entry_refuses_an_unknown_key ... ok
+test config::mcp::tests::mcp_config_parses_stdio_and_http_servers ... ok
+test config::mcp::tests::validate_mcp_is_silent_on_clean_entries ... ok
+test config::mcp::tests::validate_mcp_reports_bad_entries ... ok
+test config::handle::tests::reload_reports_added_removed_and_changed_mcp_servers ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 3311 filtered out; finished in 0.00s
+```
+
+**doc_truth gate + the two mutation reds (Fact 8):**
+
+```
+$ cargo test --test doc_truth 2>&1 | grep 'test result'
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+```
+
+Mutation check — with `# auto_approve = ["search"] …` deleted from
+`assets/etc/config.toml` and the
+`mcp.servers.<name>.auto_approve` row deleted from
+`assets/memory/knowledge/config-reference.md`, both gates went red naming the
+field (run in one call against the mutated tree):
+
+```
+=== MUTATION 1: template line for auto_approve deleted ===
+thread 'seeded_config_template_documents_every_config_field' panicked at tests/doc_truth.rs:705:5:
+    "[mcp.servers] auto_approve",
+thread 'config_reference_documents_every_config_field' panicked at tests/doc_truth.rs:1256:5:
+config-reference is missing rows for: [
+    "mcp.servers.<name>.auto_approve", (x7)
+test result: FAILED. 17 passed; 2 failed; ...
+```
+
+(The run also shows `seeded_config_template_has_no_phantom_keys` staying
+green and `config_reference_has_no_phantom_keys` staying green — deleting a
+row removes a false positive, it does not add one.) Both lines were then
+restored from backup and `cmp`-verified; the gate went back to 19 passed.
+
+**Hosts move (Fact 2):**
+
+```
+$ grep -n 'fn validate_hosts\|fn self_host_problems' src/config/*.rs
+src/config/models.rs:362:    pub fn validate_hosts(&self) -> Vec<String> {
+src/config/models.rs:390:    pub fn self_host_problems(&self, daemon_hostname: &str) -> Vec<String> {
+```
+
+Only `models.rs`; `src/config/tests.rs` lines are the pre-existing test
+names, untouched. Bodies and doc comments were carried byte for byte
+(verified by diffing the moved hunk against the deleted hunk before
+committing). `src/config/types.rs` is now 755 lines, under the 800 cap;
+`tests/hygiene_allowlist.txt` has no new line:
+
+```
+$ git diff --stat tests/hygiene_allowlist.txt
+(no output — file unchanged)
+$ cargo test --test hygiene 2>&1 | grep 'test result'
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.45s
+```
+
+**All four gates** (four separate calls, each `timeout_secs: 600`, final
+tree, in order):
+
+```
+$ cargo fmt --all -- --check
+(exit 0 — no output)
+
+$ cargo build
+   Compiling daemoneye v2.15.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debugprofile] target(s) in 4.83s
+
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Checking daemoneye v2.15.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.94s
+
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3306 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 144.76s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.45s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.46s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.67s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.88s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+The lib count is **3306**, above the 3301 floor (3312 filtered in the scoped
+runs includes the same five new tests). Integration 45, isolation 14,
+layering 13 — all at spec. No failures, no panics.

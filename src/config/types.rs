@@ -1,5 +1,4 @@
 use super::*;
-use crate::host::HostId;
 use serde::{Deserialize, Serialize};
 
 /// Top-level configuration loaded from `~/.daemoneye/etc/config.toml`.
@@ -16,6 +15,11 @@ pub struct Config {
     /// no `[hosts]` section is required.
     #[serde(default)]
     pub hosts: std::collections::HashMap<String, HostEntry>,
+    /// The `[mcp]` section: MCP servers the daemon may connect to
+    /// (`[mcp.servers.<name>]`). Empty by default — no `[mcp]` section is
+    /// required.
+    #[serde(default)]
+    pub mcp: McpConfig,
     #[serde(default)]
     pub masking: MaskingConfig,
     #[serde(default)]
@@ -65,6 +69,7 @@ impl Default for Config {
             ai: AiConfig::default(),
             models: default_models(),
             hosts: std::collections::HashMap::new(),
+            mcp: McpConfig::default(),
             masking: MaskingConfig::default(),
             context: ContextConfig::default(),
             notifications: NotificationsConfig::default(),
@@ -706,54 +711,6 @@ pub struct MaskingConfig {
     /// Example: `["MYCO-[A-Z0-9]{32}", "sk_live_[A-Za-z0-9]{32}"]`
     #[serde(default)]
     pub extra_patterns: Vec<String>,
-}
-
-impl Config {
-    /// Walk `[hosts.*]` and return one human-readable problem per bad entry.
-    /// Never panics and never stops the daemon: a typo'd host must not take
-    /// the whole thing down, so the caller only logs what comes back.
-    pub fn validate_hosts(&self) -> Vec<String> {
-        let mut problems = Vec::new();
-        for (name, entry) in &self.hosts {
-            if entry.ssh.trim().is_empty() {
-                problems.push(format!(
-                    "[hosts.{name}] ssh is empty or whitespace — every host needs a destination; \
-                     set ssh = \"user@hostname\" (or a bare alias from ~/.ssh/config)."
-                ));
-            }
-            if name.eq_ignore_ascii_case("local") {
-                problems.push(format!(
-                    "[hosts.{name}] `local` is reserved — the local host is implicit and cannot \
-                     be a [hosts] entry; remove this block and rely on HostId::Local."
-                ));
-                continue;
-            }
-            if let Err(err) = HostId::parse(name) {
-                problems.push(format!("[hosts.{name}] invalid host name: {err}"));
-            }
-        }
-        problems
-    }
-
-    /// One warning per `[hosts.<name>]` entry whose `ssh` names the daemon's
-    /// own machine (M37 phase-06): such an entry's `host:` is refused by the
-    /// host gate before any prompt. Signature-and-output sibling of
-    /// [`Config::validate_hosts`]: the caller only logs what comes back, and
-    /// a typo'd entry never stops the daemon.
-    pub fn self_host_problems(&self, daemon_hostname: &str) -> Vec<String> {
-        let mut problems = Vec::new();
-        for (name, entry) in &self.hosts {
-            if crate::host::is_self_destination(&entry.ssh, daemon_hostname) {
-                problems.push(format!(
-                    "[hosts.{name}] ssh = \"{}\" names the daemon host ({daemon_hostname}); \
-                     host: \"{name}\" will be refused — omit host to run here, or point ssh \
-                     at another machine.",
-                    entry.ssh
-                ));
-            }
-        }
-        problems
-    }
 }
 
 #[cfg(test)]
