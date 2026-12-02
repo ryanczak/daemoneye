@@ -1,7 +1,7 @@
 # Phase 04b — mcp-surfaces: `daemoneye mcp list`, a status line and a doctor row
 
 **Milestone:** M44 — MCP client
-**Status:** review
+**Status:** in-progress (bounced 2026-12-02 on [bug-04b-1](bugs/bug-04b-1.md))
 **Drafted:** 2026-12-01
 **Depends on:** phase 04a (done)
 **Estimated diff:** about +400 lines
@@ -221,6 +221,39 @@ Update Log **before** you edit it.
         2. re-run it by its exact name, and paste the result;
         3. run `cargo test --bins --tests` once, and paste that.
 - [ ] **Paste only runs you made.**
+
+### Acceptance criteria added by bug-04b-1 (all fail on `ac184d32`)
+
+Everything above already passes on `ac184d32`; the review reproduced
+every gate. Only the items below are open.
+
+- [ ] The Fact 3 masking is pinned by a test. In `server_info`
+      (`src/daemon/server/mcp.rs`), replace
+      `detail: crate::ai::mask_sensitive(&detail),` with `detail,`.
+      `cargo test --lib daemon::server::mcp` must then **fail**, naming
+      a test. Paste that red, then restore the line. Today that
+      mutation leaves every test green.
+      - The built-in patterns redact `token=<value>`. A review probe
+        turned `connect failed: token=abc123SECRETxyz` into
+        `connect failed: <REDACTED>`.
+- [ ] `McpServerEntry::default()` (`src/config/mcp.rs`) either does not
+      exist, or a test pins `enabled == true` and
+      `timeout_secs == 120` on it, matching what serde gives an entry
+      that sets only `transport`. Today the derived `Default` gives
+      `enabled == false` and `timeout_secs == 0`.
+- [ ] In `mcp_list_reports_disabled_and_invalid_servers`, the http entry
+      with no url is **enabled**, and the test still asserts it is listed
+      `invalid` with a detail naming the missing url. Today it is built
+      with `..Default::default()`, so it is disabled as well.
+- [ ] A new Update Log entry, headed
+      `### Update — <date> (evidence, bug-04b-1)`, holds:
+      - the masking-mutation red;
+      - the four gates, as above.
+
+      The lib count rises only by the tests you add. Integration 45,
+      isolation 14, layering 13 and mcp_client 25 are unchanged. Make
+      every run on the final tree. Redirect each run's output to a file,
+      then paste that file's contents. Do not retype output.
 
 ## Spec
 
@@ -549,3 +582,29 @@ kill: (-869295): No such process
 **Commit:** c4cbe748972065a2c9ad32f11d538a5c1cd63eab
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-02 (review: bounced on bug-04b-1)
+
+The review re-ran all four gates on `ac184d32`; each passed. Format check
+exit 0, build exit 0, clippy `-D warnings` exit 0. `cargo test`: lib 3322
+(+14), integration 45, isolation 14, layering 13, mcp_client 25,
+doc_truth 19, hygiene 16. The allowlists are unchanged.
+`daemoneye mcp list` under a fresh `HOME` printed the not-running line
+and exited 1.
+
+Mutations:
+
+| Mutation | Caught by |
+|---|---|
+| status zero counts kept | `status_mcp_line_leaves_out_zero_counts` |
+| `#[serde(default)]` dropped from `DaemonStatusReport.mcp` | `daemon_status_without_mcp_field_reads_empty` |
+| doctor PATH check skipped | `mcp_check_warns_on_a_command_not_on_path` |
+| `mask_sensitive` dropped from `server_info` | **no test** |
+
+Bounced, minor, on [bug-04b-1](bugs/bug-04b-1.md):
+
+- the masking is unpinned;
+- the derived `McpServerEntry::default()` disagrees with the serde
+  defaults, which also leaves test 2's http entry disabled.
+
+See "Acceptance criteria added by bug-04b-1" for the open items.
