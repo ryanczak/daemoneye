@@ -1,7 +1,7 @@
 # Bug 1 on phase-04b: the `detail` masking can be deleted with no red test, and `McpServerEntry::default()` disagrees with the config defaults
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-02)
 **Filed:** 2026-12-02
 
 ## What's wrong

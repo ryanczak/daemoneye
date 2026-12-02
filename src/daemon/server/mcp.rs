@@ -169,6 +169,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn server_info_masks_the_detail() {
+        let row = server_info(&status(
+            "srv",
+            crate::config::McpTransport::Http,
+            McpServerState::Restarting {
+                attempt: 2,
+                last_error: "connect failed: token=abc123SECRETxyz".to_string(),
+                retry_at: SystemTime::now(),
+            },
+        ));
+        assert!(
+            !row.detail.contains("abc123SECRETxyz"),
+            "the detail reaches IPC masked: {}",
+            row.detail
+        );
+        assert!(row.detail.starts_with("attempt 2: "), "{}", row.detail);
+    }
+
     #[tokio::test]
     async fn mcp_list_reports_disabled_and_invalid_servers() {
         let _home = crate::test_home();
@@ -188,6 +207,7 @@ mod tests {
             crate::config::McpServerEntry {
                 transport: crate::config::McpTransport::Http,
                 url: None,
+                enabled: true,
                 timeout_secs: 120,
                 ..Default::default()
             },

@@ -1,0 +1,276 @@
+# Phase 05a — dynamic-tools: runtime tools reach all three providers, and their calls come back as `CallKind::Mcp`
+
+**Milestone:** M44 — MCP client
+**Status:** todo
+**Drafted:** 2026-12-01
+**Depends on:** phase 04b (done)
+**Estimated diff:** about +450 / −60 lines across many files, mostly mechanical
+**Tags:** language=rust, kind=feature, size=m
+
+## Goal
+
+Today every tool is a `&'static ToolDef` in `TOOLS`. MCP tools are
+discovered at runtime. This phase gives the `ai` layer (L1) a plain-data
+`DynamicTool`, carries a list of them into every model request, renders
+them for Anthropic, OpenAI and Gemini, lists their groups in the
+`load_tools` catalog, and turns a model call to an `mcp__…` name into
+`CallKind::Mcp`.
+
+The daemon side, which builds the list from the supervisor, resolves
+`load_tools("mcp:<server>")` and names the tools, is phase 05b. Running
+the call is phase 06. In this phase every caller passes an **empty**
+dynamic list, so nothing the model sees changes, and the executor
+answers a `CallKind::Mcp` with a not-yet-enabled tool error.
+
+## Facts (pre-verified 2026-12-01 — do not re-derive)
+
+1. **The new types.** Put them in `src/ai/tools/dynamic.rs` (new),
+   re-exported from `src/ai/tools/mod.rs`, and from `crate::ai` the way
+   `select_tools` is:
+   - `pub struct DynamicTool { pub name: String, pub description: String, pub input_schema: serde_json::Value, pub group: String, pub always: bool }`.
+     - `group` is the `load_tools` group name, for example `mcp:rexymcp`.
+     - `always` renders the tool on every request, without loading.
+   - `#[derive(Debug, Clone, Default, PartialEq)] pub struct ToolSelection { pub loaded: Vec<String>, pub dynamic: Vec<DynamicTool> }`.
+     - `loaded` is exactly today's `loaded_tools`: tool names, not group
+       names.
+     - A dynamic tool is **rendered** when `always` is true, or when
+       `loaded` contains its name.
+2. **`AiClient::chat`** (`src/ai/mod.rs`) changes its last parameter from
+   `loaded_tools: Vec<String>` to `tools: ToolSelection`. The callers
+   that change:
+   - the three backends' `impl AiClient` (`src/ai/backends/{anthropic,openai,gemini}.rs`);
+   - the chat turn (`src/daemon/stream/conversation_helpers.rs`, which
+     reads `SessionEntry.loaded_tools`). It now passes
+     `ToolSelection { loaded, dynamic: Vec::new() }`.
+   - the ghost turn (`src/daemon/ghost/turn_helpers.rs` `spawn_ghost_chat`,
+     the same way);
+   - `use_tools = false` callers, which pass `ToolSelection::default()`:
+     `src/daemon/auto_name.rs`, `src/daemon/digest.rs`,
+     `src/daemon/briefing.rs`, `src/daemon/webhook/process.rs` and
+     `tests/isolation.rs`;
+   - the test double in `turn_helpers.rs`, and the backend tests.
+
+   The compiler names every site. **Change only the type, and change
+   nothing else at those sites.**
+3. **Rendering, in `src/ai/tools/schema.rs`.**
+   - The three entry points become `(sel: &ToolSelection) -> Value`:
+     `get_tool_definition` (Anthropic), `get_openai_tool_definition` and
+     `get_gemini_tool_definition`.
+   - Each renders today's static tools from `sel.loaded` exactly as now,
+     then appends each rendered dynamic tool:
+     - **Anthropic:** `{"name", "description", "input_schema": <schema>}`.
+     - **OpenAI:** `{"type":"function","function":{"name","description","parameters": <schema>}}`.
+     - **Gemini:** `{"name","description","parametersJsonSchema": <schema>}`.
+       This is the JSON-Schema field of a Gemini `FunctionDeclaration`,
+       mutually exclusive with `parameters` on a single declaration.
+       The static tools keep `parameters`.
+       - This is from architect knowledge, not a fetched doc: the docs
+         could not be fetched in this session.
+       - The live check in phase 07 confirms it when a Gemini model is
+         configured.
+   - **The schema all three receive:** the tool's `input_schema` after a
+     small top-level cleanup, `fn clean_schema(&Value) -> Value`:
+     - remove `$schema`;
+     - if it is not an object, or has no `"type"`, make it
+       `{"type":"object","properties":{}}` merged over what is there;
+     - if `"type":"object"` has no `properties`, add `"properties":{}`.
+
+     Nested keywords are left as they are.
+   - **The catalog.** Leave `deferred_catalog_text()` **unchanged**:
+     `src/daemon/executor/dispatch_meta.rs` calls it for the
+     unknown-group message, and that file is not in this phase.
+     - **Keep the three `render_*` signatures.** `dispatch_tests.rs`
+       calls them directly.
+     - Each entry point renders the static array exactly as today.
+       It then calls one helper in `dynamic.rs`, for example
+       `append_dynamic(&mut Value, &ToolSelection, Provider)`.
+     - The helper pushes the rendered dynamic tools.
+     - When some dynamic group's tools are **not** `always`, the helper
+       finds the rendered `load_tools` element and appends to its
+       description one line per such group, sorted by group:
+       `\n  - mcp:<server>: a, b, c`. This is the same shape as the
+       static lines.
+     - The description lives at `description` for Anthropic and Gemini,
+       and at `function.description` for OpenAI.
+     - With an empty `dynamic` list the helper changes nothing.
+   - `select_tools` and `tools_in_group` keep their static meaning.
+4. **Dispatch** (`src/ai/tools/dispatch.rs` `dispatch_tool_event`).
+   - A name starting with `mcp__` becomes
+     `AiEvent::Tool(PendingCall { id, thought_signature, kind: CallKind::Mcp { name, arguments } })`,
+     where `arguments` is the call's `Value` cloned. The daemon
+     validates the name later.
+   - Place the arm **before** the `_ => None` fallback.
+   - Gemini's `part_counts_as_token` calls the same function, so it
+     needs no change.
+5. **`CallKind::Mcp { name: String, arguments: serde_json::Value }`**
+   (`src/ai/types/pending.rs`).
+   - **`tool_name()`** returns `&'static str`, and the budget and
+     per-tool caps key on it. Return the fixed bucket `"mcp_call"` for
+     `Mcp`.
+     - So `[limits.per_tool] mcp_call = N` caps all MCP calls.
+     - Add no `TOOLS` entry named `mcp_call`.
+   - **`should_emit_tool_feedback()`:** true.
+   - **`pending_wire.rs` `to_tool_call`:** for `Mcp`, the wire `name` is
+     the **real** `name`, not `tool_name()`, and the `arguments` string
+     is the `Value` serialized. History must replay the name the model
+     used.
+   - **`pending_summary.rs` `summary()`:** `name` plus the compact
+     arguments, cut to 120 characters.
+   - Add a public `pub fn wire_name(&self) -> &str` on `PendingCall` that
+     returns the real name for `Mcp` and `tool_name()` otherwise. 06
+     uses it for the policy check.
+6. **The executor, a stub.** `src/daemon/executor/route.rs` `route`
+   gains the arm
+   `CallKind::Mcp { name, .. } => Ok(ToolCallOutcome::Result(mcp_not_enabled(name)))`.
+   - It has the same shape as the `CallKind::RunLog(c)` arm:
+     `dispatch_runs` returns `Ok(ToolCallOutcome::Result(..))` and sends
+     no frame of its own.
+   - Add `pub(super) fn mcp_not_enabled(name: &str) -> String` in
+     `route.rs`, returning
+     `MCP tool calls are not enabled yet (M44 phase 06): <name>`.
+     Phase 06 replaces the arm.
+
+## Required behaviour
+
+New unit tests, beside each module's tests. The `schema` and `dispatch`
+tests live in `src/ai/tools/dispatch_tests.rs`, or wherever the
+existing render tests are.
+
+1. **`dynamic_tools_render_for_each_provider`:** a `ToolSelection` with
+   one loaded dynamic tool and one not loaded.
+   - Each of the three entry points includes the loaded one, in its
+     provider's shape (`input_schema` / `function.parameters` /
+     `parametersJsonSchema`), and leaves out the other.
+   - An `always: true` tool appears without loading.
+2. **`an_empty_selection_renders_exactly_the_static_tools`:** for each
+   provider, `ToolSelection { loaded: L, dynamic: vec![] }` renders
+   byte-equal JSON to what the static path rendered for `L`. Compare
+   against `select_tools(L)` through the existing per-provider renderer.
+3. **`clean_schema_fixes_the_top_level_only`:**
+   - `$schema` is removed;
+   - a missing `type` or `properties` is added;
+   - a nested `additionalProperties` is kept.
+4. **`the_catalog_lists_dynamic_groups`:** for each provider, the
+   entry point's `load_tools` description ends with an `mcp:srv: a, b`
+   line for a non-always group, and has none for an always group.
+   `deferred_catalog_text()` is unchanged.
+5. **`an_mcp_name_dispatches_to_call_kind_mcp`:**
+   - `dispatch_tool_event("id", "mcp__srv__echo", &json!({"text":"hi"}), None)`
+     gives `CallKind::Mcp` with that name and those arguments.
+   - A non-`mcp__` unknown name still gives `None`.
+6. **`an_mcp_call_replays_its_real_name`:** `to_tool_call()` for an `Mcp`
+   call has `name == "mcp__srv__echo"` and the arguments' JSON.
+   `tool_name()` is `"mcp_call"`, and `wire_name()` is the real name.
+7. **`the_executor_refuses_mcp_until_phase_06`:** `mcp_not_enabled("mcp__srv__echo")`
+   names the tool and phase 06. Put it in `route.rs`'s tests, or
+   wherever `route.rs`'s helpers are tested (`grep -rln 'ghost_may_send_input' src/daemon/executor/`).
+
+**Also:**
+- no existing test is removed;
+- the backend and turn tests compile with the new parameter type;
+- the lib count rises by the tests you add;
+- integration stays 45, isolation 14, layering 13 and mcp_client 25;
+- `tests/doc_truth.rs` passes unchanged, because `TOOLS` does not
+  change.
+
+## Statement of work
+
+**Closed file list.** If you need another file, write down why in the
+Update Log **before** you edit it.
+- `src/ai/tools/dynamic.rs` (new), `src/ai/tools/mod.rs`,
+  (not `src/daemon/executor/dispatch_meta.rs`: `deferred_catalog_text()`
+  keeps its signature)
+  `src/ai/tools/schema.rs`, `src/ai/tools/dispatch.rs`, the existing
+  tool test file(s) under `src/ai/tools/`
+- `src/ai/mod.rs`, `src/ai/backends/{anthropic,openai,gemini}.rs` (and
+  `src/ai/backends/mod.rs` only if a renderer is called from there)
+- `src/ai/types/pending.rs`, `pending_wire.rs`, `pending_summary.rs`
+- `src/daemon/stream/conversation_helpers.rs`,
+  `src/daemon/ghost/turn_helpers.rs`, `src/daemon/auto_name.rs`,
+  `src/daemon/digest.rs`, `src/daemon/briefing.rs`,
+  `src/daemon/webhook/process.rs`, `src/daemon/executor/route.rs`
+  (plus its family module, if the arm delegates), `tests/isolation.rs`
+- `CLAUDE.md`:
+  - in the `src/ai/tools/` row, add `dynamic.rs` (`DynamicTool`,
+    `ToolSelection`; rendered per provider, Gemini through
+    `parametersJsonSchema`);
+  - in the `src/ai/types/` row, add `CallKind::Mcp`, which buckets as
+    `mcp_call`.
+- this doc, the milestone README's 05a row, and `docs/dev/NEXT.md`
+
+**How to work.** Use the edit tools for every change.
+- **Edit 1, by turn 3:**
+  1. create `dynamic.rs` with the two types;
+  2. change the `chat` signature in `src/ai/mod.rs`;
+  3. then run `cargo build` and fix **every** site the compiler names,
+     changing only the type (Fact 2), one error at a time.
+  - Each fix is an edit. Do not survey the callers first.
+- **Then:**
+  1. renderers + catalog (tests 1–4);
+  2. dispatch + `CallKind::Mcp` + wire / summary (tests 5–6);
+  3. the route stub (test 7);
+  4. CLAUDE.md.
+- **Make a file edit at least every 10 turns.** If you have read for 8
+  turns without editing, make the next edit from the Facts.
+- Pass `timeout_secs: 600` to every `cargo` call. Never background a
+  command and poll it.
+- No `python`/`perl`/`sed -i` rewrites. Never run `git stash`,
+  `git checkout` or `git reset`.
+- **The post-write `cargo clippy --fix` hook deletes imports that only
+  tests use.** Keep test-only imports inside the test module.
+- **Hygiene:** `conversation_helpers.rs` has about 150 production lines
+  of headroom under the 800 cap, and `schema.rs` about 530. Put new
+  logic in `dynamic.rs`, not in the callers.
+
+**Budget:** you have **1200 turns** (`max_turns`).
+
+## Acceptance criteria
+
+- [ ] Tests 1–7 pass. Paste their `test result:` lines from
+      `cargo test --lib <filter>`.
+- [ ] A mutation: make the renderer skip the `loaded` check, so every
+      dynamic tool renders. Test 1 goes red. Paste the red, then restore.
+- [ ] `cargo test --test doc_truth`, `--test hygiene`, `--test layering`
+      and `--test isolation` pass.
+- [ ] **All four gates pass.** Run each once, in four separate tool calls,
+      each with `timeout_secs: 600`, exactly as:
+      - `cargo fmt --all -- --check`
+      - `cargo build`
+      - `cargo clippy --all-targets --all-features -- -D warnings`
+      - `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`
+
+      Capture each run to a file, then paste the file, into an Update Log
+      entry headed `### Update — <date> (evidence)`.
+      - If the only failure is
+        `a_root_edit_on_a_host_answers_the_password_prompt` or
+        `an_unanswered_root_edit_leaves_the_file_unedited`:
+        1. paste it;
+        2. re-run it by its exact name, and paste the result;
+        3. run `cargo test --bins --tests` once, and paste that.
+- [ ] **Paste only runs you made.**
+
+## Spec
+
+1. **Break down.** Write a numbered task list into one Update Log entry.
+2. **Implement.** Work in the "How to work" order. Done when tests 1–7
+   pass and every caller compiles.
+3. **Meet the acceptance criteria.** Run each command **once**, on the
+   final tree.
+4. **Capture the evidence.** Run the four gates in four separate tool
+   calls, and paste their results into the `(evidence)` Update Log entry.
+   Done when that entry is written.
+
+## Authorizations
+
+- The `AiClient::chat` parameter change, `DynamicTool` /
+  `ToolSelection`, `CallKind::Mcp` and the route stub (M44 decision 3).
+
+## Out of scope
+
+- Building the dynamic list from the supervisor, name mangling,
+  `load_tools("mcp:…")` and `always_load` (05b).
+- Executing MCP calls, approval and policy (06).
+
+## Update Log
+
+<!-- entries appended below this line -->

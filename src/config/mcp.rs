@@ -26,7 +26,7 @@ pub enum McpTransport {
 
 /// One `[mcp.servers.<name>]` entry. `deny_unknown_fields` refuses a typo'd
 /// key at load, naming it — the same choice as `RouteConfig` in types.rs.
-#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct McpServerEntry {
     pub transport: McpTransport,
@@ -56,6 +56,29 @@ pub struct McpServerEntry {
     pub auto_approve: Vec<String>,
     #[serde(default = "mcp_default_timeout_secs")]
     pub timeout_secs: u64,
+}
+
+/// What serde gives an entry that sets only `transport` (stdio): enabled,
+/// 120 s timeout, everything else empty.
+impl Default for McpServerEntry {
+    fn default() -> Self {
+        Self {
+            transport: McpTransport::default(),
+            command: None,
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            env_passthrough: Vec::new(),
+            cwd: None,
+            roots: Vec::new(),
+            url: None,
+            headers: BTreeMap::new(),
+            bearer_token_env: None,
+            enabled: mcp_default_true(),
+            always_load: false,
+            auto_approve: Vec::new(),
+            timeout_secs: mcp_default_timeout_secs(),
+        }
+    }
 }
 
 fn mcp_default_true() -> bool {
@@ -219,6 +242,15 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_entry_matches_what_serde_gives_a_bare_entry() {
+        let parsed: McpServerEntry =
+            toml::from_str("transport = \"stdio\"").expect("a bare entry parses");
+        assert_eq!(McpServerEntry::default(), parsed);
+        assert!(parsed.enabled);
+        assert_eq!(parsed.timeout_secs, 120);
+    }
     use crate::config::Config;
 
     #[test]

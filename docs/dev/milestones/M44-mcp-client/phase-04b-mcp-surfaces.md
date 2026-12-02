@@ -1,7 +1,7 @@
 # Phase 04b — mcp-surfaces: `daemoneye mcp list`, a status line and a doctor row
 
 **Milestone:** M44 — MCP client
-**Status:** in-progress (bounced 2026-12-02 on [bug-04b-1](bugs/bug-04b-1.md))
+**Status:** done (bounced once on [bug-04b-1](bugs/bug-04b-1.md), fixed by architect takeover, 2026-12-02)
 **Drafted:** 2026-12-01
 **Depends on:** phase 04a (done)
 **Estimated diff:** about +400 lines
@@ -227,7 +227,7 @@ Update Log **before** you edit it.
 Everything above already passes on `ac184d32`; the review reproduced
 every gate. Only the items below are open.
 
-- [ ] The Fact 3 masking is pinned by a test. In `server_info`
+- [x] The Fact 3 masking is pinned by a test. In `server_info`
       (`src/daemon/server/mcp.rs`), replace
       `detail: crate::ai::mask_sensitive(&detail),` with `detail,`.
       `cargo test --lib daemon::server::mcp` must then **fail**, naming
@@ -236,16 +236,16 @@ every gate. Only the items below are open.
       - The built-in patterns redact `token=<value>`. A review probe
         turned `connect failed: token=abc123SECRETxyz` into
         `connect failed: <REDACTED>`.
-- [ ] `McpServerEntry::default()` (`src/config/mcp.rs`) either does not
+- [x] `McpServerEntry::default()` (`src/config/mcp.rs`) either does not
       exist, or a test pins `enabled == true` and
       `timeout_secs == 120` on it, matching what serde gives an entry
       that sets only `transport`. Today the derived `Default` gives
       `enabled == false` and `timeout_secs == 0`.
-- [ ] In `mcp_list_reports_disabled_and_invalid_servers`, the http entry
+- [x] In `mcp_list_reports_disabled_and_invalid_servers`, the http entry
       with no url is **enabled**, and the test still asserts it is listed
       `invalid` with a detail naming the missing url. Today it is built
       with `..Default::default()`, so it is disabled as well.
-- [ ] A new Update Log entry, headed
+- [x] A new Update Log entry, headed
       `### Update — <date> (evidence, bug-04b-1)`, holds:
       - the masking-mutation red;
       - the four gates, as above.
@@ -608,3 +608,53 @@ Bounced, minor, on [bug-04b-1](bugs/bug-04b-1.md):
   defaults, which also leaves test 2's http entry disabled.
 
 See "Acceptance criteria added by bug-04b-1" for the open items.
+
+### Update — 2026-12-02 (evidence, bug-04b-1)
+
+**Architect takeover.**
+- `McpServerEntry` drops the derived `Default` for a hand-written one that matches serde: `enabled = true` and `timeout_secs = 120`. `config::mcp::tests::default_entry_matches_what_serde_gives_a_bare_entry` pins it against `toml::from_str("transport = \"stdio\"")`.
+- `mcp_list_reports_disabled_and_invalid_servers`: its http entry with no url is now `enabled: true`.
+- `daemon::server::mcp::tests::server_info_masks_the_detail`: a `Restarting` server whose `last_error` holds `token=abc123SECRETxyz` reaches IPC without the secret.
+
+Every run below is on the final tree, its output redirected to a file and pasted from that file.
+
+**Masking-mutation red.** `detail: crate::ai::mask_sensitive(&detail),` → `detail,` in `server_info`, then `cargo test --lib daemon::server::mcp`:
+```
+thread 'daemon::server::mcp::tests::server_info_masks_the_detail' (886046) panicked at src/daemon/server/mcp.rs:183:9:
+the detail reaches IPC masked: attempt 2: connect failed: token=abc123SECRETxyz
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 3331 filtered out; finished in 0.00s
+```
+**Default-mutation red.** `enabled: mcp_default_true(),` → `enabled: false,`, then `cargo test --lib config::mcp`:
+```
+thread 'config::mcp::tests::default_entry_matches_what_serde_gives_a_bare_entry' (886387) panicked at src/config/mcp.rs:250:9:
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 3328 filtered out; finished in 0.00s
+```
+Both files were restored afterwards; `cmp` against the saved copies matched.
+
+**Gate 1** `cargo fmt --all -- --check`: exit 0, no output.
+
+**Gate 2** `cargo build`: exit 0
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 18.54s
+```
+**Gate 3** `cargo clippy --all-targets --all-features -- -D warnings`: exit 0
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 27.26s
+```
+**Gate 4** `cargo test 2>&1 | grep -E …` (under `prlimit --as=24000000000`), exit 0:
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3324 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 145.09s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.51s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.46s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.70s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.88s
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.81s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+The lib count is 3324: 3322 plus the 2 tests above. Integration 45, isolation 14, layering 13 and mcp_client 25 are unchanged. The `run_once_does_not_restart_a_panicked_task ... ok` line is a match of the grep's `panicked` alternative.
