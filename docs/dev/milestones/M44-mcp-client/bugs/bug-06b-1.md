@@ -1,7 +1,7 @@
 # Bug 1 on phase-06b: an `#[allow]` hides a dead import, a dead MCP arm, and an undeclared fix
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-02)
 **Filed:** 2026-12-02
 
 ## What's wrong
@@ -101,18 +101,18 @@ when the change is right.
 
 ## Definition of done
 
-- [ ] `grep -n 'allow(unused_imports)' src/cli/commands/stream.rs` prints
+- [x] `grep -n 'allow(unused_imports)' src/cli/commands/stream.rs` prints
       nothing. Today it prints `332:#[allow(unused_imports)]`.
-- [ ] `grep -c 'handle_mcp_call_prompt(msg' src/cli/commands/stream_ask.rs`
+- [x] `grep -c 'handle_mcp_call_prompt(msg' src/cli/commands/stream_ask.rs`
       prints `1`. Today it prints `2`.
-- [ ] `grep -c 'Response::ScheduleRemovePrompt { .. }' src/cli/commands/stream_ask.rs`
+- [x] `grep -c 'Response::ScheduleRemovePrompt { .. }' src/cli/commands/stream_ask.rs`
       still prints `1`. This passes today: keep it.
-- [ ] A new Update Log entry, headed
+- [x] A new Update Log entry, headed
       `### Update — <date> (evidence, bug-06b-1)`, names the
       `ScheduleRemovePrompt` dispatch as a scope deviation and says what it
       fixes. It also holds the four gates, each run once on the final
       tree and pasted from a captured file.
-- [ ] The lib count stays 3365 passed and 10 ignored, unless you add a
+- [x] The lib count stays 3365 passed and 10 ignored, unless you add a
       test. Integration 45, isolation 14, layering 13 and mcp_client 28
       stay the same. `git diff --stat 192ed3e8 -- tests/hygiene_allowlist.txt`
       prints nothing.

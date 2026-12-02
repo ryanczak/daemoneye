@@ -1,7 +1,7 @@
 # Phase 06b — mcp-call-client: the chat client answers an MCP call prompt
 
 **Milestone:** M44 — MCP client
-**Status:** in-progress (bounced on [bug-06b-1](bugs/bug-06b-1.md), 2026-12-02)
+**Status:** done (bounced once on bug-06b-1, fixed by architect takeover)
 **Drafted:** 2026-12-02
 **Depends on:** phase 06a (done)
 **Estimated diff:** about +300 lines
@@ -151,18 +151,18 @@ Update Log **before** you edit it.
 
 ## Acceptance criteria
 
-- [ ] Tests 1–3 pass. Paste their `test result:` lines.
-- [ ] A mutation: make the session check in `prompt_mcp_call_ratatui`
+- [x] Tests 1–3 pass. Paste their `test result:` lines.
+- [x] A mutation: make the session check in `prompt_mcp_call_ratatui`
       look up `tool` alone instead of `mcp_key(server, tool)`. Then
       either a test goes red, or you add one that does. Paste the red,
       then restore.
       - If the check cannot be reached without a terminal, move it into
         a pure `fn mcp_auto_approved(approval, server, tool) -> bool`
         and test that.
-- [ ] `cargo test --test hygiene` passes.
+- [x] `cargo test --test hygiene` passes.
       `git diff --stat HEAD -- tests/hygiene_allowlist.txt` prints
       nothing.
-- [ ] **All four gates pass.** Run each once, in four separate tool calls,
+- [x] **All four gates pass.** Run each once, in four separate tool calls,
       each with `timeout_secs: 600`, exactly as:
       - `cargo fmt --all -- --check`
       - `cargo build`
@@ -174,7 +174,7 @@ Update Log **before** you edit it.
       re-run by exact name, are
       `a_root_edit_on_a_host_answers_the_password_prompt` and
       `an_unanswered_root_edit_leaves_the_file_unedited`.
-- [ ] **Paste only runs you made.**
+- [x] **Paste only runs you made.**
 
 ### Acceptance criteria added by bug-06b-1 (the first two fail on `192ed3e8`)
 
@@ -184,16 +184,16 @@ every gate and the mutation. Only the items below are open. Change only
 this doc. The bug doc names the defects:
 [bug-06b-1](bugs/bug-06b-1.md).
 
-- [ ] `grep -n 'allow(unused_imports)' src/cli/commands/stream.rs` prints
+- [x] `grep -n 'allow(unused_imports)' src/cli/commands/stream.rs` prints
       nothing. Today it prints `332:#[allow(unused_imports)]`: it hides an
       unused `use prompts_mcp::*;`.
-- [ ] `grep -c 'handle_mcp_call_prompt(msg' src/cli/commands/stream_ask.rs`
+- [x] `grep -c 'handle_mcp_call_prompt(msg' src/cli/commands/stream_ask.rs`
       prints `1`. Today it prints `2`, because
       `handle_script_or_schedule_prompt` holds a dead `McpCallPrompt` arm.
-- [ ] `grep -c 'Response::ScheduleRemovePrompt { .. }' src/cli/commands/stream_ask.rs`
+- [x] `grep -c 'Response::ScheduleRemovePrompt { .. }' src/cli/commands/stream_ask.rs`
       still prints `1`. **Keep this dispatch.** It fixes a real bug, since
       `051e6c5d`.
-- [ ] A new Update Log entry, headed
+- [x] A new Update Log entry, headed
       `### Update — <date> (evidence, bug-06b-1)`, holds:
       - one line that names the `ScheduleRemovePrompt` dispatch as a scope
         deviation and says what it fixes;
@@ -497,3 +497,52 @@ Bounced, minor, on [bug-06b-1](bugs/bug-06b-1.md):
 2. a dead `McpCallPrompt` arm in `handle_script_or_schedule_prompt`;
 3. an undeclared but correct fix: `ScheduleRemovePrompt` now reaches the
    chat. It had been unanswered since `051e6c5d`. Keep it, and declare it.
+
+### Update — 2026-12-02 (evidence, bug-06b-1)
+
+The architect took over the bounce, which came to about 5 lines:
+- **Removed the allow and the glob it hid.** In `src/cli/commands/stream.rs`, I removed `#[allow(unused_imports)] use prompts_mcp::*;`. The glob was unused; the one name the dispatcher needs is already imported by `pub(super) use prompts_mcp::prompt_mcp_call_ratatui;`.
+- **Removed the unreachable arm.** In `stream_ask.rs`, I removed the `McpCallPrompt` arm inside `handle_script_or_schedule_prompt`. It could never run: `handle_stream_frame` already sends that frame to `handle_mcp_call_prompt`.
+- **Declared the executor's extra change.** The executor added `| Response::ScheduleRemovePrompt { .. }` to the `handle_stream_frame` arm that calls `handle_script_or_schedule_prompt`. That arm already had a `ScheduleRemovePrompt` case, but no dispatch led to it. Since `051e6c5d`, chat never showed the `cancel_schedule`/`delete_schedule` prompt, and every such call timed out as declined. The fix is kept.
+
+Every run below was made on the final tree, with output redirected to a file and pasted from it.
+
+`grep -n 'allow(unused_imports)' src/cli/commands/stream.rs`:
+```
+exit 1
+```
+`grep -c 'handle_mcp_call_prompt(msg' src/cli/commands/stream_ask.rs`:
+```
+1
+```
+`grep -c 'ScheduleRemovePrompt { .. }' src/cli/commands/stream_ask.rs`:
+```
+1
+```
+**Gate 1** `cargo fmt --all -- --check`: exit 0, no output.
+
+**Gate 2** `cargo build`: exit 0
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.15s
+```
+**Gate 3** `cargo clippy --all-targets --all-features -- -D warnings`: exit 0
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.37s
+```
+**Gate 4** `cargo test 2>&1 | grep -E …`, run under `prlimit --as=24000000000`: exit 0
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3365 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 145.43s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.53s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.49s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.72s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.91s
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.81s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+lib is 3365, the same as at the bounce; integration 45, isolation 14, layering 13 and mcp_client 28 are unchanged.

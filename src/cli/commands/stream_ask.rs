@@ -228,9 +228,6 @@ async fn handle_script_or_schedule_prompt(
             .await;
             send_request(tx, Request::GhostSpawnResponse { id, approved }).await?;
         }
-        Response::McpCallPrompt { .. } => {
-            handle_mcp_call_prompt(msg, tx, renderer, stdin, sb, approval, status).await?;
-        }
         _ => {}
     }
     status.reply();
