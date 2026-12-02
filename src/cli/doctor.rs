@@ -102,6 +102,22 @@ pub struct DoctorInputs {
     /// One entry per installed root-owned sudo copy, with its drift against
     /// `~/.daemoneye/scripts/`.
     pub sudo_script_copies: Vec<crate::scripts::CopyDriftEntry>,
+    /// Every configured MCP server: its name, transport, command / url and
+    /// `bearer_token_env`, with the problems `validate_mcp()` found (M44 04b).
+    pub mcp_servers: Vec<McpServerForCheck>,
+}
+
+/// The facts the `mcp` doctor row needs about one configured server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpServerForCheck {
+    pub name: String,
+    pub transport: crate::config::McpTransport,
+    pub command: Option<String>,
+    pub url: Option<String>,
+    pub bearer_token_env: Option<String>,
+    pub enabled: bool,
+    /// The problems `Config::validate_mcp()` named for this entry.
+    pub problems: Vec<String>,
 }
 
 impl Default for DoctorInputs {
@@ -124,6 +140,7 @@ impl Default for DoctorInputs {
             inside_tmux: false,
             glyphs: String::new(),
             sudo_script_copies: Vec::new(),
+            mcp_servers: Vec::new(),
         }
     }
 }
@@ -146,6 +163,7 @@ pub fn evaluate(inputs: &DoctorInputs) -> Vec<Check> {
         daemon_check(inputs),
         sandbox_check(inputs),
         hosts_check(inputs),
+        mcp_check(inputs),
         tmux_check(inputs),
         glyphs_check(inputs),
         sudo_scripts_check(inputs),
@@ -322,6 +340,98 @@ fn hosts_check(inputs: &DoctorInputs) -> Check {
     }
 }
 
+/// One doctor row over the configured MCP servers (M44 04b). It reads the
+/// config, never the daemon, and it is never a `Fail`: a server that cannot
+/// come up says so in `daemoneye mcp list`, not here.
+fn mcp_check(inputs: &DoctorInputs) -> Check {
+    if inputs.mcp_servers.is_empty() {
+        return Check::ok("mcp", "none configured");
+    }
+    let mut warns: Vec<String> = Vec::new();
+    let invalid: Vec<String> = inputs
+        .mcp_servers
+        .iter()
+        .filter(|s| !s.problems.is_empty())
+        .map(|s| format!("{}: {}", s.name, s.problems.join("; ")))
+        .collect();
+    if !invalid.is_empty() {
+        warns.push(format!(
+            "{} invalid — {}",
+            invalid.len(),
+            invalid.join("; ")
+        ));
+    }
+    for s in &inputs.mcp_servers {
+        if !s.enabled || !s.problems.is_empty() {
+            continue;
+        }
+        match s.transport {
+            crate::config::McpTransport::Stdio => {
+                if let Some(command) = &s.command
+                    && !command.starts_with('/')
+                    && !on_path(command)
+                {
+                    warns.push(format!(
+                        "{name}: command {command:?} is not on PATH — the daemon will \
+                             not find it unless its environment differs",
+                        name = s.name
+                    ));
+                }
+            }
+            crate::config::McpTransport::Http => {
+                if let Some(var) = &s.bearer_token_env
+                    && std::env::var_os(var).is_none()
+                {
+                    warns.push(format!(
+                        "{name}: bearer_token_env {var:?} is not set in this shell — \
+                             the daemon's environment may differ",
+                        name = s.name
+                    ));
+                }
+            }
+        }
+    }
+    let count = format!(
+        "{} configured",
+        if inputs.mcp_servers.len() == 1 {
+            "1 server".to_string()
+        } else {
+            format!("{} servers", inputs.mcp_servers.len())
+        }
+    );
+    if warns.is_empty() {
+        Check::ok("mcp", count)
+    } else {
+        Check::warn(
+            "mcp",
+            format!("{count}; {}", warns.join("; ")),
+            "fix the [mcp.servers.*] entries in config.toml (see daemoneye mcp list)",
+        )
+    }
+}
+
+/// True when `command` resolves on `PATH` (or is executable as given).
+fn on_path(command: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = match std::env::var_os("PATH") {
+        Some(p) => p,
+        None => return false,
+    };
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(command))
+        .any(|candidate| {
+            #[cfg(unix)]
+            let executable = candidate
+                .metadata()
+                .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                .unwrap_or(false);
+            #[cfg(not(unix))]
+            let executable = candidate.is_file();
+            executable
+        })
+}
+
 fn tmux_check(inputs: &DoctorInputs) -> Check {
     match (inputs.tmux_present, inputs.inside_tmux) {
         (false, false) => Check::ok("tmux", "not installed (optional)"),
@@ -338,11 +448,28 @@ fn tmux_check(inputs: &DoctorInputs) -> Check {
     }
 }
 
+/// The facts the `mcp` doctor row needs, from the loaded config (M44 04b).
+fn mcp_server_facts(cfg: &crate::config::Config) -> Vec<McpServerForCheck> {
+    cfg.mcp
+        .servers
+        .iter()
+        .map(|(name, entry)| McpServerForCheck {
+            name: name.clone(),
+            transport: entry.transport,
+            command: entry.command.clone(),
+            url: entry.url.clone(),
+            bearer_token_env: entry.bearer_token_env.clone(),
+            enabled: entry.enabled,
+            problems: entry.problems(name),
+        })
+        .collect()
+}
+
 /// The I/O side: run every probe, keep going when one errors, hand the facts
 /// to [`evaluate`]. Never fails as a whole — a probe that errors becomes that
 /// check's `Fail` or `Warn`.
 pub async fn gather() -> DoctorInputs {
-    let (config, api_key, api_key_env_var, api_provider, sandbox_enabled, host_count) =
+    let (config, api_key, api_key_env_var, api_provider, sandbox_enabled, host_count, mcp_servers) =
         match crate::config::Config::load() {
             Ok(cfg) => {
                 let model = cfg.resolve_model(None);
@@ -353,6 +480,7 @@ pub async fn gather() -> DoctorInputs {
                     model.provider.clone(),
                     cfg.sandbox.enabled,
                     cfg.hosts.len(),
+                    mcp_server_facts(&cfg),
                 )
             }
             // A broken config fails only the config check; the rest of the
@@ -364,6 +492,7 @@ pub async fn gather() -> DoctorInputs {
                 "anthropic".to_string(),
                 false,
                 0,
+                Vec::new(),
             ),
         };
 
@@ -397,6 +526,7 @@ pub async fn gather() -> DoctorInputs {
                 .unwrap_or_else(|| std::path::Path::new("/usr/local/libexec/daemoneye")),
             &crate::scripts::scripts_dir(),
         ),
+        mcp_servers,
     };
 
     if inputs.sandbox_enabled {
@@ -530,7 +660,7 @@ pub async fn run_doctor() -> Result<()> {
 mod tests {
     use super::*;
 
-    fn inputs_base() -> DoctorInputs {
+    pub(super) fn inputs_base() -> DoctorInputs {
         DoctorInputs {
             config: Ok(()),
             api_key: "sk-test".to_string(),
@@ -549,6 +679,22 @@ mod tests {
             inside_tmux: false,
             glyphs: "emoji".to_string(),
             sudo_script_copies: Vec::new(),
+            mcp_servers: Vec::new(),
+        }
+    }
+
+    pub(super) fn mcp_server(
+        name: &str,
+        transport: crate::config::McpTransport,
+    ) -> McpServerForCheck {
+        McpServerForCheck {
+            name: name.to_string(),
+            transport,
+            command: None,
+            url: None,
+            bearer_token_env: None,
+            enabled: true,
+            problems: Vec::new(),
         }
     }
 
@@ -774,6 +920,7 @@ mod tests {
                 "daemon",
                 "sandbox",
                 "hosts",
+                "mcp",
                 "tmux",
                 "status bar glyphs",
                 "sudo scripts"
@@ -888,5 +1035,98 @@ mod tests {
             row.detail
         );
         assert_eq!(exit_code(&checks), 0, "Warn never changes the exit code");
+    }
+}
+
+#[cfg(test)]
+mod mcp_tests {
+    use super::tests::{inputs_base, mcp_server};
+    use super::{DoctorInputs, Level, McpServerForCheck, exit_code, mcp_check};
+
+    #[test]
+    fn mcp_check_ok_when_none_configured() {
+        let inputs = DoctorInputs {
+            mcp_servers: Vec::new(),
+            ..inputs_base()
+        };
+        let row = mcp_check(&inputs);
+        assert_eq!(row.level, Level::Ok, "{row:?}");
+        assert_eq!(row.detail, "none configured");
+    }
+
+    #[test]
+    fn mcp_check_ok_for_a_resolvable_command() {
+        let inputs = DoctorInputs {
+            mcp_servers: vec![McpServerForCheck {
+                command: Some("sh".to_string()),
+                ..mcp_server("sh-srv", crate::config::McpTransport::Stdio)
+            }],
+            ..inputs_base()
+        };
+        let row = mcp_check(&inputs);
+        assert_eq!(row.level, Level::Ok, "sh is on PATH: {row:?}");
+        assert_eq!(row.detail, "1 server configured");
+    }
+
+    #[test]
+    fn mcp_check_warns_on_invalid_entries() {
+        let inputs = DoctorInputs {
+            mcp_servers: vec![
+                McpServerForCheck {
+                    problems: vec!["[mcp.servers.nourl] http transport needs a url".to_string()],
+                    ..mcp_server("nourl", crate::config::McpTransport::Http)
+                },
+                mcp_server("fine", crate::config::McpTransport::Stdio),
+            ],
+            ..inputs_base()
+        };
+        let row = mcp_check(&inputs);
+        assert_eq!(row.level, Level::Warn, "{row:?}");
+        assert!(
+            row.detail
+                .contains("nourl: [mcp.servers.nourl] http transport needs a url"),
+            "the warn names the problems: {row:?}"
+        );
+        assert_eq!(exit_code(&[row]), 0, "Warn never changes the exit code");
+    }
+
+    #[test]
+    fn mcp_check_warns_on_a_command_not_on_path() {
+        let inputs = DoctorInputs {
+            mcp_servers: vec![McpServerForCheck {
+                command: Some("de-no-such-cmd-xyz".to_string()),
+                ..mcp_server("missing", crate::config::McpTransport::Stdio)
+            }],
+            ..inputs_base()
+        };
+        let row = mcp_check(&inputs);
+        assert_eq!(row.level, Level::Warn, "{row:?}");
+        assert!(
+            row.detail.contains("missing") && row.detail.contains("de-no-such-cmd-xyz"),
+            "the warn names the server and the command: {row:?}"
+        );
+    }
+
+    #[test]
+    fn mcp_check_warns_on_an_unset_token_variable() {
+        let var = "DE_MCP_DOCTOR_UNSET_TOKEN_XYZ";
+        if std::env::var_os(var).is_some() {
+            panic!("{var} is set in this environment — the test needs it unset");
+        }
+        let inputs = DoctorInputs {
+            mcp_servers: vec![McpServerForCheck {
+                bearer_token_env: Some(var.to_string()),
+                url: Some("https://127.0.0.1:9999/mcp".to_string()),
+                ..mcp_server("remote", crate::config::McpTransport::Http)
+            }],
+            ..inputs_base()
+        };
+        let row = mcp_check(&inputs);
+        assert_eq!(row.level, Level::Warn, "{row:?}");
+        assert!(
+            row.detail.contains(var) && row.detail.contains("may differ"),
+            "the warn names the variable and the daemon's environment: {row:?}"
+        );
+        assert_eq!(exit_code(&[row]), 0, "Warn never changes the exit code");
     }
 }

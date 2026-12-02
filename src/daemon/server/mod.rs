@@ -7,6 +7,7 @@ mod catchup;
 mod chat_presence;
 mod handlers;
 mod ingress;
+mod mcp;
 mod notices;
 mod sessions;
 mod shells;
@@ -163,6 +164,9 @@ where
         }
         Request::ContainerStatus => handle_container_status(tx, config).await?,
         Request::ListSavedSessions => handle_list_saved_sessions(tx).await?,
+        Request::McpList => {
+            mcp::handle_mcp_list(tx, state).await?;
+        }
         Request::ShellList => {
             shells::handle_shell_list(tx, &state.shells).await?;
         }

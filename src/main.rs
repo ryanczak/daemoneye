@@ -105,6 +105,11 @@ enum Commands {
         #[command(subcommand)]
         cmd: SandboxCommands,
     },
+    /// Show the configured MCP servers and their state (M44 04b)
+    Mcp {
+        #[command(subcommand)]
+        cmd: McpCommands,
+    },
     /// Install a NOPASSWD sudoers rule for a script in ~/.daemoneye/scripts/.
     ///
     /// Copies the script to a root-owned path,
@@ -315,6 +320,12 @@ enum SandboxCommands {
 }
 
 #[derive(Subcommand)]
+enum McpCommands {
+    /// List every configured MCP server with its state, transport and tools
+    List,
+}
+
+#[derive(Subcommand)]
 enum SchedCommands {
     /// List all scheduled jobs
     List,
@@ -489,6 +500,9 @@ async fn dispatch_subcommand_group(command: Commands) -> anyhow::Result<()> {
         },
         Commands::Sandbox { cmd } => match cmd {
             SandboxCommands::Status => cli::run_sandbox_status().await?,
+        },
+        Commands::Mcp { cmd } => match cmd {
+            McpCommands::List => cli::run_mcp_list().await?,
         },
         Commands::InstallSudoers { script_name } => scripts::install_sudoers(&script_name)?,
         Commands::Session { cmd } => match cmd {

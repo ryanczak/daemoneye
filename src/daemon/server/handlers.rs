@@ -235,6 +235,7 @@ fn build_daemon_status(
     config: &Config,
     started_at: std::time::Instant,
     spend: &crate::daemon::spend::SpendLedger,
+    mcp: Vec<crate::ipc::McpServerInfo>,
 ) -> Response {
     let uptime_secs = started_at.elapsed().as_secs();
     let pid = std::process::id();
@@ -318,6 +319,7 @@ fn build_daemon_status(
         daemon_cost_cap_usd: config.budget.max_cost_per_day,
         protocol: crate::ipc::PROTOCOL_VERSION,
         version: env!("CARGO_PKG_VERSION").to_string(),
+        mcp,
     })
 }
 
@@ -330,12 +332,13 @@ where
     W: tokio::io::AsyncWriteExt + Unpin,
 {
     let schedule_count = state.schedules.list().len();
+    let mcp = super::mcp::servers_info(&state.mcp);
     let status = tokio::task::spawn_blocking({
         let sessions = state.sessions.clone();
         let config = config.clone();
         let started_at = state.started_at;
         let spend = state.spend.clone();
-        move || build_daemon_status(&sessions, schedule_count, &config, started_at, &spend)
+        move || build_daemon_status(&sessions, schedule_count, &config, started_at, &spend, mcp)
     })
     .await;
     let response = match status {

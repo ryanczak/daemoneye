@@ -310,6 +310,28 @@ pub struct DaemonStatusReport {
     /// The daemon binary's package version (`CARGO_PKG_VERSION`).
     #[serde(default)]
     pub version: String,
+    /// Every configured MCP server's state (M44 04b), one per configured
+    /// name. Defaulted so an older daemon's frame still decodes.
+    #[serde(default)]
+    pub mcp: Vec<McpServerInfo>,
+}
+
+/// One configured MCP server, as `daemoneye mcp list` prints it (M44 04b).
+/// Plain data: `ipc` (L2) cannot name `mcp` (L4).
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct McpServerInfo {
+    /// The `[mcp.servers.<name>]` name.
+    pub name: String,
+    /// `"stdio"` or `"http"`.
+    pub transport: String,
+    /// One of `connected`, `connecting`, `restarting`, `disabled`, `invalid`.
+    pub state: String,
+    /// `pid <n>` (stdio) or `http` when connected; `attempt <n>: <last_error>`
+    /// when restarting; the problems joined with `; ` when invalid; empty
+    /// otherwise. Masked by the daemon before it goes on the wire.
+    pub detail: String,
+    /// The server's tool names; non-empty only when connected.
+    pub tools: Vec<String>,
 }
 
 /// Summary of a saved named session for `/session list`.
@@ -349,6 +371,7 @@ impl Response {
         match self {
             Response::Ok => "Ok",
             Response::SessionCounters { .. } => "SessionCounters",
+            Response::McpServers { .. } => "McpServers",
             Response::ShellList { .. } => "ShellList",
             Response::ShellLogList { .. } => "ShellLogList",
             Response::ShellLog { .. } => "ShellLog",

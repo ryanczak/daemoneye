@@ -41,6 +41,8 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub enum Request {
     /// A simple ping to check if the daemon is alive.
     Ping,
+    /// Every configured MCP server, with its state, transport and tools (M44 04b).
+    McpList,
     /// Every PTY shell the daemon runs, with its state and last command (M23).
     ShellList,
     /// Write raw bytes into one PTY shell (M23) — typing at it, or answering a
@@ -333,6 +335,8 @@ pub fn classify(host: Option<&str>, is_ghost: bool, known_hosts: &[String]) -> C
 pub enum Response {
     /// Acknowledgment of a successful request.
     Ok,
+    /// Every configured MCP server, with its state, transport and tools (M44 04b).
+    McpServers { servers: Vec<McpServerInfo> },
     /// Every PTY shell the daemon runs, with its state and last command (M23).
     ShellList { shells: Vec<ShellInfo> },
     /// The recordings `ShellLogList` matched, newest first and capped at its

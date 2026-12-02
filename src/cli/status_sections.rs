@@ -376,6 +376,33 @@ fn render_limits_and_cost_sections(tw: usize, s: &DaemonStatusReport) {
     }
 }
 
+/// The MCP section (M44 04b): one count line over the server states, then a
+/// detail line per restarting or invalid server. Empty for no servers.
+pub(super) fn mcp_section(s: &[crate::ipc::McpServerInfo]) -> Option<Section> {
+    if s.is_empty() {
+        return None;
+    }
+    let count = |state: &str| s.iter().filter(|m| m.state == state).count();
+    let mut parts: Vec<String> = Vec::new();
+    let mut push = |n: usize, label: &str| {
+        if n > 0 {
+            parts.push(format!("{} {}", c_num(&n.to_string()), label));
+        }
+    };
+    push(count("connected"), "connected");
+    push(count("restarting"), "restarting");
+    push(count("invalid"), "invalid");
+    push(count("disabled"), "disabled");
+    let mut section = Section::new("MCP");
+    section.kv("servers", parts.join(&dsep()));
+    for m in s {
+        if m.state == "restarting" || m.state == "invalid" {
+            section.cont(format!("{}: {}", m.name, m.detail));
+        }
+    }
+    Some(section)
+}
+
 pub(super) async fn query_and_render_sandbox_section(tw: usize) {
     let sbx_conn = connect().await.ok();
     if let Some(stream) = sbx_conn {
@@ -398,6 +425,9 @@ pub(super) async fn render_daemon_status(resp: Response) -> bool {
         return false;
     };
     render_header_and_core_sections(tw, &s);
+    if let Some(section) = mcp_section(&s.mcp) {
+        section.render(tw);
+    }
     render_knowledge_and_ghosts_sections(tw, &s);
     render_agents_and_tooling_sections(tw, &s);
     render_limits_and_cost_sections(tw, &s);
@@ -436,6 +466,124 @@ mod tests {
         assert!(
             other.contains("daemoneye stop"),
             "says how to restart: {other}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod mcp_tests {
+    use super::*;
+
+    fn server(name: &str, state: &str, detail: &str) -> crate::ipc::McpServerInfo {
+        crate::ipc::McpServerInfo {
+            name: name.to_string(),
+            transport: "stdio".to_string(),
+            state: state.to_string(),
+            detail: detail.to_string(),
+            tools: Vec::new(),
+        }
+    }
+
+    fn plain(s: &str) -> String {
+        let mut out = String::new();
+        let mut chars = s.chars();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' {
+                for c in chars.by_ref() {
+                    if c == 'm' {
+                        break;
+                    }
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn status_mcp_line_counts_by_state() {
+        let s = vec![
+            server("a", "connected", "pid 1"),
+            server("b", "connected", "http"),
+            server("c", "restarting", "attempt 3: connect timed out after 120s"),
+            server("d", "invalid", "[mcp.servers.d] http transport needs a url"),
+            server("e", "disabled", ""),
+        ];
+        let section = mcp_section(&s).expect("a non-empty list renders a section");
+        let kv_values = |key: &str| -> Vec<String> {
+            section
+                .rows
+                .iter()
+                .filter_map(|r| match r {
+                    Row::KV(k, v) if k == key => Some(v.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let servers = &plain(&kv_values("servers")[0]);
+        assert!(
+            servers.contains("2 connected"),
+            "the count line counts each state: {servers}"
+        );
+        assert!(
+            servers.contains("1 restarting") && servers.contains("1 invalid"),
+            "the count line counts restarting and invalid: {servers}"
+        );
+        assert!(
+            servers.contains("1 disabled"),
+            "the count line counts disabled: {servers}"
+        );
+        assert!(!servers.contains("0 "), "no zero counts appear: {servers}");
+        let conts: Vec<&String> = section
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Cont(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            conts.len(),
+            2,
+            "one detail line per restarting or invalid server: {conts:?}"
+        );
+        assert!(conts[0].contains("c: attempt 3"));
+        assert!(conts[1].contains("d: [mcp.servers.d]"));
+    }
+
+    #[test]
+    fn status_mcp_line_leaves_out_zero_counts() {
+        let s = vec![server("a", "connected", "pid 1")];
+        let section = mcp_section(&s).expect("a non-empty list renders a section");
+        let servers = section
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::KV(k, _) if k == "servers" => Some(r.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let Row::KV(_, text) = &servers[0] else {
+            panic!("expected a KV row");
+        };
+        let text = plain(text);
+        assert!(
+            text.contains("1 connected"),
+            "no zero counts appear: {text}"
+        );
+        assert!(!text.contains("0 "), "no zero counts appear: {text}");
+        assert!(
+            !section.rows.iter().any(|r| matches!(r, Row::Cont(_))),
+            "no detail lines without a restarting or invalid server"
+        );
+    }
+
+    #[test]
+    fn status_mcp_line_renders_nothing_when_empty() {
+        assert!(
+            mcp_section(&[]).is_none(),
+            "an empty list renders no section"
         );
     }
 }

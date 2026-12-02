@@ -916,6 +916,7 @@ fn daemon_status_fixture() -> Response {
         daemon_cost_cap_usd: 5.0,
         protocol: crate::ipc::PROTOCOL_VERSION,
         version: "0.1.0".to_string(),
+        mcp: Vec::new(),
     })
 }
 
@@ -1528,5 +1529,91 @@ fn credential_response_wire_bytes_are_unchanged() {
             assert_eq!(credential, "pw");
         }
         _ => panic!("wrong variant"),
+    }
+}
+
+// ── MCP list (M44 phase-04b) ─────────────────────────────────────────────
+
+/// `Request::McpList` and `Response::McpServers` survive the wire, with one
+/// server of each state in the payload.
+#[test]
+fn ipc_mcp_list_round_trips() {
+    match roundtrip_req(&Request::McpList) {
+        Request::McpList => {}
+        other => panic!("wrong variant: {other:?}"),
+    }
+
+    let servers = vec![
+        crate::ipc::McpServerInfo {
+            name: "rexymcp".to_string(),
+            transport: "stdio".to_string(),
+            state: "connected".to_string(),
+            detail: "pid 4242".to_string(),
+            tools: vec!["search".to_string(), "fetch".to_string()],
+        },
+        crate::ipc::McpServerInfo {
+            name: "starting".to_string(),
+            transport: "stdio".to_string(),
+            state: "connecting".to_string(),
+            detail: String::new(),
+            tools: Vec::new(),
+        },
+        crate::ipc::McpServerInfo {
+            name: "flaky".to_string(),
+            transport: "stdio".to_string(),
+            state: "restarting".to_string(),
+            detail: "attempt 3: connect timed out after 120s".to_string(),
+            tools: Vec::new(),
+        },
+        crate::ipc::McpServerInfo {
+            name: "off".to_string(),
+            transport: "http".to_string(),
+            state: "disabled".to_string(),
+            detail: String::new(),
+            tools: Vec::new(),
+        },
+        crate::ipc::McpServerInfo {
+            name: "bad".to_string(),
+            transport: "http".to_string(),
+            state: "invalid".to_string(),
+            detail: "[mcp.servers.bad] http transport needs a url".to_string(),
+            tools: Vec::new(),
+        },
+    ];
+    let resp = Response::McpServers {
+        servers: servers.clone(),
+    };
+    match roundtrip_resp(&resp) {
+        Response::McpServers { servers: got } => {
+            assert_eq!(got, servers, "every server row survives the wire");
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+}
+
+/// A `DaemonStatusReport` from a daemon older than the `mcp` field still
+/// decodes: the `#[serde(default)]` reads it as an empty list.
+#[test]
+fn daemon_status_without_mcp_field_reads_empty() {
+    let mut fixture = daemon_status_fixture();
+    let Response::DaemonStatus(ref mut report) = fixture else {
+        panic!("wrong variant");
+    };
+    report.mcp.clear();
+    let mut value = serde_json::to_value(&fixture).expect("the fixture serializes");
+    value["DaemonStatus"]
+        .as_object_mut()
+        .expect("an object")
+        .remove("mcp");
+    let decoded: Response = serde_json::from_value(value).expect("an older frame decodes");
+    match decoded {
+        Response::DaemonStatus(report) => {
+            assert!(
+                report.mcp.is_empty(),
+                "a missing mcp key reads as an empty list: {:?}",
+                report.mcp
+            );
+        }
+        other => panic!("wrong variant: {other:?}"),
     }
 }

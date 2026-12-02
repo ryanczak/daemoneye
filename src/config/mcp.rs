@@ -16,16 +16,17 @@ pub struct McpConfig {
 }
 
 /// How the client reaches an MCP server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum McpTransport {
+    #[default]
     Stdio,
     Http,
 }
 
 /// One `[mcp.servers.<name>]` entry. `deny_unknown_fields` refuses a typo'd
 /// key at load, naming it — the same choice as `RouteConfig` in types.rs.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct McpServerEntry {
     pub transport: McpTransport,

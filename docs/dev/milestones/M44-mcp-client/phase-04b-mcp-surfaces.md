@@ -1,7 +1,7 @@
 # Phase 04b — mcp-surfaces: `daemoneye mcp list`, a status line and a doctor row
 
 **Milestone:** M44 — MCP client
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-01
 **Depends on:** phase 04a (done)
 **Estimated diff:** about +400 lines
@@ -248,3 +248,44 @@ Update Log **before** you edit it.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-01 23:20 (started)
+
+Phase started: status flipped `todo → in-progress` (this doc) and the
+milestone README's 04b row updated to match.
+
+**Task list (Spec § 1, Break down):**
+
+1. IPC wire: add `McpServerInfo` to `src/ipc_types.rs`, `Request::McpList`
+   and `Response::McpServers` in `src/ipc.rs`, the `kind()` arm, and test
+   `ipc_mcp_list_round_trips` (in `src/ipc_tests.rs`) covering one server
+   per state and a `DaemonStatusReport` without `mcp` defaulting empty.
+2. Daemon handler: new `src/daemon/server/mcp.rs` with
+   `handle_mcp_list` + pure `server_info(&McpServerStatus) -> McpServerInfo`
+   (details through `crate::ai::mask_sensitive`), declared in
+   `src/daemon/server/mod.rs` and routed beside `Request::ShellList`;
+   tests `mcp_list_reports_disabled_and_invalid_servers` (a `#[tokio::test]`
+   — `reconcile` spawns) and `server_info_maps_every_state`.
+3. CLI: `Mcp`/`McpCommands::List` in `src/main.rs`, routed in
+   `dispatch_subcommand_group`; new `src/cli/commands/mcp.rs` with
+   `run_mcp_list()` (via `request_once`) and the pure `render_mcp_list`;
+   declared/re-exported in `src/cli/commands/mod.rs`; tests
+   `render_mcp_list_shows_state_transport_and_tools` and
+   `render_mcp_list_says_none_configured`.
+4. Status: `DaemonStatusReport.mcp` (`#[serde(default)]`), filled in
+   `build_daemon_status`, rendered in `src/cli/status_sections.rs` as a
+   pure fn; test `status_mcp_line_counts_by_state` (zero counts left out,
+   empty list renders nothing).
+5. Doctor: `mcp` row after `hosts` (`DoctorInputs` field, `gather()`,
+   pure `mcp_check`, small PATH search, no new crate); tests
+   `mcp_check_ok_when_none_configured`, `mcp_check_warns_on_invalid_entries`,
+   `mcp_check_warns_on_a_command_not_on_path`,
+   `mcp_check_warns_on_an_unset_token_variable`,
+   `mcp_check_ok_for_a_resolvable_command`; `doctor_orders_the_checks`
+   updated.
+6. Docs: `CLAUDE.md` (Key files row for `src/cli/commands/mcp.rs`,
+   `McpList` in the `src/ipc.rs` row, `mcp` in the doctor row),
+   `README.md` (`daemoneye mcp list` command row, doctor mention),
+   `docs/dev/NEXT.md`.
+7. Evidence: the four gates, the `mcp list` E2E run, and the
+   `(evidence)` Update Log entry.
