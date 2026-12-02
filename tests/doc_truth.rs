@@ -600,16 +600,8 @@ fn struct_fields(body: &str) -> Vec<String> {
     body.lines()
         .filter_map(|l| l.trim().strip_prefix("pub "))
         .filter_map(|rest| rest.split(':').next())
-        .map(|n| {
-            n.trim()
-                .trim_end_matches('{')
-                .trim_start_matches("struct ")
-                .trim()
-                .to_string()
-        })
-        .filter(|n| {
-            !n.is_empty() && !n.contains('{') && !n.contains('}') && !n.ends_with("Entry {")
-        })
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
         .collect()
 }
 
@@ -1181,17 +1173,10 @@ fn expected_reference_keys(src: &str) -> Vec<String> {
             // `<tool>`-style row; everything else is one plain dotted key.
             let is_map_of_tables = matches!(
                 (section.as_str(), field.as_str()),
-                ("models", _) | ("hosts", _) | ("mcp", "servers")
+                ("models", _) | ("hosts", _)
             );
             let is_scalar_map = section == "limits" && field == "per_tool";
-            if section == "mcp.servers" {
-                // `mcp.servers` is a map of `McpServerEntry` tables; the
-                // memory spells it `[mcp.servers.<name>]`, so the rows are
-                // `mcp.servers.<name>.<field>`.
-                for entry_field in &fields {
-                    out.push(format!("mcp.servers.<name>.{entry_field}"));
-                }
-            } else if is_map_of_tables {
+            if is_map_of_tables || section == "mcp.servers" {
                 out.push(format!("{section}.<name>.{field}"));
             } else if is_scalar_map {
                 out.push(format!("{section}.{field}.<tool>"));

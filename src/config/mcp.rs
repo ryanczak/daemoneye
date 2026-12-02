@@ -330,6 +330,43 @@ mod tests {
         );
     }
 
+    /// The transport-exclusive keys and the empty names: each entry carries
+    /// exactly one fault, so each rule has a test that goes red without it.
+    #[test]
+    fn validate_mcp_reports_transport_exclusive_and_empty_fields() {
+        let cfg: Config = toml::from_str(
+            "[mcp.servers.stdiohdr]\ntransport = \"stdio\"\ncommand = \"x\"\nheaders = { X-A = \"y\" }\n\
+             [mcp.servers.stdiobearer]\ntransport = \"stdio\"\ncommand = \"x\"\nbearer_token_env = \"T\"\n\
+             [mcp.servers.httpargs]\ntransport = \"http\"\nurl = \"http://x\"\nargs = [\"a\"]\n\
+             [mcp.servers.httpenv]\ntransport = \"http\"\nurl = \"http://x\"\nenv = { A = \"b\" }\n\
+             [mcp.servers.httppass]\ntransport = \"http\"\nurl = \"http://x\"\nenv_passthrough = [\"A\"]\n\
+             [mcp.servers.httpcwd]\ntransport = \"http\"\nurl = \"http://x\"\ncwd = \"/abs\"\n\
+             [mcp.servers.emptybearer]\ntransport = \"http\"\nurl = \"http://x\"\nbearer_token_env = \" \"\n\
+             [mcp.servers.emptypass]\ntransport = \"stdio\"\ncommand = \"x\"\nenv_passthrough = [\"\"]\n",
+        )
+        .expect("every entry parses; validation is separate");
+
+        let problems = cfg.validate_mcp();
+        for key in [
+            "stdiohdr",
+            "stdiobearer",
+            "httpargs",
+            "httpenv",
+            "httppass",
+            "httpcwd",
+            "emptybearer",
+            "emptypass",
+        ] {
+            let tag = format!("[mcp.servers.{key}]");
+            let hits = problems.iter().filter(|p| p.contains(&tag)).count();
+            assert_eq!(
+                hits, 1,
+                "exactly one problem must name {tag}, got: {problems:#?}"
+            );
+        }
+        assert_eq!(problems.len(), 8, "one problem per fault: {problems:#?}");
+    }
+
     #[test]
     fn validate_mcp_is_silent_on_clean_entries() {
         let cfg: Config = toml::from_str(

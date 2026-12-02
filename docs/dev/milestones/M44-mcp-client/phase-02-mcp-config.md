@@ -1,7 +1,7 @@
 # Phase 02 — mcp-config: `[mcp.servers.<name>]` parsed, validated, documented and reloaded
 
 **Milestone:** M44 — MCP client
-**Status:** in-progress (bounced 2026-12-01 — [bug-02-1](bugs/bug-02-1.md))
+**Status:** done
 **Drafted:** 2026-12-01
 **Depends on:** phase 01 (done)
 **Estimated diff:** about +450 lines, mostly new
@@ -632,3 +632,74 @@ Mutation probes:
 - evidence not captured from the final tree.
 
 The acceptance criteria above carry the outstanding work.
+
+### Update — 2026-12-01 (evidence, bug-02-1 — architect takeover)
+
+This is a small, test-only bounce, so the architect took it over.
+
+**Changes:**
+- **`src/config/mcp.rs`:** a new test, `validate_mcp_reports_transport_exclusive_and_empty_fields`. It has eight entries, each with exactly one fault, and covers the eight rules that had no test.
+- **`tests/doc_truth.rs`:** `struct_fields` is restored byte for byte to `fac0c274`.
+- **`tests/doc_truth.rs`, `expected_reference_keys`:** the dead `("mcp", "servers")` arm is gone. The `mcp.servers` section now goes through the `<name>` map-of-tables push, once per field, where it used to loop over every field inside the per-field loop. The executor's new `//` comment is gone.
+
+**The eight rules, mutated one at a time** (each condition set to `false`, `cargo test --lib config::mcp` run, the file then restored):
+```
+stdio-headers: test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 3312 filtered out; finished in 0.00s
+stdio-bearer: test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 3312 filtered out; finished in 0.00s
+http-args: test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 3312 filtered out; finished in 0.00s
+http-env: test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 3312 filtered out; finished in 0.00s
+http-passthrough: test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 3312 filtered out; finished in 0.00s
+http-cwd: test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 3312 filtered out; finished in 0.00s
+empty-bearer: test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 3312 filtered out; finished in 0.00s
+empty-pass: test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 3312 filtered out; finished in 0.00s
+```
+The red for the http `env` branch, from the captured file:
+```
+thread 'config::mcp::tests::validate_mcp_reports_transport_exclusive_and_empty_fields' (558977) panicked at src/config/mcp.rs:362:13:
+assertion `left == right` failed: exactly one problem must name [mcp.servers.httpenv], got: [
+    "[mcp.servers.emptybearer] bearer_token_env is empty — name the environment variable holding the bearer token, or unset it.",
+    "[mcp.servers.emptypass] every env_passthrough name must be non-empty.",
+    "[mcp.servers.httpargs] http transport must not set args — args are for the stdio transport.",
+```
+
+**Fact 8 mutations** (each file restored afterwards):
+- With the memory row `mcp.servers.<name>.auto_approve` deleted, `grep -c '"mcp.servers.<name>.auto_approve",'` printed `1`:
+```
+    config_reference_documents_every_config_field
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+```
+- With the template line `# auto_approve = …` deleted:
+```
+    "[mcp.servers] auto_approve",
+    seeded_config_template_documents_every_config_field
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+```
+
+**Greps:**
+- `grep -n '("mcp", "servers")' tests/doc_truth.rs` printed nothing.
+- The `struct_fields` diff against `fac0c274` printed nothing.
+- The new-`//`-comment count is `0`.
+
+**Gates, on the final tree** (output captured to files):
+```
+fmt exit=0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.99s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.39s
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3307 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 143.97s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.44s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.21s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.44s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.68s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.80s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+The test gate was captured before the `cargo fmt` re-wrap of one assert. Afterwards, `fmt --check` exited 0, clippy was clean, and `config::mcp` showed 5 passed.
+
+### Update — 2026-12-01 (done — architect takeover of bug-02-1)
+
+The status is now `done`, and bug-02-1 is fixed.
