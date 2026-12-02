@@ -1,7 +1,7 @@
 # Phase 06c — mcp-call-cancel: a run cancel cancels an in-flight MCP call
 
 **Milestone:** M44 — MCP client
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-02
 **Depends on:** phase 06a (done), phase 06b (done)
 **Estimated diff:** about +150 lines
@@ -319,3 +319,144 @@ test exit: 0
 Lib 3366 (was 3365 — +1 for test 1), mcp_client 29 (was 28), integration
 45 / isolation 14 / layering 13 unchanged. No flakes appeared in this run,
 so no re-runs were needed.
+
+### Update — 2026-12-02 12:42 (complete, server-authored)
+
+**Summary:** Phase 06c is implemented and committed. The run's `RunCancelSignal` now reaches the executor: `SessionCtx` gained `cancel: Option<&'a RunCancelSignal>` (still `Copy`) with a `with_cancel` builder; `run_conversation_loop` threads the signal through `handle_chat_done_event` → `execute_chat_tool_batch`, and `do_ghost_turn` threads it through `execute_ghost_tool_batch`; `dispatch_mcp` gained `cancel_future`, which clones the signal (Fact 6 gotcha) and awaits `cancelled()` — or `pending()` when no signal — and `dispatch` passes it to `conn.call` in place of the bare `std::future::pending()`. A cancelled call yields `McpCallOutcome::Cancelled` (`MCP tool <name> was cancelled`, event outcome `cancelled`) and the fixture server's `notifications/cancelled` mark appears.
+
+**End-to-end verification:** test 1 (`cancel_future_follows_the_run_signal`, lib) and test 2 (`a_run_cancel_cancels_an_in_flight_mcp_call`, `tests/mcp_client.rs`) pass — lib 3366 (+1), mcp_client 29 (was 28), integration 45 / isolation 14 / layering 13 unchanged. The mutation (ignore the argument, always `pending`) turned test 1 red, then it was restored green. Acceptance greps match: exactly one `with_cancel` line per helper file, and no `std::future::pending()` inside `fn dispatch`. All four gates ran clean, once each, captured to files and pasted in the `(evidence)` Update Log entry. Two commits (`af1f3039` feat, `4ae96c8e` docs pointer); working tree clean; phase doc left at `in-progress`.
+
+**Notes for review**
+
+- **Files outside the closed list:** `resolve_ghost_client` was extracted in `src/daemon/ghost/turn_helpers.rs` (and its call in `turn.rs` collapsed) because threading `cancel` pushed `do_ghost_turn` to 156 lines, failing `hygiene::functions_fit_the_cap` — pure extraction, no behaviour change; noted in the phase doc's e2e entry. All other file additions were `cancel: None,` literals the compiler demanded (the phase's grep list undercounted; `git log -1 --stat` shows them).
+- The mutation was exercised with the real test, pasted red, and restored; test 1 uses paused tokio time, so the 50 ms/1 s/100 ms bounds are virtual-time deterministic.
+- `cancel_future` returns `impl Future + use<>` per spec; the signal is cloned into the `async move` block because `cancelled` takes `&mut self`.
+- CLAUDE.md's `dispatch_mcp.rs` executor-families cell now says a run cancel (chat or ghost) cancels the call through `SessionCtx.cancel`; the milestone README 06c row and `docs/dev/NEXT.md` were also updated.
+- No flakes appeared in the gate run, so no re-runs were made.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+TEST
+lowlist ... ok
+test every_allowlisted_edge_is_still_a_violation ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.71s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.94s
+
+test connects_and_lists_every_tool_across_pages ... ok
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.82s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-345db69f0311d59c)
+kill: (1392983): No such process
+kill: (-1393668): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-4de7bf042cce9273)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-c301f1a4c79bef7b)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-fcfb8d6393f16386)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-60e2cbb75e4bb809)
+     Running tests/integration.rs (target/debug/deps/integration-4f566e713aec3be9)
+     Running tests/isolation.rs (target/debug/deps/isolation-b44374d4bfb7cb56)
+     Running tests/layering.rs (target/debug/deps/layering-cc9b9d0effc09dac)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-a2359718c9df3d20)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-29207b6524a51070)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-886fd49a22810bb9)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +1 -1
+- `docs/dev/NEXT.md` — +1 -1
+- `docs/dev/milestones/M44-mcp-client/README.md` — +1 -1
+- `docs/dev/milestones/M44-mcp-client/phase-06c-mcp-call-cancel.md` — +120 -1
+- `src/daemon/executor/dispatch_files.rs` — +1 -0
+- `src/daemon/executor/dispatch_foreground.rs` — +1 -0
+- `src/daemon/executor/dispatch_mcp.rs` — +61 -1
+- `src/daemon/executor/dispatch_open_shell.rs` — +1 -0
+- `src/daemon/executor/dispatch_send_input.rs` — +3 -0
+- `src/daemon/executor/ghost_exec.rs` — +2 -0
+- `src/daemon/executor/mod.rs` — +3 -0
+- `src/daemon/executor/route.rs` — +9 -0
+- `src/daemon/ghost/turn.rs` — +13 -20
+- `src/daemon/ghost/turn_helpers.rs` — +28 -1
+- `src/daemon/stream/conversation.rs` — +1 -0
+- `src/daemon/stream/conversation_helpers.rs` — +5 -2
+- `tests/mcp_client.rs` — +32 -0
+
+**Commit:** 4ae96c8e3d912814e25bbd596db2bac2e0c05175
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
