@@ -4,7 +4,7 @@
 MCP server; neither is scoped against the 2.16.0 tree yet.
 M44 MCP client
 ([`README.md`](milestones/M44-mcp-client/README.md)) closed 2026-12-02 as
-`2.16.0`. It is not pushed yet.
+`2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
 **Active phase:** none (milestone boundary).
