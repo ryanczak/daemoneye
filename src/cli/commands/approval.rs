@@ -68,6 +68,10 @@ pub(super) struct SessionApproval {
     pub(super) hosts_regular: HashSet<String>,
     /// Sudo commands auto-approved for a named remote host.
     pub(super) hosts_sudo: HashSet<String>,
+    /// MCP tools auto-approved for the rest of this session via `A` (M44 06b).
+    /// Keyed `"<server>/<tool>"` so a grant on one server's tool never
+    /// covers another server's tool of the same name.
+    pub(super) mcp_tools: HashSet<String>,
 }
 
 impl Default for SessionApproval {
@@ -87,11 +91,16 @@ impl Default for SessionApproval {
             deletes: false,
             hosts_regular: HashSet::new(),
             hosts_sudo: HashSet::new(),
+            mcp_tools: HashSet::new(),
         }
     }
 }
 
 impl SessionApproval {
+    /// The session-grant key for one MCP tool: `"<server>/<tool>"`.
+    pub(super) fn mcp_key(server: &str, tool: &str) -> String {
+        format!("{server}/{tool}")
+    }
     /// Build initial approval state from `config.toml [approvals]` settings.
     /// Called once at session start (chat/ask entry). Never re-derive this
     /// mid-session: runtime state (`/approvals`, prompt answers) must win —
@@ -649,6 +658,7 @@ mod tests {
             deletes: false,
             hosts_regular: HashSet::new(),
             hosts_sudo: HashSet::new(),
+            mcp_tools: HashSet::new(),
         };
         assert!(!a.regular);
         assert!(!a.sudo);
@@ -1384,5 +1394,33 @@ mod tests {
             Response::ScriptDeletePrompt { agent, .. } => assert!(!agent),
             _ => panic!("wrong variant"),
         }
+    }
+
+    // ── MCP session grants (M44 06b) ────────────────────────────────────────
+
+    #[test]
+    fn an_mcp_session_grant_is_per_server_and_tool() {
+        assert_eq!(SessionApproval::mcp_key("srv", "echo"), "srv/echo");
+        let mut a = SessionApproval::default();
+        assert!(
+            a.mcp_tools.is_empty(),
+            "a default SessionApproval holds no MCP grant"
+        );
+        a.mcp_tools.insert(SessionApproval::mcp_key("srv", "echo"));
+        assert!(
+            a.mcp_tools
+                .contains(&SessionApproval::mcp_key("srv", "echo")),
+            "the granted key is held"
+        );
+        assert!(
+            !a.mcp_tools
+                .contains(&SessionApproval::mcp_key("srv", "fail")),
+            "srv/echo does not cover srv/fail"
+        );
+        assert!(
+            !a.mcp_tools
+                .contains(&SessionApproval::mcp_key("other", "echo")),
+            "srv/echo does not cover other/echo"
+        );
     }
 }

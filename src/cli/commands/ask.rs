@@ -102,6 +102,11 @@ fn auto_deny_raw_prompt(msg: &Response) -> Option<Request> {
             approved: false,
             user_message: None,
         }),
+        Response::McpCallPrompt { id, .. } => Some(Request::McpCallResponse {
+            id: id.clone(),
+            approved: false,
+            user_message: None,
+        }),
         Response::RunbookDeletePrompt { id, .. } => Some(Request::RunbookDeleteResponse {
             id: id.clone(),
             approved: false,
@@ -162,4 +167,32 @@ async fn run_ask_raw(query: String) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_mode_denies_an_mcp_call_prompt() {
+        let reply = auto_deny_raw_prompt(&Response::McpCallPrompt {
+            id: "mcp-7".to_string(),
+            server: "srv".to_string(),
+            tool: "echo".to_string(),
+            arguments: "{}".to_string(),
+            read_only_hint: None,
+            destructive_hint: None,
+        });
+        let Some(Request::McpCallResponse {
+            id,
+            approved,
+            user_message,
+        }) = reply
+        else {
+            panic!("raw mode must answer an McpCallPrompt, got {reply:?}");
+        };
+        assert_eq!(id, "mcp-7", "the reply carries the prompt's id");
+        assert!(!approved, "raw mode denies");
+        assert!(user_message.is_none(), "no user_message");
+    }
 }

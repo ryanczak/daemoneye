@@ -228,7 +228,59 @@ async fn handle_script_or_schedule_prompt(
             .await;
             send_request(tx, Request::GhostSpawnResponse { id, approved }).await?;
         }
+        Response::McpCallPrompt { .. } => {
+            handle_mcp_call_prompt(msg, tx, renderer, stdin, sb, approval, status).await?;
+        }
         _ => {}
+    }
+    status.reply();
+    sb.prompt_answered();
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_mcp_call_prompt(
+    msg: Response,
+    tx: &mut OwnedWriteHalf,
+    renderer: &mut RatatuiRendererStdout,
+    stdin: &AsyncStdin,
+    sb: &mut crate::cli::status_bar::StatusModel,
+    approval: &mut SessionApproval,
+    status: &crate::cli::program_status_emit::Emitter,
+) -> Result<()> {
+    status.blocked(crate::shell::program_status::Kind::Permission);
+    sb.grants = approval.summary();
+    sb.prompt_opened();
+    if let Response::McpCallPrompt {
+        id,
+        server,
+        tool,
+        arguments,
+        read_only_hint,
+        destructive_hint,
+    } = msg
+    {
+        let (approved, user_message) = prompt_mcp_call_ratatui(
+            renderer,
+            stdin,
+            sb,
+            approval,
+            &server,
+            &tool,
+            &arguments,
+            read_only_hint,
+            destructive_hint,
+        )
+        .await;
+        send_request(
+            tx,
+            Request::McpCallResponse {
+                id,
+                approved,
+                user_message,
+            },
+        )
+        .await?;
     }
     status.reply();
     sb.prompt_answered();
@@ -486,9 +538,14 @@ async fn handle_stream_frame(
         Response::ScriptDeletePrompt { .. }
         | Response::ScriptWritePrompt { .. }
         | Response::ScheduleWritePrompt { .. }
+        | Response::ScheduleRemovePrompt { .. }
         | Response::GhostSpawnPrompt { .. } => {
             handle_script_or_schedule_prompt(msg, tx, renderer, stdin, sb, approval, status)
                 .await?;
+            Ok(false)
+        }
+        Response::McpCallPrompt { .. } => {
+            handle_mcp_call_prompt(msg, tx, renderer, stdin, sb, approval, status).await?;
             Ok(false)
         }
         Response::RunbookWritePrompt { .. }

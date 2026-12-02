@@ -326,6 +326,12 @@ async fn select_stream(
 mod prompts;
 use prompts::*;
 
+#[path = "stream_prompts_mcp.rs"]
+mod prompts_mcp;
+pub(super) use prompts_mcp::prompt_mcp_call_ratatui;
+#[allow(unused_imports)]
+use prompts_mcp::*;
+
 /// Text typed while a turn streams, kept for the turn's end (M32 #18).
 ///
 /// `select_stream` feeds every key here before `key_outcome` and the

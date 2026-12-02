@@ -155,7 +155,7 @@ async fn read_key_by(deadline: tokio::time::Instant, stdin: &AsyncStdin) -> Opti
 /// wait: past it the function returns `None` (F7) so the caller commits the
 /// timeout and its denial reaches a daemon still waiting, and the next line
 /// typed never fails `Broken pipe`.
-async fn read_approval_input(
+pub(super) async fn read_approval_input(
     renderer: &mut crate::cli::render_ratatui::RatatuiRendererStdout,
     stdin: &AsyncStdin,
     prompt_text: &str,

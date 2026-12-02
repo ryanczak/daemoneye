@@ -1,7 +1,7 @@
 # Phase 06b — mcp-call-client: the chat client answers an MCP call prompt
 
 **Milestone:** M44 — MCP client
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-02
 **Depends on:** phase 06a (done)
 **Estimated diff:** about +300 lines
@@ -201,3 +201,107 @@ Update Log **before** you edit it.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-02 11:26 (started)
+
+Work has begun on phase 06b.
+
+**Task breakdown (Spec task 1):**
+1. Create `src/cli/commands/stream_prompts_mcp.rs` with the pure
+   `mcp_prompt_lines` + test 1 (`mcp_prompt_lines_name_the_tool_server_and_hints`),
+   and declare `#[path = "stream_prompts_mcp.rs"] mod prompts_mcp;` in
+   `stream.rs`. Make test 1 pass.
+2. `approval.rs`: add `mcp_tools: HashSet<String>`, `mcp_key`,
+   and test 2 (`an_mcp_session_grant_is_per_server_and_tool`).
+3. `stream_prompts.rs`: make `read_approval_input` `pub(super)` (nothing
+   else), then write `prompt_mcp_call_ratatui` in `stream_prompts_mcp.rs`.
+4. `stream_ask.rs`: add the `Response::McpCallPrompt` arm +
+   `handle_mcp_call_prompt`.
+5. `ask.rs`: add the `auto_deny_raw_prompt` arm + test 3
+   (`raw_mode_denies_an_mcp_call_prompt`).
+6. `CLAUDE.md`: add `stream_prompts_mcp.rs` to the stream_ask/stream_prompts row.
+7. Mutation check on the session grant lookup; the four gates; evidence entry.
+
+### Update — 2026-12-02 (evidence)
+
+**Tests 1–3** (each run by exact name):
+
+```
+test cli::commands::stream::prompts_mcp::tests::mcp_prompt_lines_name_the_tool_server_and_hints ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3374 filtered out; finished in 0.00s
+test cli::commands::approval::tests::an_mcp_session_grant_is_per_server_and_tool ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3374 filtered out; finished in 0.00s
+test cli::commands::ask::tests::raw_mode_denies_an_mcp_call_prompt ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3374 filtered out; finished in 0.00s
+```
+
+**Mutation.** `mcp_auto_approved` was changed to look up `tool` alone
+(`let _ = server; approval.mcp_tools.contains(tool)`). The added test
+`the_session_grant_check_uses_the_server_and_tool_key` went red:
+
+```
+thread 'cli::commands::stream::prompts_mcp::tests::the_session_grant_check_uses_the_server_and_tool_key' panicked at src/cli/commands/stream_prompts_mcp.rs:154:9:
+the granted server/tool key approves
+```
+
+Restored to `mcp_key(server, tool)`; the test is green again (`test result:
+ok. 1 passed; ... 3374 filtered out`). The check is a pure fn
+(`mcp_auto_approved(approval, server, tool) -> bool`), reachable without a
+terminal, per the criterion's fallback.
+
+**`cargo test --test hygiene`**:
+
+```
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.48s
+```
+
+`git diff --stat HEAD -- tests/hygiene_allowlist.txt` prints nothing
+(allowlist untouched). The phase's new MCP arm went into its own
+`handle_mcp_call_prompt` so `handle_script_or_schedule_prompt` stays within
+the 150-line fn cap.
+
+**Gate 1 — `cargo fmt --all -- --check`** (exit 0, no output).
+
+**Gate 2 — `cargo build`**:
+
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.14s
+exit:0
+```
+
+**Gate 3 — `cargo clippy --all-targets --all-features -- -D warnings`**:
+
+```
+    Checking daemoneye v2.15.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.22s
+exit:0
+```
+
+**Gate 4 — `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`**:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3365 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 144.19s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.51s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.53s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.71s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.90s
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+exit:0
+```
+
+No flakes surfaced (the two known root-edit flakes did not appear; nothing was
+re-run). Integration 45, isolation 14, layering 13, mcp_client 28 — all
+unchanged, per the Counts. The lib total is 3365 passed (grew by the three
+spec tests plus the mutation test).
+
+**Literal check.** `grep -c McpCallPrompt` finds the wire variant and both
+client handlers: `src/ipc.rs` 1, `src/cli/commands/ask.rs` 3,
+`src/cli/commands/stream_ask.rs` 3; `McpCallResponse` is sent with the
+prompt's `id`, `approved` and `user_message` in both.
