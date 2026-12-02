@@ -9,7 +9,9 @@ M43 Architecture & debt
 `2.15.0`, pushed 2026-12-01.
 M42 Performance & concurrency closed 2026-11-29 as `2.14.0`, pushed.
 
-**Active phase:** M44 phase 01, layering-unlayered — not yet drafted (see the milestone README's 01 row).
+**Active phase:** M44 phase 01, layering-unlayered
+([`phase-01-layering-unlayered.md`](milestones/M44-mcp-client/phase-01-layering-unlayered.md)),
+todo.
 Phase 09g, webhook-under-daemon
 ([`phase-09g-webhook-under-daemon.md`](milestones/M43-architecture/phase-09g-webhook-under-daemon.md)),
 is done (approved_first_try).
