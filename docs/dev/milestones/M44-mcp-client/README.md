@@ -129,7 +129,7 @@ the approval gate), and ledger row A10.
 | 05b | [mcp-tool-catalog](phase-05b-mcp-tool-catalog.md) — the daemon builds the dynamic list from the supervisor: name mangling `mcp__<server>__<tool>` (charset, 64-char cap, collision refusal), `load_tools("mcp:<server>")`, `always_load` | — | done        |
 | 06a | [mcp-call](phase-06a-mcp-call.md) — the daemon runs an `mcp__…` call: catalog resolve, live connection, chat approval prompt (`McpCallPrompt`) unless `auto_approve`, ghost allow-list by exact name, the entry's timeout under keepalive, result text masked + capped, an `mcp_call` event; policy and `ToolStarted` use the wire name; ghosts see allowed MCP tools; userinfo-URL masking | — | done |
 | 06b | [mcp-call-client](phase-06b-mcp-call-client.md) — the chat client renders `McpCallPrompt` (Y / A / N / typed message), session-approves per tool, `--raw` auto-denies | [bug-06b-1](bugs/bug-06b-1.md) | done |
-| 06c | mcp-call-cancel — the turn's `RunCancelSignal` reaches the executor; a turn cancel cancels an in-flight MCP call (exit criterion: the server gets `notifications/cancelled`) | — | todo |
+| 06c | [mcp-call-cancel](phase-06c-mcp-call-cancel.md) — the turn's `RunCancelSignal` reaches the executor; a turn cancel cancels an in-flight MCP call (exit criterion: the server gets `notifications/cancelled`) | — | todo |
 | 07 | mcp-docs-live — sre.toml, README, CLAUDE.md, architecture.md (PE-approved text); the live rexyMCP check | — | todo |
 
 Drafted one at a time. 03, 05 and 06 are the large ones and are likely
