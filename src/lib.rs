@@ -13,6 +13,7 @@ pub mod events;
 pub mod host;
 pub mod instance;
 pub mod ipc;
+pub mod mcp;
 pub mod metrics;
 pub mod paths;
 pub mod process;

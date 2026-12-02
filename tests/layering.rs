@@ -43,6 +43,7 @@ const LAYERS: &[(&str, usize, &[&str])] = &[
             "session_store",
             "cost",
             "shell",
+            "mcp",
             "manifest",
             "sys_context",
         ],

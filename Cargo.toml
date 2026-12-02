@@ -38,6 +38,10 @@ rusqlite = { version = "0.42.0", features = ["bundled"] }
 # committed line (an accessibility hazard).
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "scrolling-regions"] }
 crossterm = "0.29.0"
+# MCP client (M44 phase 03a): one connection to one configured server, over
+# stdio here, Streamable HTTP in 03b. TLS for `https://` comes from the
+# crate's own `reqwest` through feature unification — no TLS feature here.
+rmcp = { version = "3.12", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 similar = "3.2.1"
@@ -56,6 +60,12 @@ vt100 = "0.18.1"
 [dev-dependencies]
 filetime = "0.2.29"
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+rmcp = { version = "3.12", default-features = false, features = ["client", "server", "macros", "transport-child-process", "transport-io", "transport-streamable-http-client-reqwest", "transport-streamable-http-server"] }
 syn = { version = "3.0.9", features = ["full", "visit"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["test-util"] }
+
+[[test]]
+name = "mcp_stdio"
+path = "tests/mcp_stdio.rs"
+harness = false
