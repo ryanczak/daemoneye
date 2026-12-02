@@ -1,7 +1,7 @@
 # Phase 05a — dynamic-tools: runtime tools reach all three providers, and their calls come back as `CallKind::Mcp`
 
 **Milestone:** M44 — MCP client
-**Status:** in-progress (bounced on [bug-05a-1](bugs/bug-05a-1.md), 2026-12-02)
+**Status:** done (bounced once on [bug-05a-1](bugs/bug-05a-1.md), fixed by architect takeover, 2026-12-02)
 **Drafted:** 2026-12-01
 **Depends on:** phase 04b (done)
 **Estimated diff:** about +450 / −60 lines across many files, mostly mechanical
@@ -257,7 +257,7 @@ every gate. Only the items below are open. Change tests and
 `src/ai/tools/schema.rs` is allowed if a test needs one. Do not touch
 the callers.
 
-- [ ] Test 2 is a real comparison. Put this line as the first statement
+- [x] Test 2 is a real comparison. Put this line as the first statement
       of `append_dynamic` (`src/ai/tools/dynamic.rs`), before the
       `sel.dynamic.is_empty()` return:
       `if let Some(a) = rendered.as_array_mut() { for t in a.iter_mut() { if t["name"] == "load_tools" { let d = format!("{}\n  - MUTANT", t["description"].as_str().unwrap_or("")); t["description"] = Value::String(d); } } }`
@@ -269,7 +269,7 @@ the callers.
       - The static side must come from the per-provider renderer on
         `select_tools(L)`, for all three providers. `render_openai` is
         private in `schema.rs` today.
-- [ ] The catalog lists loaded tools too. Use `loaded = ["mcp__srv__echo"]`
+- [x] The catalog lists loaded tools too. Use `loaded = ["mcp__srv__echo"]`
       and two non-`always` tools, `mcp__srv__echo` and `mcp__srv__ping`,
       in `mcp:srv`.
       - The `load_tools` description of each of the three providers must
@@ -277,7 +277,7 @@ the callers.
       - A test pins this.
       - Today the line reads `  - mcp:srv: mcp__srv__ping`, because
         `append_group_catalog` skips loaded tools.
-- [ ] `dynamic_tools_render_for_each_provider` asserts three things for
+- [x] `dynamic_tools_render_for_each_provider` asserts three things for
       **each** of Anthropic, OpenAI and Gemini:
       - the loaded tool is present;
       - the not-loaded tool is absent;
@@ -287,11 +287,11 @@ the callers.
       neither the not-loaded nor the `always` tool. In
       `the_catalog_lists_dynamic_groups`, the not-rendered check also
       reads `function.name` for OpenAI.
-- [ ] A test calls `summary()` on a `CallKind::Mcp` call whose
+- [x] A test calls `summary()` on a `CallKind::Mcp` call whose
       arguments run over 120 bytes of multibyte text, for example
       `{"t": "é" × 200}`. It asserts that the result contains the tool
       name and is valid, shorter text. Today no test calls that arm.
-- [ ] A new Update Log entry, headed
+- [x] A new Update Log entry, headed
       `### Update — <date> (evidence, bug-05a-1)`, holds:
       - the mutation red from the first item;
       - the four gates, run as above.
@@ -585,3 +585,60 @@ Bounced, major, on [bug-05a-1](bugs/bug-05a-1.md):
 - the `Mcp` summary arm is untested.
 
 See "Acceptance criteria added by bug-05a-1" for the open items.
+
+### Update — 2026-12-02 (evidence, bug-05a-1)
+
+**Architect takeover.**
+- `append_group_catalog` (`src/ai/tools/dynamic.rs`) lists every member of a non-`always` group, loaded or not, as the static groups do.
+- `render_openai` is now `pub(super)`, so the tests can call the static renderer.
+- `an_empty_selection_renders_exactly_the_static_tools` compares each entry point with `render_anthropic` / `render_openai` / `render_gemini` on `select_tools(L)`.
+- `dynamic_tools_render_for_each_provider` checks the loaded, not-loaded and always tools for all three providers.
+- `the_catalog_lists_dynamic_groups` reads either name shape.
+- **New tests:** `the_catalog_lists_loaded_tools_too` and `an_mcp_summary_names_the_tool_and_cuts_multibyte_arguments_safely`.
+
+Every run below is on the final (formatted) tree, its output redirected to a file and pasted from that file. Each mutation was restored afterwards; `cmp` matched.
+
+**Red: the MUTANT line** at the top of `append_dynamic`, then `cargo test --lib an_empty_selection_renders_exactly_the_static_tools`:
+```
+thread 'ai::tools::dispatch::tests::an_empty_selection_renders_exactly_the_static_tools' (1067670) panicked at src/ai/tools/dispatch_tests.rs:1677:9:
+assertion `left == right` failed: anthropic: an empty dynamic list renders the static path byte for byte
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3344 filtered out; finished in 0.00s
+```
+**Red: loaded tools skipped** in `append_group_catalog` (the `6b36927d` behaviour), then `cargo test --lib the_catalog_lists_loaded_tools_too`:
+```
+thread 'ai::tools::dispatch::tests::the_catalog_lists_loaded_tools_too' (1068010) panicked at src/ai/tools/dispatch_tests.rs:1793:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3344 filtered out; finished in 0.00s
+```
+**Red: the spec mutation,** `renders()` with `|| true`, then `cargo test --lib dynamic_tools_render_for_each_provider`:
+```
+thread 'ai::tools::dispatch::tests::dynamic_tools_render_for_each_provider' (1068348) panicked at src/ai/tools/dispatch_tests.rs:1619:9:
+anthropic: a not-loaded tool stays hidden
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3344 filtered out; finished in 0.00s
+```
+**Gate 1** `cargo fmt --all -- --check`: exit 0, no output.
+
+**Gate 2** `cargo build`: exit 0
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.20s
+```
+**Gate 3** `cargo clippy --all-targets --all-features -- -D warnings`: exit 0
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.16s
+```
+**Gate 4** `cargo test 2>&1 | grep -E …` (under `prlimit --as=24000000000`), exit 0:
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3335 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 145.79s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.48s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.46s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.69s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.93s
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+The lib count is 3335: 3333 plus the 2 new tests. Integration 45, isolation 14, layering 13, mcp_client 25 and doc_truth 19 are unchanged. The review's note on `ToolResult.tool_name` (it should be `wire_name()`) is carried into phase 05b as Fact 6.

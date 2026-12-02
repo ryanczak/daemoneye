@@ -1,7 +1,7 @@
 # Bug 1 on phase-05a: test 2 compares the new path with itself, and the catalog drops loaded tools
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-02)
 **Filed:** 2026-12-02
 
 ## What's wrong

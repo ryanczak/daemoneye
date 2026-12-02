@@ -1557,7 +1557,30 @@ fn tool_args_json_cut_respects_char_boundary() {
 // --- Phase 05a: dynamic tools ----------------------------------------------
 
 use super::super::dynamic::{DynamicTool, clean_schema};
-use super::super::schema::{get_gemini_tool_definition, get_openai_tool_definition};
+use super::super::schema::{get_gemini_tool_definition, get_openai_tool_definition, render_openai};
+
+/// A rendered tool's name, in either provider shape.
+fn any_name(e: &Value) -> &str {
+    e["name"]
+        .as_str()
+        .or_else(|| e["function"]["name"].as_str())
+        .unwrap_or("")
+}
+
+/// The rendered `load_tools` description, in either provider shape.
+fn load_tools_description(render: &Value) -> String {
+    let load = render
+        .as_array()
+        .expect("render must be an array")
+        .iter()
+        .find(|e| any_name(e) == "load_tools")
+        .expect("load_tools is always rendered");
+    load["description"]
+        .as_str()
+        .or_else(|| load["function"]["description"].as_str())
+        .expect("load_tools has a description")
+        .to_string()
+}
 
 fn dyn_tool(name: &str, group: &str, always: bool) -> DynamicTool {
     DynamicTool {
@@ -1585,12 +1608,25 @@ fn dynamic_tools_render_for_each_provider() {
             dyn_tool("mcp__srv__always", "mcp:srv", true),
         ],
     };
+    for (provider, render) in [
+        ("anthropic", get_tool_definition(&sel)),
+        ("openai", get_openai_tool_definition(&sel)),
+        ("gemini", get_gemini_tool_definition(&sel)),
+    ] {
+        let arr = render.as_array().expect("render must be an array");
+        let has = |n: &str| arr.iter().any(|e| any_name(e) == n);
+        assert!(has("mcp__srv__echo"), "{provider}: the loaded tool renders");
+        assert!(
+            !has("mcp__srv__ping"),
+            "{provider}: a not-loaded tool stays hidden"
+        );
+        assert!(
+            has("mcp__srv__always"),
+            "{provider}: an always tool renders unloaded"
+        );
+    }
 
     let anthropic = get_tool_definition(&sel);
-    let names = rendered_names(&anthropic);
-    assert!(names.contains(&"mcp__srv__echo".to_string()));
-    assert!(!names.contains(&"mcp__srv__ping".to_string()));
-    assert!(names.contains(&"mcp__srv__always".to_string()));
     let echo = anthropic
         .as_array()
         .unwrap()
@@ -1610,12 +1646,6 @@ fn dynamic_tools_render_for_each_provider() {
         .unwrap();
     assert_eq!(echo["type"], "function");
     assert_eq!(echo["function"]["parameters"]["type"], "object");
-    let ping = openai
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["function"]["name"] == "mcp__srv__ping");
-    assert!(ping.is_none(), "not-loaded dynamic tool stays hidden");
 
     let gemini = get_gemini_tool_definition(&sel);
     let echo = gemini
@@ -1630,37 +1660,34 @@ fn dynamic_tools_render_for_each_provider() {
 
 #[test]
 fn an_empty_selection_renders_exactly_the_static_tools() {
-    let loaded: Vec<String> = tools_in_group("agents")
+    let agents: Vec<String> = tools_in_group("agents")
         .iter()
         .map(|s| s.to_string())
         .collect();
     for loaded in [
         Vec::new(),
-        loaded,
+        agents,
         vec!["read_runbook".to_string(), "list_runbooks".to_string()],
     ] {
         let sel = ToolSelection {
             loaded: loaded.clone(),
-            dynamic: vec![],
-        };
-        let static_sel = ToolSelection {
-            loaded: loaded.clone(),
             dynamic: Vec::new(),
         };
+        let statics = select_tools(&loaded);
         assert_eq!(
             get_tool_definition(&sel),
-            get_tool_definition(&static_sel),
-            "anthropic render unchanged with empty dynamic list"
+            render_anthropic(&statics),
+            "anthropic: an empty dynamic list renders the static path byte for byte"
         );
         assert_eq!(
             get_openai_tool_definition(&sel),
-            get_openai_tool_definition(&static_sel),
-            "openai render unchanged with empty dynamic list"
+            render_openai(&statics),
+            "openai: an empty dynamic list renders the static path byte for byte"
         );
         assert_eq!(
             get_gemini_tool_definition(&sel),
-            get_gemini_tool_definition(&static_sel),
-            "gemini render unchanged with empty dynamic list"
+            render_gemini(&statics),
+            "gemini: an empty dynamic list renders the static path byte for byte"
         );
     }
 }
@@ -1723,7 +1750,7 @@ fn the_catalog_lists_dynamic_groups() {
             "catalog line appended for the non-always group; desc: {desc}"
         );
         // The tool itself is not rendered: it was not loaded.
-        assert!(!arr.iter().any(|e| e["name"] == "mcp__srv__echo"));
+        assert!(!arr.iter().any(|e| any_name(e) == "mcp__srv__echo"));
     }
     sel.dynamic = vec![dyn_tool("mcp__srv__echo", "mcp:srv", true)];
     for render in [
@@ -1746,6 +1773,51 @@ fn the_catalog_lists_dynamic_groups() {
         );
         assert!(arr.iter().any(|e| e["name"] == "mcp__srv__echo" || e["function"]["name"] == "mcp__srv__echo"));
     }
+}
+
+#[test]
+fn the_catalog_lists_loaded_tools_too() {
+    let sel = ToolSelection {
+        loaded: vec!["mcp__srv__echo".to_string()],
+        dynamic: vec![
+            dyn_tool("mcp__srv__echo", "mcp:srv", false),
+            dyn_tool("mcp__srv__ping", "mcp:srv", false),
+        ],
+    };
+    for (provider, render) in [
+        ("anthropic", get_tool_definition(&sel)),
+        ("openai", get_openai_tool_definition(&sel)),
+        ("gemini", get_gemini_tool_definition(&sel)),
+    ] {
+        let desc = load_tools_description(&render);
+        assert!(
+            desc.contains("\n  - mcp:srv: mcp__srv__echo, mcp__srv__ping"),
+            "{provider}: a group's line lists its loaded members too; desc: {desc}"
+        );
+    }
+}
+
+#[test]
+fn an_mcp_summary_names_the_tool_and_cuts_multibyte_arguments_safely() {
+    let call = PendingCall {
+        id: "tc_1".to_string(),
+        thought_signature: None,
+        kind: CallKind::Mcp {
+            name: "mcp__srv__echo".to_string(),
+            arguments: json!({ "t": "é".repeat(200) }),
+        },
+    };
+    let full_len = format!("mcp__srv__echo {}", json!({ "t": "é".repeat(200) })).len();
+    let summary = call.summary();
+    assert!(summary.starts_with("mcp__srv__echo "), "{summary}");
+    assert!(
+        summary.len() < full_len,
+        "the arguments were cut: {summary}"
+    );
+    assert!(
+        summary.contains('é'),
+        "the cut kept whole characters: {summary}"
+    );
 }
 
 #[test]

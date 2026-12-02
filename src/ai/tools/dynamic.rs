@@ -107,11 +107,12 @@ fn render_dynamic(tool: &DynamicTool, provider: Provider) -> Value {
 }
 
 /// One line per non-`always` dynamic group on the `load_tools` entry, sorted
-/// by group, in the same shape as the static catalog lines.
+/// by group, in the same shape as the static catalog lines. A group's line
+/// lists every member, loaded or not, as the static groups do.
 fn append_group_catalog(arr: &mut [Value], sel: &ToolSelection, provider: Provider) {
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
     for tool in &sel.dynamic {
-        if tool.always || sel.loaded.contains(&tool.name) {
+        if tool.always {
             continue;
         }
         if let Some(entry) = groups.iter_mut().find(|(g, _)| *g == tool.group) {

@@ -167,7 +167,7 @@ pub(super) fn render_anthropic(tools: &[&ToolDef]) -> Value {
     )
 }
 
-fn render_openai(tools: &[&ToolDef]) -> Value {
+pub(super) fn render_openai(tools: &[&ToolDef]) -> Value {
     let catalog = deferred_catalog_text();
     Value::Array(
         tools
