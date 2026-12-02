@@ -21,6 +21,7 @@ where
         shells,
         bus,
         sandboxes,
+        ..
     } = ctx;
     let id = &call.id;
     match &call.kind {

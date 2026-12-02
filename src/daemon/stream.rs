@@ -21,6 +21,11 @@ mod endings;
 
 pub use conversation::run_conversation_loop;
 
+/// Test seam: the chat turn loop's `ToolResult` builder, reached from
+/// `dispatch_meta`'s wire-name test without a model.
+#[cfg(test)]
+pub(crate) use conversation::tool_result_for_tests;
+
 // Bounded re-issue when the chat task dies without a terminal event
 // (panic / backend bug). Without the bound this was an infinite silent
 // retry loop — the user saw only KeepAlives while API calls burned.

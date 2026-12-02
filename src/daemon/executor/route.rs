@@ -11,6 +11,7 @@ impl<'a> SessionCtx<'a> {
         shells: &'a crate::shell::ShellRegistry,
         bus: &'a Arc<crate::bus::Bus>,
         sandboxes: &'a ghost_sandbox::SandboxState,
+        mcp: &'a crate::mcp::McpSupervisor,
     ) -> Self {
         Self {
             session_id,
@@ -18,6 +19,7 @@ impl<'a> SessionCtx<'a> {
             shells,
             bus,
             sandboxes,
+            mcp,
         }
     }
 }
@@ -70,6 +72,7 @@ where
         session_id,
         sessions,
         bus,
+        mcp,
         ..
     } = ctx;
     let is_ghost = snap.ghost_policy.is_some();
@@ -96,6 +99,7 @@ where
                 &snap.tool_policy,
                 snap.spawn_depth,
                 &snap.effective_parent_job_id,
+                &mcp.catalog(),
             )
             .await
         }

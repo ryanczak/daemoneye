@@ -895,6 +895,46 @@ async fn supervisor_reconcile_applies_added_removed_and_changed() {
     sup.shutdown().await;
 }
 
+async fn supervisor_catalog_lists_a_connected_servers_tools() {
+    let sup = std::sync::Arc::new(McpSupervisor::new());
+    let servers = stdio_map(&[("a", &entry("")), ("off", &disabled_entry())]);
+    sup.reconcile(&servers);
+    wait_for(
+        &sup,
+        "a",
+        Duration::from_secs(10),
+        |st| matches!(st, McpServerState::Connected { tools, .. } if tools.len() == 6),
+    )
+    .await;
+    wait_for(&sup, "off", Duration::from_secs(2), |st| {
+        matches!(st, McpServerState::Disabled)
+    })
+    .await;
+
+    let cat = sup.catalog();
+    assert_eq!(cat.refused, Vec::<String>::new(), "{:?}", cat.refused);
+    let mut names: Vec<&str> = cat.tools.iter().map(|t| t.name.as_str()).collect();
+    names.sort_unstable();
+    let expected: Vec<String> = ["echo", "env", "fail", "image", "roots", "slow"]
+        .iter()
+        .map(|t| format!("mcp__a__{t}"))
+        .collect();
+    let expected_refs: Vec<&str> = expected.iter().map(|s| s.as_str()).collect();
+    assert_eq!(names, expected_refs, "{:?}", cat.tools);
+    assert!(
+        cat.tools.iter().all(|t| t.group == "mcp:a"),
+        "{:?}",
+        cat.tools
+    );
+    assert_eq!(cat.resolve("mcp__a__echo"), Some(("a", "echo")));
+    assert!(
+        !cat.tools.iter().any(|t| t.name.starts_with("mcp__off__")),
+        "a disabled server contributes nothing: {:?}",
+        cat.tools
+    );
+    sup.shutdown().await;
+}
+
 async fn supervisor_shutdown_leaves_no_process() {
     let sup = McpSupervisor::new();
     let servers = stdio_map(&[("a", &entry("")), ("b", &entry(""))]);
@@ -1013,6 +1053,7 @@ fn main() {
         http_an_empty_token_variable_is_a_connect_error,
         http_a_call_past_its_timeout_is_timed_out,
         supervisor_connects_every_enabled_server,
+        supervisor_catalog_lists_a_connected_servers_tools,
         supervisor_restarts_a_killed_server,
         supervisor_reconcile_applies_added_removed_and_changed,
         supervisor_shutdown_leaves_no_process,

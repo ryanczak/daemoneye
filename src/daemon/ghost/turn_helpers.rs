@@ -471,6 +471,7 @@ pub(super) async fn execute_ghost_tool_batch(
                 &state.shells,
                 &state.bus,
                 &state.sandboxes,
+                &state.mcp,
             ),
             &state.schedules,
         )
@@ -480,11 +481,7 @@ pub(super) async fn execute_ghost_tool_batch(
 
         match outcome {
             crate::daemon::executor::ToolCallOutcome::Result(r) => {
-                tool_results.push(ToolResult {
-                    tool_call_id: call.id().to_string(),
-                    tool_name: call.tool_name().to_string(),
-                    content: r,
-                });
+                tool_results.push(ghost_tool_result(call, r));
             }
             crate::daemon::executor::ToolCallOutcome::SpawnGhostSession {
                 session_id: ghost_sid,
@@ -507,11 +504,7 @@ pub(super) async fn execute_ghost_tool_batch(
                     &notices,
                 ))
                 .await;
-                tool_results.push(ToolResult {
-                    tool_call_id: call.id().to_string(),
-                    tool_name: call.tool_name().to_string(),
-                    content: tool_result,
-                });
+                tool_results.push(ghost_tool_result(call, tool_result));
             }
             crate::daemon::executor::ToolCallOutcome::UserMessage(_) => {}
         }
@@ -568,16 +561,15 @@ pub(crate) fn persist_ghost_turn_message(
         for call in pending_calls {
             match gathered.iter().position(|r| r.tool_call_id == call.id()) {
                 Some(at) => results.push(gathered.remove(at)),
-                None => results.push(ToolResult {
-                    tool_call_id: call.id().to_string(),
-                    tool_name: call.tool_name().to_string(),
-                    content: format!(
+                None => results.push(ghost_tool_result(
+                    call,
+                    format!(
                         "Error: this `{tool_name}` call produced no result. \
                          Nothing was run and no output came back; re-issue the \
                          call if the output is still needed.",
                         tool_name = call.tool_name()
                     ),
-                }),
+                )),
             }
         }
         results.extend(gathered);
@@ -600,6 +592,17 @@ pub(crate) fn persist_ghost_turn_message(
             entry.persistence.last_accessed = Instant::now();
         }
     });
+}
+
+/// The ghost turn loop's `ToolResult`s: the tool-name field takes
+/// `wire_name()`, not the budget bucket `tool_name()`, so a Gemini replay
+/// names the real tool.
+fn ghost_tool_result(call: &PendingCall, output: String) -> ToolResult {
+    ToolResult {
+        tool_call_id: call.id().to_string(),
+        tool_name: call.wire_name().to_string(),
+        content: output,
+    }
 }
 
 pub(super) fn maybe_nudge_uncovered_steps(

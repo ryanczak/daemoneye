@@ -67,6 +67,7 @@ where
         shells,
         bus,
         sandboxes,
+        ..
     } = ctx;
     let GhostCtx {
         policy: initial_policy,
@@ -311,6 +312,7 @@ mod tests {
                 shells: crate::shell::registry(),
                 bus: crate::bus::global(),
                 sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
+                mcp: &crate::mcp::McpSupervisor::new(),
             },
             GhostCtx {
                 policy: ghost_policy,
@@ -434,6 +436,7 @@ mod refusal_gate_tests {
             shells: crate::shell::registry(),
             bus: crate::bus::global(),
             sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
+            mcp: &crate::mcp::McpSupervisor::new(),
         };
         let ghost_ctx = GhostCtx {
             policy: Some(policy),

@@ -685,6 +685,7 @@ mod approved_path_tests {
                 shells: crate::shell::registry(),
                 bus: crate::bus::global(),
                 sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
+                mcp: &crate::mcp::McpSupervisor::new(),
             },
             &Arc::new(ScheduleStore::new_empty()),
         )

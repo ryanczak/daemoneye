@@ -7,7 +7,7 @@
 //! Layer L4 (`mcp`): this module names `config` and the foundation only.
 
 use crate::config::McpServerEntry;
-use crate::mcp::McpConnection;
+use crate::mcp::{McpConnection, McpToolInfo};
 use crate::util::UnpoisonExt;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -187,6 +187,32 @@ impl McpSupervisor {
             slots.iter().map(|(name, slot)| slot.status(name)).collect();
         statuses.sort_by(|a, b| a.name.cmp(&b.name));
         statuses
+    }
+
+    /// The catalog of every `Connected` server's tools, in name order; other
+    /// states contribute nothing. Lock order matches `snapshot`: the slots
+    /// map, then each slot's shared state, neither held across `build`.
+    pub fn catalog(&self) -> crate::mcp::McpCatalog {
+        let slots = self.servers.lock().unwrap_or_log();
+        let mut servers: Vec<(String, McpServerEntry, Vec<crate::mcp::McpToolInfo>)> = slots
+            .iter()
+            .filter_map(|(name, slot)| {
+                let state = slot.shared.lock().unwrap_or_log().state.clone();
+                match state {
+                    McpServerState::Connected { tools, .. } => {
+                        Some((name.clone(), slot.entry.clone(), tools))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        drop(slots);
+        servers.sort_by(|a, b| a.0.cmp(&b.0));
+        let refs: Vec<(&str, &McpServerEntry, &[McpToolInfo])> = servers
+            .iter()
+            .map(|(n, e, t)| (n.as_str(), e, t.as_slice()))
+            .collect();
+        crate::mcp::McpCatalog::build(&refs)
     }
 
     /// Signal every task to stop and await them, bounded by 15 s; a task

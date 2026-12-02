@@ -52,6 +52,7 @@ pub(super) async fn dispatch<C>(
     tool_policy: &Option<crate::agents::ToolPolicy>,
     spawn_depth: u8,
     effective_parent_job_id: &Option<String>,
+    catalog: &crate::mcp::McpCatalog,
 ) -> anyhow::Result<ToolCallOutcome>
 where
     C: super::client::ToolClient,
@@ -76,12 +77,23 @@ where
             let mut unknown: Vec<String> = Vec::new();
             let mut result_parts = Vec::new();
             for g in groups {
-                let members = crate::ai::tools::tools_in_group(g);
+                let members = if let Some(_server) = g.strip_prefix("mcp:") {
+                    catalog
+                        .group_members(g)
+                        .into_iter()
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                } else {
+                    crate::ai::tools::tools_in_group(g)
+                        .into_iter()
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                };
                 if members.is_empty() {
                     unknown.push(g.clone());
                 } else {
                     result_parts.push(format!("Loaded group(s): {} → {}", g, members.join(", ")));
-                    loaded.extend(members.iter().map(|m| m.to_string()));
+                    loaded.extend(members);
                 }
             }
             // Persist into session state
@@ -97,9 +109,10 @@ where
             }
             if !unknown.is_empty() {
                 result_parts.push(format!(
-                    "Unknown group(s): {} (valid groups: {})",
+                    "Unknown group(s): {} (valid groups: {}{})",
                     unknown.join(", "),
-                    crate::ai::tools::deferred_catalog_text()
+                    crate::ai::tools::deferred_catalog_text(),
+                    crate::ai::dynamic_catalog_lines(&catalog.tools)
                 ));
             }
             result_parts.push("They are now available; call them directly.".to_string());
@@ -207,6 +220,7 @@ mod tests {
                 &None,
                 0,
                 &None,
+                &crate::mcp::McpCatalog::default(),
             )
             .await
         };
@@ -294,6 +308,7 @@ mod tests {
                 &None,
                 1,
                 &None,
+                &crate::mcp::McpCatalog::default(),
             )
             .await
             .expect("dispatch must not error")
@@ -341,6 +356,7 @@ mod tests {
                 &None,
                 1,
                 &None,
+                &crate::mcp::McpCatalog::default(),
             )
             .await
             .expect("dispatch must not error")
@@ -370,5 +386,125 @@ mod tests {
             "a ghost caller must not log a ghost_spawn_approval event (home: {})",
             home.path().display()
         );
+    }
+
+    fn mcp_catalog() -> crate::mcp::McpCatalog {
+        let entry = crate::config::McpServerEntry::default();
+        let tools = [
+            crate::mcp::McpToolInfo {
+                name: "echo".to_string(),
+                description: "Echo back".to_string(),
+                input_schema: serde_json::json!({"type": "object", "properties": {}}),
+                read_only_hint: None,
+                destructive_hint: None,
+            },
+            crate::mcp::McpToolInfo {
+                name: "fail".to_string(),
+                description: "Always fails".to_string(),
+                input_schema: serde_json::json!({"type": "object", "properties": {}}),
+                read_only_hint: None,
+                destructive_hint: None,
+            },
+        ];
+        crate::mcp::McpCatalog::build(&[("srv", &entry, &tools)])
+    }
+
+    async fn run_load_tools(groups: &[&str], catalog: &crate::mcp::McpCatalog) -> String {
+        let (_guard, _home) = crate::test_home();
+        let (daemon_tx, _client_rx) = tokio::io::duplex(64 * 1024);
+        let (_client_tx, daemon_rx) = tokio::io::duplex(64 * 1024);
+        let mut daemon_tx = daemon_tx;
+        let mut daemon_rx = tokio::io::BufReader::new(daemon_rx);
+        let sessions = SessionStore::new();
+        crate::daemon::session::with_sessions(&sessions, |store| {
+            store.insert(
+                "chat-lt".to_string(),
+                crate::daemon::SessionEntry::new_interactive(),
+            );
+        });
+        let call = PendingCall {
+            id: "lt-1".to_string(),
+            thought_signature: None,
+            kind: CallKind::LoadTools {
+                groups: groups.iter().map(|g| (*g).to_string()).collect(),
+            },
+        };
+        let mut client =
+            crate::daemon::executor::client::StreamClient::new(&mut daemon_tx, &mut daemon_rx);
+        let outcome = dispatch(
+            &call,
+            &mut client,
+            Some("chat-lt"),
+            &sessions,
+            crate::bus::global(),
+            &None,
+            &None,
+            0,
+            &None,
+            catalog,
+        )
+        .await
+        .expect("dispatch must not error");
+        let ToolCallOutcome::Result(text) = outcome else {
+            panic!("expected Result");
+        };
+        let loaded = crate::daemon::session::with_sessions(&sessions, |store| {
+            store
+                .get("chat-lt")
+                .map(|e| e.loaded_tools.iter().cloned().collect::<Vec<_>>())
+                .unwrap_or_default()
+        });
+        format!("{text}|loaded={loaded:?}")
+    }
+
+    #[tokio::test]
+    async fn load_tools_loads_an_mcp_group() {
+        let catalog = mcp_catalog();
+        let text = run_load_tools(&["mcp:srv"], &catalog).await;
+        assert!(
+            text.contains("mcp__srv__echo") && text.contains("mcp__srv__fail"),
+            "both mangled names must be named: {text}"
+        );
+        assert!(
+            text.contains("|loaded=[")
+                && text.contains("\"mcp__srv__echo\"")
+                && text.contains("\"mcp__srv__fail\""),
+            "both mangled names must be in loaded_tools: {text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unknown_mcp_group_lists_the_mcp_groups() {
+        let catalog = mcp_catalog();
+        let text = run_load_tools(&["mcp:nope"], &catalog).await;
+        assert!(
+            text.contains("mcp:nope"),
+            "the unknown group must be reported: {text}"
+        );
+        assert!(
+            text.contains("mcp:srv: mcp__srv__echo, mcp__srv__fail"),
+            "the message must hold the mcp:srv line: {text}"
+        );
+        assert!(
+            !text.contains("|loaded=[\"mcp__"),
+            "nothing may be loaded: {text}"
+        );
+    }
+
+    #[test]
+    fn an_mcp_tool_result_carries_the_wire_name() {
+        let mcp_call = PendingCall {
+            id: "c1".to_string(),
+            thought_signature: None,
+            kind: CallKind::Mcp {
+                name: "mcp__srv__echo".to_string(),
+                arguments: serde_json::json!({}),
+            },
+        };
+        let r = crate::daemon::stream::tool_result_for_tests(&mcp_call, "out".to_string());
+        assert_eq!(r.tool_name, "mcp__srv__echo");
+        let static_call = spawn_ghost_call();
+        let r = crate::daemon::stream::tool_result_for_tests(&static_call, "out".to_string());
+        assert_eq!(r.tool_name, "spawn_ghost_shell");
     }
 }

@@ -1,7 +1,7 @@
 # Phase 05b — mcp-tool-catalog: connected servers' tools reach the chat model, mangled, grouped and loadable
 
 **Milestone:** M44 — MCP client
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-02
 **Depends on:** phase 05a (done)
 **Estimated diff:** about +450 lines
@@ -284,3 +284,111 @@ Update Log **before** you edit it.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-02 09:55 (started)
+
+Work on phase 05b has begun. Task breakdown:
+
+1. Start-of-phase bookkeeping: flip Status to `in-progress`, README row, this entry.
+2. Create `src/mcp/catalog.rs` with `McpCatalog` (`build`, `resolve`, `group_members`),
+   the name rule and the refusals; unit tests 1–7.
+3. `McpSupervisor::catalog` in `src/mcp/supervisor.rs`; export `McpCatalog` from
+   `src/mcp/mod.rs`; integration test 8 in `tests/mcp_client.rs`.
+4. `SessionCtx.mcp` field + `SessionCtx::new` parameter; fix every site `cargo build`
+   names; production callers pass `&state.mcp`, test literals
+   `&crate::mcp::McpSupervisor::new()`.
+5. `dispatch_meta::dispatch` gains `catalog: &McpCatalog`; `route` passes
+   `&ctx.mcp.catalog()`; `mcp:` groups resolve through `group_members`; unknown-group
+   message lists MCP group lines via the now-public `dynamic_catalog_lines`; tests 9–10.
+6. The chat turn computes `ctx.state.mcp.catalog().tools` before the spawn and passes
+   it; the ghost turn keeps `Vec::new()`.
+7. `ToolResult` wire names: `tool_result(call, output)` helper in
+   `conversation_helpers.rs`, both turn loops' `ToolResult`s take `call.wire_name()`;
+   test 12.
+8. CLAUDE.md rows; then the four gates and the evidence entry.
+
+### Update — 2026-12-02 (evidence)
+
+All four gates, each run once on the final tree, in four separate tool calls:
+
+**`cargo fmt --all -- --check`** (`/tmp/gate1-fmt.txt`, no output, `exit=0`).
+
+**`cargo build`** (`/tmp/gate2-build.txt`):
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+exit=0
+```
+
+**`cargo clippy --all-targets --all-features -- -D warnings`** (`/tmp/gate3-clippy.txt`):
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+exit=0
+```
+
+**`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`**
+(`/tmp/gate4-test.txt`, `exit=0`):
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3345 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 144.65s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.53s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.21s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.46s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.69s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.90s
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.81s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+No `failures:` and no `panicked` lines. The lib count rose from 3333+2=3335 to
+3345 (+10: 7 catalog unit tests, 2 dispatch_meta load_tools tests, 1
+wire-name test). mcp_client is 26 (was 25). integration 45, isolation 14,
+layering 13, doc_truth 19, hygiene 16 are unchanged.
+
+**Acceptance criteria, each pasted from its own run:**
+
+Tests 1–7 (`cargo test --lib mcp::catalog`):
+```
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 3348 filtered out; finished in 0.00s
+```
+Tests 8 (`cargo test --test mcp_client`):
+```
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+Tests 9, 10 and 12 (`cargo test --lib dispatch_meta`):
+```
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 3348 filtered out; finished in 0.06s
+```
+Test 11 (`cargo test --lib ai::tools::dispatch::tests` — 05a's render tests,
+unchanged, are the byte-unchanged proof for `dynamic_catalog_lines`):
+```
+test result: ok. 58 passed; 0 failed; 0 ignored; 0 measured; 3297 filtered out; finished in 0.04s
+```
+
+**Mutation:** commented out `tools.retain(|t| t.name != mangled);` in
+`McpCatalog::build`'s collision branch (so only the first of two colliding
+tools is kept out… the first tool stays in `tools` and only one refusal is
+pushed):
+```
+thread 'mcp::catalog::tests::tools_that_collide_are_both_refused' panicked at src/mcp/catalog.rs:188:9:
+[DynamicTool { name: "mcp__srv__a_b", description: "[mcp:srv] desc", input_schema: Object {"properties": Object {}, "type": String("object")}, group: "mcp:srv", always: false }]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3354 filtered out; finished in 0.00s
+```
+Restored; the test is green again (`test result: ok. 1 passed`).
+
+**doc_truth / hygiene / layering** (each `test result:` line above from
+`/tmp/e2e-extra.txt`), and
+`git diff --stat HEAD -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt`
+printed nothing (`allowlist-diff-exit=0`).
+
+**End-to-end verification against the real artifact:** test 8
+(`supervisor_catalog_lists_a_connected_servers_tools`) reconciles one real
+stdio fixture server (the binary re-execs itself as the server, as phase 03a
+built) plus one disabled server, waits for `Connected`, then asserts on the
+live `sup.catalog()`: exactly the 6 fixture tools as `mcp__a__<tool>`, group
+`mcp:a`, `resolve("mcp__a__echo") == ("a", "echo")`, and no `mcp__off__*`
+name — a disabled server contributes nothing. This drives the production
+`McpSupervisor::catalog` → `McpCatalog::build` path, not a fake.
+

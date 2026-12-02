@@ -63,6 +63,33 @@ pub fn clean_schema(schema: &Value) -> Value {
     v
 }
 
+/// One line per non-`always` dynamic group, sorted by group, in the same
+/// shape as the static catalog lines. A group's line lists every member,
+/// loaded or not, as the static groups do. The `load_tools` description
+/// (`append_dynamic`) and the unknown-group message (executor
+/// `dispatch_meta`) both render this.
+pub fn dynamic_catalog_lines(dynamic: &[DynamicTool]) -> String {
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    for tool in dynamic {
+        if tool.always {
+            continue;
+        }
+        if let Some(entry) = groups.iter_mut().find(|(g, _)| *g == tool.group) {
+            entry.1.push(tool.name.clone());
+        } else {
+            groups.push((tool.group.clone(), vec![tool.name.clone()]));
+        }
+    }
+    if groups.is_empty() {
+        return String::new();
+    }
+    groups.sort_by(|a, b| a.0.cmp(&b.0));
+    groups
+        .iter()
+        .map(|(g, names)| format!("\n  - {g}: {}", names.join(", ")))
+        .collect::<String>()
+}
+
 /// Append every rendered dynamic tool in `sel` to a provider render, and list
 /// the non-`always` dynamic groups in the `load_tools` catalog description.
 /// With an empty `dynamic` list this changes nothing.
@@ -110,25 +137,10 @@ fn render_dynamic(tool: &DynamicTool, provider: Provider) -> Value {
 /// by group, in the same shape as the static catalog lines. A group's line
 /// lists every member, loaded or not, as the static groups do.
 fn append_group_catalog(arr: &mut [Value], sel: &ToolSelection, provider: Provider) {
-    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-    for tool in &sel.dynamic {
-        if tool.always {
-            continue;
-        }
-        if let Some(entry) = groups.iter_mut().find(|(g, _)| *g == tool.group) {
-            entry.1.push(tool.name.clone());
-        } else {
-            groups.push((tool.group.clone(), vec![tool.name.clone()]));
-        }
-    }
-    if groups.is_empty() {
+    let addition = dynamic_catalog_lines(&sel.dynamic);
+    if addition.is_empty() {
         return;
     }
-    groups.sort_by(|a, b| a.0.cmp(&b.0));
-    let addition = groups
-        .iter()
-        .map(|(g, names)| format!("\n  - {g}: {}", names.join(", ")))
-        .collect::<String>();
     let load = arr.iter_mut().find(|t| {
         let top = t.get("name").and_then(Value::as_str);
         let nested = t

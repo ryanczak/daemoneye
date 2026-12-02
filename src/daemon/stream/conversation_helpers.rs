@@ -80,6 +80,7 @@ pub(super) fn spawn_chat_model_task(
             })
         })
         .unwrap_or_default();
+    let dynamic = ctx.state.mcp.catalog().tools;
 
     ChatTaskGuard::new(tokio::spawn(async move {
         if let Err(e) = client_instance
@@ -90,7 +91,7 @@ pub(super) fn spawn_chat_model_task(
                 true,
                 crate::ai::ToolSelection {
                     loaded: loaded_tools,
-                    dynamic: Vec::new(),
+                    dynamic,
                 },
             )
             .await
@@ -338,6 +339,18 @@ enum ToolBudgetDecision {
     Blocked(ToolResult),
 }
 
+/// Every `ToolResult` in both turn loops is built here: an MCP call's
+/// `tool_name()` is the budget bucket `mcp_call`, but the wire replay
+/// (Gemini's `functionResponse.name`) needs the real name, so the field
+/// takes `wire_name()`.
+pub(super) fn tool_result(call: &PendingCall, output: String) -> ToolResult {
+    ToolResult {
+        tool_call_id: call.id().to_string(),
+        tool_name: call.wire_name().to_string(),
+        content: output,
+    }
+}
+
 fn check_tool_call_budgets(
     call: &PendingCall,
     ctx: &ConversationLoopCtx<'_>,
@@ -346,7 +359,7 @@ fn check_tool_call_budgets(
     if is_budget_exempt(call) {
         return ToolBudgetDecision::Allowed(None);
     }
-    let call_id = call.id().to_string();
+    let _call_id = call.id().to_string();
     let tool_name = call.tool_name();
     state.total_turn_call_count += 1;
 
@@ -368,16 +381,15 @@ fn check_tool_call_budgets(
                 "Per-session tool cap ({session_limit}) reached; \
                  blocking `{tool_name}`"
             );
-            return ToolBudgetDecision::Blocked(ToolResult {
-                tool_call_id: call_id,
-                tool_name: tool_name.to_string(),
-                content: format!(
+            return ToolBudgetDecision::Blocked(tool_result(
+                call,
+                format!(
                     "Error: the per-session tool call limit \
                      ({session_limit}) has been reached. This call was \
                      not executed. No further tool calls can be made in \
                      this session."
                 ),
-            });
+            ));
         }
     }
 
@@ -390,16 +402,15 @@ fn check_tool_call_budgets(
             "Per-turn total tool cap ({total_limit}) reached; \
              blocking `{tool_name}`"
         );
-        return ToolBudgetDecision::Blocked(ToolResult {
-            tool_call_id: call_id,
-            tool_name: tool_name.to_string(),
-            content: format!(
+        return ToolBudgetDecision::Blocked(tool_result(
+            call,
+            format!(
                 "Error: the per-turn total tool call limit \
                  ({total_limit}) has been reached. This call was \
                  not executed. Summarise what you have gathered \
                  so far and stop calling tools this turn."
             ),
-        });
+        ));
     }
 
     // Per-tool batch cap (same tool repeated within one turn).
@@ -412,16 +423,15 @@ fn check_tool_call_budgets(
                 "Per-tool limit for `{tool_name}` reached ({limit}); \
                  blocking call"
             );
-            return ToolBudgetDecision::Blocked(ToolResult {
-                tool_call_id: call_id,
-                tool_name: tool_name.to_string(),
-                content: format!(
+            return ToolBudgetDecision::Blocked(tool_result(
+                call,
+                format!(
                     "Error: `{tool_name}` has been called {limit} times \
                      this turn. This call was not executed. Proceed with \
                      the information already gathered and do not call this \
                      tool again."
                 ),
-            });
+            ));
         }
         if *count * 2 >= limit {
             tool_budget_hint = Some(format!(
@@ -468,8 +478,8 @@ where
     let mut user_message_redirect: Option<String> = None;
 
     for call in pending_calls.iter() {
-        let call_id = call.id().to_string();
-        let tool_name = call.tool_name();
+        let _call_id = call.id().to_string();
+        let _tool_name = call.tool_name();
         let tool_budget_hint = match check_tool_call_budgets(call, ctx, state) {
             ToolBudgetDecision::Allowed(hint) => hint,
             ToolBudgetDecision::Blocked(blocked_res) => {
@@ -487,6 +497,7 @@ where
                 &ctx.state.shells,
                 &ctx.state.bus,
                 &ctx.state.sandboxes,
+                &ctx.state.mcp,
             ),
             &ctx.state.schedules,
         )
@@ -528,11 +539,7 @@ where
                     Some(hint) => format!("{}{}", result, hint),
                     None => result,
                 };
-                tool_results.push(ToolResult {
-                    tool_call_id: call_id,
-                    tool_name: tool_name.to_string(),
-                    content,
-                });
+                tool_results.push(tool_result(call, content));
                 if !is_budget_exempt(call)
                     && let Some(ref id) = ctx.session_id
                 {
@@ -546,15 +553,11 @@ where
             executor::ToolCallOutcome::SpawnGhostSession {
                 session_id: ghost_sid,
                 runbook_name: ghost_rb,
-                tool_result,
+                tool_result: ghost_result,
                 job_id: _,
             } => {
                 spawn_chat_ghost_session(ctx, ghost_sid, ghost_rb);
-                tool_results.push(ToolResult {
-                    tool_call_id: call_id,
-                    tool_name: tool_name.to_string(),
-                    content: tool_result,
-                });
+                tool_results.push(tool_result(call, ghost_result));
             }
         }
     }

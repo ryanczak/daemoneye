@@ -8,6 +8,13 @@ use super::*;
 mod helpers;
 use helpers::*;
 
+/// Test seam: the turn loops' `ToolResult` builder, reached from
+/// `dispatch_meta`'s wire-name test without a model.
+#[cfg(test)]
+pub(crate) fn tool_result_for_tests(call: &PendingCall, output: String) -> crate::ai::ToolResult {
+    helpers::tool_result(call, output)
+}
+
 pub async fn run_conversation_loop<W, R>(
     mut ctx: ConversationLoopCtx<'_>,
     tx: &mut W,

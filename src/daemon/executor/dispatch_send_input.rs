@@ -226,6 +226,7 @@ mod tests {
                 shells: crate::shell::registry(),
                 bus: crate::bus::global(),
                 sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
+                mcp: &crate::mcp::McpSupervisor::new(),
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
@@ -293,6 +294,7 @@ mod tests {
                 shells: crate::shell::registry(),
                 bus: crate::bus::global(),
                 sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
+                mcp: &crate::mcp::McpSupervisor::new(),
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
@@ -380,6 +382,7 @@ mod tests {
                 shells: crate::shell::registry(),
                 bus: crate::bus::global(),
                 sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
+                mcp: &crate::mcp::McpSupervisor::new(),
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )

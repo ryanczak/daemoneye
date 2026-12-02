@@ -6,12 +6,14 @@
 //! timeout and a cancel signal; `close` ends the server. Layer L4
 //! (domain): this module uses `config`, `ai` and the foundation only.
 
+mod catalog;
 mod convert;
 mod handler;
 mod http;
 mod stdio;
 mod supervisor;
 
+pub use catalog::McpCatalog;
 pub use supervisor::{McpServerState, McpServerStatus, McpSupervisor};
 
 use crate::config::{McpServerEntry, McpTransport};
