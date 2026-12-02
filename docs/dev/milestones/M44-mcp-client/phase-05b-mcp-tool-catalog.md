@@ -1,7 +1,7 @@
 # Phase 05b — mcp-tool-catalog: connected servers' tools reach the chat model, mangled, grouped and loadable
 
 **Milestone:** M44 — MCP client
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-02
 **Depends on:** phase 05a (done)
 **Estimated diff:** about +450 lines
@@ -392,3 +392,147 @@ live `sup.catalog()`: exactly the 6 fixture tools as `mcp__a__<tool>`, group
 name — a disabled server contributes nothing. This drives the production
 `McpSupervisor::catalog` → `McpCatalog::build` path, not a fake.
 
+### Update — 2026-12-02 10:58 (complete, server-authored)
+
+**Summary:** Phase 05b is implemented and committed (`60719aeb`, 23 files, +650/−73; working tree clean). The supervisor now exposes `McpSupervisor::catalog()` → new `src/mcp/catalog.rs` `McpCatalog`: each Connected server's tools become `DynamicTool`s named `mcp__<server>__<tool>` in group `mcp:<server>`, with disallowed characters mangled to `_`, >64-char names and same-server collisions refused (logged at `warn`), `resolve` through the catalog's own table, and `group_members` for group loading. `SessionCtx` gained `mcp` (all sites fixed); the chat turn sends the catalog's tools before the spawn (ghost stays empty); `load_tools` resolves `mcp:` groups via `group_members` and the unknown-group message lists MCP group lines through the newly public `dynamic_catalog_lines` (05a's render output byte-unchanged, 58 render tests still pass). Both turn loops now build every `ToolResult` with `call.wire_name()` — via a `tool_result` helper in `conversation_helpers.rs` and `ghost_tool_result` in `turn_helpers.rs` — pinned by the new wire-name test. CLAUDE.md's `src/mcp/` and `route.rs` rows were updated. All four gates pass clean (`fmt`, `build`, `clippy -D warnings`, `cargo test`: lib 3345, mcp_client 26, integration 45, isolation 14, layering 13, doc_truth 19, hygiene 16; no allowlist diffs), the collision mutation was applied and turned test 4 red, then restored green, and the evidence is pasted into the `(evidence)` Update Log entry.
+
+**Notes for review**
+
+- **File-list deviation:** the spec's closed list didn't name `src/daemon/stream.rs` or `src/daemon/stream/conversation.rs`, but test 12's seam had to be reachable — `tool_result_for_tests` is a `#[cfg(test)]` re-export added in those two files because `conversation_helpers.rs` is a `#[path]`-included private module. Both are minimal, test-only, and listed here rather than silently added.
+- The unknown-group message appends `dynamic_catalog_lines(&catalog.tools)` after `deferred_catalog_text()` with no separator beyond the formatter's own leading `\n  - `; the existing wording `(valid groups: …)` is unchanged.
+- `dispatch_meta.rs` grew ~144 lines (test helpers + 3 new tests); it remains under the 800-line production cap since the additions are all in the test module.
+- Test 8's "expected 6 tools" list mirrors the fixture's own tool set (`echo, env, fail, image, roots, slow`); if the fixture gains a tool, that test needs its expected list updated.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+k
+test skips_cfg_test_statements ... ok
+test every_top_level_module_has_a_layer ... ok
+test every_crate_reference_resolves_to_a_module ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+test every_allowlisted_edge_is_still_a_violation ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.68s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.90s
+
+test connects_and_lists_every_tool_across_pages ... ok
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.80s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-345db69f0311d59c)
+kill: (1199374): No such process
+kill: (-1200055): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-4de7bf042cce9273)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-c301f1a4c79bef7b)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-fcfb8d6393f16386)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-60e2cbb75e4bb809)
+     Running tests/integration.rs (target/debug/deps/integration-4f566e713aec3be9)
+     Running tests/isolation.rs (target/debug/deps/isolation-b44374d4bfb7cb56)
+     Running tests/layering.rs (target/debug/deps/layering-cc9b9d0effc09dac)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-a2359718c9df3d20)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-29207b6524a51070)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-886fd49a22810bb9)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +2 -2
+- `docs/dev/milestones/M44-mcp-client/README.md` — +1 -1
+- `docs/dev/milestones/M44-mcp-client/phase-05b-mcp-tool-catalog.md` — +109 -1
+- `src/ai/mod.rs` — +1 -1
+- `src/ai/tools/dynamic.rs` — +29 -17
+- `src/ai/tools/mod.rs` — +1 -1
+- `src/daemon/executor/dispatch_background.rs` — +1 -0
+- `src/daemon/executor/dispatch_files.rs` — +1 -0
+- `src/daemon/executor/dispatch_foreground.rs` — +1 -0
+- `src/daemon/executor/dispatch_meta.rs` — +140 -4
+- `src/daemon/executor/dispatch_open_shell.rs` — +1 -0
+- `src/daemon/executor/dispatch_send_input.rs` — +3 -0
+- `src/daemon/executor/ghost_exec.rs` — +3 -0
+- `src/daemon/executor/mod.rs` — +3 -0
+- `src/daemon/executor/route.rs` — +4 -0
+- `src/daemon/ghost/turn_helpers.rs` — +18 -15
+- `src/daemon/stream/conversation.rs` — +7 -0
+- `src/daemon/stream/conversation_helpers.rs` — +33 -30
+- `src/daemon/stream.rs` — +5 -0
+- `src/mcp/catalog.rs` — +217 -0
+- `src/mcp/mod.rs` — +2 -0
+- `src/mcp/supervisor.rs` — +27 -1
+- `tests/mcp_client.rs` — +41 -0
+
+**Commit:** 60719aebf883c4efcd2d53627d0c2b39bab2f3a4
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
