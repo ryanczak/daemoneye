@@ -761,6 +761,16 @@ async fn supervisor_restarts_a_killed_server() {
     unsafe {
         libc::kill(pid as i32, libc::SIGKILL);
     }
+    // A closed connection takes the backoff path: Restarting, with a named
+    // reason, before the next connect.
+    let down = wait_for(&sup, "a", Duration::from_secs(10), |st| {
+        matches!(st, McpServerState::Restarting { .. })
+    })
+    .await;
+    let McpServerState::Restarting { last_error, .. } = &down.state else {
+        unreachable!("wait_for matched");
+    };
+    assert!(!last_error.is_empty(), "Restarting must name why");
     let second = wait_for(
         &sup,
         "a",
@@ -840,6 +850,14 @@ async fn supervisor_reconcile_applies_added_removed_and_changed() {
         |st| matches!(st, McpServerState::Connected { pid: Some(p), .. } if *p != b_old_pid),
     )
     .await;
+    let b_start = Instant::now();
+    while process_alive(b_old_pid) {
+        assert!(
+            b_start.elapsed() < Duration::from_secs(10),
+            "b's old pid {b_old_pid} is still alive after its entry changed"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     wait_for(&sup, "c", Duration::from_secs(10), |st| {
         matches!(st, McpServerState::Connected { .. })
     })

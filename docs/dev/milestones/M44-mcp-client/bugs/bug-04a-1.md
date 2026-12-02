@@ -1,7 +1,7 @@
 # Bug 1 on phase-04a: a server that dies after connecting restarts with no backoff, the backoff never reaches 30 s, and `supervisor.rs` adds three `expect`s
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-01)
 **Filed:** 2026-12-01
 
 ## What's wrong

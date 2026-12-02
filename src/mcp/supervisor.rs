@@ -11,7 +11,7 @@ use crate::mcp::McpConnection;
 use crate::util::UnpoisonExt;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::watch;
 
 /// One server's state, in DaemonEye's own terms. Phase 04b converts these
@@ -98,8 +98,9 @@ impl McpSupervisor {
         let mut to_start: Vec<(String, McpServerEntry)> = Vec::new();
         let names: Vec<String> = slots.keys().cloned().collect();
         for name in names {
-            if !servers.contains_key(&name) {
-                let slot = slots.remove(&name).expect("the name was just read");
+            if !servers.contains_key(&name)
+                && let Some(slot) = slots.remove(&name)
+            {
                 let _ = slot.stop.send(true);
                 log::info!("mcp server {name}: removed from config — stopping");
             }
@@ -108,8 +109,9 @@ impl McpSupervisor {
             match slots.get(name) {
                 Some(slot) if slot.entry == *entry => {}
                 Some(_) => {
-                    let slot = slots.remove(name).expect("the name was just read");
-                    let _ = slot.stop.send(true);
+                    if let Some(slot) = slots.remove(name) {
+                        let _ = slot.stop.send(true);
+                    }
                     to_start.push((name.clone(), entry.clone()));
                 }
                 None => to_start.push((name.clone(), entry.clone())),
@@ -216,8 +218,19 @@ impl McpSupervisor {
     }
 }
 
+/// The wait before reconnect attempt `attempt` (0-based): 1, 2, 4, 8, 16,
+/// then 30 s for every later attempt.
+pub(crate) fn backoff_delay(attempt: u32) -> Duration {
+    if attempt >= 5 {
+        MAX_BACKOFF
+    } else {
+        MAX_BACKOFF.min(Duration::from_secs(1u64 << attempt))
+    }
+}
+
 /// One server's task: connect, watch for death, restart with backoff, until
-/// stopped.
+/// stopped. A connect error and a connection that closed take the same
+/// path: `Restarting`, then the backoff sleep.
 async fn server_task(
     name: String,
     entry: McpServerEntry,
@@ -237,16 +250,16 @@ async fn server_task(
             log::info!("mcp server {name}: stopping during connect");
             return;
         };
-        match outcome {
+        let last_error = match outcome {
             Ok(conn) => {
                 let conn = Arc::new(conn);
-                let since = SystemTime::now();
+                let up_since = Instant::now();
                 {
                     let mut guard = shared.lock().unwrap_or_log();
                     guard.state = McpServerState::Connected {
                         tools: conn.tools().to_vec(),
                         pid: conn.pid(),
-                        since,
+                        since: SystemTime::now(),
                     };
                     guard.connection = Some(Arc::clone(&conn));
                 }
@@ -271,33 +284,31 @@ async fn server_task(
                     tokio::time::sleep(WATCH_POLL).await;
                 }
                 shared.lock().unwrap_or_log().connection = None;
-                if since.elapsed().expect("clock is monotonic") >= STABLE_THRESHOLD {
+                if up_since.elapsed() >= STABLE_THRESHOLD {
                     attempt = 0;
                 }
-                log::warn!("mcp server {name}: connection closed — restarting");
+                "the connection closed (the server exited or the transport ended)".to_string()
             }
-            Err(e) => {
-                let last_error = format!("{e:#}");
-                let delay = MAX_BACKOFF.min(Duration::from_secs(1u64 << attempt.min(4)));
-                set_state(
-                    &shared,
-                    McpServerState::Restarting {
-                        attempt: attempt + 1,
-                        last_error: last_error.clone(),
-                        retry_at: SystemTime::now() + delay,
-                    },
-                );
-                log::warn!(
-                    "mcp server {name}: failed to connect ({last_error}) — retry {} in {delay:?}",
-                    attempt + 1
-                );
-                tokio::select! {
-                    _ = tokio::time::sleep(delay) => {}
-                    _ = stop.changed() => {
-                        log::info!("mcp server {name}: stopped during backoff");
-                        return;
-                    }
-                }
+            Err(e) => format!("{e:#}"),
+        };
+        let delay = backoff_delay(attempt);
+        set_state(
+            &shared,
+            McpServerState::Restarting {
+                attempt: attempt + 1,
+                last_error: last_error.clone(),
+                retry_at: SystemTime::now() + delay,
+            },
+        );
+        log::warn!(
+            "mcp server {name}: {last_error} — retry {} in {delay:?}",
+            attempt + 1
+        );
+        tokio::select! {
+            _ = tokio::time::sleep(delay) => {}
+            _ = stop.changed() => {
+                log::info!("mcp server {name}: stopped during backoff");
+                return;
             }
         }
         attempt = attempt.saturating_add(1);
@@ -306,4 +317,16 @@ async fn server_task(
 
 fn set_state(shared: &Arc<Mutex<Shared>>, state: McpServerState) {
     shared.lock().unwrap_or_log().state = state;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backoff_schedule_is_1_2_4_8_16_then_30() {
+        let secs: Vec<u64> = (0..8).map(|a| backoff_delay(a).as_secs()).collect();
+        assert_eq!(secs, [1, 2, 4, 8, 16, 30, 30, 30]);
+        assert_eq!(backoff_delay(u32::MAX), MAX_BACKOFF);
+    }
 }
