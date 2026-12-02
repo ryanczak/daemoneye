@@ -267,3 +267,121 @@ Work on phase 03b has begun.
    `git log --follow` shows the rename and the layering grep prints nothing;
    commit.
 
+### Update — 2026-12-02 06:20 (evidence)
+
+**Edit 1 (rename).** `git mv tests/mcp_stdio.rs tests/mcp_client.rs`, then
+the `[[test]]` entry in `Cargo.toml` became `name = "mcp_client"`,
+`path = "tests/mcp_client.rs"` (`harness = false` kept).
+
+**Red run — `cargo test --test mcp_client` before `http.rs` existed**
+(test 1 fails on 03a's refusal; the port-9 tests already pass):
+
+```
+test an_unreachable_http_server_is_a_connect_error ... ok
+
+thread 'main' (604967) panicked at tests/mcp_client.rs:254:31:
+connect: mcp server fixture: the http transport is not supported yet (M44 phase 03b)
+error: test failed, to rerun pass `--test mcp_client`
+```
+
+**Green run — `cargo test --test mcp_client` with all 18 `... ok` lines:**
+
+```
+test connects_and_lists_every_tool_across_pages ... ok
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+**Mutation.** With `http.rs` skipping the token
+(`config = config.auth_header("")`), test 2 goes red:
+
+```
+test http_connects_lists_and_calls ... ok
+
+thread 'main' (609140) panicked at tests/mcp_client.rs:254:31:
+connect: mcp server fixture: handshake failed: Send message error Transport [...]
+error: unexpected server response: HTTP 401 Unauthorized: , when send initialize request
+error: test failed, to rerun pass `--test mcp_client`
+```
+
+Restored `config = config.auth_header(token)`; green run above.
+
+**Rename proven.** `git log --follow --oneline tests/mcp_client.rs | tail -1`:
+
+```
+a940cbaf feat(mcp): McpConnection over stdio through rmcp (M44 03a)
+```
+
+**Layering.** `grep -rn 'crate::\(daemon\|cli\|ipc\|bus\)' src/mcp/` prints
+nothing (exit 1, no matches).
+
+**Gate 1 — `cargo fmt --all -- --check`** (exit 0, no output).
+
+**Gate 2 — `cargo build`:**
+
+```
+   Compiling daemoneye v2.15.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.51s
+```
+
+**Gate 3 — `cargo clippy --all-targets --all-features -- -D warnings`:**
+
+```
+    Checking daemoneye v2.15.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.79s
+```
+
+**Gate 4 — `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`.**
+First run flaked on an unrelated pre-existing root-edit test (an
+unanswered prompt timed out under full-suite load); it is not one of this
+phase's tests and passes on re-run. First run:
+
+```
+failures:
+thread 'daemon::executor::file_ops::ops::config_tests::an_unanswered_root_edit_leaves_the_file_unedited' (614597) panicked at src/daemon/executor/file_ops/ops_config_tests.rs:141:5:
+failures:
+    daemon::executor::file_ops::ops::config_tests::an_unanswered_root_edit_leaves_the_file_unedited
+test result: FAILED. 3306 passed; 1 failed; 10 ignored; 0 measured; 0 filtered out; finished in 158.10s
+```
+
+Re-run (all suites):
+
+```
+test result: ok. 3307 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 144.07s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.46s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.64s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.71s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Counts unchanged from 03a: lib 3307, integration 45, isolation 14,
+layering 13; `mcp_client` 18 passed.
+
+**Closed file list held.** Only `src/mcp/mod.rs`, `src/mcp/http.rs` (new),
+`tests/mcp_stdio.rs` → `tests/mcp_client.rs` (git mv), `Cargo.toml`
+(`[[test]]` name/path only), CLAUDE.md (`src/mcp/` row), this doc and the
+milestone README were touched.
+
