@@ -1,13 +1,15 @@
 # NEXT
 
-**Active milestone:** none. The MCP surface (M44) is next, then
-Knowledge (M45). Neither is scoped against the 2.15.0 tree yet.
+**Active milestone:** M44 MCP client
+([`README.md`](milestones/M44-mcp-client/README.md)), release `2.16.0`.
+It was scoped and signed off by the PE on 2026-12-01. DaemonEye as an MCP
+server and Knowledge follow it.
 M43 Architecture & debt
 ([`README.md`](milestones/M43-architecture/README.md)) closed 2026-12-01 as
 `2.15.0`, pushed 2026-12-01.
 M42 Performance & concurrency closed 2026-11-29 as `2.14.0`, pushed.
 
-**Active phase:** none (milestone boundary).
+**Active phase:** M44 phase 01, layering-unlayered — not yet drafted (see the milestone README's 01 row).
 Phase 09g, webhook-under-daemon
 ([`phase-09g-webhook-under-daemon.md`](milestones/M43-architecture/phase-09g-webhook-under-daemon.md)),
 is done (approved_first_try).

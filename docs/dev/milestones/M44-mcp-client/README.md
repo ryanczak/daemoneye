@@ -1,0 +1,163 @@
+# M44 — MCP client
+
+**Goal:** DaemonEye uses MCP servers as tools: local servers over stdio and
+remote servers over Streamable HTTP. Each configured server's tools are
+available to a chat session and, where a runbook allows it, to a ghost
+run. They go through the same approval gate, masking and turn log as
+DaemonEye's own tools. The reference server is rexyMCP (`rexymcp serve`).
+
+**Status:** active (scoped 2026-12-01 against the 2.15.0 tree, signed off
+by the PE 2026-12-01)
+
+**Release:** 2.16.0
+
+**Depends on:** M43 (released as 2.15.0).
+
+**Sources:** the PE's goal (2026-12-01): "enable daemoneye to use MCP
+servers locally via stdio and remotely via http … daemoneye needs to be
+able to use rexymcp". Also the client half of `docs/design/daemoneye-2.0.md`
+§ 2.8 (`[mcp.servers.<name>]` as deferred tool groups, brokered through
+the approval gate), and ledger row A10.
+
+**Decisions (PE, 2026-12-01):**
+
+1. **The protocol is `rmcp`** (the official Rust SDK, the crate rexyMCP
+   uses), version 3.12, `default-features = false`, with only these
+   features:
+   - `client`;
+   - `transport-child-process` (stdio);
+   - `transport-streamable-http-client-reqwest` (HTTP, on the reqwest 0.13
+     DaemonEye already uses).
+
+   No server, macros or OAuth features. rmcp negotiates the protocol
+   revision: it knows 2024-11-05 through 2026-07-28, including the
+   revision that dropped the `initialize` handshake. DaemonEye never
+   writes JSON-RPC itself.
+2. **Client only.** DaemonEye *serving* MCP (`daemoneye mcp serve`,
+   design 2.0 § 2.8) is a later milestone. It needs its own trust design
+   for unattended callers.
+3. **One deferred tool group per server.**
+   - Server `<name>` is the `load_tools` group `mcp:<name>`. The catalog
+     lists it with its tool names.
+   - Its tools reach the model as `mcp__<name>__<tool>`, sanitized to
+     the providers' common name grammar (`[A-Za-z0-9_-]`, at most 64
+     characters). A name that would collide after sanitizing or
+     truncation is refused at listing and logged, never silently merged.
+   - A per-server `always_load = true` renders the group on every
+     request.
+4. **Approval is gated by default, with an allow-list in config.**
+   - Every MCP call prompts: **Y** / **A** (session, per tool) / **N** /
+     a typed redirect. The prompt names the server, the tool and the
+     masked arguments.
+   - A per-server `auto_approve = ["tool", …]` skips the prompt.
+   - Server-declared annotations (`readOnlyHint`, `destructiveHint`) are
+     shown in the prompt and never trusted.
+   - **Ghosts:** a ghost may call an MCP tool only when its agent
+     `ToolPolicy` *explicitly* allows `mcp__<name>__<tool>`
+     (`explicitly_allows`, as `send_input`). Ghosts never prompt.
+5. **HTTP auth uses headers from the environment.**
+   - Per-server static `headers`, plus `bearer_token_env = "VAR"`, read
+     from the daemon's environment at connect time.
+   - No secret is stored in `config.toml`, and every header value is
+     masked in logs and events.
+   - OAuth is a later milestone, because rmcp's `auth` feature pulls in
+     `oauth2`.
+6. **stdio servers start with the daemon and are supervised.**
+   - Each enabled server starts in `run_daemon`, and its tool list feeds
+     the catalog. A server that fails or exits restarts with capped
+     backoff.
+   - `daemoneye reload` starts added servers, stops removed ones, and
+     restarts any whose config changed.
+   - Daemon shutdown ends every server and leaves no orphan process.
+   - HTTP servers connect at start and reconnect on failure the same
+     way.
+7. **Test fixtures use rmcp's server side as a dev-dependency.** The
+   client needs real servers to talk to in tests, so `rmcp` is also a
+   *dev-dependency* with its `server`, `macros`,
+   `transport-io` and `transport-streamable-http-server` features. Tests
+   then run an in-process stdio server (over a duplex pipe), a stdio
+   server process (a test-only `[[bin]]` or a re-exec of the test
+   binary, chosen at phase 03), and an HTTP server on a loopback port.
+   None of it enters the release binary. Hand-written JSON-RPC fixtures
+   were rejected, because they would fall out of date as rmcp moves
+   through protocol revisions.
+
+**Exit criteria:**
+- A config with one stdio and one HTTP `[mcp.servers.*]` entry starts
+  both. `daemoneye mcp list` shows each server's state (connected,
+  restarting, failed with its reason), its transport and its tools.
+- A chat session can load `mcp:<name>`, call a tool, see the approval
+  prompt, and get the masked result in history and the turn log. That
+  holds for both transports, against the fixture servers in `cargo test`.
+- **Live with rexyMCP:** with `rexymcp serve` configured as a stdio
+  server, a chat session calls `executor_health` and `model_scorecard`.
+  rexyMCP's roots check passes, through the configured `roots` or `env`.
+- A ghost whose runbook's agent explicitly allows one MCP tool can call
+  it, and is refused every other MCP tool.
+- Killing a stdio server's process restarts it. `daemoneye reload`
+  applies a changed server entry. After daemon shutdown no server
+  process is left (a test asserts this).
+- A call that runs past its `timeout_secs` is cancelled (the server gets
+  `notifications/cancelled`) and the model gets a timeout result. A turn
+  cancel cancels an in-flight MCP call.
+- `tests/layering.rs` has a layer for `mcp`, refuses references to
+  unlayered modules (A10), and its allowlist stays empty.
+- `cargo test`, `tests/hygiene.rs` and `tests/doc_truth.rs` pass.
+  `2.16.0` is released per `REXYMCP.md` § Versioning.
+
+## Architecture references
+
+- `docs/architecture.md` § 1 (layers) and § 2 (the tool broker). The
+  milestone adds an MCP section there; that file is protected, so the
+  PE approves the text at phase 07.
+- [`docs/design/daemoneye-2.0.md`](../../../design/daemoneye-2.0.md)
+  § 2.8: the client half.
+- [`docs/design/m43-module-layering.md`](../../../design/m43-module-layering.md):
+  the layer table the new `mcp` module joins.
+
+## Phases
+
+| #  | Phase | Ledger | Status |
+|----|-------|--------|--------|
+| 01 | layering-unlayered — `tests/layering.rs` refuses a reference to a module with no layer and resolves the crate-root aliases (`crate::webhook`, `crate::daemon::stats`, …) to their real module | A10 | todo |
+| 02 | mcp-config — the `rmcp` dependency; `[mcp.servers.<name>]` parsed and validated (transport, command / args / env / cwd / roots, url / headers / bearer_token_env, enabled, always_load, auto_approve, timeout_secs); `reload` reports added / removed / changed servers; the `mcp` module joins the layer table | — | todo |
+| 03 | mcp-connect — one `McpConnection` over either transport: connect, `tools/list` (all pages), `tools/call` with timeout and cancellation, a `ClientHandler` that answers `roots/list` from config; fixture servers for both transports | — | todo |
+| 04 | mcp-supervisor — `DaemonState.mcp`: start at daemon start, restart with capped backoff, reload diff, shutdown with no orphans; `daemoneye mcp list`, a `status` line and a `doctor` row | — | todo |
+| 05 | mcp-tool-surface — MCP tools reach all three providers: the catalog lists `mcp:<name>`, `load_tools` / `always_load`, name mangling and collision refusal, a schema sanitizer for Gemini's subset, and `dispatch_tool_event` routing `mcp__…` names to `CallKind::Mcp` | — | todo |
+| 06 | mcp-call — the executor arm: approval prompt (Y/A/N/redirect, annotations shown), `auto_approve`, ghost `explicitly_allows`, the call with timeout and turn-cancel, result conversion (text, `structuredContent`, `isError`, non-text blocks named, not dropped), masking, the output cap, budgets, an `mcp_call` event | — | todo |
+| 07 | mcp-docs-live — sre.toml, README, CLAUDE.md, architecture.md (PE-approved text); the live rexyMCP check | — | todo |
+
+Drafted one at a time. 03, 05 and 06 are the large ones and are likely
+to split.
+
+## Notes
+
+- **Scoped 2026-12-01** against `146213f1` (2.15.0 plus the close
+  follow-ups).
+- **Renumbering.** `docs/architecture.md` named M44 "the MCP surface"
+  and M45 "Knowledge". M44 is now the client only, and DaemonEye as an
+  MCP server becomes a later milestone (decision 2). The roadmap line is
+  corrected at phase 07.
+- **Where `mcp` sits.** The client module uses `config` (L3) and `ipc`
+  types, so it is domain (L4), beside `shell`. Its runtime handle lives
+  in `DaemonState` (L5). The provider renderers in `ai` (L1) cannot
+  name `mcp`, so the dynamic tool definitions reach them as plain data:
+  a `DynamicTool { name, description, input_schema }` type owned by
+  `ai`, which phase 05 adds. No allowlist line may be added.
+- **rexyMCP specifics the client must handle:**
+  - **Roots.** `execute_phase` checks `repo_path` against the client's
+    advertised roots or `CLAUDE_PROJECT_DIR`. The per-server `roots`
+    (answered through `roots/list`) and `env` cover both.
+  - **Long calls.** `continue_phase` can block for up to 1800 s, so
+    `timeout_secs` is per server, with a per-call override up to a hard
+    cap.
+  - **Polling tools.** `execute_phase` returns a `run_id` at once, and
+    the model polls `get_run_status`. Nothing special is needed beyond
+    the approval allow-list.
+- **Not sandboxed.** stdio servers run on the daemon host as the user,
+  like `[hosts.*]` commands, not inside sbx. The README and CLAUDE.md
+  sandbox section say so at phase 07.
+- **Pre-dispatch rule for every phase** (WORKFLOW rule 8.4 and the
+  refactor fold, both 2026-12-01): every phase carries a closed file
+  list, its first edit lands early, and every Fact site and grep is
+  classified against the test boundary.
