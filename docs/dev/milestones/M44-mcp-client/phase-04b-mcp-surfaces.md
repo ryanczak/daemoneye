@@ -187,6 +187,10 @@ Update Log **before** you edit it.
   command and poll it.
 - No `python`/`perl`/`sed -i` rewrites. Never run `git stash`,
   `git checkout` or `git reset`.
+- **`McpSupervisor::reconcile` calls `tokio::spawn`, even for a
+  disabled or invalid entry.** Test 2 must be a `#[tokio::test]`, or a
+  test that enters a runtime; a plain `#[test]` panics with "no reactor
+  running".
 - **`log_event` in a test without `crate::test_home()` panics.** Take
   `crate::test_home()` first in any test that builds a `DaemonState`.
 - **The post-write `cargo clippy --fix` hook deletes imports that only
