@@ -119,7 +119,7 @@ the approval gate), and ledger row A10.
 
 | #  | Phase | Ledger | Status |
 |----|-------|--------|--------|
-| 01 | [layering-unlayered](phase-01-layering-unlayered.md) — `tests/layering.rs` refuses a reference to a module with no layer and resolves the crate-root aliases (`crate::webhook`, `crate::daemon::stats`, …) to their real module | A10 | todo |
+| 01 | [layering-unlayered](phase-01-layering-unlayered.md) — `tests/layering.rs` refuses a reference to a module with no layer and resolves the crate-root aliases (`crate::webhook`, `crate::daemon::stats`, …) to their real module | A10 | done |
 | 02 | mcp-config — the `rmcp` dependency; `[mcp.servers.<name>]` parsed and validated (transport, command / args / env / cwd / roots, url / headers / bearer_token_env, enabled, always_load, auto_approve, timeout_secs); `reload` reports added / removed / changed servers; the `mcp` module joins the layer table | — | todo |
 | 03 | mcp-connect — one `McpConnection` over either transport: connect, `tools/list` (all pages), `tools/call` with timeout and cancellation, a `ClientHandler` that answers `roots/list` from config; fixture servers for both transports | — | todo |
 | 04 | mcp-supervisor — `DaemonState.mcp`: start at daemon start, restart with capped backoff, reload diff, shutdown with no orphans; `daemoneye mcp list`, a `status` line and a `doctor` row | — | todo |

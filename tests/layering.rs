@@ -18,7 +18,7 @@ use proc_macro2::TokenTree;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
-use syn::{Attribute, Item, Meta, Token, UseTree};
+use syn::{Attribute, Expr, Item, Meta, Token, UseTree};
 
 /// `(name, layer, modules)`, bottom up (D1 in the design note).
 const LAYERS: &[(&str, usize, &[&str])] = &[
@@ -86,6 +86,21 @@ fn is_test_only(attrs: &[Attribute]) -> bool {
         }
         p.is_ident("cfg") && a.parse_args::<Meta>().is_ok_and(|m| meta_is_test(&m))
     })
+}
+
+/// `Expr` carries its attributes per-variant and exposes no accessor; the
+/// macro, block and group forms are the ones that reach a statement.
+fn expr_is_test_only(e: &Expr) -> bool {
+    match e {
+        Expr::Macro(m) => is_test_only(&m.attrs),
+        Expr::Block(b) => is_test_only(&b.attrs),
+        Expr::Group(g) => is_test_only(&g.attrs),
+        Expr::Call(c) => is_test_only(&c.attrs),
+        Expr::MethodCall(c) => is_test_only(&c.attrs),
+        Expr::Assign(a) => is_test_only(&a.attrs),
+        Expr::If(i) => is_test_only(&i.attrs),
+        _ => false,
+    }
 }
 
 fn item_attrs(item: &Item) -> &[Attribute] {
@@ -254,6 +269,22 @@ impl<'ast> Visit<'ast> for Collector {
         syn::visit::visit_item_use(self, u);
     }
 
+    fn visit_stmt(&mut self, s: &'ast syn::Stmt) {
+        let skip = match s {
+            syn::Stmt::Local(l) => {
+                is_test_only(&l.attrs)
+                    || l.init.as_ref().is_some_and(|i| expr_is_test_only(&i.expr))
+            }
+            syn::Stmt::Expr(e, _) => expr_is_test_only(e),
+            syn::Stmt::Macro(m) => is_test_only(&m.attrs),
+            syn::Stmt::Item(_) => false,
+        };
+        if skip {
+            return;
+        }
+        syn::visit::visit_stmt(self, s);
+    }
+
     fn visit_path(&mut self, p: &'ast syn::Path) {
         if let Some(target) = crate_target(p) {
             let line = p.span().start().line;
@@ -285,6 +316,9 @@ struct Tree {
     modules: BTreeSet<String>,
     /// (from, to) -> the production sites, as `file:line`.
     edges: BTreeMap<(String, String), BTreeSet<String>>,
+    /// Production `crate::X` references that resolve to no module, alias or
+    /// `lib.rs` root item, as `"<target> <- <file>:<line>"`.
+    unresolved: Vec<String>,
 }
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -340,19 +374,36 @@ fn tree() -> &'static Tree {
             unparsed.join("\n")
         );
 
+        let lib_src = std::fs::read_to_string(root.join("src/lib.rs")).expect("read src/lib.rs");
+        let lib_roots = lib_roots(&syn::parse_file(&lib_src).expect("parse src/lib.rs"));
+
         let mut edges: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+        let mut unresolved: Vec<String> = Vec::new();
         for (rel, from, refs) in &parsed {
             for (target, lines) in refs {
-                if *target == *from || !modules.contains(target) {
+                if *target == *from {
                     continue;
                 }
-                let sites = edges.entry((from.clone(), target.clone())).or_default();
+                let Some(resolved) = resolve_target(target, &modules, &lib_roots) else {
+                    for line in lines {
+                        unresolved.push(format!("{target} <- {rel}:{line}"));
+                    }
+                    continue;
+                };
+                if resolved == *from {
+                    continue;
+                }
+                let sites = edges.entry((from.clone(), resolved.clone())).or_default();
                 for line in lines {
                     sites.insert(format!("{rel}:{line}"));
                 }
             }
         }
-        Tree { modules, edges }
+        Tree {
+            modules,
+            edges,
+            unresolved,
+        }
     })
 }
 
@@ -533,6 +584,17 @@ fn every_allowlisted_edge_is_still_a_violation() {
 }
 
 #[test]
+fn every_crate_reference_resolves_to_a_module() {
+    let unresolved = &tree().unresolved;
+    assert!(
+        unresolved.is_empty(),
+        "production `crate::X` references that resolve to no module, crate-root \
+         alias or lib.rs item (add a layer for the module, or fix the path):\n{}",
+        unresolved.join("\n")
+    );
+}
+
+#[test]
 fn every_top_level_module_has_a_layer() {
     let missing: Vec<&String> = tree()
         .modules
@@ -595,6 +657,78 @@ mod tests {
     let modules: BTreeSet<&str> = refs.keys().map(String::as_str).collect();
     let expected: BTreeSet<&str> = ["config"].into_iter().collect();
     assert_eq!(modules, expected, "test-only references must be skipped");
+}
+
+#[test]
+fn skips_cfg_test_statements() {
+    let src = r#"
+fn f() {
+    crate::ai::z();
+    #[cfg(test)]
+    assert!(crate::daemon::x());
+    #[cfg(test)]
+    let _ = crate::bus::y();
+}
+"#;
+    let refs = refs_in(src);
+    let modules: BTreeSet<&str> = refs.keys().map(String::as_str).collect();
+    let expected: BTreeSet<&str> = ["ai"].into_iter().collect();
+    assert_eq!(
+        modules, expected,
+        "test-only statements must be skipped, production ones kept"
+    );
+}
+
+#[test]
+fn resolves_crate_root_aliases_and_items() {
+    let src = r#"
+pub use daemon::webhook;
+pub use crate::shell::sbx as sandbox;
+pub use crate::{ai::Client, shell::launch as starter};
+pub fn test_home_guard() {}
+pub mod ai;
+"#;
+    let file = syn::parse_file(src).expect("test source parses");
+    let roots = lib_roots(&file);
+    let modules: BTreeSet<String> = ["daemon", "shell", "ai"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    assert_eq!(
+        resolve_target("webhook", &modules, &roots).as_deref(),
+        Some("daemon"),
+        "a crate-root re-export resolves to the module it re-exports"
+    );
+    assert_eq!(
+        resolve_target("sandbox", &modules, &roots).as_deref(),
+        Some("shell"),
+        "a renamed crate-root re-export resolves to its module"
+    );
+    assert_eq!(
+        resolve_target("Client", &modules, &roots).as_deref(),
+        Some("ai"),
+        "each name in a use group resolves to its own path's module"
+    );
+    assert_eq!(
+        resolve_target("starter", &modules, &roots).as_deref(),
+        Some("shell"),
+        "a rename inside a use group resolves to its own path's module"
+    );
+    assert_eq!(
+        resolve_target("test_home_guard", &modules, &roots).as_deref(),
+        Some("lib"),
+        "a lib.rs root item resolves to lib"
+    );
+    assert_eq!(
+        resolve_target("ai", &modules, &roots).as_deref(),
+        Some("ai"),
+        "a module name resolves to itself"
+    );
+    assert_eq!(
+        resolve_target("nope", &modules, &roots),
+        None,
+        "a name that is no module, alias or root item is unresolved"
+    );
 }
 
 fn es(pairs: &[(&str, &str)]) -> BTreeSet<(String, String)> {
@@ -662,4 +796,120 @@ fn a_downward_edge_is_fine() {
         ("cli", "memory"),
     ]));
     assert!(out.is_empty(), "downward edges are never violations");
+}
+
+// ---------------------------------------------------------------------------
+// Crate-root resolution: aliases and `lib.rs` root items (phase 01)
+// ---------------------------------------------------------------------------
+
+/// One crate-root name and what it resolves to: a top-level module (the
+/// path's first real segment), or `lib` for a non-`mod`, non-`use` item.
+#[derive(Debug, PartialEq, Eq)]
+enum LibRoot {
+    Module(String),
+    Lib,
+}
+
+/// Every name `src/lib.rs` exports at the crate root. `use` items resolve by
+/// the path's first real segment (`pub use daemon::webhook;` ->
+/// `webhook: Module("daemon")`; `pub use crate::shell::sbx as sandbox;` ->
+/// `sandbox: Module("shell")`); a use group repeats the prefix for every
+/// name. Any other top-level item (`fn`, `static`, `struct`, `thread_local!`,
+/// …) resolves to `lib`. Test-only items are skipped.
+fn lib_roots(file: &syn::File) -> BTreeMap<String, LibRoot> {
+    let mut roots = BTreeMap::new();
+    for item in &file.items {
+        if is_test_only(item_attrs(item)) {
+            continue;
+        }
+        match item {
+            Item::Use(u) => {
+                let mut bindings = Vec::new();
+                use_bindings(&u.tree, None, &mut bindings);
+                for (name, module) in bindings {
+                    roots.insert(name, LibRoot::Module(module));
+                }
+            }
+            Item::Mod(m) => {
+                roots.insert(m.ident.to_string(), LibRoot::Module(m.ident.to_string()));
+            }
+            _ => {
+                let name = top_item_name(item);
+                if let Some(name) = name {
+                    roots.insert(name, LibRoot::Lib);
+                }
+            }
+        }
+    }
+    roots
+}
+
+/// The `(name, module)` pairs a crate-root `use` tree binds. The module is
+/// the path's first segment after an optional `crate::` or `self::`, taken
+/// per binding, so `use crate::{a::x, b::y as z};` binds `x` to `a` and `z`
+/// to `b`. A rename binds its new name. A glob binds nothing.
+fn use_bindings(tree: &UseTree, module: Option<&str>, out: &mut Vec<(String, String)>) {
+    match tree {
+        UseTree::Path(p) => {
+            let seg = p.ident.to_string();
+            match module {
+                None if seg == "crate" || seg == "self" => use_bindings(&p.tree, None, out),
+                None => use_bindings(&p.tree, Some(&seg), out),
+                Some(m) => use_bindings(&p.tree, Some(m), out),
+            }
+        }
+        UseTree::Name(n) => {
+            if let Some(m) = module {
+                out.push((n.ident.to_string(), m.to_string()));
+            }
+        }
+        UseTree::Rename(r) => {
+            if let Some(m) = module {
+                out.push((r.rename.to_string(), m.to_string()));
+            }
+        }
+        UseTree::Glob(_) => {}
+        UseTree::Group(g) => {
+            for t in &g.items {
+                use_bindings(t, module, out);
+            }
+        }
+    }
+}
+
+/// The name a non-`use`, non-`mod` top-level item binds: the ident of an
+/// item that carries one, `impl`-nothing for an inherent impl block.
+fn top_item_name(item: &Item) -> Option<String> {
+    match item {
+        Item::Fn(i) => Some(i.sig.ident.to_string()),
+        Item::Static(i) => Some(i.ident.to_string()),
+        Item::Const(i) => Some(i.ident.to_string()),
+        Item::Struct(i) => Some(i.ident.to_string()),
+        Item::Enum(i) => Some(i.ident.to_string()),
+        Item::Union(i) => Some(i.ident.to_string()),
+        Item::Type(i) => Some(i.ident.to_string()),
+        Item::Trait(i) => Some(i.ident.to_string()),
+        Item::TraitAlias(i) => Some(i.ident.to_string()),
+        Item::Macro(i) => i.ident.as_ref().map(|id| id.to_string()),
+        _ => None,
+    }
+}
+
+/// Where a `crate::T` reference lands, in order: a source module; a
+/// crate-root alias (the module its path names); a `lib.rs` root item
+/// (`lib`); otherwise unresolved.
+fn resolve_target(
+    target: &str,
+    modules: &BTreeSet<String>,
+    roots: &BTreeMap<String, LibRoot>,
+) -> Option<String> {
+    if modules.contains(target) {
+        return Some(target.to_string());
+    }
+    match roots.get(target) {
+        Some(LibRoot::Module(m)) if modules.contains(m) => Some(m.clone()),
+        Some(LibRoot::Module(_)) => None,
+        Some(LibRoot::Lib) => Some("lib".to_string()),
+        None => None,
+    }
 }

@@ -1,7 +1,7 @@
 # Phase 01 — layering-unlayered: every `crate::X` reference resolves to a layered module
 
 **Milestone:** M44 — MCP client
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-01
 **Depends on:** none (M43 closed as 2.15.0)
 **Estimated diff:** about +120 lines, all in `tests/layering.rs`
@@ -203,3 +203,108 @@ Update Log **before** you edit it.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-01 20:03 (started)
+
+**Executor note:** work has begun on phase 01. Status flipped to
+in-progress here and in the milestone README's 01 row.
+
+**Task breakdown (Spec item 1):**
+
+1. Write the two new self-tests (`skips_cfg_test_statements`,
+   `resolves_crate_root_aliases_and_items`) red; run
+   `cargo test --test layering` and paste the failure.
+2. Add the statement/local-expression `#[cfg(test)]` skip to the
+   `Collector`; run the tests.
+3. Add crate-root alias / `lib.rs` root-item resolution and the
+   `unresolved` list on `Tree`; run the tests.
+4. Add the `every_crate_reference_resolves_to_a_module` gate test.
+5. Run the probe (`let _ = crate::webhook::now_secs;` in
+   `src/search.rs`), show `search → daemon` reported, remove the line,
+   confirm `git diff --stat src/` is empty.
+6. Add the CLAUDE.md sentence.
+7. Run the four gates, write the `(evidence)` entry, commit.
+
+### Update — 2026-12-01 (executor hard_fail → architect takeover)
+
+The executor wrote the statement skip, the resolution (`lib_roots`,
+`resolve_target`, `Tree.unresolved`) and the two self-tests. It then
+stalled: 60 read-only turns, `NoProgressStall` at turn 176. At that point
+`resolves_crate_root_aliases_and_items` was red on the rename case
+(`sandbox` → `None`): `collect_use_names` bound `r.ident` (`sbx`), not
+`r.rename`. The architect took over.
+
+**Takeover changes (`tests/layering.rs` only):**
+- `collect_use_names` + `use_prefix` replaced by one `use_bindings` walk.
+  Each binding takes the module from its own path, so a rename binds its
+  new name and a use group (`use crate::{ai::X, shell::y as z}`) resolves
+  each name to its own module. The executor's `use_prefix` gave every
+  name in a group the *first* item's module. A glob binds nothing.
+- `tree()` panics if `src/lib.rs` cannot be read or parsed. It used to
+  fall back to an empty root map, which would have reported every alias
+  as unresolved, or hidden a parse break.
+- Added the `every_crate_reference_resolves_to_a_module` test, which the
+  executor had not written.
+- The self-test gained two group cases (`Client` → `ai`,
+  `starter` → `shell`).
+- `expr_is_test_only` also covers the `Call`, `MethodCall`, `Assign` and
+  `If` forms.
+
+**Spec error (architect):** the probe line `crate::webhook::now_secs`
+does not compile. `webhook::now_secs` is a `#[cfg(test)]` re-export
+(`src/daemon/webhook/mod.rs:33-34`). The probe used
+`crate::webhook::active_severity_rank`, which is `pub`, inside
+`search_repository_with_namespaces`. Note that `search_repository` itself
+is `#[cfg(test)]`, so a line there is skipped.
+
+### Update — 2026-12-01 (evidence)
+
+**Red** (the executor's tree, before the takeover):
+```
+test resolves_crate_root_aliases_and_items ... FAILED
+assertion `left == right` failed: a renamed crate-root re-export resolves to its module
+  left: None
+ right: Some("shell")
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.64s
+```
+**Green:** `cargo test --test layering`
+```
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.71s
+```
+**Probe.** With `let _ = crate::webhook::active_severity_rank;` in
+`search_repository_with_namespaces`:
+```
+--- new gate:
+edge search daemon    # upward: src/search.rs:36
+test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s
+--- old gate (HEAD) on the same tree:
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s
+```
+The probe was then removed: `git diff --stat src/` printed nothing.
+
+`grep -c '^edge ' tests/layering_allowlist.txt` printed `0`.
+
+**Gates:**
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo build`: `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 33.41s`.
+- `cargo clippy --all-targets --all-features -- -D warnings`: `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 38.55s`.
+- `cargo test`:
+```
+test result: ok. 3301 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 144.20s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.46s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.42s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.67s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.88s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+(`cargo test`'s grep also matched one unrelated `test …panicked_task ... ok` line.)
+
+### Update — 2026-12-01 (done — architect takeover)
+
+Every acceptance criterion is met, with the probe substitution above.
+The status is now `done`. Ledger A10 is closed.
