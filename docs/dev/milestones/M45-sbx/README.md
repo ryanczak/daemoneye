@@ -134,7 +134,7 @@ staged script, a real exit code (`exec … sh -c 'exit 7'` gives 7),
 
 | #  | Phase | Ledger | Status |
 |----|-------|--------|--------|
-| 01a | [sbx-preflight](phase-01a-sbx-preflight.md) — the daemon probe reads `sbx daemon status --json`; an unreadable probe gets its own reason; preflight fixtures come from the captured v0.54.1 output; a startup preflight warning | #21 | in-progress (bug-01a-1) |
+| 01a | [sbx-preflight](phase-01a-sbx-preflight.md) — the daemon probe reads `sbx daemon status --json`; an unreadable probe gets its own reason; preflight fixtures come from the captured v0.54.1 output; a startup preflight warning | #21 | review                  |
 | 01b | sbx-cli-drift — `create` without `-q`; `ls --json` reads a bare array; the policy log's renamed fields; preflight gains an auth probe (`ls --json`) and reads the signed-out marker; `ensure_sandbox` runs end to end on the captured outputs | defects 2–5 | todo |
 | 01c | sbx-live-contract — `tests/sbx_live.rs`, `#[ignore]` + `DAEMONEYE_SBX_LIVE`: every argv builder against the installed sbx | — | todo |
 | 02a | kit-profiles — `[sandbox.profile.<name>]` `kit` / `mixins` / `kit_args`; `create` builds from them; the seeded `daemoneye` mixin (its install hook replaces the root `exec` prep); doctor validates | — | todo |

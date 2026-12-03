@@ -1,7 +1,7 @@
 # Phase 01a — sbx-preflight: read the daemon probe as JSON (#21)
 
 **Milestone:** M45 — sbx support
-**Status:** in-progress (bounced on [bug-01a-1](bugs/bug-01a-1.md), 2026-12-03)
+**Status:** review
 **Drafted:** 2026-12-03
 **Depends on:** none
 **Estimated diff:** about +220 / −60 lines
@@ -661,3 +661,126 @@ Restored; back to `ok. 20 passed`.
   `test result: ok. 3374 passed; 0 failed; 10 ignored; 0 measured; 0
   filtered out; finished in 144.11s`. No failures, no flakes (neither
   known-flaky root-edit test appears).
+
+### Update — 2026-12-03 22:35 (complete, server-authored)
+
+**Summary:** The bug-01a-1 fix is complete and committed (`9c14e72b`, plus a `docs:` evidence commit; tree clean). Every canned daemon probe in `src/` now reads the captured v0.54.1 fixtures via `include_str!`: `ghost_sandbox::test_support::ok_json` (a format-string builder) was replaced by `ok_daemon_running()` feeding all 8 ghost call sites and 2 chat call sites; `sbx_lifecycle`'s local `ok_json` became local `ok_daemon_running()`/`ok_daemon_stopped()` helpers; and `sbx_tests.rs` gained `RUNNING_JSON`/`STOPPED_JSON` consts replacing all 9 inline literals. The two spec-exempt synthetic-input tests (`classify_daemon_only_accepts_running`, `classify_daemon_reports_unreadable_output_as_unrecognised`) are untouched, and the keychain-stderr probes keep hand-written stderr with captured running-JSON stdout.
+
+**End-to-end verification:** all three bug greps give their stated results (one `"status": "{status}"` line, exactly in `classify_daemon_only_accepts_running`; zero inline-JSON and zero `json!` matches); `cargo test --lib` reports **3374 passed** — the same count as before, so no test was added or lost; `classify_preflight_maps_each_failure` still pins `DaemonNotRunning { detail: "stopped" }`. Mutation check: pointing `ok_daemon_running` at `daemon-status-running.txt` turned 6 ghost-sandbox tests red (`test result: FAILED. 14 passed; 6 failed`), then restored. All four gates pass on the final tree (`fmt --check` clean, build/clippy exit 0, full `cargo test` = 12 suites all ok, no flakes); evidence and greps are in the phase doc's new Update Log entry.
+
+**Notes for review:** one deviation from the re-dispatch instructions — the suggested `ok_daemon_stopped()` helper in `ghost_sandbox::test_support` has no caller there (nothing in ghost/chat tests feeds a stopped probe), and clippy `-D dead_code` failed on it, so it was deleted; `sbx_lifecycle` keeps a local stopped helper for its `startup_preflight_warning_names_a_stopped_daemon` test. `git diff HEAD -- src` removes only `fn ok_json`, which reappears as the two `ok_daemon_*` helpers. The startup warning's staleness observation from the architect's E2E run (the sweep's `sbx ls` starting a stopped daemon) remains deferred to 01b as scoped.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+l_a_violation ... ok
+test no_layer_violation_beyond_the_allowlist ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.70s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.92s
+
+test connects_and_lists_every_tool_across_pages ... ok
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-dc490892eb92d5f9)
+kill: (135053): No such process
+kill: (-135732): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-96d707f5d3f8bb6b)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-41ec706d213539e4)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-838f18fcd473bd94)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-eca31f1ebff2f6b3)
+     Running tests/integration.rs (target/debug/deps/integration-3743a730da989c5b)
+     Running tests/isolation.rs (target/debug/deps/isolation-7dfe5c9da22a3412)
+     Running tests/layering.rs (target/debug/deps/layering-d721dfcb6f558b3f)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-b38aa839a803faed)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-86db8020daf2b809)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-2ba2559a858c818f)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M45-sbx/phase-01a-sbx-preflight.md` — +92 -0
+- `src/daemon/executor/chat_sandbox.rs` — +3 -3
+- `src/daemon/executor/ghost_sandbox.rs` — +14 -12
+- `src/daemon/executor/sbx_lifecycle.rs` — +17 -11
+- `src/daemon/executor/sbx_tests.rs` — +14 -17
+
+**Commit:** d6e1217f179c3837e3f6b65c067b14a88015932d
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
