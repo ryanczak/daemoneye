@@ -569,3 +569,25 @@ uncommitted before dispatch:
 - a `Cargo.lock` refresh: 112 semver-compatible bumps from the user's
   earlier `cargo update`, which predates this phase. It is kept, not
   reverted.
+
+### Update — 2026-12-03 22:11 (started, bug-01a-1 fix)
+
+Resuming on bug-01a-1. The behaviour is in place; the only remaining work
+is the fixture fidelity fix.
+
+**Task list:**
+1. `ghost_sandbox.rs` `test_support`: replace `ok_json` with
+   `ok_daemon_running()` / `ok_daemon_stopped()` reading the captured
+   fixtures via `include_str!`; switch every call site in
+   `ghost_sandbox.rs` and `chat_sandbox.rs`; fix their `use` lines.
+2. `sbx_lifecycle.rs` tests: delete the local `ok_json`, use the
+   `test_support` helpers (or a local `include_str!` copy); keep
+   hand-written stderr only on the keychain/auth stderr probes.
+3. `sbx_tests.rs`: add `RUNNING_JSON` / `STOPPED_JSON` consts and replace
+   the 9 inline literals; leave the two exempt synthetic-input tests as
+   they are.
+4. Mutation check (point `ok_daemon_running` at the `.txt` fixture),
+   acceptance greps, four gates, commit `test: feed the captured sbx
+   probe output to every preflight test (bug-01a-1)`.
+
+Expected `cargo test --lib`: 3374 passed.
