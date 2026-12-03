@@ -591,3 +591,73 @@ is the fixture fidelity fix.
    probe output to every preflight test (bug-01a-1)`.
 
 Expected `cargo test --lib`: 3374 passed.
+
+### Update — 2026-12-03 22:32 (bug-01a-1 fix evidence)
+
+**What changed (commit `9c14e72b`):** every canned daemon probe now reads
+the captured v0.54.1 fixture via `include_str!`; no test in `src/` builds
+daemon-probe JSON by hand any more.
+
+- `ghost_sandbox.rs` `test_support`: `ok_json(status)` (format string)
+  replaced by `ok_daemon_running()` reading
+  `daemon-status-running.json`. All 8 call sites in `ghost_sandbox.rs`
+  and 2 in `chat_sandbox.rs` switched. A `ok_daemon_stopped()` helper
+  was tried there but had no caller (clippy `-D dead_code` red), so it
+  was deleted; the only stopped-probe use in `sbx_lifecycle.rs` keeps
+  its own local helper.
+- `sbx_lifecycle.rs` tests: local `ok_json` deleted, replaced by local
+  `ok_daemon_running()` / `ok_daemon_stopped()` reading the same
+  fixtures; the two keychain-stderr probes keep hand-written stderr
+  with captured running-JSON stdout.
+- `sbx_tests.rs`: `RUNNING_JSON` / `STOPPED_JSON` consts added at the
+  top; all 9 inline literals replaced. The two exempt tests
+  (`classify_daemon_only_accepts_running`,
+  `classify_daemon_reports_unreadable_output_as_unrecognised`) keep
+  their synthetic inputs.
+
+**Bug-01a-1 greps:**
+- `grep -rn '"status": "{status}"' src` → exactly one line,
+  `src/daemon/executor/sbx_tests.rs:465` (inside
+  `classify_daemon_only_accepts_running`).
+- `grep -rnE 'r#"\{"status": "(running|stopped)"\}"#' src` → nothing.
+- `grep -rnE 'json!\(\{ *"status"' src` → nothing.
+
+**Mutation check.** `ok_daemon_running` pointed at
+`daemon-status-running.txt` instead of the JSON: 6 tests red —
+```
+test daemon::executor::ghost_sandbox::tests::teardown_ghost_sandbox_forgets_the_sandbox ... FAILED
+test daemon::executor::ghost_sandbox::tests::ensure_ghost_sandbox_creates_once ... FAILED
+test daemon::executor::ghost_sandbox::tests::ensure_ghost_sandbox_reports_a_failed_create ... FAILED
+test daemon::executor::ghost_sandbox::tests::ensure_sandbox_names_the_chat_sandbox_by_kind ... FAILED
+test daemon::executor::ghost_sandbox::tests::ensure_ghost_sandbox_uses_the_agent_profile ... FAILED
+test daemon::executor::ghost_sandbox::tests::ensure_ghost_sandbox_adopts_an_existing_sandbox ... FAILED
+test result: FAILED. 14 passed; 6 failed; ...
+```
+Restored; back to `ok. 20 passed`.
+
+**Finish-condition checks:**
+- `cargo test --lib` → `test result: ok. 3374 passed; 0 failed; 10
+  ignored` — same count as before the fix; no test added or removed.
+- `classify_preflight_maps_each_failure` still pins
+  `DaemonNotRunning { detail: "stopped" }` for the stopped probe.
+- `git diff HEAD -- src | grep -E '^-\s*(async )?fn [a-z_]+\('` prints
+  only `-    fn ok_json(status: &str) -> VmRun {`, which reappears as
+  the two `ok_daemon_*` helpers. No test removed.
+- `git diff --stat HEAD -- tests/fixtures` and
+  `... -- tests/hygiene_allowlist.txt` both empty.
+- `cargo test --test hygiene` → `ok. 16 passed; 0 failed`.
+- `grep -rn 'Status: running' src` → nothing;
+  `--json` still inside `daemon_status_args` (`src/shell/sbx.rs:426`).
+
+**Four gates** (each run once, final tree, output captured):
+- `cargo fmt --all -- --check` → exit 0.
+- `cargo build` → `Finished \`dev\` profile ... in 4.96s`, exit 0.
+- `cargo clippy --all-targets --all-features -- -D warnings` →
+  `Finished \`dev\` profile ... in 15.32s`, exit 0. (One intermediate
+  clippy run failed on the unused `ok_daemon_stopped` in
+  `ghost_sandbox.rs`; the helper was deleted, and the final clippy run
+  is clean.)
+- `cargo test` → 12 suites, all `test result: ok`; lib suite:
+  `test result: ok. 3374 passed; 0 failed; 10 ignored; 0 measured; 0
+  filtered out; finished in 144.11s`. No failures, no flakes (neither
+  known-flaky root-edit test appears).
