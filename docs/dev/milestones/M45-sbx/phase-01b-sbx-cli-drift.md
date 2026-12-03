@@ -126,7 +126,16 @@ all measured live on 2026-12-03):
    `daemon-status-running.json` and `ls-empty.json`. Every test whose
    preflight should succeed and whose queue holds more after it switches
    to `push_ready`. Change existing tests; never delete them.
-7. **Tests** (names are required; place them beside the code they test):
+7. **The remaining hand-written version probes.** The 01a review found
+   about 20 canned `sbx version: v0.46.0 991967…` strings left in the
+   fake-runner tests of `ghost_sandbox.rs`, `chat_sandbox.rs` and
+   `sbx_lifecycle.rs`.
+   - Each one becomes `push_ready`, or the `version.txt` fixture when the
+     test needs a failing daemon or list probe after it.
+   - Expectations of `"v0.46.0"` in those tests become `"v0.54.1"`.
+   - The classifier tests in `sbx_tests.rs` keep their version strings,
+     because they test version-line variants on purpose.
+8. **Tests** (names are required; place them beside the code they test):
    - `create_args_suppress_progress_without_q`;
    - `parse_ls_json_reads_the_captured_v0_54_1_list` (`ls-one.json`);
    - `parse_ls_json_reads_the_captured_empty_list` (`ls-empty.json` → `Some(vec![])`);
@@ -173,7 +182,8 @@ Update Log **before** you edit it.
   6. run `cargo test --lib sbx` and fix each test the probe shift
      breaks, using `push_ready` or the new argv (Fact 5);
   7. the `ensure_sandbox` test;
-  8. the startup sweep gate and its two tests.
+  8. the startup sweep gate and its two tests;
+  9. the remaining version probes (behaviour 7).
 - **Make a file edit at least every 8 turns.** Every symbol you need is
   named above, so do not survey.
 - Pass `timeout_secs: 600` to every `cargo` call. Never background a
@@ -197,6 +207,8 @@ Update Log **before** you edit it.
       `parse_policy_log_reads_the_captured_v0_54_1_output` goes red.
       Paste it, then restore.
 - [ ] `grep -rn '"-q"' src/shell src/daemon/executor` prints nothing.
+- [ ] `grep -rn 'sbx version' src/daemon/executor/ghost_sandbox.rs src/daemon/executor/chat_sandbox.rs src/daemon/executor/sbx_lifecycle.rs`
+      prints nothing.
 - [ ] `git diff --stat HEAD -- tests/fixtures` prints nothing.
 - [ ] No existing test is removed. Paste
       `git diff HEAD -- src | grep -E '^-\s*(async )?fn [a-z_]+\(' `.
