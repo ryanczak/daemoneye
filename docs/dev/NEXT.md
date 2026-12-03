@@ -1,13 +1,17 @@
 # NEXT
 
-**Active milestone:** none. Knowledge (M45) is next, then DaemonEye as an
-MCP server; neither is scoped against the 2.16.0 tree yet.
+**Active milestone:** M45 sbx support
+([`README.md`](milestones/M45-sbx/README.md)), release 2.17.0, scoped
+2026-12-03 and awaiting PE sign-off. Knowledge moves to M46, then
+DaemonEye as an MCP server.
 M44 MCP client
 ([`README.md`](milestones/M44-mcp-client/README.md)) closed 2026-12-02 as
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none (milestone boundary).
+**Active phase:** 01a, sbx-preflight
+([`phase-01a-sbx-preflight.md`](milestones/M45-sbx/phase-01a-sbx-preflight.md)),
+todo. It fixes #21.
 Phase 07, mcp-docs-live, is done (architect-run: docs plus the live rexyMCP check).
 Phase 06c, mcp-call-cancel, is done (approved first try).
 Phase 06b, mcp-call-client, is done (bounced once on bug-06b-1, fixed by architect takeover).

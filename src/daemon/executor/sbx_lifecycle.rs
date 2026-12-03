@@ -84,8 +84,8 @@ pub fn profile_for(
 }
 
 /// Is `sbx` usable here? Runs the two probes in order — `sbx version`, then
-/// `sbx daemon status` — and answers with the sbx version string, or the
-/// reason it is unusable.
+/// `sbx daemon status --json` — and answers with the sbx version string, or
+/// the reason it is unusable.
 pub async fn preflight(run: &SbxRunner) -> Result<String, SbxUnavailable> {
     let version = run(sbx::version_args()).await;
     let daemon = run(sbx::daemon_status_args()).await;
@@ -242,6 +242,16 @@ pub async fn sweep_daemon_sandboxes(run: &SbxRunner, live: &[String]) -> SweepRe
     report
 }
 
+/// The operator-facing warning when the sandbox is unusable at daemon
+/// startup, or `None` when preflight succeeds. The startup task logs it and
+/// still sweeps: an sbx problem must not stop the daemon from starting.
+pub async fn startup_preflight_warning(run: &SbxRunner) -> Option<String> {
+    match preflight(run).await {
+        Ok(_) => None,
+        Err(reason) => Some(sbx::describe_unavailable(&reason)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,6 +298,10 @@ mod tests {
 
     fn ok_run(stdout: &str) -> VmRun {
         run(Some(0), stdout, "")
+    }
+
+    fn ok_json(status: &str) -> VmRun {
+        run(Some(0), &format!(r#"{{"status": "{status}"}}"#), "")
     }
 
     fn default_config() -> crate::config::SandboxConfig {
@@ -392,7 +406,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run(
             "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         ));
-        canned.lock().unwrap().push(ok_run("Status: running\n"));
+        canned.lock().unwrap().push(ok_json("running"));
 
         let got = preflight(&runner).await;
 
@@ -401,6 +415,38 @@ mod tests {
             *calls.lock().unwrap(),
             vec![sbx::version_args(), sbx::daemon_status_args()],
             "preflight must run the version probe, then the daemon probe"
+        );
+    }
+
+    #[tokio::test]
+    async fn startup_preflight_warning_is_silent_when_sbx_is_ready() {
+        let (runner, _calls, canned) = fake();
+        canned.lock().unwrap().push(ok_run(
+            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
+        ));
+        canned.lock().unwrap().push(ok_json("running"));
+
+        let got = startup_preflight_warning(&runner).await;
+
+        assert_eq!(got, None);
+    }
+
+    #[tokio::test]
+    async fn startup_preflight_warning_names_a_stopped_daemon() {
+        let (runner, _calls, canned) = fake();
+        canned.lock().unwrap().push(ok_run(include_str!(
+            "../../../tests/fixtures/sbx/v0.54.1/version.txt"
+        )));
+        canned.lock().unwrap().push(ok_run(include_str!(
+            "../../../tests/fixtures/sbx/v0.54.1/daemon-status-stopped.json"
+        )));
+
+        let got = startup_preflight_warning(&runner).await;
+
+        let text = got.expect("the stopped daemon is a warning");
+        assert!(
+            text.contains("not running"),
+            "the warning names the daemon: {text}"
         );
     }
 
@@ -452,7 +498,7 @@ mod tests {
         ));
         canned.lock().unwrap().push(run(
             Some(0),
-            "Status: running\n",
+            r#"{"status": "running"}"#,
             "WARN: failed to list stored credentials … the OS keychain is locked\n",
         ));
 
@@ -793,7 +839,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run(
             "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         ));
-        canned.lock().unwrap().push(ok_run("Status: running\n"));
+        canned.lock().unwrap().push(ok_json("running"));
         canned
             .lock()
             .unwrap()
@@ -831,7 +877,7 @@ mod tests {
         ));
         canned.lock().unwrap().push(run(
             Some(0),
-            "Status: running\n",
+            r#"{"status": "running"}"#,
             "WARN: failed to list stored credentials … the OS keychain is locked\n",
         ));
 
@@ -857,12 +903,11 @@ mod tests {
         canned.lock().unwrap().push(ok_run(
             "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         ));
-        canned.lock().unwrap().push(ok_run("Status: running\n"));
+        canned.lock().unwrap().push(ok_json("running"));
         canned
             .lock()
             .unwrap()
             .push(run(Some(1), "", "error: daemon gone"));
-
         let report = collect_sbx_status(&runner, &default_config()).await;
 
         assert!(

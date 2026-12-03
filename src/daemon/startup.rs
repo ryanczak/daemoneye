@@ -225,11 +225,22 @@ fn adopt_shells_and_sandboxes(sandbox_enabled: bool) -> crate::shell::ShellRegis
         });
         let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
         tokio::spawn(async move {
-            let report = crate::daemon::executor::sbx_lifecycle::sweep_daemon_sandboxes(
-                &crate::shell::real_runner(program),
-                &live,
-            )
-            .await;
+            let runner = crate::shell::real_runner(program);
+            match crate::daemon::executor::sbx_lifecycle::startup_preflight_warning(&runner).await {
+                Some(text) => {
+                    log::warn!("{text}");
+                    log_event(
+                        "sbx_startup_preflight",
+                        serde_json::json!({ "ok": false, "reason": text }),
+                    );
+                }
+                None => {
+                    log_event("sbx_startup_preflight", serde_json::json!({ "ok": true }));
+                }
+            }
+            let report =
+                crate::daemon::executor::sbx_lifecycle::sweep_daemon_sandboxes(&runner, &live)
+                    .await;
             crate::daemon::utils::log_event(
                 "sbx_startup_sweep",
                 serde_json::json!({

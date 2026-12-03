@@ -410,13 +410,87 @@ fn stale_daemon_sandboxes_skips_live_and_foreign() {
 }
 
 #[test]
+fn classify_preflight_accepts_the_captured_v0_54_1_outputs() {
+    let version = probe(
+        true,
+        include_str!("../../../tests/fixtures/sbx/v0.54.1/version.txt"),
+        "",
+    );
+    let daemon = probe(
+        true,
+        include_str!("../../../tests/fixtures/sbx/v0.54.1/daemon-status-running.json"),
+        "",
+    );
+    assert_eq!(
+        classify_preflight(&version, &daemon),
+        Ok("v0.54.1".to_string())
+    );
+}
+
+#[test]
+fn classify_daemon_reports_the_captured_stopped_json_as_not_running() {
+    let daemon = probe(
+        true,
+        include_str!("../../../tests/fixtures/sbx/v0.54.1/daemon-status-stopped.json"),
+        "",
+    );
+    assert_eq!(
+        classify_preflight(&probe(true, "sbx version v0.54.1 3df8\n", ""), &daemon),
+        Err(SbxUnavailable::DaemonNotRunning {
+            detail: "stopped".to_string()
+        })
+    );
+}
+
+#[test]
+fn classify_daemon_refuses_the_text_status_line() {
+    let daemon = probe(
+        true,
+        include_str!("../../../tests/fixtures/sbx/v0.54.1/daemon-status-running.txt"),
+        "",
+    );
+    assert!(matches!(
+        classify_preflight(&probe(true, "sbx version v0.54.1 3df8\n", ""), &daemon),
+        Err(SbxUnavailable::UnrecognisedDaemonStatus { .. })
+    ));
+}
+
+#[test]
+fn classify_daemon_only_accepts_running() {
+    let p = |status: &str| probe(true, &format!(r#"{{"status": "{status}"}}"#), "");
+    for status in ["starting", "not running", "Running "] {
+        assert!(
+            matches!(
+                classify_daemon(&p(status)),
+                Err(SbxUnavailable::DaemonNotRunning { .. })
+            ),
+            "`{status}` is not running"
+        );
+    }
+    assert_eq!(classify_daemon(&p("RUNNING")), Ok(()));
+}
+
+#[test]
+fn classify_daemon_reports_unreadable_output_as_unrecognised() {
+    for text in ["", "{}", r#"{"status": 1}"#, "error: socket"] {
+        assert!(
+            matches!(
+                classify_daemon(&probe(true, text, "")),
+                Err(SbxUnavailable::UnrecognisedDaemonStatus { .. })
+            ),
+            "`{text}` is unreadable"
+        );
+    }
+}
+
+#[test]
 fn classify_preflight_accepts_the_colonless_version_line() {
     let version = probe(
         true,
         "sbx version v0.54.0 4bec4a5ce093466e54b034146965b143d065dc09\n",
         "",
     );
-    let daemon = probe(true, "Status: running\n", "");
+    let daemon = probe(true, r#"{"status": "running"}"#, "");
     assert_eq!(
         classify_preflight(&version, &daemon),
         Ok("v0.54.0".to_string())
@@ -426,7 +500,7 @@ fn classify_preflight_accepts_the_colonless_version_line() {
 #[test]
 fn classify_preflight_takes_the_first_v_token() {
     let version = probe(true, "sbx version: (beta) v0.60.0 abc\n", "");
-    let daemon = probe(true, "Status: running\n", "");
+    let daemon = probe(true, r#"{"status": "running"}"#, "");
     assert_eq!(
         classify_preflight(&version, &daemon),
         Ok("v0.60.0".to_string())
@@ -435,7 +509,7 @@ fn classify_preflight_takes_the_first_v_token() {
 
 #[test]
 fn classify_preflight_rejects_a_version_line_without_a_v_token() {
-    let daemon = probe(true, "Status: running\n", "");
+    let daemon = probe(true, r#"{"status": "running"}"#, "");
     let version = probe(true, "sbx version 0.54.0\n", "");
     assert_eq!(
         classify_preflight(&version, &daemon),
@@ -453,7 +527,7 @@ fn classify_preflight_rejects_a_version_line_without_a_v_token() {
 #[test]
 fn classify_preflight_reports_the_version_before_the_daemon() {
     let version = probe(true, "sbx 0.46\n", "");
-    let daemon = probe(true, "Status: stopped\n", "");
+    let daemon = probe(true, r#"{"status": "stopped"}"#, "");
     assert_eq!(
         classify_preflight(&version, &daemon),
         Err(SbxUnavailable::UnrecognisedVersion {
@@ -470,7 +544,7 @@ fn classify_preflight_accepts_the_measured_outputs() {
         "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         "",
     );
-    let daemon = probe(true, "Status: running\n", "");
+    let daemon = probe(true, r#"{"status": "running"}"#, "");
     assert_eq!(
         classify_preflight(&version, &daemon),
         Ok("v0.46.0".to_string())
@@ -479,7 +553,7 @@ fn classify_preflight_accepts_the_measured_outputs() {
 
 #[test]
 fn classify_preflight_maps_each_failure() {
-    let daemon = probe(true, "Status: running\n", "");
+    let daemon = probe(true, r#"{"status": "running"}"#, "");
     let version = probe(
         true,
         "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
@@ -520,7 +594,7 @@ fn classify_preflight_maps_each_failure() {
     // Daemon probe wins over a good version probe.
     let daemon_locked = probe(
         true,
-        "Status: running\n",
+        r#"{"status": "running"}"#,
         "WARN the OS keychain is locked\n",
     );
     assert_eq!(
@@ -529,7 +603,7 @@ fn classify_preflight_maps_each_failure() {
     );
     let daemon_auth = probe(
         true,
-        "Status: running\n",
+        r#"{"status": "running"}"#,
         "error: Not authenticated to Docker\n",
     );
     assert_eq!(
@@ -548,11 +622,11 @@ fn classify_preflight_maps_each_failure() {
         })
     );
 
-    let stopped = probe(true, "Status: stopped\n", "");
+    let stopped = probe(true, r#"{"status": "stopped"}"#, "");
     assert_eq!(
         classify_preflight(&version, &stopped),
         Err(SbxUnavailable::DaemonNotRunning {
-            detail: "Status: stopped".to_string()
+            detail: "stopped".to_string()
         })
     );
 
@@ -562,6 +636,21 @@ fn classify_preflight_maps_each_failure() {
         Err(SbxUnavailable::UnrecognisedVersion {
             output: "sbx 0.46".to_string()
         })
+    );
+}
+
+#[test]
+fn describe_unavailable_names_unrecognised_daemon_output() {
+    let msg = describe_unavailable(&SbxUnavailable::UnrecognisedDaemonStatus {
+        output: "  Status:  ● running".to_string(),
+    });
+    assert!(
+        msg.contains("daemon status --json"),
+        "`{msg}` does not name the probe"
+    );
+    assert!(
+        msg.contains("Status:  ● running"),
+        "`{msg}` does not carry the output"
     );
 }
 
@@ -588,6 +677,12 @@ fn describe_unavailable_names_the_fix() {
                 output: "y".to_string(),
             },
             vec!["y"],
+        ),
+        (
+            SbxUnavailable::UnrecognisedDaemonStatus {
+                output: "z".to_string(),
+            },
+            vec!["daemon status --json", "z"],
         ),
     ];
     for (reason, must_contain) in cases {

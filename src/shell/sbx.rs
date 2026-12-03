@@ -1,6 +1,6 @@
 //! The one module that knows the `sbx` CLI: command argv builders, the
 //! `sbx ls --json` parser, daemon-sandbox naming, and the preflight
-//! classifier for `sbx version` / `sbx daemon status` probes. Pure by
+//! classifier for `sbx version` / `sbx daemon status --json` probes. Pure by
 //! design — every function here returns data; callers spawn the processes.
 
 pub const BINARY: &str = "sbx";
@@ -420,7 +420,11 @@ pub fn version_args() -> Vec<String> {
 
 /// Argv for the daemon-status probe.
 pub fn daemon_status_args() -> Vec<String> {
-    vec!["daemon".to_string(), "status".to_string()]
+    vec![
+        "daemon".to_string(),
+        "status".to_string(),
+        "--json".to_string(),
+    ]
 }
 
 /// One row of `sbx ls --json`, narrowed to what the daemon acts on. Extra
@@ -531,7 +535,7 @@ pub fn egress_event(sandbox: &str, audit: &EgressAudit) -> serde_json::Value {
 }
 
 /// The collected outcome of one preflight probe (`sbx version` or
-/// `sbx daemon status`).
+/// `sbx daemon status --json`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Probe {
     /// `Some(kind)` when the spawn itself failed.
@@ -550,6 +554,7 @@ pub enum SbxUnavailable {
     KeychainLocked,
     DaemonNotRunning { detail: String },
     UnrecognisedVersion { output: String },
+    UnrecognisedDaemonStatus { output: String },
 }
 
 /// Classify the two preflight probes; `Ok` is the sbx version string (e.g.
@@ -576,9 +581,13 @@ pub fn classify_preflight(version: &Probe, daemon: &Probe) -> Result<String, Sbx
     }
     let parsed = classify_version(version)
         .map_err(|output| SbxUnavailable::UnrecognisedVersion { output })?;
-    classify_daemon(daemon).map_err(|detail| SbxUnavailable::DaemonNotRunning { detail })?;
+    classify_daemon(daemon)?;
     Ok(parsed)
 }
+
+// `classify_version` and `classify_daemon` both read one probe contract,
+// pinned by `tests/fixtures/sbx/<version>/`: when sbx's output changes, the
+// fixtures change and both classifiers must be checked against them.
 
 /// `Ok(version)` when stdout's first line is `sbx version[:] … <v…> …`, else
 /// `Err(stdout+stderr trimmed)` for the operator-facing dump. The version is
@@ -608,21 +617,32 @@ fn classify_version(probe: &Probe) -> Result<String, String> {
         .ok_or_else(|| probe.stdout.trim().to_string())
 }
 
-/// `Ok(())` when stdout's first line is exactly `Status: running`, else
-/// `Err(detail)` — the first non-empty stderr line, else the first non-empty
-/// stdout line, else "".
-fn classify_daemon(probe: &Probe) -> Result<(), String> {
+/// `Ok(())` when the JSON probe's `status` field is `running`
+/// (case-insensitive), `Err(DaemonNotRunning)` for any other readable status
+/// word, and `Err(UnrecognisedDaemonStatus)` when stdout is not JSON with a
+/// string `status` — the text form `  Status:  ● running` included.
+pub(crate) fn classify_daemon(probe: &Probe) -> Result<(), SbxUnavailable> {
     if !probe.exit_ok {
         let detail = first_non_empty_line(&probe.stderr)
             .or_else(|| first_non_empty_line(&probe.stdout))
             .unwrap_or_default();
-        return Err(detail);
+        return Err(SbxUnavailable::DaemonNotRunning { detail });
     }
-    let first = probe.stdout.lines().next().unwrap_or_default().trim();
-    if first == "Status: running" {
-        Ok(())
-    } else {
-        Err(first.to_string())
+    let status = serde_json::from_str::<serde_json::Value>(probe.stdout.trim())
+        .ok()
+        .and_then(|v| {
+            v.get("status")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        });
+    match status {
+        Some(s) if s.eq_ignore_ascii_case("running") => Ok(()),
+        Some(s) => Err(SbxUnavailable::DaemonNotRunning { detail: s }),
+        None => Err(SbxUnavailable::UnrecognisedDaemonStatus {
+            output: format!("{} {}", probe.stdout.trim(), probe.stderr.trim())
+                .trim()
+                .to_string(),
+        }),
     }
 }
 
@@ -654,6 +674,9 @@ pub fn describe_unavailable(reason: &SbxUnavailable) -> String {
         ),
         SbxUnavailable::UnrecognisedVersion { output } => format!(
             "sandbox unavailable: unrecognised `sbx version` output ({output}) — check the installed sbx version"
+        ),
+        SbxUnavailable::UnrecognisedDaemonStatus { output } => format!(
+            "sandbox unavailable: unrecognised `sbx daemon status --json` output ({output}) — check the installed sbx version"
         ),
     }
 }

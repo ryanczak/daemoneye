@@ -1,0 +1,15 @@
+{
+  "allowed": [],
+  "blocked": [
+    {
+      "sandbox_id": "sbx_001m8yfy79sb7nxe40fes3r7xbp",
+      "host": "example.com",
+      "proxy_type": "dns",
+      "rule": "per-sandbox deny",
+      "reason": "Denied by policy",
+      "count": 8,
+      "first_seen": "2026-12-03T17:41:41.993403001Z",
+      "last_seen": "2026-12-03T17:41:41.99426699Z"
+    }
+  ]
+}

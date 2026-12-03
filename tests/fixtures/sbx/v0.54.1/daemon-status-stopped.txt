@@ -1,0 +1,2 @@
+  Status:  stopped
+  Socket:  /home/user/.local/state/sandboxes/sandboxes/sandboxd/sandboxd.sock (not connected)

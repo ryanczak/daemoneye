@@ -1,0 +1,2 @@
+Error: unknown shorthand flag: 'q' in -q
+  try: sbx create --help

@@ -1,0 +1,197 @@
+# M45 — sbx support
+
+**Goal:** `[sandbox] enabled = true` works again with the sbx CLI that
+ships today. Sandboxes are defined by sbx kits (spec v3), and the AI can
+author those kits. Each sandbox gets only the secrets it declares. Ghost
+runs and scheduled jobs can run in Docker cloud sandboxes.
+
+**Status:** planning. Scoped 2026-12-03 against `22399359` (2.16.0); the
+PE has not signed off yet.
+
+**Release:** 2.17.0
+
+**Depends on:** M44 (released as 2.16.0).
+
+**Sources:** the PE's goal (2026-12-03): "sbx support in daemoneye is
+broken … fix sbx support … support the kits v3 spec for defining
+sandboxes, sbx secrets management, sbx --cloud and other sbx features
+too", starting with issue #21. The kit grammar is
+`docker/sandbox-kit-spec` `docs/spec/SPEC-v3.md`. The CLI facts come from
+docs.docker.com/ai/sandboxes and from live runs of sbx v0.54.1 on pinky
+(2026-12-03).
+
+## What is broken (live-verified on sbx v0.54.1, 2026-12-03)
+
+The fixture tests passed for all five defects, because each one fed a
+hand-written string instead of real sbx output. The real output is now in
+[`tests/fixtures/sbx/v0.54.1/`](../../../../tests/fixtures/sbx/v0.54.1/README.md).
+
+| # | Where | Expected | sbx prints | Effect |
+|---|---|---|---|---|
+| 1 | `classify_daemon` (#21) | exactly `Status: running` | `  Status:  ● running` | preflight always fails, and every sandboxed path refuses. With sandboxes on, **every scheduled script job exits 1**. |
+| 2 | `create_args` | `create … -q …` | `Error: unknown shorthand flag: 'q' in -q` | every sandbox create fails. Today #1 hides it, because preflight fails first. |
+| 3 | `parse_ls_json` | `{"sandboxes":[…]}` | a bare array `[…]` | `None`: the startup sweep and `sandbox status` see no sandboxes. |
+| 4 | `parse_policy_log` | `allowed_hosts` / `blocked_hosts`, `vm_name`, `count_since` | `allowed` / `blocked`, `sandbox_id`, `count` | the egress audit is always empty, and nothing says so. |
+| 5 | `classify_preflight` | `Not authenticated to Docker` on stderr | `error: not signed in to Docker` — and only from verbs that need auth; `version` and `daemon status` succeed signed out | preflight passes while signed out, then every create fails with the raw sbx error. |
+
+The rest of the path works on v0.54.1: `exec -u root` prep, `cp`, a
+staged script, a real exit code (`exec … sh -c 'exit 7'` gives 7),
+`--deny-network '**'` (curl gets 403), `policy allow network --sandbox`,
+`exec -it -e DE_SHELL=…` and `rm -f`. Also observed:
+- sbx says "shell — now ships as a kit" (`docker.io/sbx/shell:latest`);
+- `sbx daemon status` exits 0 when the daemon is stopped;
+- `sbx ls` starts a stopped daemon.
+
+## Decisions (PE, 2026-12-03)
+
+1. **Numbering.** This is M45, released as 2.17.0. Knowledge moves to
+   M46, and DaemonEye as an MCP server follows it.
+2. **The sbx contract is measured, never assumed.**
+   - Every parser reads real captured output, kept per sbx version under
+     `tests/fixtures/sbx/<version>/`.
+   - A live contract test (`#[ignore]`, opt-in by an env var) runs every
+     argv builder against the installed sbx. It runs at every phase
+     review that touches sbx and at the milestone close.
+   - The daemon probe reads `sbx daemon status --json`, so DaemonEye no
+     longer parses the decorated text line. Output DaemonEye cannot read
+     is its own reason, never "daemon not running" (#21's second ask).
+3. **Kits are config references *and* AI artifacts.**
+   - A sandbox profile names a workload kit (default: `shell`), mixin
+     kits and kit args. Each kit is a local directory, a git URL or an
+     OCI reference.
+   - DaemonEye seeds one v3 mixin, `daemoneye`, under
+     `~/.daemoneye/kits/`.
+   - Kits become a knowledge artifact like runbooks:
+     - the write side is core and approval-gated with a diff
+       (`write_kit`, `delete_kit`);
+     - the read side is the deferred group `kits` (`read_kit`,
+       `list_kits`);
+     - a write is checked with `sbx kit validate --offline`;
+     - `doctor` validates every kit a profile names.
+   - v3 only: sbx refuses to mix v3 kits with v1/v2 kits.
+4. **Secrets are declared per sandbox.**
+   - A profile declares the secrets its sandboxes need: a service secret
+     (`github`, `anthropic`, …) or a custom secret (host, header, env,
+     placeholder).
+   - The value comes from an env var, a command or a `--ref`
+     (1Password, AWS). A value never appears in an argv or a log: it
+     goes in on stdin, or sbx resolves the command or ref itself.
+   - DaemonEye scopes each secret with `--sandbox <name>` and removes it
+     at teardown.
+   - `sandbox status` lists secret names and scopes, never values.
+   - `doctor` warns about global service secrets, because every sandbox,
+     ghosts included, inherits them through the proxy.
+5. **Cloud covers ghost runs and scheduled jobs. The PE has a
+   subscription, so it is live-checked at the close.**
+   - A profile chooses `location = "cloud"`.
+   - Every cloud create carries `--ttl` and `--on-timeout delete`, so a
+     daemon that dies cannot leave a sandbox billing.
+   - Cloud egress rules go on `create` (`--allow-network` /
+     `--deny-network`): cloud refuses per-sandbox policy edits after
+     create.
+   - Cloud secrets are set before create.
+   - The sweep lists `sbx --cloud ls` as well as `sbx ls`.
+   - Chat `wait: false` stays local.
+
+**Exit criteria:**
+- With sbx v0.54.1 running and `[sandbox] enabled = true`:
+  - `daemoneye doctor` reports `OK sandbox`;
+  - `daemoneye sandbox status` lists the daemon's sandboxes;
+  - a scheduled script job runs in its sandbox and exits 0.
+  - Issue #21 is closed with the commit.
+- A stopped sbx daemon, and output DaemonEye cannot read, give two
+  different reasons. With sandboxes on, a failed preflight at daemon
+  startup logs a warning.
+- `DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live -- --ignored` passes
+  on pinky. It covers preflight, create, prep, cp, exec exit code,
+  policy allow, egress log, ls and rm.
+- A profile naming a workload kit and a mixin creates its sandbox from
+  them. The seeded `daemoneye` mixin passes `sbx kit validate --offline`.
+  In chat, the AI writes a kit with `write_kit` (approval, diff,
+  validation) and a ghost run uses it.
+- A profile secret reaches its sandbox through the proxy (live: a request
+  to the service carries it; `env` inside the VM does not show it). It is
+  gone after teardown.
+- Live: a scheduled job and a ghost run on a `location = "cloud"`
+  profile both complete. After the run, `sbx --cloud ls` shows no
+  DaemonEye sandbox.
+- `cargo test`, `tests/hygiene.rs`, `tests/layering.rs` and
+  `tests/doc_truth.rs` pass. `2.17.0` is released per `REXYMCP.md`
+  § Versioning.
+
+## Architecture references
+
+- `docs/architecture.md` § 5 "Agent sandbox (M26)" and the "Sandbox" section
+  of `CLAUDE.md`. The milestone revises both at its docs phase; the PE
+  approves the architecture text.
+- [`M26-sbx-isolation/README.md`](../M26-sbx-isolation/README.md): the
+  original sbx measurements (v0.46.0). Several of them no longer hold.
+- `docker/sandbox-kit-spec` `docs/spec/SPEC-v3.md` (a copy for drafting is
+  in the architect's scratchpad). The phase docs quote the parts they
+  need.
+
+## Phases
+
+| #  | Phase | Ledger | Status |
+|----|-------|--------|--------|
+| 01a | [sbx-preflight](phase-01a-sbx-preflight.md) — the daemon probe reads `sbx daemon status --json`; an unreadable probe gets its own reason; preflight fixtures come from the captured v0.54.1 output; a startup preflight warning | #21 | in-progress |
+| 01b | sbx-cli-drift — `create` without `-q`; `ls --json` reads a bare array; the policy log's renamed fields; preflight gains an auth probe (`ls --json`) and reads the signed-out marker; `ensure_sandbox` runs end to end on the captured outputs | defects 2–5 | todo |
+| 01c | sbx-live-contract — `tests/sbx_live.rs`, `#[ignore]` + `DAEMONEYE_SBX_LIVE`: every argv builder against the installed sbx | — | todo |
+| 02a | kit-profiles — `[sandbox.profile.<name>]` `kit` / `mixins` / `kit_args`; `create` builds from them; the seeded `daemoneye` mixin (its install hook replaces the root `exec` prep); doctor validates | — | todo |
+| 02b | kit-artifacts — `~/.daemoneye/kits/`; `write_kit` / `delete_kit` (core, approval-gated, `sbx kit validate --offline`) and `read_kit` / `list_kits` (deferred group `kits`) | — | todo |
+| 03 | sbx-secrets — declared profile secrets (service / custom; env / command / ref), set per sandbox and removed at teardown; `sandbox status` lists them; doctor warns about global secrets | — | todo |
+| 04 | sbx-cloud — `location = "cloud"`: create with TTL and on-timeout delete, sizing, create-time egress rules, secrets before create, the cloud sweep; ghost and scheduled paths | — | todo |
+| 05 | sbx-extras — chosen when 04 lands. Candidates: templates for faster ghost starts, `sbx diagnose` in doctor, `--static-mcp none` on daemon sandboxes, retiring the docker-era `[sandbox]` keys (`image`, `proxy_image`, `run_as`, `docker_host`, `limits.pids`, `limits.scratch`, `ghost_defaults.mount_scripts`) | — | todo |
+| 06 | sbx-docs-live — sre.toml, README, CLAUDE.md, architecture.md (PE-approved text); the live close on pinky (local and cloud) | — | todo |
+
+Phases are drafted one at a time. 02b, 03 and 04 are likely to split.
+
+## Notes
+
+- **Probe choice.** #21 proposed matching tokens of the text line. JSON
+  was chosen over that because `sbx daemon status --json` exists on
+  v0.54.1, and its `status` field is a plain word (`running` /
+  `stopped`). The commenter's negative cases still apply to that field:
+  only `running` passes.
+- **To research when each phase is drafted:**
+  - 02a: whether the `shell` kit is v3. If it is not, a v3 mixin cannot
+    compose onto it.
+  - 03: whether `sbx rm` removes sandbox-scoped secrets, and whether a
+    sandbox can opt out of global ones.
+- **Cloud, measured live 2026-12-03** (sbx v0.54.1; the fixtures are
+  `tests/fixtures/sbx/v0.54.1/cloud-*`). These are the facts phase 04
+  builds on.
+  - **Fast and cheap to probe.** `create` took 6 s, and stdout is just
+    the `sbx_…` id.
+  - **Names.** `ls --json` is a bare array, like local; cloud rows add
+    `id`, `image` and `expires_at`. The policy log's `sandbox_id` is the
+    `sbx_…` id, not the name, so the egress filter must match the id for
+    cloud sandboxes.
+  - **`exec`.** Exit codes pass through (`exit 7` gives 7), and `-e` and
+    `-w` work.
+  - **No root exec.** `-u root` is refused (exit 125, fixture), so the
+    root prep step (`stage_prep_args`) cannot run in cloud. Two ways
+    round it, both verified:
+    - the `agent` user has passwordless `sudo`;
+    - `cp` creates missing parent directories (`/de/scripts`).
+  - **`cp` drops modes.** A staged script arrives `0644` and fails with
+    126, so staging must `chmod +x` it, or run it as `sh <path>`.
+  - **No real terminal in `exec -it`.** It runs an interactive bash with
+    job control, and the exit code passes through. But `tty` prints
+    `not a tty` and `stty size` gives `0 0`. So in a cloud shell:
+    - full-screen programs (TUIs) and terminal resizes will not work;
+    - the in-VM signal script, which keys on session leader and
+      `tpgid`, needs re-checking.
+
+    The `shell` kit also prints a large banner when an interactive
+    session starts.
+  - **Network.** `--deny-network '**'` fails DNS lookups (curl exit 6)
+    rather than returning 403.
+  - **Policy edits after create work**, contrary to the docs.
+    `sbx --cloud policy allow network --sandbox <name> <host>` succeeded,
+    and the account-level policy stayed unchanged
+    (`Default: deny-all`, no rules).
+  - **`shell` is now a kit.** It resolves to
+    `oci://docker.io/sbx/shell:latest` (DHI "shell 1.1.0"). Its spec
+    version is not yet checked: confirm at 02a that it composes with a v3
+    mixin.

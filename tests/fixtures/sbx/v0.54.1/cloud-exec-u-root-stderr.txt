@@ -1,0 +1,2 @@
+error: --user is not supported with --cloud; the cloud exec surface runs as the sandbox's default user; --user has no cloud equivalent yet
+  try: sbx --cloud exec --help

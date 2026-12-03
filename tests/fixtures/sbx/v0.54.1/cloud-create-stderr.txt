@@ -1,0 +1,14 @@
+  ○ shell — now ships as a kit; resolving docker.io/sbx/shell:latest
+
+SANDBOX
+  Name:    de-probe-m45c
+  Agent:   shell
+  Kit:     oci://docker.io/sbx/shell:latest
+  CPU:     1
+  Memory:  2 GiB
+
+AGENT
+  ○ configuring 1 kit
+  ✓ configured 1 kit (4s)
+
+  ✓ Created sandbox shell/de-probe-m45c (sbx_001m8yfy79sb7nxe40fes3r7xbp, image docker.io/sbx/shell@sha256:589e4c025a4c70867d52d1196ce0b827713ad1b005574b31ce67c94d0f972e30)
