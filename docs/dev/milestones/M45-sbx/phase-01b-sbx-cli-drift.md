@@ -9,9 +9,11 @@
 
 ## Goal
 
-**Depends on 01a's fixture helpers:** use `ghost_sandbox::test_support`'s
-`ok_daemon_running()` / `ok_daemon_stopped()` (added by bug-01a-1) wherever
-a canned daemon probe is needed, never hand-written JSON.
+**Depends on 01a's fixture helpers.** Wherever a canned daemon probe is
+needed, use `ghost_sandbox::test_support::ok_daemon_running()` (added by
+bug-01a-1). For a stopped daemon, `include_str!` the
+`daemon-status-stopped.json` fixture, as `sbx_lifecycle`'s tests do.
+Never write the JSON by hand.
 
 Phase 01a fixed the daemon probe. Four more sbx calls still read output
 that sbx v0.54.1 no longer prints (the milestone README's defects 2–5,
