@@ -300,8 +300,16 @@ mod tests {
         run(Some(0), stdout, "")
     }
 
-    fn ok_json(status: &str) -> VmRun {
-        run(Some(0), &format!(r#"{{"status": "{status}"}}"#), "")
+    fn ok_daemon_running() -> VmRun {
+        ok_run(include_str!(
+            "../../../tests/fixtures/sbx/v0.54.1/daemon-status-running.json"
+        ))
+    }
+
+    fn ok_daemon_stopped() -> VmRun {
+        ok_run(include_str!(
+            "../../../tests/fixtures/sbx/v0.54.1/daemon-status-stopped.json"
+        ))
     }
 
     fn default_config() -> crate::config::SandboxConfig {
@@ -406,7 +414,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run(
             "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         ));
-        canned.lock().unwrap().push(ok_json("running"));
+        canned.lock().unwrap().push(ok_daemon_running());
 
         let got = preflight(&runner).await;
 
@@ -424,7 +432,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run(
             "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         ));
-        canned.lock().unwrap().push(ok_json("running"));
+        canned.lock().unwrap().push(ok_daemon_running());
 
         let got = startup_preflight_warning(&runner).await;
 
@@ -437,9 +445,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run(include_str!(
             "../../../tests/fixtures/sbx/v0.54.1/version.txt"
         )));
-        canned.lock().unwrap().push(ok_run(include_str!(
-            "../../../tests/fixtures/sbx/v0.54.1/daemon-status-stopped.json"
-        )));
+        canned.lock().unwrap().push(ok_daemon_stopped());
 
         let got = startup_preflight_warning(&runner).await;
 
@@ -498,7 +504,7 @@ mod tests {
         ));
         canned.lock().unwrap().push(run(
             Some(0),
-            r#"{"status": "running"}"#,
+            include_str!("../../../tests/fixtures/sbx/v0.54.1/daemon-status-running.json"),
             "WARN: failed to list stored credentials … the OS keychain is locked\n",
         ));
 
@@ -839,7 +845,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run(
             "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         ));
-        canned.lock().unwrap().push(ok_json("running"));
+        canned.lock().unwrap().push(ok_daemon_running());
         canned
             .lock()
             .unwrap()
@@ -877,7 +883,7 @@ mod tests {
         ));
         canned.lock().unwrap().push(run(
             Some(0),
-            r#"{"status": "running"}"#,
+            include_str!("../../../tests/fixtures/sbx/v0.54.1/daemon-status-running.json"),
             "WARN: failed to list stored credentials … the OS keychain is locked\n",
         ));
 
@@ -903,7 +909,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run(
             "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         ));
-        canned.lock().unwrap().push(ok_json("running"));
+        canned.lock().unwrap().push(ok_daemon_running());
         canned
             .lock()
             .unwrap()

@@ -177,7 +177,7 @@ pub async fn reap_idle_chat_sandboxes(
 #[cfg(test)]
 mod tests {
     use super::super::ghost_sandbox::test_support::{
-        CreatedSet, fake, ok_json, ok_run, resolved_policy, run,
+        CreatedSet, fake, ok_daemon_running, ok_run, resolved_policy, run,
     };
     use super::*;
     use crate::daemon::executor::sbx::{self, NetworkPlan, SandboxKind};
@@ -247,7 +247,7 @@ mod tests {
         canned.lock().expect("canned").push(ok_run(
             "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         ));
-        canned.lock().expect("canned").push(ok_json("running"));
+        canned.lock().expect("canned").push(ok_daemon_running());
         let cfg = crate::config::SandboxConfig::default();
         assert!(!chat_sandbox_enabled(&cfg));
 
@@ -571,7 +571,7 @@ mod tests {
         canned.lock().expect("canned").push(ok_run(
             "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         ));
-        canned.lock().expect("canned").push(ok_json("running"));
+        canned.lock().expect("canned").push(ok_daemon_running());
         canned.lock().expect("canned").push(ok_run("")); // the create
         let cfg = crate::config::SandboxConfig::default();
         assert!(!chat_sandbox_enabled(&cfg));

@@ -281,8 +281,10 @@ pub(crate) mod test_support {
         run(Some(0), stdout, "")
     }
 
-    pub(crate) fn ok_json(status: &str) -> VmRun {
-        run(Some(0), &format!(r#"{{"status": "{status}"}}"#), "")
+    pub(crate) fn ok_daemon_running() -> VmRun {
+        ok_run(include_str!(
+            "../../../tests/fixtures/sbx/v0.54.1/daemon-status-running.json"
+        ))
     }
 
     pub(crate) fn sbx_config(runtime: &str, enabled: bool) -> crate::config::SandboxConfig {
@@ -365,8 +367,8 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::test_support::{
-        CreatedSet, enabled_sbx, fake, local_policy, ok_json, ok_run, resolved_policy, run,
-        sbx_config, spawn_in_process_host,
+        CreatedSet, enabled_sbx, fake, local_policy, ok_daemon_running, ok_run, resolved_policy,
+        run, sbx_config, spawn_in_process_host,
     };
     use super::*;
     use crate::daemon::executor::sbx::{self, NetworkPlan};
@@ -410,7 +412,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run(
             "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         ));
-        canned.lock().unwrap().push(ok_json("running"));
+        canned.lock().unwrap().push(ok_daemon_running());
         let cfg = enabled_sbx();
 
         let got = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None)
@@ -478,7 +480,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run(
             "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         ));
-        canned.lock().unwrap().push(ok_json("running"));
+        canned.lock().unwrap().push(ok_daemon_running());
         canned.lock().unwrap().push(run(
             Some(1),
             "",
@@ -509,7 +511,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run(
             "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         ));
-        canned.lock().unwrap().push(ok_json("running"));
+        canned.lock().unwrap().push(ok_daemon_running());
         canned.lock().unwrap().push(run(Some(1), "", "boom"));
         let cfg = enabled_sbx();
 
@@ -525,7 +527,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run(
             "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         ));
-        canned.lock().unwrap().push(ok_json("running"));
+        canned.lock().unwrap().push(ok_daemon_running());
         canned.lock().unwrap().push(ok_run("")); // the retried create succeeds
 
         let second = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None)
@@ -550,7 +552,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run(
             "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         ));
-        canned.lock().unwrap().push(ok_json("running"));
+        canned.lock().unwrap().push(ok_daemon_running());
         let mut cfg = enabled_sbx();
         cfg.profile.insert(
             "researcher".to_string(),
@@ -609,7 +611,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run(
             "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         ));
-        canned.lock().unwrap().push(ok_json("running"));
+        canned.lock().unwrap().push(ok_daemon_running());
         let cfg = enabled_sbx();
 
         ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None)
@@ -640,7 +642,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run(
             "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         ));
-        canned.lock().unwrap().push(ok_json("running"));
+        canned.lock().unwrap().push(ok_daemon_running());
         calls.lock().unwrap().clear();
         let again = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None)
             .await
@@ -883,7 +885,7 @@ mod tests {
         canned.lock().unwrap().push(ok_run(
             "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         ));
-        canned.lock().unwrap().push(ok_json("running"));
+        canned.lock().unwrap().push(ok_daemon_running());
         let cfg = enabled_sbx();
 
         let got = ensure_sandbox(

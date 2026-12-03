@@ -1,6 +1,11 @@
 use super::*;
 use crate::config::SandboxProfile;
 
+const RUNNING_JSON: &str =
+    include_str!("../../../tests/fixtures/sbx/v0.54.1/daemon-status-running.json");
+const STOPPED_JSON: &str =
+    include_str!("../../../tests/fixtures/sbx/v0.54.1/daemon-status-stopped.json");
+
 fn probe(exit_ok: bool, stdout: &str, stderr: &str) -> Probe {
     Probe {
         spawn_error: None,
@@ -490,7 +495,7 @@ fn classify_preflight_accepts_the_colonless_version_line() {
         "sbx version v0.54.0 4bec4a5ce093466e54b034146965b143d065dc09\n",
         "",
     );
-    let daemon = probe(true, r#"{"status": "running"}"#, "");
+    let daemon = probe(true, RUNNING_JSON, "");
     assert_eq!(
         classify_preflight(&version, &daemon),
         Ok("v0.54.0".to_string())
@@ -500,7 +505,7 @@ fn classify_preflight_accepts_the_colonless_version_line() {
 #[test]
 fn classify_preflight_takes_the_first_v_token() {
     let version = probe(true, "sbx version: (beta) v0.60.0 abc\n", "");
-    let daemon = probe(true, r#"{"status": "running"}"#, "");
+    let daemon = probe(true, RUNNING_JSON, "");
     assert_eq!(
         classify_preflight(&version, &daemon),
         Ok("v0.60.0".to_string())
@@ -509,7 +514,7 @@ fn classify_preflight_takes_the_first_v_token() {
 
 #[test]
 fn classify_preflight_rejects_a_version_line_without_a_v_token() {
-    let daemon = probe(true, r#"{"status": "running"}"#, "");
+    let daemon = probe(true, RUNNING_JSON, "");
     let version = probe(true, "sbx version 0.54.0\n", "");
     assert_eq!(
         classify_preflight(&version, &daemon),
@@ -527,7 +532,7 @@ fn classify_preflight_rejects_a_version_line_without_a_v_token() {
 #[test]
 fn classify_preflight_reports_the_version_before_the_daemon() {
     let version = probe(true, "sbx 0.46\n", "");
-    let daemon = probe(true, r#"{"status": "stopped"}"#, "");
+    let daemon = probe(true, STOPPED_JSON, "");
     assert_eq!(
         classify_preflight(&version, &daemon),
         Err(SbxUnavailable::UnrecognisedVersion {
@@ -544,7 +549,7 @@ fn classify_preflight_accepts_the_measured_outputs() {
         "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
         "",
     );
-    let daemon = probe(true, r#"{"status": "running"}"#, "");
+    let daemon = probe(true, RUNNING_JSON, "");
     assert_eq!(
         classify_preflight(&version, &daemon),
         Ok("v0.46.0".to_string())
@@ -553,7 +558,7 @@ fn classify_preflight_accepts_the_measured_outputs() {
 
 #[test]
 fn classify_preflight_maps_each_failure() {
-    let daemon = probe(true, r#"{"status": "running"}"#, "");
+    let daemon = probe(true, RUNNING_JSON, "");
     let version = probe(
         true,
         "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
@@ -592,20 +597,12 @@ fn classify_preflight_maps_each_failure() {
     );
 
     // Daemon probe wins over a good version probe.
-    let daemon_locked = probe(
-        true,
-        r#"{"status": "running"}"#,
-        "WARN the OS keychain is locked\n",
-    );
+    let daemon_locked = probe(true, RUNNING_JSON, "WARN the OS keychain is locked\n");
     assert_eq!(
         classify_preflight(&version, &daemon_locked),
         Err(SbxUnavailable::KeychainLocked)
     );
-    let daemon_auth = probe(
-        true,
-        r#"{"status": "running"}"#,
-        "error: Not authenticated to Docker\n",
-    );
+    let daemon_auth = probe(true, RUNNING_JSON, "error: Not authenticated to Docker\n");
     assert_eq!(
         classify_preflight(&version, &daemon_auth),
         Err(SbxUnavailable::NotAuthenticated)
@@ -622,7 +619,7 @@ fn classify_preflight_maps_each_failure() {
         })
     );
 
-    let stopped = probe(true, r#"{"status": "stopped"}"#, "");
+    let stopped = probe(true, STOPPED_JSON, "");
     assert_eq!(
         classify_preflight(&version, &stopped),
         Err(SbxUnavailable::DaemonNotRunning {
