@@ -1,7 +1,7 @@
 # Bug 1 on phase-01a: canned daemon probes are still hand-written JSON, not the captured fixtures
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (re-dispatch, `9c14e72b`, 2026-12-03)
 **Filed:** 2026-12-03
 
 ## What's wrong
@@ -55,14 +55,14 @@ so nothing checked that the new strings came from `tests/fixtures/`.
 
 ## Definition of done
 
-- [ ] `grep -rn '"status": "{status}"' src` prints exactly one line, in
+- [x] `grep -rn '"status": "{status}"' src` prints exactly one line, in
       `src/daemon/executor/sbx_tests.rs`
       (`classify_daemon_only_accepts_running`). Today it prints 3.
-- [ ] `grep -rnE 'r#"\{"status": "(running|stopped)"\}"#' src` prints
+- [x] `grep -rnE 'r#"\{"status": "(running|stopped)"\}"#' src` prints
       nothing. Today it prints 11 lines.
-- [ ] `grep -rnE 'json!\(\{ *"status"' src` prints nothing.
-- [ ] No existing test is removed; every test that fed a hand-built probe
+- [x] `grep -rnE 'json!\(\{ *"status"' src` prints nothing.
+- [x] No existing test is removed; every test that fed a hand-built probe
       still runs, now on the captured fixture.
-- [ ] `classify_preflight_maps_each_failure` still pins
+- [x] `classify_preflight_maps_each_failure` still pins
       `DaemonNotRunning { detail: "stopped" }` for the stopped probe.
-- [ ] All four gates pass.
+- [x] All four gates pass.

@@ -1,7 +1,7 @@
 # Phase 01a — sbx-preflight: read the daemon probe as JSON (#21)
 
 **Milestone:** M45 — sbx support
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-03
 **Depends on:** none
 **Estimated diff:** about +220 / −60 lines
@@ -784,3 +784,52 @@ kill: (-135732): No such process
 **Commit:** d6e1217f179c3837e3f6b65c067b14a88015932d
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-03
+
+- **Verdict:** approved_after_1
+- **Bounces:** 1
+  - [bug-01a-1](bugs/bug-01a-1.md), major: the canned daemon probes were
+    hand-written JSON (`ok_json` format-string helpers and 11 inline
+    `{"status": …}` literals) instead of the captured v0.54.1 fixtures.
+- **Executor:** GLM-5.3-Flash. Run 1 completed in 199 turns, and the
+  bounce in 156.
+- **Re-review (`5ff98833..HEAD`):** the bounce changed test code only:
+  `chat_sandbox.rs`, `ghost_sandbox.rs` (`test_support` and tests),
+  `sbx_lifecycle.rs` tests and `sbx_tests.rs`. No production behaviour
+  changed, so the end-to-end check above (doctor `OK v0.54.1` / `not
+  running (stopped)` / `sbx_startup_preflight` `ok: false`) still stands
+  and was not repeated. The reviewer's gate runs on `875435d2`:
+  - `cargo fmt --all -- --check`: exit 0;
+  - `cargo build`: exit 0;
+  - `cargo clippy --all-targets --all-features -- -D warnings`: exit 0;
+  - `cargo test`: 12 suites `ok`, lib `3374 passed; 0 failed; 10 ignored`,
+    which is the pre-bounce count. No flakes.
+
+  The three bug greps give their stated results: one
+  `"status": "{status}"` line, `sbx_tests.rs:465` in
+  `classify_daemon_only_accepts_running`, and nothing for the other two.
+  `classify_preflight_maps_each_failure` still pins
+  `DaemonNotRunning { detail: "stopped" }`, now on `STOPPED_JSON`. The only
+  removed `fn` is `ok_json`, which reappears as the `ok_daemon_*` helpers.
+  The mutation evidence (`ok_daemon_running` pointed at
+  `daemon-status-running.txt`, 6 ghost-sandbox tests red) is accepted.
+- **Scope deviations:**
+  - `4eee3d00` also committed a `Cargo.lock` refresh: 112
+    semver-compatible bumps from the user's earlier `cargo update`, which
+    predates this phase. It is kept, not reverted.
+  - The re-dispatch notes suggested a shared `ok_daemon_stopped()` in
+    `ghost_sandbox::test_support`. Nothing there calls it, and clippy's
+    `dead_code` failed under `-D warnings`, so the executor dropped it.
+    `sbx_lifecycle`'s tests keep their own local running and stopped
+    helpers, which read the same fixture files. This is accepted: the
+    notes allowed a local copy, and an unused helper is not a
+    requirement.
+- **Calibration:** the first acceptance grep was too narrow. `grep -rn
+  'Status: running' src` proved only that the old text was gone, and the
+  executor swapped one hand-written string for another. When a spec says
+  "replace X with Y", it needs a grep for Y's provenance (here, inline
+  probe JSON and format-string builders), not just for X's absence.
+  Also noted: about 20 hand-written `sbx version: v0.46.0 …` version
+  probes remain in `src/` tests. They are outside 01a's daemon-probe
+  scope, but decision 2 says every parser reads captured output.
