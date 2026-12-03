@@ -231,6 +231,69 @@ Sandbox **create** still fails until 01b, because of `-q`.
 
 ## Update Log
 
+### Notes for executor — 2026-12-03 (re-dispatch on bug-01a-1)
+
+**Green gates and a clean tree are expected here, and they are NOT
+evidence the phase is done.** The behaviour is approved and stays:
+the JSON classifier, `UnrecognisedDaemonStatus`, `startup_preflight_warning`,
+the startup call, and the eight new tests. Do not redo any of it.
+
+There is exactly **one** piece of work left (bug-01a-1). The existing
+tests still feed hand-written daemon-probe JSON instead of the captured
+files. Do this, in this order:
+
+1. In `ghost_sandbox.rs` `test_support`, replace `ok_json(status)` with
+   two helpers that read the captured files. Every test file below sits
+   in `src/daemon/executor/`, so the path is the same in each:
+   ```rust
+   pub(crate) fn ok_daemon_running() -> VmRun {
+       ok_run(include_str!("../../../tests/fixtures/sbx/v0.54.1/daemon-status-running.json"))
+   }
+   pub(crate) fn ok_daemon_stopped() -> VmRun {
+       ok_run(include_str!("../../../tests/fixtures/sbx/v0.54.1/daemon-status-stopped.json"))
+   }
+   ```
+   Then replace every `ok_json("running")` in `ghost_sandbox.rs` and
+   `chat_sandbox.rs` with `ok_daemon_running()`, and fix their `use` lines.
+2. In the `sbx_lifecycle.rs` tests, delete the local `ok_json` and use
+   the `test_support` helpers instead (or a local copy reading the same
+   file). The two probes that pair a healthy stdout with a keychain
+   **stderr** become
+   `run(Some(0), include_str!("../../../tests/fixtures/sbx/v0.54.1/daemon-status-running.json"), "WARN: …")`.
+   Only the stderr stays hand-written.
+3. In `sbx_tests.rs`, add two consts near the top of the file, then
+   replace each inline `r#"{"status": "running"}"#` /
+   `r#"{"status": "stopped"}"#` with the matching const:
+   ```rust
+   const RUNNING_JSON: &str = include_str!("../../../tests/fixtures/sbx/v0.54.1/daemon-status-running.json");
+   const STOPPED_JSON: &str = include_str!("../../../tests/fixtures/sbx/v0.54.1/daemon-status-stopped.json");
+   ```
+   Leave `classify_daemon_only_accepts_running` and
+   `classify_daemon_reports_unreadable_output_as_unrecognised` as they
+   are: their synthetic inputs are intended.
+
+**Finish condition (falsifiable):**
+- the three bug greps in the acceptance criteria give their stated
+  results;
+- `cargo test --lib` reports **3374 passed**. That is the same count as
+  before: this fix adds no test and removes none, so a different number
+  means scope creep or a lost test;
+- `classify_preflight_maps_each_failure` still expects
+  `DaemonNotRunning { detail: "stopped" }`.
+
+**Mutation-check your own fix** before reporting: point
+`ok_daemon_running` at `daemon-status-running.txt` instead. Several
+tests must go red. Paste the red, then restore.
+
+Commit the fix as one commit: `test: feed the captured sbx probe output to every preflight test (bug-01a-1)`.
+
+### Update — 2026-12-03 (escalation)
+
+**Chosen lever:** refined re-dispatch
+**Rationale:** a green bounce on test fidelity whose cause is a spec
+gap (the acceptance grep was too narrow). The refinement gives the
+remaining edit as worked code and a count that must not change.
+
 ### Update — 2026-12-03 17:50 (started)
 
 Work has begun on the JSON daemon probe.
