@@ -1,7 +1,7 @@
 # Phase 01a — sbx-preflight: read the daemon probe as JSON (#21)
 
 **Milestone:** M45 — sbx support
-**Status:** review
+**Status:** in-progress (bounced on [bug-01a-1](bugs/bug-01a-1.md), 2026-12-03)
 **Drafted:** 2026-12-03
 **Depends on:** none
 **Estimated diff:** about +220 / −60 lines
@@ -186,6 +186,14 @@ Update Log **before** you edit it.
       `a_root_edit_on_a_host_answers_the_password_prompt` and
       `an_unanswered_root_edit_leaves_the_file_unedited`.
 - [ ] **Paste only runs you made.**
+- [ ] **Bug 01a-1** ([bugs/bug-01a-1.md](bugs/bug-01a-1.md)): every
+      canned daemon probe reads a captured fixture.
+      - `grep -rn '"status": "{status}"' src` prints exactly one line, in
+        `src/daemon/executor/sbx_tests.rs`
+        (`classify_daemon_only_accepts_running`).
+      - `grep -rnE 'r#"\{"status": "(running|stopped)"\}"#' src` prints
+        nothing.
+      - `grep -rnE 'json!\(\{ *"status"' src` prints nothing.
 
 ## End-to-end verification (architect, at review)
 
@@ -432,3 +440,69 @@ kill: (-73061): No such process
 **Commit:** 4eee3d00eed1ce658f3bd323c482551c6366f1b8
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-03 (end-to-end verification, architect)
+
+Run on pinky against the real sbx v0.54.1 (`/usr/bin/sbx`), from a
+throwaway `HOME` (`.local` and `.config` symlinked to the real ones so sbx
+keeps its state; `config.toml` is `[sandbox] enabled = true`), with
+`target/debug/daemoneye` built from `5ff98833`. Each line is copied from a
+captured file (doctor output with its colour codes stripped).
+
+- sbx stopped (`sbx daemon status --json` → `"status": "stopped"`),
+  `daemoneye doctor`:
+  ```
+  FAIL  sandbox: sandbox unavailable: the sbx daemon is not running (stopped) — run `sbx daemon start` and try again
+  ```
+- Daemon startup with sbx stopped
+  (`ANTHROPIC_API_KEY=<dummy> daemoneye daemon --console`, the throwaway
+  HOME only). The events log:
+  ```
+  {"event":"sbx_startup_preflight","ok":false,"pid":83900,"reason":"sandbox unavailable: the sbx daemon is not running (stopped) — run `sbx daemon start` and try again","ts":"2026-12-03T22:05:52.293507551+00:00"}
+  ```
+  The console logged the same text at `WARN`, and the sweep still ran:
+  `{"event":"sbx_startup_sweep",…,"list_error":"unrecognised sbx ls output",…}`
+  (defect 3, phase 01b).
+- sbx running, `daemoneye doctor`:
+  ```
+  OK   sandbox: v0.54.1
+  ```
+  Positive control: the same binary and config gave `FAIL` above. Only the
+  sbx daemon's state changed between the two runs.
+
+Observed: the startup sweep's `sbx ls` **started the stopped sbx daemon**.
+`sbx daemon status --json` read `running` after the throwaway daemon's
+startup, and nothing else had touched sbx. So the startup warning is true
+when it is logged and stale a second later. This is for 01b, which adds an
+`ls --json` auth probe: a probe that starts the daemon changes what
+preflight measures. The sbx daemon was stopped again after these runs.
+
+### Update — 2026-12-03 (review: bounced on bug-01a-1)
+
+The review re-ran all four gates on `5ff98833`, and each passed:
+- `cargo fmt --all -- --check`: exit 0;
+- `cargo build`: exit 0;
+- `cargo clippy --all-targets --all-features -- -D warnings`: exit 0;
+- `cargo test`: 12 suites `ok`, lib `3374 passed; 0 failed; 10 ignored`.
+
+The eight named tests, the mutation evidence, the `--json` argv, the
+untouched fixtures and allowlist, and the end-to-end checks above all
+hold. `classify_daemon_only_accepts_running`'s `Running ` case is really
+`DaemonNotRunning`: the status is compared with `eq_ignore_ascii_case`
+and never trimmed. The `UnrecognisedDaemonStatus` output is stdout and
+stderr, each trimmed and joined by a space, then trimmed again.
+
+**Bounced on Required behaviour 4.** Every canned daemon probe was
+supposed to become `include_str!` of a captured fixture. Instead, the old
+`Status: running` text became new hand-written JSON: two `ok_json`
+format-string helpers and 11 inline `{"status": …}` literals. See
+[bug-01a-1](bugs/bug-01a-1.md). Its three greps are now acceptance
+criteria, and each fails on the current tree.
+
+Scope note: `4eee3d00` also committed files the architect left
+uncommitted before dispatch:
+- the M45 README, this doc, `NEXT.md` and `tests/fixtures/sbx/v0.54.1/*`
+  (intended);
+- a `Cargo.lock` refresh: 112 semver-compatible bumps from the user's
+  earlier `cargo update`, which predates this phase. It is kept, not
+  reverted.
