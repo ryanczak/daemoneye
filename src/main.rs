@@ -100,7 +100,7 @@ enum Commands {
         #[command(subcommand)]
         cmd: SchedCommands,
     },
-    /// Manage the container sandbox image
+    /// Show the Docker Sandboxes (sbx) runtime and the daemon's sandboxes
     Sandbox {
         #[command(subcommand)]
         cmd: SandboxCommands,

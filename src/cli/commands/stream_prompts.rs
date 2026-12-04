@@ -720,8 +720,8 @@ pub(super) async fn prompt_edit_file_ratatui(
         let _ = renderer.commit("  ⚠ runs as root (sudo) on the host\n");
     }
     if always_asked {
-        let _ = renderer
-            .commit("  ⚠ config edits cannot be session-approved — [A] approves this edit only\n");
+        let _ =
+            renderer.commit("  ⚠ this edit cannot be session-approved — [A] approves it only\n");
     }
     if operation == "copy"
         && let Some(dst) = dest_path
@@ -762,8 +762,7 @@ pub(super) async fn prompt_edit_file_ratatui(
             let _ =
                 renderer.commit("  ✓ approved — sudo edits are never approved for the session\n");
         } else if always_asked {
-            let _ =
-                renderer.commit("  ✓ approved — config edits are never approved for the session\n");
+            let _ = renderer.commit("  ✓ approved — this edit is never approved for the session\n");
         } else {
             let _ = renderer.commit("  ✓ approved\n");
         }

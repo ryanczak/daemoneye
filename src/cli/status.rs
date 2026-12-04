@@ -163,12 +163,11 @@ fn sandbox_section(report: &crate::ipc::ContainerStatusReport) -> Section {
             c_err(&report.runtime_detail)
         },
     );
-    sbx.kv("image", c_val(&report.image_detail));
     if let Some(cloud) = &report.cloud_detail {
         let ok = cloud == "sbx cloud ok";
         sbx.kv("cloud", if ok { c_ok(cloud) } else { c_err(cloud) });
     }
-    sbx.kv("containers", c_num(&report.containers.len().to_string()));
+    sbx.kv("sandboxes", c_num(&report.containers.len().to_string()));
     for ci in &report.containers {
         sbx.cont(format!(
             "{} {} {} {}",
@@ -410,10 +409,13 @@ mod tests {
             kv_values("runtime")[0].contains("sbx v0.46.0"),
             "runtime value carries the version"
         );
-        assert_eq!(kv_values("image").len(), 1, "one image row");
         assert!(
-            kv_values("containers")[0].contains('2'),
-            "`containers` value counts the rows"
+            kv_values("image").is_empty(),
+            "no image row: sbx has no image setting (retired in 2.17.0)"
+        );
+        assert!(
+            kv_values("sandboxes")[0].contains('2'),
+            "`sandboxes` value counts the rows"
         );
         let conts: Vec<&String> = rows(&section)
             .iter()

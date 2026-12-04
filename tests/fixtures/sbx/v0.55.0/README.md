@@ -225,3 +225,18 @@ Measured:
   - `sbx create --help` says `none` is for local sandboxes only.
   - Not measured: the effect with a registered server. Registering one
     would change the operator's global sbx config.
+
+## Local custom-secret injection (measured 2026-12-04, M45 live close)
+
+- **What was measured.** A sandbox-scoped custom secret for
+  `httpbin.org`, set before or after create, with or without
+  `--header X-Api-Key`, with a TCP or an HTTP (`--method ANY`) allow
+  rule. In every case a local sandbox's HTTPS request to the host
+  carried the **placeholder**, not the value.
+- **What the policy log showed.** Every request was
+  `proxy_type: "forward"`.
+- **Cloud, by contrast.** In a cloud sandbox the same secret, set with
+  `--header`, was put on the request: httpbin received the value.
+- **Not yet ruled out.** Every local `set-custom` warned "no keychain
+  detected; this secret will be stored on disk" (no keyring session in
+  the measuring shell). Re-measure with the keyring unlocked.

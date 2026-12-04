@@ -408,3 +408,57 @@ architect fixed six things at review:
   in a tmux window; the daemon makes no tmux calls.
 
 Part C (the live close) follows.
+
+### 2026-12-04 — Part C, the live close on pinky (architect)
+
+**Harness.**
+- A throwaway `HOME=/tmp/de45-live` running the debug binary built from
+  `c4ea5c94` plus the fixes below.
+- sbx is reached through a `PATH` wrapper that runs it with the real
+  `HOME`, where its sign-in lives.
+- The model is GLM-5.3-Flash at brain:8000.
+- Jobs were seeded into `schedules.json` with the daemon down. The chat
+  ran in a private tmux.
+
+**Results, read from the logs (not from the model's prose):**
+
+| Criterion | Result |
+|---|---|
+| Local live contract (`DAEMONEYE_SBX_LIVE`) | pass (1 passed, 15.7 s) |
+| Cloud live contract (`DAEMONEYE_SBX_CLOUD_LIVE`), local daemon stopped | pass (1 passed, 88.2 s) |
+| `doctor` with sandbox enabled | `OK sandbox v0.55.0`, `OK sbx diagnose 16 pass, 4 skip`, `OK kits`, `OK secrets 1 declared, no global secrets` |
+| AI writes a kit in chat | `write_kit` → sbx validation → diff panel → approved → `kits/de45-probe/kit.yaml` (a v3 mixin) |
+| A ghost run uses the AI-written kit | scheduled ghost (`agent: kitghost`, `mixins = ["de45-probe"]`) in `de-ghost-ghost-de45-kit-…`: `cat /etc/de45-probe` → `kit-de45-ok`; egress read; teardown `Removed` |
+| Scheduled script in its sandbox | `de45-probe.sh` in `de-ghost-<job id>`, user `agent`, `script-de45-ok`, job `succeeded`, teardown `Removed` |
+| Chat `wait: false` in the session sandbox | ran in `de-chat-56633f63…` (sbx kernel, user `agent`), exit 0; `sandbox status` listed it; the next startup sweep removed it |
+| A stopped sbx daemon at startup | `WARN sandbox unavailable: the sbx daemon is not running (stopped) — run sbx daemon start --detach …`; `sandbox status` shows the same reason, and `cloud  sbx cloud ok` |
+| Cloud ghost run | `de-cloud-ghost-de45-cloud-…` on `sbx-001m…`, user `agent`, `cloud-ghost-ok`; teardown `Removed` |
+| Cloud scheduled script (`script_profile = "cloudnightly"`) | ran on `sbx-001m…`, user `agent`, `script-de45-ok`, `succeeded` |
+| Cloud profile secret reaches its service | `curl https://httpbin.org/headers` from the cloud ghost: httpbin received `X-Api-Key: de45-live-dummy-value` (a dummy value); `env` holds no copy; teardown `Removed` |
+| **Local** profile secret reaches its service | **not met.** `env` holds only the placeholder, as it should. But httpbin received the **placeholder** `sbx-cs-…`, not the value. See below |
+| Nothing left behind | `sbx ls` `[]`; `sbx --cloud ls`: no `de-*`; no `de-*` secret scope, local or cloud; no sandbox-scoped policy rule; empty ledger; no harness process; sbx daemon stopped as found |
+
+**The local secret finding** is reproduced with plain sbx, without
+DaemonEye:
+- `secret set-custom --sandbox de-probe-s1 --host httpbin.org --env
+  DE45_KEY --value-stdin`, set both before and after create;
+- with `--header X-Api-Key` given explicitly;
+- with an HTTP-level `--method ANY` allow rule.
+
+Every time, httpbin echoed the placeholder. The policy log lists each
+request as `proxy_type: "forward"`: the local proxy tunnelled the TLS and
+never saw the header. A likely cause is the environment: every
+`set-custom` printed "no keychain detected; this secret will be stored on
+disk". The Claude shell has no keyring session, and it also started
+`sandboxd`. The PE should re-run the probe from a terminal with the
+keyring unlocked before the milestone closes.
+
+**Architect fixes made during the close.**
+- `daemoneye sandbox --help` said "Manage the container sandbox image".
+- `sandbox status` showed an `image  not used by sbx` row. It is dropped:
+  `image` was retired in 05b. The `containers` label is now `sandboxes`.
+- The always-asked edit panel called a kit write a "config edit". It now
+  says "this edit".
+
+The gates pass on the final tree: fmt, clippy `-D warnings`, and
+`cargo test` (3515 lib; 14 suites, 0 failed).
