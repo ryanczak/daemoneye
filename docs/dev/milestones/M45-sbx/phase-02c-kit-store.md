@@ -1,7 +1,7 @@
 # Phase 02c — kit-store: the kits directory and the AI's read tools
 
 **Milestone:** M45 — sbx support
-**Status:** review
+**Status:** in-progress (bounced: [bug-02c-1](bugs/bug-02c-1.md))
 **Drafted:** 2026-12-03
 **Depends on:** phase 02b (done)
 **Estimated diff:** about +350 lines
@@ -159,6 +159,28 @@ Update Log **before** you edit it.
       `### Update — <date> (evidence)` entry.
 - [ ] **Paste only runs you made.**
 
+### Bounce 1 — [bug-02c-1](bugs/bug-02c-1.md)
+
+Every criterion above was met on `73f2078f` except one named test, which
+passes without testing its stated case. Only `src/config/kits.rs`'s
+tests change; the production code stays as it is.
+
+- [ ] **The invalid-name skip is pinned.** Delete the name check in
+      `list_kits` (`if !kit_name_is_valid(name) { continue; }`,
+      `src/config/kits.rs:65–67`) with an edit, run
+      `cargo test --lib config::kits` once, and see a test go red. Paste
+      the red into a `### Update — <date> (bounce-1 evidence)` entry,
+      then restore the check. Against `73f2078f` this run is all green
+      (the reviewer ran it: 7 passed, 0 failed), so the criterion fails
+      today.
+- [ ] After the restore, `git diff 73f2078f -- src/config/kits.rs` shows
+      changes inside `mod tests` only.
+- [ ] (nit, may decline with a reason in the Update Log) bug-02c-1
+      items 2 and 3: the vacuous `join("etc").exists()` assertion and
+      the `mem::forget` temp-dir leak.
+- [ ] All four gates pass on the final tree, each run once, pasted as
+      captured into the bounce-1 evidence entry.
+
 ## Spec
 
 1. **Break down.** Write a numbered task list into one Update Log entry.
@@ -167,6 +189,9 @@ Update Log **before** you edit it.
 3. **Meet the acceptance criteria.** Run each command **once**, on the
    final tree.
 4. **Capture the evidence.** Done when the `(evidence)` entry is written.
+5. **Fix bug-02c-1.** — Read `bugs/bug-02c-1.md`; change only the tests
+   in `src/config/kits.rs`. Done when the "Bounce 1" criteria hold and
+   the `(bounce-1 evidence)` entry is written.
 
 ## Authorizations
 
@@ -392,3 +417,31 @@ kill: (-719034): No such process
 **Commit:** 73f2078fada13756fa58fca63056ee121b6b5b58
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-03 (bounced: bug-02c-1)
+
+Reviewer re-runs on `51852825`, each once:
+
+- `cargo fmt --all -- --check`: exit 0, no output.
+- `cargo build`: `Finished` `dev` profile, exit 0, no warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings`: `Finished`, exit 0.
+- `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+  the same 13 `test result: ok` lines as the evidence entry (lib 3420
+  passed, 10 ignored; no failures).
+- The named tests and `cargo test --test doc_truth` (19 passed) pass.
+- The mutation (`kit_name_is_valid` accepts `.`): red at
+  `src/config/kits.rs:138:9`, `assertion failed: !kit_name_is_valid(".")`;
+  restored, `git diff -- src/config/kits.rs` empty.
+- The pasted evidence matches tool results in the session log
+  (`session-phase-02c-6b123878.jsonl`, turns 138–140 and the gate runs).
+- `ls ~/.daemoneye/kits` after the test run: no such file or directory.
+
+**Finding (bug-02c-1, major):** deleting `list_kits`'s name check leaves
+every test green; the invalid-name dir in
+`list_kits_skips_entries_without_a_kit_yaml` has no `kit.yaml`. Two nits
+ride along (a vacuous assertion, a temp-dir leak). Non-blocking notes:
+`read_kit` follows symlinks under the kits dir (no new capability; flagged
+for 02d), `src/daemon/executor/knowledge/mod.rs` and
+`src/ai/tools/dispatch_tests.rs` were edited without the pre-edit Update
+Log note the closed file list asks for, and `dispatch_artifacts.rs`'s
+module doc comment does not list `ReadKit` / `ListKits`.
