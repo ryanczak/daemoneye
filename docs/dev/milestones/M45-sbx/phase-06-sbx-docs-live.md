@@ -1,10 +1,9 @@
 # Phase 06 — sbx-docs-live: user docs, the architecture text, the live close
 
 **Milestone:** M45 — sbx support
-**Status:** todo — **waiting on the PE's approval of the architecture
-text below**
+**Status:** todo
 **Drafted:** 2026-12-04
-**Depends on:** phase 05 (done)
+**Depends on:** phase 05b
 **Estimated diff:** about +250 / −80 lines (docs only)
 **Tags:** language=markdown, kind=docs, size=s
 
@@ -62,6 +61,11 @@ approved architecture text (Part B) and runs the live close (Part C).
      rows.
    - **Requirements.** sbx v0.55.0 or later, signed in (`sbx login`).
      Local sandboxes need the sbx daemon (`sbx daemon start --detach`).
+   - **Retired keys.** The docker-era keys (`runtime`, `image`,
+     `proxy_image`, `workdir`, `run_as`, `docker_host`, `limits.pids`,
+     `limits.scratch`, `[sandbox.ghost_defaults]`) were removed in
+     2.17.0; a config holding one refuses to load and names it (phase
+     05b). One sentence, no table.
 2. **`docs/security.md`**: the same trust facts.
    - Secrets go through the sbx proxy, never into the VM's environment.
    - Global secrets reach every sandbox.
@@ -96,9 +100,8 @@ approved architecture text (Part B) and runs the live close (Part C).
 
 ## Part B — the architecture text (the PE approves, the architect applies)
 
-**Proposed:** a new § 2.6 in `docs/architecture.md`, after § 2.5, plus
-two lines in § 5. This text goes in only after the PE approves it, as
-is or amended.
+**Approved by the PE on 2026-12-04, as written.** § 2.6 was applied to
+`docs/architecture.md` that day. The § 5 lines go in at the release.
 
 > ### 2.6 Agent sandboxes (sbx)
 >
@@ -178,13 +181,13 @@ no secret scope.
 ## Authorizations
 
 - Docs only in Part A.
-- Part B needs the PE's approval of the text above.
+- Part B: approved by the PE on 2026-12-04.
 - Part C creates short-lived local and cloud sandboxes. The cloud ones
   are micro, with a 10-minute ttl.
 
 ## Out of scope
 
 - The release itself (the milestone close, after the PE signs off).
-- Retiring the docker-era keys (the PE's call).
+- Retiring the docker-era keys: phase 05b (PE decision 2026-12-04).
 
 ## Update Log

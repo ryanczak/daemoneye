@@ -312,6 +312,50 @@ its own trust design for unattended callers.
 - **Not sandboxed.** A stdio server runs on the daemon host as the user,
   like a `[hosts.*]` command. It does not run in sbx.
 
+### 2.6 Agent sandboxes (sbx)
+
+With `[sandbox] enabled = true`, agent work runs in Docker Sandboxes
+microVMs through the `sbx` CLI. A ghost run gets its own sandbox; a
+chat session's `wait: false` commands share the session's sandbox; a
+scheduled script runs in its job's. Foreground commands, `[hosts.*]`
+commands and MCP servers are not sandboxed.
+
+- **One module knows the CLI.** `shell::sbx` builds every argv and
+  parses every answer, and is pure. The executor's lifecycle code runs
+  those argvs through an injected runner. The parsers are pinned to
+  output captured from a named sbx version
+  (`tests/fixtures/sbx/<version>/`). An opt-in live contract, local
+  and cloud, re-measures them at every sbx upgrade.
+- **Fails closed.** A preflight gates every sandboxed command. A
+  sandbox that cannot be made refuses the command with the reason; it
+  never runs on the host.
+- **Profiles are kits.** A sandbox profile names sbx kits (spec v3).
+  Each sandbox gets the workload kit and its mixins, with the
+  daemon's own `daemoneye` mixin first. Kits live in
+  `~/.daemoneye/kits/`. The AI may write them: sbx validates a kit
+  before the operator is asked, and every write is asked.
+- **Secrets are per sandbox.** A profile declares its secrets. Each is
+  set on sbx's proxy, scoped to the one sandbox, before that sandbox
+  is created. A value comes from the daemon's environment on stdin,
+  never from `config.toml` and never in an argv or a log, and it is
+  removed at teardown. Global sbx secrets reach every sandbox, so
+  doctor warns about them.
+- **Network.** A profile denies all egress or narrows the operator's
+  sbx policy. Each sandbox's egress log is read before teardown.
+  Daemon sandboxes take no dynamically loaded MCP servers.
+- **Cloud.** A ghost or scheduled profile may set `location =
+  "cloud"`. Its sandbox runs in Docker's cloud with no local sbx
+  daemon, under a mandatory ttl that deletes it if the daemon dies.
+  Cloud names are account-wide, so each daemon keeps a ledger of the
+  cloud sandboxes it created. Its startup sweep and its status touch
+  only those, and clean up the secrets cloud removal leaves behind.
+  Chat sandboxes are always local.
+- **Lifecycle.** Sandboxes are created on first use and torn down on
+  every exit path. A chat sandbox idle for 600 s is reaped. At
+  startup the daemon adopts sandbox shells that are still alive and
+  sweeps the `de-*` sandboxes, and the secret scopes, that no live
+  record owns.
+
 ## 3. The Ghost Shell subsystem
 
 Ghost shells are autonomous, runbook-driven AI loops that act *without a human at

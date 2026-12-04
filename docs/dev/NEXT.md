@@ -10,11 +10,14 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 06, sbx-docs-live
-([`phase-06-sbx-docs-live.md`](milestones/M45-sbx/phase-06-sbx-docs-live.md)),
-todo, **waiting on the PE's approval of the proposed `docs/architecture.md`
-§ 2.6 text** (Part B). Part A (the user docs) is the executor's; Part C (the
-live close on pinky) is the architect's.
+**Active phase:** 05b, retire-docker-keys
+([`phase-05b-retire-docker-keys.md`](milestones/M45-sbx/phase-05b-retire-docker-keys.md)),
+todo: the PE decided on 2026-12-04 to retire the docker-era `[sandbox]`
+keys (a config holding one refuses to load). Then 06, sbx-docs-live
+([`phase-06-sbx-docs-live.md`](milestones/M45-sbx/phase-06-sbx-docs-live.md)):
+the PE approved the `docs/architecture.md` § 2.6 text on 2026-12-04 and it
+is applied; Part A (the user docs) is the executor's, Part C (the live
+close on pinky) the architect's.
 Phase 05, sbx-extras, is done: `--static-mcp none` on local daemon
 sandboxes and a doctor `sbx diagnose` row
 ([`phase-05-sbx-extras.md`](milestones/M45-sbx/phase-05-sbx-extras.md)).
