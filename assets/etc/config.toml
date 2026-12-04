@@ -268,7 +268,7 @@ prompt = "sre"
 # ── Sandbox ──────────────────────────────────────────────────────────────────
 
 # [sandbox]
-# Run agent work in Sandboxes (`sbx`) microVMs. Off by default;
+# Run agent work in Docker Sandboxes (`sbx`) microVMs. Off by default;
 # needs `sbx` installed and its daemon running (`daemoneye sandbox status`).
 #
 # enabled     = false                    # master feature flag

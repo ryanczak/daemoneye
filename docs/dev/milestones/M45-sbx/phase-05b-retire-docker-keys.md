@@ -1,7 +1,7 @@
 # Phase 05b — retire-docker-keys: the docker-era `[sandbox]` keys are removed
 
 **Milestone:** M45 — sbx support
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-04
 **Depends on:** phase 05 (done)
 **Estimated diff:** about +120 / −250 lines
@@ -371,3 +371,17 @@ kill: (-1409364): No such process
 **Commit:** 3e739426b36365036902401a5291b2d5d728057d
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### 2026-12-04 — review (architect): approved
+
+- **Gates re-run on the final tree:** fmt clean, build, clippy
+  `-D warnings`, `cargo test` (3515 lib, every suite `ok`, 0 failed).
+- **End to end, throwaway HOME:** a seeded config plus `[sandbox] run_as`
+  and an empty `[sandbox.ghost_defaults]`. `daemoneye doctor` shows
+  `FAIL config` naming both keys and 2.17.0. `daemoneye daemon` refuses
+  to start with the same two entries.
+- **Out-of-list files:** `chat_sandbox.rs` and `ghost_sandbox.rs` were
+  named by the compiler, and the edits are test-only plus one doc
+  comment. Accepted.
+- **Architect touch-up:** the template's sandbox comment had dropped
+  "Docker" from the product name "Docker Sandboxes". Restored.
