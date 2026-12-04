@@ -65,3 +65,36 @@ Measured with these kits:
 - **Network:** a mixin's `network-policy@1` runtime allow opens its host
   (200) unless the create carries `--deny-network '**'`; with the deny,
   the host still gets 403.
+
+## Secrets (captured 2026-12-03, for phase 03)
+
+Dummy values only; probe sandbox names `de-probe-*`. The host has no
+keychain, so sbx warns and stores secrets on disk.
+
+| File | Command |
+|---|---|
+| `secret-ls-sandbox.json` | `sbx secret ls --sandbox de-probe-orphan --json`: one service and one custom secret scoped to a sandbox that does not exist |
+| `secret-ls-empty.json` | `sbx secret ls --json` with nothing stored |
+
+Measured:
+- **Scoping before create works.** `printf … | sbx --no-input secret set github --sandbox <name> -f`
+  exits 0 when `<name>` does not exist yet. So does
+  `printf … | sbx --no-input secret set-custom --sandbox <name> --host <h> --env <VAR> --value-stdin`,
+  and `sbx secret set <service> --sandbox <name> --command '<abs path> …' -f`
+  (sbx runs the command once to verify it: `✓ command resolved successfully`).
+  A command secret lists as an ordinary `service` entry.
+- **What the sandbox sees.** A custom secret set before create shows up in
+  the sandbox's environment as its placeholder (`DE_TEST_KEY=sbx-cs-…`).
+  The value never appears in `env`.
+- **Values leak partially in sbx's own output.** `ls --json` gives a
+  service secret's `secret` as `(stored)`, but a custom secret's as its
+  first six characters plus asterisks (`dummy-************`). `secret rm`
+  prints a table with the same prefix on stdout. DaemonEye must never print
+  or log the `secret` field or `secret rm`'s stdout.
+- **`sbx rm <sandbox>` removes that sandbox's scoped secrets.** A
+  sandbox that was never created leaves its scoped secrets behind. They are
+  removed with `sbx --no-input secret rm <service> --sandbox <name> -f`
+  and `sbx --no-input secret rm --placeholder <ph> --sandbox <name> -f`.
+  Removing a secret that is not there exits 0 and prints nothing.
+- `set-custom` prints the generated placeholder on stdout:
+  `Created custom secret <placeholder> for target <host> env <VAR> (<scope>)`.
