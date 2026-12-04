@@ -1,4 +1,4 @@
-//! `execute_tool_call`'s arms for the script, runbook and agent tools: `WriteScript`, `ListScripts`, `ReadScript`, `DeleteScript`, `WriteRunbook`, `DeleteRunbook`, `ReadRunbook`, `ListRunbooks`, `CreateAgent`, `ReadAgent`, `ListAgents`, `DeleteAgent`.
+//! `execute_tool_call`'s arms for the script, runbook, kit and agent tools: `WriteScript`, `ListScripts`, `ReadScript`, `DeleteScript`, `WriteRunbook`, `DeleteRunbook`, `ReadRunbook`, `ListRunbooks`, `ReadKit`, `ListKits`, `CreateAgent`, `ReadAgent`, `ListAgents`, `DeleteAgent`.
 //! A child module of `src/daemon/executor/mod.rs`.
 
 use super::*;

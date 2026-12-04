@@ -42,16 +42,36 @@ fn top_level_field(text: &str, key: &str) -> Option<String> {
             continue;
         };
         let value = value.trim();
-        let value = value.strip_prefix('"').unwrap_or(value);
-        let value = value.strip_suffix('"').unwrap_or(value);
+        for quote in ['"', '\''] {
+            if let Some(inner) = value
+                .strip_prefix(quote)
+                .and_then(|v| v.strip_suffix(quote))
+            {
+                return Some(inner.to_string());
+            }
+        }
         return Some(value.to_string());
     }
     None
 }
 
+/// The `kit.yaml` of the kit directory at `dir`, when `dir` is a real
+/// directory (not a symlink) holding a regular `kit.yaml` (not a symlink).
+/// The kits dir is the boundary: a symlink would let a kit name read a file
+/// anywhere the user can, so the store never follows one.
+fn plain_kit_yaml(dir: &Path) -> Option<std::path::PathBuf> {
+    let dir_meta = fs::symlink_metadata(dir).ok()?;
+    if !dir_meta.file_type().is_dir() {
+        return None;
+    }
+    let spec = dir.join("kit.yaml");
+    let spec_meta = fs::symlink_metadata(&spec).ok()?;
+    spec_meta.file_type().is_file().then_some(spec)
+}
+
 /// Every subdirectory of `kits_dir` that holds a `kit.yaml` and whose name is
 /// a valid kit name, sorted by name. A missing kits dir is an empty list;
-/// other entries are skipped.
+/// other entries, symlinks included, are skipped.
 pub fn list_kits(kits_dir: &Path) -> Vec<KitInfo> {
     let Ok(entries) = fs::read_dir(kits_dir) else {
         return Vec::new();
@@ -65,26 +85,23 @@ pub fn list_kits(kits_dir: &Path) -> Vec<KitInfo> {
         if !kit_name_is_valid(name) {
             continue;
         }
-        let Ok(meta) = fs::metadata(&path) else {
+        let Some(spec_path) = plain_kit_yaml(&path) else {
             continue;
         };
-        if !meta.is_dir() {
-            continue;
-        }
-        let Ok(spec) = fs::read_to_string(path.join("kit.yaml")) else {
+        let Ok(spec) = fs::read_to_string(spec_path) else {
             continue;
         };
-        let files = fs::read_dir(&path)
+        let mut files = fs::read_dir(&path)
             .into_iter()
             .flatten()
             .flatten()
             .filter_map(|e| {
-                let p = e.path();
-                let is_plain_file = p.is_file();
-                let fname = p.file_name()?.to_str()?.to_string();
+                let is_plain_file = e.file_type().ok()?.is_file();
+                let fname = e.file_name().to_str()?.to_string();
                 (is_plain_file && fname != "kit.yaml").then_some(fname)
             })
             .collect::<Vec<_>>();
+        files.sort();
         kits.push(KitInfo {
             name: name.to_string(),
             kind: top_level_field(&spec, "kind"),
@@ -98,17 +115,17 @@ pub fn list_kits(kits_dir: &Path) -> Vec<KitInfo> {
 }
 
 /// Read one kit's `kit.yaml` text by name. An invalid name is refused without
-/// touching the filesystem; a missing kit is an error naming the kit and the
-/// kits dir.
+/// touching the filesystem; a missing kit, or one whose directory or
+/// `kit.yaml` is a symlink, is an error naming the kit and the kits dir.
 pub fn read_kit(kits_dir: &Path, name: &str) -> Result<String, String> {
     if !kit_name_is_valid(name) {
         return Err(format!(
             "invalid kit name '{name}': 1-63 characters from [a-z0-9_-], starting with a letter or digit"
         ));
     }
-    let path = kits_dir.join(name).join("kit.yaml");
-    fs::read_to_string(&path)
-        .map_err(|_| format!("kit '{name}' not found in {}", kits_dir.display()))
+    let not_found = || format!("kit '{name}' not found in {}", kits_dir.display());
+    let path = plain_kit_yaml(&kits_dir.join(name)).ok_or_else(not_found)?;
+    fs::read_to_string(&path).map_err(|_| not_found())
 }
 
 #[cfg(test)]
@@ -120,11 +137,8 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sbx/v0.55.0/kits")
     }
 
-    fn temp_kits_dir() -> PathBuf {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = dir.path().to_path_buf();
-        std::mem::forget(dir);
-        path
+    fn temp_kits_dir() -> tempfile::TempDir {
+        tempfile::tempdir().expect("temp dir")
     }
 
     #[test]
@@ -157,43 +171,48 @@ mod tests {
 
     #[test]
     fn list_kits_skips_entries_without_a_kit_yaml() {
-        let dir = temp_kits_dir();
+        let tmp = temp_kits_dir();
+        let dir = tmp.path();
         std::fs::write(dir.join("plainfile"), "x").expect("write file");
         std::fs::create_dir(dir.join("emptydir")).expect("mkdir");
+        // A complete kit whose name is invalid: only the name check skips it.
         std::fs::create_dir(dir.join("BadName")).expect("mkdir");
+        std::fs::write(dir.join("BadName").join("kit.yaml"), "kind: mixin").expect("write kit");
         std::fs::create_dir(dir.join("ok-name")).expect("mkdir");
-        let kits = list_kits(&dir);
+        let kits = list_kits(dir);
         assert!(kits.is_empty(), "got: {kits:?}");
         std::fs::write(dir.join("ok-name").join("kit.yaml"), "kind: mixin").expect("write kit");
-        let kits = list_kits(&dir);
+        let kits = list_kits(dir);
         assert_eq!(kits.len(), 1, "got: {kits:?}");
         assert_eq!(kits[0].name, "ok-name");
     }
 
     #[test]
     fn list_kits_of_a_missing_dir_is_empty() {
-        let dir = temp_kits_dir().join("does-not-exist");
-        assert!(list_kits(&dir).is_empty());
+        let tmp = temp_kits_dir();
+        assert!(list_kits(&tmp.path().join("does-not-exist")).is_empty());
     }
 
     #[test]
     fn read_kit_refuses_an_invalid_name() {
-        let dir = temp_kits_dir();
-        let err = read_kit(&dir, "../etc").expect_err("must be refused");
+        // A readable kit.yaml sits one level above the kits dir.
+        let tmp = temp_kits_dir();
+        let kits = tmp.path().join("kits");
+        std::fs::create_dir(&kits).expect("kits dir");
+        std::fs::create_dir(tmp.path().join("etc")).expect("outside dir");
+        std::fs::write(tmp.path().join("etc").join("kit.yaml"), "OUTSIDE").expect("write");
+        let err = read_kit(&kits, "../etc").expect_err("must be refused");
         assert!(err.contains("invalid kit name"), "got: {err}");
-        assert!(
-            !dir.parent().unwrap().join("etc").exists(),
-            "nothing outside the kits dir was read"
-        );
+        assert!(!err.contains("OUTSIDE"), "nothing outside was read: {err}");
     }
 
     #[test]
     fn read_kit_reports_a_missing_kit() {
-        let dir = temp_kits_dir();
-        let err = read_kit(&dir, "nothere").expect_err("must be missing");
+        let tmp = temp_kits_dir();
+        let err = read_kit(tmp.path(), "nothere").expect_err("must be missing");
         assert!(err.contains("kit 'nothere' not found"), "got: {err}");
         assert!(
-            err.contains(&dir.to_string_lossy().to_string()),
+            err.contains(&tmp.path().to_string_lossy().to_string()),
             "got: {err}"
         );
     }
@@ -202,5 +221,31 @@ mod tests {
     fn read_kit_returns_the_fixture_spec() {
         let spec = read_kit(&fixture_kits(), "daemoneye").expect("fixture kit");
         assert!(spec.contains("kind: mixin"), "got: {spec}");
+    }
+
+    #[test]
+    fn the_store_never_follows_a_symlink() {
+        let tmp = temp_kits_dir();
+        let kits = tmp.path().join("kits");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir(&kits).expect("kits dir");
+        std::fs::create_dir(&outside).expect("outside dir");
+        std::fs::write(outside.join("kit.yaml"), "kind: OUTSIDE").expect("write");
+        std::fs::write(outside.join("secret.txt"), "OUTSIDE").expect("write");
+        // A kit dir that is a symlink, and a real dir whose kit.yaml is one.
+        std::os::unix::fs::symlink(&outside, kits.join("linked")).expect("dir link");
+        std::fs::create_dir(kits.join("half")).expect("mkdir");
+        std::os::unix::fs::symlink(
+            outside.join("secret.txt"),
+            kits.join("half").join("kit.yaml"),
+        )
+        .expect("file link");
+
+        assert!(list_kits(&kits).is_empty(), "no symlinked kit is listed");
+        for name in ["linked", "half"] {
+            let err = read_kit(&kits, name).expect_err("a symlinked kit is not read");
+            assert!(err.contains("not found"), "{name}: {err}");
+            assert!(!err.contains("OUTSIDE"), "{name}: {err}");
+        }
     }
 }

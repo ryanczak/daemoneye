@@ -1,7 +1,7 @@
 # Bug 1 on phase-02c: `list_kits`'s name check is untested — the named skip test's invalid-name dir has no `kit.yaml`
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-03)
 **Filed:** 2026-12-03
 
 ## What's wrong

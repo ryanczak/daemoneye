@@ -1,7 +1,7 @@
 # Phase 02c — kit-store: the kits directory and the AI's read tools
 
 **Milestone:** M45 — sbx support
-**Status:** in-progress (bounced: [bug-02c-1](bugs/bug-02c-1.md))
+**Status:** done
 **Drafted:** 2026-12-03
 **Depends on:** phase 02b (done)
 **Estimated diff:** about +350 lines
@@ -445,3 +445,77 @@ for 02d), `src/daemon/executor/knowledge/mod.rs` and
 `src/ai/tools/dispatch_tests.rs` were edited without the pre-edit Update
 Log note the closed file list asks for, and `dispatch_artifacts.rs`'s
 module doc comment does not list `ReadKit` / `ListKits`.
+
+### Update — 2026-12-03 (takeover: bug-02c-1)
+
+The architect took the bounce over (assist 1 of 3). Changes, all in
+`src/config/kits.rs` plus one doc comment:
+
+- **bug-02c-1:** `list_kits_skips_entries_without_a_kit_yaml`'s
+  `BadName` directory now holds a `kit.yaml`, so only the name check
+  skips it.
+- **Symlinks (the review's minor finding, decided here):** the store never
+  follows one. A kit directory that is a symlink, or a `kit.yaml` that is
+  one, is not listed and reads as not found. The kits dir is the boundary:
+  following a link let `read_kit` read any file the user can, including
+  the `etc/prompts/sre.toml` that `read_file` blocks. The `files` list
+  reads `DirEntry::file_type`, so it doesn't follow links either. New
+  test: `the_store_never_follows_a_symlink`. 02d's write path inherits
+  the rule.
+- **Nits:**
+  - `read_kit_refuses_an_invalid_name` now plants a readable
+    `../etc/kit.yaml` and checks it was not read.
+  - The store tests hold their `TempDir`s instead of forgetting them.
+  - `top_level_field` strips single quotes as well as double ones.
+  - `dispatch_artifacts.rs`'s module comment names `ReadKit` / `ListKits`.
+
+### Update — 2026-12-03 (bounce-1 evidence)
+
+Mutation 1 (the `kit_name_is_valid` check deleted from `list_kits`), then
+restored:
+
+```
+thread 'config::kits::tests::list_kits_skips_entries_without_a_kit_yaml' (735811) panicked at src/config/kits.rs:180:9:
+got: [KitInfo { name: "BadName", kind: Some("mixin"), display_name: None, description: None, files: [] }]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3430 filtered out; finished in 0.00s
+```
+
+Mutation 2 (the store reads with `fs::metadata`, following links), then
+restored:
+
+```
+thread 'config::kits::tests::the_store_never_follows_a_symlink' (736135) panicked at src/config/kits.rs:244:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3430 filtered out; finished in 0.00s
+```
+
+After both restores, `cmp` against the saved file exits 0 and
+`config::kits`: `test result: ok. 8 passed`. `ls ~/.daemoneye/kits` after
+`cargo test`: `No such file or directory`.
+
+Gates, on the final tree:
+
+```
+$ cargo fmt --all -- --check
+(exit 0)
+$ cargo build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.62s
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.49s
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3421 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 145.49s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.54s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.49s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.72s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.95s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.82s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+**Architect:** done (takeover after the bounce).
