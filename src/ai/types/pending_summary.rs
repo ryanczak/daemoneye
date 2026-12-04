@@ -38,6 +38,7 @@ impl PendingCall {
                 s
             }
             CallKind::Artifact(ArtifactCall::ReadRunbook { name, .. }) => name.clone(),
+            CallKind::Artifact(ArtifactCall::ReadKit { name, .. }) => name.clone(),
             CallKind::Memory(MemoryCall::AddMemory { key, category, .. })
             | CallKind::Memory(MemoryCall::UpdateMemory { key, category, .. })
             | CallKind::Memory(MemoryCall::DeleteMemory { key, category, .. })

@@ -8,8 +8,8 @@ pub(super) use agents::{
     CreateAgentArgs, await_agent_result, create_agent, delete_agent, list_agents_tool, read_agent,
 };
 pub(super) use artifacts::{
-    delete_runbook, delete_script, list_runbooks, list_scripts, read_runbook, read_script,
-    write_runbook, write_script,
+    delete_runbook, delete_script, list_kits, list_runbooks, list_scripts, read_kit, read_runbook,
+    read_script, write_runbook, write_script,
 };
 pub(super) use ghost::spawn_ghost;
 pub(super) use memory::{

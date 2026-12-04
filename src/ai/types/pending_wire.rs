@@ -64,6 +64,7 @@ impl PendingCall {
             CallKind::Schedule(ScheduleCall::ListSchedules { .. })
             | CallKind::Artifact(ArtifactCall::ListScripts { .. })
             | CallKind::Artifact(ArtifactCall::ListRunbooks { .. })
+            | CallKind::Artifact(ArtifactCall::ListKits { .. })
             | CallKind::Artifact(ArtifactCall::ListAgents { .. })
             | CallKind::InvalidArgs { .. } => json!({}),
             CallKind::LoadTools { groups, .. } => json!({ "groups": groups }),
@@ -117,6 +118,7 @@ impl PendingCall {
             }
             CallKind::Artifact(ArtifactCall::DeleteRunbook { name, .. })
             | CallKind::Artifact(ArtifactCall::ReadRunbook { name, .. })
+            | CallKind::Artifact(ArtifactCall::ReadKit { name, .. })
             | CallKind::Artifact(ArtifactCall::ReadAgent { name, .. })
             | CallKind::Artifact(ArtifactCall::DeleteAgent { name, .. }) => {
                 json!({ "name": name })

@@ -46,6 +46,10 @@ where
 
         ArtifactCall::ListRunbooks {} => knowledge::list_runbooks().await,
 
+        ArtifactCall::ReadKit { name } => Ok(ToolCallOutcome::Result(knowledge::read_kit(name))),
+
+        ArtifactCall::ListKits {} => knowledge::list_kits().await,
+
         ArtifactCall::CreateAgent {
             name,
             description,

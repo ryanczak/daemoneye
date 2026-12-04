@@ -74,6 +74,12 @@ pub fn dispatch_tool_event(
             kind: CallKind::Artifact(ArtifactCall::DeleteRunbook { name: nm }),
         }),
         "read_runbook" => dispatch::<ReadRunbookArgs>(id, args, ts),
+        "read_kit" => dispatch::<ReadKitArgs>(id, args, ts),
+        "list_kits" => Some(AiEvent::Tool(PendingCall {
+            id: id.to_string(),
+            thought_signature: ts,
+            kind: CallKind::Artifact(ArtifactCall::ListKits {}),
+        })),
         "run_log_tail" => dispatch::<RunLogTailArgs>(id, args, ts),
         "run_log_search" => dispatch::<RunLogSearchArgs>(id, args, ts),
         "get_turn" => dispatch::<GetTurnArgs>(id, args, ts),

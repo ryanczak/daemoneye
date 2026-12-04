@@ -343,6 +343,50 @@ pub async fn list_runbooks() -> anyhow::Result<ToolCallOutcome> {
     )))
 }
 
+// ---------------------------------------------------------------------------
+// Kits
+// ---------------------------------------------------------------------------
+
+pub fn read_kit(name: &str) -> String {
+    let kits_dir = crate::config::kits_dir();
+    let out = match crate::config::kits::read_kit(&kits_dir, name) {
+        Ok(spec) => {
+            let files = crate::config::kits::list_kits(&kits_dir)
+                .into_iter()
+                .find(|k| k.name == name)
+                .map(|k| k.files)
+                .unwrap_or_default();
+            let extra = if files.is_empty() {
+                String::new()
+            } else {
+                format!("\nother files: {}", files.join(", "))
+            };
+            format!("{spec}{extra}")
+        }
+        Err(e) => format!("Error reading kit '{name}': {e}"),
+    };
+    crate::ai::filter::mask_sensitive(&out)
+}
+
+pub async fn list_kits() -> anyhow::Result<ToolCallOutcome> {
+    let kits = crate::config::kits::list_kits(&crate::config::kits_dir());
+    let mut lines = vec![format!("{} kit(s) in ~/.daemoneye/kits/", kits.len())];
+    for kit in kits {
+        let mut line = format!("{} — {}", kit.name, kit.kind.as_deref().unwrap_or("?"));
+        if let Some(display) = &kit.display_name {
+            line.push_str(&format!(": {display}"));
+        }
+        if let Some(description) = &kit.description {
+            line.push_str(&format!(". {description}"));
+        }
+        lines.push(line);
+    }
+    let out = lines.join("\n");
+    Ok(ToolCallOutcome::Result(crate::ai::filter::mask_sensitive(
+        &out,
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testutil::{TmpHome, with_home};
@@ -406,6 +450,45 @@ mod tests {
             scripts::write_script("test-script", "#!/bin/sh\necho hello").unwrap();
             let out = read_script("test-script");
             assert!(out.contains("echo hello"), "got: {out}");
+        });
+    }
+
+    fn copy_fixture_kits(kits_dir: &std::path::Path) {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/sbx/v0.55.0/kits");
+        for kit in ["daemoneye", "argkit"] {
+            let dest = kits_dir.join(kit);
+            std::fs::create_dir_all(&dest).unwrap();
+            std::fs::copy(fixtures.join(kit).join("kit.yaml"), dest.join("kit.yaml")).unwrap();
+        }
+        // An extra file in one kit dir, to exercise the `other files` line.
+        std::fs::write(kits_dir.join("daemoneye").join("b.txt"), "x").unwrap();
+    }
+
+    #[test]
+    fn read_kit_tool_lists_other_files() {
+        let tmp = TmpHome::new();
+        with_home(&tmp, || {
+            copy_fixture_kits(&crate::config::kits_dir());
+            let out = read_kit("daemoneye");
+            assert!(out.contains("kind: mixin"), "got: {out}");
+            assert!(out.contains("other files: b.txt"), "got: {out}");
+        });
+    }
+
+    #[test]
+    fn list_kits_tool_names_each_kit() {
+        let tmp = TmpHome::new();
+        with_home(&tmp, || {
+            copy_fixture_kits(&crate::config::kits_dir());
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let outcome = rt.block_on(async { list_kits().await.unwrap() });
+            let ToolCallOutcome::Result(out) = outcome else {
+                panic!("expected Result, got {outcome:?}");
+            };
+            assert!(out.contains("2 kit(s) in ~/.daemoneye/kits/"), "got: {out}");
+            assert!(out.contains("daemoneye — mixin: DaemonEye"), "got: {out}");
+            assert!(out.contains("argkit — mixin"), "got: {out}");
         });
     }
 

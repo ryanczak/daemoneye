@@ -1,7 +1,7 @@
 # Phase 02c — kit-store: the kits directory and the AI's read tools
 
 **Milestone:** M45 — sbx support
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-03
 **Depends on:** phase 02b (done)
 **Estimated diff:** about +350 lines
@@ -179,3 +179,78 @@ Update Log **before** you edit it.
 - Validating kits: 02b, and 02d's write path.
 
 ## Update Log
+
+### Update — 2026-12-03 19:52 (started)
+
+Work has begun on phase 02c (kit-store).
+
+**Task list:**
+
+1. Create `src/config/kits.rs` with `kit_name_is_valid` + its test; wire the module into `src/config/mod.rs`; `cargo build`.
+2. Add the rest of the store: `KitInfo`, `list_kits`, `read_kit`, with fixture-based and temp-dir tests.
+3. Add the two tool plumbing pieces per the checklist: `ArtifactCall::ReadKit` / `ListKits` in `pending.rs`, `tool_name`/`should_emit_tool_feedback` arms, wire serialization in `pending_wire.rs`, `pending_summary.rs` arm, `args.rs` structs, `dispatch.rs` arms, `defs.rs` ToolDefs (deferred group `kits`, `Category::Read`).
+4. Executor side: `dispatch_artifacts.rs` arms and `knowledge/artifacts.rs` `read_kit` / `list_kits` tool functions (masked output, other-files line, count line), with tests `read_kit_tool_lists_other_files` / `list_kits_tool_names_each_kit`.
+5. Fix any other non-exhaustive `ArtifactCall` matches the compiler names.
+6. Docs: `assets/prompts/sre.toml` (kits group sentence), `CLAUDE.md` table rows + count line (45 / 29 / 16), `README.md` deferred row + prose numbers.
+7. Mutation check on `kit_name_is_valid` (accept `.` → test red → restore).
+8. Run the four gates, capture evidence entry, commit.
+
+### Update — 2026-12-03 20:10 (mutation check)
+
+Made `kit_name_is_valid` accept `.` (early `return true` for `"."`); the
+`kit_name_is_valid_refuses_paths_and_capitals` test went red as required:
+
+```
+thread 'config::kits::tests::kit_name_is_valid_refuses_paths_and_capitals' (694872) panicked at src/config/kits.rs:138:9:
+assertion failed: !kit_name_is_valid(".")
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3429 filtered out
+```
+
+Restored the function; the test is green again (`test result: ok. 1 passed`).
+
+### Update — 2026-12-03 20:20 (evidence)
+
+All four gates, run once each on the final tree:
+
+`cargo fmt --all -- --check` — clean (exit 0, no output).
+
+`cargo build`:
+```
+   Compiling daemoneye v2.16.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.30s
+```
+
+`cargo clippy --all-targets --all-features -- -D warnings`:
+```
+    Checking daemoneye v2.16.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 24.55s
+```
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3420 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 145.62s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.55s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.49s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.72s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.95s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+`cargo test --test doc_truth`: counts 45 / 29 / 16 pass (19 tests, 0 failed).
+
+Spec-literal grep — the `kits` deferred group and both tool names landed in
+`defs.rs`:
+```
+$ grep -n 'read_kit\|list_kits' src/ai/tools/defs.rs
+486:        name: "read_kit",
+497:            description: "Name of the kit directory to read, as list_kits prints it.",
+501:        name: "list_kits",
+```

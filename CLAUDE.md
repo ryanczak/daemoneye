@@ -162,7 +162,7 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It fo
 
 ### Current AI tools
 
-**43 tools: 29 core + 14 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
+**45 tools: 29 core + 16 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
 `src/ai/tools/defs.rs` — `core` means `None` (rendered on every request); a group
 name means the tool is omitted until `load_tools` pulls the group in. **Note the
 asymmetry**: for scripts, runbooks and memory the *write* side is core while the
@@ -193,6 +193,8 @@ asymmetry**: for scripts, runbooks and memory the *write* side is core while the
 | `delete_runbook` | core | Delete a runbook; approval-gated |
 | `read_runbook` | **runbooks** | Read a runbook's full content |
 | `list_runbooks` | **runbooks** | List runbooks with their tags |
+| `read_kit` | **kits** | Read one sbx kit's `kit.yaml` (kit-spec v3) from `~/.daemoneye/kits/` — a kit is a directory there whose name is the kit name; a sandbox profile names one with `kit` / `mixins`; `daemoneye` is the daemon's own mixin |
+| `list_kits` | **kits** | List the sbx kits in `~/.daemoneye/kits/` with their kind, display name and description |
 | `run_log_tail` | **runs** | Read the last N records of one run's turn log (limit clamped inside the reader, default 50, cap 200 — the header says when a request was clamped) |
 | `run_log_search` | **runs** | Search one run's turn log for records containing a substring, case-insensitively (same clamp and header) |
 | `get_turn` | **runs** | Read every record one turn logged — the one uncapped escape hatch, because the caller has already narrowed to a single turn |

@@ -432,6 +432,10 @@ context — by substring `query`, by turn range (epoch summaries in \
   that group then become available for the rest of the session and you can call \
   them directly. The `load_tools` description lists the available groups and \
   their members — consult it rather than guessing tool names.
+- The `kits` group holds `read_kit` and `list_kits` — the sbx kit directory \
+  under `~/.daemoneye/kits/`. A kit is a kit-spec v3 directory a sandbox \
+  profile names with its `kit` / `mixins` setting; `daemoneye` is the daemon's \
+  own mixin. Read these before changing a profile that uses kits.
 - MCP servers the user configured appear there as groups named `mcp:<server>`; \
   their tools are named `mcp__<server>__<tool>` and take the arguments their \
   schema describes. A call usually waits on the user's approval, and a server \

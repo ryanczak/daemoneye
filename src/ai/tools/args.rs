@@ -280,6 +280,11 @@ pub(super) struct ReadRunbookArgs {
 }
 
 #[derive(Deserialize)]
+pub(super) struct ReadKitArgs {
+    name: String,
+}
+
+#[derive(Deserialize)]
 pub(super) struct RunLogTailArgs {
     run_id: String,
     #[serde(default)]
@@ -619,6 +624,7 @@ impl_tool_args!(EditFileArgs => File(FileCall::EditFile) {
 });
 impl_tool_args!(WriteRunbookArgs => Artifact(ArtifactCall::WriteRunbook) { name, content });
 impl_tool_args!(ReadRunbookArgs => Artifact(ArtifactCall::ReadRunbook) { name });
+impl_tool_args!(ReadKitArgs => Artifact(ArtifactCall::ReadKit) { name });
 impl_tool_args!(RunLogTailArgs => RunLog(RunLogCall::RunLogTail) { run_id, limit });
 impl_tool_args!(RunLogSearchArgs => RunLog(RunLogCall::RunLogSearch) { run_id, query, limit });
 impl_tool_args!(GetTurnArgs => RunLog(RunLogCall::GetTurn) { run_id, turn });

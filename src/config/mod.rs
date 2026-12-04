@@ -4,6 +4,7 @@
 
 pub mod glyphs;
 mod handle;
+pub mod kits;
 mod lifecycle;
 mod load;
 pub mod mcp;
@@ -16,6 +17,7 @@ mod shells;
 mod types;
 
 pub use handle::*;
+pub use kits::*;
 pub use lifecycle::*;
 pub use load::*;
 pub use mcp::*;

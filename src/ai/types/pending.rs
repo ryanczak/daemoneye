@@ -233,6 +233,12 @@ pub enum ArtifactCall {
         name: String,
     },
     ListRunbooks {},
+    /// Read one sbx kit's `kit.yaml` from `~/.daemoneye/kits/`.
+    ReadKit {
+        name: String,
+    },
+    /// List the sbx kits in `~/.daemoneye/kits/`.
+    ListKits {},
     /// Create or update a named agent config.
     CreateAgent {
         name: String,
@@ -369,6 +375,8 @@ impl PendingCall {
                 | CallKind::Shell(ShellCall::WatchShell { .. })
                 | CallKind::File(FileCall::ReadFile { .. })
                 | CallKind::Artifact(ArtifactCall::ReadRunbook { .. })
+                | CallKind::Artifact(ArtifactCall::ReadKit { .. })
+                | CallKind::Artifact(ArtifactCall::ListKits { .. })
                 | CallKind::Memory(
                     MemoryCall::AddMemory { .. }
                         | MemoryCall::UpdateMemory { .. }
@@ -415,6 +423,8 @@ impl PendingCall {
             CallKind::Artifact(ArtifactCall::DeleteRunbook { .. }) => "delete_runbook",
             CallKind::Artifact(ArtifactCall::ReadRunbook { .. }) => "read_runbook",
             CallKind::Artifact(ArtifactCall::ListRunbooks { .. }) => "list_runbooks",
+            CallKind::Artifact(ArtifactCall::ReadKit { .. }) => "read_kit",
+            CallKind::Artifact(ArtifactCall::ListKits { .. }) => "list_kits",
             CallKind::Memory(MemoryCall::AddMemory { .. }) => "add_memory",
             CallKind::Memory(MemoryCall::UpdateMemory { .. }) => "update_memory",
             CallKind::Memory(MemoryCall::DeleteMemory { .. }) => "delete_memory",

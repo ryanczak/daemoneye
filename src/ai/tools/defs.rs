@@ -483,6 +483,30 @@ pub static TOOLS: &[ToolDef] = &[
         params: &[],
     },
     ToolDef {
+        name: "read_kit",
+        deferred_group: Some("kits"),
+        category: Category::Read,
+        description: "Read one sbx kit's kit.yaml (kit-spec v3) from ~/.daemoneye/kits/. \
+                      A kit is a directory there whose name is the kit name; a sandbox \
+                      profile names one with its `kit` or `mixins` setting. `daemoneye` \
+                      is the daemon's own mixin.",
+        params: &[ParamDef {
+            name: "name",
+            ty: ParamTy::Str,
+            required: true,
+            description: "Name of the kit directory to read, as list_kits prints it.",
+        }],
+    },
+    ToolDef {
+        name: "list_kits",
+        deferred_group: Some("kits"),
+        category: Category::Read,
+        description: "List the sbx kits installed in ~/.daemoneye/kits/. Each kit is a \
+                      kit-spec v3 directory a sandbox profile can name with `kit` / \
+                      `mixins`; `daemoneye` is the daemon's own mixin.",
+        params: &[],
+    },
+    ToolDef {
         name: "run_log_tail",
         deferred_group: Some("runs"),
         category: Category::Read,
