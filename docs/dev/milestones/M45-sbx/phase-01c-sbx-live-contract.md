@@ -1,7 +1,7 @@
 # Phase 01c — sbx-live-contract: every sbx call against the installed sbx
 
 **Milestone:** M45 — sbx support
-**Status:** in-progress (bounced on [bug-01c-1](bugs/bug-01c-1.md))
+**Status:** done
 **Drafted:** 2026-12-03
 **Depends on:** phase 01b (done)
 **Estimated diff:** about +220 lines
@@ -491,3 +491,97 @@ through `Drop`) is correct as written.
 named test is missing, `CLAUDE.md:20` claims 3 ignored tests (the run
 shows 14) and points "below" at text above it, and the gate evidence is
 prose, not a paste.
+
+### Update — 2026-12-03 (evidence, architect takeover of bug-01c-1)
+
+Taken over rather than re-dispatched: all three items were small.
+- Added `describe_unavailable_tells_how_to_start_the_daemon_detached`
+  (`src/daemon/executor/sbx_tests.rs`). Mutation: dropping `--detach`
+  from the hint in `src/shell/sbx.rs` turns it red (`test result:
+  FAILED. 0 passed; 1 failed`). Restored, it gives `ok. 1 passed`.
+- `CLAUDE.md`: the false "3 tests are ignored" line now reads "the ignored
+  tests include the live sbx contract above". The live-command sentence
+  now says the test needs a running sbx daemon
+  (`sbx daemon start --detach`), because with the daemon stopped it
+  fails at preflight (the review's run B).
+
+**Gates** (final tree, each run once):
+```
+$ cargo fmt --all -- --check
+fmt exit=0
+$ cargo build
+Compiling daemoneye v2.16.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.69s
+build exit=0
+$ cargo clippy --all-targets --all-features -- -D warnings
+Checking daemoneye v2.16.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.10s
+clippy exit=0
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3391 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 144.79s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.51s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.47s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.71s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.92s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.81s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+**Live run**, from the PE's state (daemon stopped) and back to it:
+```
+$ sbx daemon status --json   # before
+{
+  "status": "stopped",
+  "socket": "/home/user/.local/state/sandboxes/sandboxes/sandboxd/sandboxd.sock"
+}
+$ sbx daemon start --detach
+  ✓ daemon — started (PID 477734)
+      socket /home/user/.local/state/sandboxes/sandboxes/sandboxd/sandboxd.sock
+      logs /home/user/.local/state/sandboxes/sandboxes/sandboxd/daemon.log
+$ sbx ls --json   # before
+[]
+$ DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live -- --ignored --nocapture
+sbx version: v0.55.0
+test sbx_contract_holds_on_the_installed_sbx ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.39s
+$ sbx ls --json   # after
+[]
+$ sbx daemon status --json   # after the run
+{
+  "status": "running",
+  "socket": "/home/user/.local/state/sandboxes/sandboxes/sandboxd/sandboxd.sock",
+  "logs": "/home/user/.local/state/sandboxes/sandboxes/sandboxd/daemon.log"
+}
+$ sbx daemon stop
+$ sbx daemon status --json   # restored
+{
+  "status": "stopped",
+  "socket": "/home/user/.local/state/sandboxes/sandboxes/sandboxd/sandboxd.sock"
+}
+```
+
+### Review verdict — 2026-12-03
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-01c-1, fixed by architect takeover)
+- **Executor:** GLM-5.3-Flash (the phase); Claude (direct) (the bug-01c-1 fix)
+- **Scope deviations:** accepted:
+  - `ghost_sandbox` became `pub mod`. Fact 1 named that path, so the
+    spec was wrong, and its siblings `sbx` and `sbx_lifecycle` are
+    already `pub mod`.
+  - The test uses its own 300 s runner, spawned exactly as `real_runner`.
+- **Calibration:**
+  - Production creates sandboxes through `real_runner`, which gives up
+    after 10 s, but a cold kit pull takes minutes. Folded into 02a, which
+    changes create anyway.
+  - rexyMCP's goal parser stops at a body line beginning `#` (here the
+    issue reference `#17`), so the executor ran with no stated goal.
+    Start Goal paragraphs with a word.
+

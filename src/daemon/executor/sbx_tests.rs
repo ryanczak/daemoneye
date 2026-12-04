@@ -1145,6 +1145,17 @@ fn parse_policy_log_reads_the_captured_v0_54_1_output() {
 }
 
 #[test]
+fn describe_unavailable_tells_how_to_start_the_daemon_detached() {
+    let msg = describe_unavailable(&SbxUnavailable::DaemonNotRunning {
+        detail: "stopped".to_string(),
+    });
+    assert!(
+        msg.contains("`sbx daemon start --detach`"),
+        "the bare `sbx daemon start` runs in the foreground and never returns: {msg}"
+    );
+}
+
+#[test]
 fn parse_policy_log_refuses_an_unreadable_entry() {
     let captured = include_str!("../../../tests/fixtures/sbx/v0.54.1/policy-log-one-blocked.json");
     let renamed = captured.replace("\"count\"", "\"hits\"");

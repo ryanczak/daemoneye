@@ -1,7 +1,7 @@
 # Bug 1 on phase-01c: the named hint test is missing, CLAUDE.md states a false ignored count, and the gate evidence is paraphrased
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-03)
 **Filed:** 2026-12-03
 
 ## What's wrong
@@ -74,15 +74,15 @@ entry).
 
 ## Definition of done
 
-- [ ] `grep -rn 'fn describe_unavailable_tells_how_to_start_the_daemon_detached' src/daemon/executor/sbx_tests.rs`
+- [x] `grep -rn 'fn describe_unavailable_tells_how_to_start_the_daemon_detached' src/daemon/executor/sbx_tests.rs`
       prints one line. Today it prints nothing.
-- [ ] `cargo test describe_unavailable_tells_how_to_start_the_daemon_detached`
+- [x] `cargo test describe_unavailable_tells_how_to_start_the_daemon_detached`
       reports `1 passed`. Mutation: drop `--detach` from the hint in
       `src/shell/sbx.rs`; the test goes red. Paste the red run, then restore.
-- [ ] `grep -n '3 tests are ignored' CLAUDE.md` prints nothing. Today it
+- [x] `grep -n '3 tests are ignored' CLAUDE.md` prints nothing. Today it
       prints line 20. Any count left in that line matches the `cargo test`
       run pasted in the evidence entry.
-- [ ] The `(evidence)` entry pastes the four gates' output and the
+- [x] The `(evidence)` entry pastes the four gates' output and the
       before/after `sbx ls --json` / `sbx daemon status --json` output, as
       captured.
-- [ ] The four gates pass.
+- [x] The four gates pass.
