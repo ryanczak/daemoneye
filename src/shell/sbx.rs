@@ -105,7 +105,7 @@ pub fn create_args(name: &str, plan: &NetworkPlan, memory: &str, cpus: f64) -> V
         "create".to_string(),
         "--name".to_string(),
         name.to_string(),
-        "-q".to_string(),
+        "--no-progress".to_string(),
         "--pull".to_string(),
         // The OS keychain is usually locked, and `--pull always` fails on it;
         // `missing` only reaches the registry when the image is absent.
@@ -440,10 +440,14 @@ struct LsOutput {
     sandboxes: Vec<SandboxInfo>,
 }
 
-/// Parse `sbx ls --json` output. `None` when the text is not that shape: not
-/// JSON at all (e.g. the human text `No sandboxes found.`), a missing
-/// `sandboxes` key, or a non-object JSON value.
+/// Parse `sbx ls --json` output. Accepts both shapes sbx has printed: the
+/// v0.54.1 bare array and the older `{"sandboxes": […]}` object. `None` when
+/// the text is neither: not JSON at all (e.g. the human text `No sandboxes
+/// found.`), an empty object, or a JSON value of some other shape.
 pub fn parse_ls_json(text: &str) -> Option<Vec<SandboxInfo>> {
+    if let Ok(list) = serde_json::from_str::<Vec<SandboxInfo>>(text) {
+        return Some(list);
+    }
     serde_json::from_str::<LsOutput>(text)
         .ok()
         .map(|o| o.sandboxes)
@@ -471,11 +475,15 @@ pub fn policy_log_args(sandbox: &str) -> Vec<String> {
 }
 
 /// One host the proxy saw. Extra fields (`proxy_type`, `rule`, `since`, …)
-/// are ignored by serde.
+/// are ignored by serde. The aliases are the field names sbx printed before
+/// v0.54.1; the Rust names (and the `sandbox_egress` event's field names)
+/// do not change.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct EgressEntry {
     pub host: String,
+    #[serde(alias = "sandbox_id")]
     pub vm_name: String,
+    #[serde(alias = "count")]
     pub count_since: u64,
 }
 
@@ -485,24 +493,28 @@ pub struct EgressAudit {
     pub blocked: Vec<EgressEntry>,
 }
 
-#[derive(serde::Deserialize)]
-struct PolicyLogOutput {
-    #[serde(default)]
-    allowed_hosts: Vec<EgressEntry>,
-    #[serde(default)]
-    blocked_hosts: Vec<EgressEntry>,
-}
-
-/// Parse `sbx policy log <name> --json` output. `None` for text that is not
-/// the policy-log JSON. Entries whose `vm_name` is not `sandbox` are dropped:
-/// the log survives `rm` and accumulates across sandboxes that reuse a name.
+/// Parse `sbx policy log <name> --json` output. Reads both the pre-v0.54.1
+/// field names (`allowed_hosts` / `blocked_hosts`) and the v0.54.1 ones
+/// (`allowed` / `blocked`). `None` when the JSON carries neither list under
+/// either name, so a future rename shows as unreadable rather than empty.
+/// Entries whose sandbox is not `sandbox` are dropped: the log survives `rm`
+/// and accumulates across sandboxes that reuse a name.
 pub fn parse_policy_log(text: &str, sandbox: &str) -> Option<EgressAudit> {
-    let out = serde_json::from_str::<PolicyLogOutput>(text).ok()?;
-    let mine = |e: &EgressEntry| e.vm_name == sandbox;
-    Some(EgressAudit {
-        allowed: out.allowed_hosts.into_iter().filter(mine).collect(),
-        blocked: out.blocked_hosts.into_iter().filter(mine).collect(),
-    })
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    let list = |names: &[&str]| -> Option<Vec<EgressEntry>> {
+        names
+            .iter()
+            .find_map(|n| value.get(n).and_then(serde_json::Value::as_array))
+            .map(|list| {
+                list.iter()
+                    .filter_map(|e| serde_json::from_value::<EgressEntry>(e.clone()).ok())
+                    .filter(|e| e.vm_name == sandbox)
+                    .collect()
+            })
+    };
+    let allowed = list(&["allowed", "allowed_hosts"])?;
+    let blocked = list(&["blocked", "blocked_hosts"])?;
+    Some(EgressAudit { allowed, blocked })
 }
 
 /// The one-line turn-log note: hosts sorted by host, each with its count.
@@ -555,6 +567,7 @@ pub enum SbxUnavailable {
     DaemonNotRunning { detail: String },
     UnrecognisedVersion { output: String },
     UnrecognisedDaemonStatus { output: String },
+    ListFailed { detail: String },
 }
 
 /// Classify the two preflight probes; `Ok` is the sbx version string (e.g.
@@ -575,7 +588,9 @@ pub fn classify_preflight(version: &Probe, daemon: &Probe) -> Result<String, Sbx
         if probe.stderr.contains("the OS keychain is locked") {
             return Err(SbxUnavailable::KeychainLocked);
         }
-        if probe.stderr.contains("Not authenticated to Docker") {
+        if probe.stderr.contains("Not authenticated to Docker")
+            || probe.stderr.contains("not signed in to Docker")
+        {
             return Err(SbxUnavailable::NotAuthenticated);
         }
     }
@@ -653,6 +668,29 @@ fn first_non_empty_line(text: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Classify an `sbx ls --json` probe: `Ok` when it listed, and the reason it
+/// is unusable otherwise. The list probe is the one verb preflight runs that
+/// needs a Docker sign-in, so its stderr is where the signed-out error shows
+/// (`error: not signed in to Docker` on v0.54.1; the older
+/// `Not authenticated to Docker` is accepted too).
+pub fn classify_list(probe: &Probe) -> Result<(), SbxUnavailable> {
+    if probe.exit_ok {
+        return Ok(());
+    }
+    if probe.stderr.contains("not signed in to Docker")
+        || probe.stderr.contains("Not authenticated to Docker")
+    {
+        return Err(SbxUnavailable::NotAuthenticated);
+    }
+    if probe.stderr.contains("the OS keychain is locked") {
+        return Err(SbxUnavailable::KeychainLocked);
+    }
+    let detail = first_non_empty_line(&probe.stderr)
+        .or_else(|| first_non_empty_line(&probe.stdout))
+        .unwrap_or_default();
+    Err(SbxUnavailable::ListFailed { detail })
+}
+
 /// One-line, operator-facing explanation with the concrete fix, in the same
 /// voice as the docker `describe_unavailable` messages.
 pub fn describe_unavailable(reason: &SbxUnavailable) -> String {
@@ -677,6 +715,9 @@ pub fn describe_unavailable(reason: &SbxUnavailable) -> String {
         ),
         SbxUnavailable::UnrecognisedDaemonStatus { output } => format!(
             "sandbox unavailable: unrecognised `sbx daemon status --json` output ({output}) — check the installed sbx version"
+        ),
+        SbxUnavailable::ListFailed { detail } => format!(
+            "sandbox unavailable: `sbx ls` failed ({detail}) — run `sbx diagnose` and try again"
         ),
     }
 }

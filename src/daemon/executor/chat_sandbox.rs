@@ -177,7 +177,7 @@ pub async fn reap_idle_chat_sandboxes(
 #[cfg(test)]
 mod tests {
     use super::super::ghost_sandbox::test_support::{
-        CreatedSet, fake, ok_daemon_running, ok_run, resolved_policy, run,
+        CreatedSet, fake, ok_run, push_ready, resolved_policy, run,
     };
     use super::*;
     use crate::daemon::executor::sbx::{self, NetworkPlan, SandboxKind};
@@ -244,10 +244,7 @@ mod tests {
         let name = sbx::sandbox_name(SandboxKind::Chat, session);
         let _guard = CreatedSet::from_name(&name);
         let (runner, calls, canned) = fake();
-        canned.lock().expect("canned").push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
-        ));
-        canned.lock().expect("canned").push(ok_daemon_running());
+        push_ready(&canned);
         let cfg = crate::config::SandboxConfig::default();
         assert!(!chat_sandbox_enabled(&cfg));
 
@@ -264,6 +261,7 @@ mod tests {
             vec![
                 sbx::version_args(),
                 sbx::daemon_status_args(),
+                sbx::ls_args(),
                 sbx::create_args(&name, &NetworkPlan::None, "1g", 2.0),
             ],
             "preflight's two probes, then the create with the default network-none plan"
@@ -568,10 +566,7 @@ mod tests {
         let name = sbx::sandbox_name(SandboxKind::Chat, session);
         let _guard = CreatedSet::from_name(&name);
         let (runner, calls, canned) = fake();
-        canned.lock().expect("canned").push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
-        ));
-        canned.lock().expect("canned").push(ok_daemon_running());
+        push_ready(&canned);
         canned.lock().expect("canned").push(ok_run("")); // the create
         let cfg = crate::config::SandboxConfig::default();
         assert!(!chat_sandbox_enabled(&cfg));
@@ -599,6 +594,7 @@ mod tests {
             vec![
                 sbx::version_args(),
                 sbx::daemon_status_args(),
+                sbx::ls_args(),
                 sbx::create_args(&name, &NetworkPlan::None, "1g", 2.0),
             ],
             "the create ran only after the lock was dropped"

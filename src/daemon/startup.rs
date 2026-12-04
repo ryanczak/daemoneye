@@ -197,6 +197,13 @@ fn validate_and_init_config(startup_config: &Config) -> Result<()> {
     Ok(())
 }
 
+/// Does the startup sweep run? Only after a preflight that passed: the
+/// sweep's `sbx ls` starts a stopped daemon, so sweeping after a failed
+/// preflight would undo the warning it just logged.
+fn sweep_after_preflight(warning: Option<&str>) -> bool {
+    warning.is_none()
+}
+
 fn adopt_shells_and_sandboxes(sandbox_enabled: bool) -> crate::shell::ShellRegistry {
     let swept = crate::shell::sweep_stale(&crate::config::shells_dir());
     if !swept.is_empty() {
@@ -226,7 +233,9 @@ fn adopt_shells_and_sandboxes(sandbox_enabled: bool) -> crate::shell::ShellRegis
         let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
         tokio::spawn(async move {
             let runner = crate::shell::real_runner(program);
-            match crate::daemon::executor::sbx_lifecycle::startup_preflight_warning(&runner).await {
+            let warning =
+                crate::daemon::executor::sbx_lifecycle::startup_preflight_warning(&runner).await;
+            match &warning {
                 Some(text) => {
                     log::warn!("{text}");
                     log_event(
@@ -238,18 +247,25 @@ fn adopt_shells_and_sandboxes(sandbox_enabled: bool) -> crate::shell::ShellRegis
                     log_event("sbx_startup_preflight", serde_json::json!({ "ok": true }));
                 }
             }
-            let report =
-                crate::daemon::executor::sbx_lifecycle::sweep_daemon_sandboxes(&runner, &live)
-                    .await;
-            crate::daemon::utils::log_event(
-                "sbx_startup_sweep",
-                serde_json::json!({
-                    "removed": report.removed,
-                    "stopped": report.stopped,
-                    "failed": report.failed,
-                    "list_error": report.list_error,
-                }),
-            );
+            if sweep_after_preflight(warning.as_deref()) {
+                let report =
+                    crate::daemon::executor::sbx_lifecycle::sweep_daemon_sandboxes(&runner, &live)
+                        .await;
+                crate::daemon::utils::log_event(
+                    "sbx_startup_sweep",
+                    serde_json::json!({
+                        "removed": report.removed,
+                        "stopped": report.stopped,
+                        "failed": report.failed,
+                        "list_error": report.list_error,
+                    }),
+                );
+            } else {
+                crate::daemon::utils::log_event(
+                    "sbx_startup_sweep",
+                    serde_json::json!({ "skipped": "preflight failed" }),
+                );
+            }
         });
     }
     reg
@@ -436,4 +452,25 @@ pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
     let served = bind_and_serve_ipc(state, shutdown).await;
     mcp.shutdown().await;
     served
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sweep_after_preflight;
+
+    #[test]
+    fn startup_sweeps_after_a_good_preflight() {
+        assert!(
+            sweep_after_preflight(None),
+            "a healthy preflight lets the sweep run"
+        );
+    }
+
+    #[test]
+    fn startup_skips_the_sweep_after_a_failed_preflight() {
+        assert!(
+            !sweep_after_preflight(Some("sandbox unavailable: the sbx daemon is not running …")),
+            "the sweep's `sbx ls` starts a stopped daemon, undoing the warning"
+        );
+    }
 }

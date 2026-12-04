@@ -224,7 +224,7 @@ fn create_args_none_denies_everything() {
             "create",
             "--name",
             "de-ghost-r1",
-            "-q",
+            "--no-progress",
             "--pull",
             "missing",
             "--memory",
@@ -252,7 +252,7 @@ fn create_args_proxy_lists_each_deny_and_no_allow() {
             "create",
             "--name",
             "n",
-            "-q",
+            "--no-progress",
             "--pull",
             "missing",
             "--memory",
@@ -314,6 +314,23 @@ fn create_args_renders_cpus_as_an_integer() {
 }
 
 #[test]
+fn create_args_suppress_progress_without_q() {
+    let argv = create_args("n", &NetworkPlan::None, "1g", 2.0);
+    assert!(
+        argv.contains(&"--no-progress".to_string()),
+        "v0.54.1's create suppresses progress with --no-progress: {argv:?}"
+    );
+    assert!(
+        !argv.contains(&"-q".to_string()),
+        "-q no longer exists on create: {argv:?}"
+    );
+    assert!(
+        !argv.iter().any(|a| a.starts_with('-') && a.contains('q')),
+        "no flag carries a q shorthand: {argv:?}"
+    );
+}
+
+#[test]
 fn exec_and_policy_args_match_the_measured_shapes() {
     assert_eq!(
         policy_allow_args("de-ghost-r1", "api.github.com"),
@@ -347,6 +364,32 @@ fn stop_and_rm_args_are_empty_for_no_names() {
     let names = vec!["a".to_string(), "b".to_string()];
     assert_eq!(stop_args(&names), vec!["stop", "a", "b"]);
     assert_eq!(rm_args(&names), vec!["rm", "-f", "a", "b"]);
+}
+
+#[test]
+fn parse_ls_json_reads_the_captured_v0_54_1_list() {
+    let listed = parse_ls_json(include_str!(
+        "../../../tests/fixtures/sbx/v0.54.1/ls-one.json"
+    ))
+    .expect("the captured bare array parses");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        listed[0],
+        SandboxInfo {
+            name: "de-probe-m45".into(),
+            status: "running".into()
+        }
+    );
+}
+
+#[test]
+fn parse_ls_json_reads_the_captured_empty_list() {
+    assert_eq!(
+        parse_ls_json(include_str!(
+            "../../../tests/fixtures/sbx/v0.54.1/ls-empty.json"
+        )),
+        Some(vec![])
+    );
 }
 
 #[test]
@@ -384,7 +427,7 @@ fn parse_ls_json_reads_an_empty_list() {
 fn parse_ls_json_rejects_non_json_and_wrong_shapes() {
     assert_eq!(parse_ls_json("No sandboxes found."), None);
     assert_eq!(parse_ls_json("{}"), None);
-    assert_eq!(parse_ls_json("[]"), None);
+    assert_eq!(parse_ls_json("[]"), Some(Vec::new()));
 }
 
 #[test]
@@ -546,13 +589,13 @@ fn classify_preflight_reports_the_version_before_the_daemon() {
 fn classify_preflight_accepts_the_measured_outputs() {
     let version = probe(
         true,
-        "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
+        "sbx version v0.54.1 3df896d5784200e8dfe6dca28ebd7102fe064169\n",
         "",
     );
     let daemon = probe(true, RUNNING_JSON, "");
     assert_eq!(
         classify_preflight(&version, &daemon),
-        Ok("v0.46.0".to_string())
+        Ok("v0.54.1".to_string())
     );
 }
 
@@ -561,14 +604,14 @@ fn classify_preflight_maps_each_failure() {
     let daemon = probe(true, RUNNING_JSON, "");
     let version = probe(
         true,
-        "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
+        "sbx version v0.54.1 3df896d5784200e8dfe6dca28ebd7102fe064169\n",
         "",
     );
 
     // Version probe wins: keychain WARN printed by a still-successful run.
     let warn = probe(
         true,
-        "sbx version: v0.46.0 x\n",
+        "sbx version v0.54.1 x\n",
         "WARN the OS keychain is locked; unlock your keyring and retry\n",
     );
     assert_eq!(
@@ -578,7 +621,7 @@ fn classify_preflight_maps_each_failure() {
 
     let auth = probe(
         true,
-        "sbx version: v0.46.0 x\n",
+        "sbx version v0.54.1 x\n",
         "error: Not authenticated to Docker\n",
     );
     assert_eq!(
@@ -588,7 +631,7 @@ fn classify_preflight_maps_each_failure() {
 
     let both = probe(
         true,
-        "sbx version: v0.46.0 x\n",
+        "sbx version v0.54.1 x\n",
         "Not authenticated to Docker; the OS keychain is locked\n",
     );
     assert_eq!(
@@ -681,6 +724,12 @@ fn describe_unavailable_names_the_fix() {
             },
             vec!["daemon status --json", "z"],
         ),
+        (
+            SbxUnavailable::ListFailed {
+                detail: "w".to_string(),
+            },
+            vec!["sbx ls", "w", "sbx diagnose"],
+        ),
     ];
     for (reason, must_contain) in cases {
         let msg = describe_unavailable(&reason);
@@ -695,6 +744,46 @@ fn describe_unavailable_names_the_fix() {
             );
         }
     }
+}
+
+#[test]
+fn classify_list_reads_the_captured_signed_out_error() {
+    let list = probe(
+        false,
+        "",
+        include_str!("../../../tests/fixtures/sbx/v0.54.1/not-signed-in-stderr.txt"),
+    );
+    assert_eq!(
+        classify_list(&list),
+        Err(SbxUnavailable::NotAuthenticated),
+        "the v0.54.1 signed-out marker, not only the older `Not authenticated to Docker`"
+    );
+}
+
+#[test]
+fn classify_list_reports_other_failures() {
+    let list = probe(false, "", "error: something else went wrong\n");
+    assert_eq!(
+        classify_list(&list),
+        Err(SbxUnavailable::ListFailed {
+            detail: "error: something else went wrong".to_string()
+        }),
+        "the detail is the first non-empty stderr line"
+    );
+
+    let stdout_only = probe(false, "stdout has it\n", "  \n");
+    assert_eq!(
+        classify_list(&stdout_only),
+        Err(SbxUnavailable::ListFailed {
+            detail: "stdout has it".to_string()
+        }),
+        "no stderr: the first non-empty stdout line is the detail"
+    );
+
+    assert_eq!(classify_list(&probe(true, "[]", "")), Ok(()));
+
+    let locked = probe(false, "", "the OS keychain is locked\n");
+    assert_eq!(classify_list(&locked), Err(SbxUnavailable::KeychainLocked));
 }
 
 #[test]
@@ -1011,6 +1100,65 @@ fn parse_policy_log_drops_other_sandboxes_and_rejects_garbage() {
         ),
         Some(EgressAudit::default()),
         "a sandbox that never existed still parses to an empty audit"
+    );
+}
+
+#[test]
+fn parse_policy_log_reads_the_captured_v0_54_1_output() {
+    let audit = parse_policy_log(
+        include_str!("../../../tests/fixtures/sbx/v0.54.1/policy-log-one-blocked.json"),
+        "de-probe-m45",
+    )
+    .expect("the captured v0.54.1 output parses");
+
+    assert!(
+        audit.allowed.is_empty(),
+        "the captured log allows nothing: {audit:?}"
+    );
+    assert_eq!(
+        audit.blocked,
+        vec![EgressEntry {
+            host: "example.com:443".to_string(),
+            vm_name: "de-probe-m45".to_string(),
+            count_since: 2,
+        }],
+        "the renamed fields (`sandbox_id`, `count`) read into the unchanged Rust names"
+    );
+}
+
+#[test]
+fn parse_policy_log_refuses_json_without_either_list() {
+    for text in ["{}", r#"{"hosts": []}"#] {
+        assert_eq!(
+            parse_policy_log(text, "de-ghost-a"),
+            None,
+            "`{text}` names neither list under either name: unreadable, not empty"
+        );
+    }
+}
+
+#[test]
+fn egress_event_keeps_its_field_names() {
+    let audit = parse_policy_log(
+        include_str!("../../../tests/fixtures/sbx/v0.54.1/policy-log-one-blocked.json"),
+        "de-probe-m45",
+    )
+    .expect("the captured v0.54.1 output parses");
+
+    let event = egress_event("de-probe-m45", &audit);
+
+    assert_eq!(
+        event["blocked"][0]["vm_name"], "de-probe-m45",
+        "the sandbox_egress event keeps `vm_name`"
+    );
+    assert_eq!(
+        event["blocked"][0]["count_since"], 2,
+        "it keeps `count_since`"
+    );
+    assert!(
+        event["blocked"][0].get("sandbox_id").is_none()
+            && event["blocked"][0].get("count").is_none(),
+        "no v0.54.1 name leaks into the event: {event}"
     );
 }
 

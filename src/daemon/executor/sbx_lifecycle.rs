@@ -83,9 +83,11 @@ pub fn profile_for(
         .unwrap_or_default()
 }
 
-/// Is `sbx` usable here? Runs the two probes in order — `sbx version`, then
-/// `sbx daemon status --json` — and answers with the sbx version string, or
-/// the reason it is unusable.
+/// Is `sbx` usable here? Runs the probes in order — the version probe, then
+/// the daemon probe, then, only when both classified `Ok`, the list probe
+/// (the one that needs a sign-in; it would also start a stopped daemon, so
+/// it must not run before the daemon probe has classified) — and answers
+/// with the version string, or the reason it is unusable.
 pub async fn preflight(run: &SbxRunner) -> Result<String, SbxUnavailable> {
     let version = run(sbx::version_args()).await;
     let daemon = run(sbx::daemon_status_args()).await;
@@ -96,7 +98,15 @@ pub async fn preflight(run: &SbxRunner) -> Result<String, SbxUnavailable> {
             });
         }
     }
-    sbx::classify_preflight(&probe(&version), &probe(&daemon))
+    let version = sbx::classify_preflight(&probe(&version), &probe(&daemon))?;
+    let list = run(sbx::ls_args()).await;
+    if list.code.is_none() {
+        return Err(SbxUnavailable::SpawnFailed {
+            detail: list.stderr.trim().to_string(),
+        });
+    }
+    sbx::classify_list(&probe(&list))?;
+    Ok(version)
 }
 
 /// The shape [`sbx::classify_preflight`] reads, from one run.
@@ -255,6 +265,7 @@ pub async fn startup_preflight_warning(run: &SbxRunner) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::daemon::executor::ghost_sandbox::test_support::push_ready;
     use futures_util::FutureExt;
     use std::sync::Arc;
     use std::sync::Mutex;
@@ -411,28 +422,26 @@ mod tests {
     #[tokio::test]
     async fn preflight_accepts_the_measured_outputs() {
         let (runner, calls, canned) = fake();
-        canned.lock().unwrap().push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
-        ));
-        canned.lock().unwrap().push(ok_daemon_running());
+        push_ready(&canned);
 
         let got = preflight(&runner).await;
 
-        assert_eq!(got, Ok("v0.46.0".to_string()));
+        assert_eq!(got, Ok("v0.54.1".to_string()));
         assert_eq!(
             *calls.lock().unwrap(),
-            vec![sbx::version_args(), sbx::daemon_status_args()],
-            "preflight must run the version probe, then the daemon probe"
+            vec![
+                sbx::version_args(),
+                sbx::daemon_status_args(),
+                sbx::ls_args()
+            ],
+            "preflight must run the version probe, the daemon probe, then the list probe"
         );
     }
 
     #[tokio::test]
     async fn startup_preflight_warning_is_silent_when_sbx_is_ready() {
         let (runner, _calls, canned) = fake();
-        canned.lock().unwrap().push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
-        ));
-        canned.lock().unwrap().push(ok_daemon_running());
+        push_ready(&canned);
 
         let got = startup_preflight_warning(&runner).await;
 
@@ -459,9 +468,9 @@ mod tests {
     #[tokio::test]
     async fn preflight_reports_a_spawn_failure() {
         let (runner, _calls, canned) = fake();
-        canned.lock().unwrap().push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
-        ));
+        canned.lock().unwrap().push(ok_run(include_str!(
+            "../../../tests/fixtures/sbx/v0.54.1/version.txt"
+        )));
         canned
             .lock()
             .unwrap()
@@ -480,9 +489,9 @@ mod tests {
     #[tokio::test]
     async fn preflight_reports_a_daemon_spawn_failure() {
         let (runner, _calls, canned) = fake();
-        canned.lock().unwrap().push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
-        ));
+        canned.lock().unwrap().push(ok_run(include_str!(
+            "../../../tests/fixtures/sbx/v0.54.1/version.txt"
+        )));
         canned.lock().unwrap().push(run(None, "", "timed out"));
 
         let got = preflight(&runner).await;
@@ -499,9 +508,9 @@ mod tests {
     #[tokio::test]
     async fn preflight_reports_a_locked_keychain() {
         let (runner, _calls, canned) = fake();
-        canned.lock().unwrap().push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
-        ));
+        canned.lock().unwrap().push(ok_run(include_str!(
+            "../../../tests/fixtures/sbx/v0.54.1/version.txt"
+        )));
         canned.lock().unwrap().push(run(
             Some(0),
             include_str!("../../../tests/fixtures/sbx/v0.54.1/daemon-status-running.json"),
@@ -511,6 +520,79 @@ mod tests {
         let got = preflight(&runner).await;
 
         assert_eq!(got, Err(SbxUnavailable::KeychainLocked));
+    }
+
+    #[tokio::test]
+    async fn preflight_does_not_list_when_the_daemon_is_stopped() {
+        let (runner, calls, canned) = fake();
+        canned.lock().unwrap().push(ok_run(include_str!(
+            "../../../tests/fixtures/sbx/v0.54.1/version.txt"
+        )));
+        canned.lock().unwrap().push(ok_daemon_stopped());
+
+        let got = preflight(&runner).await;
+
+        assert_eq!(
+            got,
+            Err(SbxUnavailable::DaemonNotRunning {
+                detail: "stopped".to_string()
+            })
+        );
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![sbx::version_args(), sbx::daemon_status_args()],
+            "the list probe must not run: it would start the stopped daemon"
+        );
+    }
+
+    #[tokio::test]
+    async fn preflight_lists_after_a_ready_daemon() {
+        let (runner, calls, canned) = fake();
+        push_ready(&canned);
+
+        let got = preflight(&runner).await;
+
+        assert_eq!(got, Ok("v0.54.1".to_string()));
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![
+                sbx::version_args(),
+                sbx::daemon_status_args(),
+                sbx::ls_args(),
+            ],
+            "the list probe runs third, after version and daemon classified Ok"
+        );
+    }
+
+    #[tokio::test]
+    async fn preflight_reports_a_signed_out_sbx() {
+        let (runner, calls, canned) = fake();
+        canned.lock().unwrap().push(ok_run(include_str!(
+            "../../../tests/fixtures/sbx/v0.54.1/version.txt"
+        )));
+        canned.lock().unwrap().push(ok_daemon_running());
+        canned.lock().unwrap().push(run(
+            Some(1),
+            "",
+            include_str!("../../../tests/fixtures/sbx/v0.54.1/not-signed-in-stderr.txt"),
+        ));
+
+        let got = preflight(&runner).await;
+
+        assert_eq!(got, Err(SbxUnavailable::NotAuthenticated));
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![
+                sbx::version_args(),
+                sbx::daemon_status_args(),
+                sbx::ls_args(),
+            ],
+            "the signed-out error only shows on the list probe"
+        );
+        assert!(
+            sbx::describe_unavailable(&SbxUnavailable::NotAuthenticated).contains("sbx login"),
+            "the message names the fix"
+        );
     }
 
     #[tokio::test]
@@ -842,19 +924,18 @@ mod tests {
     #[tokio::test]
     async fn collect_sbx_status_reports_the_daemon_sandboxes() {
         let (runner, calls, canned) = fake();
+        push_ready(&canned);
         canned.lock().unwrap().push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
+            r#"[{"name":"de-ghost-r1","id":"d8831e0c-c782-4df2-a998-d3bbcf146c13","agent":"shell","status":"running","last_used_at":"t1","cpus":2,"memory":"1g","memory_mib":1024,"created_at":"t2"}]"#,
         ));
-        canned.lock().unwrap().push(ok_daemon_running());
-        canned
-            .lock()
-            .unwrap()
-            .push(ok_run(r#"{"sandboxes":[{"name":"de-ghost-r1","id":"d8831e0c-c782-4df2-a998-d3bbcf146c13","agent":"shell","status":"running","last_used_at":"t1","created_at":"t2"}]}"#));
+        canned.lock().unwrap().push(ok_run(
+            r#"[{"name":"de-ghost-r1","id":"d8831e0c-c782-4df2-a998-d3bbcf146c13","agent":"shell","status":"running","last_used_at":"t1","cpus":2,"memory":"1g","memory_mib":1024,"created_at":"t2"}]"#,
+        ));
 
         let report = collect_sbx_status(&runner, &default_config()).await;
 
         assert!(report.runtime_ok);
-        assert_eq!(report.runtime_detail, "sbx v0.46.0");
+        assert_eq!(report.runtime_detail, "sbx v0.54.1");
         assert_eq!(report.image_detail, "not used by sbx");
         assert_eq!(
             report
@@ -870,17 +951,18 @@ mod tests {
                 sbx::version_args(),
                 sbx::daemon_status_args(),
                 sbx::ls_args(),
+                sbx::ls_args(),
             ],
-            "the preflight probes run before the listing"
+            "the preflight probes (version, daemon, list) run before the listing"
         );
     }
 
     #[tokio::test]
     async fn collect_sbx_status_reports_an_unusable_sbx_without_listing() {
         let (runner, calls, canned) = fake();
-        canned.lock().unwrap().push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
-        ));
+        canned.lock().unwrap().push(ok_run(include_str!(
+            "../../../tests/fixtures/sbx/v0.54.1/version.txt"
+        )));
         canned.lock().unwrap().push(run(
             Some(0),
             include_str!("../../../tests/fixtures/sbx/v0.54.1/daemon-status-running.json"),
@@ -906,10 +988,7 @@ mod tests {
     #[tokio::test]
     async fn collect_sbx_status_survives_a_failed_listing() {
         let (runner, _calls, canned) = fake();
-        canned.lock().unwrap().push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
-        ));
-        canned.lock().unwrap().push(ok_daemon_running());
+        push_ready(&canned);
         canned
             .lock()
             .unwrap()

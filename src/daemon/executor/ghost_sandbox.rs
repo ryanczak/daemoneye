@@ -287,6 +287,22 @@ pub(crate) mod test_support {
         ))
     }
 
+    /// The three healthy preflight answers from the captured sbx v0.54.1
+    /// fixtures: `version.txt`, `daemon-status-running.json` and
+    /// `ls-empty.json`. Every test whose preflight should succeed pushes
+    /// this instead of the per-probe pushes, so the queue stays aligned when
+    /// preflight gains a probe.
+    pub(crate) fn push_ready(canned: &CannedRuns) {
+        let mut queue = canned.lock().unwrap();
+        queue.push(ok_run(include_str!(
+            "../../../tests/fixtures/sbx/v0.54.1/version.txt"
+        )));
+        queue.push(ok_daemon_running());
+        queue.push(ok_run(include_str!(
+            "../../../tests/fixtures/sbx/v0.54.1/ls-empty.json"
+        )));
+    }
+
     pub(crate) fn sbx_config(runtime: &str, enabled: bool) -> crate::config::SandboxConfig {
         crate::config::SandboxConfig {
             enabled,
@@ -367,8 +383,8 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::test_support::{
-        CreatedSet, enabled_sbx, fake, local_policy, ok_daemon_running, ok_run, resolved_policy,
-        run, sbx_config, spawn_in_process_host,
+        CreatedSet, enabled_sbx, fake, local_policy, ok_run, push_ready, resolved_policy, run,
+        sbx_config, spawn_in_process_host,
     };
     use super::*;
     use crate::daemon::executor::sbx::{self, NetworkPlan};
@@ -409,15 +425,12 @@ mod tests {
         let name = sbx::sandbox_name(SandboxKind::Ghost, session);
         let _guard = CreatedSet::from_name(&name);
         let (runner, calls, canned) = fake();
-        canned.lock().unwrap().push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
-        ));
-        canned.lock().unwrap().push(ok_daemon_running());
+        push_ready(&canned);
         let cfg = enabled_sbx();
 
         let got = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None)
             .await
-            .expect("the canned version and daemon runs accept preflight");
+            .expect("the canned preflight runs accept preflight");
 
         assert_eq!(got, name);
         assert_eq!(
@@ -425,9 +438,10 @@ mod tests {
             vec![
                 sbx::version_args(),
                 sbx::daemon_status_args(),
+                sbx::ls_args(),
                 sbx::create_args(&name, &NetworkPlan::None, "1g", 2.0),
             ],
-            "preflight's two probes, then the create"
+            "preflight's three probes, then the create"
         );
 
         calls.lock().unwrap().clear();
@@ -477,10 +491,7 @@ mod tests {
         let name = sbx::sandbox_name(SandboxKind::Ghost, session);
         let _guard = CreatedSet::from_name(&name);
         let (runner, calls, canned) = fake();
-        canned.lock().unwrap().push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
-        ));
-        canned.lock().unwrap().push(ok_daemon_running());
+        push_ready(&canned);
         canned.lock().unwrap().push(run(
             Some(1),
             "",
@@ -499,7 +510,11 @@ mod tests {
             created().lock().unwrap_or_log().contains(&name),
             "the adopted sandbox is remembered for later calls"
         );
-        assert_eq!(calls.lock().unwrap().len(), 3, "version, daemon, create");
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            4,
+            "version, daemon, list, create"
+        );
     }
 
     #[tokio::test]
@@ -508,10 +523,7 @@ mod tests {
         let name = sbx::sandbox_name(SandboxKind::Ghost, session);
         let _guard = CreatedSet::from_name(&name);
         let (runner, calls, canned) = fake();
-        canned.lock().unwrap().push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
-        ));
-        canned.lock().unwrap().push(ok_daemon_running());
+        push_ready(&canned);
         canned.lock().unwrap().push(run(Some(1), "", "boom"));
         let cfg = enabled_sbx();
 
@@ -524,10 +536,7 @@ mod tests {
         );
         assert!(msg.contains("boom"), "the detail is carried: {msg}");
 
-        canned.lock().unwrap().push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
-        ));
-        canned.lock().unwrap().push(ok_daemon_running());
+        push_ready(&canned);
         canned.lock().unwrap().push(ok_run("")); // the retried create succeeds
 
         let second = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None)
@@ -537,9 +546,9 @@ mod tests {
         assert_eq!(second, name);
         assert_eq!(
             calls.lock().unwrap().len(),
-            6,
-            "3 for the failed attempt, 3 for the retry: preflight runs the version \
-             probe and the daemon probe, so a retry is 3 calls, not 4"
+            8,
+            "4 for the failed attempt, 4 for the retry: preflight runs the version, \
+             daemon and list probes, so a retry is 4 calls, not 5"
         );
     }
 
@@ -549,10 +558,7 @@ mod tests {
         let name = sbx::sandbox_name(SandboxKind::Ghost, session);
         let _guard = CreatedSet::from_name(&name);
         let (runner, calls, canned) = fake();
-        canned.lock().unwrap().push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
-        ));
-        canned.lock().unwrap().push(ok_daemon_running());
+        push_ready(&canned);
         let mut cfg = enabled_sbx();
         cfg.profile.insert(
             "researcher".to_string(),
@@ -581,6 +587,7 @@ mod tests {
             vec![
                 sbx::version_args(),
                 sbx::daemon_status_args(),
+                sbx::ls_args(),
                 sbx::create_args(
                     &name,
                     &NetworkPlan::Proxy {
@@ -592,7 +599,7 @@ mod tests {
                 ),
                 sbx::policy_allow_args(&name, "a.example"),
             ],
-            "preflight, then create with the profile's plan, then each allow in order"
+            "preflight's three probes, then create with the profile's plan, then each allow in order"
         );
     }
 
@@ -608,10 +615,7 @@ mod tests {
         let name = sbx::sandbox_name(SandboxKind::Ghost, session);
         let _guard = CreatedSet::from_name(&name);
         let (runner, calls, canned) = fake();
-        canned.lock().unwrap().push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
-        ));
-        canned.lock().unwrap().push(ok_daemon_running());
+        push_ready(&canned);
         let cfg = enabled_sbx();
 
         ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None)
@@ -639,10 +643,7 @@ mod tests {
             "teardown forgets the sandbox"
         );
 
-        canned.lock().unwrap().push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
-        ));
-        canned.lock().unwrap().push(ok_daemon_running());
+        push_ready(&canned);
         calls.lock().unwrap().clear();
         let again = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None)
             .await
@@ -653,6 +654,7 @@ mod tests {
             vec![
                 sbx::version_args(),
                 sbx::daemon_status_args(),
+                sbx::ls_args(),
                 sbx::create_args(&name, &NetworkPlan::None, "1g", 2.0),
             ],
             "the next command must re-run preflight and create, not reuse a torn-down sandbox"
@@ -878,14 +880,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ensure_sandbox_creates_on_the_captured_outputs() {
+        let session = "t-ensure-captured";
+        let name = sbx::sandbox_name(SandboxKind::Ghost, session);
+        let _guard = CreatedSet::from_name(&name);
+        let (runner, calls, canned) = fake();
+        push_ready(&canned);
+        canned.lock().unwrap().push(ok_run("")); // the create succeeds
+        let cfg = enabled_sbx();
+
+        let got = ensure_sandbox(
+            test_sandboxes(),
+            &runner,
+            &cfg,
+            SandboxKind::Ghost,
+            session,
+            None,
+        )
+        .await;
+
+        assert_eq!(got, Ok(name.clone()));
+        let argv = sbx::create_args(&name, &NetworkPlan::None, "1g", 2.0);
+        assert!(
+            argv.contains(&"--no-progress".to_string()),
+            "the create carries --no-progress: {argv:?}"
+        );
+        assert!(!argv.contains(&"-q".to_string()), "-q is gone: {argv:?}");
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![
+                sbx::version_args(),
+                sbx::daemon_status_args(),
+                sbx::ls_args(),
+                argv,
+            ],
+            "the three captured probes, then the create"
+        );
+    }
+
+    #[tokio::test]
     async fn ensure_sandbox_names_the_chat_sandbox_by_kind() {
         let name = sbx::sandbox_name(SandboxKind::Chat, "t-chat-kind");
         let _guard = CreatedSet::from_name(&name);
         let (runner, calls, canned) = fake();
-        canned.lock().unwrap().push(ok_run(
-            "sbx version: v0.46.0 991967dc90ce0d9a440cd1df1bdf3e395c5a2693\n",
-        ));
-        canned.lock().unwrap().push(ok_daemon_running());
+        push_ready(&canned);
         let cfg = enabled_sbx();
 
         let got = ensure_sandbox(
@@ -913,6 +951,7 @@ mod tests {
             vec![
                 sbx::version_args(),
                 sbx::daemon_status_args(),
+                sbx::ls_args(),
                 sbx::create_args(&name, &NetworkPlan::None, "1g", 2.0),
             ],
             "the chat kind runs the same preflight-then-create sequence"
