@@ -10,7 +10,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 02d, kit-writes (being drafted).
+**Active phase:** 02d, kit-writes
+([`phase-02d-kit-writes.md`](milestones/M45-sbx/phase-02d-kit-writes.md)),
+todo.
 Phase 02c, kit-store, is done, escalated: it bounced once on
 [bug-02c-1](milestones/M45-sbx/bugs/bug-02c-1.md) and the architect took the
 fix over ([`phase-02c-kit-store.md`](milestones/M45-sbx/phase-02c-kit-store.md)).
