@@ -10,7 +10,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 02b, kit-artifacts (being drafted).
+**Active phase:** 02b, kit-validation
+([`phase-02b-kit-validation.md`](milestones/M45-sbx/phase-02b-kit-validation.md)),
+todo. The kit AI tools split out as 02c.
 Phase 02a, kit-profiles, is done, escalated: the executor stalled with most
 of it written and the architect took it over
 ([`phase-02a-kit-profiles.md`](milestones/M45-sbx/phase-02a-kit-profiles.md)).
