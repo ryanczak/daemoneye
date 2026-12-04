@@ -1,0 +1,13 @@
+[
+  {
+    "name": "de-probe-m45",
+    "id": "5e593c14-9565-4b91-90ea-a6253f8dff7c",
+    "agent": "shell",
+    "status": "running",
+    "last_used_at": "2026-12-03T23:18:31.200860961Z",
+    "cpus": 1,
+    "memory": "1g",
+    "memory_mib": 1024,
+    "created_at": "2026-12-03T23:18:29Z"
+  }
+]

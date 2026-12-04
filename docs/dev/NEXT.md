@@ -10,9 +10,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 01b, sbx-cli-drift
-([`phase-01b-sbx-cli-drift.md`](milestones/M45-sbx/phase-01b-sbx-cli-drift.md)),
-todo.
+**Active phase:** 01c, sbx-live-contract
+([`phase-01c-sbx-live-contract.md`](milestones/M45-sbx/phase-01c-sbx-live-contract.md)),
+todo. sbx is now v0.55.0.
+Phase 01b, sbx-cli-drift, is done (escalated: bounced once on
+[bug-01b-1](milestones/M45-sbx/bugs/bug-01b-1.md), fixed by architect takeover).
 Phase 01a, sbx-preflight, is done (approved after one bounce on
 [bug-01a-1](milestones/M45-sbx/bugs/bug-01a-1.md)). It fixes #21; the
 issue closes when 2.17.0 is pushed.

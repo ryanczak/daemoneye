@@ -1,0 +1,5 @@
+{
+  "status": "running",
+  "socket": "/home/user/.local/state/sandboxes/sandboxes/sandboxd/sandboxd.sock",
+  "logs": "/home/user/.local/state/sandboxes/sandboxes/sandboxd/daemon.log"
+}
