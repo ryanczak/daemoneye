@@ -41,3 +41,7 @@ fn canonicalize_scripts_dir_path(cmd: &str) -> String {
 #[cfg(test)]
 #[path = "sbx_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sbx_create_tests.rs"]
+mod create_tests;

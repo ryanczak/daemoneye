@@ -14,6 +14,9 @@ use crate::cli::palette::{self, ColorDepth};
 #[path = "doctor_secrets.rs"]
 mod doctor_secrets;
 use doctor_secrets::secrets_check;
+#[path = "doctor_diagnose.rs"]
+mod doctor_diagnose;
+use doctor_diagnose::diagnose_check;
 
 /// How ready one check says the host is. `Warn` is reported, never counted
 /// against the exit code: doctor checks readiness, not uptime.
@@ -122,6 +125,10 @@ pub struct DoctorInputs {
     /// Every `from_env` variable a profile names that is unset or empty in
     /// doctor's own environment. The daemon's environment may differ.
     pub unset_from_env: Vec<String>,
+    /// The `sbx diagnose --json` answer when it ran; `None` when the sandbox
+    /// is disabled or the call failed. Filled whatever preflight said —
+    /// diagnose explains a preflight failure too.
+    pub sandbox_diagnose: Option<doctor_diagnose::DiagnoseReport>,
 }
 
 /// The facts the `mcp` doctor row needs about one configured server.
@@ -162,6 +169,7 @@ impl Default for DoctorInputs {
             global_secrets: Vec::new(),
             profile_secrets: Vec::new(),
             unset_from_env: Vec::new(),
+            sandbox_diagnose: None,
         }
     }
 }
@@ -183,6 +191,7 @@ pub fn evaluate(inputs: &DoctorInputs) -> Vec<Check> {
         shell_check(inputs),
         daemon_check(inputs),
         sandbox_check(inputs),
+        diagnose_check(inputs),
         kits_check(inputs),
         secrets_check(inputs),
         hosts_check(inputs),
@@ -623,6 +632,7 @@ pub async fn gather() -> DoctorInputs {
         global_secrets: Vec::new(),
         profile_secrets: Vec::new(),
         unset_from_env: Vec::new(),
+        sandbox_diagnose: None,
     };
 
     if inputs.sandbox_enabled {
@@ -635,6 +645,8 @@ pub async fn gather() -> DoctorInputs {
                     Some(crate::daemon::executor::sbx::describe_unavailable(&reason))
             }
         }
+        let answered = run(doctor_diagnose::diagnose_args()).await;
+        inputs.sandbox_diagnose = doctor_diagnose::parse_diagnose(&answered.stdout);
         if inputs.sandbox_preflight_ok.is_some() {
             for crate::daemon::executor::sbx_lifecycle::KitCheck {
                 label,
@@ -808,6 +820,7 @@ mod tests {
             global_secrets: Vec::new(),
             profile_secrets: Vec::new(),
             unset_from_env: Vec::new(),
+            sandbox_diagnose: None,
         }
     }
 
@@ -1047,6 +1060,7 @@ mod tests {
                 "shell",
                 "daemon",
                 "sandbox",
+                "sbx diagnose",
                 "kits",
                 "secrets",
                 "hosts",

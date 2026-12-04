@@ -1,12 +1,8 @@
-//! The one module that knows the `sbx` CLI: command argv builders, the
-//! `sbx ls --json` parser, daemon-sandbox naming, and the preflight
-//! classifier for `sbx version` / `sbx daemon status --json` probes. Pure by
-//! design — every function here returns data; callers spawn the processes.
+//! The one module that knows the `sbx` CLI: argv builders, parsers,
+//! daemon-sandbox naming, preflight classification. Pure — callers spawn.
 
 pub const BINARY: &str = "sbx";
 
-// Kit validation lives in the `sbx_kit` child module; it is part of this
-// module's surface.
 pub use super::sbx_kit::{
     KitValidation, error_summary, kit_validate_args, missing_arg_value, parse_kit_validate,
 };
@@ -256,6 +252,9 @@ pub fn create_args(
                 (*memory).to_string(),
                 "--cpus".to_string(),
                 cpus_arg(*cpus),
+                // `none` keeps dynamic MCP load out of a daemon sandbox (local-only).
+                "--static-mcp".to_string(),
+                "none".to_string(),
             ]);
         }
     }
