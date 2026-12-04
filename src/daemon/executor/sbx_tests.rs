@@ -17,6 +17,137 @@ fn probe(exit_ok: bool, stdout: &str, stderr: &str) -> Probe {
 }
 
 #[test]
+fn kit_validate_args_lists_kit_args_sorted_before_json() {
+    let mut args = std::collections::BTreeMap::new();
+    args.insert("scripts_dir".to_string(), "/de/scripts".to_string());
+    args.insert("alpha".to_string(), "1".to_string());
+    assert_eq!(
+        kit_validate_args("./argkit", &args),
+        vec![
+            "kit".to_string(),
+            "validate".to_string(),
+            "./argkit".to_string(),
+            "--kit-arg".to_string(),
+            "alpha=1".to_string(),
+            "--kit-arg".to_string(),
+            "scripts_dir=/de/scripts".to_string(),
+            "--json".to_string(),
+        ],
+        "the reference first, then one --kit-arg per argument in sorted order, then --json"
+    );
+    assert_eq!(
+        kit_validate_args("./daemoneye", &Default::default()),
+        vec![
+            "kit".to_string(),
+            "validate".to_string(),
+            "./daemoneye".to_string(),
+            "--json".to_string(),
+        ],
+        "no arguments means no --kit-arg flags"
+    );
+}
+
+#[test]
+fn parse_kit_validate_reads_the_captured_outputs() {
+    let valid = parse_kit_validate(
+        Some(0),
+        include_str!("../../../tests/fixtures/sbx/v0.55.0/kit-validate-valid.json"),
+        "",
+    );
+    assert_eq!(
+        valid,
+        KitValidation::Valid {
+            warnings: Vec::new()
+        },
+        "the captured valid answer is Valid with no warnings"
+    );
+
+    let invalid_arg = parse_kit_validate(
+        Some(1),
+        include_str!("../../../tests/fixtures/sbx/v0.55.0/kit-validate-invalid-arg.json"),
+        include_str!("../../../tests/fixtures/sbx/v0.55.0/kit-validate-invalid-arg-stderr.txt"),
+    );
+    assert_eq!(
+        invalid_arg,
+        KitValidation::Invalid {
+            error: "kit arg \"scripts_dir\": value \"bad path\" does not match pattern \
+                    \"^/[A-Za-z0-9_/.-]+$\""
+                .to_string()
+        },
+        "the JSON answer wins over the stderr: {invalid_arg:?}"
+    );
+
+    let undeclared = parse_kit_validate(
+        Some(1),
+        include_str!("../../../tests/fixtures/sbx/v0.55.0/kit-validate-undeclared-arg.json"),
+        "",
+    );
+    assert_eq!(
+        undeclared,
+        KitValidation::Invalid {
+            error: "--kit-arg nosuch: no kit declares this argument".to_string()
+        },
+        "the undeclared-arg answer reads the same shape: {undeclared:?}"
+    );
+
+    let missing = parse_kit_validate(
+        Some(1),
+        "",
+        include_str!("../../../tests/fixtures/sbx/v0.55.0/kit-validate-missing-stderr.txt"),
+    );
+    assert_eq!(
+        missing,
+        KitValidation::Invalid {
+            error: "kit path ./nonexistent does not exist".to_string()
+        },
+        "the missing-kit stderr line, `error: ` removed: {missing:?}"
+    );
+
+    let no_error_field = parse_kit_validate(
+        Some(1),
+        r#"{"reference": "./x", "kind": "directory", "valid": false}"#,
+        "",
+    );
+    assert_eq!(
+        no_error_field,
+        KitValidation::Invalid {
+            error: "sbx reported the kit invalid without a reason".to_string()
+        },
+        "an invalid answer with no `error` names that: {no_error_field:?}"
+    );
+}
+
+#[test]
+fn parse_kit_validate_reports_no_answer_as_unchecked() {
+    let spawn_error = parse_kit_validate(None, "", "spawning sbx: No such file");
+    assert_eq!(
+        spawn_error,
+        KitValidation::Unchecked {
+            reason: "spawning sbx: No such file".to_string()
+        },
+        "a run with no exit code is Unchecked, with the stderr trimmed: {spawn_error:?}"
+    );
+
+    let unreadable = parse_kit_validate(Some(0), "not json", "");
+    assert_eq!(
+        unreadable,
+        KitValidation::Unchecked {
+            reason: "unreadable sbx kit validate output".to_string()
+        },
+        "exit 0 with unreadable output is never Valid: {unreadable:?}"
+    );
+
+    let blank = parse_kit_validate(Some(0), "", "");
+    assert_eq!(
+        blank,
+        KitValidation::Unchecked {
+            reason: "unreadable sbx kit validate output".to_string()
+        },
+        "exit 0 with no output at all is also unreadable: {blank:?}"
+    );
+}
+
+#[test]
 fn staged_script_command_points_at_the_sandbox_copy() {
     assert_eq!(
         staged_script_command("restart.sh", " --now"),

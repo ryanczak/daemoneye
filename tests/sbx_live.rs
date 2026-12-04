@@ -19,7 +19,7 @@ use daemoneye::config::{SandboxConfig, SandboxProfile};
 use daemoneye::daemon::executor::ghost_sandbox::stage_script;
 use daemoneye::daemon::executor::sbx::SandboxKind;
 use daemoneye::daemon::executor::sbx_lifecycle::{
-    Teardown, create_sandbox, preflight, read_egress, teardown_sandbox,
+    Teardown, create_sandbox, preflight, read_egress, teardown_sandbox, validate_kit,
 };
 use daemoneye::shell::sbx::{self, staged_script_command};
 use daemoneye::shell::{SbxRunner, VmRun, which_sbx};
@@ -187,6 +187,55 @@ async fn sbx_contract_holds_on_the_installed_sbx() {
         version, "v0.55.0",
         "the installed sbx is not the version this phase pinned"
     );
+
+    // 2.1b kit validation, online, against the installed sbx: the temp
+    //     `daemoneye` kit validates; argkit with `scripts_dir = "bad path"`
+    //     is invalid with the pattern refusal.
+    let live_kits = live_kits_dir();
+    let valid = validate_kit(
+        &run,
+        live_kits
+            .path()
+            .join("daemoneye")
+            .to_string_lossy()
+            .as_ref(),
+        &Default::default(),
+    )
+    .await;
+    assert_eq!(
+        valid,
+        daemoneye::daemon::executor::sbx::KitValidation::Valid {
+            warnings: Vec::new()
+        },
+        "the temp daemoneye kit must validate: {valid:?}"
+    );
+    let argkit_dir = tempfile::Builder::new()
+        .prefix("de-argkit-")
+        .tempdir()
+        .expect("argkit temp dir");
+    std::fs::create_dir_all(argkit_dir.path()).expect("argkit dir");
+    std::fs::copy(
+        "tests/fixtures/sbx/v0.55.0/kits/argkit/kit.yaml",
+        argkit_dir.path().join("kit.yaml"),
+    )
+    .expect("copy the argkit fixture");
+    let mut bad_args = std::collections::BTreeMap::new();
+    bad_args.insert("scripts_dir".to_string(), "bad path".to_string());
+    let invalid = validate_kit(
+        &run,
+        argkit_dir.path().to_string_lossy().as_ref(),
+        &bad_args,
+    )
+    .await;
+    match &invalid {
+        daemoneye::daemon::executor::sbx::KitValidation::Invalid { error } => {
+            assert!(
+                error.contains("does not match pattern"),
+                "the invalid-arg error must name the pattern: {error}"
+            );
+        }
+        other => panic!("argkit with scripts_dir = \"bad path\" must be Invalid: {other:?}"),
+    }
 
     // 2.2 create_sandbox succeeds: Ghost, id live-<pid>, `live` profile,
     //     1g memory, 1 CPU.

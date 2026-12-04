@@ -5,6 +5,7 @@
 //! holds. Every `sbx` invocation goes through the injectable
 //! [`SbxRunner`](crate::shell::SbxRunner), so tests drive a fake runner.
 
+use crate::config::SandboxConfig;
 use crate::daemon::executor::sbx::{self, NetworkPlan, SandboxKind, SbxUnavailable};
 use crate::shell::{SbxRunner, VmRun};
 
@@ -134,6 +135,72 @@ fn probe(run: &VmRun) -> sbx::Probe {
         stdout: run.stdout.clone(),
         stderr: run.stderr.clone(),
     }
+}
+
+/// Run `sbx kit validate --json` against `reference` with `args`, through the
+/// injected runner, and return the parsed answer.
+pub async fn validate_kit(
+    run: &SbxRunner,
+    reference: &str,
+    args: &std::collections::BTreeMap<String, String>,
+) -> sbx::KitValidation {
+    let result = run(sbx::kit_validate_args(reference, args)).await;
+    sbx::parse_kit_validate(result.code, &result.stdout, &result.stderr)
+}
+
+/// One kit doctor's `kits` check validates: its display label, the resolved
+/// absolute reference, and that kit's unqualified arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KitCheck {
+    pub label: String,
+    pub reference: String,
+    pub args: std::collections::BTreeMap<String, String>,
+}
+
+/// The kits doctor checks, for a sandbox config and the kits dir it names
+/// local kits against: `daemoneye` with no arguments; then, for each profile
+/// in name order, its workload, `daemoneye` and its mixins (each reference as
+/// the profile wrote it) that resolve to a directory under `kits_dir`, with
+/// `profile.kit_args[<basename>]`. Anything else (`shell`, `org/kit:tag`, a
+/// path, a bare name with no directory, even an unseeded `daemoneye`) is
+/// skipped: sbx would fetch it, pulling an image or cloning a repository.
+/// Entries whose `(reference, args)` pair repeats an earlier one are dropped;
+/// the first label wins.
+pub fn kits_to_validate(cfg: &SandboxConfig, kits_dir: &std::path::Path) -> Vec<KitCheck> {
+    type Args = std::collections::BTreeMap<String, String>;
+    let mut out: Vec<KitCheck> = Vec::new();
+    let mut push = |label: String, name: &str, args: Args| {
+        let reference = resolve_kit_ref(name, kits_dir);
+        if reference == name {
+            return;
+        }
+        if !out
+            .iter()
+            .any(|k| k.reference == reference && k.args == args)
+        {
+            out.push(KitCheck {
+                label,
+                reference,
+                args,
+            });
+        }
+    };
+    push("daemoneye".to_string(), "daemoneye", Args::new());
+    let mut names: Vec<&String> = cfg.profile.keys().collect();
+    names.sort();
+    let daemoneye = "daemoneye".to_string();
+    for name in names {
+        let profile = &cfg.profile[name];
+        for reference in std::iter::once(&profile.kit)
+            .chain(std::iter::once(&daemoneye))
+            .chain(profile.mixins.iter())
+        {
+            let basename = crate::config::kit_basename(reference);
+            let args = profile.kit_args.get(&basename).cloned().unwrap_or_default();
+            push(format!("{basename} (profile {name})"), reference, args);
+        }
+    }
+    out
 }
 
 /// Create one sandbox for `id` of `kind`, with the named profile's network
@@ -1264,6 +1331,151 @@ mod kit_tests {
             calls.lock().unwrap().len(),
             1,
             "only the create ran, and it failed: {calls:?}"
+        );
+    }
+
+    fn kit_dir(name: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join(name)).expect("kit dir");
+        dir
+    }
+
+    #[test]
+    fn kits_to_validate_takes_local_kits_with_their_args() {
+        let dir = kit_dir("argkit");
+        std::fs::create_dir_all(dir.path().join("daemoneye")).expect("mixin dir");
+        let mut argkit_args = std::collections::BTreeMap::new();
+        argkit_args.insert("scripts_dir".to_string(), "/de/scripts".to_string());
+        let cfg = profiled_config(
+            "researcher",
+            crate::config::SandboxProfile {
+                kit: "argkit".to_string(),
+                mixins: vec!["daemoneye".to_string()],
+                kit_args: std::iter::once(("argkit".to_string(), argkit_args)).collect(),
+                ..Default::default()
+            },
+        );
+
+        let got = kits_to_validate(&cfg, dir.path());
+
+        let daemoneye = dir
+            .path()
+            .join("daemoneye")
+            .canonicalize()
+            .expect("canonical mixin dir")
+            .to_string_lossy()
+            .into_owned();
+        let argkit = dir
+            .path()
+            .join("argkit")
+            .canonicalize()
+            .expect("canonical kit dir")
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            got,
+            vec![
+                KitCheck {
+                    label: "daemoneye".to_string(),
+                    reference: daemoneye,
+                    args: Default::default(),
+                },
+                KitCheck {
+                    label: "argkit (profile researcher)".to_string(),
+                    reference: argkit,
+                    args: std::iter::once(("scripts_dir".to_string(), "/de/scripts".to_string()))
+                        .collect(),
+                },
+            ],
+            "daemoneye first with no args, then the profile's local kits with theirs; \
+             the duplicate daemoneye mixin is dropped: {got:?}"
+        );
+    }
+
+    #[test]
+    fn kits_to_validate_skips_references_outside_the_kits_dir() {
+        let dir = kit_dir("argkit");
+        let cfg = profiled_config(
+            "researcher",
+            crate::config::SandboxProfile {
+                kit: "argkit".to_string(),
+                mixins: vec![
+                    "shell".to_string(),
+                    "org/kit:tag".to_string(),
+                    "./outside".to_string(),
+                    "./argkit".to_string(),
+                    "missing".to_string(),
+                ],
+                ..Default::default()
+            },
+        );
+
+        let got = kits_to_validate(&cfg, dir.path());
+
+        let argkit = dir
+            .path()
+            .join("argkit")
+            .canonicalize()
+            .expect("canonical kit dir")
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            got,
+            vec![KitCheck {
+                label: "argkit (profile researcher)".to_string(),
+                reference: argkit,
+                args: Default::default(),
+            },],
+            "`shell`, `org/kit:tag`, paths, a missing name and an unseeded `daemoneye` \
+             are never validated, since sbx would fetch them: {got:?}"
+        );
+        assert!(
+            !got.iter().any(|k| k.label.contains("shell")),
+            "the `shell` workload is not a kit and is never listed: {got:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn validate_kit_runs_the_validate_argv() {
+        let dir = kit_dir("argkit");
+        let reference = dir
+            .path()
+            .join("argkit")
+            .canonicalize()
+            .expect("canonical kit dir")
+            .to_string_lossy()
+            .into_owned();
+        let mut args = std::collections::BTreeMap::new();
+        args.insert("scripts_dir".to_string(), "bad path".to_string());
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let canned: CannedRuns = Arc::new(Mutex::new(vec![VmRun {
+            code: Some(1),
+            stdout: include_str!(
+                "../../../tests/fixtures/sbx/v0.55.0/kit-validate-invalid-arg.json"
+            )
+            .to_string(),
+            stderr: include_str!(
+                "../../../tests/fixtures/sbx/v0.55.0/kit-validate-invalid-arg-stderr.txt"
+            )
+            .to_string(),
+        }]));
+        let runner = fake_runner(canned, Arc::clone(&calls));
+
+        let got = validate_kit(&runner, &reference, &args).await;
+
+        assert_eq!(
+            got,
+            sbx::KitValidation::Invalid {
+                error: "kit arg \"scripts_dir\": value \"bad path\" does not match pattern \
+                        \"^/[A-Za-z0-9_/.-]+$\""
+                    .to_string()
+            },
+            "the parsed answer comes back: {got:?}"
+        );
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![sbx::kit_validate_args(&reference, &args)],
+            "the argv is exactly kit_validate_args's, through the runner: {calls:?}"
         );
     }
 }

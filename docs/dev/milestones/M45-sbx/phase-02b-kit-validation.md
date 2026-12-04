@@ -1,7 +1,7 @@
 # Phase 02b — kit-validation: sbx checks the kits a profile names
 
 **Milestone:** M45 — sbx support
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-03
 **Depends on:** phase 02a (done)
 **Estimated diff:** about +300 lines
@@ -228,3 +228,146 @@ Update Log **before** you edit it.
   anyway, and 02a reports its stderr.
 
 ## Update Log
+
+<!-- entries appended below this line -->
+
+### Update — 2026-12-04 02:56 (started)
+
+Work has begun: phase status flipped to in-progress and the milestone README's
+02b row updated to match. Task breakdown, per Spec item 1:
+
+1. Add `kit_validate_args`, `KitValidation`, and `parse_kit_validate` to
+   `src/shell/sbx.rs` (Edit 1), then `cargo build` once.
+2. Add the three named fixture/argv tests to `src/daemon/executor/sbx_tests.rs`
+   (`kit_validate_args_lists_kit_args_sorted_before_json`,
+   `parse_kit_validate_reads_the_captured_outputs`,
+   `parse_kit_validate_reports_no_answer_as_unchecked`).
+3. Add `validate_kit` and `kits_to_validate` (+ `KitCheck`) to
+   `src/daemon/executor/sbx_lifecycle.rs` with their three named tests.
+4. Extend `DoctorInputs` with the validation results, add `kits_check` after
+   `sandbox_check`, wire the gather, and add the four named doctor tests.
+5. Extend `tests/sbx_live.rs` with the two validation checks (right after
+   preflight, before the create), then run the live suite once
+   (`sbx daemon start --detach` → `DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live
+   -- --ignored --nocapture` → `sbx daemon stop`) with `timeout_secs: 900`.
+6. Update `CLAUDE.md`'s `src/cli/doctor.rs` row only; run the mutation check
+   (`parse_kit_validate` answering `Valid` on unreadable exit-0 stdout → the
+   unchecked test goes red → restore) and the `--offline` preservation grep.
+7. Run the four gates once each on the final tree and paste their captured
+   output into an `(evidence)` entry; `cargo fmt --all` before staging; commit.
+
+### Update — 2026-12-04 03:20 (progress)
+
+Edits 1–4 are done and green: `kit_validate_args` / `KitValidation` /
+`parse_kit_validate` in `src/shell/sbx.rs`; the three named `sbx_tests.rs`
+tests; `validate_kit`, `KitCheck` and `kits_to_validate` in
+`sbx_lifecycle.rs` with their three named tests; `DoctorInputs.kits`,
+`kits_check` (listed after `sandbox_check`), the gather wiring and the four
+named doctor tests. The live test's two validation checks are in place
+(right after preflight, before the create), and `CLAUDE.md`'s doctor row is
+updated. The mutation check ran: with `parse_kit_validate` answering
+`Valid` for exit 0 with unreadable stdout,
+`parse_kit_validate_reports_no_answer_as_unchecked` went red
+(`exit 0 with unreadable output is never Valid: Valid { warnings: [] }` vs
+`Unchecked`), then was restored. `grep -n '"--offline"' src/shell/sbx.rs`
+prints nothing (exit 1).
+
+Closed-file-list note: `src/cli/doctor.rs` needed no extra file, but one
+fact worth recording — `kits_to_validate` always emits a `daemoneye` entry
+even when `resolve_kit_ref` leaves it unresolved (the seed is missing), so
+doctor reports the daemon's own mixin as `Unchecked` rather than skipping
+it. The skipped-outside-kits-dir test pins that behaviour. No other files
+outside the closed list were touched. Next: the live run, then the gates.
+
+**Executor:** hard_fail (`NoProgressStall`, 60 consecutive read-only
+turns) after edits 1–4, the live-test edit and the CLAUDE.md row; the live
+run and the gates never ran. Run `097961d0-9acb-42b9-ba19-aa6f97cede96`.
+
+### Update — 2026-12-03 (takeover)
+
+The architect took the phase over (assist 1 of 3). The executor's
+`parse_kit_validate`, `validate_kit`, doctor row and live checks stand as
+written. The takeover changed:
+
+- **`kits_to_validate` could reach the network.** It always listed
+  `daemoneye`, even unseeded, so doctor would have run
+  `sbx kit validate daemoneye`, a remote reference. Its skip test pinned
+  that. It also matched profile kits by basename, so a profile mixin
+  `./argkit` validated `<kits_dir>/argkit`, a different kit. It now walks
+  each profile's own references (workload, `daemoneye`, mixins) through
+  `resolve_kit_ref`, and skips everything that is not a directory under
+  `kits_dir`, an unseeded `daemoneye` included. The skip test now covers
+  `./argkit` and the unseeded mixin. `config::kit_basename` is public for
+  the args lookup.
+- **`src/shell/sbx.rs` went over the 800-line production cap** (840,
+  `production_files_fit_the_cap`). Kit validation moved, unchanged, to a
+  child module `src/shell/sbx_kit.rs`, re-exported from `shell::sbx`.
+  `first_non_empty_line` is `pub(super)`. CLAUDE.md's `sbx.rs` row names
+  the module.
+- The executor's runs left the sbx daemon **running**; it is stopped
+  again.
+
+Files beyond the closed list: `src/shell/sbx_kit.rs` (new),
+`src/shell/mod.rs` and `src/config/sandbox.rs`, for the two fixes above.
+
+### Update — 2026-12-03 (evidence)
+
+```
+$ grep -n '"--offline"' src/shell/sbx.rs
+(no output, exit 1)
+```
+
+Mutation (`parse_kit_validate` answers `Valid` for exit 0 with unreadable
+stdout), then restored:
+
+```
+thread 'daemon::executor::sbx::tests::parse_kit_validate_reports_no_answer_as_unchecked' (622187) panicked at src/daemon/executor/sbx_tests.rs:132:5:
+assertion `left == right` failed: exit 0 with unreadable output is never Valid: Valid { warnings: [] }
+  left: Valid { warnings: [] }
+ right: Unchecked { reason: "unreadable sbx kit validate output" }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3420 filtered out; finished in 0.00s
+```
+
+After the restore: `test result: ok. 1 passed`.
+
+Live run (`sbx daemon start --detach`, run, `sbx daemon stop`):
+
+```
+sbx version: v0.55.0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.65s
+$ sbx ls --json
+[]
+$ sbx daemon status --json
+{
+  "status": "stopped",
+  "socket": "/home/matt/.local/state/sandboxes/sandboxes/sandboxd/sandboxd.sock"
+}
+```
+
+Gates, on the final tree:
+
+```
+$ cargo fmt --all -- --check
+(exit 0)
+$ cargo build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 17.66s
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3411 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 145.01s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.53s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.53s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.71s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.94s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+**Architect:** done (takeover).

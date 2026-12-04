@@ -312,7 +312,8 @@ pub fn profile_composition(profile: &SandboxProfile) -> Vec<String> {
     names
 }
 
-fn kit_basename(reference: &str) -> String {
+/// A kit reference's name: its last path segment, without a `.zip` suffix.
+pub fn kit_basename(reference: &str) -> String {
     let last = reference.rsplit('/').next().unwrap_or(reference);
     last.strip_suffix(".zip").unwrap_or(last).to_string()
 }

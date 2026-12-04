@@ -105,6 +105,10 @@ pub struct DoctorInputs {
     /// Every configured MCP server: its name, transport, command / url and
     /// `bearer_token_env`, with the problems `validate_mcp()` found (M44 04b).
     pub mcp_servers: Vec<McpServerForCheck>,
+    /// One `(label, answer)` pair per kit the profiles name, in the order
+    /// `kits_to_validate` lists them. Filled only when the sandbox preflight
+    /// passed.
+    pub kits: Vec<(String, crate::daemon::executor::sbx::KitValidation)>,
 }
 
 /// The facts the `mcp` doctor row needs about one configured server.
@@ -141,6 +145,7 @@ impl Default for DoctorInputs {
             glyphs: String::new(),
             sudo_script_copies: Vec::new(),
             mcp_servers: Vec::new(),
+            kits: Vec::new(),
         }
     }
 }
@@ -162,6 +167,7 @@ pub fn evaluate(inputs: &DoctorInputs) -> Vec<Check> {
         shell_check(inputs),
         daemon_check(inputs),
         sandbox_check(inputs),
+        kits_check(inputs),
         hosts_check(inputs),
         mcp_check(inputs),
         tmux_check(inputs),
@@ -320,6 +326,75 @@ fn sandbox_check(inputs: &DoctorInputs) -> Check {
     }
 }
 
+/// One doctor row over the kits the profiles name. Validates each local kit
+/// with `sbx kit validate`, with that profile's arguments for it. FAIL on an
+/// invalid kit; WARN when a kit could not be checked (the sandbox is
+/// unavailable, or sbx gave no readable answer) — never silently OK.
+fn kits_check(inputs: &DoctorInputs) -> Check {
+    use crate::daemon::executor::sbx::KitValidation;
+    if !inputs.sandbox_enabled {
+        return Check::ok("kits", "sandbox disabled");
+    }
+    if inputs.sandbox_preflight_ok.is_none() {
+        let reason = inputs
+            .sandbox_unavailable
+            .as_deref()
+            .unwrap_or("the sandbox is unavailable");
+        return Check::warn(
+            "kits",
+            format!("not checked: {reason}"),
+            "fix the sandbox, then re-run daemoneye doctor",
+        );
+    }
+    let invalid: Vec<String> = inputs
+        .kits
+        .iter()
+        .filter_map(|(label, v)| match v {
+            KitValidation::Invalid { error } => Some(format!("{label}: {error}")),
+            _ => None,
+        })
+        .collect();
+    if !invalid.is_empty() {
+        return Check::fail("kits", invalid.join("; "), None);
+    }
+    let unchecked: Vec<String> = inputs
+        .kits
+        .iter()
+        .filter_map(|(label, v)| match v {
+            KitValidation::Unchecked { reason } => Some(format!("{label}: {reason}")),
+            _ => None,
+        })
+        .collect();
+    if !unchecked.is_empty() {
+        return Check::warn(
+            "kits",
+            format!("not checked: {}", unchecked.join("; ")),
+            "run `sbx kit validate --json <reference>` to see why the answer was unreadable",
+        );
+    }
+    let warnings: usize = inputs
+        .kits
+        .iter()
+        .filter_map(|(_, v)| match v {
+            KitValidation::Valid { warnings } => Some(warnings.len()),
+            _ => None,
+        })
+        .sum();
+    let count = if inputs.kits.len() == 1 {
+        "1 valid".to_string()
+    } else {
+        format!("{} valid", inputs.kits.len())
+    };
+    Check::ok(
+        "kits",
+        if warnings > 0 {
+            format!("{count} ({warnings} warnings)")
+        } else {
+            count
+        },
+    )
+}
+
 fn hosts_check(inputs: &DoctorInputs) -> Check {
     if inputs.host_count == 0 {
         return Check::ok("hosts", "none configured");
@@ -469,7 +544,7 @@ fn mcp_server_facts(cfg: &crate::config::Config) -> Vec<McpServerForCheck> {
 /// to [`evaluate`]. Never fails as a whole — a probe that errors becomes that
 /// check's `Fail` or `Warn`.
 pub async fn gather() -> DoctorInputs {
-    let (config, api_key, api_key_env_var, api_provider, sandbox_enabled, host_count, mcp_servers) =
+    let (config, api_key, api_key_env_var, api_provider, sandbox_cfg, host_count, mcp_servers) =
         match crate::config::Config::load() {
             Ok(cfg) => {
                 let model = cfg.resolve_model(None);
@@ -478,7 +553,7 @@ pub async fn gather() -> DoctorInputs {
                     model.resolve_api_key(),
                     model.api_key_env_var(),
                     model.provider.clone(),
-                    cfg.sandbox.enabled,
+                    cfg.sandbox.clone(),
                     cfg.hosts.len(),
                     mcp_server_facts(&cfg),
                 )
@@ -490,7 +565,7 @@ pub async fn gather() -> DoctorInputs {
                 String::new(),
                 "",
                 "anthropic".to_string(),
-                false,
+                crate::config::SandboxConfig::default(),
                 0,
                 Vec::new(),
             ),
@@ -512,7 +587,7 @@ pub async fn gather() -> DoctorInputs {
             daemon,
             crate::daemon::DaemonLiveness::Unresponsive | crate::daemon::DaemonLiveness::Confused
         ),
-        sandbox_enabled,
+        sandbox_enabled: sandbox_cfg.enabled,
         sandbox_preflight_ok: None,
         sandbox_unavailable: None,
         host_count,
@@ -527,6 +602,7 @@ pub async fn gather() -> DoctorInputs {
             &crate::scripts::scripts_dir(),
         ),
         mcp_servers,
+        kits: Vec::new(),
     };
 
     if inputs.sandbox_enabled {
@@ -537,6 +613,21 @@ pub async fn gather() -> DoctorInputs {
             Err(reason) => {
                 inputs.sandbox_unavailable =
                     Some(crate::daemon::executor::sbx::describe_unavailable(&reason))
+            }
+        }
+        if inputs.sandbox_preflight_ok.is_some() {
+            for crate::daemon::executor::sbx_lifecycle::KitCheck {
+                label,
+                reference,
+                args,
+            } in crate::daemon::executor::sbx_lifecycle::kits_to_validate(
+                &sandbox_cfg,
+                &crate::config::kits_dir(),
+            ) {
+                let answer =
+                    crate::daemon::executor::sbx_lifecycle::validate_kit(&run, &reference, &args)
+                        .await;
+                inputs.kits.push((label, answer));
             }
         }
     }
@@ -680,6 +771,7 @@ mod tests {
             glyphs: "emoji".to_string(),
             sudo_script_copies: Vec::new(),
             mcp_servers: Vec::new(),
+            kits: Vec::new(),
         }
     }
 
@@ -919,6 +1011,7 @@ mod tests {
                 "shell",
                 "daemon",
                 "sandbox",
+                "kits",
                 "hosts",
                 "mcp",
                 "tmux",
@@ -1128,5 +1221,150 @@ mod mcp_tests {
             "the warn names the variable and the daemon's environment: {row:?}"
         );
         assert_eq!(exit_code(&[row]), 0, "Warn never changes the exit code");
+    }
+}
+
+#[cfg(test)]
+mod kits_tests {
+    use super::tests::inputs_base;
+    use super::{DoctorInputs, Level, exit_code, kits_check};
+    use crate::daemon::executor::sbx::KitValidation;
+
+    fn kit(label: &str, v: KitValidation) -> (String, KitValidation) {
+        (label.to_string(), v)
+    }
+
+    #[test]
+    fn kits_check_is_ok_when_the_sandbox_is_disabled() {
+        let inputs = DoctorInputs {
+            sandbox_enabled: false,
+            kits: vec![kit(
+                "argkit",
+                KitValidation::Invalid {
+                    error: "never read".to_string(),
+                },
+            )],
+            ..inputs_base()
+        };
+        let row = kits_check(&inputs);
+        assert_eq!(row.level, Level::Ok, "{row:?}");
+        assert_eq!(row.detail, "sandbox disabled", "{row:?}");
+    }
+
+    #[test]
+    fn kits_check_warns_when_it_cannot_check() {
+        let unavailable = DoctorInputs {
+            sandbox_enabled: true,
+            sandbox_preflight_ok: None,
+            sandbox_unavailable: Some("sandbox unavailable: the OS keychain is locked".into()),
+            kits: Vec::new(),
+            ..inputs_base()
+        };
+        let row = kits_check(&unavailable);
+        assert_eq!(row.level, Level::Warn, "{row:?}");
+        assert_eq!(
+            row.detail, "not checked: sandbox unavailable: the OS keychain is locked",
+            "{row:?}"
+        );
+
+        let unreadable = DoctorInputs {
+            sandbox_enabled: true,
+            sandbox_preflight_ok: Some("v0.55.0".into()),
+            kits: vec![
+                kit(
+                    "daemoneye",
+                    KitValidation::Valid {
+                        warnings: Vec::new(),
+                    },
+                ),
+                kit(
+                    "argkit (profile researcher)",
+                    KitValidation::Unchecked {
+                        reason: "unreadable sbx kit validate output".to_string(),
+                    },
+                ),
+            ],
+            ..inputs_base()
+        };
+        let row = kits_check(&unreadable);
+        assert_eq!(row.level, Level::Warn, "{row:?}");
+        assert_eq!(
+            row.detail,
+            "not checked: argkit (profile researcher): unreadable sbx kit validate output",
+            "{row:?}"
+        );
+    }
+
+    #[test]
+    fn kits_check_fails_on_an_invalid_kit() {
+        let inputs = DoctorInputs {
+            sandbox_enabled: true,
+            sandbox_preflight_ok: Some("v0.55.0".into()),
+            kits: vec![
+                kit(
+                    "daemoneye",
+                    KitValidation::Valid {
+                        warnings: Vec::new(),
+                    },
+                ),
+                kit(
+                    "argkit (profile researcher)",
+                    KitValidation::Invalid {
+                        error: "kit arg \"scripts_dir\": value \"bad path\" does not match \
+                                pattern \"^/[A-Za-z0-9_/.-]+$\""
+                            .to_string(),
+                    },
+                ),
+            ],
+            ..inputs_base()
+        };
+        let row = kits_check(&inputs);
+        assert_eq!(row.level, Level::Fail, "{row:?}");
+        assert_eq!(
+            row.detail,
+            "argkit (profile researcher): kit arg \"scripts_dir\": value \"bad path\" does not \
+             match pattern \"^/[A-Za-z0-9_/.-]+$\"",
+            "the fail names each invalid kit as <label>: <error>: {row:?}"
+        );
+        assert_eq!(exit_code(&[row]), 1);
+    }
+
+    #[test]
+    fn kits_check_is_ok_when_every_kit_validates() {
+        let inputs = DoctorInputs {
+            sandbox_enabled: true,
+            sandbox_preflight_ok: Some("v0.55.0".into()),
+            kits: vec![
+                kit(
+                    "daemoneye",
+                    KitValidation::Valid {
+                        warnings: Vec::new(),
+                    },
+                ),
+                kit(
+                    "argkit (profile researcher)",
+                    KitValidation::Valid {
+                        warnings: vec!["deprecated arg".to_string()],
+                    },
+                ),
+            ],
+            ..inputs_base()
+        };
+        let row = kits_check(&inputs);
+        assert_eq!(row.level, Level::Ok, "{row:?}");
+        assert_eq!(row.detail, "2 valid (1 warnings)", "{row:?}");
+
+        let quiet = DoctorInputs {
+            kits: vec![kit(
+                "daemoneye",
+                KitValidation::Valid {
+                    warnings: Vec::new(),
+                },
+            )],
+            ..inputs.clone()
+        };
+        let row = kits_check(&quiet);
+        assert_eq!(row.detail, "1 valid", "{row:?}");
+        assert_eq!(exit_code(&[row]), 0);
     }
 }

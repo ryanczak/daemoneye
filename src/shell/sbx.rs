@@ -5,6 +5,10 @@
 
 pub const BINARY: &str = "sbx";
 
+// Kit validation lives in the `sbx_kit` child module; it is part of this
+// module's surface.
+pub use super::sbx_kit::{KitValidation, kit_validate_args, parse_kit_validate};
+
 /// Which daemon-owned sandbox a name refers to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SandboxKind {
@@ -695,7 +699,7 @@ pub(crate) fn classify_daemon(probe: &Probe) -> Result<(), SbxUnavailable> {
     }
 }
 
-fn first_non_empty_line(text: &str) -> Option<String> {
+pub(super) fn first_non_empty_line(text: &str) -> Option<String> {
     text.lines()
         .map(str::trim)
         .find(|l| !l.is_empty())

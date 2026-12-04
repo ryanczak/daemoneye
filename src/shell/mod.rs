@@ -19,6 +19,7 @@ mod registry;
 mod registry_sweep;
 pub mod sbx;
 mod sbx_backend;
+mod sbx_kit;
 mod screen;
 mod session;
 pub mod status;
