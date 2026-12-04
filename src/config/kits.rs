@@ -159,7 +159,12 @@ mod tests {
     #[test]
     fn list_kits_reads_the_fixture_kits() {
         let kits = list_kits(&fixture_kits());
-        assert_eq!(kits.len(), 2, "got: {kits:?}");
+        let names: Vec<&str> = kits.iter().map(|k| k.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["argkit", "badfield", "daemoneye", "reqkit"],
+            "every fixture kit, sorted by name"
+        );
         let daemon = kits.iter().find(|k| k.name == "daemoneye").unwrap();
         assert_eq!(daemon.kind.as_deref(), Some("mixin"));
         assert_eq!(daemon.display_name.as_deref(), Some("DaemonEye"));
