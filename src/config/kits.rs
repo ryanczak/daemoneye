@@ -114,18 +114,137 @@ pub fn list_kits(kits_dir: &Path) -> Vec<KitInfo> {
     kits
 }
 
+/// The daemon's own mixin: seeded and restored by `ensure_dirs`, never
+/// written or deleted through the store.
+pub const DAEMON_KIT: &str = "daemoneye";
+
+fn invalid_name(name: &str) -> String {
+    format!(
+        "invalid kit name '{name}': 1-63 characters from [a-z0-9_-], starting with a letter or digit"
+    )
+}
+
 /// Read one kit's `kit.yaml` text by name. An invalid name is refused without
 /// touching the filesystem; a missing kit, or one whose directory or
 /// `kit.yaml` is a symlink, is an error naming the kit and the kits dir.
 pub fn read_kit(kits_dir: &Path, name: &str) -> Result<String, String> {
     if !kit_name_is_valid(name) {
-        return Err(format!(
-            "invalid kit name '{name}': 1-63 characters from [a-z0-9_-], starting with a letter or digit"
-        ));
+        return Err(invalid_name(name));
     }
     let not_found = || format!("kit '{name}' not found in {}", kits_dir.display());
     let path = plain_kit_yaml(&kits_dir.join(name)).ok_or_else(not_found)?;
     fs::read_to_string(&path).map_err(|_| not_found())
+}
+
+/// May the store write or delete the kit `name`? Refuses an invalid name,
+/// the daemon's own `daemoneye`, a kit path that is a symlink or not a
+/// directory, and a `kit.yaml` that is not a regular file. An absent kit
+/// passes: a write creates it.
+pub fn check_kit_writable(kits_dir: &Path, name: &str) -> Result<(), String> {
+    if !kit_name_is_valid(name) {
+        return Err(invalid_name(name));
+    }
+    if name == DAEMON_KIT {
+        return Err(format!(
+            "kit '{DAEMON_KIT}' is daemon-owned and restored at every start; write a mixin \
+             of your own and add it to a profile's `mixins`"
+        ));
+    }
+    let dir = kits_dir.join(name);
+    let Ok(meta) = fs::symlink_metadata(&dir) else {
+        return Ok(());
+    };
+    if meta.file_type().is_symlink() {
+        return Err(format!(
+            "kit '{name}' is a symlink; kits must be plain directories in {}",
+            kits_dir.display()
+        ));
+    }
+    if !meta.is_dir() {
+        return Err(format!(
+            "'{name}' in {} is not a directory",
+            kits_dir.display()
+        ));
+    }
+    if let Ok(spec) = fs::symlink_metadata(dir.join("kit.yaml"))
+        && !spec.file_type().is_file()
+    {
+        return Err(format!("kit '{name}': its kit.yaml is not a regular file"));
+    }
+    Ok(())
+}
+
+/// Create or replace kit `name`'s `kit.yaml` with `content`: the refusals of
+/// [`check_kit_writable`], then the directory, then an atomic write (a temp
+/// file in the same directory, renamed over `kit.yaml`).
+pub fn write_kit_yaml(kits_dir: &Path, name: &str, content: &str) -> Result<(), String> {
+    check_kit_writable(kits_dir, name)?;
+    let dir = kits_dir.join(name);
+    fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    let tmp = dir.join(".kit.yaml.de_tmp");
+    let spec = dir.join("kit.yaml");
+    fs::write(&tmp, content).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, &spec).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("replacing {}: {e}", spec.display())
+    })
+}
+
+/// Delete kit `name`'s directory and return the names of what it held,
+/// sorted. The refusals of [`check_kit_writable`]; a missing kit is an error
+/// naming it.
+pub fn delete_kit_dir(kits_dir: &Path, name: &str) -> Result<Vec<String>, String> {
+    check_kit_writable(kits_dir, name)?;
+    let dir = kits_dir.join(name);
+    if !dir.is_dir() {
+        return Err(format!("kit '{name}' not found in {}", kits_dir.display()));
+    }
+    let mut held: Vec<String> = fs::read_dir(&dir)
+        .map_err(|e| format!("reading {}: {e}", dir.display()))?
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .collect();
+    held.sort();
+    fs::remove_dir_all(&dir).map_err(|e| format!("removing {}: {e}", dir.display()))?;
+    Ok(held)
+}
+
+static STAGING_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Write `content` to a staging kit `<kits_dir>/.validate-<pid>-<n>/<name>/kit.yaml`
+/// for `sbx kit validate`, and return that kit directory (its basename is
+/// the kit name, as sbx reads it). The leading `.` makes the staging dir an
+/// invalid kit name, so [`list_kits`] never shows it. The caller removes it
+/// with [`remove_staging`] on every path.
+pub fn stage_for_validation(
+    kits_dir: &Path,
+    name: &str,
+    content: &str,
+) -> Result<std::path::PathBuf, String> {
+    if !kit_name_is_valid(name) {
+        return Err(invalid_name(name));
+    }
+    let n = STAGING_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = kits_dir
+        .join(format!(".validate-{}-{n}", std::process::id()))
+        .join(name);
+    fs::create_dir_all(&dir).map_err(|e| format!("staging {}: {e}", dir.display()))?;
+    fs::write(dir.join("kit.yaml"), content)
+        .map_err(|e| format!("staging {}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+/// Remove the staging dir [`stage_for_validation`] made for `staged_kit`.
+/// Touches nothing that is not a `.validate-` dir.
+pub fn remove_staging(staged_kit: &Path) {
+    if let Some(root) = staged_kit.parent()
+        && root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(".validate-"))
+    {
+        let _ = fs::remove_dir_all(root);
+    }
 }
 
 #[cfg(test)]
@@ -252,5 +371,101 @@ mod tests {
             assert!(err.contains("not found"), "{name}: {err}");
             assert!(!err.contains("OUTSIDE"), "{name}: {err}");
         }
+    }
+
+    #[test]
+    fn write_kit_yaml_refuses_daemoneye_and_bad_names() {
+        let tmp = temp_kits_dir();
+        for name in ["daemoneye", "../etc", "", "A", ".validate-1-0"] {
+            let err = write_kit_yaml(tmp.path(), name, "kind: mixin").expect_err(name);
+            assert!(!err.is_empty(), "{name}");
+        }
+        let err = write_kit_yaml(tmp.path(), "daemoneye", "x").expect_err("daemon-owned");
+        assert!(err.contains("daemon-owned"), "got: {err}");
+        assert!(
+            std::fs::read_dir(tmp.path()).unwrap().next().is_none(),
+            "nothing was created"
+        );
+    }
+
+    #[test]
+    fn write_kit_yaml_refuses_a_symlinked_kit() {
+        let tmp = temp_kits_dir();
+        let kits = tmp.path().join("kits");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&kits).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, kits.join("linked")).unwrap();
+        std::fs::create_dir(kits.join("half")).unwrap();
+        std::fs::write(outside.join("target"), "keep").unwrap();
+        std::os::unix::fs::symlink(outside.join("target"), kits.join("half").join("kit.yaml"))
+            .unwrap();
+
+        for name in ["linked", "half"] {
+            write_kit_yaml(&kits, name, "kind: mixin").expect_err(name);
+        }
+        assert!(
+            !outside.join("kit.yaml").exists(),
+            "nothing written through the link"
+        );
+        assert_eq!(
+            std::fs::read_to_string(outside.join("target")).unwrap(),
+            "keep"
+        );
+        delete_kit_dir(&kits, "linked").expect_err("a symlinked kit is not deleted");
+        assert!(outside.exists(), "the link's target survives");
+    }
+
+    #[test]
+    fn write_kit_yaml_creates_then_replaces() {
+        let tmp = temp_kits_dir();
+        write_kit_yaml(tmp.path(), "mine", "kind: mixin\n").expect("create");
+        assert_eq!(read_kit(tmp.path(), "mine").unwrap(), "kind: mixin\n");
+        write_kit_yaml(tmp.path(), "mine", "kind: agent\n").expect("replace");
+        assert_eq!(read_kit(tmp.path(), "mine").unwrap(), "kind: agent\n");
+        let names: Vec<_> = std::fs::read_dir(tmp.path().join("mine"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(names, ["kit.yaml"], "no temp file is left behind");
+    }
+
+    #[test]
+    fn delete_kit_dir_removes_the_kit_and_names_its_files() {
+        let tmp = temp_kits_dir();
+        write_kit_yaml(tmp.path(), "mine", "kind: mixin").unwrap();
+        std::fs::write(tmp.path().join("mine").join("setup.sh"), "true").unwrap();
+        let held = delete_kit_dir(tmp.path(), "mine").expect("deleted");
+        assert_eq!(held, ["kit.yaml", "setup.sh"]);
+        assert!(!tmp.path().join("mine").exists());
+        let err = delete_kit_dir(tmp.path(), "mine").expect_err("already gone");
+        assert!(err.contains("not found"), "got: {err}");
+        let err = delete_kit_dir(tmp.path(), "daemoneye").expect_err("daemon-owned");
+        assert!(err.contains("daemon-owned"), "got: {err}");
+    }
+
+    #[test]
+    fn staging_dirs_are_not_listed() {
+        let tmp = temp_kits_dir();
+        let staged = stage_for_validation(tmp.path(), "mine", "kind: mixin").expect("staged");
+        assert!(
+            staged.ends_with("mine"),
+            "the kit dir is named for the kit: {staged:?}"
+        );
+        assert_eq!(read_to(&staged), "kind: mixin");
+        assert!(
+            list_kits(tmp.path()).is_empty(),
+            "the staging dir is not a kit"
+        );
+        remove_staging(&staged);
+        assert!(
+            std::fs::read_dir(tmp.path()).unwrap().next().is_none(),
+            "the staging dir is gone"
+        );
+    }
+
+    fn read_to(kit_dir: &Path) -> String {
+        std::fs::read_to_string(kit_dir.join("kit.yaml")).unwrap()
     }
 }

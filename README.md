@@ -571,7 +571,7 @@ you typed into it.
 
 ## AI tools
 
-The model has **45 tools**. The 29 **core** tools are sent with every request; the 16 **deferred** tools are omitted by default and pulled in on demand with a single `load_tools` call — a context-budget optimisation independent of the policy gates that restrict tools at execution time.
+The model has **47 tools**. The 31 **core** tools are sent with every request; the 16 **deferred** tools are omitted by default and pulled in on demand with a single `load_tools` call — a context-budget optimisation independent of the policy gates that restrict tools at execution time.
 
 Tools marked **⚠** require explicit user approval before they execute.
 
@@ -585,6 +585,8 @@ Tools marked **⚠** require explicit user approval before they execute.
 | `delete_script` **⚠** | Delete a script |
 | `write_runbook` **⚠** | Create or update a runbook in `~/.daemoneye/runbooks/` |
 | `delete_runbook` **⚠** | Delete a runbook |
+| `write_kit` **⚠** | Create or replace an sbx kit in `~/.daemoneye/kits/`; sbx validates it before you are asked, and every write is asked |
+| `delete_kit` **⚠** | Delete an sbx kit; always asked |
 | `read_file` | Paginated file read with optional grep filter; masks sensitive data. Only regular files are read — a device, FIFO, socket or directory is refused, and a symlink is resolved to its target first so the check holds. Reads stream off the runtime under an 8 MiB byte cap, so a huge file costs memory bounded by the window, not the file; `offset` / `limit` still paginate inside the cap and the result says when the cap cut the count. The daemon's own `~/.daemoneye/etc/config.toml` is readable with its secrets masked; credential paths are otherwise refused outright: well-known private keys, `.env`, `~/.ssh`, and the daemon's own `etc/prompts/sre.toml` — the guard compares canonical paths, so a symlink into a blocked file doesn't slip past it. `host?` reads on a configured `[hosts.<name>]` host through a shell there — omitted or `"local"` = the daemon host |
 | `search_repository` | Search runbooks, scripts, memory, or the event log |
 | `get_shell_context` | The open PTY shells and which one commands land in by default, on demand |

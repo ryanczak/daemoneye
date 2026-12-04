@@ -1,6 +1,8 @@
 mod ops;
 mod read;
 mod write;
+// The edit-reply await, shared with the kit write tools (`knowledge/kit_writes.rs`).
+pub(in crate::daemon::executor) use write::await_edit_file_response;
 
 pub(super) use read::run_read_file;
 pub(super) use write::{EditArgs, run_edit_file};

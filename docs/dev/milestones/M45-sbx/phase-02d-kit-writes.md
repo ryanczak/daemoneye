@@ -1,7 +1,7 @@
 # Phase 02d — kit-writes: `write_kit` and `delete_kit`, validated and always asked
 
 **Milestone:** M45 — sbx support
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-03
 **Depends on:** phase 02c (done)
 **Estimated diff:** about +400 lines
@@ -260,3 +260,80 @@ Update Log **before** you edit it.
   contract test already covers `validate_kit`.
 
 ## Update Log
+
+**Executor:** hard_fail at turn 60 (`NoProgressStall`, 60 consecutive
+read-only turns, **no edit made**). Run `e4b4610e-8b68-4f9e-a652-b64f49fa1320`.
+
+### Update — 2026-12-03 (takeover)
+
+The architect implemented the phase (assist 1 of 3), as specified, with
+these placements:
+
+- The two tools live in a new child module,
+  `src/daemon/executor/knowledge/kit_writes.rs`, with its tests in
+  `kit_writes_tests.rs`. `artifacts.rs` stays the read side.
+- `file_ops::write::await_edit_file_response` is now
+  `pub(in crate::daemon::executor)`, re-exported from `file_ops`, so the
+  kit tools share the edit-reply await.
+- Store: `check_kit_writable` is the one pre-check that write, delete and
+  the tool share. It refuses an invalid name, `daemoneye`, a symlink, and
+  a non-directory or non-regular `kit.yaml`. `DAEMON_KIT` names the
+  daemon's mixin.
+- The prompt masks both sides of the diff, as the `config.toml` edit does.
+- The pinned tool counts in `src/ai/tools/dispatch_tests.rs` go to
+  47 / 31 / 16 (Write 15).
+- `write_kit_refuses_an_invalid_kit_without_prompting` holds a temporary
+  HOME. Without one, a regression that writes panics in `log_event`
+  first, and the test goes red for the wrong reason (seen on the first
+  mutation run).
+
+Files beyond the closed list: `kit_writes.rs`, `kit_writes_tests.rs`
+(new), `src/daemon/executor/file_ops/mod.rs` and
+`src/daemon/executor/file_ops/write.rs` (visibility only).
+
+### Update — 2026-12-03 (evidence)
+
+Mutation (`write_kit` treats every answer as `Valid`), then restored:
+
+```
+thread 'daemon::executor::knowledge::kit_writes::tests::write_kit_refuses_an_invalid_kit_without_prompting' (759525) panicked at src/daemon/executor/knowledge/kit_writes_tests.rs:94:5:
+got: Kit 'mine' written to ~/.daemoneye/kits/mine/kit.yaml (validated by sbx)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3445 filtered out; finished in 0.04s
+```
+
+After the restore: `test result: ok. 1 passed`.
+
+Real HOME after `cargo test`:
+
+```
+$ ls ~/.daemoneye/kits 2>&1
+ls: cannot access '/home/matt/.daemoneye/kits': No such file or directory
+```
+
+Gates, on the final tree:
+
+```
+$ cargo fmt --all -- --check
+(exit 0)
+$ cargo build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.25s
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.58s
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3436 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 145.31s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.54s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.49s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.97s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+**Architect:** done (takeover).

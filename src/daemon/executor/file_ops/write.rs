@@ -196,7 +196,7 @@ where
 // await_edit_file_response — shared response-await helper
 // ---------------------------------------------------------------------------
 
-pub(super) async fn await_edit_file_response<C>(
+pub(in crate::daemon::executor) async fn await_edit_file_response<C>(
     id: &str,
     client: &mut C,
 ) -> anyhow::Result<Result<bool, ToolCallOutcome>>

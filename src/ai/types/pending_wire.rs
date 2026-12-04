@@ -113,12 +113,14 @@ impl PendingCall {
                 "host": host,
                 "sudo": sudo,
             }),
-            CallKind::Artifact(ArtifactCall::WriteRunbook { name, content, .. }) => {
+            CallKind::Artifact(ArtifactCall::WriteRunbook { name, content, .. })
+            | CallKind::Artifact(ArtifactCall::WriteKit { name, content, .. }) => {
                 json!({ "name": name, "content": content })
             }
             CallKind::Artifact(ArtifactCall::DeleteRunbook { name, .. })
             | CallKind::Artifact(ArtifactCall::ReadRunbook { name, .. })
             | CallKind::Artifact(ArtifactCall::ReadKit { name, .. })
+            | CallKind::Artifact(ArtifactCall::DeleteKit { name, .. })
             | CallKind::Artifact(ArtifactCall::ReadAgent { name, .. })
             | CallKind::Artifact(ArtifactCall::DeleteAgent { name, .. }) => {
                 json!({ "name": name })

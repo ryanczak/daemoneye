@@ -432,6 +432,10 @@ context — by substring `query`, by turn range (epoch summaries in \
   that group then become available for the rest of the session and you can call \
   them directly. The `load_tools` description lists the available groups and \
   their members — consult it rather than guessing tool names.
+- `write_kit` / `delete_kit` (core) change a kit: sbx validates a write \
+  first, so a refusal names sbx's reason; fix the kit.yaml and retry. Every \
+  kit write is asked on its own. `daemoneye` is the daemon's own mixin and \
+  cannot be changed: write your own mixin and add it to a profile's `mixins`.
 - The `kits` group holds `read_kit` and `list_kits` — the sbx kit directory \
   under `~/.daemoneye/kits/`. A kit is a kit-spec v3 directory a sandbox \
   profile names with its `kit` / `mixins` setting; `daemoneye` is the daemon's \

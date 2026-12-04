@@ -162,7 +162,7 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It fo
 
 ### Current AI tools
 
-**45 tools: 29 core + 16 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
+**47 tools: 31 core + 16 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
 `src/ai/tools/defs.rs` — `core` means `None` (rendered on every request); a group
 name means the tool is omitted until `load_tools` pulls the group in. **Note the
 asymmetry**: for scripts, runbooks and memory the *write* side is core while the
@@ -191,6 +191,8 @@ asymmetry**: for scripts, runbooks and memory the *write* side is core while the
 | `list_scripts` | **scripts** | List scripts with sizes |
 | `write_runbook` | core | Create/update a runbook in `~/.daemoneye/runbooks/`; approval-gated with a diff |
 | `delete_runbook` | core | Delete a runbook; approval-gated |
+| `write_kit` | core | Create/replace an sbx kit's `kit.yaml` in `~/.daemoneye/kits/<name>/`: sbx validates it first (`sbx kit validate`, needs the sbx daemon), so an invalid kit, or one sbx cannot check, is refused with no prompt; a kit whose arg has no default is accepted with a note. Then the file-edit panel with `always_asked` (never session-approved). `daemoneye` is daemon-owned and refused; symlinked kits are refused |
+| `delete_kit` | core | Delete an sbx kit directory; file-edit panel with `always_asked`; `daemoneye` refused |
 | `read_runbook` | **runbooks** | Read a runbook's full content |
 | `list_runbooks` | **runbooks** | List runbooks with their tags |
 | `read_kit` | **kits** | Read one sbx kit's `kit.yaml` (kit-spec v3) from `~/.daemoneye/kits/` — a kit is a directory there whose name is the kit name; a sandbox profile names one with `kit` / `mixins`; `daemoneye` is the daemon's own mixin |

@@ -85,3 +85,71 @@ fn warning_text(value: &serde_json::Value) -> String {
         None => value.to_string(),
     }
 }
+
+/// The argument name when `error` is sbx's answer for a kit argument that
+/// has no default and was given no value
+/// (`create-phase kit arg "<arg>" has no resolved value`). The kit is then
+/// correct, and the profile that uses it supplies the value. `None` for every
+/// other error.
+pub fn missing_arg_value(error: &str) -> Option<String> {
+    let arg = error
+        .trim()
+        .strip_prefix("create-phase kit arg \"")?
+        .strip_suffix("\" has no resolved value")?;
+    (!arg.is_empty() && !arg.contains('"')).then(|| arg.to_string())
+}
+
+/// One line for an operator out of a validate error: its last non-empty
+/// line, trimmed. A schema error's `error` is a whole kit build log whose
+/// last line names the problem.
+pub fn error_summary(error: &str) -> String {
+    error
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn error_of(json: &str) -> String {
+        let value: serde_json::Value = serde_json::from_str(json).expect("fixture JSON");
+        value["error"]
+            .as_str()
+            .expect("an error string")
+            .to_string()
+    }
+
+    #[test]
+    fn missing_arg_value_reads_the_required_arg_capture() {
+        let required = error_of(include_str!(
+            "../../tests/fixtures/sbx/v0.55.0/kit-validate-required-arg.json"
+        ));
+        assert_eq!(missing_arg_value(&required), Some("token_dir".to_string()));
+        let invalid = error_of(include_str!(
+            "../../tests/fixtures/sbx/v0.55.0/kit-validate-invalid-arg.json"
+        ));
+        assert_eq!(
+            missing_arg_value(&invalid),
+            None,
+            "a bad value is not a missing one"
+        );
+        assert_eq!(missing_arg_value(""), None);
+    }
+
+    #[test]
+    fn error_summary_takes_the_last_line_of_a_build_log() {
+        let schema = error_of(include_str!(
+            "../../tests/fixtures/sbx/v0.55.0/kit-validate-schema-error.json"
+        ));
+        assert_eq!(
+            error_summary(&schema),
+            "line 4: field dispalyName not found in type spec.Descriptor"
+        );
+        assert_eq!(error_summary("one line\n\n"), "one line");
+    }
+}

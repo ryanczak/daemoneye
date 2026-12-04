@@ -75,6 +75,8 @@ pub fn dispatch_tool_event(
         }),
         "read_runbook" => dispatch::<ReadRunbookArgs>(id, args, ts),
         "read_kit" => dispatch::<ReadKitArgs>(id, args, ts),
+        "write_kit" => dispatch::<WriteKitArgs>(id, args, ts),
+        "delete_kit" => dispatch::<DeleteKitArgs>(id, args, ts),
         "list_kits" => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),
             thought_signature: ts,

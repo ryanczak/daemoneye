@@ -239,6 +239,16 @@ pub enum ArtifactCall {
     },
     /// List the sbx kits in `~/.daemoneye/kits/`.
     ListKits {},
+    /// Create or replace one sbx kit's `kit.yaml`; validated by sbx, then
+    /// always asked.
+    WriteKit {
+        name: String,
+        content: String,
+    },
+    /// Delete one sbx kit directory; always asked.
+    DeleteKit {
+        name: String,
+    },
     /// Create or update a named agent config.
     CreateAgent {
         name: String,
@@ -425,6 +435,8 @@ impl PendingCall {
             CallKind::Artifact(ArtifactCall::ListRunbooks { .. }) => "list_runbooks",
             CallKind::Artifact(ArtifactCall::ReadKit { .. }) => "read_kit",
             CallKind::Artifact(ArtifactCall::ListKits { .. }) => "list_kits",
+            CallKind::Artifact(ArtifactCall::WriteKit { .. }) => "write_kit",
+            CallKind::Artifact(ArtifactCall::DeleteKit { .. }) => "delete_kit",
             CallKind::Memory(MemoryCall::AddMemory { .. }) => "add_memory",
             CallKind::Memory(MemoryCall::UpdateMemory { .. }) => "update_memory",
             CallKind::Memory(MemoryCall::DeleteMemory { .. }) => "delete_memory",

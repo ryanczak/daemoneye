@@ -29,6 +29,7 @@ pub static APPROVAL_GATED_TOOLS: &[&str] = &[
     "cancel_schedule",
     "create_agent",
     "delete_agent",
+    "delete_kit",
     "delete_runbook",
     "delete_schedule",
     "delete_script",
@@ -37,6 +38,7 @@ pub static APPROVAL_GATED_TOOLS: &[&str] = &[
     "schedule_command",
     "send_input",
     "spawn_ghost_shell",
+    "write_kit",
     "write_runbook",
     "write_script",
 ];
@@ -505,6 +507,48 @@ pub static TOOLS: &[ToolDef] = &[
                       kit-spec v3 directory a sandbox profile can name with `kit` / \
                       `mixins`; `daemoneye` is the daemon's own mixin.",
         params: &[],
+    },
+    ToolDef {
+        name: "write_kit",
+        description: "Create or replace an sbx kit's kit.yaml (kit-spec v3) in \
+                      ~/.daemoneye/kits/<name>/. sbx validates the content first: an invalid \
+                      kit is refused without asking the user, and so is one sbx cannot check \
+                      (its daemon must be running). A valid kit is shown to the user as a diff \
+                      and approved one write at a time, never for the session. A kit runs its \
+                      install hooks in every sandbox whose profile names it with `kit` or \
+                      `mixins`. `daemoneye` is the daemon's own mixin and cannot be written.",
+        params: &[
+            ParamDef {
+                name: "name",
+                ty: ParamTy::Str,
+                required: true,
+                description: "Kit name: 1-63 characters from [a-z0-9_-], starting with a \
+                              letter or digit. It is the kit directory's name.",
+            },
+            ParamDef {
+                name: "content",
+                ty: ParamTy::Str,
+                required: true,
+                description: "The full kit.yaml, starting `# syntax=docker/sandbox-kit:3` \
+                              with `schemaVersion: \"3\"`.",
+            },
+        ],
+        deferred_group: None,
+        category: Category::Write,
+    },
+    ToolDef {
+        name: "delete_kit",
+        description: "Delete an sbx kit directory from ~/.daemoneye/kits/. Approved one \
+                      delete at a time, never for the session. `daemoneye` is the daemon's \
+                      own mixin and cannot be deleted.",
+        params: &[ParamDef {
+            name: "name",
+            ty: ParamTy::Str,
+            required: true,
+            description: "Name of the kit to delete, as list_kits prints it.",
+        }],
+        deferred_group: None,
+        category: Category::Write,
     },
     ToolDef {
         name: "run_log_tail",

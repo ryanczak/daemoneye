@@ -1,4 +1,4 @@
-//! `execute_tool_call`'s arms for the script, runbook, kit and agent tools: `WriteScript`, `ListScripts`, `ReadScript`, `DeleteScript`, `WriteRunbook`, `DeleteRunbook`, `ReadRunbook`, `ListRunbooks`, `ReadKit`, `ListKits`, `CreateAgent`, `ReadAgent`, `ListAgents`, `DeleteAgent`.
+//! `execute_tool_call`'s arms for the script, runbook, kit and agent tools: `WriteScript`, `ListScripts`, `ReadScript`, `DeleteScript`, `WriteRunbook`, `DeleteRunbook`, `ReadRunbook`, `ListRunbooks`, `ReadKit`, `ListKits`, `WriteKit`, `DeleteKit`, `CreateAgent`, `ReadAgent`, `ListAgents`, `DeleteAgent`.
 //! A child module of `src/daemon/executor/mod.rs`.
 
 use super::*;
@@ -49,6 +49,18 @@ where
         ArtifactCall::ReadKit { name } => Ok(ToolCallOutcome::Result(knowledge::read_kit(name))),
 
         ArtifactCall::ListKits {} => knowledge::list_kits().await,
+
+        ArtifactCall::WriteKit { name, content } => {
+            let run = crate::shell::real_runner(
+                crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string()),
+            );
+            let kits_dir = crate::config::kits_dir();
+            knowledge::write_kit(id, name, content, artifact_ctx, &run, &kits_dir, client).await
+        }
+
+        ArtifactCall::DeleteKit { name } => {
+            knowledge::delete_kit(id, name, artifact_ctx, &crate::config::kits_dir(), client).await
+        }
 
         ArtifactCall::CreateAgent {
             name,

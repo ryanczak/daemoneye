@@ -1,6 +1,7 @@
 mod agents;
 mod artifacts;
 mod ghost;
+mod kit_writes;
 mod memory;
 mod shell;
 
@@ -12,6 +13,7 @@ pub(super) use artifacts::{
     read_script, write_runbook, write_script,
 };
 pub(super) use ghost::spawn_ghost;
+pub(super) use kit_writes::{delete_kit, write_kit};
 pub(super) use memory::{
     UpdateMemoryRequest, add_memory, delete_memory, list_memories, read_memory, search_repository,
     update_memory,
