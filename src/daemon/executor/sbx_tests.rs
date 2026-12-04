@@ -1188,9 +1188,9 @@ fn vm_signal_script_is_valid_posix_sh() {
 fn vm_signal_script_matches_the_measured_text() {
     for line in [
         r#"[ "$sid" = "$pid" ] || continue"#,
-        r#"tr '\0' '\n' < "/proc/$ppid/environ" 2>/dev/null | grep -qx "DE_SHELL=$id" && continue"#,
+        r#"tr '\0' '\n' 2>/dev/null < "/proc/$ppid/environ" | grep -qx "DE_SHELL=$id" && continue"#,
         r#"[ -n "$bash_pid" ] || { echo "no-shell"; exit 3; }"#,
-        r#"STOP) kill -STOP "$bash_pid"; [ "$fg" != "$bash_pid" ] && kill -STOP -- "-$fg"; echo "stopped bash=$bash_pid fg=$fg";;"#,
+        r#"STOP) kill -STOP "$bash_pid"; [ "$fg" -gt 0 ] 2>/dev/null && [ "$fg" != "$bash_pid" ] && kill -STOP "-$fg"; echo "stopped bash=$bash_pid fg=$fg";;"#,
     ] {
         assert!(
             VM_SIGNAL_SCRIPT.contains(line),

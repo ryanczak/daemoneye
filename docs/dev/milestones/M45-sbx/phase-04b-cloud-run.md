@@ -1,7 +1,7 @@
 # Phase 04b — cloud-run: a ghost run or scheduled script in a cloud sandbox, end to end through the lifecycle
 
 **Milestone:** M45 — sbx support
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-04
 **Depends on:** phase 04a (done)
 **Estimated diff:** about +400 lines
@@ -296,3 +296,94 @@ the foreground job goes `T`. The live cloud contract is phase 04c.
   and 04c sweeps it.
 
 ## Update Log
+
+### Update — 2026-12-04 09:32 (started)
+
+Work on phase 04b (cloud-run) has begun. Status flipped to `in-progress` here and in the milestone README's 04b row.
+
+Task breakdown:
+
+1. Add the cloud-name branch to `ensure_sandbox` (`ghost_sandbox.rs`): resolve the profile, run `cloud_plan`, refuse with `sandbox unavailable: <reason>`, use `SandboxKind::CloudGhost` for Ghost profiles, refuse Chat cloud profiles. Run `cargo build`.
+2. Cloud preflight (`sbx_lifecycle.rs`): version probe + `cloud_ls_args()` classified by `classify_list`; no `daemon status`. Local preflight unchanged.
+3. Cloud create: skip the `policy_allow_args` loop after a cloud create. Tests for items 1–3.
+4. Teardown (`teardown_sandbox`): for `de-cloud-*` names, `remove_scoped_secrets` after rm (also on `not found`); warn on secret-removal failure without changing the `Teardown` result. Local names unchanged. Tests.
+5. One name per run: helper in `ghost_sandbox.rs` taking `SandboxState` + run id, answering `de-cloud-` when in the created set else `de-ghost-`; use it in `teardown_ghost_sandbox`, `record_ghost_sandbox_egress` (`ghost.rs`) and the scheduled script job's teardown (`scheduled.rs`). Remove `sandbox_name(` uses from those two files. Tests.
+6. Staging: after a `de-cloud-*` `cp`, `stage_script` runs `exec_args` `chmod 700 /de/scripts/<name>`; failure → same staging-failure reason. Local stage unchanged. Tests.
+7. Egress: for `de-cloud-*` names, `read_egress` runs `cloud_ls_args()`, finds the row's `id`, filters policy-log entries by `sandbox_id`; `None` + `log::warn!` on no row / no id / failed listing. Local path unchanged. Tests.
+8. `VM_SIGNAL_SCRIPT` (sbx.rs): no `--` on `kill`, `2>/dev/null` before `<` on environ reads, positive-fg guard excluding `bash_pid`. Test `vm_signal_script_is_dash_safe` in `sbx_tests.rs`.
+9. `[sandbox] script_profile` config key (restart-only, optional): `run_script_in_sandbox` passes it to `ensure_sandbox`; `SandboxConfig::warnings()` warns on unknown profile. Config-reference row + test.
+10. Docs: `config-reference.md` row, CLAUDE.md sandbox bullet, this doc's Update Log, README 04b row.
+11. Acceptance criteria: named tests, two mutations pasted+restored, the `sandbox_name(` grep, the layering-allowlist git diff check.
+12. Gates: `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test` grep, each once with output pasted into an `(evidence)` entry. Then commit.
+
+### Update — 2026-12-04 (takeover — evidence)
+
+**Escalated:** the executor hard-failed at turn 71 (`NoProgressStall`, 60
+consecutive read-only turns), with no code edits, only the status flip and
+the task list above. The architect implemented the phase directly.
+
+**What changed:**
+- `ghost_sandbox.rs`: `ensure_sandbox` resolves the profile and runs
+  `cloud_plan` before any sbx call. A bad cloud key refuses, a Ghost on a
+  cloud profile becomes `CloudGhost`, and a Chat on a cloud profile is
+  refused. A cloud name uses `cloud_preflight`. `run_sandbox_name` gives the
+  run's `de-cloud-` name when it was created, otherwise `de-ghost-`.
+  `teardown_ghost_sandbox` uses it. `stage_script` runs `chmod 700` through
+  `exec_args` after a cloud `cp`.
+- `sbx_lifecycle.rs`: `cloud_preflight` (version, then `cloud_ls_args()`,
+  classified by `classify_list`). `create_sandbox` skips the post-create
+  allow loop for a cloud name. `teardown_sandbox` calls
+  `remove_cloud_secrets` after a successful or `not found` rm, which is a
+  no-op for a local name. `read_egress` looks up the cloud `sbx_…` id with
+  `cloud_sandbox_id` and filters the log by it.
+- `sbx.rs`: `VM_SIGNAL_SCRIPT` is dash-safe (no `kill … --`, a positive-`fg`
+  guard, stderr silenced before each `environ` redirect).
+  `classify_version` is `pub`, for `cloud_preflight`.
+- `ghost.rs` and `scheduled.rs`: egress and teardown use
+  `run_sandbox_name`. `run_script_in_sandbox` passes
+  `config.sandbox.script_profile`.
+- `config/sandbox.rs`: `script_profile: Option<String>`, with a warning when
+  it names no profile. `assets/etc/config.toml` documents it, plus the 04a
+  cloud profile keys (`doc_truth` requires every field there).
+  `config-reference.md` has the row, and CLAUDE.md's Sandbox section has the
+  cloud bullet.
+
+**Deviations from the spec:**
+- The new tests live in two test-only child files,
+  `ghost_sandbox_cloud_tests.rs` and `sbx_lifecycle_cloud_tests.rs`.
+  `vm_signal_script_is_dash_safe` is in the latter, not `sbx_tests.rs`,
+  because `sbx_tests.rs` is exactly at its allowlisted 2169 lines.
+- The existing `vm_signal_script_matches_the_measured_text` pins the
+  script's lines, and was updated to the re-measured text.
+- **A spec grep collision (architect error).** The criterion
+  `grep -n 'sandbox_name(' src/daemon/ghost.rs src/daemon/scheduled.rs` also
+  matches the new `run_sandbox_name(` calls, so it could never print nothing.
+  The intended check, `grep -n 'sbx::sandbox_name(' src/daemon/ghost.rs
+  src/daemon/scheduled.rs`, prints nothing (exit 1).
+- No hygiene count grew. The added doc comments were trimmed to keep
+  `sbx.rs` at 953. `tests/layering_allowlist.txt` and
+  `tests/hygiene_allowlist.txt` are unchanged.
+
+**Evidence:**
+- Named tests: all 14 pass (`cargo test --lib -- cloud_tests
+  sandbox_warnings_name_an_unknown_script_profile`:
+  `test result: ok. 14 passed; 0 failed`).
+- Mutation 1 (drop `remove_cloud_secrets` from `teardown_sandbox`):
+  `cloud_teardown_removes_the_scoped_secrets` panicked at
+  `sbx_lifecycle_cloud_tests.rs:69`. Restored.
+- Mutation 2 (`kill -STOP -- "-$fg"`): `vm_signal_script_is_dash_safe`
+  panicked with `dash's kill rejects \`--\`:   STOP) kill -STOP
+  "$bash_pid"; … kill -STOP -- "-$fg"; …`. Restored.
+- Gates on the final tree: `cargo fmt --all -- --check` clean;
+  `cargo build` ok; `cargo clippy --all-targets --all-features -D warnings`
+  clean; `cargo test`: `test result: ok. 3497 passed; 0 failed; 10 ignored`,
+  and every integration binary passes (doc_truth 19, hygiene 16,
+  layering 13). The real `~/.daemoneye/kits` is still absent.
+- Live local contract: `test result: ok. 1 passed` (16.82 s), and
+  `sbx ls --json` gave `[]` afterwards.
+- Live local pause with the new script, in the throwaway sandbox
+  `de-probe-pause`, tagged shell running `sleep 300`. After STOP, bash was
+  `Ts` and sleep `T+`. After CONT, bash was `Ss` and sleep `S+`. HUP ended the
+  shell. There was no stderr noise. The sandbox was removed, `sbx ls --json`
+  gave `[]`, there were no secret scopes, and the sbx daemon was stopped
+  again.

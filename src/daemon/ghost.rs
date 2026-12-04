@@ -586,10 +586,7 @@ async fn record_ghost_sandbox_egress(
     if !config.sandbox.enabled {
         return;
     }
-    let name = crate::daemon::executor::sbx::sandbox_name(
-        crate::daemon::executor::sbx::SandboxKind::Ghost,
-        session_id,
-    );
+    let name = crate::daemon::executor::ghost_sandbox::run_sandbox_name(sandboxes, session_id);
     if !crate::daemon::executor::ghost_sandbox::is_created(sandboxes, &name) {
         return;
     }

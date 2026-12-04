@@ -74,14 +74,35 @@ pub async fn ensure_sandbox(
     id: &str,
     profile: Option<&str>,
 ) -> Result<String, String> {
+    let resolved = crate::daemon::executor::sbx_lifecycle::profile_for(cfg, profile);
+    // The profile's location decides the name, and the name decides
+    // `--cloud` on every later argv, so it is settled before any sbx call.
+    let kind = match crate::daemon::executor::sbx::cloud_plan(&resolved) {
+        Err(reason) => return Err(format!("sandbox unavailable: {reason}")),
+        Ok(None) => kind,
+        Ok(Some(_)) => match kind {
+            SandboxKind::Ghost | SandboxKind::CloudGhost => SandboxKind::CloudGhost,
+            SandboxKind::Chat => {
+                return Err(format!(
+                    "sandbox unavailable: profile {:?} is a cloud profile \
+                     (location = \"cloud\"), and chat sandboxes run locally",
+                    profile.unwrap_or_default()
+                ));
+            }
+        },
+    };
     let name = crate::daemon::executor::sbx::sandbox_name(kind, id);
     if sandboxes.created.lock().unwrap_or_log().contains(&name) {
         return Ok(name);
     }
-    if let Err(r) = crate::daemon::executor::sbx_lifecycle::preflight(run).await {
+    let preflight = if kind == SandboxKind::CloudGhost {
+        crate::daemon::executor::sbx_lifecycle::cloud_preflight(run).await
+    } else {
+        crate::daemon::executor::sbx_lifecycle::preflight(run).await
+    };
+    if let Err(r) = preflight {
         return Err(crate::daemon::executor::sbx::describe_unavailable(&r));
     }
-    let resolved = crate::daemon::executor::sbx_lifecycle::profile_for(cfg, profile);
     if !resolved.secrets.is_empty() {
         let stdin_runner = match &*sandboxes.secret_runner.lock().unwrap_or_log() {
             Some(runner) => Arc::clone(runner),
@@ -176,8 +197,21 @@ pub async fn teardown_ghost_sandbox(
     run: &SbxRunner,
     session: &str,
 ) -> crate::daemon::executor::sbx_lifecycle::Teardown {
-    let name = crate::daemon::executor::sbx::sandbox_name(SandboxKind::Ghost, session);
+    let name = run_sandbox_name(sandboxes, session);
     forget_and_teardown(sandboxes, run, &name).await
+}
+
+/// The sandbox name of the ghost run or scheduled job `id`: its
+/// `de-cloud-` name when this daemon created that one (a cloud profile),
+/// otherwise its `de-ghost-` name — the name a run that created nothing
+/// tears down, as before cloud sandboxes existed.
+pub fn run_sandbox_name(sandboxes: &SandboxState, id: &str) -> String {
+    let cloud = crate::daemon::executor::sbx::sandbox_name(SandboxKind::CloudGhost, id);
+    if is_created(sandboxes, &cloud) {
+        cloud
+    } else {
+        crate::daemon::executor::sbx::sandbox_name(SandboxKind::Ghost, id)
+    }
 }
 
 /// `run_ghost_remote`, in this ghost's sandbox shell.
@@ -254,6 +288,25 @@ pub async fn stage_script(
             "sandbox staging failed for `{name}`: {}",
             out.stderr.trim()
         ));
+    }
+    // A cloud `cp` drops the mode (measured: a 0700 script arrives 0644 and
+    // fails with exit 126), so the copy is made executable again in place.
+    if crate::daemon::executor::sbx::is_cloud_sandbox(sandbox) {
+        let target = format!(
+            "{}/{name}",
+            crate::daemon::executor::sbx::STAGED_SCRIPTS_DIR
+        );
+        let chmod = run(crate::daemon::executor::sbx::exec_args(
+            sandbox,
+            &["chmod", "700", &target],
+        ))
+        .await;
+        if chmod.code != Some(0) {
+            return Err(format!(
+                "sandbox staging failed for `{name}`: chmod: {}",
+                chmod.stderr.trim()
+            ));
+        }
     }
     Ok(())
 }
@@ -1308,3 +1361,7 @@ mod secret_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "ghost_sandbox_cloud_tests.rs"]
+mod cloud_tests;

@@ -253,6 +253,7 @@ min_severity = "warning"
 | `sandbox.profile.<name>.location` | string | `local` / `cloud` | `local` | restart |
 | `sandbox.profile.<name>.ttl` | string | one or more digits-unit groups, `h`/`m`/`s` units case-insensitive: `30m`, `2h`, `1h30m` | `1h` | restart |
 | `sandbox.profile.<name>.cloud_size` | string | `micro` / `small` / `medium` / `large` / `xl` (1/2g, 2/4g, 4/8g, 8/16g, 16/32g) | `small` | restart |
+| `sandbox.script_profile` | string | a `[sandbox.profile.<name>]` name; scheduled script jobs' sandbox profile (a `location = "cloud"` one runs them in cloud) | unset (default local profile) | restart |
 | `sandbox.ghost_defaults.destroy_on_exit` | boolean | true/false | true | restart |
 | `sandbox.ghost_defaults.mount_scripts` | string | `ro` (docker-only: no effect) | `ro` | restart |
 

@@ -361,25 +361,25 @@ pub fn tagged_shell_exec_args(name: &str, tag: &str) -> Vec<String> {
 /// `HUP`. It finds the process whose environment holds `DE_SHELL=<tag>`,
 /// which is a **session leader** and whose **parent is not tagged** (the
 /// outer bash), then acts on it and on its terminal's foreground group
-/// (`tpgid`).
+/// (`tpgid`). The VM's `sh` is dash, whose `kill` takes no `--` (v0.55.0).
 pub const VM_SIGNAL_SCRIPT: &str = r#"id=$1; sig=$2; bash_pid=""
 for p in /proc/[0-9]*; do
   pid=${p#/proc/}
-  tr '\0' '\n' < "$p/environ" 2>/dev/null | grep -qx "DE_SHELL=$id" || continue
+  tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "DE_SHELL=$id" || continue
   # stat: pid (comm) state ppid pgrp session tty_nr tpgid ...
   rest=$(sed 's/.*) //' "$p/stat" 2>/dev/null) || continue
   set -- $rest; state=$1; sid=$4; tpgid=$6
   [ "$sid" = "$pid" ] || continue
   ppid=$2
-  tr '\0' '\n' < "/proc/$ppid/environ" 2>/dev/null | grep -qx "DE_SHELL=$id" && continue
+  tr '\0' '\n' 2>/dev/null < "/proc/$ppid/environ" | grep -qx "DE_SHELL=$id" && continue
   bash_pid=$pid; fg=$tpgid; st=$state; break
 done
 [ -n "$bash_pid" ] || { echo "no-shell"; exit 3; }
 case $sig in
   FIND) echo "bash=$bash_pid fg=$fg state=$st";;
-  HUP) kill -CONT "$bash_pid"; [ "$fg" != "$bash_pid" ] && kill -CONT -- "-$fg"; kill -HUP "$bash_pid"; echo "hup bash=$bash_pid";;
-  STOP) kill -STOP "$bash_pid"; [ "$fg" != "$bash_pid" ] && kill -STOP -- "-$fg"; echo "stopped bash=$bash_pid fg=$fg";;
-  CONT) [ "$fg" != "$bash_pid" ] && kill -CONT -- "-$fg"; kill -CONT "$bash_pid"; echo "cont bash=$bash_pid fg=$fg";;
+  HUP) kill -CONT "$bash_pid"; [ "$fg" -gt 0 ] 2>/dev/null && [ "$fg" != "$bash_pid" ] && kill -CONT "-$fg"; kill -HUP "$bash_pid"; echo "hup bash=$bash_pid";;
+  STOP) kill -STOP "$bash_pid"; [ "$fg" -gt 0 ] 2>/dev/null && [ "$fg" != "$bash_pid" ] && kill -STOP "-$fg"; echo "stopped bash=$bash_pid fg=$fg";;
+  CONT) [ "$fg" -gt 0 ] 2>/dev/null && [ "$fg" != "$bash_pid" ] && kill -CONT "-$fg"; kill -CONT "$bash_pid"; echo "cont bash=$bash_pid fg=$fg";;
 esac
 "#;
 
@@ -839,7 +839,7 @@ pub fn classify_preflight(version: &Probe, daemon: &Probe) -> Result<String, Sbx
 /// the first later token that starts with `v` (sbx 0.54.0 prints
 /// `sbx version v0.54.0 <sha>` with no colon, and may interleave other
 /// tokens such as `(beta)`).
-fn classify_version(probe: &Probe) -> Result<String, String> {
+pub fn classify_version(probe: &Probe) -> Result<String, String> {
     if !probe.exit_ok {
         return Err(format!("{}{}", probe.stdout, probe.stderr)
             .trim()

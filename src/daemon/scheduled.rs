@@ -471,10 +471,7 @@ async fn run_script_job(
     }
     if config.sandbox.enabled {
         let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
-        let name = crate::daemon::executor::sbx::sandbox_name(
-            crate::daemon::executor::sbx::SandboxKind::Ghost,
-            &job.id,
-        );
+        let name = crate::daemon::executor::ghost_sandbox::run_sandbox_name(sandboxes, &job.id);
         let outcome = crate::daemon::executor::ghost_sandbox::forget_and_teardown(
             sandboxes,
             &crate::shell::real_runner(program),
@@ -574,7 +571,7 @@ async fn run_script_in_sandbox(
         &config.sandbox,
         crate::daemon::executor::sbx::SandboxKind::Ghost,
         &job.id,
-        None,
+        config.sandbox.script_profile.as_deref(),
     )
     .await;
     let sandbox = match ensured {

@@ -319,6 +319,12 @@ pub struct SandboxConfig {
     pub profile: std::collections::HashMap<String, SandboxProfile>,
     #[serde(default)]
     pub ghost_defaults: SandboxGhostDefaults,
+    /// The `[sandbox.profile.<name>]` a scheduled script job's sandbox is
+    /// created from. Unset: the default (local, mountless) profile. A
+    /// `location = "cloud"` profile runs scheduled scripts in a cloud
+    /// sandbox. Restart-only.
+    #[serde(default)]
+    pub script_profile: Option<String>,
 }
 
 fn default_sandbox_runtime() -> String {
@@ -358,6 +364,7 @@ impl Default for SandboxConfig {
             limits: SandboxLimits::default(),
             profile: std::collections::HashMap::new(),
             ghost_defaults: SandboxGhostDefaults::default(),
+            script_profile: None,
         }
     }
 }
@@ -384,6 +391,14 @@ impl SandboxConfig {
     /// `validate()` is the caller that logs them.
     pub fn warnings(&self) -> Vec<String> {
         let mut out = Vec::new();
+        if let Some(name) = &self.script_profile
+            && !self.profile.contains_key(name)
+        {
+            out.push(format!(
+                "[sandbox] script_profile = {name:?} names no [sandbox.profile.{name}] — \
+                 scheduled scripts run on the default (local) profile"
+            ));
+        }
         if self.runtime != "sbx" {
             out.push(format!(
                 "[sandbox] runtime = {:?} is ignored — the docker runtime was removed, and \
@@ -878,5 +893,32 @@ fn local_profile_ttl_and_size_never_warn() {
         cfg.warnings().is_empty(),
         "a local profile's cloud keys are unused: {:?}",
         cfg.warnings()
+    );
+}
+
+#[test]
+fn sandbox_warnings_name_an_unknown_script_profile() {
+    let mut cfg = crate::config::SandboxConfig {
+        script_profile: Some("nightly".into()),
+        ..Default::default()
+    };
+    let warnings = cfg.warnings();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("script_profile") && w.contains("nightly")),
+        "an unknown script_profile warns, naming it: {warnings:?}"
+    );
+    cfg.profile
+        .insert("nightly".into(), crate::config::SandboxProfile::default());
+    assert!(
+        !cfg.warnings().iter().any(|w| w.contains("script_profile")),
+        "a script_profile that names a profile does not warn: {:?}",
+        cfg.warnings()
+    );
+    cfg.script_profile = None;
+    assert!(
+        !cfg.warnings().iter().any(|w| w.contains("script_profile")),
+        "an unset script_profile does not warn"
     );
 }

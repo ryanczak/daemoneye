@@ -311,6 +311,14 @@ sandbox is always sbx — and docker-only keys warn at load.
   ones (scope, kind, name — never a value); the startup sweep removes
   orphaned `de-*` secret scopes whose sandbox no longer exists.
   sbx's `secret ls` `secret` field leaks a value prefix: never read it.
+- **Cloud** (`location = "cloud"` on a ghost's agent profile, or on
+  `[sandbox] script_profile` for scheduled scripts): the run gets a
+  `de-cloud-<id>` cloud sandbox — no local sbx daemon needed (preflight is
+  `sbx version` + `sbx --cloud ls --json`), created with the profile's
+  `ttl` and `--on-timeout delete`, its secrets set before create and
+  removed at teardown (`sbx --cloud rm` leaves them), a staged script
+  `chmod 700`ed after the copy, egress read by the `sbx_…` id. Chat
+  sandboxes are always local; a cloud profile there is refused.
 - **Not sandboxed:** foreground commands, `[hosts.*]` commands,
   broker-native tools, and MCP servers (a stdio server runs on the daemon
   host as the user). **Refused:** an unresolved ghost `ssh_target` — a

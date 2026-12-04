@@ -169,6 +169,34 @@ pub async fn preflight(run: &SbxRunner) -> Result<String, SbxUnavailable> {
     Ok(version)
 }
 
+/// Is `sbx` usable for a **cloud** sandbox? The version probe, then the
+/// cloud listing (`sbx --cloud ls --json`, which needs a sign-in) in place
+/// of the daemon and local list probes: every `--cloud` command works with
+/// the local sbx daemon stopped, so its status says nothing here. Answers
+/// the version string, as [`preflight`] does.
+pub async fn cloud_preflight(run: &SbxRunner) -> Result<String, SbxUnavailable> {
+    let version = run(sbx::version_args()).await;
+    if version.code.is_none() {
+        return Err(SbxUnavailable::SpawnFailed {
+            detail: version.stderr.trim().to_string(),
+        });
+    }
+    let version_probe = probe(&version);
+    if version_probe.stderr.contains("the OS keychain is locked") {
+        return Err(SbxUnavailable::KeychainLocked);
+    }
+    let version = sbx::classify_version(&version_probe)
+        .map_err(|output| SbxUnavailable::UnrecognisedVersion { output })?;
+    let list = run(sbx::cloud_ls_args()).await;
+    if list.code.is_none() {
+        return Err(SbxUnavailable::SpawnFailed {
+            detail: list.stderr.trim().to_string(),
+        });
+    }
+    sbx::classify_list(&probe(&list))?;
+    Ok(version)
+}
+
 /// The shape [`sbx::classify_preflight`] reads, from one run.
 fn probe(run: &VmRun) -> sbx::Probe {
     sbx::Probe {
@@ -280,7 +308,9 @@ pub async fn create_sandbox(
             created.stderr.trim()
         ));
     }
-    if let NetworkPlan::Proxy { allow, .. } = &plan {
+    // A cloud create carried its allow hosts itself (`--allow-network`):
+    // cloud has no post-create policy command.
+    if let (NetworkPlan::Proxy { allow, .. }, false) = (&plan, sbx::is_cloud_sandbox(&name)) {
         for host in allow {
             let allowed = run(sbx::policy_allow_args(&name, host)).await;
             if allowed.code != Some(0) {
@@ -298,6 +328,13 @@ pub async fn create_sandbox(
 /// The sandbox's egress log, or `None` (with a `log::warn!`) when sbx fails
 /// or prints something unrecognised. Never fails the caller.
 pub async fn read_egress(run: &SbxRunner, sandbox: &str) -> Option<sbx::EgressAudit> {
+    // A cloud policy log names its sandbox by the `sbx_…` id, never by name
+    // (measured), so a cloud read first looks the id up in the listing.
+    let key = if sbx::is_cloud_sandbox(sandbox) {
+        cloud_sandbox_id(run, sandbox).await?
+    } else {
+        sandbox.to_string()
+    };
     let out = run(sbx::policy_log_args(sandbox)).await;
     if out.code != Some(0) {
         log::warn!(
@@ -307,7 +344,7 @@ pub async fn read_egress(run: &SbxRunner, sandbox: &str) -> Option<sbx::EgressAu
         );
         return None;
     }
-    match sbx::parse_policy_log(&out.stdout, sandbox) {
+    match sbx::parse_policy_log(&out.stdout, &key) {
         Some(audit) => Some(audit),
         None => {
             log::warn!(
@@ -317,6 +354,28 @@ pub async fn read_egress(run: &SbxRunner, sandbox: &str) -> Option<sbx::EgressAu
             None
         }
     }
+}
+
+/// The `sbx_…` id of the cloud sandbox `name`, from `sbx --cloud ls
+/// --json`; `None` (with a `log::warn!`) when the listing fails, is
+/// unreadable, or has no row with that name and an id.
+async fn cloud_sandbox_id(run: &SbxRunner, name: &str) -> Option<String> {
+    let out = run(sbx::cloud_ls_args()).await;
+    if out.code != Some(0) {
+        log::warn!(
+            "sbx --cloud ls failed (exit {:?}) looking up {name}: {}",
+            out.code,
+            out.stderr.trim()
+        );
+        return None;
+    }
+    let id = sbx::parse_ls_json(&out.stdout)
+        .and_then(|rows| rows.into_iter().find(|r| r.name == name))
+        .and_then(|row| row.id);
+    if id.is_none() {
+        log::warn!("sbx --cloud ls lists no id for {name}; its egress is not read");
+    }
+    id
 }
 
 /// The outcome of removing one sandbox. `Removed` covers the measured
@@ -335,11 +394,9 @@ pub enum Teardown {
 /// VM is stopped now and removal is left to the next sweep.
 pub async fn teardown_sandbox(run: &SbxRunner, name: &str) -> Teardown {
     let removed = run(sbx::rm_args(&[name.to_string()])).await;
-    if removed.code == Some(0) {
-        return Teardown::Removed;
-    }
     let rm_error = removed.stderr.trim().to_string();
-    if rm_error.contains("not found") {
+    if removed.code == Some(0) || rm_error.contains("not found") {
+        remove_cloud_secrets(run, name).await;
         return Teardown::Removed;
     }
     let stopped = run(sbx::stop_args(&[name.to_string()])).await;
@@ -348,6 +405,19 @@ pub async fn teardown_sandbox(run: &SbxRunner, name: &str) -> Teardown {
         _ => Teardown::Failed {
             error: format!("rm: {rm_error} ; stop: {}", stopped.stderr.trim()),
         },
+    }
+}
+
+/// `sbx --cloud rm` leaves a sandbox's scoped secrets behind (measured;
+/// local `rm` removes them), so a cloud teardown removes them itself. A
+/// failure is logged and never changes the teardown's outcome. A local name
+/// makes no call.
+async fn remove_cloud_secrets(run: &SbxRunner, name: &str) {
+    if !sbx::is_cloud_sandbox(name) {
+        return;
+    }
+    if let Err(e) = crate::daemon::executor::sbx_secrets::remove_scoped_secrets(run, name).await {
+        log::warn!("removing the secrets scoped to cloud sandbox {name}: {e}");
     }
 }
 
@@ -1795,3 +1865,7 @@ mod kit_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "sbx_lifecycle_cloud_tests.rs"]
+mod cloud_tests;

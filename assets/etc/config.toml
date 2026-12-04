@@ -273,6 +273,8 @@ prompt = "sre"
 #
 # enabled     = false                    # master feature flag
 # runtime     = "sbx"                    # ignored: an enabled sandbox is always sbx
+# script_profile = "nightly"            # the [sandbox.profile.<name>] scheduled scripts run under
+#                                        # (unset: the default local profile)
 # The keys below applied only to the removed docker runtime. They still parse,
 # and warn at load if set.
 # image       = "daemoneye-agent-base"
@@ -297,6 +299,9 @@ prompt = "sre"
 # proxy_deny   = []         # hosts this profile may never reach; deny beats allow
 # kit          = "shell"    # the sbx workload: an agent name, or a kit (a name under ~/.daemoneye/kits/, a path, git or OCI ref)
 # mixins       = []         # extra mixin kits, added after the daemon's own daemoneye mixin
+# location     = "local"    # "cloud": the ghost runs in a Docker cloud sandbox (no local sbx daemon needed)
+# ttl          = "1h"       # cloud only: the sandbox is deleted after this (e.g. "30m", "1h30m"; never "none")
+# cloud_size   = "small"    # cloud only: micro (1 CPU/2g), small (2/4g), medium (4/8g), large (8/16g), xl (16/32g)
 # [sandbox.profile.researcher.kit_args.<kit>]  # kit arguments for one kit, passed as --kit-arg <kit>.<arg>=<value>
 # Secrets this profile's sandboxes get, scoped to each sandbox and set before
 # it is created. A value never appears in a command line or a log.
