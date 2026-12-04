@@ -1,0 +1,6 @@
+
+KITS
+  ○ ./badfield — building…
+  ✗ ./badfield — build failed (1s)
+error: artifact validation failed
+       build kit ./badfield: exit status 1 #1 transferring dockerfile: 114B done #1 DONE 0.0s  #2 resolve image config for docker-image://docker.io/docker/sandbox-kit:3 #2 DONE 0.2s  #3 docker-image://docker.io/docker/sandbox-kit:3@sha256:fcd2684c83ae7b17dd4b757d8ff1ab207908453cd457e013c21cc574fd6e20cd #3 resolve docker.io/docker/sandbox-kit:3@sha256:fcd2684c83ae7b17dd4b757d8ff1ab207908453cd457e013c21cc574fd6e20cd 0.0s done #3 CACHED  #4 [internal] load kit source kit.yaml · sandbox-kit 3.0.0-m.14 (7c8b7cd5) #4 transferring dockerfile: 114B done #4 DONE 0.0s ERROR: failed to build: failed to solve: decode kit descriptor: yaml: unmarshal errors:   line 4: field dispalyName not found in type spec.Descriptor
