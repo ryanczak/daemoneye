@@ -1,7 +1,7 @@
 # Phase 05 — sbx-extras: no dynamic MCP in daemon sandboxes, and `sbx diagnose` in doctor
 
 **Milestone:** M45 — sbx support
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-04
 **Depends on:** phase 04d (done)
 **Estimated diff:** about +300 lines (plus about 120 moved)
@@ -301,3 +301,134 @@ failing_checks` (WARN, detail contains `Daemon: not reachable`, not
 FAIL), `diagnose_row_ok_when_nothing_fails` (OK, `16 pass`),
 `diagnose_row_disabled_and_unchecked`, and `doctor_orders_the_checks`
 (`sbx diagnose` right after `sandbox`).
+
+### Update — 2026-12-04 13:23 (complete, server-authored)
+
+**Summary:** **Summary + Notes for review**
+
+Both halves of phase 05 are in. `create_args` now passes `--static-mcp none` in the `CreateShape::Local` arm only (right after `--cpus <c>`); cloud creates carry no `--static-mcp`, and the existing cloud argv pins are untouched. Doctor gained a `sbx diagnose` row, placed right after `sandbox`, driven by a new child module `src/cli/doctor_diagnose.rs` (`diagnose_args()`, pure `parse_diagnose` over the two v0.55.0 captures via `include_str!`, exit-code-agnostic parsing, never FAIL); `gather()` runs it once through the same preflight runner whenever the sandbox is enabled, whatever preflight concluded, into a new `DoctorInputs.sandbox_diagnose` field — no call when the sandbox is disabled. The three local argv pins moved unchanged (plus the two new words) into `src/daemon/executor/sbx_create_tests.rs`, registered with `#[path]` like `sbx_tests.rs`; their greps read 0 / 3 as pinned. All four gates ran clean and pasted verbatim into an `(evidence)` entry; status left at `in-progress` with no `(complete)` entry, per the contract.
+
+**Notes for review:** (1) The hygiene allowlist edit is a *lowering*, not a raise: `test src/daemon/executor/sbx_tests.rs` 2169 → 2054 (the pins left), and `src/shell/sbx.rs` stays at its 953 entry — the two new words pushed it to 958, so I shortened the module header and create doc prose back to 952; the spec said "never add a line" and I did not. (2) The moved pins needed `profile()` reachable from the sibling test module, so it is `pub(crate)` in `sbx_tests.rs` and re-wrapped in the new file — the only change to a moved test beyond the two words. (3) One pre-existing `sbx_tests.rs` test (`create_args_puts_the_daemoneye_mixin_first_and_the_workload_last`) pinned flag *indices*, so its two index constants moved by 2 with its message updated — that is the "any other test that pins a full local create argv" clause, two words of positioning and nothing else. (4) A helper `fix()` on `DiagnoseReport` supplies the first non-empty failing check's hint or `run sbx diagnose`, matching the Spec. The architect's live checks (daemon create with `sbx inspect --json` showing `"mcp_mode": "static"`, `daemoneye doctor` against a throwaway HOME with the daemon stopped then running) remain for review as scheduled.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+lines ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.01s
+
+test connects_and_lists_every_tool_across_pages ... ok
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.88s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-dc490892eb92d5f9)
+kill: (1304116): No such process
+kill: (-1304819): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-96d707f5d3f8bb6b)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-41ec706d213539e4)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-838f18fcd473bd94)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-eca31f1ebff2f6b3)
+     Running tests/integration.rs (target/debug/deps/integration-3743a730da989c5b)
+     Running tests/isolation.rs (target/debug/deps/isolation-7dfe5c9da22a3412)
+     Running tests/layering.rs (target/debug/deps/layering-d721dfcb6f558b3f)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-b38aa839a803faed)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-86db8020daf2b809)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-b8d0911c6e429df6)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-105596a27d3aac73)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-2ba2559a858c818f)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +6 -3
+- `docs/dev/milestones/M45-sbx/README.md` — +1 -1
+- `docs/dev/milestones/M45-sbx/phase-05-sbx-extras.md` — +98 -1
+- `src/cli/doctor.rs` — +14 -0
+- `src/cli/doctor_diagnose.rs` — +267 -0
+- `src/daemon/executor/sbx.rs` — +4 -0
+- `src/daemon/executor/sbx_create_tests.rs` — +174 -0
+- `src/daemon/executor/sbx_tests.rs` — +5 -120
+- `src/shell/sbx.rs` — +5 -6
+- `tests/hygiene_allowlist.txt` — +4 -1
+- `/tmp/hgx/Cargo.toml` — +9 -0
+
+**Commit:** 877bedf8a32e690791aac11ede891d87806c434d
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
