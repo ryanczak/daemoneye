@@ -1,6 +1,7 @@
 use super::*;
 use crate::config::SandboxProfile;
 use crate::shell::sbx;
+use crate::shell::sbx::CreateShape;
 
 const RUNNING_JSON: &str =
     include_str!("../../../tests/fixtures/sbx/v0.54.1/daemon-status-running.json");
@@ -311,6 +312,35 @@ fn is_daemon_sandbox_matches_only_daemon_prefixes() {
 }
 
 #[test]
+fn cloud_names_are_daemon_sandboxes_and_only_they_are_cloud() {
+    assert_eq!(sandbox_name(SandboxKind::CloudGhost, "r1"), "de-cloud-r1");
+    assert_eq!(
+        sandbox_name(SandboxKind::CloudGhost, "Run_7.x/y z"),
+        "de-cloud-run-7-x-y-z",
+        "the cloud id sanitises and caps like the others"
+    );
+    let id = "a".repeat(100);
+    let name = sandbox_name(SandboxKind::CloudGhost, &id);
+    assert_eq!(name.len(), 63);
+    assert!(name.starts_with("de-cloud-"));
+
+    assert!(is_daemon_sandbox("de-cloud-r1"));
+    assert!(is_cloud_sandbox("de-cloud-r1"));
+    for name in ["de-ghost-r1", "de-chat-s1", "de-cloud-r1"] {
+        assert!(is_daemon_sandbox(name), "`{name}` is a daemon sandbox");
+    }
+    for name in [
+        "de-ghost-r1",
+        "de-chat-s1",
+        "de-cloudx",
+        "cloud-x",
+        "my-de-cloud-x",
+    ] {
+        assert!(!is_cloud_sandbox(name), "`{name}` is not a cloud name");
+    }
+}
+
+#[test]
 fn network_plan_none_ignores_lists() {
     let p = profile("none", &["a.example"], &["b.example"]);
     assert_eq!(network_plan(&p), Ok(NetworkPlan::None));
@@ -343,11 +373,13 @@ fn create_args_none_denies_everything() {
         create_args(
             "de-ghost-r1",
             &NetworkPlan::None,
-            "1g",
-            2.0,
+            &CreateShape::Local {
+                memory: "1g".to_string(),
+                cpus: 2.0
+            },
             "shell",
             &["daemoneye".to_string()],
-            &Default::default()
+            &Default::default(),
         ),
         vec![
             "create",
@@ -378,8 +410,10 @@ fn create_args_proxy_lists_each_deny_and_no_allow() {
     let argv = create_args(
         "n",
         &plan,
-        "1g",
-        2.0,
+        &CreateShape::Local {
+            memory: "1g".to_string(),
+            cpus: 2.0,
+        },
         "shell",
         &["daemoneye".to_string()],
         &Default::default(),
@@ -418,8 +452,10 @@ fn create_args_proxy_with_no_deny_has_no_deny_flag() {
     let argv = create_args(
         "n",
         &plan,
-        "1g",
-        2.0,
+        &CreateShape::Local {
+            memory: "1g".to_string(),
+            cpus: 2.0,
+        },
         "shell",
         &["daemoneye".to_string()],
         &Default::default(),
@@ -440,8 +476,10 @@ fn create_args_always_pulls_missing_and_ends_with_shell() {
         let argv = create_args(
             "n",
             plan,
-            "2g",
-            4.0,
+            &CreateShape::Local {
+                memory: "1g".to_string(),
+                cpus: 2.0,
+            },
             "shell",
             &["daemoneye".to_string()],
             &Default::default(),
@@ -466,8 +504,10 @@ fn create_args_renders_cpus_as_an_integer() {
         let argv = create_args(
             "n",
             &plan,
-            "1g",
-            cpus,
+            &CreateShape::Local {
+                memory: "1g".to_string(),
+                cpus,
+            },
             "shell",
             &["daemoneye".to_string()],
             &Default::default(),
@@ -483,8 +523,10 @@ fn create_args_puts_the_daemoneye_mixin_first_and_the_workload_last() {
     let argv = create_args(
         "de-ghost-r1",
         &NetworkPlan::None,
-        "1g",
-        2.0,
+        &CreateShape::Local {
+            memory: "1g".to_string(),
+            cpus: 2.0,
+        },
         "shell",
         &[
             "/tmp/kits/daemoneye".to_string(),
@@ -532,8 +574,10 @@ fn create_args_qualifies_kit_args_by_kit_name() {
     let argv = create_args(
         "n",
         &NetworkPlan::None,
-        "1g",
-        2.0,
+        &CreateShape::Local {
+            memory: "1g".to_string(),
+            cpus: 2.0,
+        },
         "shell",
         &["/tmp/kits/daemoneye".to_string()],
         &args,
@@ -591,8 +635,10 @@ fn create_args_suppress_progress_without_q() {
     let argv = create_args(
         "n",
         &NetworkPlan::None,
-        "1g",
-        2.0,
+        &CreateShape::Local {
+            memory: "1g".to_string(),
+            cpus: 2.0,
+        },
         "shell",
         &["daemoneye".to_string()],
         &Default::default(),
@@ -658,7 +704,8 @@ fn parse_ls_json_reads_the_captured_v0_54_1_list() {
         listed[0],
         SandboxInfo {
             name: "de-probe-m45".into(),
-            status: "running".into()
+            status: "running".into(),
+            id: Some("fb811574-b433-427f-b1ee-c65a0615a14d".into()),
         }
     );
 }
@@ -687,14 +734,16 @@ fn parse_ls_json_reads_the_measured_shape() {
         listed[0],
         SandboxInfo {
             name: "a".into(),
-            status: "running".into()
+            status: "running".into(),
+            id: Some("id-a".into()),
         }
     );
     assert_eq!(
         listed[1],
         SandboxInfo {
             name: "b".into(),
-            status: "exited".into()
+            status: "exited".into(),
+            id: Some("id-b".into()),
         }
     );
 }
@@ -717,18 +766,22 @@ fn stale_daemon_sandboxes_skips_live_and_foreign() {
         SandboxInfo {
             name: "de-ghost-a".into(),
             status: "running".into(),
+            id: None,
         },
         SandboxInfo {
             name: "de-ghost-b".into(),
             status: "running".into(),
+            id: None,
         },
         SandboxInfo {
             name: "de-probe-a".into(),
             status: "running".into(),
+            id: None,
         },
         SandboxInfo {
             name: "claude-x".into(),
             status: "running".into(),
+            id: None,
         },
     ];
     let live = vec!["de-ghost-b".to_string()];
@@ -1535,4 +1588,582 @@ fn egress_event_carries_the_sandbox_and_hosts() {
     assert_eq!(event["allowed"][0]["host"], "github.com:443");
     assert_eq!(event["allowed"][0]["count_since"], 1);
     assert_eq!(event["blocked"].as_array().map(Vec::len), Some(1));
+}
+
+#[test]
+fn cloud_name_puts_cloud_first_on_every_sandbox_builder() {
+    let cloud_name = sandbox_name(SandboxKind::CloudGhost, "r1");
+    let local_name = sandbox_name(SandboxKind::Ghost, "r1");
+    assert_eq!(cloud_name, "de-cloud-r1");
+
+    let cloud_argv = create_args(
+        &cloud_name,
+        &NetworkPlan::None,
+        &CreateShape::Cloud(CloudPlan {
+            ttl: "1h".to_string(),
+            cpus: "2".to_string(),
+            memory: "4g".to_string(),
+        }),
+        "shell",
+        &["daemoneye".to_string()],
+        &Default::default(),
+    );
+    assert_eq!(cloud_argv.first().map(String::as_str), Some("--cloud"));
+    for built in [
+        exec_args(&cloud_name, &["sh", "-c", "exit 7"]),
+        shell_exec_args(&cloud_name, None),
+        shell_exec_args(&cloud_name, Some("/w")),
+        tagged_shell_exec_args(&cloud_name, "s3"),
+        stage_cp_args("/h/s.sh", &cloud_name, "s.sh"),
+        policy_log_args(&cloud_name),
+        policy_allow_args(&cloud_name, "api.github.com"),
+        vm_signal_args(&cloud_name, "s3", VmOp::Stop),
+    ] {
+        assert_eq!(
+            built.first().map(String::as_str),
+            Some("--cloud"),
+            "{built:?} must carry --cloud first for {cloud_name}"
+        );
+    }
+
+    // The same builders on a de-ghost-* name are unchanged: no --cloud, and
+    // the local argv is what it was before this phase.
+    assert_eq!(
+        exec_args(&local_name, &["sh", "-c", "exit 7"]),
+        vec!["exec", "de-ghost-r1", "sh", "-c", "exit 7"]
+    );
+    assert_eq!(
+        shell_exec_args(&local_name, None),
+        vec!["exec", "-it", "de-ghost-r1", "bash"]
+    );
+    assert_eq!(
+        tagged_shell_exec_args(&local_name, "s3"),
+        vec!["exec", "-it", "-e", "DE_SHELL=s3", "de-ghost-r1", "bash"]
+    );
+    assert_eq!(
+        stage_cp_args("/h/s.sh", &local_name, "s.sh"),
+        vec!["cp", "/h/s.sh", "de-ghost-r1:/de/scripts/s.sh"]
+    );
+    assert_eq!(
+        policy_log_args(&local_name),
+        vec!["policy", "log", "de-ghost-r1", "--json"]
+    );
+    assert_eq!(
+        policy_allow_args(&local_name, "api.github.com"),
+        vec![
+            "policy",
+            "allow",
+            "network",
+            "--sandbox",
+            "de-ghost-r1",
+            "api.github.com"
+        ]
+    );
+    assert_eq!(
+        vm_signal_args(&local_name, "s3", VmOp::Stop)
+            .first()
+            .map(String::as_str),
+        Some("exec")
+    );
+    assert_eq!(
+        sbx::cloud_ls_args(),
+        vec!["--cloud", "ls", "--json"],
+        "the cloud ls twin"
+    );
+}
+
+#[test]
+fn cloud_secret_builders_put_cloud_before_no_input() {
+    let cloud_name = sandbox_name(SandboxKind::CloudGhost, "s");
+    let secret = crate::config::SandboxSecret {
+        service: Some("github".to_string()),
+        ..Default::default()
+    };
+    let (set_args, stdin) = secret_set_args(&cloud_name, &secret);
+    assert_eq!(
+        set_args[..2],
+        ["--cloud".to_string(), "--no-input".to_string()],
+        "--cloud before --no-input: {set_args:?}"
+    );
+    assert!(stdin);
+
+    assert_eq!(
+        sbx::cloud_secret_ls_all_args(),
+        vec!["--cloud", "secret", "ls", "--json"]
+    );
+    assert_eq!(
+        sbx::cloud_secret_ls_global_args(),
+        vec!["--cloud", "secret", "ls", "-g", "--json"]
+    );
+
+    // The local builders are unchanged.
+    let local_name = sandbox_name(SandboxKind::Ghost, "s");
+    let (local_args, _) = secret_set_args(&local_name, &secret);
+    assert_eq!(
+        local_args.first().map(String::as_str),
+        Some("--no-input"),
+        "a local set starts with --no-input, as before: {local_args:?}"
+    );
+}
+
+#[test]
+fn rm_and_stop_args_take_cloud_for_cloud_names() {
+    let cloud = vec![sandbox_name(SandboxKind::CloudGhost, "r1")];
+    assert_eq!(stop_args(&cloud), vec!["--cloud", "stop", "de-cloud-r1"]);
+    assert_eq!(rm_args(&cloud), vec!["--cloud", "rm", "-f", "de-cloud-r1"]);
+    let many = vec![
+        sandbox_name(SandboxKind::CloudGhost, "r1"),
+        sandbox_name(SandboxKind::CloudGhost, "r2"),
+    ];
+    assert_eq!(
+        stop_args(&many),
+        vec!["--cloud", "stop", "de-cloud-r1", "de-cloud-r2"]
+    );
+    assert_eq!(
+        rm_args(&many),
+        vec!["--cloud", "rm", "-f", "de-cloud-r1", "de-cloud-r2"]
+    );
+
+    // Local names are unchanged.
+    let local = vec!["de-ghost-r1".to_string(), "de-chat-s1".to_string()];
+    assert_eq!(stop_args(&local), vec!["stop", "de-ghost-r1", "de-chat-s1"]);
+    assert_eq!(
+        rm_args(&local),
+        vec!["rm", "-f", "de-ghost-r1", "de-chat-s1"]
+    );
+}
+
+#[test]
+fn cloud_create_carries_ttl_on_timeout_delete_and_a_shape() {
+    let mut cloud = profile("none", &[], &[]);
+    cloud.location = "cloud".to_string();
+    let plan = sbx::cloud_plan(&cloud)
+        .expect("a good cloud profile plans")
+        .expect("…with a plan");
+    let name = sandbox_name(SandboxKind::CloudGhost, "r1");
+    let argv = create_args(
+        &name,
+        &NetworkPlan::None,
+        &CreateShape::Cloud(plan),
+        "shell",
+        &["daemoneye".to_string()],
+        &Default::default(),
+    );
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    assert_eq!(
+        refs,
+        vec![
+            "--cloud",
+            "create",
+            "--name",
+            "de-cloud-r1",
+            "--no-progress",
+            "--ttl",
+            "1h",
+            "--on-timeout",
+            "delete",
+            "--cpus",
+            "2",
+            "--memory",
+            "4g",
+            "--kit",
+            "daemoneye",
+            "--deny-network",
+            "**",
+            "shell",
+        ],
+        "the cloud create carries the ttl, the delete-on-timeout, the small shape, no --pull"
+    );
+}
+
+#[test]
+fn cloud_create_puts_allow_hosts_on_create() {
+    let mut proxy = profile("proxy", &["a.example", "b.example"], &["c.example"]);
+    proxy.location = "cloud".to_string();
+    let plan = sbx::cloud_plan(&proxy)
+        .expect("a good cloud profile plans")
+        .expect("…with a plan");
+    let name = sandbox_name(SandboxKind::CloudGhost, "r1");
+    let argv = create_args(
+        &name,
+        &sbx::network_plan(&proxy).expect("proxy is a known mode"),
+        &CreateShape::Cloud(plan),
+        "shell",
+        &["daemoneye".to_string()],
+        &Default::default(),
+    );
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    assert!(
+        !refs.contains(&"policy"),
+        "a cloud create needs no post-create policy call: {refs:?}"
+    );
+    let allow_pos = argv
+        .iter()
+        .position(|a| a == "--allow-network")
+        .expect("allow hosts go on the create");
+    assert_eq!(
+        &refs[allow_pos..allow_pos + 4],
+        &[
+            "--allow-network",
+            "a.example",
+            "--allow-network",
+            "b.example"
+        ],
+        "one --allow-network per host: {refs:?}"
+    );
+    assert_eq!(
+        argv.iter()
+            .filter(|a| a.as_str() == "--deny-network")
+            .count(),
+        1,
+        "deny stays --deny-network: {refs:?}"
+    );
+    assert_eq!(
+        argv.iter()
+            .rev()
+            .take(3)
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        vec!["shell", "b.example", "--allow-network"],
+        "the workload is last, after the deny and allow flags"
+    );
+
+    let argv = create_args(
+        &name,
+        &NetworkPlan::None,
+        &CreateShape::Cloud(CloudPlan {
+            ttl: "1h".to_string(),
+            cpus: "2".to_string(),
+            memory: "4g".to_string(),
+        }),
+        "shell",
+        &["daemoneye".to_string()],
+        &Default::default(),
+    );
+    assert!(
+        argv.contains(&"--deny-network".to_string()) && argv.contains(&"**".to_string()),
+        "`none` stays --deny-network **: {argv:?}"
+    );
+    assert!(!argv.contains(&"--allow-network".to_string()));
+}
+
+#[test]
+fn local_create_argv_is_unchanged() {
+    let profile = profile("proxy", &["a.example"], &["c.example"]);
+    let plan = sbx::network_plan(&profile).expect("proxy is a known mode");
+    let argv = create_args(
+        "de-ghost-r1",
+        &plan,
+        &CreateShape::Local {
+            memory: "1g".to_string(),
+            cpus: 2.0,
+        },
+        "shell",
+        &["daemoneye".to_string()],
+        &Default::default(),
+    );
+    assert_eq!(
+        argv,
+        vec![
+            "create",
+            "--name",
+            "de-ghost-r1",
+            "--no-progress",
+            "--pull",
+            "missing",
+            "--memory",
+            "1g",
+            "--cpus",
+            "2",
+            "--kit",
+            "daemoneye",
+            "--deny-network",
+            "c.example",
+            "shell",
+        ],
+        "a local proxy create is byte for byte what it was before this phase; its allow \
+         hosts still go through policy_allow_args after create"
+    );
+}
+
+#[test]
+fn cloud_plan_refuses_bad_location_ttl_and_size() {
+    let mut p = profile("none", &[], &[]);
+    p.location = "cloud".to_string();
+    p.ttl = "30m".to_string();
+    p.cloud_size = "small".to_string();
+    let plan = sbx::cloud_plan(&p).expect("a good cloud profile plans");
+    assert_eq!(
+        plan,
+        Some(CloudPlan {
+            ttl: "30m".to_string(),
+            cpus: "2".to_string(),
+            memory: "4g".to_string()
+        })
+    );
+
+    for ttl in ["2H", "1h30m"] {
+        p.ttl = ttl.to_string();
+        assert!(
+            sbx::cloud_plan(&p).is_ok(),
+            "`{ttl}` is an accepted ttl shape (case-insensitive units)"
+        );
+    }
+    for ttl in ["none", "", "0", "1d", "h1", "1h30"] {
+        p.ttl = ttl.to_string();
+        let err = sbx::cloud_plan(&p).expect_err("`{ttl}` is refused");
+        assert!(err.contains("ttl"), "`{err}` names the bad key");
+    }
+
+    p.ttl = "1h".to_string();
+    for size in ["micro", "small", "medium", "large", "xl"] {
+        p.cloud_size = size.to_string();
+        assert!(sbx::cloud_plan(&p).is_ok(), "`{size}` is a billable shape");
+    }
+    p.cloud_size = "huge".to_string();
+    let err = sbx::cloud_plan(&p).expect_err("an unknown shape is refused");
+    assert!(err.contains("cloud_size"), "`{err}` names the bad key");
+
+    p.location = "orbital".to_string();
+    let err = sbx::cloud_plan(&p).expect_err("an unknown location is refused");
+    assert!(err.contains("location"), "`{err}` names the bad key");
+}
+
+#[test]
+fn command_timeout_reads_past_cloud() {
+    let cloud_create = vec![
+        "--cloud".to_string(),
+        "create".to_string(),
+        "--name".to_string(),
+        "de-cloud-r1".to_string(),
+    ];
+    assert_eq!(
+        sbx::command_timeout(&cloud_create),
+        std::time::Duration::from_secs(600),
+        "a cloud create gets the create bound"
+    );
+    let cloud_exec = vec![
+        "--cloud".to_string(),
+        "--no-input".to_string(),
+        "secret".to_string(),
+        "ls".to_string(),
+    ];
+    assert_eq!(
+        sbx::command_timeout(&cloud_exec),
+        std::time::Duration::from_secs(10),
+        "a cloud non-create keeps the 10 s bound"
+    );
+}
+
+#[test]
+fn sbx_target_from_host_reads_a_cloud_tagged_shell() {
+    let cloud_name = sandbox_name(SandboxKind::CloudGhost, "r1");
+    let args = tagged_shell_exec_args(&cloud_name, "s3");
+    assert_eq!(
+        args.first().map(String::as_str),
+        Some("--cloud"),
+        "the builder emits the cloud form"
+    );
+    assert_eq!(
+        sbx_target_from_host("/usr/bin/sbx", &args),
+        Some(SbxTarget {
+            sandbox: cloud_name.clone(),
+            tag: "s3".to_string()
+        })
+    );
+
+    // A `--cloud` anywhere else, or doubled, is refused.
+    let mut doubled = vec!["--cloud".to_string()];
+    doubled.extend(args.iter().cloned());
+    assert_eq!(
+        sbx_target_from_host("sbx", &doubled),
+        None,
+        "a doubled --cloud is not a shape we act on"
+    );
+    let mut misplaced = args.clone();
+    misplaced.insert(2, "--cloud".to_string());
+    assert_eq!(
+        sbx_target_from_host("sbx", &misplaced),
+        None,
+        "a --cloud after exec is refused"
+    );
+    // A cloud-prefixed argv naming a local sandbox is refused too.
+    let mut local_prefixed = vec!["--cloud".to_string()];
+    local_prefixed.extend(tagged_shell_exec_args("de-ghost-r1", "s3"));
+    assert_eq!(
+        sbx_target_from_host("sbx", &local_prefixed),
+        None,
+        "--cloud exec de-ghost-r1 is not a real shape"
+    );
+}
+
+#[test]
+fn parse_ls_json_reads_the_cloud_id() {
+    let listed = parse_ls_json(include_str!(
+        "../../../tests/fixtures/sbx/v0.55.0/cloud-ls-one.json"
+    ))
+    .expect("the cloud row parses");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].name, "de-probe-m45c");
+    assert_eq!(
+        listed[0].id.as_deref(),
+        Some("sbx_001m8z38c3dd5tbxvxpzhmrshw2"),
+        "the cloud row's sbx_… id is read"
+    );
+}
+
+#[test]
+fn parse_secret_ls_reads_the_cloud_shape() {
+    let stored = parse_secret_ls(include_str!(
+        "../../../tests/fixtures/sbx/v0.55.0/cloud-secret-ls-sandbox.json"
+    ))
+    .expect("the cloud custom capture parses");
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].scope, "de-probe-c4");
+    match &stored[0].kind {
+        StoredKind::Custom {
+            env,
+            targets,
+            placeholder,
+            name,
+        } => {
+            assert_eq!(env, "DE_TEST_KEY");
+            assert_eq!(targets, &vec!["api.example.com".to_string()]);
+            assert_eq!(placeholder, "sbx-cs-KKgIZVmy2HW5BmwC");
+            assert_eq!(name.as_deref(), Some("api-example-com"));
+        }
+        other => panic!("a custom entry, got {other:?}"),
+    }
+
+    let service = parse_secret_ls(include_str!(
+        "../../../tests/fixtures/sbx/v0.55.0/cloud-secret-ls-service.json"
+    ))
+    .expect("the cloud service capture parses");
+    assert_eq!(
+        service[0].kind,
+        StoredKind::Service {
+            name: "github".to_string()
+        },
+        "secret_type token is a service secret"
+    );
+
+    let empty = parse_secret_ls(include_str!(
+        "../../../tests/fixtures/sbx/v0.55.0/cloud-secret-ls-global.json"
+    ))
+    .expect("the empty cloud capture parses");
+    assert!(empty.is_empty(), "an empty cloud listing is an empty list");
+}
+
+#[test]
+fn parse_secret_ls_local_shape_is_unchanged() {
+    let stored = parse_secret_ls(include_str!(
+        "../../../tests/fixtures/sbx/v0.55.0/secret-ls-sandbox.json"
+    ))
+    .expect("the local capture parses");
+    assert_eq!(stored.len(), 2);
+    assert_eq!(
+        stored[0].kind,
+        StoredKind::Service {
+            name: "github".to_string()
+        }
+    );
+    match &stored[1].kind {
+        StoredKind::Custom {
+            env,
+            targets,
+            placeholder,
+            name,
+        } => {
+            assert_eq!(env, "DE_TEST_KEY");
+            assert_eq!(targets, &vec!["api.example.com".to_string()]);
+            assert_eq!(placeholder, "sbx-cs-JVVBy80kcXS6JzhC");
+            assert_eq!(name, &None, "a local listing has no listed name");
+        }
+        other => panic!("a custom entry, got {other:?}"),
+    }
+}
+
+#[test]
+fn cloud_secret_rm_uses_the_name_never_the_placeholder() {
+    let cloud_name = sandbox_name(SandboxKind::CloudGhost, "r1");
+    let service = StoredSecret {
+        scope: cloud_name.clone(),
+        kind: StoredKind::Service {
+            name: "github".to_string(),
+        },
+    };
+    assert_eq!(
+        sbx::secret_rm_args(&cloud_name, &service),
+        Some(vec![
+            "--cloud".to_string(),
+            "--no-input".to_string(),
+            "secret".to_string(),
+            "rm".to_string(),
+            "github".to_string(),
+            "--sandbox".to_string(),
+            cloud_name.clone(),
+            "-f".to_string(),
+        ]),
+        "a cloud service secret is removed by name"
+    );
+
+    let custom = StoredSecret {
+        scope: cloud_name.clone(),
+        kind: StoredKind::Custom {
+            env: "DE_TEST_KEY".to_string(),
+            targets: vec!["api.example.com".to_string()],
+            placeholder: "sbx-cs-KKgIZVmy2HW5BmwC".to_string(),
+            name: Some("api-example-com".to_string()),
+        },
+    };
+    let argv = sbx::secret_rm_args(&cloud_name, &custom).expect("a named custom removes");
+    assert!(
+        !argv.contains(&"--placeholder".to_string()),
+        "--placeholder is refused in cloud: {argv:?}"
+    );
+    assert_eq!(
+        argv,
+        vec![
+            "--cloud".to_string(),
+            "--no-input".to_string(),
+            "secret".to_string(),
+            "rm".to_string(),
+            "api-example-com".to_string(),
+            "--sandbox".to_string(),
+            cloud_name.clone(),
+            "-f".to_string(),
+        ]
+    );
+
+    let nameless = StoredSecret {
+        scope: cloud_name.clone(),
+        kind: StoredKind::Custom {
+            env: "DE_TEST_KEY".to_string(),
+            targets: vec!["api.example.com".to_string()],
+            placeholder: "sbx-cs-KKgIZVmy2HW5BmwC".to_string(),
+            name: None,
+        },
+    };
+    assert_eq!(
+        sbx::secret_rm_args(&cloud_name, &nameless),
+        None,
+        "a cloud custom secret with no listed name cannot be removed by name"
+    );
+
+    // The local form is unchanged: --placeholder, no --cloud.
+    let local = "de-ghost-r1".to_string();
+    let argv = sbx::secret_rm_args(&local, &custom).expect("a local custom removes");
+    assert_eq!(
+        argv,
+        vec![
+            "--no-input".to_string(),
+            "secret".to_string(),
+            "rm".to_string(),
+            "--placeholder".to_string(),
+            "sbx-cs-KKgIZVmy2HW5BmwC".to_string(),
+            "--sandbox".to_string(),
+            local,
+            "-f".to_string(),
+        ]
+    );
 }

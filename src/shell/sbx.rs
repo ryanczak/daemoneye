@@ -11,8 +11,9 @@ pub use super::sbx_kit::{
     KitValidation, error_summary, kit_validate_args, missing_arg_value, parse_kit_validate,
 };
 pub use super::sbx_secret::{
-    StoredKind, StoredSecret, parse_secret_ls, secret_ls_all_args, secret_ls_args,
-    secret_ls_global_args, secret_rm_args, secret_set_args,
+    StoredKind, StoredSecret, cloud_secret_ls_all_args, cloud_secret_ls_global_args,
+    parse_secret_ls, secret_ls_all_args, secret_ls_args, secret_ls_global_args, secret_rm_args,
+    secret_set_args,
 };
 
 /// Which daemon-owned sandbox a name refers to.
@@ -20,10 +21,12 @@ pub use super::sbx_secret::{
 pub enum SandboxKind {
     Ghost,
     Chat,
+    CloudGhost,
 }
 
 const GHOST_PREFIX: &str = "de-ghost-";
 const CHAT_PREFIX: &str = "de-chat-";
+const CLOUD_GHOST_PREFIX: &str = "de-cloud-";
 /// sbx rejects names longer than 63 characters.
 const MAX_NAME_LEN: usize = 63;
 
@@ -35,6 +38,7 @@ pub fn sandbox_name(kind: SandboxKind, id: &str) -> String {
     let prefix = match kind {
         SandboxKind::Ghost => GHOST_PREFIX,
         SandboxKind::Chat => CHAT_PREFIX,
+        SandboxKind::CloudGhost => CLOUD_GHOST_PREFIX,
     };
     let mut sanitized = String::with_capacity(id.len());
     for c in id.chars() {
@@ -57,7 +61,15 @@ pub fn sandbox_name(kind: SandboxKind, id: &str) -> String {
 /// deletes whatever this matches, so it must never match an operator's
 /// sandbox: no prefix, no substring, no case-insensitive or truncated hit.
 pub fn is_daemon_sandbox(name: &str) -> bool {
-    name.starts_with(GHOST_PREFIX) || name.starts_with(CHAT_PREFIX)
+    name.starts_with(GHOST_PREFIX)
+        || name.starts_with(CHAT_PREFIX)
+        || name.starts_with(CLOUD_GHOST_PREFIX)
+}
+
+/// True only for `de-cloud-*` names — a daemon-minted cloud sandbox. False
+/// for `de-cloudx` (no dash), `cloud-x` and any embedded `de-cloud-`.
+pub fn is_cloud_sandbox(name: &str) -> bool {
+    name.starts_with(CLOUD_GHOST_PREFIX)
 }
 
 /// How the sandbox may reach the network. `None` denies all egress with
@@ -97,6 +109,90 @@ fn trimmed_list(entries: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// The billable cloud shapes sbx's `--cpus`/`--memory` pair accepts. Defined
+/// once: the create builder and the config warnings both read it.
+pub const CLOUD_SHAPES: &[(&str, &str, &str)] = &[
+    ("micro", "1", "2g"),
+    ("small", "2", "4g"),
+    ("medium", "4", "8g"),
+    ("large", "8", "16g"),
+    ("xl", "16", "32g"),
+];
+
+/// The create-time shape of a cloud sandbox: the profile's `ttl` and the
+/// `--cpus` / `--memory` its `cloud_size` names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloudPlan {
+    pub ttl: String,
+    pub cpus: String,
+    pub memory: String,
+}
+
+/// `<digits><h|m|s>` groups, one or more, case-insensitive units — the ttl
+/// shapes sbx accepts that carry a deadline. `none` is a valid sbx value but
+/// means no deadline, so the daemon refuses it.
+pub fn ttl_has_deadline(ttl: &str) -> bool {
+    if ttl.is_empty() {
+        return false;
+    }
+    let mut digits = 0usize;
+    let mut ok = true;
+    for b in ttl.as_bytes() {
+        if b.is_ascii_digit() {
+            digits += 1;
+        } else if matches!(b, b'h' | b'm' | b's' | b'H' | b'M' | b'S') {
+            if digits == 0 {
+                ok = false;
+            }
+            digits = 0;
+        } else {
+            return false;
+        }
+    }
+    // The string must end on a unit, so the last group carried digits.
+    ok && digits == 0
+}
+
+/// Map a config profile onto the cloud create plan: `Ok(None)` for a local
+/// profile, `Ok(Some(plan))` for a cloud one, `Err(reason)` naming the bad
+/// key. The same three rules [`crate::config::SandboxConfig::warnings`]
+/// applies, so a create the config only warned about can be refused. A local
+/// profile's `ttl` and `cloud_size` are unused and never checked.
+pub fn cloud_plan(profile: &crate::config::SandboxProfile) -> Result<Option<CloudPlan>, String> {
+    match profile.location.as_str() {
+        "local" => Ok(None),
+        "cloud" => {
+            if !ttl_has_deadline(&profile.ttl) {
+                return Err(format!(
+                    "sandbox profile ttl = {:?} is invalid — expected one or more \
+                     <digits><h|m|s> groups such as \"30m\" or \"1h30m\" (never \"none\": \
+                     a cloud sandbox with no deadline outlives the daemon)",
+                    profile.ttl
+                ));
+            }
+            let Some((_, cpus, memory)) = CLOUD_SHAPES
+                .iter()
+                .find(|(name, _, _)| *name == profile.cloud_size)
+            else {
+                let names: Vec<&str> = CLOUD_SHAPES.iter().map(|(n, _, _)| *n).collect();
+                return Err(format!(
+                    "sandbox profile cloud_size = {:?} is invalid — expected one of {}",
+                    profile.cloud_size,
+                    names.join(", ")
+                ));
+            };
+            Ok(Some(CloudPlan {
+                ttl: profile.ttl.clone(),
+                cpus: (*cpus).to_string(),
+                memory: (*memory).to_string(),
+            }))
+        }
+        other => Err(format!(
+            "sandbox profile location = {other:?} is invalid — expected \"local\" or \"cloud\""
+        )),
+    }
+}
+
 /// Render `cpus` as the integer string sbx's `--cpus` flag requires
 /// (decimals are rejected): ceil, clamped to at least 1, `NaN`/infinite → 1.
 fn cpus_arg(cpus: f64) -> String {
@@ -107,34 +203,95 @@ fn cpus_arg(cpus: f64) -> String {
     n.to_string()
 }
 
+/// The global flag a cloud-named argv carries first: `--cloud` when the
+/// name is a cloud sandbox, nothing for a local name.
+pub(crate) fn cloud_first(name: &str) -> Vec<String> {
+    if is_cloud_sandbox(name) {
+        vec!["--cloud".to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// The create-time shape a `create_args` call builds from: the config limits
+/// for a local sandbox, the cloud plan for a cloud one.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CreateShape {
+    Local { memory: String, cpus: f64 },
+    Cloud(CloudPlan),
+}
+
+impl CreateShape {
+    /// The shape from the config limits and a profile: a cloud plan when the
+    /// profile's `location = "cloud"`, the local limits otherwise. `Err`
+    /// names the bad profile key — the same reason `cloud_plan` returns.
+    pub fn from_profile(
+        memory: &str,
+        cpus: f64,
+        profile: &crate::config::SandboxProfile,
+    ) -> Result<CreateShape, String> {
+        match cloud_plan(profile)? {
+            Some(plan) => Ok(CreateShape::Cloud(plan)),
+            None => Ok(CreateShape::Local {
+                memory: memory.to_string(),
+                cpus,
+            }),
+        }
+    }
+}
+
 /// Argv for `sbx create` — the flags, then the `--kit` mixins, then the
 /// `--kit-arg` pairs, then the network flags, and the workload last (it is
 /// the positional argument). The daemon's `daemoneye` mixin is always first;
-/// a profile mixin that resolves to the same reference is skipped. Allow
-/// hosts are handled by later `policy_allow_args` calls, not by create flags.
+/// a profile mixin that resolves to the same reference is skipped. The shape
+/// decides local vs cloud: a local create pulls with the config limits and
+/// leaves allow hosts to later `policy_allow_args` calls; a cloud create
+/// carries `--ttl … --on-timeout delete`, the plan's billable shape and the
+/// allow hosts on the create itself (cloud has no post-create policy
+/// command). A cloud name with a local shape, or the reverse, is a caller bug.
 pub fn create_args(
     name: &str,
     plan: &NetworkPlan,
-    memory: &str,
-    cpus: f64,
+    shape: &CreateShape,
     workload: &str,
     mixins: &[String],
     kit_args: &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
 ) -> Vec<String> {
-    let mut argv = vec![
-        "create".to_string(),
-        "--name".to_string(),
-        name.to_string(),
-        "--no-progress".to_string(),
-        "--pull".to_string(),
-        // The OS keychain is usually locked, and `--pull always` fails on it;
-        // `missing` only reaches the registry when the image is absent.
-        "missing".to_string(),
-        "--memory".to_string(),
-        memory.to_string(),
-        "--cpus".to_string(),
-        cpus_arg(cpus),
-    ];
+    let is_cloud = is_cloud_sandbox(name);
+    debug_assert_eq!(
+        is_cloud,
+        matches!(shape, CreateShape::Cloud(_)),
+        "create_args: a cloud name needs the cloud shape and a local name the local shape"
+    );
+    let mut argv = cloud_first(name);
+    argv.extend(["create".to_string(), "--name".to_string(), name.to_string()]);
+    argv.push("--no-progress".to_string());
+    match shape {
+        CreateShape::Cloud(cloud) => {
+            argv.extend([
+                "--ttl".to_string(),
+                cloud.ttl.clone(),
+                "--on-timeout".to_string(),
+                "delete".to_string(),
+                "--cpus".to_string(),
+                cloud.cpus.clone(),
+                "--memory".to_string(),
+                cloud.memory.clone(),
+            ]);
+        }
+        CreateShape::Local { memory, cpus } => {
+            argv.extend([
+                "--pull".to_string(),
+                // The OS keychain is usually locked, and `--pull always` fails on it;
+                // `missing` only reaches the registry when the image is absent.
+                "missing".to_string(),
+                "--memory".to_string(),
+                (*memory).to_string(),
+                "--cpus".to_string(),
+                cpus_arg(*cpus),
+            ]);
+        }
+    }
     let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for reference in mixins {
         if !seen.insert(reference.as_str()) {
@@ -157,10 +314,16 @@ pub fn create_args(
             argv.push("--deny-network".to_string());
             argv.push("**".to_string());
         }
-        NetworkPlan::Proxy { deny, .. } => {
+        NetworkPlan::Proxy { allow, deny } => {
             for host in deny {
                 argv.push("--deny-network".to_string());
                 argv.push(host.clone());
+            }
+            if is_cloud {
+                for host in allow {
+                    argv.push("--allow-network".to_string());
+                    argv.push(host.clone());
+                }
             }
         }
     }
@@ -172,7 +335,10 @@ pub fn create_args(
 /// can pull a cold kit, which takes minutes; every other command is a
 /// quick probe or exec.
 pub fn command_timeout(args: &[String]) -> std::time::Duration {
-    if args.first().map(String::as_str) == Some("create") {
+    let verb = args
+        .iter()
+        .find(|a| a.as_str() != "--cloud" && a.as_str() != "--no-input");
+    if verb.map(String::as_str) == Some("create") {
         std::time::Duration::from_secs(600)
     } else {
         std::time::Duration::from_secs(10)
@@ -181,19 +347,22 @@ pub fn command_timeout(args: &[String]) -> std::time::Duration {
 
 /// Argv to allow `host` egress for one sandbox, after create.
 pub fn policy_allow_args(name: &str, host: &str) -> Vec<String> {
-    vec![
+    let mut argv = cloud_first(name);
+    argv.extend([
         "policy".to_string(),
         "allow".to_string(),
         "network".to_string(),
         "--sandbox".to_string(),
         name.to_string(),
         host.to_string(),
-    ]
+    ]);
+    argv
 }
 
 /// Argv for the interactive shell host: `sbx exec -it [-w <dir>] <n> bash`.
 pub fn shell_exec_args(name: &str, workdir: Option<&str>) -> Vec<String> {
-    let mut argv = vec!["exec".to_string(), "-it".to_string()];
+    let mut argv = cloud_first(name);
+    argv.extend(["exec".to_string(), "-it".to_string()]);
     if let Some(dir) = workdir {
         argv.push("-w".to_string());
         argv.push(dir.to_string());
@@ -207,14 +376,16 @@ pub fn shell_exec_args(name: &str, workdir: Option<&str>) -> Vec<String> {
 /// bash among the sandbox's other shells:
 /// `exec -it -e DE_SHELL=<tag> <name> bash`.
 pub fn tagged_shell_exec_args(name: &str, tag: &str) -> Vec<String> {
-    vec![
+    let mut argv = cloud_first(name);
+    argv.extend([
         "exec".to_string(),
         "-it".to_string(),
         "-e".to_string(),
         format!("DE_SHELL={tag}"),
         name.to_string(),
         "bash".to_string(),
-    ]
+    ]);
+    argv
 }
 
 /// The in-VM signal script, measured on sbx v0.46.0 (see the M26 README).
@@ -266,7 +437,8 @@ impl VmOp {
 
 /// `exec <sandbox> sh -c <VM_SIGNAL_SCRIPT> vmsig <tag> <OP>`.
 pub fn vm_signal_args(sandbox: &str, tag: &str, op: VmOp) -> Vec<String> {
-    vec![
+    let mut argv = cloud_first(sandbox);
+    argv.extend([
         "exec".to_string(),
         sandbox.to_string(),
         "sh".to_string(),
@@ -275,7 +447,8 @@ pub fn vm_signal_args(sandbox: &str, tag: &str, op: VmOp) -> Vec<String> {
         "vmsig".to_string(),
         tag.to_string(),
         op.as_str().to_string(),
-    ]
+    ]);
+    argv
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -362,6 +535,16 @@ pub fn sbx_target_from_host(program: &str, args: &[String]) -> Option<SbxTarget>
     {
         return None;
     }
+    // A cloud tagged shell has one leading `--cloud`: `--cloud exec -it -e …`.
+    // A `--cloud` anywhere else, or a doubled one, is not a shape we act on.
+    let (args, cloud) = if args.first().map(String::as_str) == Some("--cloud") {
+        (&args[1..], true)
+    } else {
+        (args, false)
+    };
+    if args.iter().any(|a| a == "--cloud") {
+        return None;
+    }
     if args.len() != 6
         || args[0] != "exec"
         || args[1] != "-it"
@@ -373,7 +556,7 @@ pub fn sbx_target_from_host(program: &str, args: &[String]) -> Option<SbxTarget>
     let tag = args[3]
         .strip_prefix("DE_SHELL=")
         .filter(|t| !t.is_empty())?;
-    if args[4].is_empty() {
+    if args[4].is_empty() || is_cloud_sandbox(&args[4]) != cloud {
         return None;
     }
     Some(SbxTarget {
@@ -384,7 +567,8 @@ pub fn sbx_target_from_host(program: &str, args: &[String]) -> Option<SbxTarget>
 
 /// Argv for a one-off command whose exit status passes through.
 pub fn exec_args(name: &str, argv: &[&str]) -> Vec<String> {
-    let mut out = vec!["exec".to_string(), name.to_string()];
+    let mut out = cloud_first(name);
+    out.extend(["exec".to_string(), name.to_string()]);
     out.extend(argv.iter().map(|a| a.to_string()));
     out
 }
@@ -413,11 +597,13 @@ pub fn staged_script_command(script_name: &str, args_tail: &str) -> String {
 /// `<sandbox>:[STAGED_SCRIPTS_DIR]/<name>`. The directory exists already:
 /// the daemon's `daemoneye` mixin creates it at create time.
 pub fn stage_cp_args(host_path: &str, sandbox: &str, script_name: &str) -> Vec<String> {
-    vec![
+    let mut argv = cloud_first(sandbox);
+    argv.extend([
         "cp".to_string(),
         host_path.to_string(),
         format!("{sandbox}:{STAGED_SCRIPTS_DIR}/{script_name}"),
-    ]
+    ]);
+    argv
 }
 
 /// Argv to stop sandboxes. Empty for no names — callers skip an empty argv,
@@ -426,7 +612,16 @@ pub fn stop_args(names: &[String]) -> Vec<String> {
     if names.is_empty() {
         return Vec::new();
     }
-    let mut argv = vec!["stop".to_string()];
+    debug_assert!(
+        names.iter().all(|n| is_cloud_sandbox(n)) || names.iter().all(|n| !is_cloud_sandbox(n)),
+        "stop_args: mixing cloud and local names is a caller bug — one call per location"
+    );
+    let mut argv = if is_cloud_sandbox(&names[0]) {
+        vec!["--cloud".to_string()]
+    } else {
+        Vec::new()
+    };
+    argv.push("stop".to_string());
     argv.extend(names.iter().cloned());
     argv
 }
@@ -438,7 +633,16 @@ pub fn rm_args(names: &[String]) -> Vec<String> {
     if names.is_empty() {
         return Vec::new();
     }
-    let mut argv = vec!["rm".to_string(), "-f".to_string()];
+    debug_assert!(
+        names.iter().all(|n| is_cloud_sandbox(n)) || names.iter().all(|n| !is_cloud_sandbox(n)),
+        "rm_args: mixing cloud and local names is a caller bug — one call per location"
+    );
+    let mut argv = if is_cloud_sandbox(&names[0]) {
+        vec!["--cloud".to_string()]
+    } else {
+        Vec::new()
+    };
+    argv.extend(["rm".to_string(), "-f".to_string()]);
     argv.extend(names.iter().cloned());
     argv
 }
@@ -446,6 +650,15 @@ pub fn rm_args(names: &[String]) -> Vec<String> {
 /// Argv for the sandbox listing (`ls --json`, empty list still exits 0).
 pub fn ls_args() -> Vec<String> {
     vec!["ls".to_string(), "--json".to_string()]
+}
+
+/// Argv for the cloud sandbox listing: `sbx --cloud ls --json`.
+pub fn cloud_ls_args() -> Vec<String> {
+    vec![
+        "--cloud".to_string(),
+        "ls".to_string(),
+        "--json".to_string(),
+    ]
 }
 
 /// Argv for the version probe.
@@ -463,11 +676,15 @@ pub fn daemon_status_args() -> Vec<String> {
 }
 
 /// One row of `sbx ls --json`, narrowed to what the daemon acts on. Extra
-/// fields (`id`, `agent`, `workspaces`, …) are ignored by serde.
+/// fields (`agent`, `workspaces`, …) are ignored by serde. A cloud row also
+/// carries an `id` (`sbx_…`), which a local row has none of; the cloud
+/// policy log and the egress lookup name that id, not the name.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct SandboxInfo {
     pub name: String,
     pub status: String,
+    #[serde(default)]
+    pub id: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -501,12 +718,14 @@ pub fn stale_daemon_sandboxes(listed: &[SandboxInfo], live: &[String]) -> Vec<St
 
 /// Argv for one sandbox's egress log: `policy log <name> --json`.
 pub fn policy_log_args(sandbox: &str) -> Vec<String> {
-    vec![
+    let mut argv = cloud_first(sandbox);
+    argv.extend([
         "policy".to_string(),
         "log".to_string(),
         sandbox.to_string(),
         "--json".to_string(),
-    ]
+    ]);
+    argv
 }
 
 /// One host the proxy saw. Extra fields (`proxy_type`, `rule`, `since`, …)

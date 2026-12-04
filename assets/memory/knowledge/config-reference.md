@@ -250,6 +250,9 @@ min_severity = "warning"
 | `sandbox.profile.<name>.mixins` | array of strings | kit references, added after the daemon's `daemoneye` mixin | `[]` | restart |
 | `sandbox.profile.<name>.kit_args` | table of tables | `kit_args.<kit>.<arg> = "<value>"`, passed as `--kit-arg <kit>.<arg>=<value>`; a kit outside the profile's composition warns | `{}` | restart |
 | `sandbox.profile.<name>.secrets` | array of tables | each `[[sandbox.profile.<name>.secrets]]` is a `service` secret, or a custom secret (`host` list + `env`, optional `header` list), with exactly one source: `from_env` (a daemon env var, sent on stdin), `command` (an absolute path; sbx runs it) or `ref` (`op://…` or an AWS ARN). Set with `--sandbox <name>` before create; a missing env var or a refused set refuses the sandbox | `[]` | restart |
+| `sandbox.profile.<name>.location` | string | `local` / `cloud` | `local` | restart |
+| `sandbox.profile.<name>.ttl` | string | one or more digits-unit groups, `h`/`m`/`s` units case-insensitive: `30m`, `2h`, `1h30m` | `1h` | restart |
+| `sandbox.profile.<name>.cloud_size` | string | `micro` / `small` / `medium` / `large` / `xl` (1/2g, 2/4g, 4/8g, 8/16g, 16/32g) | `small` | restart |
 | `sandbox.ghost_defaults.destroy_on_exit` | boolean | true/false | true | restart |
 | `sandbox.ghost_defaults.mount_scripts` | string | `ro` (docker-only: no effect) | `ro` | restart |
 

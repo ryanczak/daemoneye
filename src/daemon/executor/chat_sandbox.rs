@@ -180,7 +180,7 @@ mod tests {
         CreatedSet, fake, ok_run, push_ready, resolved_policy, run,
     };
     use super::*;
-    use crate::daemon::executor::sbx::{self, NetworkPlan, SandboxKind};
+    use crate::daemon::executor::sbx::{self, CreateShape, NetworkPlan, SandboxKind};
     use crate::daemon::executor::sbx_lifecycle::Teardown;
 
     /// The `daemoneye` mixin reference `create_sandbox` passes: the seeded
@@ -275,11 +275,13 @@ mod tests {
                 sbx::create_args(
                     &name,
                     &NetworkPlan::None,
-                    "1g",
-                    2.0,
+                    &CreateShape::Local {
+                        memory: "1g".to_string(),
+                        cpus: 2.0
+                    },
                     "shell",
                     &daemoneye_mixin(),
-                    &Default::default()
+                    &Default::default(),
                 ),
             ],
             "preflight's two probes, then the create with the default network-none plan"
@@ -617,11 +619,13 @@ mod tests {
                 sbx::create_args(
                     &name,
                     &NetworkPlan::None,
-                    "1g",
-                    2.0,
+                    &CreateShape::Local {
+                        memory: "1g".to_string(),
+                        cpus: 2.0
+                    },
                     "shell",
                     &daemoneye_mixin(),
-                    &Default::default()
+                    &Default::default(),
                 ),
             ],
             "the create ran only after the lock was dropped"

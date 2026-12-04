@@ -105,7 +105,9 @@ pub async fn remove_scoped_secrets(run: &SbxRunner, sandbox: &str) -> Result<usi
         if secret.scope != sandbox {
             continue;
         }
-        let argv = crate::shell::sbx::secret_rm_args(sandbox, &secret);
+        let Some(argv) = crate::shell::sbx::secret_rm_args(sandbox, &secret) else {
+            continue;
+        };
         let outcome = run(argv).await;
         // A missing secret already exits 0 (measured), so a non-zero exit is
         // worth one log line but must not stop the remaining removals.

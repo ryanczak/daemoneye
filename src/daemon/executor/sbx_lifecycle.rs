@@ -266,19 +266,13 @@ pub async fn create_sandbox(
 ) -> anyhow::Result<String> {
     let profile = profile_for(cfg, profile);
     let plan = sbx::network_plan(&profile).map_err(anyhow::Error::msg)?;
+    let shape = sbx::CreateShape::from_profile(&cfg.limits.memory, cfg.limits.cpus, &profile)
+        .map_err(anyhow::Error::msg)?;
     let name = sbx::sandbox_name(kind, id);
     let workload = resolve_kit_ref(&profile.kit, kits_dir);
     let mut mixins = vec![resolve_kit_ref("daemoneye", kits_dir)];
     mixins.extend(profile.mixins.iter().map(|m| resolve_kit_ref(m, kits_dir)));
-    let argv = sbx::create_args(
-        &name,
-        &plan,
-        &cfg.limits.memory,
-        cfg.limits.cpus,
-        &workload,
-        &mixins,
-        &profile.kit_args,
-    );
+    let argv = sbx::create_args(&name, &plan, &shape, &workload, &mixins, &profile.kit_args);
     let created = run(argv).await;
     if created.code != Some(0) {
         return Err(anyhow::anyhow!(
@@ -463,6 +457,7 @@ pub async fn startup_preflight_warning(run: &SbxRunner) -> Option<String> {
 mod tests {
     use super::*;
     use crate::daemon::executor::ghost_sandbox::test_support::push_ready;
+    use crate::shell::sbx::CreateShape;
     use futures_util::FutureExt;
     use std::sync::Arc;
     use std::sync::Mutex;
@@ -808,11 +803,13 @@ mod tests {
             vec![sbx::create_args(
                 "de-ghost-r1",
                 &NetworkPlan::None,
-                "1g",
-                2.0,
+                &CreateShape::Local {
+                    memory: "1g".to_string(),
+                    cpus: 2.0,
+                },
                 "shell",
                 &["daemoneye".to_string()],
-                &Default::default()
+                &Default::default(),
             )],
             "a network-none profile needs no follow-up policy calls"
         );
@@ -845,11 +842,13 @@ mod tests {
                         allow: vec!["a.example".to_string(), "b.example".to_string()],
                         deny: Vec::new(),
                     },
-                    "1g",
-                    2.0,
+                    &CreateShape::Local {
+                        memory: "1g".to_string(),
+                        cpus: 2.0,
+                    },
                     "shell",
                     &["daemoneye".to_string()],
-                    &Default::default()
+                    &Default::default(),
                 ),
                 sbx::policy_allow_args("de-ghost-r1", "a.example"),
                 sbx::policy_allow_args("de-ghost-r1", "b.example"),
@@ -1125,6 +1124,7 @@ mod tests {
         sbx::SandboxInfo {
             name: name.to_string(),
             status: status.to_string(),
+            id: None,
         }
     }
 

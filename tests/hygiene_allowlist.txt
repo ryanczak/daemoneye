@@ -19,3 +19,11 @@
 test tests/integration.rs 3016
 # M36 phase-21b — the OSC 7501 watch/listing tests (12 named in the plan) grew the file past the cap.
 test src/daemon/executor/knowledge/shell_observer_tests.rs 2233
+
+# M45 phase-04a — the cloud argv layer (cloud names, --cloud placement on every
+# builder, CloudPlan/CreateShape, the cloud secret listing and removal) grew
+# both files past their caps. The named tests of the phase alone account for
+# the test growth; the production growth is the shape table, cloud_plan, the
+# per-builder cloud_first prefix and the cloud create branch.
+file src/shell/sbx.rs 986
+test src/daemon/executor/sbx_tests.rs 2169

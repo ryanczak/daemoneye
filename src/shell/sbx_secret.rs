@@ -9,6 +9,7 @@
 //! custom value's first six characters and must never be read, stored or
 //! printed.
 
+use super::sbx::{cloud_first, is_cloud_sandbox};
 use crate::config::SandboxSecret;
 
 /// Argv for `sbx --no-input secret set … --sandbox <name>` (service) or
@@ -16,7 +17,8 @@ use crate::config::SandboxSecret;
 /// is `true` when the value must go to sbx on stdin (`from_env`); the argv
 /// never holds a value.
 pub fn secret_set_args(sandbox: &str, secret: &SandboxSecret) -> (Vec<String>, bool) {
-    let mut argv = vec!["--no-input".to_string()];
+    let mut argv = cloud_first(sandbox);
+    argv.push("--no-input".to_string());
     if let Some(service) = &secret.service {
         argv.extend([
             "secret".to_string(),
@@ -69,13 +71,15 @@ fn source_args(secret: &SandboxSecret) -> (Vec<String>, bool) {
 
 /// Argv for one sandbox's secret listing: `sbx secret ls --sandbox <n> --json`.
 pub fn secret_ls_args(sandbox: &str) -> Vec<String> {
-    vec![
+    let mut argv = cloud_first(sandbox);
+    argv.extend([
         "secret".to_string(),
         "ls".to_string(),
         "--sandbox".to_string(),
         sandbox.to_string(),
         "--json".to_string(),
-    ]
+    ]);
+    argv
 }
 
 /// Argv for the every-scope secret listing: `sbx secret ls --json` with no
@@ -85,10 +89,31 @@ pub fn secret_ls_all_args() -> Vec<String> {
     vec!["secret".to_string(), "ls".to_string(), "--json".to_string()]
 }
 
+/// The cloud form of [`secret_ls_all_args`]: `sbx --cloud secret ls --json`.
+pub fn cloud_secret_ls_all_args() -> Vec<String> {
+    vec![
+        "--cloud".to_string(),
+        "secret".to_string(),
+        "ls".to_string(),
+        "--json".to_string(),
+    ]
+}
+
 /// Argv for the global-only secret listing: `sbx secret ls -g --json`. The
 /// same caveats as [`secret_ls_args`] apply to its stdout.
 pub fn secret_ls_global_args() -> Vec<String> {
     vec![
+        "secret".to_string(),
+        "ls".to_string(),
+        "-g".to_string(),
+        "--json".to_string(),
+    ]
+}
+
+/// The cloud form of [`secret_ls_global_args`]: `sbx --cloud secret ls -g --json`.
+pub fn cloud_secret_ls_global_args() -> Vec<String> {
+    vec![
+        "--cloud".to_string(),
         "secret".to_string(),
         "ls".to_string(),
         "-g".to_string(),
@@ -114,22 +139,39 @@ pub enum StoredKind {
         env: String,
         targets: Vec<String>,
         placeholder: String,
+        /// The listed name a cloud listing gives a custom secret (derived
+        /// from the host, e.g. `api-example-com`). Cloud removal is by this
+        /// name — `--placeholder` is refused there. `None` from a local
+        /// listing, which removes by placeholder.
+        name: Option<String>,
     },
 }
 
 /// Argv to remove one stored secret from its scope: by service name, or by
-/// the custom secret's placeholder. `--no-input … -f` per the captures.
-pub fn secret_rm_args(sandbox: &str, secret: &StoredSecret) -> Vec<String> {
-    let mut argv = vec![
-        "--no-input".to_string(),
-        "secret".to_string(),
-        "rm".to_string(),
-    ];
+/// the custom secret's placeholder. `--no-input … -f` per the captures. In
+/// cloud, `--placeholder` is refused, so a custom secret is removed by its
+/// listed name; a cloud custom secret with no name cannot be removed and
+/// yields no argv at all (the caller counts nothing removed).
+pub fn secret_rm_args(sandbox: &str, secret: &StoredSecret) -> Option<Vec<String>> {
+    let is_cloud = is_cloud_sandbox(sandbox);
+    let mut argv = if is_cloud {
+        vec!["--cloud".to_string(), "--no-input".to_string()]
+    } else {
+        vec!["--no-input".to_string()]
+    };
+    argv.extend(["secret".to_string(), "rm".to_string()]);
     match &secret.kind {
         StoredKind::Service { name } => argv.push(name.clone()),
-        StoredKind::Custom { placeholder, .. } => {
-            argv.push("--placeholder".to_string());
-            argv.push(placeholder.clone());
+        StoredKind::Custom {
+            placeholder, name, ..
+        } => {
+            if is_cloud {
+                // Cloud refuses --placeholder; removal is by the listed name.
+                argv.push(name.as_ref()?.clone());
+            } else {
+                argv.push("--placeholder".to_string());
+                argv.push(placeholder.clone());
+            }
         }
     }
     argv.extend([
@@ -137,12 +179,14 @@ pub fn secret_rm_args(sandbox: &str, secret: &StoredSecret) -> Vec<String> {
         sandbox.to_string(),
         "-f".to_string(),
     ]);
-    argv
+    Some(argv)
 }
 
 #[derive(serde::Deserialize)]
 struct LsOutput {
+    #[serde(default)]
     secrets: Vec<ServiceEntry>,
+    #[serde(default)]
     custom_secrets: Vec<CustomEntry>,
 }
 
@@ -160,16 +204,61 @@ struct CustomEntry {
     placeholder: String,
 }
 
+#[derive(serde::Deserialize)]
+struct CloudEntry {
+    scope: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    secret_type: Option<String>,
+    // Custom-only fields; a service entry omits them.
+    #[serde(default)]
+    hosts: Vec<String>,
+    #[serde(default)]
+    env: Option<String>,
+    #[serde(default)]
+    placeholder: Option<String>,
+}
+
 /// Parse `sbx secret ls … --json` output into the stored secrets, in listed
-/// order (services first, then custom, matching sbx's own order). `None`
-/// when the output is not the object sbx prints: not JSON at all, or a
-/// missing / mistyped list. The `secret` field of every entry is ignored.
+/// order. Two shapes, told apart by the `custom_secrets` key: the local
+/// listing (services first, then custom, matching sbx's own order) and the
+/// cloud listing, whose flat `secrets` array marks a custom secret with
+/// `secret_type: "custom"` and has no `secret` value field. `None` when the
+/// output is neither: not JSON at all, a missing / mistyped list, a cloud
+/// entry with no `scope`, or a cloud custom entry missing `env` or
+/// `placeholder`.
 pub fn parse_secret_ls(stdout: &str) -> Option<Vec<StoredSecret>> {
     let trimmed = stdout.trim();
     let trimmed = trimmed
         .rsplit_once("}\n{")
         .map(|(_, tail)| format!("{{\n{tail}"))
         .unwrap_or_else(|| trimmed.to_string());
+    let value: serde_json::Value = serde_json::from_str(trimmed.as_str()).ok()?;
+    if value.get("custom_secrets").is_none() {
+        let shape_ok = serde_json::from_value::<Vec<CloudEntry>>(
+            value.get("secrets").cloned().unwrap_or_default(),
+        )
+        .ok();
+        let entries = shape_ok?;
+        value.get("secrets")?;
+        let mut out = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let scope = entry.scope?;
+            let kind = if entry.secret_type.as_deref() == Some("custom") {
+                StoredKind::Custom {
+                    env: entry.env?,
+                    targets: entry.hosts,
+                    placeholder: entry.placeholder?,
+                    name: entry.name,
+                }
+            } else {
+                StoredKind::Service { name: entry.name? }
+            };
+            out.push(StoredSecret { scope, kind });
+        }
+        return Some(out);
+    }
     let output: LsOutput = serde_json::from_str(trimmed.as_str()).ok()?;
     let mut out = Vec::with_capacity(output.secrets.len() + output.custom_secrets.len());
     for entry in output.secrets {
@@ -185,6 +274,7 @@ pub fn parse_secret_ls(stdout: &str) -> Option<Vec<StoredSecret>> {
                 env: entry.env,
                 targets: entry.targets,
                 placeholder: entry.placeholder,
+                name: None,
             },
         });
     }
@@ -332,6 +422,7 @@ mod tests {
                         env: "DE_TEST_KEY".into(),
                         targets: vec!["api.example.com".into()],
                         placeholder: "sbx-cs-JVVBy80kcXS6JzhC".into(),
+                        name: None,
                     },
                 },
             ],
@@ -378,15 +469,15 @@ mod tests {
         };
         assert_eq!(
             secret_rm_args("de-ghost-t", &service),
-            vec![
-                "--no-input",
-                "secret",
-                "rm",
-                "github",
-                "--sandbox",
-                "de-ghost-t",
-                "-f"
-            ]
+            Some(vec![
+                "--no-input".to_string(),
+                "secret".to_string(),
+                "rm".to_string(),
+                "github".to_string(),
+                "--sandbox".to_string(),
+                "de-ghost-t".to_string(),
+                "-f".to_string(),
+            ])
         );
         let custom = StoredSecret {
             scope: "de-ghost-t".into(),
@@ -394,20 +485,21 @@ mod tests {
                 env: "DE_TEST_KEY".into(),
                 targets: vec!["api.example.com".into()],
                 placeholder: "sbx-cs-JVVBy80kcXS6JzhC".into(),
+                name: None,
             },
         };
         assert_eq!(
             secret_rm_args("de-ghost-t", &custom),
-            vec![
-                "--no-input",
-                "secret",
-                "rm",
-                "--placeholder",
-                "sbx-cs-JVVBy80kcXS6JzhC",
-                "--sandbox",
-                "de-ghost-t",
-                "-f"
-            ]
+            Some(vec![
+                "--no-input".to_string(),
+                "secret".to_string(),
+                "rm".to_string(),
+                "--placeholder".to_string(),
+                "sbx-cs-JVVBy80kcXS6JzhC".to_string(),
+                "--sandbox".to_string(),
+                "de-ghost-t".to_string(),
+                "-f".to_string(),
+            ])
         );
     }
 }

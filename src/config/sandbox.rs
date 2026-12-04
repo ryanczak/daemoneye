@@ -80,6 +80,33 @@ pub struct SandboxProfile {
     /// Default: empty.
     #[serde(default)]
     pub secrets: Vec<SandboxSecret>,
+    /// `"local"` (default) or `"cloud"` — where the profile's sandbox runs.
+    /// Cloud is a sbx `--cloud` sandbox with a TTL; local is a container on
+    /// this host. Restart-only.
+    #[serde(default = "default_sandbox_profile_location")]
+    pub location: String,
+    /// The cloud sandbox's TTL, in sbx's `30m` / `2h` / `1h30m` shape. Used
+    /// only when `location = "cloud"`; the create sends `--ttl <ttl>
+    /// --on-timeout delete`, so a sandbox never outlives its daemon by
+    /// accident. Default: "1h".
+    #[serde(default = "default_sandbox_profile_ttl")]
+    pub ttl: String,
+    /// The billable cloud shape: one of micro, small, medium, large, xl.
+    /// Used only when `location = "cloud"`. Default: "small".
+    #[serde(default = "default_sandbox_profile_cloud_size")]
+    pub cloud_size: String,
+}
+
+fn default_sandbox_profile_location() -> String {
+    "local".to_string()
+}
+
+fn default_sandbox_profile_ttl() -> String {
+    "1h".to_string()
+}
+
+fn default_sandbox_profile_cloud_size() -> String {
+    "small".to_string()
 }
 
 fn default_sandbox_profile_network() -> String {
@@ -100,6 +127,9 @@ impl Default for SandboxProfile {
             mixins: Vec::new(),
             kit_args: std::collections::BTreeMap::new(),
             secrets: Vec::new(),
+            location: default_sandbox_profile_location(),
+            ttl: default_sandbox_profile_ttl(),
+            cloud_size: default_sandbox_profile_cloud_size(),
         }
     }
 }
@@ -428,6 +458,39 @@ impl SandboxConfig {
                     out.push(format!("[sandbox] profile.{name} {message}"));
                 }
             }
+            if profile.location != "local" && profile.location != "cloud" {
+                out.push(format!(
+                    "[sandbox] profile.{name} location = {:?} is invalid — only \"local\" \
+                     or \"cloud\" are supported",
+                    profile.location
+                ));
+            }
+            if profile.location == "cloud" {
+                if !crate::shell::sbx::ttl_has_deadline(&profile.ttl) {
+                    out.push(format!(
+                        "[sandbox] profile.{name} ttl = {:?} is invalid — expected one or \
+                         more <digits><h|m|s> groups such as \"30m\" or \"1h30m\" \
+                         (\"none\" gives a cloud sandbox no deadline, so it would outlive \
+                         the daemon)",
+                        profile.ttl
+                    ));
+                }
+                if !crate::shell::sbx::CLOUD_SHAPES
+                    .iter()
+                    .any(|(size, _, _)| *size == profile.cloud_size)
+                {
+                    let names: Vec<&str> = crate::shell::sbx::CLOUD_SHAPES
+                        .iter()
+                        .map(|(n, _, _)| *n)
+                        .collect();
+                    out.push(format!(
+                        "[sandbox] profile.{name} cloud_size = {:?} is invalid — expected \
+                         one of {}",
+                        profile.cloud_size,
+                        names.join(", ")
+                    ));
+                }
+            }
         }
         out
     }
@@ -698,4 +761,89 @@ mod secret_tests {
             ]
         );
     }
+}
+
+#[test]
+fn sandbox_warnings_name_a_bad_cloud_profile() {
+    let mut cfg = crate::config::SandboxConfig::default();
+
+    cfg.profile.insert(
+        "a".into(),
+        crate::config::SandboxProfile {
+            location: "orbital".into(),
+            ..Default::default()
+        },
+    );
+
+    cfg.profile.insert(
+        "b".into(),
+        crate::config::SandboxProfile {
+            location: "cloud".into(),
+            ttl: "none".into(),
+            ..Default::default()
+        },
+    );
+
+    cfg.profile.insert(
+        "c".into(),
+        crate::config::SandboxProfile {
+            location: "cloud".into(),
+            cloud_size: "huge".into(),
+            ..Default::default()
+        },
+    );
+
+    let warnings = cfg.warnings();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("profile.a") && w.contains("location")),
+        "a bad location warns, naming the profile: {warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("profile.b") && w.contains("ttl")),
+        "a ttl without a deadline warns, naming the profile: {warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("profile.c") && w.contains("cloud_size")),
+        "an unknown cloud_size warns, naming the profile: {warnings:?}"
+    );
+
+    // Every ttl shape the plan refuses warns too.
+    for ttl in ["", "0", "1d", "h1", "1h30"] {
+        let p = crate::config::SandboxProfile {
+            location: "cloud".into(),
+            ttl: ttl.into(),
+            ..Default::default()
+        };
+        let mut one = crate::config::SandboxConfig::default();
+        one.profile.insert("t".into(), p);
+        assert!(
+            one.warnings()
+                .iter()
+                .any(|w| w.contains("ttl =") || w.contains("ttl \"")),
+            "ttl `{ttl}` warns: {:?}",
+            one.warnings()
+        );
+    }
+}
+
+#[test]
+fn local_profile_ttl_and_size_never_warn() {
+    let p = crate::config::SandboxProfile {
+        ttl: "nonsense".into(),
+        cloud_size: "gigantic".into(),
+        ..Default::default()
+    };
+    let mut cfg = crate::config::SandboxConfig::default();
+    cfg.profile.insert("local".into(), p);
+    assert!(
+        cfg.warnings().is_empty(),
+        "a local profile's cloud keys are unused: {:?}",
+        cfg.warnings()
+    );
 }

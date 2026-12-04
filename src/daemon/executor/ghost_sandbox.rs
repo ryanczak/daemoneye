@@ -426,7 +426,7 @@ mod tests {
         sbx_config, spawn_in_process_host,
     };
     use super::*;
-    use crate::daemon::executor::sbx::{self, NetworkPlan};
+    use crate::daemon::executor::sbx::{self, CreateShape, NetworkPlan};
     use crate::daemon::executor::sbx_lifecycle::{Teardown, profile_for};
     use crate::shell::shell_for_owner_in_sandbox;
 
@@ -491,11 +491,13 @@ mod tests {
                 sbx::create_args(
                     &name,
                     &NetworkPlan::None,
-                    "1g",
-                    2.0,
+                    &CreateShape::Local {
+                        memory: "1g".to_string(),
+                        cpus: 2.0
+                    },
                     "shell",
                     &daemoneye_mixin(),
-                    &Default::default()
+                    &Default::default(),
                 ),
             ],
             "preflight's three probes, then the create"
@@ -653,11 +655,13 @@ mod tests {
                         allow: vec!["a.example".to_string()],
                         deny: Vec::new(),
                     },
-                    "1g",
-                    2.0,
+                    &CreateShape::Local {
+                        memory: "1g".to_string(),
+                        cpus: 2.0,
+                    },
                     "shell",
                     &daemoneye_mixin(),
-                    &Default::default()
+                    &Default::default(),
                 ),
                 sbx::policy_allow_args(&name, "a.example"),
             ],
@@ -721,11 +725,13 @@ mod tests {
                 sbx::create_args(
                     &name,
                     &NetworkPlan::None,
-                    "1g",
-                    2.0,
+                    &CreateShape::Local {
+                        memory: "1g".to_string(),
+                        cpus: 2.0
+                    },
                     "shell",
                     &daemoneye_mixin(),
-                    &Default::default()
+                    &Default::default(),
                 ),
             ],
             "the next command must re-run preflight and create, not reuse a torn-down sandbox"
@@ -981,8 +987,10 @@ mod tests {
         let argv = sbx::create_args(
             &name,
             &NetworkPlan::None,
-            "1g",
-            2.0,
+            &CreateShape::Local {
+                memory: "1g".to_string(),
+                cpus: 2.0,
+            },
             "shell",
             &daemoneye_mixin(),
             &Default::default(),
@@ -1042,11 +1050,13 @@ mod tests {
                 sbx::create_args(
                     &name,
                     &NetworkPlan::None,
-                    "1g",
-                    2.0,
+                    &CreateShape::Local {
+                        memory: "1g".to_string(),
+                        cpus: 2.0
+                    },
                     "shell",
                     &daemoneye_mixin(),
-                    &Default::default()
+                    &Default::default(),
                 ),
             ],
             "the chat kind runs the same preflight-then-create sequence"
