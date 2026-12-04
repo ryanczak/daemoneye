@@ -10,7 +10,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 03b, secret-status (being drafted).
+**Active phase:** 03b, secret-status
+([`phase-03b-secret-status.md`](milestones/M45-sbx/phase-03b-secret-status.md)),
+todo.
 Phase 03a, secret-profiles, is done, escalated: the executor stalled near
 done and the architect finished it
 ([`phase-03a-secret-profiles.md`](milestones/M45-sbx/phase-03a-secret-profiles.md)).
