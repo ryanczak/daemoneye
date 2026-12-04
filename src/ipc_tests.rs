@@ -1133,6 +1133,7 @@ fn response_container_status_roundtrip() {
             is_ghost: true,
         }],
         secrets: Vec::new(),
+        cloud_detail: None,
     };
     match roundtrip_resp(&Response::ContainerStatus {
         report: report.clone(),

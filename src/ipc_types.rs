@@ -57,6 +57,11 @@ pub struct ContainerStatusReport {
     /// daemon's frame (no protocol bump).
     #[serde(default)]
     pub secrets: Vec<SecretInfo>,
+    /// The cloud side, when this daemon has cloud sandboxes (its ledger) or
+    /// a cloud profile: `sbx cloud ok` or the reason cloud is unusable.
+    /// `None` makes no cloud call. Defaulted: no protocol bump.
+    #[serde(default)]
+    pub cloud_detail: Option<String>,
 }
 
 /// One PTY shell the daemon runs, as the client sees it (M23).

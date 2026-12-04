@@ -1,7 +1,7 @@
 # Phase 04c — cloud-sweep: the daemon's own cloud sandboxes, in a ledger, swept at startup and shown in status
 
 **Milestone:** M45 — sbx support
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-04
 **Depends on:** phase 04b (done)
 **Estimated diff:** about +450 lines
@@ -252,3 +252,103 @@ contract is phase 04d.
 - Cloud sandboxes another daemon minted: they are never touched.
 
 ## Update Log
+
+### Update — 2026-12-04 10:06 (started)
+
+**Executor:** begun. Status flipped to `in-progress`, README 04c row updated.
+
+**Task breakdown:**
+1. Create `sbx_cloud_ledger.rs` (`record` / `forget` / `names`, atomic temp-file+rename writes, `de-cloud-*` filter, `log::warn!` on I/O errors, serialized writes) + its `mod` line; build.
+2. The ledger's own tests (`cloud_ledger_records_forgets_and_ignores_strangers`).
+3. Recording in `ensure_sandbox` (after preflight, before secret set/create; cloud names only) and forgetting in `forget_and_teardown` (only on `Removed`), with tests.
+4. `sweep_cloud_sandboxes` + the local sweep's `de-cloud-*` guard, with tests.
+5. Startup: cloud preflight + cloud sweep after the local sweep, `sbx_cloud_sweep` journal.
+6. Status: `ContainerStatusReport.cloud_detail`, `collect_sbx_status` cloud rows/secrets/detail, `sandbox_section` cloud line, with tests.
+7. Docs: CLAUDE.md sandbox bullets and key-files rows; gates named the file if they ask.
+8. Acceptance criteria + evidence entries; mutation check; fmt/build/clippy/test.
+
+### Update — 2026-12-04 (escalated: architect takeover)
+
+**Dispatch:** run `50135bdc` ended `hard_fail` (NoProgressStall, 60
+consecutive read-only turns, turn 129). It left only
+`sbx_cloud_ledger.rs` and its `mod` line. That module deadlocked:
+`write` held `LEDGER_LOCK` and called `names()`, which took it again
+(std `Mutex` is not reentrant). Its concurrency test also used
+`test_home_guard()` without a temp HOME, so it would have written the
+real `~/.daemoneye/var/run/`. The architect took the phase over.
+
+**What was done:**
+- `sbx_cloud_ledger.rs`: `names` / `record` / `forget` over an
+  unlocked `read_names` and `write_names` (temp + rename). A repeat
+  `record` of a clean file and a `forget` of an absent name write
+  nothing. Locks use `unwrap_or_log`. Both tests use `test_home()`.
+- `ghost_sandbox.rs`: `ensure_sandbox` records a cloud name after
+  preflight, before the secret set and the create.
+  `forget_and_teardown` forgets a cloud name on `Removed` only.
+- `sbx_lifecycle.rs`:
+  - `sweep_cloud_sandboxes` (ledger names not in `live`; no targets
+    means no call) and `startup_cloud_sweep` (`None` for an empty
+    ledger, then `cloud_preflight`).
+  - The local sweep and the orphaned-scope sweep skip `de-cloud-*`.
+  - `collect_sbx_status` adds the cloud part (`add_cloud_status`) when
+    the ledger is non-empty or a profile is cloud. The local secret
+    filter excludes `de-cloud-*` scopes. `sandbox_rows` takes the
+    session from a `de-cloud-` name and marks it a ghost.
+- `startup.rs`: after the local sweep, whatever the local preflight
+  said, `startup_cloud_sweep`, journaled as `sbx_cloud_sweep` (the
+  report, or `skipped` with the reason).
+- `ipc_types.rs`: `#[serde(default)] cloud_detail: Option<String>`.
+  `status.rs` gives a `cloud` line. The literals in `status.rs` and
+  `ipc_tests.rs` get `cloud_detail: None`.
+- The five existing `collect_sbx_status_*` tests now hold
+  `test_home()`. Without it, under the parallel run they read another
+  test's temp-HOME ledger, and two went red once.
+- CLAUDE.md: the cloud and startup sandbox bullets, the
+  `sbx_lifecycle.rs` row, and a new `sbx_cloud_ledger.rs` row.
+- The path-audit and lifecycle gates named nothing.
+
+### Update — 2026-12-04 (evidence)
+
+**Named tests:** all 12 exist (`grep -rl "fn <name>()" src`, one file
+each) and pass. `cargo test --lib cloud`:
+`test result: ok. 39 passed; 0 failed; 0 ignored; 0 measured; 3481 filtered out`
+
+**Mutation** (the cloud sweep also targets every listed `de-cloud-*`):
+```
+thread 'daemon::executor::sbx_lifecycle::cloud_tests::cloud_sweep_touches_only_ledger_names' panicked at src/daemon/executor/sbx_lifecycle_cloud_tests.rs:264:5:
+  left: ["de-cloud-t-sweep-stale", "de-cloud-t-sweep-live", "de-cloud-t-sweep-other-machine"]
+ right: ["de-cloud-t-sweep-stale"]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3519 filtered out
+```
+Restored, then `test result: ok. 1 passed`.
+
+**Allowlists:** `git diff --stat -- tests/layering_allowlist.txt tests/hygiene_allowlist.txt` printed nothing.
+
+**Real HOME:** after `cargo test`,
+`ls: cannot access '/home/matt/.daemoneye/var/run/sbx-cloud-sandboxes': No such file or directory`.
+
+**Gates:** `cargo fmt --all -- --check` exit 0. `cargo build` and
+`cargo clippy --all-targets --all-features -- -D warnings` both
+`Finished`. The `cargo test` filter:
+```
+test result: ok. 3510 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 145.32s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.65s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.18s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.53s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.01s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.88s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+**Live local contract** (`sbx daemon start --detach`, then stop):
+`test sbx_contract_holds_on_the_installed_sbx ... ok`. Afterwards
+`sbx ls --json` gave `[]`, there were no secret scopes, and the
+daemon was `Stopped`.
+
+**Review:** approved by the architect (takeover). Status: done.

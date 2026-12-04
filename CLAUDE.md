@@ -65,7 +65,8 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It fo
 | `src/daemon/executor/` | Tool call dispatch; approval gate (`ToolCallOutcome`); background/foreground execution coordination; `ArtifactCtx` for session-origin stamping |
 | `src/shell/sbx.rs` | Docker Sandboxes (sbx), pure: sandbox naming (`de-ghost-*` / `de-chat-*` / `de-cloud-*` — a `de-cloud-*` name puts the global `--cloud` first on every argv that names it, via `cloud_first`, and the secret builders put `--cloud` before `--no-input`), `network_plan`, `cloud_plan` / `CreateShape` (the cloud profile's ttl + billable shape), every `sbx` argv builder, the `ls --json` / `policy log --json` parsers, preflight classification, and the in-VM signal script (`VM_SIGNAL_SCRIPT`, `VmOp`) — re-exported as `daemon::executor::sbx`, which keeps `script_invocation`. Its child module `sbx_kit.rs` holds `sbx kit validate` (`kit_validate_args`, `parse_kit_validate` → `KitValidation`), re-exported from it |
 | `src/daemon/executor/sbx_secrets.rs`, `src/shell/sbx_secret.rs` | Profile secrets (M45 03a): `sbx_secret.rs` (pure, re-exported from `sbx.rs`) builds `secret set` / `set-custom` / `ls` / `rm` argv — never a value — and parses `secret ls --json` into `StoredSecret` (no value field); `sbx_secrets.rs` `apply_secrets` (checks and env reads before any sbx call, a `from_env` value through `SbxStdinRunner`, cleanup + `<SECRET>`-scrubbed refusal on failure) and `remove_scoped_secrets` (never a `global` entry), called from `ghost_sandbox::ensure_sandbox` |
-| `src/daemon/executor/sbx_lifecycle.rs` | sbx side effects through an injected `SbxRunner`: `preflight`, `create_sandbox`, `teardown_sandbox` (rm, falling back to stop), `sweep_daemon_sandboxes`, `collect_sbx_status`, `read_egress` |
+| `src/daemon/executor/sbx_lifecycle.rs` | sbx side effects through an injected `SbxRunner`: `preflight`, `cloud_preflight`, `create_sandbox`, `teardown_sandbox` (rm, falling back to stop), `sweep_daemon_sandboxes` (never a `de-cloud-*` name), `sweep_cloud_sandboxes` (ledger names only) + `startup_cloud_sweep`, `collect_sbx_status` (the ledger's cloud rows, their secrets and `cloud_detail` when there is cloud), `read_egress` |
+| `src/daemon/executor/sbx_cloud_ledger.rs` | The ledger of the cloud sandboxes **this daemon** minted (`var/run/sbx-cloud-sandboxes`, one `de-cloud-*` name per line, atomic rewrite, serialised): `record` / `forget` / `names`. Cloud names are account-wide, so the cloud sweep and status touch only ledger names, never another machine's `de-cloud-*` |
 | `src/daemon/executor/ghost_sandbox.rs` | A ghost run's sandbox: `ensure_sandbox` (fail-closed, created once per run), `run_ghost_in_sandbox`, `stage_script`, `forget_and_teardown`, `is_created`; `SandboxState` holds the created set, the chat stamps and the lifecycle lock (`DaemonState.sandboxes` since 08e2; the unit tests share one `#[cfg(test)]` `TEST_SANDBOXES`) |
 | `src/daemon/executor/chat_sandbox.rs` | A chat session's sandbox for `wait: false`: `ensure_chat_sandbox`, the idle reaper (`reap_idle_chat_sandboxes`, 600 s grace); the lifecycle lock serialises create-and-stamp against the reaper (`DaemonState.sandboxes` since 08e2) |
 | `src/shell/sbx_backend.rs` | `SbxBackend`: a shell host whose child is `sbx exec`, routing STOP/CONT/close into the VM and sending INT/TERM as a PTY `^C` |
@@ -301,7 +302,9 @@ sandbox is always sbx — and docker-only keys warn at load.
   turn-log note plus a `sandbox_egress` event.
 - **Signals:** pause/resume act inside the VM; cancel is a PTY `^C`.
 - **Startup** adopts sandbox shells (sidecar) and sweeps only `de-*`
-  sandboxes no live record owns.
+  sandboxes no live record owns (never a `de-cloud-*` name); then, when
+  the cloud ledger is non-empty, `cloud_preflight` and the cloud sweep
+  (`sbx_cloud_sweep`).
 - **Secrets** (`[[sandbox.profile.<name>.secrets]]`, `sbx_secrets.rs`):
   set with `--sandbox <name>` before create — a `from_env` value on
   stdin through `SbxStdinRunner`, never in an argv or a log; a missing
@@ -318,7 +321,14 @@ sandbox is always sbx — and docker-only keys warn at load.
   `ttl` and `--on-timeout delete`, its secrets set before create and
   removed at teardown (`sbx --cloud rm` leaves them), a staged script
   `chmod 700`ed after the copy, egress read by the `sbx_…` id. Chat
-  sandboxes are always local; a cloud profile there is refused.
+  sandboxes are always local; a cloud profile there is refused. Cloud
+  names are account-wide, so each daemon records the names it mints in
+  a **ledger** (`var/run/sbx-cloud-sandboxes`) before the secret set or
+  create, and forgets one on removal; the startup cloud sweep tears down
+  ledger sandboxes no shell owns and removes the secrets of ttl-deleted
+  ones, and `sandbox status` shows the ledger's sandboxes, their secrets
+  and a `cloud` line — a `de-cloud-*` name another daemon minted is never
+  touched.
 - **Not sandboxed:** foreground commands, `[hosts.*]` commands,
   broker-native tools, and MCP servers (a stdio server runs on the daemon
   host as the user). **Refused:** an unresolved ghost `ssh_target` — a

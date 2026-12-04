@@ -242,6 +242,7 @@ async fn cloud_secrets_are_set_before_the_cloud_create() {
 
 #[tokio::test]
 async fn ghost_teardown_finds_the_cloud_name() {
+    let (_home, _dir) = crate::test_home();
     let session = "t-cloud-teardown";
     let cloud = sbx::sandbox_name(SandboxKind::CloudGhost, session);
     let ghost = sbx::sandbox_name(SandboxKind::Ghost, session);
@@ -310,4 +311,113 @@ async fn cloud_stage_chmods_after_the_copy() {
         vec![sbx::stage_cp_args("/h/check.sh", &local, "check.sh")],
         "a local stage is one cp"
     );
+}
+
+use crate::daemon::executor::sbx_cloud_ledger as ledger;
+use crate::daemon::executor::sbx_lifecycle::Teardown;
+
+#[tokio::test]
+async fn cloud_ensure_records_the_name_even_when_create_fails() {
+    let (_home, _dir) = crate::test_home();
+    let session = "t-cloud-ledger-fail";
+    let name = sbx::sandbox_name(SandboxKind::CloudGhost, session);
+    let _guard = CreatedSet::from_name(&name);
+    let (runner, calls, canned) = fake();
+    push_cloud_ready(&canned);
+    canned
+        .lock()
+        .unwrap()
+        .push(run(Some(1), "", "create failed: quota"));
+    let mut cfg = enabled_sbx();
+    cfg.profile.insert("cloudy".into(), cloud_profile());
+
+    let got = ensure_sandbox(
+        test_sandboxes(),
+        &runner,
+        &cfg,
+        SandboxKind::Ghost,
+        session,
+        Some("cloudy"),
+    )
+    .await
+    .expect_err("the canned create fails");
+
+    assert!(got.starts_with("sandbox unavailable:"), "{got}");
+    assert!(
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|a| is_verb(a, &["create"])),
+        "the create ran"
+    );
+    assert_eq!(
+        ledger::names(),
+        vec![name.clone()],
+        "the name stays in the ledger for the sweep"
+    );
+    assert!(!is_created(test_sandboxes(), &name));
+}
+
+#[tokio::test]
+async fn local_ensure_records_nothing() {
+    let (_home, _dir) = crate::test_home();
+    let session = "t-local-ledger";
+    let name = sbx::sandbox_name(SandboxKind::Ghost, session);
+    let _guard = CreatedSet::from_name(&name);
+    let (runner, _calls, canned) = fake();
+    push_ready(&canned);
+
+    let got = ensure_sandbox(
+        test_sandboxes(),
+        &runner,
+        &enabled_sbx(),
+        SandboxKind::Ghost,
+        session,
+        None,
+    )
+    .await
+    .expect("a local create succeeds");
+
+    assert_eq!(got, name);
+    assert!(ledger::names().is_empty());
+    assert!(
+        !crate::config::var_run_dir()
+            .join("sbx-cloud-sandboxes")
+            .exists(),
+        "a local sandbox never writes the ledger"
+    );
+}
+
+#[tokio::test]
+async fn cloud_teardown_forgets_only_when_removed() {
+    let (_home, _dir) = crate::test_home();
+    let name = sbx::sandbox_name(SandboxKind::CloudGhost, "t-cloud-ledger-rm");
+    let _guard = CreatedSet::from_name(&name);
+    ledger::record(&name);
+
+    // rm fails, stop succeeds: StoppedOnly keeps the name.
+    let (runner, _calls, canned) = fake();
+    canned
+        .lock()
+        .unwrap()
+        .push(run(Some(1), "", "error: keychain locked"));
+    canned.lock().unwrap().push(ok_run(""));
+    let got = forget_and_teardown(test_sandboxes(), &runner, &name).await;
+    assert!(matches!(got, Teardown::StoppedOnly { .. }), "{got:?}");
+    assert_eq!(ledger::names(), vec![name.clone()], "kept for the sweep");
+
+    // Both fail: Failed keeps it too.
+    let (runner, _calls, canned) = fake();
+    canned.lock().unwrap().push(run(Some(1), "", "rm: boom"));
+    canned.lock().unwrap().push(run(Some(1), "", "stop: boom"));
+    let got = forget_and_teardown(test_sandboxes(), &runner, &name).await;
+    assert!(matches!(got, Teardown::Failed { .. }), "{got:?}");
+    assert_eq!(ledger::names(), vec![name.clone()]);
+
+    // Removed forgets it.
+    let (runner, _calls, _canned) = fake();
+    let got = forget_and_teardown(test_sandboxes(), &runner, &name).await;
+    assert_eq!(got, Teardown::Removed);
+    assert!(ledger::names().is_empty(), "{:?}", ledger::names());
 }

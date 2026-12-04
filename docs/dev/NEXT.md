@@ -10,11 +10,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 04c, cloud-sweep
-([`phase-04c-cloud-sweep.md`](milestones/M45-sbx/phase-04c-cloud-sweep.md)),
-todo. Phase 04 is split into 04a (the pure cloud layer), 04b (the cloud
+**Active phase:** 04d, cloud-live, to be drafted. Phase 04 is split into 04a (the pure cloud layer), 04b (the cloud
 run path and the dash-safe signal script), 04c (the cloud ledger, sweep
 and status) and 04d (the live cloud contract).
+Phase 04c, cloud-sweep, is done, escalated: the executor stalled read-only
+at turn 129 with a deadlocking ledger module, and the architect implemented
+it ([`phase-04c-cloud-sweep.md`](milestones/M45-sbx/phase-04c-cloud-sweep.md)).
 Phase 04b, cloud-run, is done, escalated: the executor stalled read-only at
 turn 71 and the architect implemented it
 ([`phase-04b-cloud-run.md`](milestones/M45-sbx/phase-04b-cloud-run.md)).

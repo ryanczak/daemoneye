@@ -103,6 +103,12 @@ pub async fn ensure_sandbox(
     if let Err(r) = preflight {
         return Err(crate::daemon::executor::sbx::describe_unavailable(&r));
     }
+    // Cloud names are account-wide: the ledger is how this daemon's sweep
+    // tells its own from another machine's, so the name is in it before the
+    // first call that can leave state behind (the secret set, the create).
+    if kind == SandboxKind::CloudGhost {
+        crate::daemon::executor::sbx_cloud_ledger::record(&name);
+    }
     if !resolved.secrets.is_empty() {
         let stdin_runner = match &*sandboxes.secret_runner.lock().unwrap_or_log() {
             Some(runner) => Arc::clone(runner),
@@ -186,7 +192,14 @@ pub async fn forget_and_teardown(
     name: &str,
 ) -> crate::daemon::executor::sbx_lifecycle::Teardown {
     sandboxes.created.lock().unwrap_or_log().remove(name);
-    crate::daemon::executor::sbx_lifecycle::teardown_sandbox(run, name).await
+    let got = crate::daemon::executor::sbx_lifecycle::teardown_sandbox(run, name).await;
+    // Any other outcome keeps a cloud name in the ledger, for the sweep.
+    if got == crate::daemon::executor::sbx_lifecycle::Teardown::Removed
+        && crate::daemon::executor::sbx::is_cloud_sandbox(name)
+    {
+        crate::daemon::executor::sbx_cloud_ledger::forget(name);
+    }
+    got
 }
 
 /// Tear the ghost run's sandbox down and forget it. A ghost that never ran a

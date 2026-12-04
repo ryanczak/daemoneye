@@ -37,13 +37,14 @@ pub fn sandbox_rows(listed: &[sbx::SandboxInfo]) -> Vec<crate::ipc::ContainerInf
                 .name
                 .strip_prefix("de-ghost-")
                 .or_else(|| s.name.strip_prefix("de-chat-"))
+                .or_else(|| s.name.strip_prefix("de-cloud-"))
                 .map(str::to_string);
             crate::ipc::ContainerInfo {
                 id: s.name.clone(),
                 state: s.status.clone(),
                 image: "shell".to_string(),
                 session,
-                is_ghost: s.name.starts_with("de-ghost-"),
+                is_ghost: s.name.starts_with("de-ghost-") || sbx::is_cloud_sandbox(&s.name),
             }
         })
         .collect()
@@ -55,8 +56,12 @@ pub fn sandbox_rows(listed: &[sbx::SandboxInfo]) -> Vec<crate::ipc::ContainerInf
 /// daemon's to show. A failed or unreadable listing gives an empty list and
 /// one log line that never echoes stdout (its `secret` field leaks a value
 /// prefix).
-async fn collect_secret_infos(run: &SbxRunner) -> Vec<crate::ipc::SecretInfo> {
-    let listed = run(sbx::secret_ls_all_args()).await;
+async fn collect_secret_infos(
+    run: &SbxRunner,
+    argv: Vec<String>,
+    keep: &(dyn Fn(&str) -> bool + Sync),
+) -> Vec<crate::ipc::SecretInfo> {
+    let listed = run(argv).await;
     if listed.code != Some(0) {
         log::warn!(
             "sbx secret ls --json failed (exit {:?}): {}",
@@ -71,7 +76,7 @@ async fn collect_secret_infos(run: &SbxRunner) -> Vec<crate::ipc::SecretInfo> {
     };
     stored
         .iter()
-        .filter(|s| s.scope == "global" || sbx::is_daemon_sandbox(&s.scope))
+        .filter(|s| keep(&s.scope))
         .map(|s| match &s.kind {
             sbx::StoredKind::Service { name } => crate::ipc::SecretInfo {
                 scope: s.scope.clone(),
@@ -102,8 +107,9 @@ pub async fn collect_sbx_status(
         image_detail: "not used by sbx".to_string(),
         containers: Vec::new(),
         secrets: Vec::new(),
+        cloud_detail: None,
     };
-    match preflight(run).await {
+    let mut report = match preflight(run).await {
         Err(reason) => unavailable(sbx::describe_unavailable(&reason)),
         Ok(version) => {
             let listed = run(sbx::ls_args()).await;
@@ -125,10 +131,56 @@ pub async fn collect_sbx_status(
                 runtime_detail: format!("sbx {version}"),
                 image_detail: "not used by sbx".to_string(),
                 containers,
-                secrets: collect_secret_infos(run).await,
+                secrets: collect_secret_infos(run, sbx::secret_ls_all_args(), &|scope| {
+                    scope == "global"
+                        || (sbx::is_daemon_sandbox(scope) && !sbx::is_cloud_sandbox(scope))
+                })
+                .await,
+                cloud_detail: None,
             }
         }
+    };
+    add_cloud_status(run, cfg, &mut report).await;
+    report
+}
+
+/// The cloud part of `sandbox status`, whatever the local preflight said:
+/// only when the ledger names a sandbox or a profile is a cloud one (no
+/// cloud call otherwise). Appends the ledger's cloud rows and their
+/// secrets, and sets `cloud_detail`.
+async fn add_cloud_status(
+    run: &SbxRunner,
+    cfg: &SandboxConfig,
+    report: &mut crate::ipc::ContainerStatusReport,
+) {
+    let ledger = crate::daemon::executor::sbx_cloud_ledger::names();
+    if ledger.is_empty() && !cfg.profile.values().any(|p| p.location == "cloud") {
+        return;
     }
+    if let Err(reason) = cloud_preflight(run).await {
+        report.cloud_detail = Some(sbx::describe_unavailable(&reason));
+        return;
+    }
+    let listed = run(sbx::cloud_ls_args()).await;
+    match sbx::parse_ls_json(&listed.stdout).filter(|_| listed.code == Some(0)) {
+        Some(list) => {
+            let ours: Vec<_> = list
+                .into_iter()
+                .filter(|s| ledger.contains(&s.name))
+                .collect();
+            report.containers.extend(sandbox_rows(&ours));
+        }
+        None => log::warn!(
+            "sbx --cloud ls --json failed (exit {:?}): {}",
+            listed.code,
+            listed.stderr.trim()
+        ),
+    }
+    let keep = |scope: &str| ledger.iter().any(|n| n == scope);
+    report
+        .secrets
+        .extend(collect_secret_infos(run, sbx::cloud_secret_ls_all_args(), &keep).await);
+    report.cloud_detail = Some("sbx cloud ok".to_string());
 }
 
 /// The profile for `name`, or the default (network "none") when `name` is
@@ -454,7 +506,9 @@ pub async fn sweep_daemon_sandboxes(run: &SbxRunner, live: &[String]) -> SweepRe
         };
     };
     let mut report = SweepReport::default();
-    for name in sbx::stale_daemon_sandboxes(&sandboxes, live) {
+    // Cloud names are never the local sweep's: the cloud sweep owns them.
+    let stale = sbx::stale_daemon_sandboxes(&sandboxes, live);
+    for name in stale.into_iter().filter(|n| !sbx::is_cloud_sandbox(n)) {
         match teardown_sandbox(run, &name).await {
             Teardown::Removed => report.removed.push(name),
             Teardown::StoppedOnly { .. } => report.stopped.push(name),
@@ -497,6 +551,7 @@ async fn sweep_orphaned_secret_scopes(
         let scope = secret.scope.as_str();
         if scope == "global"
             || !sbx::is_daemon_sandbox(scope)
+            || sbx::is_cloud_sandbox(scope)
             || seen.contains(&scope)
             || scopes.iter().any(|s| s == scope)
         {
@@ -511,6 +566,73 @@ async fn sweep_orphaned_secret_scopes(
             Err(e) => log::warn!("removing orphaned secret scope {scope} failed: {e}"),
         }
     }
+}
+
+/// Sweep this daemon's own cloud sandboxes: the ledger names not in
+/// `live`. Cloud names are account-wide, so a `de-cloud-*` name the ledger
+/// does not hold — another machine's daemon minted it — is never touched.
+/// With no targets there is no sbx call. A listed target is torn down
+/// (which removes its secrets); an unlisted one (ttl-deleted, or never
+/// created) has its scoped secrets removed. Each success forgets the name;
+/// a failed or unreadable listing touches nothing and keeps the ledger.
+pub async fn sweep_cloud_sandboxes(run: &SbxRunner, live: &[String]) -> SweepReport {
+    use crate::daemon::executor::sbx_cloud_ledger as ledger;
+    let targets: Vec<String> = ledger::names()
+        .into_iter()
+        .filter(|n| !live.contains(n))
+        .collect();
+    let mut report = SweepReport::default();
+    if targets.is_empty() {
+        return report;
+    }
+    let listed = run(sbx::cloud_ls_args()).await;
+    let Some(sandboxes) = sbx::parse_ls_json(&listed.stdout).filter(|_| listed.code == Some(0))
+    else {
+        report.list_error = Some(if listed.code == Some(0) {
+            "unrecognised sbx --cloud ls output".to_string()
+        } else {
+            listed.stderr.trim().to_string()
+        });
+        return report;
+    };
+    for name in targets {
+        if sandboxes.iter().any(|s| s.name == name) {
+            match teardown_sandbox(run, &name).await {
+                Teardown::Removed => {
+                    ledger::forget(&name);
+                    report.removed.push(name);
+                }
+                Teardown::StoppedOnly { .. } => report.stopped.push(name),
+                Teardown::Failed { error } => report.failed.push((name, error)),
+            }
+            continue;
+        }
+        match crate::daemon::executor::sbx_secrets::remove_scoped_secrets(run, &name).await {
+            Ok(_) => {
+                ledger::forget(&name);
+                report.secret_scopes_removed.push(name);
+            }
+            Err(e) => report.failed.push((name, e)),
+        }
+    }
+    report
+}
+
+/// The startup cloud sweep: `None` when the ledger is empty (no sbx call),
+/// `Err(reason)` when the cloud preflight fails (nothing swept), else the
+/// [`sweep_cloud_sandboxes`] report. Independent of the local preflight:
+/// cloud needs no local sbx daemon.
+pub async fn startup_cloud_sweep(
+    run: &SbxRunner,
+    live: &[String],
+) -> Option<Result<SweepReport, String>> {
+    if crate::daemon::executor::sbx_cloud_ledger::names().is_empty() {
+        return None;
+    }
+    Some(match cloud_preflight(run).await {
+        Err(reason) => Err(sbx::describe_unavailable(&reason)),
+        Ok(_) => Ok(sweep_cloud_sandboxes(run, live).await),
+    })
 }
 
 /// The operator-facing warning when the sandbox is unusable at daemon
@@ -1246,6 +1368,7 @@ mod tests {
 
     #[tokio::test]
     async fn collect_sbx_status_lists_daemon_and_global_secrets() {
+        let (_home, _dir) = crate::test_home();
         let (runner, _calls, canned) = fake();
         push_ready(&canned);
         canned.lock().unwrap().push(ok_run(
@@ -1309,6 +1432,7 @@ mod tests {
 
     #[tokio::test]
     async fn collect_sbx_status_survives_an_unreadable_secret_listing() {
+        let (_home, _dir) = crate::test_home();
         let (runner, calls, canned) = fake();
         push_ready(&canned);
         canned.lock().unwrap().push(ok_run("[]"));
@@ -1451,6 +1575,7 @@ mod tests {
 
     #[tokio::test]
     async fn collect_sbx_status_reports_the_daemon_sandboxes() {
+        let (_home, _dir) = crate::test_home();
         let (runner, calls, canned) = fake();
         push_ready(&canned);
         canned.lock().unwrap().push(ok_run(
@@ -1485,6 +1610,7 @@ mod tests {
 
     #[tokio::test]
     async fn collect_sbx_status_reports_an_unusable_sbx_without_listing() {
+        let (_home, _dir) = crate::test_home();
         let (runner, calls, canned) = fake();
         canned.lock().unwrap().push(ok_run(include_str!(
             "../../../tests/fixtures/sbx/v0.54.1/version.txt"
@@ -1513,6 +1639,7 @@ mod tests {
 
     #[tokio::test]
     async fn collect_sbx_status_survives_a_failed_listing() {
+        let (_home, _dir) = crate::test_home();
         let (runner, _calls, canned) = fake();
         push_ready(&canned);
         canned

@@ -26,6 +26,7 @@ pub(crate) use host_gate::{ghost_host_refusal, refuse_ghost_host, resolve_host};
 pub(crate) mod knowledge;
 mod route;
 pub mod sbx;
+pub mod sbx_cloud_ledger;
 pub mod sbx_lifecycle;
 pub mod sbx_secrets;
 mod schedule;

@@ -267,6 +267,28 @@ fn adopt_shells_and_sandboxes(sandbox_enabled: bool) -> crate::shell::ShellRegis
                     serde_json::json!({ "skipped": "preflight failed" }),
                 );
             }
+            // Whatever the local preflight said: cloud needs no local daemon.
+            match crate::daemon::executor::sbx_lifecycle::startup_cloud_sweep(&runner, &live).await
+            {
+                None => {}
+                Some(Err(reason)) => {
+                    log::warn!("{reason}");
+                    log_event(
+                        "sbx_cloud_sweep",
+                        serde_json::json!({ "skipped": "cloud preflight failed", "reason": reason }),
+                    );
+                }
+                Some(Ok(report)) => log_event(
+                    "sbx_cloud_sweep",
+                    serde_json::json!({
+                        "removed": report.removed,
+                        "stopped": report.stopped,
+                        "failed": report.failed,
+                        "list_error": report.list_error,
+                        "secret_scopes_removed": report.secret_scopes_removed,
+                    }),
+                ),
+            }
         });
     }
     reg

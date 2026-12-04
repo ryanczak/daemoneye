@@ -164,6 +164,10 @@ fn sandbox_section(report: &crate::ipc::ContainerStatusReport) -> Section {
         },
     );
     sbx.kv("image", c_val(&report.image_detail));
+    if let Some(cloud) = &report.cloud_detail {
+        let ok = cloud == "sbx cloud ok";
+        sbx.kv("cloud", if ok { c_ok(cloud) } else { c_err(cloud) });
+    }
     sbx.kv("containers", c_num(&report.containers.len().to_string()));
     for ci in &report.containers {
         sbx.cont(format!(
@@ -340,6 +344,7 @@ mod tests {
             image_detail: "not used by sbx".to_string(),
             containers,
             secrets: Vec::new(),
+            cloud_detail: None,
         }
     }
 
@@ -355,6 +360,30 @@ mod tests {
 
     fn rows(section: &Section) -> &Vec<Row> {
         &section.rows
+    }
+
+    #[test]
+    fn sandbox_section_shows_the_cloud_detail() {
+        let kv = |report: &crate::ipc::ContainerStatusReport| -> Vec<(String, String)> {
+            rows(&sandbox_section(report))
+                .iter()
+                .filter_map(|r| match r {
+                    Row::KV(k, v) if k == "cloud" => Some((k.clone(), v.clone())),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(
+            kv(&status_report(Vec::new())).is_empty(),
+            "no cloud line without a cloud detail"
+        );
+        let mut report = status_report(vec![container("de-cloud-j1", "running", true)]);
+        report.cloud_detail = Some("sbx cloud ok".to_string());
+        let got = kv(&report);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].1.contains("sbx cloud ok"), "{got:?}");
+        report.cloud_detail = Some("sandbox unavailable: not signed in".to_string());
+        assert!(kv(&report)[0].1.contains("not signed in"));
     }
 
     #[test]
@@ -411,6 +440,7 @@ mod tests {
             image_detail: "not used by sbx".to_string(),
             containers: Vec::new(),
             secrets: Vec::new(),
+            cloud_detail: None,
         };
 
         let section = sandbox_section(&report);
