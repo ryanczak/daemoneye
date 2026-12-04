@@ -75,6 +75,7 @@ keychain, so sbx warns and stores secrets on disk.
 |---|---|
 | `secret-ls-sandbox.json` | `sbx secret ls --sandbox de-probe-orphan --json`: one service and one custom secret scoped to a sandbox that does not exist |
 | `secret-ls-empty.json` | `sbx secret ls --json` with nothing stored |
+| `secret-ls-global.json` | `sbx secret ls -g --json` with one global custom secret (value prefix replaced by the dummy's): a global entry's `scope` is `global` |
 
 Measured:
 - **Scoping before create works.** `printf … | sbx --no-input secret set github --sandbox <name> -f`
