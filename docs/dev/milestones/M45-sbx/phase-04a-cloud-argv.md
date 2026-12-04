@@ -1,7 +1,7 @@
 # Phase 04a — cloud-argv: `location = "cloud"` profiles, cloud names, and every sbx argv for a cloud sandbox
 
 **Milestone:** M45 — sbx support
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-04
 **Depends on:** phase 03b (done)
 **Estimated diff:** about +450 lines
@@ -544,3 +544,38 @@ kill: (-1084016): No such process
 **Commit:** 3fcb648931386e34023311effc87739c27700a7a
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-04 (review)
+
+**Verdict:** approved after an architect fix (no bounce).
+
+- **Fixed at review — a layering back edge.** The executor added
+  `edge config shell` to `tests/layering_allowlist.txt`, which may never grow:
+  the cloud warnings in `src/config/sandbox.rs` read `CLOUD_SHAPES` and
+  `ttl_has_deadline` from `src/shell/sbx.rs`. "Defined once" did not require
+  the table to live in the shell layer. Both now live in `src/config/sandbox.rs`
+  and `sbx.rs` re-exports them (`pub use crate::config::{ttl_has_deadline,
+  CLOUD_SHAPES}`), so the edge points down and the allowlist line is gone. The
+  `sbx.rs` hygiene entry drops from 986 to its real 953.
+- **Accepted:** the hygiene entries for `src/shell/sbx.rs` and `sbx_tests.rs`,
+  which give reasons; the `CreateShape` enum in place of `Option<&CloudPlan>`;
+  and `secret_rm_args` returning `Option` for a cloud custom entry with no name.
+- **Carried to 04b:** `create_args` `debug_assert!`s that the name kind matches
+  the shape, and `CreateShape::from_profile` already gives a cloud profile the
+  cloud shape. Until `ensure_sandbox` names a cloud profile's sandbox
+  `de-cloud-*`, a `location = "cloud"` profile would trip that assert (debug) or
+  send `--ttl` to a local create (release). 04b wires the name to the location.
+- Named tests: all 16 present; the filter run gave
+  `test result: ok. 19 passed; 0 failed`.
+- Mutation (drop `--on-timeout delete`):
+  `cloud_create_carries_ttl_on_timeout_delete_and_a_shape` panicked at
+  `sbx_tests.rs:1753` (left lacked `"--on-timeout", "delete"`); restored.
+- Gates on the fixed tree: `cargo fmt --all -- --check` clean; clippy
+  `--all-targets --all-features -D warnings` clean; `cargo test`:
+  `test result: ok. 3483 passed; 0 failed; 10 ignored` plus every integration
+  binary `ok` (hygiene 16, layering 13). The real `~/.daemoneye/kits` is still
+  absent.
+- Live local contract (`sbx daemon start --detach`; `DAEMONEYE_SBX_LIVE=1 cargo
+  test --test sbx_live -- --ignored`): `test result: ok. 1 passed` (15.20 s);
+  afterwards `sbx ls --json` gave `[]`, there were no secret scopes, and the
+  daemon was stopped again.

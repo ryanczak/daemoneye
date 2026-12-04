@@ -13,10 +13,3 @@
 # 09b — leaf inversions
 
 # 09f — storage knots (and the same-layer cycles that close through `daemon`)
-
-# M45 phase-04a — the cloud profile warnings (config/sandbox.rs) read the
-# billable shape table and ttl shape rule from shell/sbx.rs, so the shape is
-# defined once (the phase spec's requirement). Removed with the docker-era
-# sandbox keys in M45 phase 05, or when the warnings learn to warn from data
-# the config layer owns.
-edge config shell

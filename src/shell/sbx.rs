@@ -109,15 +109,7 @@ fn trimmed_list(entries: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The billable cloud shapes sbx's `--cpus`/`--memory` pair accepts. Defined
-/// once: the create builder and the config warnings both read it.
-pub const CLOUD_SHAPES: &[(&str, &str, &str)] = &[
-    ("micro", "1", "2g"),
-    ("small", "2", "4g"),
-    ("medium", "4", "8g"),
-    ("large", "8", "16g"),
-    ("xl", "16", "32g"),
-];
+pub use crate::config::{CLOUD_SHAPES, ttl_has_deadline};
 
 /// The create-time shape of a cloud sandbox: the profile's `ttl` and the
 /// `--cpus` / `--memory` its `cloud_size` names.
@@ -126,31 +118,6 @@ pub struct CloudPlan {
     pub ttl: String,
     pub cpus: String,
     pub memory: String,
-}
-
-/// `<digits><h|m|s>` groups, one or more, case-insensitive units — the ttl
-/// shapes sbx accepts that carry a deadline. `none` is a valid sbx value but
-/// means no deadline, so the daemon refuses it.
-pub fn ttl_has_deadline(ttl: &str) -> bool {
-    if ttl.is_empty() {
-        return false;
-    }
-    let mut digits = 0usize;
-    let mut ok = true;
-    for b in ttl.as_bytes() {
-        if b.is_ascii_digit() {
-            digits += 1;
-        } else if matches!(b, b'h' | b'm' | b's' | b'H' | b'M' | b'S') {
-            if digits == 0 {
-                ok = false;
-            }
-            digits = 0;
-        } else {
-            return false;
-        }
-    }
-    // The string must end on a unit, so the last group carried digits.
-    ok && digits == 0
 }
 
 /// Map a config profile onto the cloud create plan: `Ok(None)` for a local
