@@ -1,7 +1,7 @@
 # Phase 04d — cloud-live: the live cloud contract
 
 **Milestone:** M45 — sbx support
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-04
 **Depends on:** phase 04c (done)
 **Estimated diff:** about +350 lines
@@ -195,3 +195,73 @@ The test is the deliverable. Plain `cargo test` must report it ignored.
   `ensure_sandbox` adds by default.
 
 ## Update Log
+
+### Update — 2026-12-04 12:07 (started)
+
+Work has begun on the live cloud contract test.
+
+Task breakdown:
+
+1. Break down — this entry; the numbered task list.
+2. Implement — create `tests/sbx_cloud_live.rs` in the "How to work" order:
+   first the opt-in check, the temp `HOME`, the 300 s runner and the
+   armed cloud guard (Edit 1, then `cargo build --tests` once); then the
+   steps of Required behaviour in order (setup, guard, preflight, create,
+   run, egress, teardown, sweep, end-checks).
+3. Meet the acceptance criteria — each command once, on the final tree,
+   including the four gates.
+4. Capture the evidence — an `(evidence)` Update Log entry with the
+   captured gate output.
+
+### Update — 2026-12-04 12:30 (evidence)
+
+All four gates, run once each on the final tree, output captured as-is.
+
+`cargo fmt --all -- --check` — no output (exit 0).
+
+`cargo build`:
+
+```
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+```
+
+`cargo clippy --all-targets --all-features -- -D warnings`:
+
+```
+    Checking daemoneye v2.16.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.38s
+```
+
+`cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`:
+
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3510 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 145.36s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.61s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.47s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.00s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+(The `0 passed; 0 failed; 1 ignored` line twice is `tests/sbx_cloud_live.rs`
+and `tests/sbx_live.rs`: each holds one ignored live-contract test.)
+
+Acceptance criteria, checked on the final tree:
+
+- `cargo test --test sbx_cloud_live` →
+  `test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out`
+- `grep -c 'DAEMONEYE_SBX_CLOUD_LIVE' tests/sbx_cloud_live.rs CLAUDE.md` →
+  `tests/sbx_cloud_live.rs:3`, `CLAUDE.md:1`
+- `grep -n '"secret"\]\|\.secret\b' tests/sbx_cloud_live.rs` → no output
+  (exit 1: the test never reads the `secret` field)
+- `git diff --stat -- src/` → no output
+- `git diff --stat -- tests/layering_allowlist.txt tests/hygiene_allowlist.txt`
+  → no output

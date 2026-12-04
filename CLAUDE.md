@@ -17,6 +17,9 @@ Live sbx contract (on demand only — at the review of every sbx phase, at
 milestone close, and after every sbx upgrade; it never runs in plain
 `cargo test` or CI): `DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live -- --ignored --nocapture`. It needs a running sbx daemon (`sbx daemon start --detach`); with the daemon stopped it fails at preflight, leaving the daemon stopped.
 
+Live cloud sbx contract (on demand only — same occasions; it never runs in
+plain `cargo test` or CI): `DAEMONEYE_SBX_CLOUD_LIVE=1 cargo test --test sbx_cloud_live -- --ignored --nocapture`. It **bills** — it creates real cloud sandboxes — and runs against a temp `HOME`; the local sbx daemon must be stopped, and the test never starts it.
+
 The project compiles cleanly — `cargo clippy --all-targets -- -D warnings` exits zero. Tests pass (unit + integration in `tests/integration.rs`); the ignored tests include the live sbx contract above.
 
 `tests/hygiene.rs` parses every `.rs` file with `syn` and holds the M31 caps: at most 800 production lines per file (lines outside test-only items), at most 2000 test lines per file (a test file, or a file's inline tests), and at most 150 lines per function, signature to closing brace; `src/ai/tools/defs.rs` is exempt from both. Today's offenders are listed in `tests/hygiene_allowlist.txt`, whose counts may never grow; a change that brings an offender within its cap deletes its line, and the gate fails with "remove it" until it does.
