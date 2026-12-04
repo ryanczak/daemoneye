@@ -150,7 +150,7 @@ staged script, a real exit code (`exec … sh -c 'exit 7'` gives 7),
 | 04d | [cloud-live](phase-04d-cloud-live.md) — the live cloud contract (`DAEMONEYE_SBX_CLOUD_LIVE`): a real cloud ghost sandbox through `ensure_sandbox` (secret, kits), staging, a run, egress, teardown, the sweep; nothing left billing | — | done (architect fix) |
 | 05 | [sbx-extras](phase-05-sbx-extras.md) — `--static-mcp none` on every local daemon sandbox (no dynamic MCP load; measured `mcp_mode` dynamic → static); a doctor `sbx diagnose` row (never FAIL). Deferred: templates (multi-GB cloud snapshots); retiring the docker-era `[sandbox]` keys (changes config loading: the PE's call) | — | done (architect touch-ups) |
 | 05b | [retire-docker-keys](phase-05b-retire-docker-keys.md) — the docker-era `[sandbox]` keys (`runtime`, `image`, `proxy_image`, `workdir`, `run_as`, `docker_host`, `limits.pids`, `limits.scratch`, `ghost_defaults`) leave `SandboxConfig`; a config holding one refuses to load, naming each (the 2.10.0 `RemovedKeysError` precedent; PE decision 2026-12-04) | — | done (architect touch-up) |
-| 06 | [sbx-docs-live](phase-06-sbx-docs-live.md) — sre.toml, README, CLAUDE.md, architecture.md (PE-approved text); the live close on pinky (local and cloud) | — | in-progress |
+| 06 | [sbx-docs-live](phase-06-sbx-docs-live.md) — sre.toml, README, CLAUDE.md, architecture.md (PE-approved text); the live close on pinky (local and cloud) | — | review      |
 
 Phases are drafted one at a time. 02b, 03 and 04 are likely to split.
 
