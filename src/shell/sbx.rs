@@ -717,7 +717,7 @@ pub fn describe_unavailable(reason: &SbxUnavailable) -> String {
             "sandbox unavailable: the OS keychain is locked — unlock your keyring and retry".to_string()
         }
         SbxUnavailable::DaemonNotRunning { detail } => format!(
-            "sandbox unavailable: the sbx daemon is not running ({detail}) — run `sbx daemon start` and try again"
+            "sandbox unavailable: the sbx daemon is not running ({detail}) — run `sbx daemon start --detach` and try again"
         ),
         SbxUnavailable::UnrecognisedVersion { output } => format!(
             "sandbox unavailable: unrecognised `sbx version` output ({output}) — check the installed sbx version"

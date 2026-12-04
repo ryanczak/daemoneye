@@ -17,7 +17,7 @@ mod dispatch_shells;
 mod file_ops;
 mod ghost_exec;
 pub(crate) mod ghost_remote;
-pub(crate) mod ghost_sandbox;
+pub mod ghost_sandbox;
 pub(crate) mod host_gate;
 // The gate's two public pieces, reachable as `super::…` for this module's
 // children (`ghost_exec.rs`, `knowledge/ghost.rs`) and through their

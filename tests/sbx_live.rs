@@ -1,0 +1,320 @@
+//! The live sbx contract, run against the **installed** `sbx` — never
+//! against a fixture. Opt-in: `DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live
+//! -- --ignored --nocapture`. Plain `cargo test` reports it ignored and
+//! touches nothing.
+//!
+//! It drives DaemonEye's own sbx calls — the argv builders and parsers in
+//! `crate::shell::sbx`, the lifecycle functions in
+//! `crate::daemon::executor::sbx_lifecycle`, and `stage_script` — through the
+//! real CLI, in one sequential test so runs never create sandboxes in
+//! parallel.
+
+#![cfg(test)]
+
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use daemoneye::config::{SandboxConfig, SandboxProfile};
+use daemoneye::daemon::executor::ghost_sandbox::stage_script;
+use daemoneye::daemon::executor::sbx::SandboxKind;
+use daemoneye::daemon::executor::sbx_lifecycle::{
+    Teardown, create_sandbox, preflight, read_egress, teardown_sandbox,
+};
+use daemoneye::shell::sbx::{self, staged_script_command};
+use daemoneye::shell::{SbxRunner, VmRun, which_sbx};
+use futures_util::FutureExt;
+
+/// `sbx` calls are slow (a create is seconds; a cold pull, minutes), while
+/// the production runner bounds every call at 10 s. The live test wraps the
+/// same production spawn logic with the 300 s bound the phase doc requires.
+fn live_runner(program: &str) -> SbxRunner {
+    let program = program.to_string();
+    Arc::new(move |args: Vec<String>| {
+        let program = program.clone();
+        async move {
+            let output = tokio::time::timeout(
+                Duration::from_secs(300),
+                tokio::process::Command::new(&program)
+                    .args(&args)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .kill_on_drop(true)
+                    .output(),
+            )
+            .await;
+            match output {
+                Ok(Ok(output)) => VmRun {
+                    code: output.status.code(),
+                    stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                    stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+                },
+                Ok(Err(e)) => VmRun {
+                    code: None,
+                    stdout: String::new(),
+                    stderr: format!("running {program}: {e}"),
+                },
+                Err(_) => VmRun {
+                    code: None,
+                    stdout: String::new(),
+                    stderr: format!("{program} did not answer within 300 s"),
+                },
+            }
+        }
+        .boxed()
+    })
+}
+
+/// Removes `sbx rm -f <name>` on `Drop`, so a failed assertion leaves no
+/// sandbox behind. Built only for `de-ghost-live-*` names — it is never
+/// constructed for anything else, and panics if the name drifts.
+struct SandboxGuard {
+    sbx: String,
+    name: String,
+    armed: bool,
+}
+
+impl SandboxGuard {
+    fn new(sbx: &str, name: &str) -> Self {
+        assert!(
+            name.starts_with("de-ghost-live-"),
+            "the live guard only guards `de-ghost-live-*` names: {name}"
+        );
+        Self {
+            sbx: sbx.to_string(),
+            name: name.to_string(),
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for SandboxGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let _ = Command::new(&self.sbx)
+            .args(["rm", "-f", &self.name])
+            .output();
+    }
+}
+
+/// The daemon was `stopped` when the test started; restore it at the end.
+/// (`sbx ls` also starts a stopped daemon, so the test must not leave one up.)
+struct DaemonRestore {
+    sbx: String,
+    was_stopped: bool,
+}
+
+impl DaemonRestore {
+    fn probe(sbx: &str) -> Option<bool> {
+        let out = Command::new(sbx)
+            .args(["daemon", "status", "--json"])
+            .output()
+            .ok()?;
+        let status =
+            serde_json::from_str::<serde_json::Value>(&String::from_utf8_lossy(&out.stdout))
+                .ok()?
+                .get("status")?
+                .as_str()?
+                .to_string();
+        Some(status.eq_ignore_ascii_case("running"))
+    }
+
+    fn capture(sbx: &str) -> Self {
+        let was_running = Self::probe(sbx);
+        let was_stopped = was_running == Some(false);
+        Self {
+            sbx: sbx.to_string(),
+            was_stopped,
+        }
+    }
+
+    fn restore(&self) {
+        if !self.was_stopped {
+            return;
+        }
+        let _ = Command::new(&self.sbx).args(["daemon", "stop"]).output();
+    }
+}
+
+impl Drop for DaemonRestore {
+    fn drop(&mut self) {
+        self.restore();
+    }
+}
+
+#[tokio::test]
+#[ignore]
+async fn sbx_contract_holds_on_the_installed_sbx() {
+    if std::env::var("DAEMONEYE_SBX_LIVE").as_deref() != Ok("1") {
+        println!("skipped: set DAEMONEYE_SBX_LIVE=1 to run the live sbx contract");
+        return;
+    }
+
+    let sbx = which_sbx().unwrap_or_else(|e| panic!("sbx must be installed: {e}"));
+    let restore = DaemonRestore::capture(&sbx);
+    let run = live_runner(&sbx);
+
+    // 2.1 preflight is Ok and names the installed version.
+    let version = preflight(&run)
+        .await
+        .unwrap_or_else(|e| panic!("preflight against the installed sbx failed: {e:?}"));
+    println!("sbx version: {version}");
+    assert_eq!(
+        version, "v0.55.0",
+        "the installed sbx is not the version this phase pinned"
+    );
+
+    // 2.2 create_sandbox succeeds: Ghost, id live-<pid>, `live` profile,
+    //     1g memory, 1 CPU.
+    let id = format!("live-{}", std::process::id());
+    let mut cfg = SandboxConfig::default();
+    cfg.limits.memory = "1g".to_string();
+    cfg.limits.cpus = 1.0;
+    cfg.profile.insert(
+        "live".to_string(),
+        SandboxProfile {
+            network: "proxy".to_string(),
+            proxy_allow: Vec::new(),
+            proxy_deny: vec!["example.org".to_string()],
+        },
+    );
+    let name = create_sandbox(&run, &cfg, Some("live"), SandboxKind::Ghost, &id)
+        .await
+        .unwrap_or_else(|e| panic!("create_sandbox failed: {e}"));
+    let mut guard = SandboxGuard::new(&sbx, &name);
+
+    // 2.3 `ls --json` lists the sandbox, running.
+    let listed = run(sbx::ls_args()).await;
+    let entries = sbx::parse_ls_json(&listed.stdout)
+        .unwrap_or_else(|| panic!("sbx ls --json output not parseable: {}", listed.stdout));
+    let row = entries
+        .iter()
+        .find(|s| s.name == name)
+        .unwrap_or_else(|| panic!("created sandbox {name} is not listed: {entries:?}"));
+    assert_eq!(
+        row.status, "running",
+        "the freshly created sandbox must be running: {row:?}"
+    );
+
+    // 2.4 stage_script stages a temp script that prints `staged-ok`.
+    let script = "#!/bin/sh\nprintf 'staged-ok\\n'\n";
+    let dir = std::env::temp_dir().join(format!("de-sbx-live-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp script dir");
+    let host_path = dir.join("live_ok.sh");
+    std::fs::write(&host_path, script).expect("write temp script");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&host_path, std::fs::Permissions::from_mode(0o700))
+            .expect("chmod 0700");
+    }
+    stage_script(&run, &name, "live_ok.sh", &host_path.to_string_lossy())
+        .await
+        .unwrap_or_else(|e| panic!("stage_script failed: {e}"));
+    let ran = run(sbx::exec_args(
+        &name,
+        &[&staged_script_command("live_ok.sh", "")],
+    ))
+    .await;
+    assert_eq!(
+        ran.code,
+        Some(0),
+        "the staged script must exit 0: {} / {}",
+        ran.stdout,
+        ran.stderr
+    );
+    assert!(
+        ran.stdout.contains("staged-ok"),
+        "the staged script's stdout must contain `staged-ok`: {:?}",
+        ran.stdout
+    );
+
+    // 2.5 exec passes the command's exit code through.
+    let code7 = run(sbx::exec_args(&name, &["sh", "-c", "exit 7"])).await;
+    assert_eq!(
+        code7.code,
+        Some(7),
+        "`sbx exec` must pass the command's exit code through: {} / {}",
+        code7.stdout,
+        code7.stderr
+    );
+
+    // 2.6 the denied host answers HTTP 403 from the proxy.
+    let denied = run(sbx::exec_args(
+        &name,
+        &[
+            "curl",
+            "-sS",
+            "-m",
+            "10",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}",
+            "https://example.org",
+        ],
+    ))
+    .await;
+    assert_eq!(
+        denied.code,
+        Some(0),
+        "curl must exit 0 on the denied request: {} / {}",
+        denied.stdout,
+        denied.stderr
+    );
+    assert!(
+        denied.stdout.contains("403"),
+        "the denied host must answer HTTP 403: {:?} / {}",
+        denied.stdout,
+        denied.stderr
+    );
+
+    // 2.7 the policy log records the denied host (it lags; retry up to 10 s).
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let audit = read_egress(&run, &name)
+            .await
+            .unwrap_or_else(|| panic!("read_egress returned None for {name}"));
+        let hit = audit
+            .blocked
+            .iter()
+            .any(|e| e.host.starts_with("example.org"));
+        if hit || Instant::now() >= deadline {
+            assert!(
+                hit,
+                "the policy log must list example.org as blocked within 10 s: {audit:?}"
+            );
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+
+    // 2.8 teardown removes the sandbox; a fresh ls no longer lists it.
+    let teardown = teardown_sandbox(&run, &name).await;
+    assert_eq!(
+        teardown,
+        Teardown::Removed,
+        "teardown must remove the sandbox, not just stop it"
+    );
+    let after = run(sbx::ls_args()).await;
+    let after_list = sbx::parse_ls_json(&after.stdout).unwrap_or_else(|| {
+        panic!(
+            "post-teardown sbx ls output not parseable: {}",
+            after.stdout
+        )
+    });
+    assert!(
+        !after_list.iter().any(|s| s.name == name),
+        "the removed sandbox must not be listed: {after_list:?}"
+    );
+
+    guard.disarm();
+    restore.restore();
+}

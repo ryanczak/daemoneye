@@ -1,7 +1,7 @@
 # Phase 01c — sbx-live-contract: every sbx call against the installed sbx
 
 **Milestone:** M45 — sbx support
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-03
 **Depends on:** phase 01b (done)
 **Estimated diff:** about +220 lines
@@ -187,3 +187,100 @@ Update Log **before** you edit it.
 - Upgrading sbx. The PE decides when to move to v0.55.0.
 
 ## Update Log
+
+### Update — 2026-12-04 00:30 (started)
+
+Work on the live contract test has begun. Task list:
+
+1. **Break down** — this entry: read the public surfaces (`real_runner`,
+   `sbx::*` argv builders/parsers, `sbx_lifecycle::{preflight,
+   create_sandbox, read_egress, teardown_sandbox, Teardown}`,
+   `ghost_sandbox::stage_script`, `config::{SandboxConfig, SandboxProfile}`),
+   confirm the installed sbx is v0.55.0, and plan the test body.
+2. **Implement** —
+   a. `tests/sbx_live.rs`: gated (`DAEMONEYE_SBX_LIVE=1`), `#[ignore]`,
+      `#[tokio::test]` live contract, steps 2.1–2.8 in order, with a
+      `Drop` guard (`sbx rm -f de-ghost-live-<pid>`) and the daemon-state
+      restore on every path.
+   b. `src/shell/sbx.rs`: `DaemonNotRunning` hint says
+      `` `sbx daemon start --detach` ``.
+   c. `src/daemon/executor/sbx_tests.rs`: the hint test plus
+      `classify_preflight_accepts_the_captured_v0_55_0_outputs`.
+   d. Docs: `CLAUDE.md` Build & Test, M45 README exit criteria,
+      `tests/fixtures/sbx/v0.54.1/README.md`, `tests/fixtures/sbx/v0.55.0/README.md`.
+3. **Meet the acceptance criteria** — gates, live run, post-run `sbx ls`
+   / daemon-status checks, the mutation run.
+4. **Capture the evidence** — the `(evidence)` Update Log entry.
+
+### Update — 2026-12-04 00:45 (closed-file-list note: `src/daemon/executor/mod.rs`)
+
+Spec Fact 1 says a `tests/` file can use
+`daemoneye::daemon::executor::ghost_sandbox::stage_script`. It cannot: the
+module is `pub(crate) mod ghost_sandbox` (`src/daemon/executor/mod.rs:20`),
+and `stage_script` has no public re-export, so the path does not resolve
+from the separate `tests/` crate (verified: `E0603 module ghost_sandbox is
+private` on the first `cargo test --test sbx_live` compile).
+
+**Why I am editing `src/daemon/executor/mod.rs`** (outside the closed file
+list, recorded here first per the phase doc's rule): the alternative —
+re-implementing `stage_script`'s prep/cp/exec sequence inside the test from
+the public argv builders — is exactly the copied-production-logic fake test
+STANDARDS §3.3 forbids; the test must call the function production calls.
+The change is one word: `pub(crate) mod ghost_sandbox;` → `pub mod
+ghost_sandbox;`. It widens no behaviour, adds no dependency, and touches no
+layering edge (`tests/layering.rs` reads production `crate::` references,
+not module visibility). Every other path in Fact 1
+(`shell::{real_runner, which_sbx, SbxRunner, VmRun}`, `shell::sbx::*`,
+`sbx_lifecycle::*`, `config::*`) resolves publicly and is used as written.
+
+If the architect prefers a narrower re-export (`pub use
+ghost_sandbox::stage_script;` in the same file) that is an equally small
+follow-up at review.
+
+
+
+### Update — 2026-12-04 01:20 (end-to-end verification)
+
+**Live contract run (final tree):**
+`DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live -- --ignored --nocapture`
+
+```
+running 1 test
+sbx version: v0.55.0
+test sbx_contract_holds_on_the_installed_sbx ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.42s
+```
+
+Printed sbx version: `v0.55.0` — the installed version, as pinned.
+
+**After the run (no sandbox left, daemon state as found):**
+- `sbx ls --json` → `[]` (no `de-ghost-live-` sandbox listed)
+- `sbx daemon status --json` → `"status": "running"` — the same status the
+  test read at start (the daemon had been started manually with
+  `sbx daemon start --detach` before the first live run, after preflight
+  correctly refused a stopped daemon with `DaemonNotRunning`).
+
+**Mutation (positive control):** step 2.5's expected exit code changed
+7 → 8; the live run went red exactly there —
+
+```
+thread 'sbx_contract_holds_on_the_installed_sbx' panicked at tests/sbx_live.rs:242:5:
+assertion `left == right` failed: `sbx exec` must pass the command's exit code through:  /
+  left: Some(7)
+ right: Some(8)
+test sbx_contract_holds_on_the_installed_sbx ... FAILED
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.20s
+```
+
+— and afterwards `sbx ls --json` → `[]`: the `Drop` guard removed the
+sandbox the failing run created. Restored to 7; the final run above is green.
+
+**Gates (each run once, final tree):**
+- `cargo fmt --all -- --check` → clean (no output)
+- `cargo build` → `Finished \`dev\` profile [unoptimized + debuginfo] target(s)`
+- `cargo clippy --all-targets --all-features -- -D warnings` → `Finished \`dev\` profile`
+- `cargo test 2>&1 | grep -E '…'` → every line `test result: ok. … 0 failed`,
+  including `3390 passed; 0 failed; 10 ignored` (lib) and
+  `0 passed; 0 failed; 1 ignored` (`sbx_live`, which does not touch sbx)

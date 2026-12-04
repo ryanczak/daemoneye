@@ -30,3 +30,7 @@ A new sbx version gets its own sibling directory.
 | `cloud-ttl.json` | `sbx --cloud ttl <name> --json` |
 | `cloud-policy-log-one-blocked.json` | `sbx --cloud policy log <name> --json`: same shape as local; `sandbox_id` is the `sbx_…` id, not the name |
 | `cloud-exec-u-root-stderr.txt` | `sbx --cloud exec -u root …` (exit 125): `--user` is refused in cloud |
+
+A new sbx version is checked against the live contract test
+(`DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live -- --ignored --nocapture`)
+before its fixture directory is captured.

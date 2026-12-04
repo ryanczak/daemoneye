@@ -25,3 +25,7 @@ the v0.54.1 file stands.
 | `create-q-stderr.txt` | `sbx create … -q …` (exit 1) |
 | `policy-log-one-blocked.json` | `sbx policy log <name> --json` after one denied request |
 | `cloud-*` | the same cloud commands as `../v0.54.1/cloud-*`; same shapes |
+
+A new sbx version is checked against the live contract test
+(`DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live -- --ignored --nocapture`)
+before its fixture directory is captured.

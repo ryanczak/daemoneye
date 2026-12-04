@@ -476,6 +476,24 @@ fn classify_preflight_accepts_the_captured_v0_54_1_outputs() {
 }
 
 #[test]
+fn classify_preflight_accepts_the_captured_v0_55_0_outputs() {
+    let version = probe(
+        true,
+        include_str!("../../../tests/fixtures/sbx/v0.55.0/version.txt"),
+        "",
+    );
+    let daemon = probe(
+        true,
+        include_str!("../../../tests/fixtures/sbx/v0.55.0/daemon-status-running.json"),
+        "",
+    );
+    assert_eq!(
+        classify_preflight(&version, &daemon),
+        Ok("v0.55.0".to_string())
+    );
+}
+
+#[test]
 fn classify_daemon_reports_the_captured_stopped_json_as_not_running() {
     let daemon = probe(
         true,
@@ -710,7 +728,7 @@ fn describe_unavailable_names_the_fix() {
             SbxUnavailable::DaemonNotRunning {
                 detail: "x".to_string(),
             },
-            vec!["sbx daemon start", "x"],
+            vec!["sbx daemon start --detach", "x"],
         ),
         (
             SbxUnavailable::UnrecognisedVersion {
