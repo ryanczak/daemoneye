@@ -88,7 +88,7 @@ pub(super) fn diagnose_check(inputs: &DoctorInputs) -> Check {
         let reason = inputs
             .sandbox_unavailable
             .as_deref()
-            .unwrap_or("the sandbox is unavailable");
+            .unwrap_or("sbx diagnose gave no readable answer");
         return Check::warn(
             "sbx diagnose",
             format!("not checked: {reason}"),

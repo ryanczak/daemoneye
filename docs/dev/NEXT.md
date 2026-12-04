@@ -10,10 +10,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 05, sbx-extras
-([`phase-05-sbx-extras.md`](milestones/M45-sbx/phase-05-sbx-extras.md)),
-todo: `--static-mcp none` on local daemon sandboxes and a doctor
-`sbx diagnose` row. Phase 04 was split into 04a (the pure cloud layer), 04b (the cloud
+**Active phase:** 06, sbx-docs-live, to be drafted.
+Phase 05, sbx-extras, is done: `--static-mcp none` on local daemon
+sandboxes and a doctor `sbx diagnose` row
+([`phase-05-sbx-extras.md`](milestones/M45-sbx/phase-05-sbx-extras.md)).
+Phase 04 was split into 04a (the pure cloud layer), 04b (the cloud
 run path and the dash-safe signal script), 04c (the cloud ledger, sweep
 and status) and 04d (the live cloud contract).
 Phase 04d, cloud-live, is done: the architect fixed the test at review

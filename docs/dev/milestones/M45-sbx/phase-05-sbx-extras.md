@@ -1,7 +1,7 @@
 # Phase 05 — sbx-extras: no dynamic MCP in daemon sandboxes, and `sbx diagnose` in doctor
 
 **Milestone:** M45 — sbx support
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-04
 **Depends on:** phase 04d (done)
 **Estimated diff:** about +300 lines (plus about 120 moved)
@@ -432,3 +432,50 @@ kill: (-1304819): No such process
 **Commit:** 877bedf8a32e690791aac11ede891d87806c434d
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-04 (review: approved with two architect touch-ups)
+
+**Reviewer:** the architect.
+
+**Touch-ups:**
+1. `tests/hygiene_allowlist.txt`: the executor rightly lowered the
+   `sbx_tests.rs` count, 2169 → 2054. It also added a comment saying the
+   file was now under the 2000 cap, which it is not (2054 > 2000). The
+   comment is removed; the lowered count stays.
+2. `doctor_diagnose.rs`: the `not checked:` fallback no longer says
+   `the sandbox is unavailable` when preflight passed but diagnose's
+   output was unreadable. It now says `sbx diagnose gave no readable
+   answer`.
+
+**Independent gates:**
+- `cargo fmt --all -- --check` exits 0.
+- `cargo clippy --all-targets --all-features -- -D warnings` finishes.
+- `cargo test`: every binary reports `ok`, and the lib reports `3517
+  passed; 0 failed; 10 ignored`.
+- The named tests pass: the six `doctor_diagnose` tests, the three moved
+  tests, `local_create_carries_static_mcp_none` and
+  `doctor_orders_the_checks`.
+- The move grep gives `sbx_tests 0` and `sbx_create_tests 3`.
+- The layering allowlist is unchanged. The hygiene allowlist only
+  lowered a count.
+
+**Live:**
+- **`daemoneye doctor`** against a throwaway HOME with `[sandbox]
+  enabled = true`, sbx run through the real-HOME wrapper:
+  - Daemon stopped: `FAIL sandbox: … not running (stopped)`, `WARN sbx
+    diagnose: Daemon: not reachable` with `fix: Run: sbx daemon start`
+    (sbx's own hint). The kits and secrets rows were `not checked`.
+  - Daemon running: `OK sandbox: v0.55.0`, `OK sbx diagnose: 16 pass, 4
+    skip`, `OK kits: 1 valid`, `OK secrets: 0 declared, no global
+    secrets`.
+- **The live local contract**, whose create now carries
+  `--static-mcp none` beside the `daemoneye` kit:
+  `test sbx_contract_holds_on_the_installed_sbx ... ok` and `1 passed`.
+  Afterwards `sbx ls --json` gave `[]`, there were no secret scopes, and
+  the daemon was stopped.
+- **Not re-run:** a separate inspect of a daemon-created sandbox.
+  `"mcp_mode": "static"` from `--static-mcp none` was measured at
+  drafting (fixtures README). The contract run shows that sbx accepts the
+  flag together with the kit.
+
+**Verdict:** approved. Status: done.
