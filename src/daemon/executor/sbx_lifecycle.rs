@@ -928,9 +928,6 @@ mod tests {
         canned.lock().unwrap().push(ok_run(
             r#"[{"name":"de-ghost-r1","id":"d8831e0c-c782-4df2-a998-d3bbcf146c13","agent":"shell","status":"running","last_used_at":"t1","cpus":2,"memory":"1g","memory_mib":1024,"created_at":"t2"}]"#,
         ));
-        canned.lock().unwrap().push(ok_run(
-            r#"[{"name":"de-ghost-r1","id":"d8831e0c-c782-4df2-a998-d3bbcf146c13","agent":"shell","status":"running","last_used_at":"t1","cpus":2,"memory":"1g","memory_mib":1024,"created_at":"t2"}]"#,
-        ));
 
         let report = collect_sbx_status(&runner, &default_config()).await;
 

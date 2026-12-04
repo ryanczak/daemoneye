@@ -505,9 +505,18 @@ pub fn parse_policy_log(text: &str, sandbox: &str) -> Option<EgressAudit> {
         names
             .iter()
             .find_map(|n| value.get(n).and_then(serde_json::Value::as_array))
-            .map(|list| {
+            .and_then(|list| {
+                // Every entry must decode: an entry sbx renamed a field in
+                // makes the whole log unreadable (`None`), never silently
+                // absent from an audit that then reads as empty.
                 list.iter()
-                    .filter_map(|e| serde_json::from_value::<EgressEntry>(e.clone()).ok())
+                    .map(|e| serde_json::from_value::<EgressEntry>(e.clone()))
+                    .collect::<Result<Vec<_>, _>>()
+                    .ok()
+            })
+            .map(|entries| {
+                entries
+                    .into_iter()
                     .filter(|e| e.vm_name == sandbox)
                     .collect()
             })

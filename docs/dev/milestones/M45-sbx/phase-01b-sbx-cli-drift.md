@@ -1,7 +1,7 @@
 # Phase 01b — sbx-cli-drift: create, ls, policy log and sign-in on sbx v0.54.1
 
 **Milestone:** M45 — sbx support
-**Status:** in-progress (bounced on [bug-01b-1](bugs/bug-01b-1.md))
+**Status:** done
 **Drafted:** 2026-12-03
 **Depends on:** phase 01a (done)
 **Estimated diff:** about +250 / −40 lines
@@ -661,3 +661,66 @@ acceptance criteria carry the fix.
   and `…_maps_each_failure` moved from the `v0.46.0` colon line to the
   v0.54.1 line. Behaviour 7 said they keep their strings. The colon form
   is still covered by the `(beta) v0.60.0` case.
+
+### Update — 2026-12-03 (architect takeover of bug-01b-1)
+
+Taken over rather than re-dispatched: the fix was about ten lines, and
+this project's practice is to take small bounces over directly.
+- `parse_policy_log` (`src/shell/sbx.rs`) now decodes every entry
+  strictly (`collect::<Result<Vec<_>, _>>().ok()`). One unreadable entry
+  makes the whole log `None`; the `filter_map(.ok())` is gone.
+- New test `parse_policy_log_refuses_an_unreadable_entry` takes the
+  captured v0.54.1 log with `count` renamed to `hits` and asserts `None`.
+- The dead second canned `ls` list in
+  `collect_sbx_status_reports_the_daemon_sandboxes` is removed.
+
+**Mutation:** putting back `filter_map(Result::ok)` turns the new test
+red (`test result: FAILED. 4 passed; 1 failed` for `cargo test --lib parse_policy_log`).
+Restoring it gives `ok. 5 passed`.
+
+**Bug greps:**
+- `grep -n 'filter_map' src/shell/sbx.rs` prints nothing.
+- `grep -c '"name":"de-ghost-r1"' src/daemon/executor/sbx_lifecycle.rs`
+  prints 1.
+
+**Gates** (final tree, each run once):
+- `cargo fmt --all -- --check`: 0 (after `cargo fmt` reflowed one line of
+  the takeover edit);
+- `cargo build`: 0;
+- `cargo clippy --all-targets --all-features -- -D warnings`: 0;
+- `cargo test`:
+```
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3389 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 146.10s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.53s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.54s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.70s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.93s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.80s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+### Review verdict — 2026-12-03
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-01b-1, fixed by architect takeover)
+- **Executor:** GLM-5.3-Flash (the phase); Claude (direct) (the bug-01b-1 fix)
+- **Scope deviations:** two, both accepted:
+  - `parse_policy_log` was rewritten over `serde_json::Value` instead of
+    serde aliases, so that a JSON object with no list key returns `None`
+    (with `#[serde(default)]` it parsed as empty);
+  - the `"-q"` acceptance grep was narrowed to `src/shell`, because as
+    drafted it matched the spec's own negative tests.
+- **Calibration:**
+  - "returns `None` when unreadable" must be pinned per *entry*, not only
+    for the whole document. The executor met the document-level case and
+    silently swallowed the entry-level one.
+  - The live check found that a long throwaway HOME pushes sbx's socket
+    path past the 108-byte unix-socket limit, and sbx then falls back to an
+    empty `$HOME/.sbx` daemon. Live harnesses must use a short HOME.
+

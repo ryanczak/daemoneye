@@ -1127,6 +1127,18 @@ fn parse_policy_log_reads_the_captured_v0_54_1_output() {
 }
 
 #[test]
+fn parse_policy_log_refuses_an_unreadable_entry() {
+    let captured = include_str!("../../../tests/fixtures/sbx/v0.54.1/policy-log-one-blocked.json");
+    let renamed = captured.replace("\"count\"", "\"hits\"");
+    assert_ne!(captured, renamed, "the fixture carries a `count` field");
+    assert_eq!(
+        parse_policy_log(&renamed, "de-probe-m45"),
+        None,
+        "an entry sbx renamed a field in is unreadable, not silently dropped"
+    );
+}
+
+#[test]
 fn parse_policy_log_refuses_json_without_either_list() {
     for text in ["{}", r#"{"hosts": []}"#] {
         assert_eq!(

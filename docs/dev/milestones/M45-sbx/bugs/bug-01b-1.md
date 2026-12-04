@@ -1,7 +1,7 @@
 # Bug 1 on phase-01b: `parse_policy_log` silently drops an entry it cannot read
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-03)
 **Filed:** 2026-12-03
 
 ## What's wrong
@@ -64,7 +64,7 @@ the struct decode failed the whole list.
 
 ## Definition of done
 
-- [ ] A new test `parse_policy_log_refuses_an_unreadable_entry` in
+- [x] A new test `parse_policy_log_refuses_an_unreadable_entry` in
       `src/daemon/executor/sbx_tests.rs` passes. It uses the captured
       `policy-log-one-blocked.json` fixture with one entry field renamed
       (for example `count` → `hits`, done with `str::replace` on the
@@ -72,7 +72,7 @@ the struct decode failed the whole list.
       `grep -rn 'parse_policy_log_refuses_an_unreadable_entry' src` prints
       nothing. Against the current `parse_policy_log` it is red: the
       scratch run above returned `Some(…empty…)`.
-- [ ] `grep -n 'filter_map' src/shell/sbx.rs` prints nothing. Today it
+- [x] `grep -n 'filter_map' src/shell/sbx.rs` prints nothing. Today it
       prints line 510.
-- [ ] Every existing `parse_policy_log*` and `egress_event*` test still
+- [x] Every existing `parse_policy_log*` and `egress_event*` test still
       passes unchanged.
