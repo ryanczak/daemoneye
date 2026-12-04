@@ -1,7 +1,7 @@
 # Phase 04d — cloud-live: the live cloud contract
 
 **Milestone:** M45 — sbx support
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-04
 **Depends on:** phase 04c (done)
 **Estimated diff:** about +350 lines
@@ -265,3 +265,131 @@ Acceptance criteria, checked on the final tree:
 - `git diff --stat -- src/` → no output
 - `git diff --stat -- tests/layering_allowlist.txt tests/hygiene_allowlist.txt`
   → no output
+
+### Update — 2026-12-04 12:33 (complete, server-authored)
+
+**Summary:** Built `tests/sbx_cloud_live.rs` (453 lines), the live cloud contract: one `#[tokio::test] #[ignore]` test, `sbx_cloud_contract_holds`, gated on `DAEMONEYE_SBX_CLOUD_LIVE=1`. It sets a temp `HOME` + `Config::ensure_dirs()`, sets a dummy test-only secret env var, captures a `DaemonRestore`, and drives the public cloud API through a 300 s-bounded runner: `cloud_preflight` → `ensure_sandbox` with a `cloud` profile (`micro`/`10m`/proxy-allow `example.com`, one `from_env` custom secret) → ledger + listing + secret-scope checks → `stage_script` of an exit-7 script → allowed-host curl + `read_egress` retrying up to 30 s → `forget_and_teardown` → a second sandbox swept by `sweep_cloud_sandboxes(&runner, &[])` → final no-`de-cloud-live-*`-anything check. Every name is held by a `CloudGuard` created before the create, which on drop runs `sbx --cloud rm -f` and then removes the scoped secrets by name via `cloud_secret_ls_all_args` / `secret_rm_args` (cloud `rm` leaves them behind). The test never reads, prints, or asserts on the `secret` field. CLAUDE.md got the billing/temp-HOME cloud contract line next to the local one; the phase doc and README row carry the bookkeeping. No production change.
+
+**Notes for review:**
+- All four gates pass (captured verbatim in the `(evidence)` Update Log entry): fmt clean, build clean, clippy `-D warnings` clean, `cargo test` green (3510 lib + all integration binaries, no failures). `cargo test --test sbx_cloud_live` reports `0 passed; 0 failed; 1 ignored`.
+- Acceptance greps verified: `DAEMONEYE_SBX_CLOUD_LIVE` appears 3× in the test and 1× in CLAUDE.md; the `"secret"]`/`.secret` grep prints nothing; `git diff --stat -- src/` and both allowlist diffs print nothing.
+- I did **not** run the live test (per spec — never run sbx, never set the env var); the architect's run at review is the E2E verification. Static verification only: the test compiles, is ignored in plain `cargo test`, and the hygiene/layering gates pass with the new file.
+- Adaptations within spec: the guard removes scoped secrets via the public `sbx::secret_rm_args` argv builder rather than re-deriving rm argv; egress step 7 waits for a non-empty `allowed` list (retry to 30 s) because the policy log lags, matching the local contract's retry pattern; both sandboxes use ids derived from the pid, so a rerun in the same pid would collide only if a prior run leaked (guards prevent that).
+- One deviation worth flagging: `stage_script` + run reuses a temp dir under `/tmp/de-cloud-live-<pid>` (same pattern as `tests/sbx_live.rs`) rather than a `tempfile::TempDir`, so the staged host script outlives no scope the test holds — harmless, but noted.
+- The `(complete)` entry and status flip to `review` are left to the server, per the contract.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.14s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+TEST
+t_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.99s
+
+test connects_and_lists_every_tool_across_pages ... ok
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-dc490892eb92d5f9)
+kill: (1234469): No such process
+kill: (-1235149): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-96d707f5d3f8bb6b)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-41ec706d213539e4)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-838f18fcd473bd94)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-eca31f1ebff2f6b3)
+     Running tests/integration.rs (target/debug/deps/integration-3743a730da989c5b)
+     Running tests/isolation.rs (target/debug/deps/isolation-7dfe5c9da22a3412)
+     Running tests/layering.rs (target/debug/deps/layering-d721dfcb6f558b3f)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-b38aa839a803faed)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-86db8020daf2b809)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-b8d0911c6e429df6)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-105596a27d3aac73)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-2ba2559a858c818f)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +3 -0
+- `docs/dev/milestones/M45-sbx/README.md` — +1 -1
+- `docs/dev/milestones/M45-sbx/phase-04d-cloud-live.md` — +71 -1
+- `tests/sbx_cloud_live.rs` — +453 -0
+
+**Commit:** baa742e885f49a2927a39059ed424e79631190c2
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
