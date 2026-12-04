@@ -1,7 +1,7 @@
 # Phase 06 — sbx-docs-live: user docs, the architecture text, the live close
 
 **Milestone:** M45 — sbx support
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-04
 **Depends on:** phase 05b
 **Estimated diff:** about +250 / −80 lines (docs only)
@@ -191,3 +191,72 @@ no secret scope.
 - Retiring the docker-era keys: phase 05b (PE decision 2026-12-04).
 
 ## Update Log
+
+
+### Update — 2026-12-04 17:22 (started, Part A)
+
+Part A begins: the user-facing docs for what M45 built, then the
+milestone README's exit criteria.
+
+1. Update the milestone README's exit criteria: every `v0.54.1` that
+   names the sbx the criteria run against becomes `v0.55.0`; the
+   `daemoneye` mixin criterion says `sbx kit validate` (online), with the
+   `--offline` fact kept only inside a measured note.
+2. Rewrite the README's feature bullet (line 19) and the `🔒 Sandboxed
+   Agents` section: profiles (`[sandbox.profile.<name>]` with `kit` /
+   `mixins` / `kit_args`), kits (spec v3 under `~/.daemoneye/kits/`,
+   `daemoneye` mixin, `write_kit` asked-and-validated), per-profile
+   secrets (`[[sandbox.profile.<name>.secrets]]`, no value in
+   `config.toml` or an argv, per-profile scoping, global secrets reach
+   every sandbox and doctor warns), cloud (`location = "cloud"`, `ttl`,
+   `cloud_size`, `[sandbox] script_profile`, ledger-only cleanup, chat
+   stays local), no dynamically loaded MCP servers, doctor rows,
+   requirements (sbx ≥ 0.55.0, signed in, local `sbx daemon start
+   --detach`), and the retired docker-era keys in one sentence. Also the
+   requirements-table row and the `daemoneye sandbox status` command row.
+3. Rewrite `docs/security.md` § "The agent sandbox (opt-in)" with the
+   same trust facts: proxy-only secrets, global-secret blast radius,
+   cloud governance, ledger-only cleanup, `--static-mcp none`.
+4. Add the two sandbox sentences to `assets/prompts/sre.toml` (cloud
+   runs as user `agent`; a secret arrives via the proxy on HTTPS to its
+   host, not in `env`). Tool rows untouched — `tests/doc_truth.rs` owns
+   those.
+5. Run `cargo test --test doc_truth` once; it must pass.
+6. Meet the acceptance criteria on the final tree and write the
+   `(evidence)` entry.
+
+Part B (architecture text) and Part C (live close) belong to the
+architect; this run touches neither `docs/architecture.md` nor `src/`.
+
+### Update — 2026-12-04 17:35 (evidence)
+
+Acceptance criteria, each command run once on the final tree.
+
+- `cargo test --test doc_truth` — passes:
+  `19 passed; 0 failed; 0 ignored` (doc_truth).
+- Four gates:
+  - `cargo fmt --all` — clean (no output, exit 0).
+  - `cargo build` — `Finished \`dev\` profile [unoptimized + debuginfo]
+    target(s)`; zero warnings.
+  - `cargo clippy --all-targets --all-features -- -D warnings` —
+    `Finished \`dev\` profile`; zero warnings.
+  - `cargo test` — full suite: `3515 passed; 0 failed; 10 ignored`
+    (unit) plus every integration target green, including doc_truth
+    `19 passed` and hygiene/layering.
+- `git diff --stat -- src/ tests/` — prints nothing (docs only).
+- `git diff --stat -- docs/architecture.md` — prints nothing (Part B is
+  the architect's).
+- `grep -c offline README.md` — 0. In the milestone README the phrase
+  `--offline` appears only in the exit criteria's measured note (line
+  110) and in the historical phase-table/Notes lines, never as a bare
+  criterion; the criterion itself says `sbx kit validate` (online).
+- `grep v0.54.1 README.md docs/security.md assets/prompts/sre.toml` —
+  no matches in any user-facing doc; the milestone README's exit
+  criterion now reads `With sbx v0.55.0 running`.
+- sbx was never run; every edit went through `patch`/`write_file` (no
+  `sed -i`).
+
+Part A scope covered: README (feature bullet, requirements row, the
+sandbox section, the `daemoneye sandbox status` row), docs/security.md,
+sre.toml sandbox prose (tool rows untouched), milestone README exit
+criteria. Part B and Part C are left to the architect.

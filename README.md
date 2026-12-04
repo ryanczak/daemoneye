@@ -16,7 +16,7 @@ DaemonEye 1.x drove your tmux panes. 2.0 runs its own shells, reaches remote hos
 - **Daemon-owned PTY shells.** Commands run in PTY shells hosted by detached `shell-host` processes, so they survive a daemon restart. A marker protocol reports each command's real exit code. Every shell is recorded byte for byte as an asciicast v2 log that you or the agent can replay later. See [PTY Shells & Remote Hosts](#-pty-shells--remote-hosts).
 - **Remote hosts as first-class targets.** Declare a host once in `[hosts.<name>]`. The AI can then open a shell there and run commands, read files and edit files on it with `host: "<name>"`. Connections reuse one SSH ControlMaster per host. Password, passphrase and remote `sudo` prompts are asked in the chat and never reach a log.
 - **Multi-agent orchestration.** A coordinator ghost can spawn specialist agents in parallel, on this host or on a remote one, and collect their results with `await_agent_result`. The daemon enforces each agent's model, memory namespace and tool policy, and caps delegation at two levels. See [Named Agents](#-named-agents--multi-agent-orchestration).
-- **Docker Sandboxes isolation.** With `[sandbox] enabled = true`, each ghost run gets its own `sbx` microVM, and chat background commands run in a per-session microVM. Sandboxes have no network by default, their egress is audited, and they fail closed. See [Sandboxed Agents](#-sandboxed-agents--docker-sandboxes-opt-in).
+- **Docker Sandboxes isolation.** With `[sandbox] enabled = true`, agent work runs in `sbx` microVMs — a ghost run in its own sandbox, chat background commands in the session's sandbox, a scheduled script in its job's, each from a configurable profile of kits, network policy and secrets, locally or in Docker's cloud. Sandboxes fail closed, and their egress is audited. See [Sandboxed Agents](#-sandboxed-agents--docker-sandboxes-opt-in).
 - **One run model.** A chat turn, a ghost, a scheduled job and a delegated agent are all *runs*. Each run has its own turn log, a structured result and a briefing. Cancel any run with `daemoneye stop <run-id>` or `/stop`. Resume a finished ghost with new instructions using `daemoneye run resume`.
 - **Watch and join your agents.** `/shells` and `/tail` follow any shell live. `/agents` attaches to a running ghost so you can pause it, resume it, interrupt it, or type into it. `/logs` and `/log` replay finished recordings. `/hosts` lists the configured hosts, and `/shell` opens a shell of your own.
 - **Shell tools for the AI.** New tools: `list_shells`, `read_shell`, `find_in_shells`, `open_shell`, `close_shell`, `watch_shell` and `send_input`. There is also a deferred `history` group, `list_shell_logs` and `read_shell_log`, for reading past shell recordings.
@@ -71,7 +71,7 @@ systemctl --user enable --now daemoneye
 | Linux | `fork(2)`, PTYs, Unix domain sockets |
 | Rust 1.79+ | Required by Rust edition 2024 |
 | OpenSSH client | Optional. Needed only for `[hosts.<name>]` remote hosts |
-| Docker Sandboxes (`sbx`) | Optional. Needed only with `[sandbox] enabled = true`; `daemoneye sandbox status` checks it |
+| Docker Sandboxes (`sbx`) v0.55.0+ | Optional. Needed only with `[sandbox] enabled = true`; signed in (`sbx login`), and local sandboxes need its daemon (`sbx daemon start --detach`). `daemoneye sandbox status` checks it |
 | tmux 2.6+ | Optional. Inside tmux the chat client sizes itself to its pane, detects truecolor, passes OSC 7501 program status through, and the viewer's `y` copies to a tmux buffer. Without it everything works the same. The daemon never runs tmux |
 
 To install the binary into `~/.cargo/bin` instead of building in place: `cargo install --path .`
@@ -231,7 +231,9 @@ When a class flag is `true`, approval is pre-granted for the entire class at ses
 
 > With `[sandbox] enabled = true`, agent work runs inside **Docker
 > Sandboxes** (`sbx`) microVMs instead of on your host. The sandbox stays
-> **off by default**, so `sbx` is not needed to build, test or run
+> **off by default**, so `sbx` (v0.55.0 or later, signed in with
+> `sbx login`; local sandboxes also need its daemon,
+> `sbx daemon start --detach`) is not needed to build, test or run
 > DaemonEye. Check it with `daemoneye sandbox status`.
 
 Every approval prompt above is a *behavioural* control: it depends on the
@@ -242,34 +244,53 @@ sandbox a compromised agent has exactly the daemon's privileges.
 
 With it:
 
-- **Each ghost run gets its own microVM** (`de-ghost-<id>`), created on
-  its first command and destroyed when the ghost exits — on every path,
-  including failure and cancel. Its profile is the ghost's agent name.
-- **Chat background commands** (`wait: false`) run in your session's own
-  sandbox (`de-chat-<id>`), removed once it has sat unused for ten minutes.
-- **No network by default.** A profile's `network = "none"` denies all
-  egress. `network = "proxy"` uses your global `sbx` network policy;
-  `proxy_allow` adds hosts to it and `proxy_deny` blocks them.
-- **Every request is audited.** Before a sandbox is removed, its `sbx`
-  policy log — the hosts it reached and the hosts that were blocked — is
-  written to the run's log and to `events.jsonl`.
-- **Only the script you approved goes in.** An approved script is copied
-  into the sandbox each time it runs; the script library, your config,
-  memory and `.ssh` are never mounted.
-- **No credentials in the sandbox.** The daemon talks to the model
-  provider; the sandbox holds no API key.
-- **Fails closed.** If `sbx` is missing or its daemon is not running, a
-  sandboxed command is refused with the reason — it never falls back to
-  your host.
-- **Pause means pause.** `Ctrl+P` on an attached ghost stops the job
-  inside the VM, not just the client.
+- **Profiles.** A sandbox is shaped by a `[sandbox.profile.<name>]`
+  section: the kit it runs (`kit`), extra mixin kits (`mixins`) with
+  `kit_args`, its egress policy (`network`, `proxy_allow`, `proxy_deny`),
+  its secrets, and — for cloud profiles — `location`, `ttl` and
+  `cloud_size`. A ghost's sandbox uses its agent name's profile; a
+  scheduled script uses `[sandbox] script_profile`; chat uses the
+  default. Check what is live with `daemoneye sandbox status`.
+- **Kits.** A profile's `kit` names an sbx kit — a kit-spec v3 directory
+  under `~/.daemoneye/kits/` (or a path, git URL or OCI reference). The
+  daemon's own `daemoneye` mixin is always included first. The AI can
+  write kits with the `write_kit` tool: sbx validates the kit before you
+  are asked, and every write is asked.
+- **Secrets.** A profile declares the secrets its sandboxes need, as
+  `[[sandbox.profile.<name>.secrets]]` entries (`service` or
+  `host`/`env`/`header`, with `from_env`, `command` or `ref` naming
+  where the value comes from). A value is never stored in `config.toml`
+  and never put on a command line — it is read from the daemon's
+  environment on stdin and injected by sbx's proxy. Each sandbox gets
+  only its own profile's secrets. Secrets you set globally in sbx
+  itself reach *every* sandbox, so `daemoneye doctor` warns about them.
+- **Cloud.** A ghost or scheduled profile may set `location = "cloud"`.
+  Its sandbox then runs in Docker's cloud with no local sbx daemon
+  needed (and it bills to your account). Every cloud sandbox carries a
+  mandatory `ttl`, so a crashed daemon cannot leave one behind, and the
+  daemon keeps a ledger of the cloud sandboxes it created: its cleanup
+  touches only those, never another machine's. Chat sandboxes stay
+  local.
+- **Fails closed.** If `sbx` is missing, you are not signed in, or its
+  daemon is not running, a sandboxed command is refused with the reason
+  — it never falls back to your host.
+- **No dynamic MCP servers.** A local daemon sandbox loads none of your
+  configured MCP servers (`--static-mcp none`).
+- **Doctor.** `daemoneye doctor` reports on the sandbox runtime
+  (`sandbox`), a deeper `sbx diagnose` check, every kit a profile names
+  (`kits`), and your declared secrets (`secrets`).
 
 Foreground commands — the ones run in your session's PTY shell — stay on the
 host by design: they are visible, approved, and run in your shell.
 Commands on a configured `[hosts.<name>]` host run there, not in a sandbox.
 MCP servers are not sandboxed either: a `stdio` server runs on the daemon host as you, and an `http` server runs wherever its URL points.
 
-Design of record: [`docs/design/daemoneye-2.0.md`](docs/design/daemoneye-2.0.md) § 2.9.
+The docker-era configuration keys (`runtime`, `image`, `proxy_image`,
+`workdir`, `run_as`, `docker_host`, `limits.pids`, `limits.scratch`,
+`[sandbox.ghost_defaults]`) were removed in 2.17.0; a config that still
+holds one refuses to load and names it.
+
+Design of record: [`docs/architecture.md`](docs/architecture.md) § 2.6.
 
 ---
 
@@ -434,7 +455,7 @@ Built-in rates cover Anthropic (Sonnet, Opus, Haiku), OpenAI (GPT-4o, o1, o3-min
 | `daemoneye daemon --log-file FILE` | Write the daemon log to `FILE` instead of `~/.daemoneye/var/log/daemon.log` |
 | `daemoneye daemon --session NAME` | Ignored (deprecated): the daemon no longer observes tmux |
 | `daemoneye stop` | Stop the daemon gracefully |
-| `daemoneye sandbox status` | Show the sandbox runtime (the `sbx` version, or why it is unusable) and the daemon's own sandboxes |
+| `daemoneye sandbox status` | Show the sandbox runtime (the `sbx` version, or why it is unusable), the daemon's own sandboxes, and secret names and scopes (never values) |
 | `daemoneye mcp list` | List every configured `[mcp.servers.<name>]` entry with its state (`connected`, `connecting`, `restarting`, `disabled`, `invalid`), its transport and — when connected — its tools; asks the running daemon, and exits non-zero with `daemon not running` when it is down |
 | `daemoneye ping` | Check whether the daemon is running |
 | `daemoneye status` | Daemon status: uptime, sessions, ghost shells, cost today, redactions, circuit state |

@@ -225,21 +225,39 @@ exempt from the per-turn, per-session and per-tool budget caps.
 
 With `[sandbox] enabled = true`, agent work runs in Docker Sandboxes (`sbx`)
 microVMs: a ghost run in its own sandbox, a chat session's `wait: false`
-commands in the session's sandbox. Inside the VM the agent has full control;
-the VM boundary, not anything inside it, is the guard. It holds:
+commands in the session's sandbox, a scheduled script in its job's. Inside
+the VM the agent has full control; the VM boundary, not anything inside it,
+is the guard. It holds:
 
 - **No host filesystem.** Sandboxes are mountless. The one approved script a
   command invokes is copied in per invocation (`sbx cp`); config, memory,
   `.ssh`, the scripts directory and the daemon's sockets are never mounted.
-- **No credentials.** sbx secret injection is not configured; the daemon
-  keeps the model-provider key.
+- **Secrets go through the proxy, never into the VM's environment.** A
+  sandbox profile declares its secrets
+  (`[[sandbox.profile.<name>.secrets]]`); each value is read from the
+  daemon's environment on stdin, never from `config.toml`, never in an
+  argv or a log, set on sbx's proxy scoped to that one sandbox before it
+  is created, and removed at teardown. The VM sees only a placeholder
+  env var; the real value rides HTTPS requests to the secret's host
+  through the proxy.
+- **Global secrets are a blast radius.** Secrets you set globally in sbx
+  itself (not per profile) reach every sandbox, ghosts included, so
+  `daemoneye doctor` warns about them.
 - **Egress is policy.** `network = "none"` (the default) denies all egress;
-  `network = "proxy"` inherits the operator's global sbx policy plus
+  `network = "proxy"` narrows the operator's global sbx policy: plus
   `proxy_allow`, minus `proxy_deny`. Each sandbox's allowed and blocked hosts
   are recorded before teardown (`sandbox_egress` in `events.jsonl`).
-- **Fails closed.** A failed preflight (`sbx` missing, daemon not running)
-  refuses the command; there is no host fallback. So does any command that
-  would run in a tmux window while the sandbox is enabled.
+- **No dynamically loaded MCP servers.** A local daemon sandbox is created
+  with `--static-mcp none`: it loads none of the configured MCP servers.
+- **Cloud sandboxes run on Docker's infrastructure.** A ghost or scheduled
+  profile may set `location = "cloud"`; its sandbox then runs in Docker's
+  cloud — outside this host — under the account's governance network
+  policy, with a mandatory `ttl` so a dead daemon cannot leave one
+  billing. Cleanup is ledger-only: the daemon removes only the cloud
+  sandboxes it created, never another machine's.
+- **Fails closed.** A failed preflight (`sbx` missing, not signed in, daemon
+  not running) refuses the command; there is no host fallback. So does any
+  command that would run in a tmux window while the sandbox is enabled.
 
 Not covered: foreground commands in your own pane, commands on configured
 `[hosts.*]`, and the daemon's own tools — those run with the daemon's
