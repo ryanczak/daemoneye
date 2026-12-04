@@ -4,6 +4,8 @@
 //! The created-sandbox set is process-wide, so one ghost run creates at most
 //! one sandbox however many turns and commands it has.
 
+use std::sync::Arc;
+
 use crate::daemon::executor::sbx::{SandboxKind, script_name_is_safe, stage_cp_args};
 use crate::shell::{Owner, SbxRunner, ShellRegistry};
 use crate::util::UnpoisonExt;
@@ -18,6 +20,12 @@ pub struct SandboxState {
     pub(super) created: std::sync::Mutex<std::collections::HashSet<String>>,
     pub(super) last_used: std::sync::Mutex<std::collections::HashMap<String, u64>>,
     pub(super) lifecycle: tokio::sync::Mutex<()>,
+    /// The stdin-carrying runner `ensure_sandbox` uses to set a `from_env`
+    /// secret: the value goes to sbx on stdin, never in an argv. `None`
+    /// means a profile without secrets, or tests that never set one —
+    /// production wires `real_stdin_runner(which_sbx()?)` when the resolved
+    /// profile declares secrets.
+    pub(crate) secret_runner: std::sync::Mutex<Option<crate::shell::SbxStdinRunner>>,
 }
 
 #[cfg(test)]
@@ -73,6 +81,24 @@ pub async fn ensure_sandbox(
     if let Err(r) = crate::daemon::executor::sbx_lifecycle::preflight(run).await {
         return Err(crate::daemon::executor::sbx::describe_unavailable(&r));
     }
+    let resolved = crate::daemon::executor::sbx_lifecycle::profile_for(cfg, profile);
+    if !resolved.secrets.is_empty() {
+        let stdin_runner = match &*sandboxes.secret_runner.lock().unwrap_or_log() {
+            Some(runner) => Arc::clone(runner),
+            None => match crate::shell::which_sbx() {
+                Ok(program) => crate::shell::real_stdin_runner(program),
+                Err(e) => return Err(format!("sandbox unavailable: {e:#}")),
+            },
+        };
+        crate::daemon::executor::sbx_secrets::apply_secrets(
+            run,
+            &stdin_runner,
+            &name,
+            &resolved.secrets,
+            &|var: &str| std::env::var(var).ok(),
+        )
+        .await?;
+    }
     match crate::daemon::executor::sbx_lifecycle::create_sandbox(
         run,
         cfg,
@@ -100,6 +126,16 @@ pub async fn ensure_sandbox(
                     .unwrap_or_log()
                     .insert(name.clone());
                 return Ok(name);
+            }
+            // A failed create leaves this sandbox's scoped secrets behind
+            // (sbx `rm` removes them only for a sandbox that existed), so
+            // the refusal cleans the scope before it returns. A profile
+            // with no secrets set none, and makes no extra call.
+            if !resolved.secrets.is_empty()
+                && let Err(cleanup) =
+                    crate::daemon::executor::sbx_secrets::remove_scoped_secrets(run, &name).await
+            {
+                log::warn!("cleaning up secrets scoped to {name} after a failed create: {cleanup}");
             }
             Err(format!("sandbox unavailable: {detail}"))
         }
@@ -1040,6 +1076,225 @@ mod tests {
         assert!(
             !created().lock().unwrap_or_log().contains(&name),
             "the name is forgotten before the rm runs, so a concurrent ensure              can never answer from the created set"
+        );
+    }
+}
+
+#[cfg(test)]
+mod secret_tests {
+    //! The secret wiring in `ensure_sandbox`: apply before create, clean up
+    //! on a failed create, and no secret call at all for a secretless profile.
+
+    use super::test_support::{CreatedSet, enabled_sbx, fake, ok_run, push_ready, run};
+    use super::*;
+    use crate::daemon::executor::sbx;
+    use futures_util::FutureExt;
+    use std::sync::Mutex;
+
+    /// Every `(argv, value)` pair a fake stdin runner saw.
+    type StdinValues = Arc<Mutex<Vec<(Vec<String>, String)>>>;
+
+    /// A fake stdin runner recording `(argv, value)` pairs and answering
+    /// success. The value is recorded beside the argv, never inside it. Each
+    /// argv is also appended to `calls`, the argv runner's log, so one log
+    /// holds both runners' calls in order.
+    fn fake_stdin(
+        calls: &Arc<Mutex<Vec<Vec<String>>>>,
+    ) -> (crate::shell::SbxStdinRunner, StdinValues) {
+        let values = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&values);
+        let log = Arc::clone(calls);
+        let runner: crate::shell::SbxStdinRunner =
+            Arc::new(move |argv: Vec<String>, value: String| {
+                log.lock().unwrap().push(argv.clone());
+                sink.lock().unwrap().push((argv.clone(), value.clone()));
+                async { ok_run("") }.boxed()
+            });
+        (runner, values)
+    }
+
+    /// A profile with one service and one custom secret, both `from_env`.
+    fn secret_profile() -> crate::config::SandboxProfile {
+        crate::config::SandboxProfile {
+            secrets: vec![
+                crate::config::SandboxSecret {
+                    service: Some("github".into()),
+                    from_env: Some("DE_03A_TEST_GH_TOKEN".into()),
+                    ..Default::default()
+                },
+                crate::config::SandboxSecret {
+                    host: vec!["api.example.com".into()],
+                    env: Some("DE_TEST_KEY".into()),
+                    from_env: Some("DE_03A_TEST_CUSTOM".into()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn ensure_sandbox_sets_secrets_before_create() {
+        let (_home, _dir) = crate::test_home();
+        let session = "t-ensure-secrets";
+        let name = sbx::sandbox_name(SandboxKind::Ghost, session);
+        let _guard = CreatedSet::from_name(&name);
+        let (runner, calls, canned) = fake();
+        push_ready(&canned);
+        canned.lock().unwrap().push(ok_run("")); // the create succeeds
+        let (stdin_runner, stdin_values) = fake_stdin(&calls);
+        let mut cfg = enabled_sbx();
+        cfg.profile
+            .insert("researcher".to_string(), secret_profile());
+        *test_sandboxes().secret_runner.lock().unwrap() = Some(stdin_runner);
+        // Production's env lookup reads the daemon's environment. Two
+        // test-only variables, set under the HOME guard and removed right
+        // after the call, stand in for it.
+        unsafe { std::env::set_var("DE_03A_TEST_GH_TOKEN", "dummy-secret-value") };
+        unsafe { std::env::set_var("DE_03A_TEST_CUSTOM", "dummy-custom-value") };
+        let result = ensure_sandbox(
+            test_sandboxes(),
+            &runner,
+            &cfg,
+            SandboxKind::Ghost,
+            session,
+            Some("researcher"),
+        )
+        .await;
+        unsafe { std::env::remove_var("DE_03A_TEST_GH_TOKEN") };
+        unsafe { std::env::remove_var("DE_03A_TEST_CUSTOM") };
+        let got = result.expect("both secrets are well-formed and the create succeeds");
+
+        assert_eq!(got, name);
+        let calls = calls.lock().unwrap();
+        let create_at = calls
+            .iter()
+            .position(|argv| argv.first().is_some_and(|a| a == "create"))
+            .expect("the create runs");
+        assert_eq!(
+            create_at, 5,
+            "the three preflight probes, then both secret sets, then create"
+        );
+        assert_eq!(
+            calls[3..create_at],
+            [
+                sbx::secret_set_args(&name, &cfg.profile["researcher"].secrets[0]).0,
+                sbx::secret_set_args(&name, &cfg.profile["researcher"].secrets[1]).0,
+            ],
+            "both secret sets sit between preflight and create"
+        );
+        let values = stdin_values.lock().unwrap();
+        assert_eq!(values.len(), 2, "one stdin run per secret");
+        assert_eq!(values[0].1, "dummy-secret-value");
+        for (argv, value) in values.iter() {
+            assert!(
+                !argv.iter().any(|a| a == value),
+                "the value must never appear in an argv: {argv:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn ensure_sandbox_removes_secrets_when_create_fails() {
+        let (_home, _dir) = crate::test_home();
+        let session = "t-ensure-fail";
+        let name = sbx::sandbox_name(SandboxKind::Ghost, session);
+        let _guard = CreatedSet::from_name(&name);
+        let (runner, calls, canned) = fake();
+        push_ready(&canned);
+        canned.lock().unwrap().push(ok_run("")); // set github --command
+        canned.lock().unwrap().push(ok_run("")); // set-custom --command
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(1), "", "error: no kit builder configured")); // the create fails
+        canned.lock().unwrap().push(ok_run(
+            r#"{"secrets":[{"scope":"de-ghost-t-ensure-fail","type":"service","name":"github","secret":"(stored)"}],"custom_secrets":[],"shadowed_services":[],"env_only_count":0}"#,
+        )); // secret ls for the cleanup
+        canned.lock().unwrap().push(ok_run("")); // secret rm
+        let (stdin_runner, _values) = fake_stdin(&calls);
+        let mut cfg = enabled_sbx();
+        let mut profile = secret_profile();
+        for secret in &mut profile.secrets {
+            secret.from_env = None;
+            secret.command = Some("/usr/bin/true".into());
+        }
+        cfg.profile.insert("researcher".to_string(), profile);
+        *test_sandboxes().secret_runner.lock().unwrap() = Some(stdin_runner);
+
+        let err = ensure_sandbox(
+            test_sandboxes(),
+            &runner,
+            &cfg,
+            SandboxKind::Ghost,
+            session,
+            Some("researcher"),
+        )
+        .await
+        .expect_err("a failed create must refuse");
+
+        assert!(
+            err.starts_with("sandbox unavailable:"),
+            "the refusal is operator-facing: {err}"
+        );
+        let calls = calls.lock().unwrap();
+        let ls_at = calls
+            .iter()
+            .position(|argv| {
+                argv.contains(&"secret".to_string()) && argv.contains(&"ls".to_string())
+            })
+            .expect("the cleanup lists the scope");
+        assert_eq!(calls.len(), ls_at + 2, "the listing, then one rm");
+        assert!(
+            calls[ls_at + 1].contains(&"rm".to_string()),
+            "the listed secret is removed: {:?}",
+            calls[ls_at + 1]
+        );
+        assert!(
+            !created().lock().unwrap_or_log().contains(&name),
+            "a refused sandbox is not in the created set"
+        );
+    }
+
+    #[tokio::test]
+    async fn ensure_sandbox_without_secrets_makes_no_secret_call() {
+        let (_home, _dir) = crate::test_home();
+        let session = "t-ensure-nosecrets";
+        let name = sbx::sandbox_name(SandboxKind::Ghost, session);
+        let _guard = CreatedSet::from_name(&name);
+        let (runner, calls, canned) = fake();
+        push_ready(&canned);
+        canned.lock().unwrap().push(ok_run("")); // the create succeeds
+        let (stdin_runner, stdin_values) = fake_stdin(&calls);
+        let cfg = enabled_sbx();
+        *test_sandboxes().secret_runner.lock().unwrap() = Some(stdin_runner);
+
+        ensure_sandbox(
+            test_sandboxes(),
+            &runner,
+            &cfg,
+            SandboxKind::Ghost,
+            session,
+            None,
+        )
+        .await
+        .expect("a profile with no secrets changes nothing");
+
+        let calls = calls.lock().unwrap();
+        assert_eq!(
+            calls.len(),
+            4,
+            "the three preflight probes and the create, nothing else: {calls:?}"
+        );
+        assert!(
+            !calls
+                .iter()
+                .any(|argv| argv.contains(&"secret".to_string())),
+            "no secret call at all: {calls:?}"
+        );
+        assert!(
+            stdin_values.lock().unwrap().is_empty(),
+            "the stdin runner never runs"
         );
     }
 }

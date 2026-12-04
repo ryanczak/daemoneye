@@ -75,6 +75,11 @@ pub struct SandboxProfile {
     /// `[sandbox.profile.<name>.kit_args.<kit>]`. Default: empty.
     #[serde(default)]
     pub kit_args: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    /// Secrets this profile's sandbox gets, each set with `--sandbox <name>`
+    /// before `create`. In TOML: `[[sandbox.profile.<name>.secrets]]`.
+    /// Default: empty.
+    #[serde(default)]
+    pub secrets: Vec<SandboxSecret>,
 }
 
 fn default_sandbox_profile_network() -> String {
@@ -94,8 +99,131 @@ impl Default for SandboxProfile {
             kit: default_sandbox_profile_kit(),
             mixins: Vec::new(),
             kit_args: std::collections::BTreeMap::new(),
+            secrets: Vec::new(),
         }
     }
+}
+
+/// One declared sandbox secret (`[[sandbox.profile.<name>.secrets]]`). Its
+/// shape — exactly one of service / custom, exactly one source — is checked
+/// by [`SandboxSecret::check`], so a half-declared secret warns at load and
+/// the apply path refuses before any `sbx` call.
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxSecret {
+    /// A service secret's name (`github`, `anthropic`, …). Present iff the
+    /// secret is a service secret.
+    #[serde(default)]
+    pub service: Option<String>,
+    /// A custom secret's bound hosts. Present iff the secret is custom.
+    #[serde(default)]
+    pub host: Vec<String>,
+    /// A custom secret's environment variable name. Required for custom.
+    #[serde(default)]
+    pub env: Option<String>,
+    /// A custom secret's bound HTTP headers.
+    #[serde(default)]
+    pub header: Vec<String>,
+    /// Source: the daemon environment variable holding the value, sent to
+    /// sbx on stdin.
+    #[serde(default)]
+    pub from_env: Option<String>,
+    /// Source: a host command printing the value; must be an absolute path.
+    #[serde(default)]
+    pub command: Option<String>,
+    /// Source: a 1Password / AWS reference sbx resolves itself.
+    #[serde(rename = "ref", default)]
+    pub reference: Option<String>,
+}
+
+impl SandboxSecret {
+    /// The name a log line or an error may use: the service name, or the
+    /// custom secret's env var. Never a value.
+    pub fn label(&self) -> String {
+        if let Some(service) = &self.service {
+            service.clone()
+        } else {
+            self.env.clone().unwrap_or_else(|| "<unnamed>".to_string())
+        }
+    }
+
+    /// Is this a custom (host/env/header) secret? `false` means service.
+    fn is_custom(&self) -> bool {
+        !self.host.is_empty() || !self.header.is_empty() || self.env.is_some()
+    }
+
+    /// How many sources are declared.
+    fn source_count(&self) -> usize {
+        [&self.from_env, &self.command, &self.reference]
+            .iter()
+            .filter(|s| s.is_some())
+            .count()
+    }
+
+    /// Refuse a secret whose declared shape sbx could not honour, naming the
+    /// secret by [`label`](Self::label) in every message.
+    pub fn check(&self) -> Result<(), String> {
+        let label = self.label();
+        if self.service.is_some() {
+            if self.env.is_some() {
+                return Err(format!(
+                    "secret {label}: `env` applies only to a custom secret"
+                ));
+            }
+            if !self.header.is_empty() {
+                return Err(format!(
+                    "secret {label}: `header` applies only to a custom secret"
+                ));
+            }
+        }
+        let is_custom = self.is_custom();
+        if is_custom == self.service.is_some() {
+            return Err(format!(
+                "secret {label}: declare exactly one of `service` or `host`/`env`"
+            ));
+        }
+        if is_custom && self.env.is_none() {
+            return Err(format!(
+                "secret {label}: a custom secret needs an `env` variable name"
+            ));
+        }
+        if is_custom && self.host.is_empty() {
+            return Err(format!(
+                "secret {label}: a custom secret needs at least one `host`"
+            ));
+        }
+        if self.source_count() != 1 {
+            return Err(format!(
+                "secret {label}: declare exactly one source — `from_env`, `command` or `ref`"
+            ));
+        }
+        if let Some(command) = &self.command
+            && !command.starts_with('/')
+        {
+            return Err(format!(
+                "secret {label}: `command` must be an absolute path starting with `/` \
+                 (sbx runs it from a fresh temp dir)"
+            ));
+        }
+        for name in [self.env.as_deref(), self.from_env.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            if !env_name_is_valid(name) {
+                return Err(format!(
+                    "secret {label}: `{name}` is not a valid environment variable name"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `[A-Za-z_][A-Za-z0-9_]*` — the shape both sbx and every shell need.
+fn env_name_is_valid(name: &str) -> bool {
+    let mut chars = name.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Defaults applied to ghost-shell containers (`[sandbox.ghost_defaults]`).
@@ -295,6 +423,11 @@ impl SandboxConfig {
                     ));
                 }
             }
+            for secret in &profile.secrets {
+                if let Err(message) = secret.check() {
+                    out.push(format!("[sandbox] profile.{name} {message}"));
+                }
+            }
         }
         out
     }
@@ -357,5 +490,212 @@ impl ExecutionConfig {
                 self.backend
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod secret_tests {
+    use super::*;
+
+    #[test]
+    fn secret_check_refuses_bad_shapes() {
+        // Both a service and a host.
+        let both = SandboxSecret {
+            service: Some("github".into()),
+            host: vec!["api.github.com".into()],
+            from_env: Some("GH_TOKEN".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            both.check().err().unwrap(),
+            "secret github: declare exactly one of `service` or `host`/`env`"
+        );
+        // Neither.
+        let neither = SandboxSecret {
+            from_env: Some("GH_TOKEN".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            neither.check().err().unwrap(),
+            "secret <unnamed>: declare exactly one of `service` or `host`/`env`"
+        );
+        // A custom secret with no host.
+        let no_host = SandboxSecret {
+            env: Some("API_KEY".into()),
+            from_env: Some("TOKEN".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            no_host.check().err().unwrap(),
+            "secret API_KEY: a custom secret needs at least one `host`"
+        );
+        // A custom secret with no env.
+        let no_env = SandboxSecret {
+            host: vec!["api.example.com".into()],
+            from_env: Some("TOKEN".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            no_env.check().err().unwrap(),
+            "secret <unnamed>: a custom secret needs an `env` variable name"
+        );
+        // A service secret with an env.
+        let service_env = SandboxSecret {
+            service: Some("github".into()),
+            env: Some("DE_TEST_KEY".into()),
+            from_env: Some("GH_TOKEN".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            service_env.check().err().unwrap(),
+            "secret github: `env` applies only to a custom secret"
+        );
+        // A service secret with a header.
+        let service_header = SandboxSecret {
+            service: Some("github".into()),
+            header: vec!["X-A".into()],
+            from_env: Some("GH_TOKEN".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            service_header.check().err().unwrap(),
+            "secret github: `header` applies only to a custom secret"
+        );
+        // Zero sources.
+        let zero = SandboxSecret {
+            service: Some("github".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            zero.check().err().unwrap(),
+            "secret github: declare exactly one source — `from_env`, `command` or `ref`"
+        );
+        // Two sources.
+        let two = SandboxSecret {
+            service: Some("github".into()),
+            from_env: Some("GH_TOKEN".into()),
+            command: Some("/usr/bin/op".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            two.check().err().unwrap(),
+            "secret github: declare exactly one source — `from_env`, `command` or `ref`"
+        );
+        // A relative command.
+        let relative = SandboxSecret {
+            service: Some("github".into()),
+            command: Some("op read x".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            relative.check().err().unwrap(),
+            "secret github: `command` must be an absolute path starting with `/` (sbx runs \
+             it from a fresh temp dir)"
+        );
+        // A bad env var name.
+        let bad_env = SandboxSecret {
+            service: Some("github".into()),
+            from_env: Some("GH-TOKEN".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            bad_env.check().err().unwrap(),
+            "secret github: `GH-TOKEN` is not a valid environment variable name"
+        );
+        // A bad custom env name.
+        let bad_custom = SandboxSecret {
+            host: vec!["api.example.com".into()],
+            env: Some("9BAD".into()),
+            from_env: Some("TOKEN".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            bad_custom.check().err().unwrap(),
+            "secret 9BAD: `9BAD` is not a valid environment variable name"
+        );
+        // Valid service and custom secrets pass.
+        let service = SandboxSecret {
+            service: Some("github".into()),
+            from_env: Some("GH_TOKEN".into()),
+            ..Default::default()
+        };
+        assert_eq!(service.check(), Ok(()));
+        let custom = SandboxSecret {
+            host: vec!["api.example.com".into()],
+            env: Some("DE_TEST_KEY".into()),
+            command: Some("/usr/local/bin/get-key".into()),
+            ..Default::default()
+        };
+        assert_eq!(custom.check(), Ok(()));
+    }
+
+    #[test]
+    fn profile_secrets_parse_from_toml() {
+        let toml = r#"
+            [profile.x]
+            network = "none"
+
+            [[profile.x.secrets]]
+            service = "github"
+            from_env = "GH_TOKEN"
+
+            [[profile.x.secrets]]
+            host = ["api.example.com"]
+            env = "DE_TEST_KEY"
+            command = "/usr/local/bin/get-key"
+        "#;
+        let value: toml::Value = toml::from_str(toml).expect("fixture TOML");
+        let cfg: crate::config::SandboxConfig = value.try_into().expect("the secret tables decode");
+        let secrets = &cfg.profile["x"].secrets;
+        assert_eq!(secrets.len(), 2, "both secrets parse: {secrets:?}");
+        assert_eq!(secrets[0].service.as_deref(), Some("github"));
+        assert_eq!(secrets[0].from_env.as_deref(), Some("GH_TOKEN"));
+        assert_eq!(secrets[0].check(), Ok(()));
+        assert_eq!(secrets[1].host, vec!["api.example.com".to_string()]);
+        assert_eq!(secrets[1].env.as_deref(), Some("DE_TEST_KEY"));
+        assert_eq!(
+            secrets[1].command.as_deref(),
+            Some("/usr/local/bin/get-key")
+        );
+        assert_eq!(secrets[1].check(), Ok(()));
+
+        // An unknown key in a secret table is a parse error, not a silent
+        // ignore: a typo'd secret would otherwise quietly set nothing.
+        let bad = r#"
+            [profile.x]
+            [[profile.x.secrets]]
+            service = "github"
+            from_env = "GH_TOKEN"
+            from_evn = "GH_TOKEN"
+        "#;
+        let value: toml::Value = toml::from_str(bad).expect("fixture TOML");
+        let err = value
+            .try_into::<crate::config::SandboxConfig>()
+            .expect_err("an unknown key must be a parse error");
+        assert!(
+            err.to_string().contains("from_evn"),
+            "the error names the unknown key: {err}"
+        );
+    }
+
+    #[test]
+    fn a_failing_secret_warns_naming_the_profile() {
+        let mut profile = crate::config::SandboxProfile::default();
+        profile.secrets.push(SandboxSecret {
+            service: Some("github".into()),
+            from_env: Some("GH_TOKEN".into()),
+            command: Some("/usr/bin/op".into()),
+            ..Default::default()
+        });
+        let mut cfg = crate::config::SandboxConfig::default();
+        cfg.profile.insert("researcher".into(), profile);
+        let warnings = cfg.warnings();
+        assert_eq!(
+            warnings,
+            vec![
+                "[sandbox] profile.researcher secret github: declare exactly one source — \
+                 `from_env`, `command` or `ref`"
+            ]
+        );
     }
 }

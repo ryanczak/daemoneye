@@ -298,6 +298,16 @@ prompt = "sre"
 # kit          = "shell"    # the sbx workload: an agent name, or a kit (a name under ~/.daemoneye/kits/, a path, git or OCI ref)
 # mixins       = []         # extra mixin kits, added after the daemon's own daemoneye mixin
 # [sandbox.profile.researcher.kit_args.<kit>]  # kit arguments for one kit, passed as --kit-arg <kit>.<arg>=<value>
+# Secrets this profile's sandboxes get, scoped to each sandbox and set before
+# it is created. A value never appears in a command line or a log.
+# [[sandbox.profile.researcher.secrets]]
+# service  = "github"       # an sbx service secret (github, anthropic, openai, ...)
+# from_env = "GH_TOKEN"     # the value comes from this daemon env var, sent on stdin
+# [[sandbox.profile.researcher.secrets]]
+# host     = ["api.example.com"]  # a custom secret: the hosts the proxy injects it for
+# env      = "EXAMPLE_API_KEY"    # the sandbox sees this var set to a placeholder
+# header   = ["X-Api-Key"]        # optional: the headers it goes in
+# command  = "/usr/bin/pass show example/api-key"  # or: from_env / ref (op:// or an AWS ARN); an absolute path
 #
 # [sandbox.ghost_defaults]
 # destroy_on_exit = true   # destroy the ghost's sandbox on exit, every path

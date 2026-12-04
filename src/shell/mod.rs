@@ -20,6 +20,7 @@ mod registry_sweep;
 pub mod sbx;
 mod sbx_backend;
 mod sbx_kit;
+mod sbx_secret;
 mod screen;
 mod session;
 pub mod status;
@@ -57,7 +58,9 @@ pub use registry::{
     with_shells, write_owner_sidecar,
 };
 pub use registry::{reap_and_sweep, sweep_orphaned};
-pub use sbx_backend::{SbxBackend, SbxRunner, VmRun, real_runner};
+pub use sbx_backend::{
+    SbxBackend, SbxRunner, SbxStdinRunner, VmRun, real_runner, real_stdin_runner,
+};
 pub use screen::ShellScreen;
 pub use session::{
     PROBE_TIMEOUT, clear_sandbox_sidecar, host_entry, host_entry_or_bare, login_shell,

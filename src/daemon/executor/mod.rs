@@ -27,6 +27,7 @@ pub(crate) mod knowledge;
 mod route;
 pub mod sbx;
 pub mod sbx_lifecycle;
+mod sbx_secrets;
 mod schedule;
 pub(crate) mod shell_exec;
 mod shell_label;

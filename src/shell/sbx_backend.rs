@@ -25,6 +25,12 @@ pub struct VmRun {
 /// Runs `sbx <args>`. Production uses [`real_runner`]; tests pass a fake.
 pub type SbxRunner = Arc<dyn Fn(Vec<String>) -> BoxFuture<'static, VmRun> + Send + Sync>;
 
+/// Runs `sbx <args>` with a value on stdin. Production uses
+/// [`real_stdin_runner`]; tests pass a fake. The value is the secret only —
+/// the argv never carries it.
+pub type SbxStdinRunner =
+    Arc<dyn Fn(Vec<String>, String) -> BoxFuture<'static, VmRun> + Send + Sync>;
+
 pub struct SbxBackend<B: ShellBackend> {
     inner: Arc<B>,
     target: SbxTarget,
@@ -186,52 +192,89 @@ impl<B: ShellBackend> ShellBackend for SbxBackend<B> {
 /// else. A spawn error or the timeout yields a `VmRun` with `code: None` and
 /// the problem on stderr, which `vm_op_outcome` maps to `Failed`.
 pub fn real_runner(program: String) -> SbxRunner {
-    Arc::new(move |args: Vec<String>| {
-        let program = program.clone();
-        async move {
-            let bound = sbx::command_timeout(&args);
-            let mut cmd = tokio::process::Command::new(&program);
-            cmd.args(&args)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .kill_on_drop(true);
-            let child = match cmd.spawn() {
-                Ok(child) => child,
-                Err(e) => {
-                    return VmRun {
-                        code: None,
-                        stdout: String::new(),
-                        stderr: format!("spawning {program}: {e}"),
-                    };
-                }
+    Arc::new(move |args: Vec<String>| run_command(program.clone(), args, None).boxed())
+}
+
+/// The stdin-carrying counterpart of [`real_runner`]: `value` goes to the
+/// child's stdin and the pipe is closed before waiting, so sbx reads it to
+/// EOF. Everything else — the timeout, the error shape — is shared.
+pub fn real_stdin_runner(program: String) -> SbxStdinRunner {
+    Arc::new(move |args: Vec<String>, value: String| {
+        run_command(program.clone(), args, Some(value)).boxed()
+    })
+}
+
+/// The one spawn body both runners share: spawn `program <args>`, piping
+/// stdin only when a value is given (`Stdio::null()` otherwise), bound by
+/// [`sbx::command_timeout`]. A spawn error or the timeout yields a `VmRun`
+/// with `code: None` and the problem on stderr.
+async fn run_command(program: String, args: Vec<String>, stdin_value: Option<String>) -> VmRun {
+    let bound = sbx::command_timeout(&args);
+    let mut cmd = tokio::process::Command::new(&program);
+    cmd.args(&args)
+        .stdin(if stdin_value.is_some() {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        })
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            return VmRun {
+                code: None,
+                stdout: String::new(),
+                stderr: format!("spawning {program}: {e}"),
             };
-            let output = match tokio::time::timeout(bound, child.wait_with_output()).await {
-                Ok(Ok(output)) => output,
-                Ok(Err(e)) => {
+        }
+    };
+    if let Some(value) = stdin_value {
+        use tokio::io::AsyncWriteExt;
+        match child.stdin.take() {
+            Some(mut pipe) => {
+                // The pipe is dropped here, so sbx reads the value to EOF.
+                if let Err(e) = pipe.write_all(value.as_bytes()).await {
                     return VmRun {
                         code: None,
                         stdout: String::new(),
-                        stderr: format!("running {program}: {e}"),
+                        stderr: format!("writing to {program}'s stdin: {e}"),
                     };
                 }
-                Err(_) => {
-                    let secs = bound.as_secs();
-                    return VmRun {
-                        code: None,
-                        stdout: String::new(),
-                        stderr: format!("{program} did not answer within {secs} s"),
-                    };
-                }
-            };
-            VmRun {
-                code: output.status.code(),
-                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            }
+            None => {
+                return VmRun {
+                    code: None,
+                    stdout: String::new(),
+                    stderr: format!("{program} did not open stdin"),
+                };
             }
         }
-        .boxed()
-    })
+    }
+    let output = match tokio::time::timeout(bound, child.wait_with_output()).await {
+        Ok(Ok(output)) => output,
+        Ok(Err(e)) => {
+            return VmRun {
+                code: None,
+                stdout: String::new(),
+                stderr: format!("running {program}: {e}"),
+            };
+        }
+        Err(_) => {
+            let secs = bound.as_secs();
+            return VmRun {
+                code: None,
+                stdout: String::new(),
+                stderr: format!("{program} did not answer within {secs} s"),
+            };
+        }
+    };
+    VmRun {
+        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
 }
 
 #[cfg(test)]

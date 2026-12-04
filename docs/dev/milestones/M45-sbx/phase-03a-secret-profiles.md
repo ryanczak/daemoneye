@@ -1,7 +1,7 @@
 # Phase 03a — secret-profiles: declared sandbox secrets, set before create, never in argv
 
 **Milestone:** M45 — sbx support
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-03
 **Depends on:** phase 02a (done)
 **Estimated diff:** about +550 lines
@@ -294,3 +294,110 @@ Update Log **before** you edit it.
 - A live run: phase 03b adds the live contract checks.
 
 ## Update Log
+
+### Update — 2026-12-04 05:15 (started)
+
+Work has begun on phase 03a. Plan:
+
+1. Add `SandboxSecret` (fields, serde, `check`) to `src/config/sandbox.rs`; build.
+2. New `src/shell/sbx_secret.rs`: `secret_set_args`, `secret_ls_args`,
+   `secret_rm_args`, `parse_secret_ls` / `StoredSecret`; declare in
+   `src/shell/mod.rs`, re-export in `src/shell/sbx.rs`; tests.
+3. Add `SbxStdinRunner` + `real_stdin_runner` in `src/shell/sbx_backend.rs`,
+   sharing one private body with `real_runner`.
+4. New `src/daemon/executor/sbx_secrets.rs`: `apply_secrets`,
+   `remove_scoped_secrets`; tests with fake runners and fixture JSON.
+5. Wire `ghost_sandbox::ensure_sandbox`: `secret_runner` field on
+   `SandboxState`, apply-before-create, cleanup on create failure; tests.
+6. Docs: config-reference.md row, `assets/etc/config.toml` example,
+   CLAUDE.md bullet + key-files row.
+7. Acceptance criteria, gates, evidence, commit.
+
+**Executor:** hard_fail (`NoProgressStall`, 60 consecutive read-only
+turns) after writing most of the code; no docs, no gates. Run
+`38d7dc38-6a43-47c8-94bd-22c086b74185`.
+
+### Update — 2026-12-04 (takeover)
+
+The architect finished the phase from the executor's tree (assist 1 of 3).
+The executor's config, argv, parser, stdin runner, apply/cleanup and wiring
+stand, with these fixes:
+
+- **Service argv.** `secret_set_args` put `--value-stdin` on
+  `secret set`, but only `set-custom` has that flag; `secret set` reads a
+  non-tty stdin (Fact 1). The builder and its test now match the measured
+  form.
+- **Echoed listing.** `remove_scoped_secrets`' unreadable-output error
+  printed sbx's stdout, whose `secret` field leaks a value prefix. It now
+  names the sandbox only.
+- **No extra call.** A failed create ran the secret cleanup even for a
+  profile with no secrets, which broke
+  `ensure_ghost_sandbox_reports_a_failed_create`. The cleanup now runs
+  only when the profile declares secrets.
+- **`check`** also refuses a custom secret with no `host` (a case added to
+  `secret_check_refuses_bad_shapes`).
+- **Tests.**
+  - The executor's eleven `probe_*` debug tests are removed.
+  - `ensure_sandbox_sets_secrets_before_create` expected the `from_env`
+    sets in the argv runner's log. The fake stdin runner now writes to
+    the same log, so the order is checked across both runners.
+  - `ensure_sandbox_removes_secrets_when_create_fails` uses `command`
+    sources, so it needs no env var. It now finds the `secret ls` call,
+    not preflight's `ls --json`.
+  - The env-var test uses two test-only names (`DE_03A_TEST_*`), set
+    under the HOME guard and removed after the call.
+- **Docs** written: the config-reference row, the `config.toml` example,
+  and the CLAUDE.md sandbox bullet and key-files row.
+
+No file outside the closed list was edited.
+
+### Update — 2026-12-04 (evidence)
+
+Mutation (the `remove_scoped_secrets` call deleted from `apply_secrets`'
+failure path), then restored:
+
+```
+thread 'daemon::executor::sbx_secrets::tests::apply_secrets_cleans_up_after_a_refusal' (805588) panicked at src/daemon/executor/sbx_secrets.rs:362:9:
+assertion `left == right` failed: the listing, then one rm per entry
+  left: 0
+ right: 3
+--
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3462 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `--lib`
+```
+
+After the restore: `test result: ok. 1 passed`.
+
+```
+$ grep -rn 'show-error' src/
+exit=1
+```
+
+Gates, on the final tree:
+
+```
+$ cargo fmt --all -- --check
+(exit 0)
+$ cargo build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.23s
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.04s
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3453 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 146.50s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.56s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.50s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.98s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+**Architect:** done (takeover).

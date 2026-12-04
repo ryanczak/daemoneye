@@ -64,6 +64,7 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It fo
 | `src/daemon/stream/endings.rs` | Three of the turn's terminal replies (`end_turn_timeout`, `end_backend_error`, `end_stream_closed`): each sends its frame and finishes the run log; a child module of `src/daemon/stream.rs` |
 | `src/daemon/executor/` | Tool call dispatch; approval gate (`ToolCallOutcome`); background/foreground execution coordination; `ArtifactCtx` for session-origin stamping |
 | `src/shell/sbx.rs` | Docker Sandboxes (sbx), pure: sandbox naming (`de-ghost-*` / `de-chat-*`), `network_plan`, every `sbx` argv builder, the `ls --json` / `policy log --json` parsers, preflight classification, and the in-VM signal script (`VM_SIGNAL_SCRIPT`, `VmOp`) — re-exported as `daemon::executor::sbx`, which keeps `script_invocation`. Its child module `sbx_kit.rs` holds `sbx kit validate` (`kit_validate_args`, `parse_kit_validate` → `KitValidation`), re-exported from it |
+| `src/daemon/executor/sbx_secrets.rs`, `src/shell/sbx_secret.rs` | Profile secrets (M45 03a): `sbx_secret.rs` (pure, re-exported from `sbx.rs`) builds `secret set` / `set-custom` / `ls` / `rm` argv — never a value — and parses `secret ls --json` into `StoredSecret` (no value field); `sbx_secrets.rs` `apply_secrets` (checks and env reads before any sbx call, a `from_env` value through `SbxStdinRunner`, cleanup + `<SECRET>`-scrubbed refusal on failure) and `remove_scoped_secrets` (never a `global` entry), called from `ghost_sandbox::ensure_sandbox` |
 | `src/daemon/executor/sbx_lifecycle.rs` | sbx side effects through an injected `SbxRunner`: `preflight`, `create_sandbox`, `teardown_sandbox` (rm, falling back to stop), `sweep_daemon_sandboxes`, `collect_sbx_status`, `read_egress` |
 | `src/daemon/executor/ghost_sandbox.rs` | A ghost run's sandbox: `ensure_sandbox` (fail-closed, created once per run), `run_ghost_in_sandbox`, `stage_script`, `forget_and_teardown`, `is_created`; `SandboxState` holds the created set, the chat stamps and the lifecycle lock (`DaemonState.sandboxes` since 08e2; the unit tests share one `#[cfg(test)]` `TEST_SANDBOXES`) |
 | `src/daemon/executor/chat_sandbox.rs` | A chat session's sandbox for `wait: false`: `ensure_chat_sandbox`, the idle reaper (`reap_idle_chat_sandboxes`, 600 s grace); the lifecycle lock serialises create-and-stamp against the reaper (`DaemonState.sandboxes` since 08e2) |
@@ -301,6 +302,12 @@ sandbox is always sbx — and docker-only keys warn at load.
 - **Signals:** pause/resume act inside the VM; cancel is a PTY `^C`.
 - **Startup** adopts sandbox shells (sidecar) and sweeps only `de-*`
   sandboxes no live record owns.
+- **Secrets** (`[[sandbox.profile.<name>.secrets]]`, `sbx_secrets.rs`):
+  set with `--sandbox <name>` before create — a `from_env` value on
+  stdin through `SbxStdinRunner`, never in an argv or a log; a missing
+  env var, a refused set or a failed create removes the scope's
+  secrets and refuses the sandbox. `sbx rm` removes them at teardown.
+  sbx's `secret ls` `secret` field leaks a value prefix: never read it.
 - **Not sandboxed:** foreground commands, `[hosts.*]` commands,
   broker-native tools, and MCP servers (a stdio server runs on the daemon
   host as the user). **Refused:** an unresolved ghost `ssh_target` — a
