@@ -1,7 +1,7 @@
 # Phase 02c — kit-store: the kits directory and the AI's read tools
 
 **Milestone:** M45 — sbx support
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-03
 **Depends on:** phase 02b (done)
 **Estimated diff:** about +350 lines
@@ -254,3 +254,141 @@ $ grep -n 'read_kit\|list_kits' src/ai/tools/defs.rs
 497:            description: "Name of the kit directory to read, as list_kits prints it.",
 501:        name: "list_kits",
 ```
+
+### Update — 2026-12-04 04:24 (complete, server-authored)
+
+**Summary:** Phase 02c is complete and committed (`73f2078f`), working tree clean, phase doc left at `in-progress` per the lifecycle split.
+
+**Summary:** Built the kit store and the AI's read side for sbx kits. `src/config/kits.rs` (new, wired into `config/mod.rs` and re-exported) holds `kit_name_is_valid` (1–63 chars of `[a-z0-9_-]`, letter/digit first), `KitInfo`, `list_kits` (dir-missing → empty, invalid/kit.yaml-less entries skipped, sorted) and `read_kit` (invalid name refused before any filesystem access; missing kit names the kit and the kits dir) — all taking the kits dir as a parameter, tested against the two real fixtures copied into temp dirs. Followed the tool checklist end to end: `ArtifactCall::ReadKit`/`ListKits` through `pending.rs`, `pending_wire.rs`, `pending_summary.rs`, `args.rs`, `dispatch.rs`, `defs.rs` (deferred group `kits`, `Category::Read`, descriptions naming kit-spec v3, `kit`/`mixins` and the daemon-owned `daemoneye` mixin), `dispatch_artifacts.rs` and `knowledge/artifacts.rs`, with masked outputs, the `other files:` line, and the `<n> kit(s) in ~/.daemoneye/kits/` header. Docs updated (`sre.toml` kits-group sentence, CLAUDE.md rows + count line, README deferred row + prose) to 45 / 29 / 16; `cargo test --test doc_truth` passes.
+
+**Notes for review:**
+- Two non-exhaustive-`ArtifactCall` match sites beyond the checklist's list needed updating and are noted per the spec: `tool_name()` in `pending.rs` and the count/category assertions in `src/ai/tools/dispatch_tests.rs` (a closed-list file adjacent to the checklist — its `tool_table_counts_are_43_29_14` was renamed to `..._45_29_16`). `futures` is not a dependency, so the new async test blocks via a local tokio runtime, the same pattern `list_scripts`/`list_runbooks` tests already use.
+- Mutation check performed as specified (accept `.` → red, restore → green); evidence quoted in the phase doc's Update Log along with the four gate captures, run once each on the final tree.
+- E2E verification: the named tests (`list_kits_reads_the_fixture_kits`, `read_kit_tool_lists_other_files`, `list_kits_tool_names_each_kit`, etc.) all pass; all four gates clean (`fmt --check` silent, build and clippy zero warnings, 3420 lib tests + all integration suites green).
+- Out of scope, untouched: `write_kit`/`delete_kit` (02d), kit validation (02b/02d).
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.14s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+TEST
+the_gate_scans_code_below_a_cfg_test_item ... ok
+test the_gate_sees_both_forms_and_ignores_comments ... ok
+test the_gate_sees_rwlock_and_try_forms ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.93s
+
+test connects_and_lists_every_tool_across_pages ... ok
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.82s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-dc490892eb92d5f9)
+kill: (718327): No such process
+kill: (-719034): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-96d707f5d3f8bb6b)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-41ec706d213539e4)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-838f18fcd473bd94)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-eca31f1ebff2f6b3)
+     Running tests/integration.rs (target/debug/deps/integration-3743a730da989c5b)
+     Running tests/isolation.rs (target/debug/deps/isolation-7dfe5c9da22a3412)
+     Running tests/layering.rs (target/debug/deps/layering-d721dfcb6f558b3f)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-b38aa839a803faed)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-86db8020daf2b809)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-105596a27d3aac73)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-2ba2559a858c818f)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +3 -1
+- `README.md` — +2 -1
+- `assets/prompts/sre.toml` — +4 -0
+- `docs/dev/milestones/M45-sbx/README.md` — +1 -1
+- `docs/dev/milestones/M45-sbx/phase-02c-kit-store.md` — +76 -1
+- `src/ai/tools/args.rs` — +6 -0
+- `src/ai/tools/defs.rs` — +24 -0
+- `src/ai/tools/dispatch.rs` — +6 -0
+- `src/ai/tools/dispatch_tests.rs` — +11 -7
+- `src/ai/types/pending.rs` — +10 -0
+- `src/ai/types/pending_summary.rs` — +1 -0
+- `src/ai/types/pending_wire.rs` — +2 -0
+- `src/config/kits.rs` — +206 -0
+- `src/config/mod.rs` — +2 -0
+- `src/daemon/executor/dispatch_artifacts.rs` — +4 -0
+- `src/daemon/executor/knowledge/artifacts.rs` — +83 -0
+- `src/daemon/executor/knowledge/mod.rs` — +2 -2
+
+**Commit:** 73f2078fada13756fa58fca63056ee121b6b5b58
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
