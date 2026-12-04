@@ -1132,6 +1132,7 @@ fn response_container_status_roundtrip() {
             session: Some("ghost-disk full,x=1".to_string()),
             is_ghost: true,
         }],
+        secrets: Vec::new(),
     };
     match roundtrip_resp(&Response::ContainerStatus {
         report: report.clone(),
@@ -1139,6 +1140,26 @@ fn response_container_status_roundtrip() {
         Response::ContainerStatus { report: got } => assert_eq!(got, report),
         other => panic!("wrong variant: {other:?}"),
     }
+}
+
+#[test]
+fn response_container_status_without_secrets_field_still_deserializes() {
+    // An older client reads a newer daemon's frame: a report whose JSON
+    // omits `secrets` deserializes to an empty list (no protocol bump).
+    let json = serde_json::json!({
+        "enabled": true,
+        "runtime_ok": true,
+        "runtime_detail": "sbx v0.55.0",
+        "image_detail": "not used by sbx",
+        "containers": []
+    });
+    let report: crate::ipc::ContainerStatusReport =
+        serde_json::from_value(json).expect("a frame without `secrets` still deserializes");
+    assert!(
+        report.secrets.is_empty(),
+        "the defaulted secrets list must be empty: {:?}",
+        report.secrets
+    );
 }
 
 #[test]

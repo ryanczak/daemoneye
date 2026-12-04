@@ -49,6 +49,46 @@ pub fn sandbox_rows(listed: &[sbx::SandboxInfo]) -> Vec<crate::ipc::ContainerInf
         .collect()
 }
 
+/// The daemon's secrets for `sandbox status`: every scope from one
+/// `sbx secret ls --json` listing, kept when the scope is `global` or a
+/// daemon sandbox name, in listed order. Any other scope is not the
+/// daemon's to show. A failed or unreadable listing gives an empty list and
+/// one log line that never echoes stdout (its `secret` field leaks a value
+/// prefix).
+async fn collect_secret_infos(run: &SbxRunner) -> Vec<crate::ipc::SecretInfo> {
+    let listed = run(sbx::secret_ls_all_args()).await;
+    if listed.code != Some(0) {
+        log::warn!(
+            "sbx secret ls --json failed (exit {:?}): {}",
+            listed.code,
+            listed.stderr.trim()
+        );
+        return Vec::new();
+    }
+    let Some(stored) = sbx::parse_secret_ls(&listed.stdout) else {
+        log::warn!("unreadable sbx secret ls --json output; showing no secrets");
+        return Vec::new();
+    };
+    stored
+        .iter()
+        .filter(|s| s.scope == "global" || sbx::is_daemon_sandbox(&s.scope))
+        .map(|s| match &s.kind {
+            sbx::StoredKind::Service { name } => crate::ipc::SecretInfo {
+                scope: s.scope.clone(),
+                kind: "service".to_string(),
+                name: name.clone(),
+                targets: Vec::new(),
+            },
+            sbx::StoredKind::Custom { env, targets, .. } => crate::ipc::SecretInfo {
+                scope: s.scope.clone(),
+                kind: "custom".to_string(),
+                name: env.clone(),
+                targets: targets.clone(),
+            },
+        })
+        .collect()
+}
+
 /// Status on sbx. Never fails: an unusable sbx is reported, not raised.
 pub async fn collect_sbx_status(
     run: &SbxRunner,
@@ -61,6 +101,7 @@ pub async fn collect_sbx_status(
         runtime_detail: detail,
         image_detail: "not used by sbx".to_string(),
         containers: Vec::new(),
+        secrets: Vec::new(),
     };
     match preflight(run).await {
         Err(reason) => unavailable(sbx::describe_unavailable(&reason)),
@@ -84,6 +125,7 @@ pub async fn collect_sbx_status(
                 runtime_detail: format!("sbx {version}"),
                 image_detail: "not used by sbx".to_string(),
                 containers,
+                secrets: collect_secret_infos(run).await,
             }
         }
     }
@@ -323,6 +365,11 @@ pub struct SweepReport {
     pub stopped: Vec<String>,
     pub failed: Vec<(String, String)>,
     pub list_error: Option<String>,
+    /// Orphaned `de-*` secret scopes removed after the teardowns: scopes
+    /// whose sandbox no longer exists — what a daemon that died between the
+    /// set and the create leaves behind. Never `global`, never a
+    /// non-`de-*` scope.
+    pub secret_scopes_removed: Vec<String>,
 }
 
 /// Tear down every daemon sandbox no name in `live` owns. The targets come
@@ -350,7 +397,56 @@ pub async fn sweep_daemon_sandboxes(run: &SbxRunner, live: &[String]) -> SweepRe
             Teardown::Failed { error } => report.failed.push((name, error)),
         }
     }
+    sweep_orphaned_secret_scopes(run, &sandboxes, live, &mut report).await;
     report
+}
+
+/// Remove the secret scopes a crash between the set and the create leaves
+/// behind: a `de-*` scope whose name is neither a sandbox in the listing
+/// (a stopped-only sandbox still exists, and so do its secrets) nor a name
+/// in `live`. A failed or unreadable listing leaves the sandbox sweep's
+/// result untouched and is logged once. Never `global`, never a
+/// non-`de-*` scope.
+async fn sweep_orphaned_secret_scopes(
+    run: &SbxRunner,
+    sandboxes: &[sbx::SandboxInfo],
+    live: &[String],
+    report: &mut SweepReport,
+) {
+    let listed = run(sbx::secret_ls_all_args()).await;
+    if listed.code != Some(0) {
+        log::warn!(
+            "sbx secret ls --json failed during the startup sweep (exit {:?}): {}",
+            listed.code,
+            listed.stderr.trim()
+        );
+        return;
+    }
+    let Some(stored) = sbx::parse_secret_ls(&listed.stdout) else {
+        log::warn!("unreadable sbx secret ls --json output during the startup sweep");
+        return;
+    };
+    let mut seen: Vec<&str> = sandboxes.iter().map(|s| s.name.as_str()).collect();
+    seen.extend(live.iter().map(String::as_str));
+    let mut scopes: Vec<String> = Vec::new();
+    for secret in &stored {
+        let scope = secret.scope.as_str();
+        if scope == "global"
+            || !sbx::is_daemon_sandbox(scope)
+            || seen.contains(&scope)
+            || scopes.iter().any(|s| s == scope)
+        {
+            continue;
+        }
+        scopes.push(scope.to_string());
+    }
+    for scope in scopes {
+        let got = crate::daemon::executor::sbx_secrets::remove_scoped_secrets(run, &scope).await;
+        match got {
+            Ok(_) => report.secret_scopes_removed.push(scope),
+            Err(e) => log::warn!("removing orphaned secret scope {scope} failed: {e}"),
+        }
+    }
 }
 
 /// The operator-facing warning when the sandbox is unusable at daemon
@@ -1032,6 +1128,225 @@ mod tests {
         }
     }
 
+    /// The every-scope secret listing the tests name: the `global` capture
+    /// plus the sandbox capture re-scoped to `scope`, merged into the single
+    /// object the no-scope-flag `sbx secret ls --json` prints. Built from
+    /// the fixture JSON, never by hand.
+    fn mixed_secret_listing(scope: &str) -> String {
+        fn json(file: &str) -> serde_json::Value {
+            serde_json::from_str(file).expect("fixture secret ls json")
+        }
+        let mut merged = json(include_str!(
+            "../../../tests/fixtures/sbx/v0.55.0/secret-ls-global.json"
+        ));
+        let sandbox = json(include_str!(
+            "../../../tests/fixtures/sbx/v0.55.0/secret-ls-sandbox.json"
+        ));
+        for key in ["secrets", "custom_secrets"] {
+            if let (Some(dst), Some(src)) = (
+                merged.get_mut(key).and_then(|v| v.as_array_mut()),
+                sandbox.get(key).and_then(|v| v.as_array().cloned()),
+            ) {
+                let mut src = src;
+                for entry in &mut src {
+                    if let Some(s) = entry.get_mut("scope") {
+                        *s = serde_json::Value::String(scope.to_string());
+                    }
+                }
+                dst.extend(src);
+            }
+        }
+        // A foreign scope (`my-sandbox`) the daemon must never touch or
+        // show, appended last so the filter is what keeps it out.
+        if let Some(customs) = merged
+            .get_mut("custom_secrets")
+            .and_then(|v| v.as_array_mut())
+        {
+            let mut foreign = customs[0].clone();
+            if let Some(s) = foreign.get_mut("scope") {
+                *s = serde_json::Value::String("my-sandbox".to_string());
+            }
+            if let Some(e) = foreign.get_mut("env") {
+                *e = serde_json::Value::String("DE_FOREIGN".to_string());
+            }
+            customs.push(foreign);
+        }
+        serde_json::to_string(&merged).expect("merged listing")
+    }
+
+    #[tokio::test]
+    async fn collect_sbx_status_lists_daemon_and_global_secrets() {
+        let (runner, _calls, canned) = fake();
+        push_ready(&canned);
+        canned.lock().unwrap().push(ok_run(
+            r#"[{"name":"de-ghost-r1","id":"d8831e0c-c782-4df2-a998-d3bbcf146c13","agent":"shell","status":"running","last_used_at":"t1","cpus":2,"memory":"1g","memory_mib":1024,"created_at":"t2"}]"#,
+        ));
+        canned
+            .lock()
+            .unwrap()
+            .push(ok_run(&mixed_secret_listing("de-ghost-r1")));
+
+        let report = collect_sbx_status(&runner, &default_config()).await;
+
+        assert_eq!(
+            report.secrets,
+            vec![
+                crate::ipc::SecretInfo {
+                    scope: "de-ghost-r1".to_string(),
+                    kind: "service".to_string(),
+                    name: "github".to_string(),
+                    targets: Vec::new(),
+                },
+                crate::ipc::SecretInfo {
+                    scope: "global".to_string(),
+                    kind: "custom".to_string(),
+                    name: "DE_PROBE_GLOBAL".to_string(),
+                    targets: vec!["api.example.invalid".to_string()],
+                },
+                crate::ipc::SecretInfo {
+                    scope: "de-ghost-r1".to_string(),
+                    kind: "custom".to_string(),
+                    name: "DE_TEST_KEY".to_string(),
+                    targets: vec!["api.example.com".to_string()],
+                },
+            ],
+            "the daemon scope and the global scope are kept, in the parse order (services, then custom)"
+        );
+
+        // The same listing with a foreign scope (`my-sandbox`): nothing but
+        // the `global` entry survives the filter.
+        let (runner, _calls, canned) = fake();
+        push_ready(&canned);
+        canned.lock().unwrap().push(ok_run("[]"));
+        canned
+            .lock()
+            .unwrap()
+            .push(ok_run(&mixed_secret_listing("my-sandbox")));
+
+        let report = collect_sbx_status(&runner, &default_config()).await;
+
+        assert_eq!(
+            report.secrets,
+            vec![crate::ipc::SecretInfo {
+                scope: "global".to_string(),
+                kind: "custom".to_string(),
+                name: "DE_PROBE_GLOBAL".to_string(),
+                targets: vec!["api.example.invalid".to_string()],
+            }],
+            "a foreign scope is not the daemon's to show"
+        );
+    }
+
+    #[tokio::test]
+    async fn collect_sbx_status_survives_an_unreadable_secret_listing() {
+        let (runner, calls, canned) = fake();
+        push_ready(&canned);
+        canned.lock().unwrap().push(ok_run("[]"));
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(1), "", "secret-ls-boom"));
+
+        let report = collect_sbx_status(&runner, &default_config()).await;
+
+        assert!(
+            report.runtime_ok,
+            "a failed secret listing must not fail the status"
+        );
+        assert!(report.secrets.is_empty());
+        assert_eq!(
+            calls.lock().unwrap().last(),
+            Some(&sbx::secret_ls_all_args()),
+            "the secret listing is the last call, failed or not"
+        );
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            5,
+            "nothing follows the failure"
+        );
+    }
+
+    #[tokio::test]
+    async fn sweep_removes_orphaned_secret_scopes() {
+        let (runner, calls, canned) = fake();
+        canned.lock().unwrap().push(ok_run(
+            r#"[{"name":"de-ghost-a","id":"d8831e0c-c782-4df2-a998-d3bbcf146c13","agent":"shell","status":"running","last_used_at":"t1","cpus":2,"memory":"1g","memory_mib":1024,"created_at":"t2"}]"#,
+        ));
+        // Secret scopes: `de-ghost-a` (a sandbox that still exists), the
+        // orphaned `de-ghost-gone` (the fixture's sandbox capture
+        // re-scoped), `global` and `my-sandbox`.
+        canned
+            .lock()
+            .unwrap()
+            .push(ok_run(&mixed_secret_listing("de-ghost-gone")));
+        // `remove_scoped_secrets` lists the orphaned scope itself; its two
+        // rms drain the queue to the default `Some(0)` answers.
+        canned
+            .lock()
+            .unwrap()
+            .push(ok_run(&mixed_secret_listing("de-ghost-gone")));
+
+        // `de-ghost-a` is in `live`, so the sandbox sweep leaves it — and
+        // so does the secret sweep.
+        let report = sweep_daemon_sandboxes(&runner, &["de-ghost-a".to_string()]).await;
+
+        assert!(report.removed.is_empty());
+        assert_eq!(
+            report.secret_scopes_removed,
+            vec!["de-ghost-gone".to_string()],
+            "only the orphaned daemon scope goes: global is never touched, a foreign scope is not the daemon's, and a live sandbox keeps its secrets"
+        );
+        let calls = calls.lock().unwrap();
+        assert_eq!(
+            calls[1],
+            sbx::secret_ls_all_args(),
+            "the sweep lists every scope after the teardowns"
+        );
+        assert!(
+            calls.len() >= 4,
+            "the orphaned scope's own listing plus its rms follow: {calls:?}"
+        );
+        assert!(
+            !calls.iter().any(|argv| argv.contains(&"-g".to_string())),
+            "the sweep must list every scope, not only global: {calls:?}"
+        );
+        assert!(
+            !calls
+                .iter()
+                .any(|argv| argv.contains(&"my-sandbox".to_string())),
+            "a foreign scope must never be touched, whatever the sweep's filter does: {calls:?}"
+        );
+        assert!(
+            !calls
+                .iter()
+                .any(|argv| argv.contains(&"sbx-cs-jXQh2ftaTzqL0Eaz".to_string())),
+            "the global entry's placeholder must never be removed: {calls:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn sweep_keeps_its_result_when_the_secret_listing_fails() {
+        let (runner, calls, canned) = fake();
+        canned.lock().unwrap().push(ok_run(
+            r#"[{"name":"de-ghost-a","id":"d8831e0c-c782-4df2-a998-d3bbcf146c13","agent":"shell","status":"running","last_used_at":"t1","cpus":2,"memory":"1g","memory_mib":1024,"created_at":"t2"}]"#,
+        ));
+        canned.lock().unwrap().push(ok_run("")); // rm of de-ghost-a
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(1), "", "secret-ls-boom"));
+
+        let report = sweep_daemon_sandboxes(&runner, &[]).await;
+
+        assert_eq!(
+            report.removed,
+            vec!["de-ghost-a".to_string()],
+            "the sandbox sweep's result survives the failed secret listing"
+        );
+        assert!(report.secret_scopes_removed.is_empty());
+        assert_eq!(calls.lock().unwrap().len(), 3);
+    }
+
     #[test]
     fn sandbox_rows_lists_only_daemon_sandboxes() {
         let listed = vec![
@@ -1092,8 +1407,9 @@ mod tests {
                 sbx::daemon_status_args(),
                 sbx::ls_args(),
                 sbx::ls_args(),
+                sbx::secret_ls_all_args(),
             ],
-            "the preflight probes (version, daemon, list) run before the listing"
+            "the preflight probes (version, daemon, list) run before the listing, then the secret listing"
         );
     }
 

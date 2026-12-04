@@ -258,6 +258,7 @@ fn adopt_shells_and_sandboxes(sandbox_enabled: bool) -> crate::shell::ShellRegis
                         "stopped": report.stopped,
                         "failed": report.failed,
                         "list_error": report.list_error,
+                        "secret_scopes_removed": report.secret_scopes_removed,
                     }),
                 );
             } else {

@@ -11,7 +11,8 @@ pub use super::sbx_kit::{
     KitValidation, error_summary, kit_validate_args, missing_arg_value, parse_kit_validate,
 };
 pub use super::sbx_secret::{
-    StoredKind, StoredSecret, parse_secret_ls, secret_ls_args, secret_rm_args, secret_set_args,
+    StoredKind, StoredSecret, parse_secret_ls, secret_ls_all_args, secret_ls_args,
+    secret_ls_global_args, secret_rm_args, secret_set_args,
 };
 
 /// Which daemon-owned sandbox a name refers to.

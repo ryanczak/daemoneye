@@ -1,7 +1,7 @@
 # Phase 03b — secret-status: secrets in `sandbox status` and doctor, the orphan sweep, the live contract
 
 **Milestone:** M45 — sbx support
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-04
 **Depends on:** phase 03a (done)
 **Estimated diff:** about +450 lines
@@ -250,3 +250,75 @@ Update Log **before** you edit it.
 - Running the live contract: the architect runs it at review.
 
 ## Update Log
+
+### Update — 2026-12-04 06:20 (started)
+
+Work has begun. Status flipped to `in-progress`.
+
+**Task breakdown:**
+1. Wire type: `SecretInfo` in `src/ipc_types.rs` + `#[serde(default)] secrets: Vec<SecretInfo>` on `ContainerStatusReport`; fix every literal that stops compiling.
+2. `sbx_secret.rs`: the every-scope argv builder (`secret_ls_args` twin without `--sandbox`).
+3. `collect_sbx_status` collects secrets; `sandbox_section` renders them — with their named tests.
+4. Orphan sweep in `sweep_daemon_sandboxes` + `SweepReport.secret_scopes_removed`, startup event carries it — with tests.
+5. Doctor `secrets` row (`DoctorInputs` gains global secrets, `check()` results, unset `from_env` vars) — with tests.
+6. Live section in `tests/sbx_live.rs`; `pub mod sbx_secrets`.
+7. ipc round-trip test for a report without `secrets`.
+8. CLAUDE.md docs; mutation check; the four gates; evidence entry.
+
+### Update — 2026-12-04 (executor hard_fail; architect takeover)
+
+The run (`2e5337ed-a391-43ca-8d9f-74e8078b7561`) ended `hard_fail` at turn
+369 on `VerifierFailurePersistent`: an edit to `src/cli/doctor.rs` left a
+`hosts_check` stub with an unmatched `)`, and six fixes did not close it.
+The rest of the phase was written. The architect took it over from the
+working tree.
+
+**Fixes:**
+- `doctor.rs`: removed the broken `hosts_check` stub and restored the
+  `host_count == 0` early return the edit had cut; removed a duplicated
+  `is_absolute` block in `login_shell_executable`; removed a second copy of
+  the six `secrets_check_*` tests (they live in `doctor_secrets.rs`); wired
+  `doctor_secrets.rs` in (`#[path]` child of `doctor`, as `ipc_types.rs`);
+  dropped an unused test import.
+- `tests/sbx_live.rs`: the secret section set its secrets on
+  `de-ghost-live-secret-<pid>` but created the sandbox from the main
+  section's `id`, so the created sandbox (a second create of an existing
+  name) never carried them. It now uses its own id, scopes the secrets to
+  `sbx::sandbox_name(Ghost, secret_id)`, and asserts the created name is
+  that scope.
+
+**Evidence (architect runs):**
+
+```
+$ cargo fmt --all -- --check        → exit 0
+$ cargo build                        → Finished `dev` profile
+$ cargo clippy --all-targets --all-features -- -D warnings → clean
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|panicked'
+test result: ok. 3467 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 145.07s
+(every other binary: ok, 0 failed)
+$ cargo test --test sbx_live --no-run
+  Executable tests/sbx_live.rs (target/debug/deps/sbx_live-105596a27d3aac73)
+```
+
+Mutation — the orphan sweep without its `is_daemon_sandbox` filter:
+
+```
+thread '…sbx_lifecycle::tests::sweep_removes_orphaned_secret_scopes' panicked at src/daemon/executor/sbx_lifecycle.rs:1312:9:
+a foreign scope must never be touched, whatever the sweep's filter does: [… ["secret", "ls", "--sandbox", "my-sandbox", "--json"]]
+test result: FAILED. 0 passed; 1 failed
+```
+
+Restored: `test result: ok. 1 passed`.
+
+Live contract (sbx v0.55.0, `sbx daemon start --detach`, then stopped):
+
+```
+$ DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live -- --ignored --nocapture
+sbx version: v0.55.0
+test sbx_contract_holds_on_the_installed_sbx ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.98s
+```
+
+Afterwards `sbx ls --json` is `[]`, `sbx secret ls --json` lists no
+secret in any scope, and the sbx daemon is `stopped`, as found. The real
+`~/.daemoneye/kits` is still absent after `cargo test`.

@@ -78,6 +78,24 @@ pub fn secret_ls_args(sandbox: &str) -> Vec<String> {
     ]
 }
 
+/// Argv for the every-scope secret listing: `sbx secret ls --json` with no
+/// scope flag, which lists every scope. The same caveats as
+/// [`secret_ls_args`] apply to its stdout.
+pub fn secret_ls_all_args() -> Vec<String> {
+    vec!["secret".to_string(), "ls".to_string(), "--json".to_string()]
+}
+
+/// Argv for the global-only secret listing: `sbx secret ls -g --json`. The
+/// same caveats as [`secret_ls_args`] apply to its stdout.
+pub fn secret_ls_global_args() -> Vec<String> {
+    vec![
+        "secret".to_string(),
+        "ls".to_string(),
+        "-g".to_string(),
+        "--json".to_string(),
+    ]
+}
+
 /// One secret sbx has stored, as `secret ls --json` shows it. There is no
 /// field for the `secret` value on purpose: sbx leaks a custom value's
 /// first six characters there, and nothing may read or carry it.

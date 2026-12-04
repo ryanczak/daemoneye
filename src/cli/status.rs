@@ -178,6 +178,20 @@ fn sandbox_section(report: &crate::ipc::ContainerStatusReport) -> Section {
             c_dim(ci.session.as_deref().unwrap_or("-")),
         ));
     }
+    sbx.kv("secrets", c_num(&report.secrets.len().to_string()));
+    for s in &report.secrets {
+        let name_part = if s.targets.is_empty() {
+            s.name.clone()
+        } else {
+            format!("{} → {}", s.name, s.targets.join(", "))
+        };
+        sbx.cont(format!(
+            "{} {} {}",
+            c_key(&s.scope),
+            c_dim(&s.kind),
+            c_val(&name_part),
+        ));
+    }
     sbx
 }
 
@@ -325,6 +339,7 @@ mod tests {
             runtime_detail: "sbx v0.46.0".to_string(),
             image_detail: "not used by sbx".to_string(),
             containers,
+            secrets: Vec::new(),
         }
     }
 
@@ -395,6 +410,7 @@ mod tests {
             runtime_detail: "sandbox unavailable: x".to_string(),
             image_detail: "not used by sbx".to_string(),
             containers: Vec::new(),
+            secrets: Vec::new(),
         };
 
         let section = sandbox_section(&report);
@@ -418,5 +434,86 @@ mod tests {
             .filter(|r| matches!(r, Row::Cont(_)))
             .count();
         assert_eq!(conts, 0, "no containers when sbx is unusable");
+    }
+
+    #[test]
+    fn sandbox_section_lists_secrets_without_values() {
+        // The custom secret came from the fixture's capture: its value's
+        // first characters appear in sbx's stdout as `dummy-`, and the
+        // report must carry none of it.
+        let mut report = status_report(vec![]);
+        report.secrets = vec![
+            crate::ipc::SecretInfo {
+                scope: "global".to_string(),
+                kind: "custom".to_string(),
+                name: "DE_PROBE_GLOBAL".to_string(),
+                targets: vec!["api.example.invalid".to_string()],
+            },
+            crate::ipc::SecretInfo {
+                scope: "de-ghost-r1".to_string(),
+                kind: "service".to_string(),
+                name: "github".to_string(),
+                targets: Vec::new(),
+            },
+        ];
+
+        let section = sandbox_section(&report);
+
+        let rendered: String = rows(&section)
+            .iter()
+            .map(|r| match r {
+                Row::KV(k, v) => format!("{k}={v}"),
+                Row::Cont(text) => text.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let kv_values = |key: &str| -> Vec<String> {
+            rows(&section)
+                .iter()
+                .filter_map(|r| match r {
+                    Row::KV(k, v) if k == key => Some(v.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(
+            kv_values("secrets").len(),
+            1,
+            "one secrets count row: {rendered}"
+        );
+        assert!(
+            kv_values("secrets")[0].contains('2'),
+            "`secrets` value counts the rows: {rendered}"
+        );
+        let secret_rows: Vec<&String> = rows(&section)
+            .iter()
+            .filter_map(|r| match r {
+                Row::Cont(text) if text.contains("DE_PROBE_GLOBAL") => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(secret_rows.len(), 1, "one row per secret: {rendered}");
+        assert!(
+            secret_rows[0].contains("global")
+                && secret_rows[0].contains("custom")
+                && secret_rows[0].contains("api.example.invalid"),
+            "the row names the scope, the kind and the targets: {rendered}"
+        );
+        let service_row: Vec<&String> = rows(&section)
+            .iter()
+            .filter_map(|r| match r {
+                Row::Cont(text) if text.contains("github") => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(service_row.len(), 1, "one row for the service secret");
+        assert!(
+            service_row[0].contains("de-ghost-r1") && service_row[0].contains("service"),
+            "the service row names its scope and kind: {rendered}"
+        );
+        assert!(
+            !rendered.contains("dummy-"),
+            "the rendered section must never carry a value prefix: {rendered}"
+        );
     }
 }

@@ -387,6 +387,123 @@ async fn sbx_contract_holds_on_the_installed_sbx() {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 
+    // 3b the secret contract (M45 03b): a custom secret set before create
+    //     reaches the sandbox only as its placeholder, and `sbx rm` takes
+    //     it away. Uses its own sandbox and its own guard.
+    {
+        let secrets = vec![daemoneye::config::SandboxSecret {
+            host: vec!["api.example.com".to_string()],
+            env: Some("DE_LIVE_KEY".to_string()),
+            from_env: Some("DE_LIVE_VALUE_SRC".to_string()),
+            ..Default::default()
+        }];
+        let env_lookup = |name: &str| {
+            if name == "DE_LIVE_VALUE_SRC" {
+                Some("dummy-live-secret-value".to_string())
+            } else {
+                None
+            }
+        };
+        let stdin_runner = daemoneye::shell::real_stdin_runner(sbx.clone());
+        // Its own id, so the scope is exactly the name `create_sandbox`
+        // will give the sandbox (the main sandbox above already owns `id`).
+        let secret_id = format!("live-secret-{}", std::process::id());
+        let secret_name = sbx::sandbox_name(SandboxKind::Ghost, &secret_id);
+        daemoneye::daemon::executor::sbx_secrets::apply_secrets(
+            &run,
+            &stdin_runner,
+            &secret_name,
+            &secrets,
+            &env_lookup,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("apply_secrets failed: {e}"));
+        let mut secret_sandbox_guard = SandboxGuard::new(&sbx, &secret_name);
+
+        let secret_sandbox = create_sandbox(
+            &run,
+            &cfg,
+            Some("live"),
+            SandboxKind::Ghost,
+            &secret_id,
+            kits_dir.path(),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("the secret sandbox create failed: {e}"));
+        assert_eq!(
+            secret_sandbox, secret_name,
+            "the secrets must be scoped to the sandbox create made"
+        );
+
+        let printed = run(sbx::exec_args(
+            &secret_sandbox,
+            &["sh", "-c", "printenv DE_LIVE_KEY"],
+        ))
+        .await;
+        assert_eq!(
+            printed.code,
+            Some(0),
+            "printenv DE_LIVE_KEY must succeed: {} / {}",
+            printed.stdout,
+            printed.stderr
+        );
+        let seen = printed.stdout.trim();
+        assert!(
+            seen.starts_with("sbx-cs-"),
+            "the sandbox must see only the placeholder: {seen:?}"
+        );
+        assert_ne!(
+            seen, "dummy-live-secret-value",
+            "the value itself must never reach the sandbox"
+        );
+        let env_dump = run(sbx::exec_args(&secret_sandbox, &["env"])).await;
+        assert!(
+            !env_dump.stdout.contains("dummy-live-secret-value"),
+            "`env` must not carry the value: {:?}",
+            env_dump.stdout
+        );
+
+        // `sbx rm -f` removes the scoped secrets with the sandbox.
+        let removed = run(sbx::rm_args(std::slice::from_ref(&secret_sandbox))).await;
+        assert_eq!(removed.code, Some(0), "rm: {}", removed.stderr);
+        secret_sandbox_guard.disarm();
+        let after = run(daemoneye::shell::sbx::secret_ls_args(&secret_sandbox)).await;
+        let remaining = sbx::parse_secret_ls(&after.stdout)
+            .unwrap_or_else(|| panic!("post-rm secret ls unparseable: {}", after.stdout));
+        assert!(
+            remaining.is_empty(),
+            "the removed sandbox's secrets must be gone: {remaining:?}"
+        );
+
+        // The failed-create path: secrets set on a name that is never
+        // created, then cleaned up by `remove_scoped_secrets`.
+        let failed_name = format!("de-ghost-live-secret-fail-{}", std::process::id());
+        daemoneye::daemon::executor::sbx_secrets::apply_secrets(
+            &run,
+            &stdin_runner,
+            &failed_name,
+            &secrets,
+            &env_lookup,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("apply_secrets for the failed path failed: {e}"));
+        let cleaned =
+            daemoneye::daemon::executor::sbx_secrets::remove_scoped_secrets(&run, &failed_name)
+                .await
+                .unwrap_or_else(|e| panic!("remove_scoped_secrets failed: {e}"));
+        assert!(
+            cleaned > 0,
+            "the failed path's secrets must actually be removed"
+        );
+        let after_clean = run(daemoneye::shell::sbx::secret_ls_args(&failed_name)).await;
+        let remaining = sbx::parse_secret_ls(&after_clean.stdout)
+            .unwrap_or_else(|| panic!("post-clean secret ls unparseable: {}", after_clean.stdout));
+        assert!(
+            remaining.is_empty(),
+            "the failed-create scope must list empty: {remaining:?}"
+        );
+    }
+
     // 2.8 teardown removes the sandbox; a fresh ls no longer lists it.
     let teardown = teardown_sandbox(&run, &name).await;
     assert_eq!(

@@ -11,6 +11,10 @@ use anyhow::Result;
 
 use crate::cli::palette::{self, ColorDepth};
 
+#[path = "doctor_secrets.rs"]
+mod doctor_secrets;
+use doctor_secrets::secrets_check;
+
 /// How ready one check says the host is. `Warn` is reported, never counted
 /// against the exit code: doctor checks readiness, not uptime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +113,15 @@ pub struct DoctorInputs {
     /// `kits_to_validate` lists them. Filled only when the sandbox preflight
     /// passed.
     pub kits: Vec<(String, crate::daemon::executor::sbx::KitValidation)>,
+    /// The global secrets `sbx secret ls -g --json` listed, by label.
+    /// Filled only when the sandbox preflight passed.
+    pub global_secrets: Vec<String>,
+    /// One `(label, answer)` pair per profile secret: the label, and the
+    /// `SandboxSecret::check()` result.
+    pub profile_secrets: Vec<(String, Result<(), String>)>,
+    /// Every `from_env` variable a profile names that is unset or empty in
+    /// doctor's own environment. The daemon's environment may differ.
+    pub unset_from_env: Vec<String>,
 }
 
 /// The facts the `mcp` doctor row needs about one configured server.
@@ -146,6 +159,9 @@ impl Default for DoctorInputs {
             sudo_script_copies: Vec::new(),
             mcp_servers: Vec::new(),
             kits: Vec::new(),
+            global_secrets: Vec::new(),
+            profile_secrets: Vec::new(),
+            unset_from_env: Vec::new(),
         }
     }
 }
@@ -168,6 +184,7 @@ pub fn evaluate(inputs: &DoctorInputs) -> Vec<Check> {
         daemon_check(inputs),
         sandbox_check(inputs),
         kits_check(inputs),
+        secrets_check(inputs),
         hosts_check(inputs),
         mcp_check(inputs),
         tmux_check(inputs),
@@ -603,6 +620,9 @@ pub async fn gather() -> DoctorInputs {
         ),
         mcp_servers,
         kits: Vec::new(),
+        global_secrets: Vec::new(),
+        profile_secrets: Vec::new(),
+        unset_from_env: Vec::new(),
     };
 
     if inputs.sandbox_enabled {
@@ -628,6 +648,19 @@ pub async fn gather() -> DoctorInputs {
                     crate::daemon::executor::sbx_lifecycle::validate_kit(&run, &reference, &args)
                         .await;
                 inputs.kits.push((label, answer));
+            }
+            inputs.global_secrets = doctor_secrets::global_secret_labels(&run).await;
+        }
+    }
+    for profile in sandbox_cfg.profile.values() {
+        for secret in &profile.secrets {
+            inputs
+                .profile_secrets
+                .push((secret.label(), secret.check()));
+            if let Some(var) = &secret.from_env
+                && std::env::var(var).map(|v| v.is_empty()) != Ok(false)
+            {
+                inputs.unset_from_env.push(var.clone());
             }
         }
     }
@@ -772,6 +805,9 @@ mod tests {
             sudo_script_copies: Vec::new(),
             mcp_servers: Vec::new(),
             kits: Vec::new(),
+            global_secrets: Vec::new(),
+            profile_secrets: Vec::new(),
+            unset_from_env: Vec::new(),
         }
     }
 
@@ -1012,6 +1048,7 @@ mod tests {
                 "daemon",
                 "sandbox",
                 "kits",
+                "secrets",
                 "hosts",
                 "mcp",
                 "tmux",

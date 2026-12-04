@@ -139,7 +139,7 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It fo
 | `src/header.rs` | Inline header parser/renderer for all artifact types; `inject_yaml_session_origin()` / `inject_comment_session_origin()` |
 | `src/sys_context.rs` | One-shot host audit (OS, uptime, memory, processes, shell history); `OnceLock` |
 | `src/cli/` | Terminal rendering, readline input, session-level approval state, chat/ask commands |
-| `src/cli/doctor.rs` | `daemoneye doctor` — one line per readiness check (config, api key, shell, daemon, sandbox, kits, hosts, mcp, tmux, glyphs, sudo scripts); exit 1 only on a FAIL; tmux is optional and never fails it. The kits row (M45 02b) validates each local kit a profile names with `sbx kit validate`, with that profile's arguments for it: FAIL on an invalid kit, WARN when it cannot check (the sandbox is unavailable or sbx's answer is unreadable). The mcp row (M44 04b) reads the config, never the daemon: WARN on `validate_mcp()` problems, an enabled stdio command not on PATH, or an http `bearer_token_env` unset in doctor's own environment (the daemon's may differ); never a FAIL. The sudo-scripts row reads `scripts::installed_copies_drift` (M39 04b): WARN on a stale, orphaned or unreadable root-owned copy, never a FAIL |
+| `src/cli/doctor.rs` | `daemoneye doctor` — one line per readiness check (config, api key, shell, daemon, sandbox, kits, secrets, hosts, mcp, tmux, glyphs, sudo scripts); exit 1 only on a FAIL; tmux is optional and never fails it. The kits row (M45 02b) validates each local kit a profile names with `sbx kit validate`, with that profile's arguments for it: FAIL on an invalid kit, WARN when it cannot check (the sandbox is unavailable or sbx's answer is unreadable). The secrets row (M45 03b) warns on global secrets (every sandbox, ghosts included, gets them through the proxy), a profile secret failing its `check`, or a `from_env` variable unset in doctor's own environment (the daemon's may differ); OK `sandbox disabled` when the sandbox is off, WARN `not checked: …` when it cannot check; never a FAIL, never a value. The mcp row (M44 04b) reads the config, never the daemon: WARN on `validate_mcp()` problems, an enabled stdio command not on PATH, or an http `bearer_token_env` unset in doctor's own environment (the daemon's may differ); never a FAIL. The sudo-scripts row reads `scripts::installed_copies_drift` (M39 04b): WARN on a stale, orphaned or unreadable root-owned copy, never a FAIL |
 | `src/agents/mod.rs` | Named agents: `AgentConfig`, CRUD, validation, `apply_agent_to_ghost_config()` |
 | `src/ipc/tool_policy.rs` (re-exported as `agents::policy`) | `ToolPolicy` — agent-level allow/deny tool lists, `permits()`, `format_tool_restriction_block()` |
 | `src/agents/mailbox.rs` | G5 mailbox: `MailboxResult`, `write_mailbox()`, `read_mailbox()` for agent-to-agent delegation |
@@ -307,6 +307,9 @@ sandbox is always sbx — and docker-only keys warn at load.
   stdin through `SbxStdinRunner`, never in an argv or a log; a missing
   env var, a refused set or a failed create removes the scope's
   secrets and refuses the sandbox. `sbx rm` removes them at teardown.
+  `sandbox status` lists the daemon's scoped secrets plus the global
+  ones (scope, kind, name — never a value); the startup sweep removes
+  orphaned `de-*` secret scopes whose sandbox no longer exists.
   sbx's `secret ls` `secret` field leaks a value prefix: never read it.
 - **Not sandboxed:** foreground commands, `[hosts.*]` commands,
   broker-native tools, and MCP servers (a stdio server runs on the daemon

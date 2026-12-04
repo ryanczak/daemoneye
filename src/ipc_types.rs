@@ -23,6 +23,23 @@ pub struct ContainerInfo {
     pub is_ghost: bool,
 }
 
+/// One secret sbx has stored for a scope the daemon shows in `sandbox
+/// status`. There is no value field on purpose: sbx's `secret` field leaks a
+/// custom value's first six characters, and nothing may read or carry one.
+/// Plain data: `ipc` (L2) cannot name `shell` (L4), so this is its own
+/// struct, not `shell::sbx::StoredSecret`.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct SecretInfo {
+    /// The scope it is stored under: `"global"` or a sandbox name.
+    pub scope: String,
+    /// `"service"` or `"custom"`.
+    pub kind: String,
+    /// A service secret's name, or a custom secret's env var.
+    pub name: String,
+    /// A custom secret's bound hosts; empty for a service secret.
+    pub targets: Vec<String>,
+}
+
 /// Sandbox health plus the containers it owns, returned by
 /// `Request::ContainerStatus`.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -35,6 +52,11 @@ pub struct ContainerStatusReport {
     /// Live image id vs the lockfile, already rendered for display.
     pub image_detail: String,
     pub containers: Vec<ContainerInfo>,
+    /// The daemon's scoped secrets plus the global ones — names and scopes,
+    /// never a value. Defaulted so an older client still reads a newer
+    /// daemon's frame (no protocol bump).
+    #[serde(default)]
+    pub secrets: Vec<SecretInfo>,
 }
 
 /// One PTY shell the daemon runs, as the client sees it (M23).
