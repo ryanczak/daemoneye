@@ -1,7 +1,7 @@
 # Phase 02a — kit-profiles: sandbox profiles name their kits
 
 **Milestone:** M45 — sbx support
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-03
 **Depends on:** phase 01c (done)
 **Estimated diff:** about +350 lines
@@ -241,3 +241,18 @@ Update Log **before** you edit it.
 - Network-rule changes (Fact 3).
 
 ## Update Log
+
+### Update — 2026-12-04 01:15 (started)
+
+Breaking the phase into these tasks, worked in the "How to work" order:
+
+1. `SandboxProfile` gains `kit`, `mixins`, `kit_args` (+ serde defaults); build.
+2. `create_args` takes workload/mixins/kit args; `command_timeout` (600 s create / 10 s rest) + `real_runner` wiring.
+3. `resolve_kit_ref` + `create_sandbox(kits_dir, ...)`; production callers pass `config::kits_dir()`.
+4. Seeded mixin: `assets/kits/daemoneye/kit.yaml`, `DAEMONEYE_KIT_YAML`, `config::kits_dir()` (+ path_audit/lifecycle registration), `ensure_dirs` writes/restores it; sandbox-config warning for undeclared `kit_args`.
+5. `stage_script` drops the root `exec`; delete `stage_prep_args` + its test queues.
+6. Live test: seed kit, create, `stat -c %U /de/scripts`, stage; run once live (900 s), then `sbx daemon stop`.
+7. Config docs: `[sandbox.profile.researcher]` comment gains the three keys.
+8. Mutation check on `create_args`, grep checks, four gates, evidence entry.
+
+**Executor:** started; status flipped to `in-progress` (phase doc + README row).
