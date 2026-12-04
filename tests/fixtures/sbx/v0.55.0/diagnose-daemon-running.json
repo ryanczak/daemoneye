@@ -1,0 +1,171 @@
+{
+  "version": "1.1",
+  "checks": [
+    {
+      "id": "cli-binary",
+      "name": "CLI binary",
+      "status": "pass",
+      "message": "found",
+      "detail": "/usr/bin/sbx",
+      "hint": ""
+    },
+    {
+      "id": "binary-version",
+      "name": "Binary version",
+      "status": "pass",
+      "message": "v0.55.0",
+      "detail": "",
+      "hint": ""
+    },
+    {
+      "id": "host-processes",
+      "name": "Host processes",
+      "status": "pass",
+      "message": "2 sbx, 0 containerd-shim-nerdbox-v1",
+      "detail": "sbx PID 1253684: /usr/bin/sbx\nsbx PID 1253794: /usr/bin/sbx",
+      "hint": ""
+    },
+    {
+      "id": "daemon",
+      "name": "Daemon",
+      "status": "pass",
+      "message": "healthy",
+      "detail": "version v0.55.0",
+      "hint": ""
+    },
+    {
+      "id": "daemon-diagnostics",
+      "name": "Daemon diagnostics",
+      "status": "pass",
+      "message": "collected (47449 bytes)",
+      "detail": "",
+      "hint": ""
+    },
+    {
+      "id": "virtualization",
+      "name": "Virtualization",
+      "status": "pass",
+      "message": "supported",
+      "detail": "/dev/kvm is accessible",
+      "hint": ""
+    },
+    {
+      "id": "mkfs-erofs",
+      "name": "mkfs.erofs",
+      "status": "pass",
+      "message": "found",
+      "detail": "/usr/libexec/mkfs.erofs, default block size 4096 bytes, guest kernel page size 4096 bytes",
+      "hint": ""
+    },
+    {
+      "id": "mkfs-ext4",
+      "name": "mkfs.ext4",
+      "status": "pass",
+      "message": "found",
+      "detail": "/usr/libexec/mkfs.ext4, mke2fs 1.47.4 (6-Mar-2025)",
+      "hint": ""
+    },
+    {
+      "id": "storage-directories",
+      "name": "Storage directories",
+      "status": "pass",
+      "message": "all 1 paths present",
+      "detail": "",
+      "hint": ""
+    },
+    {
+      "id": "directory-permissions",
+      "name": "Directory permissions",
+      "status": "pass",
+      "message": "all writable",
+      "detail": "",
+      "hint": ""
+    },
+    {
+      "id": "disk-space",
+      "name": "Disk space",
+      "status": "pass",
+      "message": "686.3GiB free",
+      "detail": "686.3GiB free of 914.8GiB on the state directory's volume",
+      "hint": ""
+    },
+    {
+      "id": "zfs-offset-sync",
+      "name": "ZFS offset sync",
+      "status": "skip",
+      "message": "state directory is not on ZFS",
+      "detail": "",
+      "hint": ""
+    },
+    {
+      "id": "ecryptfs",
+      "name": "eCryptfs",
+      "status": "skip",
+      "message": "state directory is not on eCryptfs",
+      "detail": "",
+      "hint": ""
+    },
+    {
+      "id": "version-match",
+      "name": "Version match",
+      "status": "pass",
+      "message": "v0.55.0 4e3a1998da25c1634f14e4c6ddc6ccefc9904449 (build 46441190749.1)",
+      "detail": "",
+      "hint": ""
+    },
+    {
+      "id": "socket",
+      "name": "Socket",
+      "status": "pass",
+      "message": "responsive",
+      "detail": "",
+      "hint": ""
+    },
+    {
+      "id": "ssh-client-config",
+      "name": "SSH client config",
+      "status": "pass",
+      "message": "not configured",
+      "detail": "",
+      "hint": ""
+    },
+    {
+      "id": "claude-desktop-ssh-shell",
+      "name": "Claude Desktop SSH shell",
+      "status": "skip",
+      "message": "only required on Windows",
+      "detail": "",
+      "hint": ""
+    },
+    {
+      "id": "authentication",
+      "name": "Authentication",
+      "status": "pass",
+      "message": "authenticated",
+      "detail": "",
+      "hint": ""
+    },
+    {
+      "id": "global-network-policy",
+      "name": "Global network policy",
+      "status": "pass",
+      "message": "initialized (balanced, modified)",
+      "detail": "",
+      "hint": ""
+    },
+    {
+      "id": "tls-trust-store",
+      "name": "TLS trust store",
+      "status": "skip",
+      "message": "no system verifier to override on linux",
+      "detail": "",
+      "hint": ""
+    }
+  ],
+  "summary": {
+    "pass": 16,
+    "warn": 0,
+    "fail": 0,
+    "skip": 4
+  }
+}

@@ -195,3 +195,33 @@ Measured by `tests/sbx_cloud_live.rs`:
   id.
 - **After `rm`, the account log is empty.** Once the sandbox is removed,
   `sbx --cloud policy log --json` gives `{"allowed": [], "blocked": []}`.
+
+## `diagnose` and `--static-mcp` (M45 05, 2026-12-04)
+
+| File | Command |
+|---|---|
+| `diagnose-daemon-stopped.json` | `sbx diagnose --json` with the daemon stopped. Exit 1, `summary` `{"pass":11,"warn":0,"fail":1,"skip":8}`: `Daemon` fails `not reachable`, and four checks are skipped as `Skipped: Daemon failed` |
+| `diagnose-daemon-running.json` | the same with the daemon running. Exit 0, `{"pass":16,"warn":0,"fail":0,"skip":4}` |
+
+The home path in both captures is rewritten to `/home/user`.
+
+Measured:
+- **`diagnose` is read-only.**
+  - It never starts the daemon: `daemon status` is `stopped` before and
+    after.
+  - It takes 0.64 s with the daemon stopped.
+  - The exit code is 1 when any check fails, otherwise 0.
+  - The JSON is `{version, summary: {pass, warn, fail, skip}, checks:
+    [...]}`. Each check has `id`, `name`, `status`
+    (`pass`/`warn`/`fail`/`skip`), `message`, `detail` and `hint`.
+- **`--static-mcp none` (local).**
+  - `sbx create … --static-mcp none … shell` succeeds in 4 s.
+  - `sbx inspect --json` then shows `"mcp_mode": "static"`.
+  - A create without it shows `"mcp_mode": "dynamic"`, `"static": []`.
+    Dynamic means servers registered with `sbx mcp add` can be loaded
+    into the running sandbox later (`sbx mcp load`).
+  - Both modes keep `mcp_gateway: true` and set `MCP_GATEWAY_URL` in
+    the VM.
+  - `sbx create --help` says `none` is for local sandboxes only.
+  - Not measured: the effect with a registered server. Registering one
+    would change the operator's global sbx config.
