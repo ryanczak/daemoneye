@@ -260,9 +260,10 @@ With it:
   `[[sandbox.profile.<name>.secrets]]` entries (`service` or
   `host`/`env`/`header`, with `from_env`, `command` or `ref` naming
   where the value comes from). A value is never stored in `config.toml`
-  and never put on a command line — it is read from the daemon's
-  environment on stdin and injected by sbx's proxy. Each sandbox gets
-  only its own profile's secrets. Secrets you set globally in sbx
+  and never put on a command line: a `from_env` value goes to sbx on
+  stdin, and sbx resolves a `command` or `ref` itself. sbx's proxy
+  injects it into HTTPS requests to the secret's host; the sandbox
+  never holds it. Each sandbox gets only its own profile's secrets. Secrets you set globally in sbx
   itself reach *every* sandbox, so `daemoneye doctor` warns about them.
 - **Cloud.** A ghost or scheduled profile may set `location = "cloud"`.
   Its sandbox then runs in Docker's cloud with no local sbx daemon
@@ -271,11 +272,23 @@ With it:
   daemon keeps a ledger of the cloud sandboxes it created: its cleanup
   touches only those, never another machine's. Chat sandboxes stay
   local.
+- **No network by default.** A profile's `network = "none"` denies all
+  egress. `network = "proxy"` uses your global `sbx` network policy;
+  `proxy_allow` adds hosts to it and `proxy_deny` blocks them.
+- **Every request is audited.** Before a sandbox is removed, its `sbx`
+  policy log (the hosts it reached and the hosts that were blocked) is
+  written to the run's log and to `events.jsonl`.
+- **Only the script you approved goes in.** An approved script is copied
+  into the sandbox each time it runs; the script library, your config,
+  memory and `.ssh` are never mounted.
 - **Fails closed.** If `sbx` is missing, you are not signed in, or its
   daemon is not running, a sandboxed command is refused with the reason
   — it never falls back to your host.
-- **No dynamic MCP servers.** A local daemon sandbox loads none of your
-  configured MCP servers (`--static-mcp none`).
+- **Pause means pause.** `Ctrl+P` on an attached ghost stops the job
+  inside the VM, not just the client.
+- **No MCP servers loaded into a sandbox.** A local daemon sandbox is
+  created with `--static-mcp none`, so no server registered with
+  `sbx mcp add` can be loaded into it later.
 - **Doctor.** `daemoneye doctor` reports on the sandbox runtime
   (`sandbox`), a deeper `sbx diagnose` check, every kit a profile names
   (`kits`), and your declared secrets (`secrets`).

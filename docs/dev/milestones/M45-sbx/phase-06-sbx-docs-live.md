@@ -385,3 +385,26 @@ kill: (-1453228): No such process
 **Commit:** 054dc48c8d747294c54cf6c2ddd7fd2062427c41
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### 2026-12-04 — Part A review (architect): accepted with fixes
+
+The executor's Part A is complete: `cargo test --test doc_truth` and the
+four gates pass, and no `src/`, `tests/` or architecture.md diff. The
+architect fixed six things at review:
+- **Secret sources.** README and security.md said every value is read
+  from the daemon's environment on stdin. Only `from_env` is; sbx
+  resolves `command` and `ref` itself.
+- **Network wording.** security.md said `network = "proxy"` "narrows" the
+  global policy, but `proxy_allow` adds to it. Restored "inherits".
+- **MCP bullets.** They now name servers registered with `sbx mcp add`.
+  "Your configured MCP servers" read as DaemonEye's own
+  `[mcp.servers]`.
+- **README bullets.** The executor dropped three that are still true:
+  no network by default / egress audited, only the approved script
+  goes in, and pause acts inside the VM. Restored.
+- **sre.toml.** Dropped an unmeasured claim that TUIs and terminal
+  sizing do not work in cloud, and a speculative debugging hint.
+- **security.md.** Removed a stale pre-existing sentence about commands
+  in a tmux window; the daemon makes no tmux calls.
+
+Part C (the live close) follows.

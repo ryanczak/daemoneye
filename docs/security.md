@@ -234,21 +234,23 @@ is the guard. It holds:
   `.ssh`, the scripts directory and the daemon's sockets are never mounted.
 - **Secrets go through the proxy, never into the VM's environment.** A
   sandbox profile declares its secrets
-  (`[[sandbox.profile.<name>.secrets]]`); each value is read from the
-  daemon's environment on stdin, never from `config.toml`, never in an
-  argv or a log, set on sbx's proxy scoped to that one sandbox before it
-  is created, and removed at teardown. The VM sees only a placeholder
-  env var; the real value rides HTTPS requests to the secret's host
-  through the proxy.
+  (`[[sandbox.profile.<name>.secrets]]`). A value never comes from
+  `config.toml` and never appears in an argv or a log: a `from_env`
+  value goes to sbx on stdin, and sbx resolves a `command` or `ref`
+  itself. Each is set on sbx's proxy, scoped to that one sandbox, before
+  the sandbox is created, and removed at teardown. The VM never holds
+  the value (a custom secret's `env` var holds a placeholder); the proxy
+  puts the real value into HTTPS requests to the secret's host.
 - **Global secrets are a blast radius.** Secrets you set globally in sbx
   itself (not per profile) reach every sandbox, ghosts included, so
   `daemoneye doctor` warns about them.
 - **Egress is policy.** `network = "none"` (the default) denies all egress;
-  `network = "proxy"` narrows the operator's global sbx policy: plus
+  `network = "proxy"` inherits the operator's global sbx policy, plus
   `proxy_allow`, minus `proxy_deny`. Each sandbox's allowed and blocked hosts
   are recorded before teardown (`sandbox_egress` in `events.jsonl`).
 - **No dynamically loaded MCP servers.** A local daemon sandbox is created
-  with `--static-mcp none`: it loads none of the configured MCP servers.
+  with `--static-mcp none`, so no server registered with `sbx mcp add`
+  can be loaded into it.
 - **Cloud sandboxes run on Docker's infrastructure.** A ghost or scheduled
   profile may set `location = "cloud"`; its sandbox then runs in Docker's
   cloud — outside this host — under the account's governance network
@@ -256,8 +258,7 @@ is the guard. It holds:
   billing. Cleanup is ledger-only: the daemon removes only the cloud
   sandboxes it created, never another machine's.
 - **Fails closed.** A failed preflight (`sbx` missing, not signed in, daemon
-  not running) refuses the command; there is no host fallback. So does any
-  command that would run in a tmux window while the sandbox is enabled.
+  not running) refuses the command; there is no host fallback.
 
 Not covered: foreground commands in your own pane, commands on configured
 `[hosts.*]`, and the daemon's own tools — those run with the daemon's
