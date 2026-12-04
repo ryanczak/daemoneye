@@ -18,7 +18,7 @@ milestone close, and after every sbx upgrade; it never runs in plain
 `cargo test` or CI): `DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live -- --ignored --nocapture`. It needs a running sbx daemon (`sbx daemon start --detach`); with the daemon stopped it fails at preflight, leaving the daemon stopped.
 
 Live cloud sbx contract (on demand only — same occasions; it never runs in
-plain `cargo test` or CI): `DAEMONEYE_SBX_CLOUD_LIVE=1 cargo test --test sbx_cloud_live -- --ignored --nocapture`. It **bills** — it creates real cloud sandboxes — and runs against a temp `HOME`; the local sbx daemon must be stopped, and the test never starts it.
+plain `cargo test` or CI): `DAEMONEYE_SBX_CLOUD_LIVE=1 cargo test --test sbx_cloud_live -- --ignored --nocapture`. It **bills** — it creates real cloud sandboxes — and runs DaemonEye against a temp `HOME` (sbx itself through a `PATH` wrapper with the real `HOME`, where its sign-in lives); the local sbx daemon must be stopped, and the test never starts it.
 
 The project compiles cleanly — `cargo clippy --all-targets -- -D warnings` exits zero. Tests pass (unit + integration in `tests/integration.rs`); the ignored tests include the live sbx contract above.
 

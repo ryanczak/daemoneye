@@ -174,3 +174,24 @@ Measured:
   copy (exec runs as `agent`, the file's owner).
 - **`rm`.** `sbx --cloud rm -f <n>` exits 0 with `Removed sandbox <n>` on
   stdout. Removing it again gives `error: sandbox '<n>' not found` (exit 1).
+
+## The live cloud contract (M45 04d, 2026-12-04)
+
+Measured by `tests/sbx_cloud_live.rs`:
+- **sbx reads its sign-in from `$HOME`, not the XDG variables.** With
+  `HOME` set to a temp dir, `sbx --cloud ls --json` says `not signed in
+  to Docker`, even with `XDG_CONFIG_HOME` / `XDG_STATE_HOME` /
+  `XDG_DATA_HOME` / `XDG_CACHE_HOME` / `DOCKER_CONFIG` pointing at the
+  real dirs. sbx creates `~/.config/sandboxes`,
+  `~/.config/com.docker.sandboxes`, `~/.local/state/sandboxes`,
+  `~/.local/share/sandboxes` and `~/.cache/sandboxes` under whatever
+  `HOME` it is given. The live test therefore puts a `sbx` wrapper first
+  on `PATH` that runs the real sbx with the real `HOME`.
+- **The cloud policy log lags.** After an allowed fetch of
+  `https://example.com` from a cloud sandbox, one run's `policy log
+  <n> --json` showed no entry for 30 s. The next run listed both
+  `example.com:443` (allowed) and `example.org:443` (blocked, `curl`
+  exit 56) within 60 s, both with `vm_name` set to the sandbox's `sbx_…`
+  id.
+- **After `rm`, the account log is empty.** Once the sandbox is removed,
+  `sbx --cloud policy log --json` gives `{"allowed": [], "blocked": []}`.

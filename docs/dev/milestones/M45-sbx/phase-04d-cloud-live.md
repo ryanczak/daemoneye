@@ -1,7 +1,7 @@
 # Phase 04d — cloud-live: the live cloud contract
 
 **Milestone:** M45 — sbx support
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-04
 **Depends on:** phase 04c (done)
 **Estimated diff:** about +350 lines
@@ -393,3 +393,67 @@ kill: (-1235149): No such process
 **Commit:** baa742e885f49a2927a39059ed424e79631190c2
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-04 (review: approved with an architect fix)
+
+**Reviewer:** the architect.
+
+**Independent gates** (re-run on the executor's tree):
+- `cargo fmt --all -- --check` exits 0.
+- `cargo clippy --all-targets --all-features -- -D warnings` finishes.
+- `cargo test`: every binary reports `ok`, and the lib reports `3510
+  passed; 0 failed; 10 ignored`.
+- `cargo test --test sbx_cloud_live` reports `0 passed; 0 failed; 1
+  ignored`.
+- `git diff --stat 907a37aa -- src/ tests/layering_allowlist.txt
+  tests/hygiene_allowlist.txt` prints nothing.
+- The `secret`-field grep prints nothing.
+
+**The live run found two problems with the test. Both are fixed in
+`tests/sbx_cloud_live.rs`; there is no production change.**
+1. **`cloud_preflight` failed with `NotAuthenticated`, and nothing was
+   created.** sbx reads its sign-in from `$HOME` (measured; it ignores
+   the XDG variables), and the test had pointed `HOME` at its temp dir.
+   - Fix: before the HOME change, the test writes a `sbx` wrapper
+     (`HOME='<real>' exec '<real sbx>' "$@"`) into a temp dir, and puts
+     that dir first on `PATH`.
+   - `which_sbx()` then finds the wrapper. So does every sbx call: the
+     test's own, the guards', and the production stdin runner that
+     `ensure_sandbox` resolves.
+   - It asserts that `which_sbx()` answers the wrapper, and restores
+     `PATH` at the end.
+2. **The egress assertion went past the spec.** The spec asked for
+   `read_egress` to answer `Some`; the test required the allowed
+   `example.com` within 30 s. The second live run got `EgressAudit {
+   allowed: [], blocked: [] }` and failed.
+   - The cloud log lags. A later run listed both allowed and blocked
+     entries within 60 s.
+   - Fix: the test also fetches `https://example.org`, which the
+     profile does not allow. It then polls `read_egress` for up to 60 s,
+     and asserts the blocked `example.org`. The allowed entries are
+     printed, not asserted.
+   - Both measurements are in `tests/fixtures/sbx/v0.55.0/README.md`.
+
+**Live cloud contract** (the local sbx daemon was stopped):
+```
+running 1 test
+sbx cloud version: v0.55.0
+denied fetch exit: Some(56)
+egress audit: Some(EgressAudit { allowed: [EgressEntry { host: "example.com:443", vm_name: "sbx_001m90h2ccsa37dgg3ehgx2pxj8", count_since: 1 }], blocked: [EgressEntry { host: "example.org:443", vm_name: "sbx_001m90h2ccsa37dgg3ehgx2pxj8", count_since: 1 }] })
+test sbx_cloud_contract_holds ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 89.82s
+```
+
+**Afterwards:**
+- `sbx --cloud ls --json` gives `[]`.
+- The cloud secret scopes are `[]`.
+- `sbx daemon status` gives `Status: stopped`.
+- The two failed runs left nothing behind either; their guards cleaned
+  up.
+
+After the run, the egress comment was corrected to the lag finding.
+That was a comment-only change; it compiles, and the test is still
+ignored in plain `cargo test`.
+
+**Verdict:** approved. Status: done.

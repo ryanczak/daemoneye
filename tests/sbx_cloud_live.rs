@@ -246,7 +246,41 @@ async fn sbx_cloud_contract_holds() {
         return;
     }
 
-    let sbx = which_sbx().unwrap_or_else(|e| panic!("sbx must be installed: {e}"));
+    // sbx finds its Docker sign-in under `$HOME` (measured: it ignores the
+    // XDG variables), while the temp HOME below is DaemonEye's. A wrapper
+    // first on PATH runs the real sbx with the real HOME, so every sbx call
+    // — this test's, the guards', and the production stdin runner that
+    // `ensure_sandbox` resolves through `which_sbx` — stays signed in.
+    let real_sbx = which_sbx().unwrap_or_else(|e| panic!("sbx must be installed: {e}"));
+    let real_home = std::env::var("HOME").expect("HOME is set");
+    let wrapper_dir = tempfile::Builder::new()
+        .prefix("de-cloud-live-bin-")
+        .tempdir()
+        .expect("wrapper dir");
+    let wrapper = wrapper_dir.path().join("sbx");
+    std::fs::write(
+        &wrapper,
+        format!("#!/bin/sh\nHOME='{real_home}' exec '{real_sbx}' \"$@\"\n"),
+    )
+    .expect("write the sbx wrapper");
+    std::fs::set_permissions(
+        &wrapper,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod the sbx wrapper");
+    let old_path = std::env::var("PATH").unwrap_or_default();
+    unsafe {
+        std::env::set_var(
+            "PATH",
+            format!("{}:{old_path}", wrapper_dir.path().display()),
+        );
+    }
+    let sbx = which_sbx().expect("the wrapper is on PATH");
+    assert_eq!(
+        sbx,
+        wrapper.to_string_lossy(),
+        "which_sbx finds the wrapper"
+    );
 
     // 2. Setup: a fresh temp HOME holds the ledger, the kits dir and the
     //     config; this is the only test in its binary, so setting the
@@ -337,24 +371,44 @@ async fn sbx_cloud_contract_holds() {
         fetched.stdout,
         fetched.stderr
     );
-    let deadline = Instant::now() + Duration::from_secs(30);
+    // The cloud policy log lags (measured 2026-12-04, v0.55.0): one run saw
+    // no entry 30 s after this fetch; the next listed the allowed
+    // `example.com:443` beside the blocked host within 60 s, both under the
+    // sandbox's `sbx_…` id. The audit must name the blocked host; the
+    // allowed one is printed, not asserted.
+    let denied = run(sbx::exec_args(
+        &name,
+        &[
+            "curl",
+            "-sS",
+            "-m",
+            "10",
+            "-o",
+            "/dev/null",
+            "https://example.org",
+        ],
+    ))
+    .await;
+    println!("denied fetch exit: {:?}", denied.code);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let audit = loop {
-        match read_egress(&run, &name).await {
-            Some(audit) if !audit.allowed.is_empty() || Instant::now() >= deadline => {
-                break audit;
-            }
-            _ if Instant::now() >= deadline => {
-                panic!("read_egress must answer Some with the allowed host within 30 s")
-            }
-            _ => tokio::time::sleep(Duration::from_millis(500)).await,
+        let got = read_egress(&run, &name).await;
+        let named = got
+            .as_ref()
+            .is_some_and(|a| a.blocked.iter().any(|e| e.host.starts_with("example.org")));
+        if named || Instant::now() >= deadline {
+            break got;
         }
+        tokio::time::sleep(Duration::from_secs(2)).await;
     };
+    println!("egress audit: {audit:?}");
+    let audit = audit.expect("read_egress answers Some for a live cloud sandbox");
     assert!(
         audit
-            .allowed
+            .blocked
             .iter()
-            .any(|e| e.host.starts_with("example.com")),
-        "the policy log must list example.com as allowed: {audit:?}"
+            .any(|e| e.host.starts_with("example.org")),
+        "the policy log must list example.org as blocked within 60 s: {audit:?}"
     );
 
     // 8. Teardown: `forget_and_teardown` removes the sandbox, its scoped
@@ -445,6 +499,7 @@ async fn sbx_cloud_contract_holds() {
         sbx_cloud_ledger::names()
     );
 
+    unsafe { std::env::set_var("PATH", old_path) };
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },
         None => unsafe { std::env::remove_var("HOME") },
