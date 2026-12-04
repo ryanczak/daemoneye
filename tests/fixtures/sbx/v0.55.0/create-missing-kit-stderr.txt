@@ -1,0 +1,2 @@
+  ○ shell — now ships as a kit; resolving docker.io/sbx/shell:latest
+error: resolve kits: kit path ./nonexistent does not exist

@@ -1,0 +1,12 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: DaemonEye
+description: Prepares a sandbox for DaemonEye ghost runs and scheduled jobs
+capabilities:
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - command: [sh, -c, "mkdir -p /de/scripts && chown agent:agent /de/scripts"]
+          user: "0"
+          description: Create the staged-scripts directory

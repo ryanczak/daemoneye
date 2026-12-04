@@ -1,0 +1,2 @@
+error: artifact validation failed
+       kit arg "scripts_dir": value "bad path" does not match pattern "^/[A-Za-z0-9_/.-]+$"

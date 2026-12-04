@@ -1,0 +1,7 @@
+{
+  "reference": "./daemoneye",
+  "kind": "directory",
+  "valid": false,
+  "error": "--kit-arg nosuch: no kit declares this argument",
+  "warnings": []
+}

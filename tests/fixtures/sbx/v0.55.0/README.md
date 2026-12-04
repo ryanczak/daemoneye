@@ -29,3 +29,31 @@ the v0.54.1 file stands.
 A new sbx version is checked against the live contract test
 (`DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live -- --ignored --nocapture`)
 before its fixture directory is captured.
+
+## Kits (captured 2026-12-03, for 02a/02b)
+
+The kits these were run against are in `kits/`. Paths are shown as
+`/home/user/.daemoneye/kits`.
+
+| File | Command |
+|---|---|
+| `kit-validate-valid.json` | `sbx kit validate ./daemoneye --json` (exit 0, stderr empty) |
+| `kit-validate-invalid-arg.json` / `-stderr.txt` | `sbx kit validate ./argkit --kit-arg scripts_dir='bad path' --json` (exit 1) |
+| `kit-validate-undeclared-arg.json` | `sbx kit validate ./daemoneye --kit-arg nosuch=1 --json` (exit 1) |
+| `kit-validate-missing-stderr.txt` | `sbx kit validate ./nonexistent --json` (exit 1, stdout empty) |
+| `create-undeclared-kit-arg-stderr.txt` | `sbx create … --kit ./daemoneye --kit-arg nosuch=1 shell` (exit 1) |
+| `create-missing-kit-stderr.txt` | `sbx create … --kit ./nonexistent shell` (exit 1) |
+
+Measured with these kits:
+- **Validation:** `sbx kit validate --offline` refuses a v3 source kit
+  ("no kit builder configured"). Online validation needs the sbx daemon
+  and takes under a second for a declaration-only mixin.
+- **Install hook:** with `--kit ./daemoneye`, the `lifecycle@1` install
+  hook (`user: "0"`) leaves `/de/scripts` owned by `agent`. The create
+  takes about 4 s and builds nothing.
+- **Kit args:** `--kit-arg name=value` and `--kit-arg kit.name=value` both
+  work. A local kit's name is its directory's basename. An argument that
+  no kit in the composition declares fails the create.
+- **Network:** a mixin's `network-policy@1` runtime allow opens its host
+  (200) unless the create carries `--deny-network '**'`; with the deny,
+  the host still gets 403.
