@@ -1,7 +1,7 @@
 # Phase 01c — sbx-live-contract: every sbx call against the installed sbx
 
 **Milestone:** M45 — sbx support
-**Status:** review
+**Status:** in-progress (bounced on [bug-01c-1](bugs/bug-01c-1.md))
 **Drafted:** 2026-12-03
 **Depends on:** phase 01b (done)
 **Estimated diff:** about +220 lines
@@ -164,6 +164,23 @@ Update Log **before** you edit it.
       - `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`
 
       Paste them into an `### Update — <date> (evidence)` entry.
+- [ ] **bug-01c-1:** `grep -rn 'fn describe_unavailable_tells_how_to_start_the_daemon_detached' src/daemon/executor/sbx_tests.rs`
+      prints one line. Today it prints nothing: behaviour 4's named test
+      was folded into `describe_unavailable_names_the_fix` instead.
+- [ ] **bug-01c-1:** `cargo test describe_unavailable_tells_how_to_start_the_daemon_detached`
+      reports `1 passed`. Mutation: drop `--detach` from the
+      `DaemonNotRunning` hint in `src/shell/sbx.rs`; the test goes red.
+      Paste the red run, then restore.
+- [ ] **bug-01c-1:** `grep -n '3 tests are ignored' CLAUDE.md` prints
+      nothing. Today it prints line 20, which is false (`cargo test`
+      reports 14 ignored) and calls the live-contract sentence "below"
+      when it is above. Any count left there matches the pasted run.
+- [ ] **bug-01c-1:** the `(evidence)` entry pastes the four gates' output
+      and the before/after `sbx ls --json` / `sbx daemon status --json`
+      output as captured, not summarised. The live test needs a running
+      sbx daemon (preflight refuses a stopped one); if you start it with
+      `sbx daemon start --detach`, stop it again with `sbx daemon stop`
+      when you are done.
 - [ ] **Paste only runs you made.**
 
 ## Spec
@@ -414,3 +431,63 @@ kill: (-446792): No such process
 **Commit:** 158803166975414df02be8c04c02f47de22459e2
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-03 (review, architect: bounced on bug-01c-1)
+
+**Gates on `ac26965d`, each run once:** `cargo fmt --all -- --check`
+exit 0; `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings`
+both `Finished`; `cargo test` all `test result: ok`, lib `3390 passed; 0 failed; 10 ignored`,
+`sbx_live` `0 passed; 0 failed; 1 ignored`.
+
+**Live run A, sbx daemon running** (output captured to a file):
+
+```
+running 1 test
+sbx version: v0.55.0
+test sbx_contract_holds_on_the_installed_sbx ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.43s
+```
+
+Afterwards `sbx ls --json` printed `[]` and `sbx daemon status --json`
+printed `"status": "running"`, as before the run.
+
+**Live run B, sbx daemon stopped** (`sbx daemon stop` first;
+`sbx daemon status --json` → `"status": "stopped"`):
+
+```
+thread 'sbx_contract_holds_on_the_installed_sbx' (462093) panicked at tests/sbx_live.rs:167:29:
+preflight against the installed sbx failed: DaemonNotRunning { detail: "stopped" }
+...
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.15s
+```
+
+Afterwards `sbx daemon status --json` printed `"status": "stopped"`.
+A stopped daemon fails the test clearly at step 2.1 and leaves the daemon
+stopped. The test never starts the daemon, so `DaemonRestore` cannot
+fire in practice: preflight refuses before `ls` can start it. Its logic
+(`sbx daemon stop` when the start state was `stopped`, on every path
+through `Drop`) is correct as written.
+
+**Judged deviations:**
+- `pub mod ghost_sandbox` (was `pub(crate)`): **accepted.** Fact 1 named
+  this path, so the spec was wrong. The siblings `sbx` and
+  `sbx_lifecycle` are already `pub mod`. Everything `pub(crate)` inside,
+  including the `#[cfg(test)] test_support` module, stays crate-local.
+  The lib has no outside consumer.
+- `live_runner` in place of `real_runner`: **accepted.** It resolves the
+  binary through `which_sbx` and spawns the same way (args as given,
+  stdin null, stdout/stderr piped, `kill_on_drop`). Only the bound
+  differs: 300 s, not 10 s. Every sbx argv comes from DaemonEye's
+  builders or lifecycle functions (`ls_args`, `exec_args`,
+  `staged_script_command`, `create_sandbox`, `stage_script`,
+  `read_egress`, `teardown_sandbox`), except the guard's `sbx rm -f` and
+  the daemon status/stop probe.
+- The executor's mutation evidence (7 → 8 red at `tests/sbx_live.rs:242:5`,
+  `finished in 6.20s`) and its green run (`5.42s`) both appear in the
+  session log.
+
+**Bounced on** [bug-01c-1](bugs/bug-01c-1.md) (minor). Behaviour 4's
+named test is missing, `CLAUDE.md:20` claims 3 ignored tests (the run
+shows 14) and points "below" at text above it, and the gate evidence is
+prose, not a paste.

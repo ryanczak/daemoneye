@@ -136,7 +136,7 @@ staged script, a real exit code (`exec … sh -c 'exit 7'` gives 7),
 |----|-------|--------|--------|
 | 01a | [sbx-preflight](phase-01a-sbx-preflight.md) — the daemon probe reads `sbx daemon status --json`; an unreadable probe gets its own reason; preflight fixtures come from the captured v0.54.1 output; a startup preflight warning | #21 | done                    |
 | 01b | [sbx-cli-drift](phase-01b-sbx-cli-drift.md) — `create` without `-q`; `ls --json` reads a bare array; the policy log's renamed fields; preflight gains an auth probe (`ls --json`) and reads the signed-out marker; `ensure_sandbox` runs end to end on the captured outputs | [bug-01b-1](bugs/bug-01b-1.md) | done |
-| 01c | [sbx-live-contract](phase-01c-sbx-live-contract.md) — `tests/sbx_live.rs`, `#[ignore]` + `DAEMONEYE_SBX_LIVE`: every argv builder against the installed sbx | — | review      |
+| 01c | [sbx-live-contract](phase-01c-sbx-live-contract.md) — `tests/sbx_live.rs`, `#[ignore]` + `DAEMONEYE_SBX_LIVE`: every argv builder against the installed sbx | [bug-01c-1](bugs/bug-01c-1.md) | in-progress |
 | 02a | kit-profiles — `[sandbox.profile.<name>]` `kit` / `mixins` / `kit_args`; `create` builds from them; the seeded `daemoneye` mixin (its install hook replaces the root `exec` prep); doctor validates | — | todo |
 | 02b | kit-artifacts — `~/.daemoneye/kits/`; `write_kit` / `delete_kit` (core, approval-gated, `sbx kit validate --offline`) and `read_kit` / `list_kits` (deferred group `kits`) | — | todo |
 | 03 | sbx-secrets — declared profile secrets (service / custom; env / command / ref), set per sandbox and removed at teardown; `sandbox status` lists them; doctor warns about global secrets | — | todo |
