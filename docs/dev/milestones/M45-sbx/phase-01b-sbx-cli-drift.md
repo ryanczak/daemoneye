@@ -1,7 +1,7 @@
 # Phase 01b — sbx-cli-drift: create, ls, policy log and sign-in on sbx v0.54.1
 
 **Milestone:** M45 — sbx support
-**Status:** review
+**Status:** in-progress (bounced on [bug-01b-1](bugs/bug-01b-1.md))
 **Drafted:** 2026-12-03
 **Depends on:** phase 01a (done)
 **Estimated diff:** about +250 / −40 lines
@@ -206,7 +206,9 @@ Update Log **before** you edit it.
 - [ ] Mutation 2: remove the `count` alias.
       `parse_policy_log_reads_the_captured_v0_54_1_output` goes red.
       Paste it, then restore.
-- [ ] `grep -rn '"-q"' src/shell src/daemon/executor` prints nothing.
+- [ ] `grep -rn '"-q"' src/shell` prints nothing. (Re-scoped at the
+      01b review: the tests' negative `-q` assertions in
+      `src/daemon/executor` are wanted.)
 - [ ] `grep -rn 'sbx version' src/daemon/executor/ghost_sandbox.rs src/daemon/executor/chat_sandbox.rs src/daemon/executor/sbx_lifecycle.rs`
       prints nothing.
 - [ ] `git diff --stat HEAD -- tests/fixtures` prints nothing.
@@ -227,6 +229,19 @@ Update Log **before** you edit it.
       re-run by exact name, are
       `a_root_edit_on_a_host_answers_the_password_prompt` and
       `an_unanswered_root_edit_leaves_the_file_unedited`.
+- [ ] **bug-01b-1:** `parse_policy_log_refuses_an_unreadable_entry`
+      (in `src/daemon/executor/sbx_tests.rs`) passes. It is the captured
+      `policy-log-one-blocked.json` with `count` renamed to `hits`
+      (`str::replace` on the `include_str!` text), and the result must be
+      `None`. Today `grep -rn 'parse_policy_log_refuses_an_unreadable_entry' src`
+      prints nothing.
+- [ ] **bug-01b-1:** `grep -n 'filter_map' src/shell/sbx.rs` prints
+      nothing. Today it prints line 510, the `.ok()` that drops an
+      unreadable policy-log entry.
+- [ ] **bug-01b-1 (cleanup):** `grep -c '"name":"de-ghost-r1"' src/daemon/executor/sbx_lifecycle.rs`
+      prints `1`. Today it prints `2`.
+      `collect_sbx_status_reports_the_daemon_sandboxes` queues the same
+      hand-written list twice, and the second copy is never consumed.
 - [ ] **Paste only runs you made.**
 
 ## End-to-end verification (architect, at review)
@@ -527,3 +542,122 @@ kill: (-334116): No such process
 **Commit:** 539b4f6a97671f557afcdc47c7a7d05c7f89301f
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-03 (end-to-end verification, architect)
+
+**Setup.**
+- Run on pinky against the real sbx. That is now **v0.55.0**
+  (`sbx version v0.55.0 4e3a1998… (build 46441190749.1)`): sbx was
+  upgraded after this phase was drafted. Every output shape 01b parses is
+  unchanged from v0.54.1.
+- Binary: `target/debug/daemoneye`, built from `539b4f6a`.
+- A throwaway `HOME` (`…/scratchpad/r1`): `.local` and `.config` are
+  symlinked to the real ones, and `config.toml` is
+  `[sandbox] enabled = true`. The daemon ran as
+  `HOME=$T ANTHROPIC_API_KEY=<dummy> daemoneye daemon --console`.
+- **Gotcha:** the throwaway `HOME` path must be short. The first attempt
+  used a `mktemp -d` path that was too long. The sbx socket path under it
+  is past the 108-byte unix-socket limit, so sbx fell back to
+  `$HOME/.sbx/run/d/sandboxd.sock`. It reported that stopped daemon even
+  while the real one was running, and `doctor` said FAIL. Under `r1`,
+  `HOME=$T sbx daemon status --json` names the real socket.
+
+**Results.** Each line below is copied from a captured file.
+
+- **Startup with sbx stopped** (behaviour 5). The events log:
+  ```
+  {"event":"sbx_startup_preflight","ok":false,…,"reason":"sandbox unavailable: the sbx daemon is not running (stopped) — run `sbx daemon start` and try again",…}
+  {"event":"sbx_startup_sweep","pid":340816,"skipped":"preflight failed",…}
+  ```
+  Afterwards `sbx daemon status --json` still read `"status": "stopped"`.
+  The sweep no longer starts the daemon the warning reported, which was
+  01a's observation.
+- **`daemoneye doctor`**, with sbx stopped, then after
+  `sbx daemon start --detach`. Only the sbx daemon's state changed
+  between the two runs:
+  ```
+  FAIL  sandbox: sandbox unavailable: the sbx daemon is not running (stopped) — run `sbx daemon start` and try again
+  OK   sandbox: v0.55.0
+  ```
+  The `OK` run went through all three probes, so it is signed in.
+- **A scheduled script job.**
+  - The job: one `Once` job `review01b`, `ActionOn::Script("review01b.sh")`,
+    written to `var/run/schedules.json` before the daemon started. The
+    script echoes, sleeps 45 s and exits 0.
+  - It fired at 00:08:01Z. Its sandbox existed by 00:08:06.
+  - `daemoneye sandbox status`, during the run:
+    ```
+    runtime         sbx v0.55.0
+    containers      1
+                    de-ghost-4f1c2d3e-0b1b-4a5a-9c9c-0123456789ab running ghost 4f1c2d3e-0b1b-4a5a-9c9c-0123456789ab
+    ```
+    `sbx ls --json` listed the same name, created 00:08:04Z, with
+    `--no-progress` in effect: the create succeeded.
+  - The events log after the run:
+    ```
+    {"event":"scheduled_sandbox_teardown","job_id":"4f1c2d3e-…","outcome":"Removed",…}
+    {"action":"script","event":"scheduled_job_finished","job_name":"review01b","outcome":"succeeded",…}
+    ```
+  - The notice journal: title ``"`review01b.sh` succeeded (exit 0)"``,
+    body `hello from review-01b\ndone`, and `labels.exit_code` `"0"`.
+  - `schedules.json`: `"status": "Succeeded"`.
+  - `sbx ls --json` afterwards: `[]`.
+- **The live policy log** of the torn-down sandbox, and of a name that
+  never existed: `{"allowed": [], "blocked": []}`. Both keys are printed
+  even when empty.
+
+**Cleanup.** The throwaway daemon was killed. `sbx ls --json` is `[]`,
+and the sbx daemon is stopped again
+(`sbx daemon stop`, then status `stopped`).
+
+**One slip.** While setting up, the reviewer ran a bare `sbx ls --json`
+with the daemon stopped. It started the daemon, which is Fact 6's gotcha,
+reproduced. The daemon was stopped again before any check above ran.
+
+### Update — 2026-12-03 (review: bounced on bug-01b-1)
+
+**Gates, re-run on `083ac673`.** Each passed:
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo clippy --all-targets --all-features -- -D warnings`: exit 0.
+- `cargo test`: 12 suites `ok`; lib `3388 passed; 0 failed; 10 ignored`.
+
+**What holds.**
+- The mutation evidence holds, and so does the end-to-end run above.
+- `preflight` runs `ls_args()` only after `classify_preflight` returns
+  `Ok`, and both tests pin the exact argv list:
+  `preflight_does_not_list_when_the_daemon_is_stopped` and
+  `preflight_lists_after_a_ready_daemon`.
+- `sweep_after_preflight` gates the startup sweep.
+- `push_ready` reads the three captured fixtures.
+- No version probe is hand-written outside `sbx_tests.rs`'s classifier
+  tests.
+
+**Bounced on [bug-01b-1](bugs/bug-01b-1.md) (major).** The declared
+deviation (a `serde_json::Value` parse in place of `PolicyLogOutput`) has
+these results:
+- it reads both sets of names;
+- it is `None` without a list key;
+- it drops other sandboxes;
+- it keeps `EgressEntry`'s serialized names.
+
+But it decodes each entry with `.ok()` inside `filter_map`. An entry
+whose field is renamed is dropped silently, so the audit comes back
+empty. That is defect 3's failure mode, and pre-phase code would have
+returned `None`. A scratch test measured it, then was reverted. Three new
+acceptance criteria carry the fix.
+
+**Smaller findings.**
+- **Cleanup criterion:** `collect_sbx_status_reports_the_daemon_sandboxes`
+  queues its hand-written `ls` list twice, and the second copy is never
+  read. The listing is hand-written because `sandbox_rows` keeps only
+  `de-ghost-` and `de-chat-` names, and the fixture is `de-probe-m45`.
+- **Spec fault:** the `"-q"` grep criterion collided with the negative
+  assertions the spec's own tests need. It is re-scoped to `src/shell`.
+- **No action:** `parse_policy_log` returns `None` when only one of the
+  two lists is present. That is stricter than the spec, but harmless:
+  live sbx always prints both keys.
+- **No action:** `sbx_tests.rs`'s `classify_preflight_accepts_the_measured_outputs`
+  and `…_maps_each_failure` moved from the `v0.46.0` colon line to the
+  v0.54.1 line. Behaviour 7 said they keep their strings. The colon form
+  is still covered by the `(beta) v0.60.0` case.
