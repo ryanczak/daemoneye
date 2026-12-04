@@ -138,3 +138,39 @@ Measured:
   200.
 - **`cp`.** Cloud copies do not preserve permissions (`sbx --cloud cp --help`).
 
+
+## Cloud shells, signals, cp and rm (captured 2026-12-04, for phase 04b)
+
+Probe sandbox `de-probe-sig` (`--cpus 1 --memory 2g --ttl 10m --on-timeout
+delete --deny-network '**' shell`, no kits, created in 6 s), local sbx
+daemon stopped throughout.
+
+| File | Command |
+|---|---|
+| `cloud-rm-missing-stderr.txt` | `sbx --cloud rm -f <n>` for a name that is not there (exit 1): `not found`, as local |
+| `cloud-stop-missing-stderr.txt` | `sbx --cloud stop <n>` for a name that is not there (exit 1) |
+
+Measured:
+- **The tagged shell works in cloud.** `sbx --cloud exec -it -e
+  DE_SHELL=<tag> <n> bash` under a PTY gives a prompt as `agent`.
+- **The in-VM signal script works in cloud**, run as `agent` with `sbx
+  --cloud exec <n> sh -c "$VM_SIGNAL_SCRIPT" vmsig <tag> <OP>`: FIND reads
+  the tagged bash, STOP leaves it `T`, CONT `S`, HUP ends it (the PTY
+  client exits), and FIND afterwards prints `no-shell` (exit 3). Two
+  defects showed up:
+  - **STOP/CONT never reach the foreground job (local too).** The VM's
+    `sh` is dash, and dash's `kill` rejects `--`:
+    `kill -STOP -- "-$fg"` prints `kill: Illegal number: -`, so only bash
+    stops and a running `sleep 300` stays `S+`. The form
+    `kill -STOP "-$fg"` works: the job goes `T+`, then `S+` after CONT.
+  - **Stderr noise in cloud.** `exec` runs as `agent`, so the redirect
+    `< "$p/environ"` fails for root's processes, and the shell reports it
+    before the trailing `2>/dev/null` applies (one `cannot open
+    /proc/<pid>/environ: Permission denied` line per process, ~46). Stdout
+    and the exit code are unaffected.
+- **`cp` drops the mode.** A `0700` script copied with `sbx --cloud cp`
+  arrives `-rw-r--r--` owned by `agent`, and running it fails with
+  `Permission denied` (126). Run `chmod 700` inside the sandbox after the
+  copy (exec runs as `agent`, the file's owner).
+- **`rm`.** `sbx --cloud rm -f <n>` exits 0 with `Removed sandbox <n>` on
+  stdout. Removing it again gives `error: sandbox '<n>' not found` (exit 1).

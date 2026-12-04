@@ -1,0 +1,2 @@
+error: sandbox 'de-probe-sig' not found
+  try: sbx --cloud ls
