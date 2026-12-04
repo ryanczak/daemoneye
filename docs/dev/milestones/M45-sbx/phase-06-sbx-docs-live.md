@@ -1,0 +1,190 @@
+# Phase 06 — sbx-docs-live: user docs, the architecture text, the live close
+
+**Milestone:** M45 — sbx support
+**Status:** todo — **waiting on the PE's approval of the architecture
+text below**
+**Drafted:** 2026-12-04
+**Depends on:** phase 05 (done)
+**Estimated diff:** about +250 / −80 lines (docs only)
+**Tags:** language=markdown, kind=docs, size=s
+
+## Goal
+
+Make the user-facing docs match what M45 built:
+- kits (spec v3, `write_kit`);
+- per-sandbox secrets;
+- cloud sandboxes and their ledger;
+- `--static-mcp none`;
+- the doctor rows.
+
+Then apply the PE-approved architecture text, and run the milestone's
+live close on pinky.
+
+The executor does the user docs (Part A). The architect applies the
+approved architecture text (Part B) and runs the live close (Part C).
+
+## Part A — user docs (the executor)
+
+**Closed file list:**
+- `README.md` § "🔒 Sandboxed Agents — Docker Sandboxes (opt-in)", the
+  feature bullet near the top, the requirements row, and the
+  `daemoneye sandbox status` command row;
+- `docs/security.md` § "The agent sandbox (opt-in)";
+- `assets/prompts/sre.toml`, its sandbox prose only. `tests/doc_truth.rs`
+  holds the tool rows, so leave those alone;
+- `docs/dev/milestones/M45-sbx/README.md`: only the exit criteria
+  (Required behaviour 5), never the Phases table;
+- this doc.
+
+**Required behaviour.**
+1. **README sandbox section** states, briefly and with no internal
+   names:
+   - **Profiles.** `[sandbox.profile.<name>]` with `kit` / `mixins` /
+     `kit_args`.
+   - **Kits.** A kit is a kit-spec v3 directory under
+     `~/.daemoneye/kits/`, and `daemoneye` is the daemon's own mixin.
+     The AI can write kits with `write_kit`, which sbx validates, and
+     every write is asked.
+   - **Secrets.** `[[sandbox.profile.<name>.secrets]]` with
+     `service`/`host`/`env`/`from_env`. A value is never stored in
+     `config.toml` or put on a command line, and a sandbox gets only
+     its own profile's secrets. Global sbx secrets reach every sandbox,
+     and doctor warns about them.
+   - **Cloud.** `location = "cloud"`, `ttl`, `cloud_size`, and
+     `[sandbox] script_profile`. A ghost run or a scheduled script can
+     run in Docker's cloud with no local sbx daemon, and it bills. The
+     ttl bounds a sandbox a crash leaves behind. Each daemon cleans up
+     only the cloud sandboxes it created, never another machine's.
+     Chat sandboxes stay local.
+   - **MCP.** Local daemon sandboxes get no dynamically loaded MCP
+     servers.
+   - **Doctor.** The `sandbox`, `sbx diagnose`, `kits` and `secrets`
+     rows.
+   - **Requirements.** sbx v0.55.0 or later, signed in (`sbx login`).
+     Local sandboxes need the sbx daemon (`sbx daemon start --detach`).
+2. **`docs/security.md`**: the same trust facts.
+   - Secrets go through the sbx proxy, never into the VM's environment.
+   - Global secrets reach every sandbox.
+   - Cloud sandboxes run on Docker's infrastructure under the account's
+     governance network policy.
+   - Ledger-only cleanup.
+   - `--static-mcp none`.
+3. **`sre.toml`**: one or two sentences telling the AI two things.
+   - Ghost and scheduled work may run in a cloud sandbox, where
+     `exec` runs as user `agent`.
+   - A secret is injected by the proxy on HTTPS requests to its host,
+     so the AI should not look for it in `env`.
+4. Run `cargo test --test doc_truth` once. It passes.
+5. **Milestone README, exit criteria:**
+   - Every `v0.54.1` that names the sbx the criteria run against becomes
+     `v0.55.0`.
+   - The `daemoneye` mixin criterion says `sbx kit validate` (online),
+     not `--offline`. Measured: v3 source kits need the builder; see the
+     Notes.
+
+**Acceptance (Part A):**
+- `cargo test --test doc_truth` passes.
+- The four gates pass. Paste them into an `(evidence)` entry.
+- `git diff --stat -- src/ tests/` prints nothing.
+- `git diff --stat -- docs/architecture.md` prints nothing: Part B is the
+  architect's.
+- The phrase `--offline` appears in the README exit criteria only inside
+  the measured note, not as a criterion.
+- **Never run sbx.** Use the edit tools; no `sed -i`.
+- **Budget:** 1200 turns. Make an edit by turn 5 (README first) and
+  every 8 turns after.
+
+## Part B — the architecture text (the PE approves, the architect applies)
+
+**Proposed:** a new § 2.6 in `docs/architecture.md`, after § 2.5, plus
+two lines in § 5. This text goes in only after the PE approves it, as
+is or amended.
+
+> ### 2.6 Agent sandboxes (sbx)
+>
+> With `[sandbox] enabled = true`, agent work runs in Docker Sandboxes
+> microVMs through the `sbx` CLI. A ghost run gets its own sandbox; a
+> chat session's `wait: false` commands share the session's sandbox; a
+> scheduled script runs in its job's. Foreground commands, `[hosts.*]`
+> commands and MCP servers are not sandboxed.
+>
+> - **One module knows the CLI.** `shell::sbx` builds every argv and
+>   parses every answer, and is pure. The executor's lifecycle code runs
+>   those argvs through an injected runner. The parsers are pinned to
+>   output captured from a named sbx version
+>   (`tests/fixtures/sbx/<version>/`). An opt-in live contract, local
+>   and cloud, re-measures them at every sbx upgrade.
+> - **Fails closed.** A preflight gates every sandboxed command. A
+>   sandbox that cannot be made refuses the command with the reason; it
+>   never runs on the host.
+> - **Profiles are kits.** A sandbox profile names sbx kits (spec v3).
+>   Each sandbox gets the workload kit and its mixins, with the
+>   daemon's own `daemoneye` mixin first. Kits live in
+>   `~/.daemoneye/kits/`. The AI may write them: sbx validates a kit
+>   before the operator is asked, and every write is asked.
+> - **Secrets are per sandbox.** A profile declares its secrets. Each is
+>   set on sbx's proxy, scoped to the one sandbox, before that sandbox
+>   is created. A value comes from the daemon's environment on stdin,
+>   never from `config.toml` and never in an argv or a log, and it is
+>   removed at teardown. Global sbx secrets reach every sandbox, so
+>   doctor warns about them.
+> - **Network.** A profile denies all egress or narrows the operator's
+>   sbx policy. Each sandbox's egress log is read before teardown.
+>   Daemon sandboxes take no dynamically loaded MCP servers.
+> - **Cloud.** A ghost or scheduled profile may set `location =
+>   "cloud"`. Its sandbox runs in Docker's cloud with no local sbx
+>   daemon, under a mandatory ttl that deletes it if the daemon dies.
+>   Cloud names are account-wide, so each daemon keeps a ledger of the
+>   cloud sandboxes it created. Its startup sweep and its status touch
+>   only those, and clean up the secrets cloud removal leaves behind.
+>   Chat sandboxes are always local.
+> - **Lifecycle.** Sandboxes are created on first use and torn down on
+>   every exit path. A chat sandbox idle for 600 s is reaped. At
+>   startup the daemon adopts sandbox shells that are still alive and
+>   sweeps the `de-*` sandboxes, and the secret scopes, that no live
+>   record owns.
+
+And in § 5 "Since 2.0", at the release:
+- the table gains `| 2.17.0 | <date> | M45 sbx support |`;
+- **Next** becomes **Knowledge (M46)**. It currently says M45, which is
+  stale.
+
+## Part C — the live close (the architect, on pinky)
+
+The milestone README's live exit criteria, run with a throwaway HOME and
+a private tmux. Read the `live-close-harness` notes first.
+- A ghost run in a local sandbox, using a kit the AI wrote with
+  `write_kit`.
+- A scheduled script job in its sandbox (exit 0).
+- A profile secret reaching its service through the proxy, absent from
+  `env`, and gone after teardown.
+- A ghost run and a scheduled script on a cloud profile. Afterwards
+  `sbx --cloud ls` shows no DaemonEye sandbox.
+- The local and cloud live contracts pass.
+
+Leave everything as found: the local daemon stopped, no `de-*` sandbox,
+no secret scope.
+
+## Spec
+
+1. **Break down.** Write a numbered task list into one Update Log entry
+   (Part A only).
+2. **Implement.** Part A, in its file order. Done when `doc_truth`
+   passes.
+3. **Meet the acceptance criteria.** Run each command **once**, on the
+   final tree.
+4. **Capture the evidence.** Done when the `(evidence)` entry is written.
+
+## Authorizations
+
+- Docs only in Part A.
+- Part B needs the PE's approval of the text above.
+- Part C creates short-lived local and cloud sandboxes. The cloud ones
+  are micro, with a 10-minute ttl.
+
+## Out of scope
+
+- The release itself (the milestone close, after the PE signs off).
+- Retiring the docker-era keys (the PE's call).
+
+## Update Log

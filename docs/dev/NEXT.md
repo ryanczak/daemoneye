@@ -10,7 +10,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 06, sbx-docs-live, to be drafted.
+**Active phase:** 06, sbx-docs-live
+([`phase-06-sbx-docs-live.md`](milestones/M45-sbx/phase-06-sbx-docs-live.md)),
+todo, **waiting on the PE's approval of the proposed `docs/architecture.md`
+§ 2.6 text** (Part B). Part A (the user docs) is the executor's; Part C (the
+live close on pinky) is the architect's.
 Phase 05, sbx-extras, is done: `--static-mcp none` on local daemon
 sandboxes and a doctor `sbx diagnose` row
 ([`phase-05-sbx-extras.md`](milestones/M45-sbx/phase-05-sbx-extras.md)).
