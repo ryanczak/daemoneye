@@ -174,6 +174,51 @@ pub fn parse_config_text(path: &std::path::Path, text: &str) -> anyhow::Result<C
                     .to_string(),
             );
         }
+        if let Some(sandbox) = table.get("sandbox") {
+            // Docker-era keys removed in 2.17.0: they applied only to the
+            // docker runtime, which no longer exists. A config holding one
+            // refuses to load rather than silently ignoring it.
+            const RETIRED: &[&str] = &[
+                "runtime",
+                "image",
+                "proxy_image",
+                "workdir",
+                "run_as",
+                "docker_host",
+            ];
+            if let Some(fields) = sandbox.as_table() {
+                for key in RETIRED {
+                    if fields.contains_key(*key) {
+                        removed.push(format!(
+                            "[sandbox] {key} was removed in 2.17.0. It applied only to the \
+                             removed docker runtime; delete the line.{}",
+                            if *key == "runtime" {
+                                " An enabled sandbox always runs on sbx."
+                            } else {
+                                ""
+                            }
+                        ));
+                    }
+                }
+                if let Some(limits) = fields.get("limits").and_then(|l| l.as_table()) {
+                    for key in ["pids", "scratch"] {
+                        if limits.contains_key(key) {
+                            removed.push(format!(
+                                "[sandbox.limits] {key} was removed in 2.17.0. It applied only \
+                                 to the removed docker runtime; delete the line."
+                            ));
+                        }
+                    }
+                }
+                if fields.contains_key("ghost_defaults") {
+                    removed.push(
+                        "[sandbox.ghost_defaults] was removed in 2.17.0. It applied only to \
+                         the removed docker runtime; delete the table."
+                            .to_string(),
+                    );
+                }
+            }
+        }
         if !removed.is_empty() {
             return Err(anyhow::Error::new(RemovedKeysError(format!(
                 "{}: {}",

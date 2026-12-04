@@ -1181,12 +1181,10 @@ fn expected_reference_keys(src: &str) -> Vec<String> {
             } else if is_scalar_map {
                 out.push(format!("{section}.{field}.<tool>"));
             } else if section == "sandbox" {
-                // `sandbox.limits`, `sandbox.profile` and
-                // `sandbox.ghost_defaults` are their own structs.
+                // `sandbox.limits` and `sandbox.profile` are their own structs.
                 let sub = match field.as_str() {
                     "limits" => Some(("limits", "SandboxLimits")),
                     "profile" => Some(("profile", "SandboxProfile")),
-                    "ghost_defaults" => Some(("ghost_defaults", "SandboxGhostDefaults")),
                     _ => None,
                 };
                 match sub {

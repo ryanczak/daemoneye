@@ -28,8 +28,7 @@ fn last_used() -> &'static std::sync::Mutex<HashMap<String, u64>> {
     &super::ghost_sandbox::test_sandboxes().last_used
 }
 
-/// True when `[sandbox]` is enabled. The runtime field is ignored: an
-/// enabled sandbox always runs on sbx.
+/// True when `[sandbox]` is enabled.
 pub fn chat_sandbox_enabled(cfg: &crate::config::SandboxConfig) -> bool {
     cfg.enabled
 }
@@ -196,27 +195,15 @@ mod tests {
     fn chat_sandbox_enabled_only_for_enabled_sbx() {
         let enabled_sbx = crate::config::SandboxConfig {
             enabled: true,
-            runtime: "sbx".to_string(),
             ..Default::default()
         };
         assert!(
             chat_sandbox_enabled(&enabled_sbx),
-            "enabled + sbx is the gate for the sandboxed chat background path"
-        );
-
-        let enabled_docker = crate::config::SandboxConfig {
-            enabled: true,
-            runtime: "docker".to_string(),
-            ..Default::default()
-        };
-        assert!(
-            chat_sandbox_enabled(&enabled_docker),
-            "runtime is ignored: an enabled sandbox is always sbx"
+            "enabled is the gate for the sandboxed chat background path"
         );
 
         let disabled_sbx = crate::config::SandboxConfig {
             enabled: false,
-            runtime: "sbx".to_string(),
             ..Default::default()
         };
         assert!(

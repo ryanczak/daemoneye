@@ -268,26 +268,16 @@ prompt = "sre"
 # ── Sandbox ──────────────────────────────────────────────────────────────────
 
 # [sandbox]
-# Run agent work in Docker Sandboxes (`sbx`) microVMs. Off by default;
+# Run agent work in Sandboxes (`sbx`) microVMs. Off by default;
 # needs `sbx` installed and its daemon running (`daemoneye sandbox status`).
 #
 # enabled     = false                    # master feature flag
-# runtime     = "sbx"                    # ignored: an enabled sandbox is always sbx
 # script_profile = "nightly"            # the [sandbox.profile.<name>] scheduled scripts run under
 #                                        # (unset: the default local profile)
-# The keys below applied only to the removed docker runtime. They still parse,
-# and warn at load if set.
-# image       = "daemoneye-agent-base"
-# proxy_image = "daemoneye-egress-proxy"
-# workdir     = "/de/work"
-# run_as      = "1000:1000"
-# docker_host = "unix:///run/user/1000/docker.sock"
 #
 # [sandbox.limits]
 # memory  = "1g"   # per-sandbox memory
-# pids    = 256    # docker-only: no effect
 # cpus    = 2.0    # per-sandbox CPUs
-# scratch = "2g"   # docker-only: no effect
 #
 # [sandbox.profile]
 # Per-profile policy, keyed by agent name (a ghost's sandbox uses its agent's
@@ -313,10 +303,6 @@ prompt = "sre"
 # env      = "EXAMPLE_API_KEY"    # the sandbox sees this var set to a placeholder
 # header   = ["X-Api-Key"]        # optional: the headers it goes in
 # command  = "/usr/bin/pass show example/api-key"  # or: from_env / ref (op:// or an AWS ARN); an absolute path
-#
-# [sandbox.ghost_defaults]
-# destroy_on_exit = true   # destroy the ghost's sandbox on exit, every path
-# mount_scripts   = "ro"   # docker-only: no effect
 
 # ── Execution ────────────────────────────────────────────────────────────────
 

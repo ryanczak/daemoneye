@@ -693,22 +693,17 @@ fn pricing_user_override_on_unknown_model_uses_zero_for_unset_rates() {
 // ── SandboxConfig ────────────────────────────────────────────────────────
 
 #[test]
-fn sandbox_defaults_are_disabled_and_non_root() {
+fn sandbox_defaults_are_disabled() {
     let sbx = SandboxConfig::default();
     assert!(!sbx.enabled);
-    assert_eq!(sbx.runtime, "sbx");
-    assert_eq!(sbx.run_as, "1000:1000");
-    assert_eq!(sbx.workdir, "/de/work");
-    assert!(!sbx.runs_as_container_root());
+    assert!(!sbx.limits.cpus.is_nan());
 }
 
 #[test]
 fn sandbox_limits_defaults_match_documented_values() {
     let l = SandboxLimits::default();
     assert_eq!(l.memory, "1g");
-    assert_eq!(l.pids, 256);
     assert_eq!(l.cpus, 2.0);
-    assert_eq!(l.scratch, "2g");
 }
 
 #[test]
@@ -722,21 +717,14 @@ fn missing_sandbox_section_uses_defaults() {
     let cfg: Config = toml::from_str(toml_src).unwrap();
     let sbx = &cfg.sandbox;
     assert!(!sbx.enabled);
-    assert_eq!(sbx.runtime, "sbx");
-    assert_eq!(sbx.run_as, "1000:1000");
-    assert_eq!(sbx.workdir, "/de/work");
     assert_eq!(sbx.limits.memory, "1g");
-    assert_eq!(sbx.limits.pids, 256);
     assert_eq!(sbx.limits.cpus, 2.0);
-    assert_eq!(sbx.limits.scratch, "2g");
-    assert!(sbx.ghost_defaults.destroy_on_exit);
-    assert_eq!(sbx.ghost_defaults.mount_scripts, "ro");
-    assert_eq!(sbx.image, "daemoneye-agent-base");
-    assert_eq!(sbx.docker_host, "unix:///run/user/1000/docker.sock");
+    assert!(sbx.profile.is_empty());
+    assert!(sbx.script_profile.is_none());
 }
 
 #[test]
-fn sandbox_section_parses_all_fields() {
+fn sandbox_section_parses_surviving_fields() {
     let toml_src = r#"
             [models.default]
             provider = "anthropic"
@@ -744,37 +732,19 @@ fn sandbox_section_parses_all_fields() {
             model    = "claude-sonnet-4-6"
 
             [sandbox]
-            enabled     = true
-            runtime     = "podman"
-            image       = "my-image"
-            workdir     = "/de/work-custom"
-            run_as      = "0:0"
-            docker_host = "unix:///run/user/1000/docker.sock"
+            enabled        = true
+            script_profile = "researcher"
 
             [sandbox.limits]
-            memory  = "2g"
-            pids    = 512
-            cpus    = 4.0
-            scratch = "4g"
-
-            [sandbox.ghost_defaults]
-            destroy_on_exit = false
-            mount_scripts   = "rw"
+            memory = "2g"
+            cpus   = 4.0
         "#;
     let cfg: Config = toml::from_str(toml_src).unwrap();
     let sbx = &cfg.sandbox;
     assert!(sbx.enabled);
-    assert_eq!(sbx.runtime, "podman");
-    assert_eq!(sbx.image, "my-image");
-    assert_eq!(sbx.workdir, "/de/work-custom");
-    assert_eq!(sbx.run_as, "0:0");
-    assert_eq!(sbx.docker_host, "unix:///run/user/1000/docker.sock");
     assert_eq!(sbx.limits.memory, "2g");
-    assert_eq!(sbx.limits.pids, 512);
     assert_eq!(sbx.limits.cpus, 4.0);
-    assert_eq!(sbx.limits.scratch, "4g");
-    assert!(!sbx.ghost_defaults.destroy_on_exit);
-    assert_eq!(sbx.ghost_defaults.mount_scripts, "rw");
+    assert_eq!(sbx.script_profile.as_deref(), Some("researcher"));
 }
 
 #[test]
@@ -791,14 +761,8 @@ fn partial_sandbox_section_fills_remaining_defaults() {
     let cfg: Config = toml::from_str(toml_src).unwrap();
     let sbx = &cfg.sandbox;
     assert!(sbx.enabled);
-    assert_eq!(sbx.run_as, "1000:1000");
-    assert_eq!(sbx.runtime, "sbx");
     assert_eq!(sbx.limits.memory, "1g");
-    assert_eq!(sbx.limits.pids, 256);
     assert_eq!(sbx.limits.cpus, 2.0);
-    assert_eq!(sbx.limits.scratch, "2g");
-    assert!(sbx.ghost_defaults.destroy_on_exit);
-    assert_eq!(sbx.ghost_defaults.mount_scripts, "ro");
 }
 
 #[test]
@@ -828,32 +792,8 @@ fn sandbox_profile_table_parses_named_profiles() {
 }
 
 #[test]
-fn sandbox_run_as_root_detection_pins_negative_cases() {
-    let cases = [
-        ("1000:1000", false),
-        ("10:0", false),
-        ("0:0", true),
-        ("root:root", true),
-        ("", true),
-    ];
-    for (run_as, expected) in cases {
-        let sbx = SandboxConfig {
-            run_as: run_as.to_string(),
-            ..SandboxConfig::default()
-        };
-        assert_eq!(
-            sbx.runs_as_container_root(),
-            expected,
-            "run_as = {run_as:?}"
-        );
-    }
-}
-
-#[test]
 fn sandbox_validate_warns_and_never_panics() {
     let sbx = SandboxConfig {
-        run_as: "0:0".to_string(),
-        runtime: "podman".to_string(),
         profile: std::collections::HashMap::from([(
             "researcher".to_string(),
             SandboxProfile {
@@ -865,8 +805,6 @@ fn sandbox_validate_warns_and_never_panics() {
         )]),
         ..SandboxConfig::default()
     };
-    assert!(sbx.runs_as_container_root());
-    assert_ne!(sbx.runtime, "docker");
     let prof = sbx.profile.get("researcher").unwrap();
     assert_eq!(prof.network, "proxy");
     assert!(prof.proxy_allow.is_empty());
@@ -876,27 +814,12 @@ fn sandbox_validate_warns_and_never_panics() {
 #[test]
 fn sandbox_warnings_default_is_empty() {
     let sbx = SandboxConfig::default();
-    assert_eq!(sbx.runtime, "sbx");
     assert!(sbx.warnings().is_empty());
 }
 
 #[test]
-fn sandbox_warnings_accept_sbx_runtime() {
+fn sandbox_warnings_unknown_network_still_checks_profiles() {
     let sbx = SandboxConfig {
-        runtime: "sbx".to_string(),
-        ..SandboxConfig::default()
-    };
-    assert!(
-        sbx.warnings().is_empty(),
-        "a default sbx config is valid; got {:?}",
-        sbx.warnings()
-    );
-}
-
-#[test]
-fn sandbox_warnings_unknown_runtime_still_checks_profiles() {
-    let sbx = SandboxConfig {
-        runtime: "podman".to_string(),
         profile: std::collections::HashMap::from([(
             "bad".to_string(),
             SandboxProfile {
@@ -909,110 +832,23 @@ fn sandbox_warnings_unknown_runtime_still_checks_profiles() {
         ..SandboxConfig::default()
     };
     let warnings = sbx.warnings();
-    assert_eq!(warnings.len(), 2, "got {warnings:#?}");
-    assert!(warnings[0].contains("podman"), "got {warnings:#?}");
-    assert!(warnings[1].contains("profile.bad"), "got {warnings:#?}");
+    assert_eq!(warnings.len(), 1, "got {warnings:#?}");
+    assert!(warnings[0].contains("profile.bad"), "got {warnings:#?}");
 }
 
 #[test]
-fn sandbox_warnings_reject_unknown_runtime() {
+fn sandbox_warnings_never_flag_shared_keys() {
     let sbx = SandboxConfig {
-        runtime: "podman".to_string(),
-        run_as: "0:0".to_string(),
-        image: "x".to_string(),
-        profile: std::collections::HashMap::from([(
-            "researcher".to_string(),
-            SandboxProfile {
-                network: "proxy".to_string(),
-                proxy_allow: Vec::new(),
-                proxy_deny: Vec::new(),
-                ..SandboxProfile::default()
-            },
-        )]),
-        ..SandboxConfig::default()
-    };
-    let warnings = sbx.warnings();
-    assert_eq!(warnings.len(), 4, "got {warnings:#?}");
-    assert!(warnings[0].contains("podman"), "got {warnings:#?}");
-    assert!(warnings[0].contains("sbx"), "got {warnings:#?}");
-    assert!(warnings[1].contains("image"), "got {warnings:#?}");
-    assert!(warnings[2].contains("run_as"), "got {warnings:#?}");
-    assert!(
-        warnings[3].contains("profile.researcher"),
-        "got {warnings:#?}"
-    );
-}
-
-#[test]
-fn sandbox_warnings_flag_docker_only_keys_under_sbx() {
-    let sbx = SandboxConfig {
-        runtime: "sbx".to_string(),
-        image: "my-image".to_string(),
-        run_as: "0:0".to_string(),
-        limits: SandboxLimits {
-            pids: 10,
-            ..SandboxLimits::default()
-        },
-        ..SandboxConfig::default()
-    };
-    let warnings = sbx.warnings();
-    assert_eq!(warnings.len(), 3, "got {warnings:#?}");
-    assert!(warnings[0].contains("image"), "got {warnings:#?}");
-    assert!(warnings[0].contains("has no effect"), "got {warnings:#?}");
-    assert!(warnings[1].contains("run_as"), "got {warnings:#?}");
-    assert!(warnings[1].contains("has no effect"), "got {warnings:#?}");
-    assert!(warnings[2].contains("limits.pids"), "got {warnings:#?}");
-    assert!(warnings[2].contains("has no effect"), "got {warnings:#?}");
-    assert!(
-        warnings.iter().all(|w| !w.contains("container root")),
-        "sbx never warns on container root: {warnings:#?}"
-    );
-}
-
-#[test]
-fn sandbox_warnings_flag_a_docker_config_as_removed() {
-    let sbx = SandboxConfig {
-        runtime: "docker".to_string(),
-        run_as: "0:0".to_string(),
-        image: "my-image".to_string(),
-        ..SandboxConfig::default()
-    };
-    let warnings = sbx.warnings();
-    assert_eq!(warnings.len(), 3, "got {warnings:#?}");
-    assert!(
-        warnings[0].contains(r#"runtime = "docker" is ignored"#),
-        "got {warnings:#?}"
-    );
-    assert!(warnings[0].contains("removed"), "got {warnings:#?}");
-    assert!(warnings[1].contains("image"), "got {warnings:#?}");
-    assert!(warnings[1].contains("has no effect"), "got {warnings:#?}");
-    assert!(warnings[2].contains("run_as"), "got {warnings:#?}");
-    assert!(warnings[2].contains("has no effect"), "got {warnings:#?}");
-    assert!(
-        warnings.iter().all(|w| !w.contains("container root")),
-        "the docker container-root warning is gone: {warnings:#?}"
-    );
-}
-
-#[test]
-fn sandbox_warnings_never_flag_shared_keys_under_sbx() {
-    let sbx = SandboxConfig {
-        runtime: "sbx".to_string(),
         enabled: true,
         limits: SandboxLimits {
             memory: "4g".to_string(),
             cpus: 8.0,
-            ..SandboxLimits::default()
-        },
-        ghost_defaults: SandboxGhostDefaults {
-            destroy_on_exit: false,
-            ..SandboxGhostDefaults::default()
         },
         ..SandboxConfig::default()
     };
     assert!(
         sbx.warnings().is_empty(),
-        "shared keys must not warn under sbx: {:?}",
+        "shared keys must not warn: {:?}",
         sbx.warnings()
     );
 }
@@ -1020,7 +856,6 @@ fn sandbox_warnings_never_flag_shared_keys_under_sbx() {
 #[test]
 fn sandbox_warnings_sbx_proxy_profile_is_additive() {
     let sbx = SandboxConfig {
-        runtime: "sbx".to_string(),
         profile: std::collections::HashMap::from([(
             "researcher".to_string(),
             SandboxProfile {
@@ -1051,7 +886,6 @@ fn sandbox_warnings_sbx_proxy_profile_is_additive() {
 #[test]
 fn sandbox_warnings_list_profiles_in_name_order() {
     let sbx = SandboxConfig {
-        runtime: "docker".to_string(),
         profile: std::collections::HashMap::from([
             (
                 "zeta".to_string(),
@@ -1075,10 +909,9 @@ fn sandbox_warnings_list_profiles_in_name_order() {
         ..SandboxConfig::default()
     };
     let warnings = sbx.warnings();
-    assert_eq!(warnings.len(), 3, "got {warnings:#?}");
-    assert!(warnings[0].contains("runtime"), "got {warnings:#?}");
-    assert!(warnings[1].contains("profile.alpha"), "got {warnings:#?}");
-    assert!(warnings[2].contains("profile.zeta"), "got {warnings:#?}");
+    assert_eq!(warnings.len(), 2, "got {warnings:#?}");
+    assert!(warnings[0].contains("profile.alpha"), "got {warnings:#?}");
+    assert!(warnings[1].contains("profile.zeta"), "got {warnings:#?}");
 }
 
 // ── ExecutionConfig and ShellsConfig (M20 phase-01) ─────────────────────
@@ -1618,6 +1451,205 @@ fn config_without_removed_keys_still_loads() {
     assert!(cfg.webhook.enabled);
     assert!(!cfg.notifications.default_routes);
     assert_eq!(cfg.notifications.route.len(), 1);
+}
+
+/// Each retired docker-era `[sandbox]` key alone refuses the load, and the
+/// error is the typed `RemovedKeysError` naming that key and 2.17.0. An
+/// empty `[sandbox.ghost_defaults]` table refuses too.
+#[test]
+fn retired_sandbox_keys_refuse_the_load() {
+    let cases: Vec<(&str, &str, &str)> = vec![
+        (
+            "[sandbox] runtime",
+            "[sandbox]\nruntime = \"sbx\"",
+            "[sandbox] runtime",
+        ),
+        (
+            "[sandbox] image",
+            "[sandbox]\nimage = \"x\"",
+            "[sandbox] image",
+        ),
+        (
+            "[sandbox] proxy_image",
+            "[sandbox]\nproxy_image = \"x\"",
+            "[sandbox] proxy_image",
+        ),
+        (
+            "[sandbox] workdir",
+            "[sandbox]\nworkdir = \"/w\"",
+            "[sandbox] workdir",
+        ),
+        (
+            "[sandbox] run_as",
+            "[sandbox]\nrun_as = \"0:0\"",
+            "[sandbox] run_as",
+        ),
+        (
+            "[sandbox] docker_host",
+            "[sandbox]\ndocker_host = \"unix:///d\"",
+            "[sandbox] docker_host",
+        ),
+        (
+            "[sandbox.limits] pids",
+            "[sandbox.limits]\npids = 10",
+            "[sandbox.limits] pids",
+        ),
+        (
+            "[sandbox.limits] scratch",
+            "[sandbox.limits]\nscratch = \"2g\"",
+            "[sandbox.limits] scratch",
+        ),
+        (
+            "[sandbox.ghost_defaults] with keys",
+            "[sandbox.ghost_defaults]\ndestroy_on_exit = false\nmount_scripts = \"rw\"",
+            "[sandbox.ghost_defaults]",
+        ),
+        (
+            "[sandbox.ghost_defaults] empty",
+            "[sandbox.ghost_defaults]\n",
+            "[sandbox.ghost_defaults]",
+        ),
+    ];
+    for (label, body, needle) in cases {
+        let toml = format!(
+            "[models.default]\nprovider = \"anthropic\"\napi_key = \"k\"\nmodel = \"m\"\n\n{body}"
+        );
+        let path = std::path::Path::new("config.toml");
+        let err =
+            parse_config_text(path, &toml).expect_err("a retired sandbox key must refuse the load");
+        let typed = err
+            .downcast_ref::<RemovedKeysError>()
+            .expect("the refusal is the typed removed-keys error");
+        let text = format!("{typed}");
+        assert!(
+            text.contains("removed in 2.17.0"),
+            "{label}: the error names 2.17.0: {text}"
+        );
+        assert!(
+            text.contains("docker runtime"),
+            "{label}: the error says it was docker-only: {text}"
+        );
+        assert!(
+            text.contains("delete the"),
+            "{label}: the error says to delete it: {text}"
+        );
+        assert!(
+            text.contains(needle),
+            "{label}: the error names the key as written: {text}"
+        );
+        if needle.ends_with("runtime") {
+            assert!(
+                text.contains("always runs on sbx"),
+                "{label}: the runtime entry says sbx is the only runtime: {text}"
+            );
+        }
+    }
+}
+
+/// Several retired keys, or a mix with a 2.10.0 removed key, produce one
+/// `RemovedKeysError` that names all of them.
+#[test]
+fn retired_sandbox_keys_are_one_error() {
+    let toml = r#"
+            [models.default]
+            provider = "anthropic"
+            api_key  = "k"
+            model    = "m"
+
+            [sandbox]
+            runtime = "docker"
+            image   = "my-image"
+            workdir = "/de/work"
+
+            [sandbox.limits]
+            pids = 10
+
+            [webhook]
+            severity_threshold = "warning"
+        "#;
+    let path = std::path::Path::new("config.toml");
+    let err = parse_config_text(path, toml).expect_err("removed keys must fail");
+    assert!(
+        err.downcast_ref::<RemovedKeysError>().is_some(),
+        "one typed error: {err:#}"
+    );
+    let text = format!("{err:#}");
+    for needle in [
+        "runtime",
+        "image",
+        "workdir",
+        "pids",
+        "severity_threshold",
+        "2.17.0",
+        "2.10.0",
+    ] {
+        assert!(text.contains(needle), "one error names {needle}: {text}");
+    }
+}
+
+/// The surviving `[sandbox]` keys load, in every shape the check must not
+/// touch: a key named like a retired one inside a profile, a retired-named
+/// key under another section, and no `[sandbox]` at all.
+#[test]
+fn surviving_sandbox_keys_still_load() {
+    let path = std::path::Path::new("config.toml");
+
+    let surviving = r#"
+            [models.default]
+            provider = "anthropic"
+            api_key  = "k"
+            model    = "m"
+
+            [sandbox]
+            enabled        = true
+            script_profile = "nightly"
+
+            [sandbox.limits]
+            memory = "2g"
+            cpus   = 4.0
+
+            [sandbox.profile.nightly]
+            network = "proxy"
+        "#;
+    let cfg = parse_config_text(path, surviving).expect("the surviving keys parse");
+    assert!(cfg.sandbox.enabled);
+    assert_eq!(cfg.sandbox.limits.memory, "2g");
+    assert_eq!(cfg.sandbox.script_profile.as_deref(), Some("nightly"));
+
+    let profile_key_named_like_retired = r#"
+            [models.default]
+            provider = "anthropic"
+            api_key  = "k"
+            model    = "m"
+
+            [sandbox]
+            enabled = true
+
+            [sandbox.profile.x]
+            network = "proxy"
+        "#;
+    parse_config_text(path, profile_key_named_like_retired)
+        .expect("a profile table is never checked for retired keys");
+
+    let other_section = r#"
+            [models.default]
+            provider = "anthropic"
+            api_key  = "k"
+            model    = "m"
+
+            [agents.runtime]
+            image = "anything"
+        "#;
+    parse_config_text(path, other_section).expect("only the sandbox section is checked");
+
+    let no_sandbox = r#"
+            [models.default]
+            provider = "anthropic"
+            api_key  = "k"
+            model    = "m"
+        "#;
+    let cfg = parse_config_text(path, no_sandbox).expect("no sandbox section loads");
+    assert!(!cfg.sandbox.enabled);
 }
 
 /// A `command` sink route with no command — missing and blank — is refused,

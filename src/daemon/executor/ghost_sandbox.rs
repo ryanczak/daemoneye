@@ -408,16 +408,15 @@ pub(crate) mod test_support {
         )));
     }
 
-    pub(crate) fn sbx_config(runtime: &str, enabled: bool) -> crate::config::SandboxConfig {
+    pub(crate) fn sbx_config(enabled: bool) -> crate::config::SandboxConfig {
         crate::config::SandboxConfig {
             enabled,
-            runtime: runtime.to_string(),
             ..Default::default()
         }
     }
 
     pub(crate) fn enabled_sbx() -> crate::config::SandboxConfig {
-        sbx_config("sbx", true)
+        sbx_config(true)
     }
 
     pub(crate) fn local_policy() -> crate::daemon::policy::GhostPolicy {
@@ -516,12 +515,12 @@ mod tests {
             "chat never routes through this module"
         );
         assert!(
-            !ghost_sandbox_pty(true, &sbx_config("sbx", false), Some(&local_policy())),
+            !ghost_sandbox_pty(true, &sbx_config(false), Some(&local_policy())),
             "the sandbox off keeps the plain local PTY"
         );
         assert!(
-            ghost_sandbox_pty(true, &sbx_config("docker", true), Some(&local_policy())),
-            "runtime is ignored: an enabled sandbox is always sbx"
+            ghost_sandbox_pty(true, &enabled_sbx(), Some(&local_policy())),
+            "an enabled sandbox routes the ghost through sbx"
         );
         assert!(
             !ghost_sandbox_pty(true, &enabled_sbx(), Some(&resolved_policy())),

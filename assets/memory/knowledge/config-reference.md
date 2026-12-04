@@ -230,19 +230,16 @@ min_severity = "warning"
 
 ## `[sandbox]`
 
+The docker-era keys (`runtime`, `image`, `proxy_image`, `workdir`,
+`run_as`, `docker_host`, `limits.pids`, `limits.scratch`, and the whole
+`[sandbox.ghost_defaults]` table) were removed in 2.17.0: a config
+holding one refuses to load.
+
 | Key | Type | Range | Default | Takes effect |
 |---|---|---|---|---|
 | `sandbox.enabled` | boolean | true/false | false | restart |
-| `sandbox.runtime` | string | `sbx` (only) | `sbx` | restart |
-| `sandbox.image` | string | any | `daemoneye-agent-base` | restart |
-| `sandbox.proxy_image` | string | any | `daemoneye-egress-proxy` | restart |
-| `sandbox.workdir` | string (path) | any | `/de/work` | restart |
-| `sandbox.run_as` | string (`uid:gid`) | any | `1000:1000` | restart |
-| `sandbox.docker_host` | string (endpoint) | any | `unix:///run/user/1000/docker.sock` | restart |
-| `sandbox.limits.memory` | string (Docker `--memory`) | any | `1g` | restart |
-| `sandbox.limits.pids` | integer | ≥ 0 | 256 | restart |
+| `sandbox.limits.memory` | string (sbx `--memory`) | any | `1g` | restart |
 | `sandbox.limits.cpus` | number | ≥ 0 | 2.0 | restart |
-| `sandbox.limits.scratch` | string (size) | any | `2g` | restart |
 | `sandbox.profile.<name>.network` | string | `none` / `proxy` | `none` | restart |
 | `sandbox.profile.<name>.proxy_allow` | array of strings | any | `[]` | restart |
 | `sandbox.profile.<name>.proxy_deny` | array of strings | any | `[]` | restart |
@@ -254,8 +251,6 @@ min_severity = "warning"
 | `sandbox.profile.<name>.ttl` | string | one or more digits-unit groups, `h`/`m`/`s` units case-insensitive: `30m`, `2h`, `1h30m` | `1h` | restart |
 | `sandbox.profile.<name>.cloud_size` | string | `micro` / `small` / `medium` / `large` / `xl` (1/2g, 2/4g, 4/8g, 8/16g, 16/32g) | `small` | restart |
 | `sandbox.script_profile` | string | a `[sandbox.profile.<name>]` name; scheduled script jobs' sandbox profile (a `location = "cloud"` one runs them in cloud) | unset (default local profile) | restart |
-| `sandbox.ghost_defaults.destroy_on_exit` | boolean | true/false | true | restart |
-| `sandbox.ghost_defaults.mount_scripts` | string | `ro` (docker-only: no effect) | `ro` | restart |
 
 ## `[execution]`
 

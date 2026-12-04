@@ -285,8 +285,10 @@ asymmetry**: for scripts, runbooks and memory the *write* side is core while the
 ## Sandbox (Docker Sandboxes / sbx)
 
 `[sandbox] enabled = true` (default off) runs agent work in **Docker
-Sandboxes** microVMs via the `sbx` CLI. `runtime` is ignored — an enabled
-sandbox is always sbx — and docker-only keys warn at load.
+Sandboxes** microVMs via the `sbx` CLI. The docker-era keys (`runtime`,
+`image`, `proxy_image`, `workdir`, `run_as`, `docker_host`,
+`limits.pids`, `limits.scratch`, `[sandbox.ghost_defaults]`) were removed
+in 2.17.0: a config holding one refuses to load.
 
 - **Fails closed.** Preflight (`sbx version`, `sbx daemon status`) gates
   every sandboxed command; a failure refuses it with a `sandbox

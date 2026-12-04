@@ -1,7 +1,7 @@
 # Phase 05b — retire-docker-keys: the docker-era `[sandbox]` keys are removed
 
 **Milestone:** M45 — sbx support
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-04
 **Depends on:** phase 05 (done)
 **Estimated diff:** about +120 / −250 lines
@@ -173,3 +173,74 @@ do not fit after the deletions, put them in `src/config/load.rs`'s own
 - Anything in `src/shell/` or `src/daemon/`.
 
 ## Update Log
+
+### Update — 2026-12-04 16:55 (started)
+
+Phase work has begun.
+
+Task list:
+1. Delete the retired fields, `default_*` fns, `SandboxGhostDefaults` and
+   `runs_as_container_root` from `src/config/sandbox.rs`; delete the
+   docker-only block in `SandboxConfig::warnings`; fix stale doc comments
+   on `SandboxConfig` and `SandboxLimits`.
+2. Add the retired keys to the `removed` list in `parse_config_text`
+   (`src/config/load.rs`) with the per-key messages.
+3. Let the compiler list breakages elsewhere in `src/config/` (tests) and
+   fix; delete/reduce tests that only asserted retired keys.
+4. Write the three new tests (`retired_sandbox_keys_refuse_the_load`,
+   `retired_sandbox_keys_are_one_error`,
+   `surviving_sandbox_keys_still_load`), in `src/config/load.rs`'s test
+   module if `tests.rs` cannot fit them under the 2000-line cap.
+5. Update `assets/etc/config.toml`,
+   `assets/memory/knowledge/config-reference.md`, `tests/doc_truth.rs`,
+   `CLAUDE.md`.
+6. Run the acceptance commands once each on the final tree and write the
+   `(evidence)` entry.
+
+### Update — 2026-12-04 17:10 (evidence)
+
+All acceptance commands ran once, on the final tree:
+
+- `cargo fmt --all -- --check` — clean (`FMT_OK`).
+- `cargo build` — `Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.14s`, zero warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings` —
+  `Finished `dev` profile [unoptimized + debuginfo] target(s) in 23.36s` (after removing one
+  `..SandboxLimits::default()` needless-update in a test).
+- `cargo test` — `test result: ok. 3515 passed; 0 failed; 10 ignored` (lib) plus all
+  integration suites ok; the four `test result:` lines for the touched targets:
+  - lib: `ok. 3515 passed; 0 failed; 10 ignored; 0 measured`
+  - `doc_truth`: `ok. 19 passed; 0 failed; 0 ignored`
+  - `bug_tracker`: `ok. 6 passed; 0 failed; 0 ignored`
+  - `harness`: `ok. 45 passed; 2 ignored; 0 failed`
+- `cargo test --test doc_truth` — `test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s`.
+- `grep -rnE "docker_host|proxy_image|ghost_defaults|mount_scripts|runs_as_container_root|destroy_on_exit" src/ tests/ assets/etc/`
+  — only matches in `src/config/load.rs` (the retired-key check and its
+  message strings) and `src/config/tests.rs` (the three new tests' bodies
+  and one doc comment). No match in `src/config/sandbox.rs`, the daemon,
+  or `assets/etc/`.
+- `git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt`
+  — empty; both allowlists untouched.
+
+Tests deleted because every assertion was about a retired key:
+`sandbox_run_as_root_detection_pins_negative_cases`,
+`sandbox_warnings_accept_sbx_runtime`,
+`sandbox_warnings_reject_unknown_runtime`,
+`sandbox_warnings_flag_docker_only_keys_under_sbx`,
+`sandbox_warnings_flag_a_docker_config_as_removed`,
+`sandbox_warnings_never_flag_shared_keys_under_sbx` (reduced to
+`sandbox_warnings_never_flag_shared_keys`),
+`sandbox_warnings_unknown_runtime_still_checks_profiles` (reduced to
+`sandbox_warnings_unknown_network_still_checks_profiles`),
+`sandbox_warnings_list_profiles_in_name_order` (reduced: runtime arm dropped),
+`sandbox_defaults_are_disabled_and_non_root` (reduced to
+`sandbox_defaults_are_disabled`),
+`sandbox_section_parses_all_fields` (reduced to
+`sandbox_section_parses_surviving_fields`),
+`missing_sandbox_section_uses_defaults` and
+`partial_sandbox_section_fills_remaining_defaults` (retired-field
+assertions dropped).
+Outside `src/config/` the compiler also named two test files (both test-only):
+`src/daemon/executor/chat_sandbox.rs` (its `runtime` assertions dropped;
+the doc comment on `chat_sandbox_enabled` shortened) and
+`src/daemon/executor/ghost_sandbox.rs` (`sbx_config` lost its `runtime`
+parameter; the docker-runtime PTY assertion became `enabled_sbx()`).
