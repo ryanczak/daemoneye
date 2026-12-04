@@ -1,0 +1,288 @@
+# Phase 04a — cloud-argv: `location = "cloud"` profiles, cloud names, and every sbx argv for a cloud sandbox
+
+**Milestone:** M45 — sbx support
+**Status:** todo
+**Drafted:** 2026-12-04
+**Depends on:** phase 03b (done)
+**Estimated diff:** about +450 lines
+**Tags:** language=rust, kind=feature, size=m
+
+## Goal
+
+Decision 5 lets ghost runs and scheduled jobs run in Docker **cloud**
+sandboxes. This phase is the pure layer that makes that possible. It adds
+no lifecycle wiring: phase 04b calls these functions.
+- A sandbox profile can say `location = "cloud"`, with a `ttl` and a
+  `cloud_size`.
+- A cloud ghost sandbox has its own name prefix, `de-cloud-`. So
+  `--cloud` follows from the name alone, wherever a name is known.
+- Every argv builder that names a sandbox puts `--cloud` first for a
+  cloud name.
+- A cloud create carries `--ttl` and `--on-timeout delete`, so a daemon
+  that dies cannot leave a sandbox billing.
+- The secret parser reads the cloud listing, which has a different
+  shape, and removal uses the form cloud accepts.
+
+## Facts (measured on sbx v0.55.0, do not re-derive)
+
+The captures and notes are in `tests/fixtures/sbx/v0.55.0/README.md`,
+under "Cloud" and "Cloud secrets and create".
+1. **Flag order.** `--cloud` is a global flag and goes first:
+   `sbx --cloud create …`, `sbx --cloud exec …`,
+   `sbx --cloud --no-input secret rm …`.
+2. **Cloud create.**
+   - It accepts `--name`, `--no-progress`, `--kit`, `--kit-arg`,
+     `--deny-network`, `--allow-network`, `--ttl <duration>` and
+     `--on-timeout delete`.
+   - It does **not** accept `--pull`.
+   - `--cpus` is an integer. With `--memory` it must name one billable
+     shape:
+
+     | Shape | `--cpus` | `--memory` |
+     |---|---|---|
+     | micro | 1 | 2g |
+     | small | 2 | 4g |
+     | medium | 4 | 8g |
+     | large | 8 | 16g |
+     | xl | 16 | 32g |
+
+   - A measured argv that worked:
+     `--cloud create --name <n> --ttl 10m --on-timeout delete --cpus 1 --memory 2g --no-progress --kit <abs dir> --kit-arg argkit.scripts_dir=/de/x --deny-network example.org shell`.
+   - `--ttl` takes `30m`, `2h` or `1h30m` (case-insensitive units), or
+     `none`. `none` means no deadline, so the daemon must never send it.
+3. **Cloud secret listing** (`sbx --cloud secret ls [--sandbox <n>|-g] --json`):
+   - It is `{"secrets": [...]}` with **no** `custom_secrets` key.
+   - Each entry has `scope`, `type`, `name`, `secret_type` and
+     `created_at`.
+   - A custom secret is `secret_type: "custom"`, and adds `hosts`,
+     `header`, `format`, `env` and `placeholder`. Its `name` is derived
+     from the host (`api-example-com`). A service secret is
+     `secret_type: "token"`.
+   - There is no `secret` value field.
+   - Fixtures: `cloud-secret-ls-sandbox.json` (custom),
+     `cloud-secret-ls-service.json` (service) and
+     `cloud-secret-ls-global.json` (empty).
+4. **Cloud secret removal.**
+   - `--placeholder` is refused in cloud
+     (`cloud-secret-rm-placeholder-stderr.txt`).
+   - A secret is removed by its listed name, custom ones too:
+     `sbx --cloud --no-input secret rm <name> --sandbox <n> -f`.
+   - Removing a missing secret exits 1 in cloud
+     (`cloud-secret-rm-missing-stderr.txt`).
+   - Secret set before create works in cloud, with the same argv as
+     local plus `--cloud` first.
+5. **Cloud `ls --json`** is a bare array like local. A row adds `id`
+   (`sbx_…`), `image` and `expires_at` (`cloud-ls-one.json`). The cloud
+   policy log's `sandbox_id` is that `sbx_…` id, not the name.
+6. **Where things are today.**
+   - The pure sbx layer is `src/shell/sbx.rs` (naming, `create_args`,
+     `exec_args`, the shell-exec builders, `stage_cp_args`, `rm_args`,
+     `stop_args`, `policy_*_args`, `vm_signal_args`, `command_timeout`,
+     `sbx_target_from_host`, `parse_ls_json`) and its child
+     `src/shell/sbx_secret.rs`. Its tests live in
+     `src/daemon/executor/sbx_tests.rs`.
+   - `[sandbox.profile.<name>]` is `SandboxProfile` in
+     `src/config/sandbox.rs`. Bad values warn through
+     `SandboxConfig::warnings()`. `network_plan` (in `sbx.rs`) is the
+     refusal analogue the create path calls.
+   - `assets/memory/knowledge/config-reference.md` has a row per
+     `sandbox.profile.<name>.*` key. `tests/doc_truth.rs` cross-checks
+     those rows.
+
+## Required behaviour
+
+1. **Profile keys** (`SandboxProfile`, all restart-only, serde
+   defaults):
+   - `location`: `"local"` (default) or `"cloud"`.
+   - `ttl`: default `"1h"`. Used only for cloud.
+   - `cloud_size`: default `"small"`. One of the five shapes in Fact 2.
+     Used only for cloud.
+
+   `SandboxConfig::warnings()` warns, naming the profile, on:
+   - a `location` that is neither `"local"` nor `"cloud"`;
+   - a `ttl` that is not one or more `<digits><h|m|s>` groups
+     (case-insensitive), including `"none"`, `""` and `"0"`;
+   - an unknown `cloud_size`.
+
+   A local profile's `ttl` and `cloud_size` never warn.
+2. **Cloud plan** (`sbx.rs`, next to `network_plan`): a pure function
+   from a profile to `Ok(None)` for local, `Ok(Some(CloudPlan { ttl,
+   cpus, memory }))` for cloud, or `Err(reason)` naming the bad key. It
+   applies the same three rules as the warnings, so 04b can refuse a
+   create that the config only warned about. The shape table is defined
+   once.
+3. **Names.**
+   - `SandboxKind` gains `CloudGhost`, with prefix `de-cloud-`.
+     `sandbox_name` sanitises and caps it like the others.
+   - `is_daemon_sandbox` is true for `de-cloud-*`.
+   - A new `is_cloud_sandbox(name)` is true only for `de-cloud-*`. It
+     is false for `de-ghost-*`, `de-chat-*`, `de-cloudx` (no dash), `cloud-x`
+     and `my-de-cloud-x`.
+4. **`--cloud` placement.** Every builder whose argv names one sandbox
+   puts `--cloud` as `argv[0]` when `is_cloud_sandbox(name)`, and is
+   unchanged for a local name. That covers `create_args`, `exec_args`,
+   `shell_exec_args`, `tagged_shell_exec_args`, `stage_cp_args`,
+   `policy_log_args`, `policy_allow_args`, `vm_signal_args`,
+   `secret_set_args`, `secret_ls_args` and `secret_rm_args`.
+   - The secret builders already start with `--no-input` where they
+     need it. `--cloud` goes before `--no-input`.
+   - `rm_args` and `stop_args` take a list. They put `--cloud` first
+     when every name is a cloud name. A list that mixes cloud and local
+     names is a caller bug: `debug_assert!` against it. 04b's sweep
+     calls them once per location.
+   - The global listings get cloud twins: `cloud_ls_args()`
+     (`--cloud ls --json`), and cloud forms of the every-scope and
+     global `secret ls` builders.
+5. **Cloud create** (`create_args` for a cloud name):
+   - It gets `--ttl <ttl> --on-timeout delete` and the plan's `--cpus` /
+     `--memory` (not `cfg.limits`).
+   - It has no `--pull`.
+   - The proxy profile's allow hosts go on the create as
+     `--allow-network <host>`, one per host. Deny hosts stay
+     `--deny-network`, and `none` stays `--deny-network '**'`.
+   - Mixins and `--kit-arg` are as local. The workload is still last.
+
+   A local create's argv is unchanged, byte for byte. The executor
+   picks the signature (for example, `create_args` taking
+   `Option<&CloudPlan>`). A cloud name with no plan, or a plan with a
+   local name, must not compile or must `debug_assert!`; pick one and
+   note it.
+6. **`command_timeout`** reads the verb after any leading `--cloud` /
+   `--no-input`, so a cloud create gets the create bound.
+7. **`sbx_target_from_host`** also accepts the `--cloud`-prefixed tagged
+   shell argv: the same shape as today with one leading `--cloud`. A
+   `--cloud` anywhere else is refused, and so is a doubled `--cloud`.
+8. **`parse_ls_json`**: `SandboxInfo` gains `id: Option<String>`, read
+   from the cloud row's `id` (`cloud-ls-one.json`). A local row has
+   none. Existing callers are unchanged.
+9. **Cloud secret listing** (`parse_secret_ls`):
+   - When the JSON has no `custom_secrets` key, read the cloud shape
+     (Fact 3).
+   - `secret_type == "custom"` → `StoredKind::Custom { env, targets:
+     hosts, placeholder, … }`. Any other `secret_type` → `Service { name
+     }`.
+   - `StoredKind::Custom` gains the listed `name` (`Option<String>`;
+     `None` from a local listing).
+   - The local shape parses exactly as today.
+   - An entry missing `scope`, or a custom entry missing `env` or
+     `placeholder`, makes the listing unreadable (`None`), as today.
+10. **Cloud secret removal** (`secret_rm_args` for a cloud name):
+    remove by the listed name (`--cloud --no-input secret rm <name>
+    --sandbox <n> -f`), for service and custom alike. Never use
+    `--placeholder` in cloud. A cloud custom entry with no name cannot
+    be removed by name: make that state impossible, or return `None` /
+    `Err`. Note your choice. The local form is unchanged.
+11. **Docs.**
+    - `config-reference.md`: rows for
+      `sandbox.profile.<name>.location`, `.ttl` and `.cloud_size`.
+    - CLAUDE.md: the `src/shell/sbx.rs` key-files row names cloud names
+      and `--cloud` placement.
+
+## Statement of work
+
+**Closed file list.** If you need another file, write down why in the
+Update Log **before** you edit it.
+- `src/shell/sbx.rs`, `src/shell/sbx_secret.rs`,
+  `src/daemon/executor/sbx_tests.rs`
+- `src/config/sandbox.rs`
+- `assets/memory/knowledge/config-reference.md`, `CLAUDE.md`, this doc,
+  the milestone README (the 04a row)
+- Any file that calls a builder whose signature you change, and stops
+  compiling: update the call so the local behaviour is unchanged, and
+  nothing else. List those files in the Update Log.
+
+**How to work.**
+- **Edit 1, by turn 5:** add `CloudGhost`, the `de-cloud-` prefix and
+  `is_cloud_sandbox` in `sbx.rs`. Run `cargo build` once.
+- **Edit order after that:**
+  1. names and their tests;
+  2. `--cloud` placement on each builder, with tests;
+  3. the profile keys, `CloudPlan` and the warnings, with tests;
+  4. the cloud create;
+  5. `command_timeout`, `sbx_target_from_host` and `parse_ls_json`;
+  6. the cloud secret parser and removal;
+  7. the docs.
+- **Once the named tests pass, go straight to the acceptance criteria.**
+  Do not re-read files you have already edited.
+- Make a file edit at least every 8 turns.
+- Use the edit tools for every change: no `python`/`perl`/`sed -i`
+  rewrites. Never run `git stash`, `git checkout` or `git reset`.
+- **Tests own their data.**
+  - Parser tests read the fixture files with `include_str!`.
+  - Never run sbx.
+  - A test that loads a `Config` holds `crate::test_home()` for its
+    whole body.
+
+**Budget:** you have **1200 turns** (`max_turns`).
+
+## Acceptance criteria
+
+- [ ] Named tests pass (in `sbx_tests.rs` unless noted):
+  - `cloud_names_are_daemon_sandboxes_and_only_they_are_cloud`: covers
+    the must-NOT-match list in item 3.
+  - `cloud_name_puts_cloud_first_on_every_sandbox_builder`: covers every
+    builder in item 4, and the same builders on a `de-ghost-*` name give
+    the same argv as before.
+  - `cloud_secret_builders_put_cloud_before_no_input`
+  - `rm_and_stop_args_take_cloud_for_cloud_names`
+  - `cloud_create_carries_ttl_on_timeout_delete_and_a_shape`: the argv
+    has `--ttl 1h`, `--on-timeout delete`, `--cpus 2`, `--memory 4g`
+    for `small`, and no `--pull`.
+  - `cloud_create_puts_allow_hosts_on_create`: proxy allow becomes
+    `--allow-network`, deny stays `--deny-network`, and `none` gives
+    `--deny-network **`.
+  - `local_create_argv_is_unchanged`: a local proxy profile's argv is
+    byte for byte what it was before this phase. Pin a literal.
+  - `cloud_plan_refuses_bad_location_ttl_and_size`: covers `ttl` values
+    `none`, `""`, `0`, `1d`, `h1` and `1h30` (refused) and `30m`,
+    `2H` and `1h30m` (accepted).
+  - `command_timeout_reads_past_cloud`
+  - `sbx_target_from_host_reads_a_cloud_tagged_shell`: refuses a
+    misplaced or doubled `--cloud`.
+  - `parse_ls_json_reads_the_cloud_id`: from `cloud-ls-one.json`.
+  - `parse_secret_ls_reads_the_cloud_shape`: from the three cloud
+    fixtures. The custom entry has its env, hosts, placeholder and name.
+  - `parse_secret_ls_local_shape_is_unchanged`: from the local
+    fixtures.
+  - `cloud_secret_rm_uses_the_name_never_the_placeholder`
+  - In `src/config/sandbox.rs`:
+    `sandbox_warnings_name_a_bad_cloud_profile`, and
+    `local_profile_ttl_and_size_never_warn`.
+- [ ] Mutation: drop `--on-timeout delete` from the cloud create.
+      `cloud_create_carries_ttl_on_timeout_delete_and_a_shape` goes red.
+      Paste it, then restore.
+- [ ] **All four gates pass.** Run each once, in four separate tool calls,
+      each with `timeout_secs: 600`, exactly as:
+      - `cargo fmt --all -- --check`
+      - `cargo build`
+      - `cargo clippy --all-targets --all-features -- -D warnings`
+      - `cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'`
+
+      Paste the output **as captured**, not summarised, into an
+      `### Update — <date> (evidence)` entry.
+- [ ] **Paste only runs you made.**
+
+## Spec
+
+1. **Break down.** Write a numbered task list into one Update Log entry.
+2. **Implement.** Work in the "How to work" order. Done when the named
+   tests pass.
+3. **Meet the acceptance criteria.** Run each command **once**, on the
+   final tree.
+4. **Capture the evidence.** Done when the `(evidence)` entry is written.
+
+## Authorizations
+
+- New `SandboxProfile` keys `location`, `ttl` and `cloud_size`
+  (restart-only, defaulted).
+
+## Out of scope (phase 04b)
+
+- Wiring: `ensure_sandbox` choosing `CloudGhost`, cloud preflight,
+  teardown removing a cloud sandbox's secrets, the cloud sweep and status
+  rows, chmod after a cloud `cp`, the egress lookup by id, and signals
+  in a cloud shell.
+- Chat sandboxes are always local. No chat code changes here.
+- The live cloud contract.
+
+## Update Log

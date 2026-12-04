@@ -99,3 +99,42 @@ Measured:
   Removing a secret that is not there exits 0 and prints nothing.
 - `set-custom` prints the generated placeholder on stdout:
   `Created custom secret <placeholder> for target <host> env <VAR> (<scope>)`.
+
+## Cloud secrets and create (captured 2026-12-04, for phase 04)
+
+Dummy values only; probe names `de-probe-c4` / `de-probe-c5`. The local
+sbx daemon was **stopped** throughout: every `--cloud` command below
+works without it.
+
+| File | Command |
+|---|---|
+| `cloud-secret-ls-sandbox.json` | `sbx --cloud secret ls --sandbox de-probe-c4 --json` with one custom secret: **no `custom_secrets` key** — a custom secret is a `secrets` entry with `secret_type: "custom"`, `hosts`, `header`, `format`, `env`, `placeholder`, and a `name` (`api-example-com`, derived from the host). **No `secret` value field.** |
+| `cloud-secret-ls-service.json` | the same with one service secret (`github`): `secret_type: "token"` |
+| `cloud-secret-ls-global.json` | `sbx --cloud secret ls -g --json` with nothing global: `{"secrets": []}` |
+| `cloud-secret-rm-placeholder-stderr.txt` | `sbx --cloud --no-input secret rm --placeholder <ph> --sandbox <n> -f` (exit 1): `--placeholder` is refused in cloud |
+| `cloud-secret-rm-missing-stderr.txt` | `sbx --cloud --no-input secret rm <name> --sandbox <n> -f` for a secret that is not there (exit 1 — local exits 0) |
+
+Measured:
+- **Secrets before create work in cloud.** `printf … | sbx --cloud --no-input secret set-custom --sandbox <n> --host <h> --env <VAR> --value-stdin`
+  and `printf … | sbx --cloud --no-input secret set github --sandbox <n> -f`
+  both exit 0 for a name not yet created. The created sandbox sees
+  `VAR=sbx-cs-…`; the value is in no variable.
+- **`sbx --cloud rm -f <n>` does NOT remove the sandbox's scoped
+  secrets** (local `rm` does). They are removed by name:
+  `sbx --cloud --no-input secret rm <name> --sandbox <n> -f` (exit 0), for
+  a custom secret too (its listed `name`).
+- **Cloud create with local kits.** `sbx --cloud create --name <n> --ttl 10m --on-timeout delete --cpus 1 --memory 2g --no-progress --kit <abs path to assets/kits/daemoneye> --kit <abs path to argkit> --kit-arg argkit.scripts_dir=/de/x --deny-network example.org shell`
+  exit 0 in 50 s (it uploads the kits and builds a template; progress
+  still goes to stderr). The mixins' `user: "0"` install steps ran:
+  `/de/scripts` and `/de/x` exist, owned by `agent`. `exec` runs as
+  `agent`.
+- **Cloud create flags.** `--pull` does **not** exist with `--cloud`.
+  `--cpus` is an integer, and with `--memory` it must name a billable
+  shape: micro (1 vCPU / 2048 MiB), small (2 / 4096), medium (4 / 8192),
+  large (8 / 16384), xl (16 / 32768). `--allow-network` /
+  `--deny-network` are create flags.
+- **Network.** With `--deny-network example.org` and no allow rule,
+  `curl https://example.org` failed (000) and `https://example.com` gave
+  200.
+- **`cp`.** Cloud copies do not preserve permissions (`sbx --cloud cp --help`).
+

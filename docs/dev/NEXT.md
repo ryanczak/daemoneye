@@ -10,7 +10,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 04, sbx-cloud, to be drafted.
+**Active phase:** 04a, cloud-argv
+([`phase-04a-cloud-argv.md`](milestones/M45-sbx/phase-04a-cloud-argv.md)),
+todo. Phase 04 is split into 04a (the pure cloud layer) and 04b (the
+lifecycle and the live cloud contract).
 Phase 03b, secret-status, is done, escalated: the executor hard-failed on
 an unbalanced edit in `doctor.rs` and the architect finished it
 ([`phase-03b-secret-status.md`](milestones/M45-sbx/phase-03b-secret-status.md)).
