@@ -216,6 +216,23 @@ pub static POLICY_TABLE: &[LifecycleEntry] = &[
         lazy: false,
     },
     LifecycleEntry {
+        path: "kits",
+        intent: LifecycleIntent::KeepForever,
+        config_key: None,
+        implemented: ImplementationStatus::Implemented,
+        note: "sbx kit directories a sandbox profile may name; user content",
+        lazy: false,
+    },
+    LifecycleEntry {
+        path: "kits/daemoneye/kit.yaml",
+        intent: LifecycleIntent::KeepForever,
+        config_key: None,
+        implemented: ImplementationStatus::Implemented,
+        note: "the daemon-owned daemoneye mixin; ensure_dirs rewrites it when \
+               missing or stale, but the kits dir is otherwise user content",
+        lazy: false,
+    },
+    LifecycleEntry {
         path: "memory",
         intent: LifecycleIntent::KeepForever,
         config_key: None,

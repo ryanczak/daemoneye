@@ -171,6 +171,21 @@ pub static INVENTORY: &[InventoryEntry] = &[
         source: "crate::config::runbooks_dir()",
     },
     InventoryEntry {
+        path: "kits",
+        status: PathStatus::Current,
+        source: "crate::config::kits_dir()",
+    },
+    InventoryEntry {
+        path: "kits/daemoneye",
+        status: PathStatus::Current,
+        source: "config::seeds (seeded from assets/kits/daemoneye/kit.yaml)",
+    },
+    InventoryEntry {
+        path: "kits/daemoneye/kit.yaml",
+        status: PathStatus::Current,
+        source: "config::seeds (seeded from assets/kits/daemoneye/kit.yaml)",
+    },
+    InventoryEntry {
         path: "scripts",
         status: PathStatus::Current,
         source: "crate::config::scripts_dir()",

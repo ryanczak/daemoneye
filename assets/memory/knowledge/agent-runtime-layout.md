@@ -34,6 +34,9 @@ automation, configuration, and logs live under it.
 
   scripts/                   ← executable automation (.sh / .py, chmod 700)
   runbooks/                  ← procedure runbooks (markdown + YAML frontmatter)
+  kits/                      ← sbx kits a sandbox profile can name, one directory each
+    daemoneye/
+      kit.yaml               ← the daemon's own mixin; restored at every start
 
   memory/
     session/                 ← user prefs, always injected at session start

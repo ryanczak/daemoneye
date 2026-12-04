@@ -183,6 +183,15 @@ mod tests {
     use crate::daemon::executor::sbx::{self, NetworkPlan, SandboxKind};
     use crate::daemon::executor::sbx_lifecycle::Teardown;
 
+    /// The `daemoneye` mixin reference `create_sandbox` passes: the seeded
+    /// kit under the test's temporary HOME (take `test_home` first).
+    fn daemoneye_mixin() -> Vec<String> {
+        vec![crate::daemon::executor::sbx_lifecycle::resolve_kit_ref(
+            "daemoneye",
+            &crate::config::kits_dir(),
+        )]
+    }
+
     #[test]
     fn chat_sandbox_enabled_only_for_enabled_sbx() {
         let enabled_sbx = crate::config::SandboxConfig {
@@ -240,6 +249,7 @@ mod tests {
 
     #[tokio::test]
     async fn ensure_chat_sandbox_stamps_last_used() {
+        let (_home, _dir) = crate::test_home();
         let session = "t-chat-stamp";
         let name = sbx::sandbox_name(SandboxKind::Chat, session);
         let _guard = CreatedSet::from_name(&name);
@@ -262,7 +272,15 @@ mod tests {
                 sbx::version_args(),
                 sbx::daemon_status_args(),
                 sbx::ls_args(),
-                sbx::create_args(&name, &NetworkPlan::None, "1g", 2.0),
+                sbx::create_args(
+                    &name,
+                    &NetworkPlan::None,
+                    "1g",
+                    2.0,
+                    "shell",
+                    &daemoneye_mixin(),
+                    &Default::default()
+                ),
             ],
             "preflight's two probes, then the create with the default network-none plan"
         );
@@ -562,6 +580,7 @@ mod tests {
 
     #[tokio::test]
     async fn ensure_chat_sandbox_waits_for_the_lifecycle_lock() {
+        let (_home, _dir) = crate::test_home();
         let session = "t-lifecycle-lock";
         let name = sbx::sandbox_name(SandboxKind::Chat, session);
         let _guard = CreatedSet::from_name(&name);
@@ -595,7 +614,15 @@ mod tests {
                 sbx::version_args(),
                 sbx::daemon_status_args(),
                 sbx::ls_args(),
-                sbx::create_args(&name, &NetworkPlan::None, "1g", 2.0),
+                sbx::create_args(
+                    &name,
+                    &NetworkPlan::None,
+                    "1g",
+                    2.0,
+                    "shell",
+                    &daemoneye_mixin(),
+                    &Default::default()
+                ),
             ],
             "the create ran only after the lock was dropped"
         );

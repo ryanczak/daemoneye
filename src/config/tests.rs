@@ -860,6 +860,7 @@ fn sandbox_validate_warns_and_never_panics() {
                 network: "proxy".to_string(),
                 proxy_allow: Vec::new(),
                 proxy_deny: Vec::new(),
+                ..SandboxProfile::default()
             },
         )]),
         ..SandboxConfig::default()
@@ -902,6 +903,7 @@ fn sandbox_warnings_unknown_runtime_still_checks_profiles() {
                 network: "bogus".to_string(),
                 proxy_allow: Vec::new(),
                 proxy_deny: Vec::new(),
+                ..SandboxProfile::default()
             },
         )]),
         ..SandboxConfig::default()
@@ -924,6 +926,7 @@ fn sandbox_warnings_reject_unknown_runtime() {
                 network: "proxy".to_string(),
                 proxy_allow: Vec::new(),
                 proxy_deny: Vec::new(),
+                ..SandboxProfile::default()
             },
         )]),
         ..SandboxConfig::default()
@@ -1024,6 +1027,7 @@ fn sandbox_warnings_sbx_proxy_profile_is_additive() {
                 network: "proxy".to_string(),
                 proxy_allow: Vec::new(),
                 proxy_deny: Vec::new(),
+                ..SandboxProfile::default()
             },
         )]),
         ..SandboxConfig::default()
@@ -1055,6 +1059,7 @@ fn sandbox_warnings_list_profiles_in_name_order() {
                     network: "bogus".to_string(),
                     proxy_allow: Vec::new(),
                     proxy_deny: Vec::new(),
+                    ..SandboxProfile::default()
                 },
             ),
             (
@@ -1063,6 +1068,7 @@ fn sandbox_warnings_list_profiles_in_name_order() {
                     network: "bogus".to_string(),
                     proxy_allow: Vec::new(),
                     proxy_deny: Vec::new(),
+                    ..SandboxProfile::default()
                 },
             ),
         ]),
@@ -1862,5 +1868,87 @@ fn daemon_config_loads_a_configured_tmux_session_as_ignored() {
     assert!(
         tmux_session_warning(&cfg.daemon).is_some(),
         "a loaded tmux_session produces the warning"
+    );
+}
+
+// ── Kit profiles (M45 02a) ────────────────────────────────────────────────
+
+#[test]
+fn sandbox_profile_reads_kit_mixins_and_kit_args() {
+    let toml = r#"
+[sandbox]
+enabled = true
+
+[sandbox.profile.researcher]
+kit = "argkit"
+mixins = ["./extra", "org/kit:tag"]
+
+[sandbox.profile.researcher.kit_args.argkit]
+verbose = "true"
+"#;
+    let cfg: Config = toml::from_str(toml).unwrap();
+    let profile = cfg.sandbox.profile.get("researcher").expect("profile");
+    assert_eq!(profile.kit, "argkit");
+    assert_eq!(profile.mixins, vec!["./extra", "org/kit:tag"]);
+    assert_eq!(
+        profile
+            .kit_args
+            .get("argkit")
+            .and_then(|a| a.get("verbose"))
+            .map(String::as_str),
+        Some("true")
+    );
+    let defaults = crate::config::SandboxProfile::default();
+    assert_eq!(defaults.kit, "shell");
+    assert!(defaults.mixins.is_empty());
+    assert!(defaults.kit_args.is_empty());
+}
+
+#[test]
+fn sandbox_warns_about_kit_args_for_a_kit_outside_the_profile() {
+    let mut cfg = crate::config::SandboxConfig::default();
+    let mut kit_args = std::collections::BTreeMap::new();
+    let mut args = std::collections::BTreeMap::new();
+    args.insert("nosuch".to_string(), "x".to_string());
+    kit_args.insert("nosuchkit".to_string(), args);
+    cfg.profile.insert(
+        "researcher".to_string(),
+        crate::config::SandboxProfile {
+            kit_args,
+            ..Default::default()
+        },
+    );
+    let warnings = cfg.warnings();
+    assert_eq!(
+        warnings.len(),
+        1,
+        "only the undeclared kit arg warns: {warnings:#?}"
+    );
+    assert!(
+        warnings[0].contains("nosuchkit"),
+        "the warning names the kit: {warnings:#?}"
+    );
+    assert!(
+        warnings[0].contains("profile.researcher"),
+        "the warning names the profile: {warnings:#?}"
+    );
+
+    // An arg for a kit in the composition — the daemoneye mixin — does not warn.
+    let mut declared = std::collections::BTreeMap::new();
+    declared.insert("level".to_string(), "debug".to_string());
+    let mut kit_args = std::collections::BTreeMap::new();
+    kit_args.insert("daemoneye".to_string(), declared);
+    let mut cfg = crate::config::SandboxConfig::default();
+    cfg.profile.insert(
+        "researcher".to_string(),
+        crate::config::SandboxProfile {
+            kit_args,
+            ..Default::default()
+        },
+    );
+    assert!(
+        cfg.warnings().is_empty(),
+        "a declared kit arg does not warn: {:#?}",
+        cfg.warnings()
     );
 }

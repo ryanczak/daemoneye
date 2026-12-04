@@ -44,6 +44,26 @@ impl Config {
         // User-managed top-level directories
         std::fs::create_dir_all(scripts_dir())?;
         std::fs::create_dir_all(runbooks_dir())?;
+        // The daemon's sbx kits dir. The `daemoneye` mixin is daemon-owned:
+        // ensure_dirs writes it when missing or stale, and a user customises
+        // the sandbox with their own mixin kit alongside it.
+        let kits = kits_dir();
+        std::fs::create_dir_all(&kits)?;
+        let daemoneye = kits.join("daemoneye");
+        std::fs::create_dir_all(&daemoneye)?;
+        let kit_path = daemoneye.join("kit.yaml");
+        let seeded = std::fs::read_to_string(&kit_path).unwrap_or_default();
+        if seeded != DAEMONEYE_KIT_YAML {
+            if !kit_path.exists() {
+                log::info!("seeding the daemoneye sbx mixin at {}", kit_path.display());
+            } else {
+                log::info!(
+                    "restoring the daemon-owned daemoneye sbx mixin at {}",
+                    kit_path.display()
+                );
+            }
+            std::fs::write(&kit_path, DAEMONEYE_KIT_YAML)?;
+        }
 
         let cfg_path = etc_dir().join("config.toml");
         if !cfg_path.exists() {
@@ -213,6 +233,13 @@ pub fn overwrite_sre_prompt() -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------
+// Seeded sbx kit (written to ~/.daemoneye/kits/daemoneye/kit.yaml by ensure_dirs)
+// ---------------------------------------------------------------------------
+
+/// The daemon's sbx mixin, verbatim from `assets/kits/daemoneye/kit.yaml`.
+pub const DAEMONEYE_KIT_YAML: &str = include_str!("../../assets/kits/daemoneye/kit.yaml");
+
+// ---------------------------------------------------------------------------
 // Built-in SRE prompt (also written to ~/.daemoneye/etc/prompts/sre.toml on startup)
 // ---------------------------------------------------------------------------
 
@@ -346,5 +373,39 @@ mod tests {
         assert_eq!(mode(&root.join("link.txt")) & 0o777, 0o600); // target mode
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod kit_seed_tests {
+    use super::*;
+
+    #[test]
+    fn ensure_dirs_writes_the_daemoneye_kit() {
+        // test_home holds the HOME lock and seeds the tree; hold both for
+        // the whole body.
+        let (_guard, home) = crate::test_home();
+        let path = home.path().join(".daemoneye/kits/daemoneye/kit.yaml");
+        std::fs::remove_file(&path).expect("test_home's ensure_dirs seeded the kit");
+
+        Config::ensure_dirs().expect("ensure_dirs seeds the kit");
+
+        let got = std::fs::read_to_string(&path).expect("the seeded kit.yaml");
+        assert_eq!(got, DAEMONEYE_KIT_YAML, "the file is the built-in mixin");
+    }
+
+    #[test]
+    fn ensure_dirs_restores_an_edited_daemoneye_kit() {
+        let (_guard, home) = crate::test_home();
+        let path = home.path().join(".daemoneye/kits/daemoneye/kit.yaml");
+        std::fs::write(&path, "displayName: tampered\n").expect("user edit");
+
+        Config::ensure_dirs().expect("ensure_dirs restores it");
+
+        let got = std::fs::read_to_string(&path).expect("the restored kit.yaml");
+        assert_eq!(
+            got, DAEMONEYE_KIT_YAML,
+            "the daemon-owned file is rewritten"
+        );
     }
 }

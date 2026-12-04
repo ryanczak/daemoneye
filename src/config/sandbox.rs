@@ -63,10 +63,26 @@ pub struct SandboxProfile {
     /// cover them. Deny always beats allow. Default: empty.
     #[serde(default)]
     pub proxy_deny: Vec<String>,
+    /// The sbx workload: an agent name such as "shell", or a kit reference.
+    /// Default: "shell".
+    #[serde(default = "default_sandbox_profile_kit")]
+    pub kit: String,
+    /// Extra mixin kit references this profile composes on top of the
+    /// daemon's `daemoneye` mixin. Default: empty.
+    #[serde(default)]
+    pub mixins: Vec<String>,
+    /// Kit arguments, as kit name → argument → value. In TOML:
+    /// `[sandbox.profile.<name>.kit_args.<kit>]`. Default: empty.
+    #[serde(default)]
+    pub kit_args: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
 }
 
 fn default_sandbox_profile_network() -> String {
     "none".to_string()
+}
+
+fn default_sandbox_profile_kit() -> String {
+    "shell".to_string()
 }
 
 impl Default for SandboxProfile {
@@ -75,6 +91,9 @@ impl Default for SandboxProfile {
             network: default_sandbox_profile_network(),
             proxy_allow: Vec::new(),
             proxy_deny: Vec::new(),
+            kit: default_sandbox_profile_kit(),
+            mixins: Vec::new(),
+            kit_args: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -266,9 +285,36 @@ impl SandboxConfig {
                      restrict it — use network = \"none\" for no egress"
                 ));
             }
+            let composition = profile_composition(profile);
+            for kit in profile.kit_args.keys() {
+                if !composition.contains(kit) {
+                    out.push(format!(
+                        "[sandbox] profile.{name} kit_args names kit {kit:?}, but no kit in \
+                         that profile's composition declares it — the create would be \
+                         refused"
+                    ));
+                }
+            }
         }
         out
     }
+}
+
+/// Every kit name in a profile's create composition: the `daemoneye` mixin,
+/// the profile's mixins and its workload, each named by its basename (the
+/// last path segment, without a `.zip` suffix).
+pub fn profile_composition(profile: &SandboxProfile) -> Vec<String> {
+    let mut names = vec!["daemoneye".to_string()];
+    names.extend(profile.mixins.iter().map(|m| kit_basename(m)));
+    names.push(kit_basename(&profile.kit));
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn kit_basename(reference: &str) -> String {
+    let last = reference.rsplit('/').next().unwrap_or(reference);
+    last.strip_suffix(".zip").unwrap_or(last).to_string()
 }
 
 /// Execution backend selection (`[execution]`).

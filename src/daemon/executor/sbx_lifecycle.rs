@@ -8,6 +8,23 @@
 use crate::daemon::executor::sbx::{self, NetworkPlan, SandboxKind, SbxUnavailable};
 use crate::shell::{SbxRunner, VmRun};
 
+/// Resolve a kit reference for one sbx create: a bare name (no `/`, no `:`)
+/// whose directory `<kits_dir>/<name>` exists becomes that directory's
+/// absolute path; anything else — `shell`, `./x`, `org/kit:tag`, git URLs —
+/// passes through verbatim, for sbx to interpret.
+pub fn resolve_kit_ref(name: &str, kits_dir: &std::path::Path) -> String {
+    let is_bare = !name.is_empty() && !name.contains('/') && !name.contains(':');
+    if is_bare {
+        let dir = kits_dir.join(name);
+        if let Ok(absolute) = dir.canonicalize()
+            && absolute.is_dir()
+        {
+            return absolute.to_string_lossy().into_owned();
+        }
+    }
+    name.to_string()
+}
+
 /// The rows the status section lists: the daemon's own sandboxes from an
 /// `sbx ls --json` listing, in listed order. Pure.
 pub fn sandbox_rows(listed: &[sbx::SandboxInfo]) -> Vec<crate::ipc::ContainerInfo> {
@@ -120,8 +137,13 @@ fn probe(run: &VmRun) -> sbx::Probe {
 }
 
 /// Create one sandbox for `id` of `kind`, with the named profile's network
-/// plan and the configured limits. The returned name is the only handle the
-/// caller needs.
+/// plan, kit composition and the configured limits. The returned name is the
+/// only handle the caller needs.
+///
+/// The workload, the daemon's `daemoneye` mixin and the profile's mixins are
+/// resolved against `kits_dir`: a bare name that names a directory under it
+/// becomes that directory's absolute path, anything else passes through
+/// verbatim.
 ///
 /// A half-configured sandbox is never handed back: if a per-host allow fails
 /// after create, the sandbox is torn down before the error returns.
@@ -131,11 +153,23 @@ pub async fn create_sandbox(
     profile: Option<&str>,
     kind: SandboxKind,
     id: &str,
+    kits_dir: &std::path::Path,
 ) -> anyhow::Result<String> {
     let profile = profile_for(cfg, profile);
     let plan = sbx::network_plan(&profile).map_err(anyhow::Error::msg)?;
     let name = sbx::sandbox_name(kind, id);
-    let argv = sbx::create_args(&name, &plan, &cfg.limits.memory, cfg.limits.cpus);
+    let workload = resolve_kit_ref(&profile.kit, kits_dir);
+    let mut mixins = vec![resolve_kit_ref("daemoneye", kits_dir)];
+    mixins.extend(profile.mixins.iter().map(|m| resolve_kit_ref(m, kits_dir)));
+    let argv = sbx::create_args(
+        &name,
+        &plan,
+        &cfg.limits.memory,
+        cfg.limits.cpus,
+        &workload,
+        &mixins,
+        &profile.kit_args,
+    );
     let created = run(argv).await;
     if created.code != Some(0) {
         return Err(anyhow::anyhow!(
@@ -331,7 +365,7 @@ mod tests {
         crate::config::SandboxProfile {
             network: "proxy".to_string(),
             proxy_allow: allow.iter().map(|s| s.to_string()).collect(),
-            proxy_deny: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -599,8 +633,9 @@ mod tests {
     async fn create_sandbox_runs_create_with_limits_and_no_egress() {
         let (runner, calls, _canned) = fake();
         let cfg = default_config();
+        let kits = std::path::Path::new("/nonexistent-kits");
 
-        let got = create_sandbox(&runner, &cfg, None, SandboxKind::Ghost, "r1")
+        let got = create_sandbox(&runner, &cfg, None, SandboxKind::Ghost, "r1", kits)
             .await
             .expect("the default profile is network none");
 
@@ -611,7 +646,10 @@ mod tests {
                 "de-ghost-r1",
                 &NetworkPlan::None,
                 "1g",
-                2.0
+                2.0,
+                "shell",
+                &["daemoneye".to_string()],
+                &Default::default()
             )],
             "a network-none profile needs no follow-up policy calls"
         );
@@ -621,10 +659,18 @@ mod tests {
     async fn create_sandbox_applies_each_allow_after_create() {
         let (runner, calls, _canned) = fake();
         let cfg = profiled_config("researcher", proxy_profile(&["a.example", "b.example"]));
+        let kits = std::path::Path::new("/nonexistent-kits");
 
-        let got = create_sandbox(&runner, &cfg, Some("researcher"), SandboxKind::Ghost, "r1")
-            .await
-            .expect("both allows succeed");
+        let got = create_sandbox(
+            &runner,
+            &cfg,
+            Some("researcher"),
+            SandboxKind::Ghost,
+            "r1",
+            kits,
+        )
+        .await
+        .expect("both allows succeed");
 
         assert_eq!(got, "de-ghost-r1");
         assert_eq!(
@@ -637,7 +683,10 @@ mod tests {
                         deny: Vec::new(),
                     },
                     "1g",
-                    2.0
+                    2.0,
+                    "shell",
+                    &["daemoneye".to_string()],
+                    &Default::default()
                 ),
                 sbx::policy_allow_args("de-ghost-r1", "a.example"),
                 sbx::policy_allow_args("de-ghost-r1", "b.example"),
@@ -648,12 +697,21 @@ mod tests {
 
     #[tokio::test]
     async fn create_sandbox_tears_down_when_an_allow_fails() {
+        let kits = std::path::Path::new("/nonexistent-kits");
         let (runner, calls, canned) = fake();
         canned.lock().unwrap().push(ok_run("")); // create succeeds
         canned.lock().unwrap().push(run(Some(1), "", "boom")); // the first allow fails
         let cfg = profiled_config("researcher", proxy_profile(&["a.example", "b.example"]));
 
-        let got = create_sandbox(&runner, &cfg, Some("researcher"), SandboxKind::Ghost, "r1").await;
+        let got = create_sandbox(
+            &runner,
+            &cfg,
+            Some("researcher"),
+            SandboxKind::Ghost,
+            "r1",
+            kits,
+        )
+        .await;
 
         let err = got.expect_err("a failed allow must not hand back the sandbox");
         let msg = err.to_string();
@@ -676,6 +734,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_sandbox_rejects_an_invalid_profile_without_running_sbx() {
+        let kits = std::path::Path::new("/nonexistent-kits");
         let (runner, calls, _canned) = fake();
         let cfg = profiled_config(
             "researcher",
@@ -685,7 +744,15 @@ mod tests {
             },
         );
 
-        let got = create_sandbox(&runner, &cfg, Some("researcher"), SandboxKind::Ghost, "r1").await;
+        let got = create_sandbox(
+            &runner,
+            &cfg,
+            Some("researcher"),
+            SandboxKind::Ghost,
+            "r1",
+            kits,
+        )
+        .await;
 
         assert!(got.is_err(), "an unknown network mode must be an Err");
         assert!(
@@ -696,10 +763,19 @@ mod tests {
 
     #[tokio::test]
     async fn create_sandbox_reports_a_failed_create() {
+        let kits = std::path::Path::new("/nonexistent-kits");
         let (runner, calls, canned) = fake();
         canned.lock().unwrap().push(run(Some(1), "", "boom"));
 
-        let got = create_sandbox(&runner, &default_config(), None, SandboxKind::Ghost, "r1").await;
+        let got = create_sandbox(
+            &runner,
+            &default_config(),
+            None,
+            SandboxKind::Ghost,
+            "r1",
+            kits,
+        )
+        .await;
 
         let err = got.expect_err("a failed create must be an Err");
         assert!(
@@ -997,5 +1073,197 @@ mod tests {
             "a failed listing must not fail the runtime"
         );
         assert!(report.containers.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod kit_tests {
+    use super::*;
+    use futures_util::FutureExt;
+    use std::sync::Arc;
+    use std::sync::Mutex;
+
+    type CannedRuns = Arc<Mutex<Vec<VmRun>>>;
+
+    fn fake_runner(canned: CannedRuns, calls: Arc<Mutex<Vec<Vec<String>>>>) -> SbxRunner {
+        Arc::new(move |argv: Vec<String>| {
+            calls.lock().unwrap().push(argv.clone());
+            let run = canned.lock().unwrap().remove(0);
+            async move { run }.boxed()
+        })
+    }
+
+    #[test]
+    fn resolve_kit_ref_prefers_a_directory_under_the_kits_dir() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("argkit")).expect("kit dir");
+        let got = resolve_kit_ref("argkit", dir.path());
+        assert_eq!(
+            got,
+            dir.path()
+                .join("argkit")
+                .canonicalize()
+                .unwrap()
+                .to_string_lossy(),
+            "a bare name whose directory exists resolves to the absolute path"
+        );
+    }
+
+    #[test]
+    fn resolve_kit_ref_passes_other_references_through() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for name in [
+            "shell",
+            "./x",
+            "../x",
+            "org/kit:tag",
+            "https://example.com/kit.git",
+            "argkit.zip",
+        ] {
+            assert_eq!(
+                resolve_kit_ref(name, dir.path()),
+                name,
+                "{name} is never rewritten"
+            );
+        }
+        assert_eq!(
+            resolve_kit_ref("missing", dir.path()),
+            "missing",
+            "a bare name with no directory under kits_dir passes through"
+        );
+    }
+
+    fn profiled_config(
+        name: &str,
+        profile: crate::config::SandboxProfile,
+    ) -> crate::config::SandboxConfig {
+        let mut cfg = crate::config::SandboxConfig::default();
+        cfg.profile.insert(name.to_string(), profile);
+        cfg
+    }
+
+    #[tokio::test]
+    async fn create_sandbox_passes_the_profile_kits() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("argkit")).expect("kit dir");
+        let daemoneye = dir.path().join("daemoneye");
+        std::fs::create_dir_all(&daemoneye).expect("mixin dir");
+        let mut kit_args = std::collections::BTreeMap::new();
+        let mut args = std::collections::BTreeMap::new();
+        args.insert("verbose".to_string(), "true".to_string());
+        kit_args.insert("argkit".to_string(), args);
+        let cfg = profiled_config(
+            "researcher",
+            crate::config::SandboxProfile {
+                kit: "argkit".to_string(),
+                mixins: vec!["./extra".to_string(), "daemoneye".to_string()],
+                kit_args,
+                ..Default::default()
+            },
+        );
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let canned: CannedRuns = Arc::new(Mutex::new(vec![VmRun {
+            code: Some(0),
+            stdout: String::new(),
+            stderr: String::new(),
+        }]));
+        let runner = fake_runner(canned, Arc::clone(&calls));
+
+        let got = create_sandbox(
+            &runner,
+            &cfg,
+            Some("researcher"),
+            SandboxKind::Ghost,
+            "r1",
+            dir.path(),
+        )
+        .await
+        .expect("the create succeeds");
+
+        assert_eq!(got, "de-ghost-r1");
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1, "only the create ran: {calls:?}");
+        let argv = &calls[0];
+        let kit_refs: Vec<&String> = argv
+            .iter()
+            .skip_while(|a| a.as_str() != "--kit")
+            .take_while(|a| a.as_str() != "--kit-arg")
+            .filter(|a| a.as_str() != "--kit")
+            .collect();
+        assert_eq!(
+            kit_refs,
+            vec![
+                &daemoneye
+                    .canonicalize()
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string(),
+                &"./extra".to_string(),
+            ],
+            "the resolved daemoneye mixin is first, then the profile mixins, \
+             and the duplicate daemoneye is skipped: {argv:?}"
+        );
+        assert!(
+            argv.contains(&"--kit-arg".to_string())
+                && argv.contains(&"argkit.verbose=true".to_string()),
+            "the profile's kit args are passed qualified: {argv:?}"
+        );
+        assert_eq!(
+            argv.last().unwrap(),
+            &dir.path()
+                .join("argkit")
+                .canonicalize()
+                .unwrap()
+                .to_string_lossy()
+                .to_string(),
+            "the workload is the resolved kit: {argv:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_sandbox_reports_an_undeclared_kit_arg() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut kit_args = std::collections::BTreeMap::new();
+        let mut args = std::collections::BTreeMap::new();
+        args.insert("nosuch".to_string(), "x".to_string());
+        kit_args.insert("nosuchkit".to_string(), args);
+        let cfg = profiled_config(
+            "researcher",
+            crate::config::SandboxProfile {
+                kit_args,
+                ..Default::default()
+            },
+        );
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let canned: CannedRuns = Arc::new(Mutex::new(vec![VmRun {
+            code: Some(1),
+            stdout: String::new(),
+            stderr: include_str!(
+                "../../../tests/fixtures/sbx/v0.55.0/create-undeclared-kit-arg-stderr.txt"
+            )
+            .to_string(),
+        }]));
+        let runner = fake_runner(canned, Arc::clone(&calls));
+
+        let got = create_sandbox(
+            &runner,
+            &cfg,
+            Some("researcher"),
+            SandboxKind::Ghost,
+            "r1",
+            dir.path(),
+        )
+        .await;
+
+        let err = got.expect_err("sbx refused the undeclared kit arg");
+        assert!(
+            err.to_string().contains("no kit declares this argument"),
+            "the error carries sbx's refusal: {err}"
+        );
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            1,
+            "only the create ran, and it failed: {calls:?}"
+        );
     }
 }

@@ -246,6 +246,9 @@ min_severity = "warning"
 | `sandbox.profile.<name>.network` | string | `none` / `proxy` | `none` | restart |
 | `sandbox.profile.<name>.proxy_allow` | array of strings | any | `[]` | restart |
 | `sandbox.profile.<name>.proxy_deny` | array of strings | any | `[]` | restart |
+| `sandbox.profile.<name>.kit` | string | an agent name, or a kit (a name under `~/.daemoneye/kits/`, a path, git or OCI reference) | `shell` | restart |
+| `sandbox.profile.<name>.mixins` | array of strings | kit references, added after the daemon's `daemoneye` mixin | `[]` | restart |
+| `sandbox.profile.<name>.kit_args` | table of tables | `kit_args.<kit>.<arg> = "<value>"`, passed as `--kit-arg <kit>.<arg>=<value>`; a kit outside the profile's composition warns | `{}` | restart |
 | `sandbox.ghost_defaults.destroy_on_exit` | boolean | true/false | true | restart |
 | `sandbox.ghost_defaults.mount_scripts` | string | `ro` (docker-only: no effect) | `ro` | restart |
 

@@ -12,7 +12,7 @@ use tokio::sync::broadcast;
 
 use crate::shell::host::ShellBackend;
 use crate::shell::proto::{ShellResponse, ShellSignal, ShellState};
-use crate::shell::sbx::{SbxTarget, VmOp, parse_vm_find, vm_op_outcome, vm_signal_args};
+use crate::shell::sbx::{self, SbxTarget, VmOp, parse_vm_find, vm_op_outcome, vm_signal_args};
 
 /// The result of one `sbx` invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,13 +181,15 @@ impl<B: ShellBackend> ShellBackend for SbxBackend<B> {
     }
 }
 
-/// `program <args>` with a 10 s bound: a spawn error or the timeout yields a
-/// `VmRun` with `code: None` and the problem on stderr, which
-/// `vm_op_outcome` maps to `Failed`.
+/// `program <args>` with a per-command bound from [`sbx::command_timeout`] —
+/// 600 s for a create (a cold kit pull takes minutes), 10 s for everything
+/// else. A spawn error or the timeout yields a `VmRun` with `code: None` and
+/// the problem on stderr, which `vm_op_outcome` maps to `Failed`.
 pub fn real_runner(program: String) -> SbxRunner {
     Arc::new(move |args: Vec<String>| {
         let program = program.clone();
         async move {
+            let bound = sbx::command_timeout(&args);
             let mut cmd = tokio::process::Command::new(&program);
             cmd.args(&args)
                 .stdin(std::process::Stdio::null())
@@ -204,12 +206,7 @@ pub fn real_runner(program: String) -> SbxRunner {
                     };
                 }
             };
-            let output = match tokio::time::timeout(
-                std::time::Duration::from_secs(10),
-                child.wait_with_output(),
-            )
-            .await
-            {
+            let output = match tokio::time::timeout(bound, child.wait_with_output()).await {
                 Ok(Ok(output)) => output,
                 Ok(Err(e)) => {
                     return VmRun {
@@ -219,10 +216,11 @@ pub fn real_runner(program: String) -> SbxRunner {
                     };
                 }
                 Err(_) => {
+                    let secs = bound.as_secs();
                     return VmRun {
                         code: None,
                         stdout: String::new(),
-                        stderr: format!("{program} did not answer within 10 s"),
+                        stderr: format!("{program} did not answer within {secs} s"),
                     };
                 }
             };

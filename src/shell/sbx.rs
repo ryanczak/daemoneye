@@ -97,10 +97,20 @@ fn cpus_arg(cpus: f64) -> String {
     n.to_string()
 }
 
-/// Argv for `sbx create` — everything before the positional `shell`, which is
-/// always the last element. Allow hosts are handled by later
-/// `policy_allow_args` calls, not by create flags.
-pub fn create_args(name: &str, plan: &NetworkPlan, memory: &str, cpus: f64) -> Vec<String> {
+/// Argv for `sbx create` — the flags, then the `--kit` mixins, then the
+/// `--kit-arg` pairs, then the network flags, and the workload last (it is
+/// the positional argument). The daemon's `daemoneye` mixin is always first;
+/// a profile mixin that resolves to the same reference is skipped. Allow
+/// hosts are handled by later `policy_allow_args` calls, not by create flags.
+pub fn create_args(
+    name: &str,
+    plan: &NetworkPlan,
+    memory: &str,
+    cpus: f64,
+    workload: &str,
+    mixins: &[String],
+    kit_args: &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+) -> Vec<String> {
     let mut argv = vec![
         "create".to_string(),
         "--name".to_string(),
@@ -115,6 +125,23 @@ pub fn create_args(name: &str, plan: &NetworkPlan, memory: &str, cpus: f64) -> V
         "--cpus".to_string(),
         cpus_arg(cpus),
     ];
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for reference in mixins {
+        if !seen.insert(reference.as_str()) {
+            continue;
+        }
+        argv.push("--kit".to_string());
+        argv.push(reference.clone());
+    }
+    let mut pairs: Vec<(&String, &String, &String)> = kit_args
+        .iter()
+        .flat_map(|(kit, args)| args.iter().map(move |(arg, value)| (kit, arg, value)))
+        .collect();
+    pairs.sort();
+    for (kit, arg, value) in pairs {
+        argv.push("--kit-arg".to_string());
+        argv.push(format!("{kit}.{arg}={value}"));
+    }
     match plan {
         NetworkPlan::None => {
             argv.push("--deny-network".to_string());
@@ -127,8 +154,19 @@ pub fn create_args(name: &str, plan: &NetworkPlan, memory: &str, cpus: f64) -> V
             }
         }
     }
-    argv.push("shell".to_string());
+    argv.push(workload.to_string());
     argv
+}
+
+/// The per-command bound `real_runner` gives one `sbx` invocation. A create
+/// can pull a cold kit, which takes minutes; every other command is a
+/// quick probe or exec.
+pub fn command_timeout(args: &[String]) -> std::time::Duration {
+    if args.first().map(String::as_str) == Some("create") {
+        std::time::Duration::from_secs(600)
+    } else {
+        std::time::Duration::from_secs(10)
+    }
 }
 
 /// Argv to allow `host` egress for one sandbox, after create.
@@ -361,22 +399,9 @@ pub fn staged_script_command(script_name: &str, args_tail: &str) -> String {
     format!("{STAGED_SCRIPTS_DIR}/{script_name}{args_tail}")
 }
 
-/// Argv to create [`STAGED_SCRIPTS_DIR`] in the sandbox as `root`, then hand
-/// it to the sandbox's `agent` user (the default user of an `sbx exec`).
-pub fn stage_prep_args(sandbox: &str) -> Vec<String> {
-    vec![
-        "exec".to_string(),
-        "-u".to_string(),
-        "root".to_string(),
-        sandbox.to_string(),
-        "sh".to_string(),
-        "-c".to_string(),
-        format!("mkdir -p {STAGED_SCRIPTS_DIR} && chown agent:agent {STAGED_SCRIPTS_DIR}"),
-    ]
-}
-
 /// Argv to copy the host script into the sandbox at
-/// `<sandbox>:[STAGED_SCRIPTS_DIR]/<name>`.
+/// `<sandbox>:[STAGED_SCRIPTS_DIR]/<name>`. The directory exists already:
+/// the daemon's `daemoneye` mixin creates it at create time.
 pub fn stage_cp_args(host_path: &str, sandbox: &str, script_name: &str) -> Vec<String> {
     vec![
         "cp".to_string(),

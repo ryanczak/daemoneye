@@ -1762,7 +1762,11 @@ fn analysis_notice_splits_the_response() {
 /// `handle_client`.
 #[tokio::test]
 async fn alert_list_request_returns_the_snapshot() {
+    // The guard restores HOME on drop; seed a temporary tree, never the
+    // operator's real ~/.daemoneye.
     let _lock = daemoneye::test_home_guard();
+    let home = tempfile::tempdir().expect("tempdir");
+    unsafe { std::env::set_var("HOME", home.path()) };
     daemoneye::config::Config::ensure_dirs().ok();
 
     let state = attach_state(daemoneye::daemon::session::SessionStore::new());

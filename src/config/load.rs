@@ -348,6 +348,11 @@ pub fn runbooks_dir() -> PathBuf {
     config_dir().join("runbooks")
 }
 
+/// Return the path to the sbx kits directory: `~/.daemoneye/kits/`.
+pub fn kits_dir() -> PathBuf {
+    config_dir().join("kits")
+}
+
 /// Load a named prompt from ~/.daemoneye/prompts/<name>.toml.
 /// Falls back to the built-in SRE prompt for "sre", then to the minimal default.
 pub fn load_named_prompt(name: &str) -> PromptDef {

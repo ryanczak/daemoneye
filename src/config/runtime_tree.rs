@@ -205,6 +205,22 @@ pub static RUNTIME_TREE: TreeNode = TreeNode {
             children: &[],
         },
         TreeNode {
+            name: "kits/",
+            note: Some("sbx kits a sandbox profile can name, one directory each"),
+            blank_before: false,
+            children: &[TreeNode {
+                name: "daemoneye/",
+                note: None,
+                blank_before: false,
+                children: &[TreeNode {
+                    name: "kit.yaml",
+                    note: Some("the daemon's own mixin; restored at every start"),
+                    blank_before: false,
+                    children: &[],
+                }],
+            }],
+        },
+        TreeNode {
             name: "memory/",
             note: None,
             blank_before: true,

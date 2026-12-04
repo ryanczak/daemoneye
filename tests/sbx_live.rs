@@ -25,6 +25,23 @@ use daemoneye::shell::sbx::{self, staged_script_command};
 use daemoneye::shell::{SbxRunner, VmRun, which_sbx};
 use futures_util::FutureExt;
 
+/// A temp kits dir holding only the compiled-in `daemoneye` mixin, written
+/// from `DAEMONEYE_KIT_YAML`. Its path is the `kits_dir` the live
+/// `create_sandbox` resolves the profile's kits against.
+fn live_kits_dir() -> tempfile::TempDir {
+    let dir = tempfile::Builder::new()
+        .prefix("de-kits-")
+        .tempdir()
+        .expect("kits dir");
+    std::fs::create_dir_all(dir.path().join("daemoneye")).expect("kits dir");
+    std::fs::write(
+        dir.path().join("daemoneye/kit.yaml"),
+        daemoneye::config::DAEMONEYE_KIT_YAML,
+    )
+    .expect("write the daemoneye kit.yaml");
+    dir
+}
+
 /// `sbx` calls are slow (a create is seconds; a cold pull, minutes), while
 /// the production runner bounds every call at 10 s. The live test wraps the
 /// same production spawn logic with the 300 s bound the phase doc requires.
@@ -183,11 +200,20 @@ async fn sbx_contract_holds_on_the_installed_sbx() {
             network: "proxy".to_string(),
             proxy_allow: Vec::new(),
             proxy_deny: vec!["example.org".to_string()],
+            ..SandboxProfile::default()
         },
     );
-    let name = create_sandbox(&run, &cfg, Some("live"), SandboxKind::Ghost, &id)
-        .await
-        .unwrap_or_else(|e| panic!("create_sandbox failed: {e}"));
+    let kits_dir = live_kits_dir();
+    let name = create_sandbox(
+        &run,
+        &cfg,
+        Some("live"),
+        SandboxKind::Ghost,
+        &id,
+        kits_dir.path(),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("create_sandbox failed: {e}"));
     let mut guard = SandboxGuard::new(&sbx, &name);
 
     // 2.3 `ls --json` lists the sandbox, running.
@@ -201,6 +227,22 @@ async fn sbx_contract_holds_on_the_installed_sbx() {
     assert_eq!(
         row.status, "running",
         "the freshly created sandbox must be running: {row:?}"
+    );
+
+    // 2.3b the daemoneye mixin's install hook made /de/scripts, owned by agent.
+    let stat = run(sbx::exec_args(&name, &["stat", "-c", "%U", "/de/scripts"])).await;
+    assert_eq!(
+        stat.code,
+        Some(0),
+        "stat on /de/scripts must succeed: {} / {}",
+        stat.stdout,
+        stat.stderr
+    );
+    assert_eq!(
+        stat.stdout.trim(),
+        "agent",
+        "/de/scripts must be owned by agent: {:?}",
+        stat.stdout
     );
 
     // 2.4 stage_script stages a temp script that prints `staged-ok`.

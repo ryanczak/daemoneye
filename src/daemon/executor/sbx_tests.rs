@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::SandboxProfile;
+use crate::shell::sbx;
 
 const RUNNING_JSON: &str =
     include_str!("../../../tests/fixtures/sbx/v0.54.1/daemon-status-running.json");
@@ -35,18 +36,6 @@ fn staged_script_command_points_at_the_sandbox_copy() {
 
 #[test]
 fn stage_args_match_the_measured_shapes() {
-    assert_eq!(
-        stage_prep_args("de-ghost-r1"),
-        vec![
-            "exec".to_string(),
-            "-u".to_string(),
-            "root".to_string(),
-            "de-ghost-r1".to_string(),
-            "sh".to_string(),
-            "-c".to_string(),
-            "mkdir -p /de/scripts && chown agent:agent /de/scripts".to_string(),
-        ]
-    );
     assert_eq!(
         stage_cp_args("/h/s.sh", "de-ghost-r1", "s.sh"),
         vec![
@@ -138,6 +127,7 @@ fn profile(network: &str, allow: &[&str], deny: &[&str]) -> SandboxProfile {
         network: network.to_string(),
         proxy_allow: allow.iter().map(|s| s.to_string()).collect(),
         proxy_deny: deny.iter().map(|s| s.to_string()).collect(),
+        ..SandboxProfile::default()
     }
 }
 
@@ -219,7 +209,15 @@ fn network_plan_rejects_unknown_modes() {
 #[test]
 fn create_args_none_denies_everything() {
     assert_eq!(
-        create_args("de-ghost-r1", &NetworkPlan::None, "1g", 2.0),
+        create_args(
+            "de-ghost-r1",
+            &NetworkPlan::None,
+            "1g",
+            2.0,
+            "shell",
+            &["daemoneye".to_string()],
+            &Default::default()
+        ),
         vec![
             "create",
             "--name",
@@ -231,6 +229,8 @@ fn create_args_none_denies_everything() {
             "1g",
             "--cpus",
             "2",
+            "--kit",
+            "daemoneye",
             "--deny-network",
             "**",
             "shell",
@@ -244,7 +244,15 @@ fn create_args_proxy_lists_each_deny_and_no_allow() {
         allow: vec!["a.example".to_string(), "b.example".to_string()],
         deny: vec!["a.example".to_string(), "b.example".to_string()],
     };
-    let argv = create_args("n", &plan, "1g", 2.0);
+    let argv = create_args(
+        "n",
+        &plan,
+        "1g",
+        2.0,
+        "shell",
+        &["daemoneye".to_string()],
+        &Default::default(),
+    );
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
     assert_eq!(
         refs,
@@ -259,6 +267,8 @@ fn create_args_proxy_lists_each_deny_and_no_allow() {
             "1g",
             "--cpus",
             "2",
+            "--kit",
+            "daemoneye",
             "--deny-network",
             "a.example",
             "--deny-network",
@@ -274,7 +284,15 @@ fn create_args_proxy_with_no_deny_has_no_deny_flag() {
         allow: vec!["a.example".to_string()],
         deny: vec![],
     };
-    let argv = create_args("n", &plan, "1g", 2.0);
+    let argv = create_args(
+        "n",
+        &plan,
+        "1g",
+        2.0,
+        "shell",
+        &["daemoneye".to_string()],
+        &Default::default(),
+    );
     assert!(!argv.iter().any(|a| a == "--deny-network"));
 }
 
@@ -288,7 +306,15 @@ fn create_args_always_pulls_missing_and_ends_with_shell() {
         },
     ];
     for plan in &plans {
-        let argv = create_args("n", plan, "2g", 4.0);
+        let argv = create_args(
+            "n",
+            plan,
+            "2g",
+            4.0,
+            "shell",
+            &["daemoneye".to_string()],
+            &Default::default(),
+        );
         assert_eq!(argv.last().unwrap(), "shell");
         let i = argv.iter().position(|a| a == "--pull").unwrap();
         assert_eq!(argv[i + 1], "missing");
@@ -306,7 +332,15 @@ fn create_args_renders_cpus_as_an_integer() {
         (f64::NAN, "1"),
         (f64::INFINITY, "1"),
     ] {
-        let argv = create_args("n", &plan, "1g", cpus);
+        let argv = create_args(
+            "n",
+            &plan,
+            "1g",
+            cpus,
+            "shell",
+            &["daemoneye".to_string()],
+            &Default::default(),
+        );
         let i = argv.iter().position(|a| a == "--cpus").unwrap();
         assert_eq!(argv[i + 1], expected, "cpus {cpus}");
         assert!(!argv[i + 1].contains('.'), "cpus {cpus} has a decimal");
@@ -314,8 +348,124 @@ fn create_args_renders_cpus_as_an_integer() {
 }
 
 #[test]
+fn create_args_puts_the_daemoneye_mixin_first_and_the_workload_last() {
+    let argv = create_args(
+        "de-ghost-r1",
+        &NetworkPlan::None,
+        "1g",
+        2.0,
+        "shell",
+        &[
+            "/tmp/kits/daemoneye".to_string(),
+            "./extra".to_string(),
+            "/tmp/kits/daemoneye".to_string(),
+        ],
+        &Default::default(),
+    );
+    let kit_at: Vec<usize> = argv
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.as_str() == "--kit")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(
+        kit_at,
+        vec![10, 12],
+        "two --kit flags, after the base flags: {argv:?}"
+    );
+    assert_eq!(argv[11], "/tmp/kits/daemoneye", "daemoneye first: {argv:?}");
+    assert_eq!(argv[13], "./extra", "the profile mixin second: {argv:?}");
+    assert_eq!(
+        argv.last().unwrap(),
+        "shell",
+        "the workload is the last positional: {argv:?}"
+    );
+    assert_eq!(
+        argv.iter()
+            .filter(|a| a.as_str() == "/tmp/kits/daemoneye")
+            .count(),
+        1,
+        "a mixin that repeats the daemoneye reference is passed once: {argv:?}"
+    );
+}
+
+#[test]
+fn create_args_qualifies_kit_args_by_kit_name() {
+    let mut args = std::collections::BTreeMap::new();
+    let mut argkit = std::collections::BTreeMap::new();
+    argkit.insert("verbose".to_string(), "true".to_string());
+    args.insert("argkit".to_string(), argkit);
+    let mut daemoneye = std::collections::BTreeMap::new();
+    daemoneye.insert("level".to_string(), "debug".to_string());
+    args.insert("daemoneye".to_string(), daemoneye);
+    let argv = create_args(
+        "n",
+        &NetworkPlan::None,
+        "1g",
+        2.0,
+        "shell",
+        &["/tmp/kits/daemoneye".to_string()],
+        &args,
+    );
+    let qualified: Vec<&String> = argv
+        .iter()
+        .skip_while(|a| a.as_str() != "--kit-arg")
+        .collect();
+    assert_eq!(
+        qualified,
+        vec![
+            &"--kit-arg".to_string(),
+            &"argkit.verbose=true".to_string(),
+            &"--kit-arg".to_string(),
+            &"daemoneye.level=debug".to_string(),
+            &"--deny-network".to_string(),
+            &"**".to_string(),
+            &"shell".to_string(),
+        ],
+        "each argument is <kit>.<arg>=<value>, sorted by kit then argument: {argv:?}"
+    );
+    let workload = argv.last().unwrap();
+    assert_eq!(
+        workload, "shell",
+        "kit args come before the workload: {argv:?}"
+    );
+    assert!(
+        argv.iter().position(|a| a == "--deny-network").unwrap()
+            > argv.iter().position(|a| a == "--kit-arg").unwrap(),
+        "network flags come after the kit args: {argv:?}"
+    );
+}
+
+#[test]
+fn command_timeout_gives_create_ten_minutes_and_the_rest_ten_seconds() {
+    assert_eq!(
+        sbx::command_timeout(&["create".to_string(), "--name".to_string(), "x".to_string()]),
+        std::time::Duration::from_secs(600),
+        "a create may pull a cold kit, which takes minutes"
+    );
+    assert_eq!(
+        sbx::command_timeout(&["exec".to_string(), "de-x".to_string(), "sh".to_string()]),
+        std::time::Duration::from_secs(10),
+        "every other command keeps the 10 s bound"
+    );
+    assert_eq!(
+        sbx::command_timeout(&[]),
+        std::time::Duration::from_secs(10),
+        "an empty argv is not a create"
+    );
+}
+
+#[test]
 fn create_args_suppress_progress_without_q() {
-    let argv = create_args("n", &NetworkPlan::None, "1g", 2.0);
+    let argv = create_args(
+        "n",
+        &NetworkPlan::None,
+        "1g",
+        2.0,
+        "shell",
+        &["daemoneye".to_string()],
+        &Default::default(),
+    );
     assert!(
         argv.contains(&"--no-progress".to_string()),
         "v0.54.1's create suppresses progress with --no-progress: {argv:?}"

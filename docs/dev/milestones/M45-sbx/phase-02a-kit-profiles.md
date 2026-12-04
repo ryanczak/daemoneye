@@ -1,7 +1,7 @@
 # Phase 02a — kit-profiles: sandbox profiles name their kits
 
 **Milestone:** M45 — sbx support
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-03
 **Depends on:** phase 01c (done)
 **Estimated diff:** about +350 lines
@@ -256,3 +256,114 @@ Breaking the phase into these tasks, worked in the "How to work" order:
 8. Mutation check on `create_args`, grep checks, four gates, evidence entry.
 
 **Executor:** started; status flipped to `in-progress` (phase doc + README row).
+
+**Executor:** hard_fail after 267 turns (`NoProgressStall`, 60 consecutive
+read-only turns) with most of the phase written; the working tree was left
+uncommitted. Run `2078aff9-cc69-4a2a-9b9d-0e1583335ef4`.
+
+### Update — 2026-12-03 (takeover)
+
+The architect took the phase over (assist 1 of 3). What the executor left
+done: the profile fields and their warning, `create_args` with the kit
+flags, `command_timeout` and `real_runner`, `resolve_kit_ref`, the
+`kits_dir` threading, the seeded asset and `ensure_dirs`, the `stage_script`
+change, the live test's `stat` step, and the named tests. What the takeover
+fixed or added:
+
+- **The two seeding tests deadlocked by design.** They `mem::forget` the
+  `TestHomeGuard`, which holds `TEST_HOME_LOCK` forever: the second test to
+  take it never returns. Each now holds `crate::test_home()` for its body.
+- **Seven ghost/chat sandbox tests read the real HOME.** `ensure_sandbox`
+  resolves `daemoneye` against `config::kits_dir()`, and these tests ran
+  without a temporary HOME, so they expected `"daemoneye"` but saw
+  `/home/matt/.daemoneye/kits/daemoneye`. Each now takes `test_home()`
+  and expects `resolve_kit_ref("daemoneye", &kits_dir())`.
+- **A real-HOME writer outside the file list.**
+  `tests/integration.rs::alert_list_request_returns_the_snapshot` took the
+  HOME lock but ran `Config::ensure_dirs` on the real HOME. That was a
+  no-op until this phase; now it seeds `~/.daemoneye/kits/`. Found by
+  bisecting after the real `kits/` reappeared; it now sets a temporary
+  HOME. The stray `kits/` the executor's runs left (identical to the
+  asset) was moved out of the real HOME.
+- **Gates the executor never reached:** five clippy `needless_borrow`s;
+  `runtime_tree.rs` and `assets/memory/knowledge/agent-runtime-layout.md`
+  gain `kits/daemoneye/kit.yaml` (`every_policy_path_appears_in_tree`);
+  `assets/memory/knowledge/config-reference.md` gains the three key rows
+  (`config_reference_documents_every_config_field`); the asset-walk pin in
+  `tests/doc_truth.rs` goes 15 → 16 for the new asset.
+- **Behaviour 9:** `assets/etc/config.toml`'s researcher profile comment
+  gains `kit`, `mixins` and `kit_args`.
+- The live test's kits dir is now a `tempfile::TempDir`, removed on drop.
+
+Files beyond the closed list, each for a gate above: `src/config/runtime_tree.rs`,
+`assets/memory/knowledge/agent-runtime-layout.md`,
+`assets/memory/knowledge/config-reference.md`, `tests/doc_truth.rs`,
+`tests/integration.rs`.
+
+### Update — 2026-12-03 (evidence)
+
+Acceptance greps:
+
+```
+$ grep -rn 'stage_prep_args\|"-u"' src/shell/sbx.rs src/daemon/executor
+(no output, exit 1)
+$ grep -n '"shell".to_string()' src/shell/sbx.rs
+(no output, exit 1)
+$ cmp assets/kits/daemoneye/kit.yaml tests/fixtures/sbx/v0.55.0/kits/daemoneye/kit.yaml
+(exit 0)
+```
+
+Mutation (`create_args` pushes the workload before the `--kit` flags), then
+restored:
+
+```
+thread 'daemon::executor::sbx::tests::create_args_puts_the_daemoneye_mixin_first_and_the_workload_last' panicked at src/daemon/executor/sbx_tests.rs:371:5:
+assertion `left == right` failed: two --kit flags, after the base flags: ["create", "--name", "de-ghost-r1", "--no-progress", "--pull", "missing", "--memory", "1g", "--cpus", "2", "shell", "--kit", "/tmp/kits/daemoneye", "--kit", "./extra", "--deny-network", "**"]
+  left: [11, 13]
+ right: [10, 12]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3410 filtered out
+```
+
+After the restore: `test result: ok. 1 passed`.
+
+Live run (daemon `stopped` before; `sbx daemon start --detach`, run, `sbx daemon stop`):
+
+```
+sbx version: v0.55.0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.33s
+$ sbx ls --json
+[]
+$ sbx daemon status --json
+{
+  "status": "stopped",
+  "socket": "/home/matt/.local/state/sandboxes/sandboxes/sandboxd/sandboxd.sock"
+}
+```
+
+Gates, on the final tree:
+
+```
+$ cargo fmt --all -- --check
+(exit 0)
+$ cargo build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.74s
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.52s
+$ cargo test 2>&1 | grep -E '^test result:|^failures:|^    [a-z_:]+$|panicked'
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3401 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 144.60s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.52s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.49s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.72s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.91s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+**Architect:** done (takeover).

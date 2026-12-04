@@ -4,9 +4,7 @@
 //! The created-sandbox set is process-wide, so one ghost run creates at most
 //! one sandbox however many turns and commands it has.
 
-use crate::daemon::executor::sbx::{
-    SandboxKind, script_name_is_safe, stage_cp_args, stage_prep_args,
-};
+use crate::daemon::executor::sbx::{SandboxKind, script_name_is_safe, stage_cp_args};
 use crate::shell::{Owner, SbxRunner, ShellRegistry};
 use crate::util::UnpoisonExt;
 
@@ -75,7 +73,15 @@ pub async fn ensure_sandbox(
     if let Err(r) = crate::daemon::executor::sbx_lifecycle::preflight(run).await {
         return Err(crate::daemon::executor::sbx::describe_unavailable(&r));
     }
-    match crate::daemon::executor::sbx_lifecycle::create_sandbox(run, cfg, profile, kind, id).await
+    match crate::daemon::executor::sbx_lifecycle::create_sandbox(
+        run,
+        cfg,
+        profile,
+        kind,
+        id,
+        &crate::config::kits_dir(),
+    )
+    .await
     {
         Ok(_) => {
             sandboxes
@@ -191,7 +197,9 @@ where
 
 /// Copy the approved script `name` into `sandbox` at [`sbx::STAGED_SCRIPTS_DIR`],
 /// every time it is invoked: the agent can overwrite its copy, so the
-/// operator's version is re-staged per command. Fails closed: `Err` is an
+/// operator's version is re-staged per command. The target directory exists
+/// before the copy — the daemon's `daemoneye` mixin creates `/de/scripts` at
+/// create time — so staging is one `cp`. Fails closed: `Err` is an
 /// operator-facing reason, and the caller must not run the command.
 pub async fn stage_script(
     run: &crate::shell::SbxRunner,
@@ -204,17 +212,12 @@ pub async fn stage_script(
             "sandbox staging failed for `{name}`: `{name}` is not a stageable script name"
         ));
     }
-    for args in [
-        stage_prep_args(sandbox),
-        stage_cp_args(host_path, sandbox, name),
-    ] {
-        let out = run(args).await;
-        if out.code != Some(0) {
-            return Err(format!(
-                "sandbox staging failed for `{name}`: {}",
-                out.stderr.trim()
-            ));
-        }
+    let out = run(stage_cp_args(host_path, sandbox, name)).await;
+    if out.code != Some(0) {
+        return Err(format!(
+            "sandbox staging failed for `{name}`: {}",
+            out.stderr.trim()
+        ));
     }
     Ok(())
 }
@@ -391,6 +394,15 @@ mod tests {
     use crate::daemon::executor::sbx_lifecycle::{Teardown, profile_for};
     use crate::shell::shell_for_owner_in_sandbox;
 
+    /// The `daemoneye` mixin reference `create_sandbox` passes: the seeded
+    /// kit under the test's temporary HOME (take `test_home` first).
+    fn daemoneye_mixin() -> Vec<String> {
+        vec![crate::daemon::executor::sbx_lifecycle::resolve_kit_ref(
+            "daemoneye",
+            &crate::config::kits_dir(),
+        )]
+    }
+
     #[test]
     fn ghost_sandbox_pty_only_for_a_local_sbx_ghost() {
         assert!(
@@ -421,6 +433,7 @@ mod tests {
 
     #[tokio::test]
     async fn ensure_ghost_sandbox_creates_once() {
+        let (_home, _dir) = crate::test_home();
         let session = "t-ensure-1";
         let name = sbx::sandbox_name(SandboxKind::Ghost, session);
         let _guard = CreatedSet::from_name(&name);
@@ -439,7 +452,15 @@ mod tests {
                 sbx::version_args(),
                 sbx::daemon_status_args(),
                 sbx::ls_args(),
-                sbx::create_args(&name, &NetworkPlan::None, "1g", 2.0),
+                sbx::create_args(
+                    &name,
+                    &NetworkPlan::None,
+                    "1g",
+                    2.0,
+                    "shell",
+                    &daemoneye_mixin(),
+                    &Default::default()
+                ),
             ],
             "preflight's three probes, then the create"
         );
@@ -554,6 +575,7 @@ mod tests {
 
     #[tokio::test]
     async fn ensure_ghost_sandbox_uses_the_agent_profile() {
+        let (_home, _dir) = crate::test_home();
         let session = "t-ensure-5";
         let name = sbx::sandbox_name(SandboxKind::Ghost, session);
         let _guard = CreatedSet::from_name(&name);
@@ -566,6 +588,7 @@ mod tests {
                 network: "proxy".to_string(),
                 proxy_allow: vec!["a.example".to_string()],
                 proxy_deny: Vec::new(),
+                ..Default::default()
             },
         );
 
@@ -595,7 +618,10 @@ mod tests {
                         deny: Vec::new(),
                     },
                     "1g",
-                    2.0
+                    2.0,
+                    "shell",
+                    &daemoneye_mixin(),
+                    &Default::default()
                 ),
                 sbx::policy_allow_args(&name, "a.example"),
             ],
@@ -611,6 +637,7 @@ mod tests {
 
     #[tokio::test]
     async fn teardown_ghost_sandbox_forgets_the_sandbox() {
+        let (_home, _dir) = crate::test_home();
         let session = "t-teardown-1";
         let name = sbx::sandbox_name(SandboxKind::Ghost, session);
         let _guard = CreatedSet::from_name(&name);
@@ -655,7 +682,15 @@ mod tests {
                 sbx::version_args(),
                 sbx::daemon_status_args(),
                 sbx::ls_args(),
-                sbx::create_args(&name, &NetworkPlan::None, "1g", 2.0),
+                sbx::create_args(
+                    &name,
+                    &NetworkPlan::None,
+                    "1g",
+                    2.0,
+                    "shell",
+                    &daemoneye_mixin(),
+                    &Default::default()
+                ),
             ],
             "the next command must re-run preflight and create, not reuse a torn-down sandbox"
         );
@@ -790,18 +825,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stage_script_preps_then_copies() {
+    async fn stage_script_copies_without_a_root_exec() {
         let (runner, calls, _canned) = fake();
         stage_script(&runner, "de-ghost-t", "s.sh", "/h/s.sh")
             .await
-            .expect("both runs exited 0");
+            .expect("the copy exited 0");
         let calls = calls.lock().unwrap();
-        assert_eq!(calls.len(), 2, "prep, then the copy: {calls:?}");
-        assert_eq!(calls[0], stage_prep_args("de-ghost-t"), "{calls:?}");
         assert_eq!(
-            calls[1],
+            calls.len(),
+            1,
+            "exactly one call: the copy; the mixin made the directory: {calls:?}"
+        );
+        assert_eq!(
+            calls[0],
             stage_cp_args("/h/s.sh", "de-ghost-t", "s.sh"),
-            "{calls:?}"
+            "the single call must be a cp: {calls:?}"
+        );
+        assert!(
+            calls[0].first().map(String::as_str) == Some("cp"),
+            "no root exec may remain: {calls:?}"
         );
     }
 
@@ -825,7 +867,6 @@ mod tests {
     #[tokio::test]
     async fn stage_script_fails_closed_on_a_failed_copy() {
         let (runner, calls, canned) = fake();
-        canned.lock().unwrap().push(run(Some(0), "", ""));
         canned.lock().unwrap().push(run(
             Some(1),
             "",
@@ -840,7 +881,7 @@ mod tests {
         );
         assert!(err.contains("no such file"), "got: {err}");
         let calls = calls.lock().unwrap();
-        assert_eq!(calls.len(), 2, "prep ran, then the failed copy: {calls:?}");
+        assert_eq!(calls.len(), 1, "the single failed cp: {calls:?}");
     }
 
     #[test]
@@ -881,6 +922,7 @@ mod tests {
 
     #[tokio::test]
     async fn ensure_sandbox_creates_on_the_captured_outputs() {
+        let (_home, _dir) = crate::test_home();
         let session = "t-ensure-captured";
         let name = sbx::sandbox_name(SandboxKind::Ghost, session);
         let _guard = CreatedSet::from_name(&name);
@@ -900,7 +942,15 @@ mod tests {
         .await;
 
         assert_eq!(got, Ok(name.clone()));
-        let argv = sbx::create_args(&name, &NetworkPlan::None, "1g", 2.0);
+        let argv = sbx::create_args(
+            &name,
+            &NetworkPlan::None,
+            "1g",
+            2.0,
+            "shell",
+            &daemoneye_mixin(),
+            &Default::default(),
+        );
         assert!(
             argv.contains(&"--no-progress".to_string()),
             "the create carries --no-progress: {argv:?}"
@@ -920,6 +970,7 @@ mod tests {
 
     #[tokio::test]
     async fn ensure_sandbox_names_the_chat_sandbox_by_kind() {
+        let (_home, _dir) = crate::test_home();
         let name = sbx::sandbox_name(SandboxKind::Chat, "t-chat-kind");
         let _guard = CreatedSet::from_name(&name);
         let (runner, calls, canned) = fake();
@@ -952,7 +1003,15 @@ mod tests {
                 sbx::version_args(),
                 sbx::daemon_status_args(),
                 sbx::ls_args(),
-                sbx::create_args(&name, &NetworkPlan::None, "1g", 2.0),
+                sbx::create_args(
+                    &name,
+                    &NetworkPlan::None,
+                    "1g",
+                    2.0,
+                    "shell",
+                    &daemoneye_mixin(),
+                    &Default::default()
+                ),
             ],
             "the chat kind runs the same preflight-then-create sequence"
         );
@@ -982,22 +1041,5 @@ mod tests {
             !created().lock().unwrap_or_log().contains(&name),
             "the name is forgotten before the rm runs, so a concurrent ensure              can never answer from the created set"
         );
-    }
-
-    #[tokio::test]
-    async fn stage_script_fails_closed_on_a_failed_prep() {
-        let (runner, calls, canned) = fake();
-        canned.lock().unwrap().push(run(Some(1), "", "mkdir: oops"));
-        let err = stage_script(&runner, "de-ghost-t", "s.sh", "/h/s.sh")
-            .await
-            .expect_err("the prep failed");
-        assert!(
-            err.starts_with("sandbox staging failed for `s.sh`: "),
-            "got: {err}"
-        );
-        assert!(err.contains("mkdir: oops"), "got: {err}");
-        let calls = calls.lock().unwrap();
-        assert_eq!(calls.len(), 1, "no cp call after a failed prep: {calls:?}");
-        assert_eq!(calls[0], stage_prep_args("de-ghost-t"), "{calls:?}");
     }
 }

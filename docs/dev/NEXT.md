@@ -10,9 +10,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 02a, kit-profiles
-([`phase-02a-kit-profiles.md`](milestones/M45-sbx/phase-02a-kit-profiles.md)),
-todo.
+**Active phase:** 02b, kit-artifacts (being drafted).
+Phase 02a, kit-profiles, is done, escalated: the executor stalled with most
+of it written and the architect took it over
+([`phase-02a-kit-profiles.md`](milestones/M45-sbx/phase-02a-kit-profiles.md)).
 Phases 01b and 01c are done, both escalated: each bounced once
 ([bug-01b-1](milestones/M45-sbx/bugs/bug-01b-1.md),
 [bug-01c-1](milestones/M45-sbx/bugs/bug-01c-1.md)), and the architect took

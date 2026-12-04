@@ -295,6 +295,9 @@ prompt = "sre"
 #                           # sbx network policy, plus proxy_allow, minus proxy_deny)
 # proxy_allow  = ["crates.io", "*.crates.io"]  # hosts added to the policy
 # proxy_deny   = []         # hosts this profile may never reach; deny beats allow
+# kit          = "shell"    # the sbx workload: an agent name, or a kit (a name under ~/.daemoneye/kits/, a path, git or OCI ref)
+# mixins       = []         # extra mixin kits, added after the daemon's own daemoneye mixin
+# [sandbox.profile.researcher.kit_args.<kit>]  # kit arguments for one kit, passed as --kit-arg <kit>.<arg>=<value>
 #
 # [sandbox.ghost_defaults]
 # destroy_on_exit = true   # destroy the ghost's sandbox on exit, every path
