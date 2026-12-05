@@ -1,7 +1,7 @@
 # Phase 03a — config-enums: a choice is an enum, and a bad value is an error at its key
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress (refined re-dispatch after a NoProgressStall)
 **Drafted:** 2026-12-05
 **Depends on:** 02b (done)
 **Estimated diff:** about +250 / −120 lines
@@ -176,7 +176,11 @@ or weakened.
   If the compiler names another file, edit it and say why in the
   Update Log.
 - **Budget:** 1200 turns (`max_turns`); use them efficiently.
-  - **First edit by turn 5:** the `ChatConfig` glyph enum in `types.rs`.
+  - **First edit by turn 3:** in `src/config/types.rs`, change
+    `ChatConfig`'s field `pub glyphs: String` to `pub glyphs: GlyphDialect`,
+    add `GlyphDialect` above the struct, and fix its default function.
+    Before that edit read only `types.rs`; do not read callers. Then run
+    `cargo build` and let the compiler errors lead you to each caller.
   - **Edit order:**
     1. the three enums, each followed by `cargo build` and fixing what
        the compiler names;
@@ -220,3 +224,22 @@ or weakened.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-05 (escalation)
+
+**Chosen lever:** refined re-dispatch.
+**Rationale:** the first run read 60 files across `src/` and stalled
+before any edit; the spec's scope is right, but its first step was
+open-ended.
+
+**Notes for executor:**
+- Work **compiler-first**. Each of the three enums starts with one edit to
+  its field (`ChatConfig.glyphs` and `ContextConfig.environment` in
+  `src/config/types.rs`, `SandboxProfile.cloud_size` in
+  `src/config/sandbox.rs`). Then `cargo build`; every error names a
+  caller, and you fix exactly that line.
+- You do not need to survey callers, `docs/`, WORKFLOW.md or the design
+  first. Everything the phase needs is in this doc and in the compiler's
+  output.
+- An edit every few turns is expected. Reading more than three files in
+  a row without an edit is the stall to avoid.
