@@ -1,7 +1,7 @@
 # Phase 04b1 — mcp-transports: an MCP server's transport becomes one typed table
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-05
 **Depends on:** 04a2 (done)
 **Estimated diff:** about +300 / −250 lines
@@ -244,3 +244,34 @@ says otherwise:
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-05 18:35 (started)
+
+Work has begun: phase status flipped to `in-progress`.
+
+Task list (Spec items 1–5):
+
+1. **Break down.** This entry.
+2. **Implement.**
+   2.1 Add `StdioServer`, `HttpServer` and `McpServerTransport` (with `kind()`)
+       to `src/config/mcp.rs`; make `McpServerEntry` the `try_from`/`into`
+       `McpServerToml` shape (round-tripping serialize, like `SecretSource`).
+   2.2 Rewrite `problems()`: drop the eight cross-transport "must not set"
+       rules and the http "needs a url" rule; keep every other rule.
+   2.3 Add the nine old-key refusal rows to `src/config/key_changes.rs` in the
+       per-server loop; check `removed_key_covers` still suppresses the
+       unknown-field copy.
+   2.4 Update consumers so they compile: `src/mcp/mod.rs` (`connect_unbounded`),
+       `src/mcp/stdio.rs`, `src/mcp/http.rs` (take `&StdioServer` /
+       `&HttpServer`), `src/mcp/supervisor.rs` (`entry.transport.kind()`),
+       `src/cli/doctor.rs`, `src/daemon/server/mcp.rs`, and the test fixtures
+       (including `tests/mcp_client.rs`).
+   2.5 Write the five `mcp_shape_*` tests; move existing fixtures/tests to the
+       new shape; keep `validate_mcp_reports_transport_exclusive_and_empty_fields`'
+       empty-field cases; name every replaced test in a `(replaced tests)` entry.
+3. **Docs and fixtures.** `assets/etc/config.toml`, the config-reference rows,
+   the README section, and the two `tests/doc_truth.rs` edits only.
+4. **Meet the acceptance criteria.** Run each pinned command once on the final
+   tree; run the four gates.
+5. **Capture the evidence.** Write the `(replaced tests)` and `(evidence)`
+   entries.
