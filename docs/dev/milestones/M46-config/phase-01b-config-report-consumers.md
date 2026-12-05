@@ -1,7 +1,7 @@
 # Phase 01b — config-report-consumers: reload, doctor and `edit_file` read the report
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress (bounced on [bug-01b-1](bugs/bug-01b-1.md))
 **Drafted:** 2026-12-05
 **Depends on:** 01a (done)
 **Estimated diff:** about +300 / −80 lines
@@ -154,6 +154,34 @@ Existing tests:
 - No other test is deleted or weakened.
 
 ## Acceptance criteria
+
+### Bounce 1 — [bug-01b-1](bugs/bug-01b-1.md) (the four greps fail on `1c424257`)
+
+Two small fixes. Run each command **once**, exactly as written:
+
+- `grep -c 'loaded with' src/cli/doctor_config.rs` prints `0`. It prints
+  `2` today. The doctor `config` row's WARN detail starts with the
+  warning count (`1 warning: …`, `2 warnings: …; …`), as Required
+  behaviour 4 says, and still names every warning's text.
+- `grep -c 'starts_with("2 warnings:")' src/cli/doctor_config.rs` prints
+  `1`. It prints `0` today. `config_row_warns_naming_every_warning`
+  asserts that start; its other assertions stay.
+- `grep -c "let _ = i;" src/config/handle.rs` prints `0`. It prints `1`
+  today.
+- `grep -c "lines().enumerate()" src/config/handle.rs` prints `0`. It
+  prints `1` today. `format_reload`'s warning block iterates `w.lines()`
+  with no index; its output is byte-for-byte the same.
+- `cargo test --lib -- config_row_ format_reload_lists_warnings` runs 4
+  tests, and all pass.
+
+Still true after the fix:
+- FAIL and OK details are unchanged;
+- no other test is changed, deleted or weakened;
+- the four gates pass;
+- edit only `src/cli/doctor_config.rs`, `src/config/handle.rs` and this
+  doc.
+
+### Original criteria
 
 - The four gates pass:
   - `cargo fmt --all -- --check`
@@ -449,3 +477,53 @@ kill: (-1803216): No such process
 **Commit:** b1cb481d13dc264b08e927f7a3a8f4bab7b8a979
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-05 (review: bounced)
+
+Reviewer re-ran the four gates on `1c424257`. All pass:
+`cargo fmt --all -- --check` exit 0, `cargo build` exit 0, clippy exit 0,
+and `cargo test` exit 0 (lib `test result: ok. 3529 passed; 0 failed;
+10 ignored`, matching the evidence entry; every integration suite ok).
+The pinned 8-test command runs 8 tests, all passing. Both `check_file`
+greps print `1`. `fn config_check` is gone from `doctor.rs`, and
+`doctor_config.rs` counts `4`. `PROTOCOL_VERSION` is unchanged at `1`.
+Neither allowlist changed. Only files on the closed list changed.
+
+**Bounced: [bug-01b-1](bugs/bug-01b-1.md) (minor).**
+- The doctor WARN detail reads `loaded with N warnings: …`. Required
+  behaviour 4 says it starts with the warning count. The test pins the
+  wrong start.
+- `format_reload` keeps an unused `enumerate()` index, silenced with
+  `let _ = i;`.
+
+The bounce criteria are at the top of § Acceptance criteria. The four
+greps fail on the current tree.
+
+Judged acceptable as they are:
+- A warning's `hint:` line renders at four spaces. `Diagnostic`'s
+  `Display` already indents the hint two spaces under its warning, and
+  the block indents every line two more. So the warning sits at two and
+  its hint stays nested under it, which is coherent with "keeps the
+  indent on both lines".
+- `Response::Reloaded.warnings` has `#[serde(default)]`, and the old-reply
+  test parses a line with no `warnings` key.
+- Both refusal paths in `ConfigHandle::reload` (an `Error`, the webhook
+  secret) return `warnings: Vec::new()`. The `Error` refusal text is
+  `into_config`'s.
+- The FAIL detail is `N error(s): <e1>; <e2>; M warning(s)`: count first,
+  every error named, and the warning count at the end.
+- `edit_file` refuses only when the candidate has an `Error` diagnostic.
+  Warnings fall through to the approval prompt, and the reload report
+  prints them through `format_reload`.
+- No test was deleted or weakened. `doctor_fails_on_a_config_load_error`
+  moved to `doctor_config.rs` with its three assertions. The
+  `unparseable` test changed only to `invalid` and gained a
+  `the file is unchanged` assertion. Every other change is a signature
+  update.
+- `reload_carries_the_reports_warnings` counts two warnings. The default
+  model resolves no pricing, so a 01a pricing warning is real here. The
+  "exactly once" check holds on the second reload's tmux count.
+- The executor's red evidence is only "0 tests before". The new tests
+  would fail on broken code: the warning block, the row levels, the
+  `invalid` wording and the `#1`/`#2` naming are each asserted.
+
