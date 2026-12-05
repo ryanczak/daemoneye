@@ -1,13 +1,17 @@
 # Phase 05a — agent-sandbox-reference: an agent names its sandbox profile
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-05
 **Depends on:** 04b2 (done)
 **Estimated diff:** about +250 / −60 lines
 **Tags:** language=rust, kind=feature, size=m
 
 ## Status history
+
+- 2026-12-05 — todo → in-progress (executor started; task breakdown in the Update Log).
+- 2026-12-05 — in-progress → review (executor complete, `c7ea93b0`).
+- 2026-12-05 — review → in-progress (bounced: [bug-05a-1](bugs/bug-05a-1.md): the refusal omits the agent and catches a scheduled script's dangling `script_profile`, `agent_sandbox_reference_named_like_the_agent_is_not_used` is not red on the parent, the seeded config comment still says "keyed by agent name", no test on the `create_agent` `sandbox` parameter).
 
 ## Goal
 
@@ -138,6 +142,34 @@ field.
   before the phase (the version is unchanged). Run it once.
 - `git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt Cargo.toml docs/architecture.md CLAUDE.md CHANGELOG.md tests/doc_truth.rs`
   prints nothing. Run it once.
+- **Bounce 1 ([bug-05a-1](bugs/bug-05a-1.md)).** Run each once on the
+  final tree. Each must print what it names.
+  - `grep -rn "agent researcher names sandbox profile nope, which is not configured" src/daemon/executor/`
+    prints at least one line, a test asserting the exact reason (today
+    it prints nothing). The agent's name comes from the same
+    `GhostConfig` as `sandbox_profile`.
+  - `cargo test --lib -- agent_sandbox_reference_` runs 8 tests, all
+    passing (today 5). The three new tests are
+    `agent_sandbox_reference_lookup_ignores_the_agent_name`,
+    `agent_sandbox_reference_dangling_script_profile_falls_back` and
+    `agent_sandbox_reference_create_agent_carries_sandbox`. Their bodies
+    are described in bug-05a-1 § Definition of done.
+  - A scheduled script's dangling `script_profile` runs on the default
+    profile, as before this phase. The dangling-profile refusal is on
+    the ghost path only, for local and cloud ghosts alike, and comes
+    before preflight or any sbx call.
+  - An `(evidence)` entry pastes the red `test result:` line of
+    `cargo test --lib -- agent_sandbox_reference_` with the ghost's
+    `GhostConfig` → profile step mutated to read `g.agent`. The mutation
+    is then reverted.
+  - `grep -c "keyed by agent name" assets/etc/config.toml` prints `0`
+    (today `1`).
+  - Files for the bounce: `src/daemon/executor/ghost_sandbox.rs`,
+    `ghost_exec_helpers.rs`, `src/daemon/scheduled_tests.rs` or
+    `ghost_sandbox.rs` tests (for the script_profile test), the
+    `create_agent` test site (`src/ai/tools/dispatch_tests.rs` or
+    `pending_wire.rs`), `assets/etc/config.toml`, and this doc. Name any
+    other file in the Update Log, with the reason.
 - **Closed file list:**
   - `src/agents/mod.rs`, `src/ipc_types.rs`;
   - `src/daemon/executor/ghost_exec_helpers.rs` and `ghost_sandbox.rs`;
@@ -421,3 +453,44 @@ kill: (-3083576): No such process
 **Commit:** c7ea93b0eda5b9b8d39b51d072a4a6dea5e9d930
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-05 (bounced, bug-05a-1)
+
+- **Verdict:** bounced, [bug-05a-1](bugs/bug-05a-1.md) (major).
+- **Gates (reviewer re-run):**
+  - fmt, build and clippy are clean.
+  - `cargo test` is green: lib `test result: ok. 3587 passed; 0 failed;
+    10 ignored`. doc_truth gives 19 passed, hygiene 16, integration 45
+    (2 ignored), isolation 14 (1 ignored), layering 13, lock_invariant
+    8, mcp_client 29, tmux_read_only 8. These match the evidence entry.
+  - The two `kill: (…): No such process` lines on stderr predate this
+    phase. They come from the existing best-effort `kill` calls in
+    `src/process.rs` and `src/shell/pty.rs` on processes that have
+    already exited, and earlier phases' (M32) logs show them too.
+- **Held:**
+  - `AgentConfig.sandbox` and `GhostConfig.sandbox_profile` are
+    `#[serde(default)]`, and `PROTOCOL_VERSION` is unchanged at 1.
+  - Only `apply_agent_to_ghost_config` sets `sandbox_profile`. The
+    runbook parser sets `None`.
+  - `read_agent` and `list_agents` show the field.
+  - The `create_agent` chain is complete, `pending_wire` included.
+    `create_agent` replaces the whole config, as it already did for
+    `model`, `tools` and `read_namespaces`. So an update that omits
+    `sandbox` clears it, and the approval diff shows that.
+  - No other agent → profile mapping remains in the code.
+  - The protected-files diff prints nothing. No test was deleted or
+    weakened: `profile_for_is_available_to_the_routing_test` only went
+    from async to sync.
+  - The out-of-list files (`src/runbook.rs`,
+    `src/daemon/executor/mod.rs`, `tests/integration.rs`) are fixture
+    initializers only, and the log names them.
+- **Bounced for:**
+  - The refusal names no agent.
+  - The refusal sits in the shared `ensure_sandbox`, so it also refuses
+    a scheduled script's dangling `script_profile`, which RB3 says stays
+    unchanged.
+  - The red test is green on `90a5c516`. With the lookup mutated back to
+    `g.agent.clone()`, all five tests still pass.
+  - The seeded `config.toml` comment still states the old rule.
+  - No test covers the `create_agent` `sandbox` parameter.
+
