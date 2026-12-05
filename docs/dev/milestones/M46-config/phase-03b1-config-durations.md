@@ -1,7 +1,7 @@
 # Phase 03b1 — config-durations: a duration is a typed value, and its key drops `_secs`
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-05
 **Depends on:** 03a (done)
 **Estimated diff:** about +400 / −150 lines
@@ -318,3 +318,154 @@ $ grep -n "behaves as \`emoji\`" assets/memory/knowledge/config-reference.md
 $ git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt Cargo.toml docs/architecture.md
 (0 lines)
 ```
+
+### Update — 2026-12-05 14:04 (complete, server-authored)
+
+**Summary:** Phase 03b1 is complete and committed (`0629405f`, 26 files, +766/−197); the working tree is clean and the phase doc's status remains `in-progress` for the server's completion flip.
+
+- **`src/config/units.rs` (new):** `ConfigDuration` wraps a `std::time::Duration` with `get()`, `from_secs()`, a hand-written `FromStr` (`d`/`h`/`m`/`s` groups, each at most once, in order, overflow-refused, error message naming the value with examples), canonical `Display` (`600 s → "10m"`, `0 → "0s"`), and serde that accepts only a TOML string (an integer is refused with `a duration is a string with a unit, such as "10m"` through `serde::de::Error::custom`, so the 03a value-error path attaches the key's path). Re-exported from `config/mod.rs`; no new dependency.
+- **The nine keys** were converted one at a time, compiler-first; every consumer now reads `.get()` and keeps today's meaning (`0s` still means off/never; zero checks use `.is_zero()`), the MCP range check is now `1s..=1h` with its message stating `"1s"`/`"1h"`, and `AiConfig::stream_timeouts()` builds the same `Duration`s as before.
+- **Rename refusal:** a `RENAMED_KEYS` table in `load.rs` (plus the per-server `mcp.servers.<name>.timeout_secs` row) emits one `Error` at the old path whose message is `[<section>] <old> was renamed in 2.18.0 to <new>, which takes a duration such as "<example>".`; `ConfigCheck::into_config` treats `was renamed in` like `was removed in`, and `removed_key_covers` suppresses serde's unknown-field duplicate — the tests assert the **total** `Error` count is 1, per the bug-02b-1 lesson.
+- **Docs and fixtures** moved to the new names: `assets/etc/config.toml`, `config-reference.md` (including the three 03a-review follow-ups: `chat.glyphs`, `context.environment`, `cloud_size` now say "a load error naming the valid values"), `README.md`'s tables and examples, the `cloud_plan` doc comment ("the same two rules"), and the doc-comment in `registry.rs`. Test fixtures updated: `src/config/tests.rs`, `src/config/mcp.rs` tests, `src/ai/mod.rs`, `src/daemon/server/mcp.rs`, `tests/mcp_client.rs`, `tests/doc_truth.rs`.
+
+**End-to-end verification:** all four gates pass (`fmt --check` clean, build warning-free, clippy `-D warnings` clean, full `cargo test` 14 suites green — lib: 3546 passed, 0 failed). The seven pinned tests run and pass via the exact acceptance command; all greps return 0 lines as required; the evidence entry with the `test result:` lines and each grep output is in the phase doc's Update Log.
+
+**Notes for review:** two small judgement calls to flag — (1) `sweep_shell_logs` still takes days internally (phase 03b2's territory), so the startup tick passes `log_retention.get().as_secs() / 86_400`, preserving today's behaviour exactly; (2) the turn-timeout error message now renders the limit as a canonical duration string (`"10m"`) instead of `600s`, matching the new key's spelling. `src/ai/tools/*` `timeout_secs` tool parameters were left untouched as out of scope.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.15s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+TEST
+_and_trait_fns ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.08s
+
+test connects_and_lists_every_tool_across_pages ... ok
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.95s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-2fc6d99e43d026cd)
+kill: (2132373): No such process
+kill: (-2133062): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-f7df448ec5be2dc6)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae3420df32c2dad7)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-1a60ca35ee33184d)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-f77ef73801891215)
+     Running tests/integration.rs (target/debug/deps/integration-9bb7c5d8ae49972a)
+     Running tests/isolation.rs (target/debug/deps/isolation-5ef9c537eec359c4)
+     Running tests/layering.rs (target/debug/deps/layering-068b7d52ff61a0f5)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-704910859f040052)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-7db9902b11d0b9cc)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-0abb39406599f01e)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-936c335a43eb17b7)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-129cdb9bec37cb5d)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `README.md` — +21 -21
+- `assets/etc/config.toml` — +12 -12
+- `assets/memory/knowledge/config-reference.md` — +12 -12
+- `docs/dev/milestones/M46-config/README.md` — +1 -1
+- `docs/dev/milestones/M46-config/phase-03b1-config-durations.md` — +78 -1
+- `src/ai/mod.rs` — +3 -3
+- `src/config/lifecycle.rs` — +1 -1
+- `src/config/load.rs` — +201 -1
+- `src/config/mcp.rs` — +19 -13
+- `src/config/mod.rs` — +2 -0
+- `src/config/models.rs` — +23 -23
+- `src/config/shells.rs` — +24 -24
+- `src/config/tests.rs` — +66 -37
+- `src/config/units.rs` — +252 -0
+- `src/config/unknown_key.rs` — +8 -2
+- `src/daemon/executor/dispatch_mcp.rs` — +5 -8
+- `src/daemon/server/chat_presence.rs` — +3 -6
+- `src/daemon/server/mcp.rs` — +2 -2
+- `src/daemon/startup_tasks.rs` — +6 -3
+- `src/daemon/stream/conversation.rs` — +2 -4
+- `src/daemon/stream/endings.rs` — +6 -5
+- `src/mcp/mod.rs` — +2 -2
+- `src/shell/registry.rs` — +1 -1
+- `src/shell/sbx.rs` — +5 -4
+- `tests/doc_truth.rs` — +1 -1
+- `tests/mcp_client.rs` — +10 -10
+
+**Commit:** 062940f5125f5000253ddd73e3860434e1c9023a
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
