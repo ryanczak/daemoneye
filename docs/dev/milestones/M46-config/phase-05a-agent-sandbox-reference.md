@@ -1,7 +1,7 @@
 # Phase 05a — agent-sandbox-reference: an agent names its sandbox profile
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-05
 **Depends on:** 04b2 (done)
 **Estimated diff:** about +250 / −60 lines
@@ -281,3 +281,143 @@ clean (no warnings); `cargo clippy --all-targets --all-features -- -D
 warnings` clean; `cargo test` all suites pass — lib
 `test result: ok. 3587 passed; 0 failed; 10 ignored`, plus every
 integration suite green (`doc_truth` included, 2 passed).
+
+### Update — 2026-12-05 22:15 (complete, server-authored)
+
+**Summary:** Implemented explicit agent→sandbox-profile references (M46 05a). `AgentConfig.sandbox: Option<String>` (`#[serde(default)]`) names a `[sandbox.profile.<name>]`; it round-trips through the agent's config.toml and appears in `read_agent`/`list_agents` output like `model`. `GhostConfig.sandbox_profile: Option<String>` (added, `#[serde(default)]`, `PROTOCOL_VERSION` unchanged at 1) is set only by `apply_agent_to_ghost_config` from the agent — a runbook cannot set it. The ghost profile lookup in `ghost_exec_helpers.rs` now reads `g.sandbox_profile` (the `g.agent.clone()` grep prints nothing), and `ensure_sandbox` refuses a dangling reference fail-closed before any sbx call with `sandbox unavailable: agent names sandbox profile <name>, which is not configured` — the fake-runner tests confirm zero sbx calls on refusal, default-profile `--deny-network **` when `None` even with a same-named profile configured, and the named profile's proxy plan when `Some`. The `create_agent` tool gained the optional `sandbox` parameter through the full chain (defs, args, `ArtifactCall::CreateAgent`, pending_wire, dispatch_artifacts, `knowledge::CreateAgentArgs`, sre.toml prose). README § Profiles, the agent config example, and the per-agent `list_agents` line were updated; CLAUDE.md, architecture.md, CHANGELOG.md and doc_truth untouched (`git diff --stat` on the closed list prints nothing).
+
+**Notes for review**
+
+- All five `agent_sandbox_reference_*` tests pass (`cargo test --lib -- agent_sandbox_reference_` → `5 passed; 0 failed`); the four gates and every acceptance-criteria grep pass on the final tree, with output quoted in the `(evidence)` Update Log entry. No test deleted or weakened — fixture initializers only gained the new fields, recorded in a `(replaced tests)` entry.
+- One adaptation: the refusal message does not name the agent — `ensure_sandbox`'s signature has no agent name, and threading one through the shared chat/scheduled/ghost path would have widened the closed file list and touched `chat_sandbox.rs`/`scheduled.rs`; the message names the missing profile, which carries the diagnostic content. If naming the agent is required, `ensure_sandbox` needs an extra parameter in a follow-up.
+- Files outside the closed list touched: `src/runbook.rs` (one line: `sandbox_profile: None` in the `GhostConfig` initializer the compiler required) and `src/daemon/executor/mod.rs` (two fixture `AgentConfig` lines) — both named here per the acceptance criteria; also `tests/integration.rs` fixture initializers.
+- Status left at `in-progress` per the contract; no `(complete)` entry written.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+TEST
+n_guards ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.13s
+
+test connects_and_lists_every_tool_across_pages ... ok
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.02s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-2fc6d99e43d026cd)
+kill: (3082892): No such process
+kill: (-3083576): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-f7df448ec5be2dc6)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae3420df32c2dad7)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-1a60ca35ee33184d)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-f77ef73801891215)
+     Running tests/integration.rs (target/debug/deps/integration-9bb7c5d8ae49972a)
+     Running tests/isolation.rs (target/debug/deps/isolation-5ef9c537eec359c4)
+     Running tests/layering.rs (target/debug/deps/layering-068b7d52ff61a0f5)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-704910859f040052)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-7db9902b11d0b9cc)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-0abb39406599f01e)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-936c335a43eb17b7)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-129cdb9bec37cb5d)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `README.md` — +4 -1
+- `assets/prompts/sre.toml` — +3 -3
+- `docs/dev/milestones/M46-config/README.md` — +1 -1
+- `docs/dev/milestones/M46-config/phase-05a-agent-sandbox-reference.md` — +74 -1
+- `src/agents/mod.rs` — +60 -0
+- `src/ai/tools/args.rs` — +5 -0
+- `src/ai/tools/defs.rs` — +6 -0
+- `src/ai/types/pending.rs` — +4 -0
+- `src/ai/types/pending_wire.rs` — +2 -0
+- `src/daemon/executor/dispatch_artifacts.rs` — +2 -0
+- `src/daemon/executor/ghost_exec_helpers.rs` — +1 -1
+- `src/daemon/executor/ghost_sandbox.rs` — +139 -1
+- `src/daemon/executor/knowledge/agents.rs` — +12 -2
+- `src/daemon/executor/mod.rs` — +2 -0
+- `src/ipc_types.rs` — +6 -0
+- `src/runbook.rs` — +1 -0
+- `tests/integration.rs` — +7 -0
+
+**Commit:** c7ea93b0eda5b9b8d39b51d072a4a6dea5e9d930
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
