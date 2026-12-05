@@ -1,7 +1,7 @@
 # Phase 02b — config-retire: `[execution]` and `[daemon] tmux_session` are removed keys
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress (bounced on [bug-02b-1](bugs/bug-02b-1.md))
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 02a (done)
 **Estimated diff:** about +120 / −250 lines
@@ -542,3 +542,51 @@ ghost-event `tmux_session` fields are untouched.
 Keeping `DaemonConfig` as an empty `deny_unknown_fields` struct is
 coherent: `[daemon]\ntmux_sesion = "x"` reports
 `daemon.tmux_sesion: unknown key`, and an empty `[daemon]` loads.
+
+### Update — 2026-12-05 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** the root cause is the architect's own 02a takeover code,
+in `check_config_text`'s unknown-key branch, and the fix is a few lines.
+
+### Update — 2026-12-05 (review: takeover, done)
+
+**Executor:** GLM, then Claude (direct). **Verdict:** escalated.
+bug-02b-1 is closed.
+
+- **Root cause.** `check_config_text` handled a covered unknown-key
+  diagnostic by falling through to the pathless serde-message branch.
+  It now matches three cases:
+  - `Some(d)` covered by a removed key → nothing;
+  - `Some(d)` otherwise → `d`;
+  - `None` → the pathless parse error, as before.
+
+  The duplicate went back to 02a, and also hit the 2.17.0 keys and
+  `[webhook] severity_threshold`.
+- **The tests.**
+  - `execution_table_is_a_removed_key`, `tmux_session_is_a_removed_key`
+    and `removed_key_is_reported_once` now also assert exactly one
+    `Error` across all diagnostics.
+  - Red before the fix: each failed with
+    `one Error in total, no unknown-field copy: [Diagnostic { severity: Error, path: KeyPath([]), … message: "unknown field \`…\`…" }, …]`.
+- **Nits.**
+  - The `RESTART_ONLY_SECTIONS` comment no longer names a shells
+    substrate.
+  - `reload_carries_the_reports_warnings` asserts the pricing
+    diagnostic's own wording
+    (`warning: models.default: [pricing] model 'default'`, `has no known
+    pricing`) instead of `!pricing.is_empty()`.
+
+Evidence:
+- **Doctor probe** (Bounce 1, run once): `config: 1 error` three times,
+  and no `unknown field` line.
+- `cargo test --lib -- execution_table_is_a_removed_key tmux_session_is_a_removed_key removed_key_is_reported_once reload_carries_the_reports_warnings config::unknown_key`
+  → `test result: ok. 12 passed; 0 failed`.
+- `grep -c "shells substrate" src/config/handle.rs` → `0`;
+  `grep -c '!pricing.is_empty()' src/config/handle.rs` → `0`.
+- **Gates:**
+  - `cargo fmt --all -- --check` exit 0
+  - `cargo build` exit 0
+  - `cargo clippy --all-targets --all-features -- -D warnings` exit 0
+  - `cargo test`: lib `test result: ok. 3533 passed; 0 failed; 10 ignored`,
+    and every integration binary is ok.

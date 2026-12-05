@@ -267,8 +267,8 @@ pub struct ReloadReport {
     pub error: Option<anyhow::Error>,
 }
 
-/// The sections a reload refuses to swap live: binding, sandbox creation and
-/// the shells substrate all latch at startup.
+/// The sections a reload refuses to swap live: the daemon's own settings,
+/// the webhook binding and sandbox creation all latch at startup.
 const RESTART_ONLY_SECTIONS: [&str; 3] = ["daemon", "webhook", "sandbox"];
 
 /// Serialize one top-level section to JSON so two `Config`s can be compared
@@ -741,8 +741,9 @@ mod tests {
             .find(|w| w.contains("pricing"))
             .expect("the pricing warning is in the report");
         assert!(
-            !pricing.is_empty(),
-            "the warning's Display text appears exactly once: {pricing:?}"
+            pricing.contains("warning: models.default: [pricing] model 'default'")
+                && pricing.contains("has no known pricing"),
+            "the report carries the pricing diagnostic's Display text: {pricing:?}"
         );
         assert!(
             report.applied.is_empty() && report.restart_required.is_empty(),

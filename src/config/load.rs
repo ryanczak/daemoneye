@@ -338,20 +338,19 @@ pub fn check_config_text(path: &std::path::Path, text: &str) -> ConfigCheck {
             let location = span
                 .clone()
                 .map(|span| super::diagnostic::line_col(text, span.start));
-            let unknown = super::unknown_key::unknown_key_diagnostic(&message, span, &file, text)
-                .filter(|d| !super::unknown_key::removed_key_covers(d, &removed));
-            let diagnostic = match unknown {
-                Some(d) => d,
+            match super::unknown_key::unknown_key_diagnostic(&message, span, &file, text) {
+                // A removed key: its removed-key diagnostic is the one report.
+                Some(d) if super::unknown_key::removed_key_covers(&d, &removed) => {}
+                Some(d) => diagnostics.push(d),
                 None => {
                     let mut diagnostic =
                         Diagnostic::new(Severity::Error, KeyPath::new(), &file, message);
                     if let Some((line, col)) = location {
                         diagnostic = diagnostic.at(line, col);
                     }
-                    diagnostic
+                    diagnostics.push(diagnostic);
                 }
-            };
-            diagnostics.push(diagnostic);
+            }
             None
         }
     };
@@ -875,6 +874,16 @@ mod check_tests {
             .collect();
         assert_eq!(hits.len(), 1, "{:?}", out.diagnostics);
         assert_eq!(hits[0].severity, super::Severity::Error);
+        let errors = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == super::Severity::Error)
+            .count();
+        assert_eq!(
+            errors, 1,
+            "one Error in total, no unknown-field copy: {:?}",
+            out.diagnostics
+        );
         assert!(
             hits[0].message.contains("removed in 2.18.0"),
             "{:?}",
@@ -899,6 +908,16 @@ mod check_tests {
             .collect();
         assert_eq!(hits.len(), 1, "{:?}", out.diagnostics);
         assert_eq!(hits[0].severity, super::Severity::Error);
+        let errors = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == super::Severity::Error)
+            .count();
+        assert_eq!(
+            errors, 1,
+            "one Error in total, no unknown-field copy: {:?}",
+            out.diagnostics
+        );
         assert!(
             hits[0].message.contains("removed in 2.18.0"),
             "{:?}",

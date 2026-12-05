@@ -400,6 +400,16 @@ mod tests {
             .collect();
         assert_eq!(hits.len(), 1, "reported once: {:?}", out.diagnostics);
         assert!(hits[0].message.contains("was removed in"));
+        let errors = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .count();
+        assert_eq!(
+            errors, 1,
+            "one Error in total, no unknown-field copy: {:?}",
+            out.diagnostics
+        );
         let err = super::super::parse_config_text(std::path::Path::new("config.toml"), &text);
         assert!(
             err.is_err(),

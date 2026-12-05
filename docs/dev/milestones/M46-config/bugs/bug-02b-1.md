@@ -1,7 +1,7 @@
 # Bug 1 on phase-02b: a removed key is still reported twice
 
 **Severity:** major
-**Status:** open
+**Status:** closed (2026-12-05, architect takeover)
 **Filed:** 2026-12-05
 
 ## What's wrong
@@ -76,20 +76,20 @@
 
 ## Definition of done
 
-- [ ] The doctor probe prints `config: 1 error` three times and never
+- [x] The doctor probe prints `config: 1 error` three times and never
       prints `unknown field`. It prints `config: 2 errors` and
       `unknown field` three times each today (checked on `b5d8d510`).
       Run once from the repo root, after `cargo build`:
       `H=$(mktemp -d) && for k in '[execution]\nbackend = "pty"' '[daemon]\ntmux_session = "x"' '[sandbox]\nruntime = "docker"'; do mkdir -p $H/.daemoneye/etc && printf "$k"'\n\n[models.default]\nprovider = "anthropic"\nmodel = "claude-sonnet-4-6"\napi_key = "k"\n' > $H/.daemoneye/etc/config.toml && HOME=$H ./target/debug/daemoneye doctor 2>&1 | grep -oE 'config: [0-9]+ errors?|unknown field'; done; rm -rf $H`
-- [ ] `execution_table_is_a_removed_key`, `tmux_session_is_a_removed_key`
+- [x] `execution_table_is_a_removed_key`, `tmux_session_is_a_removed_key`
       and `removed_key_is_reported_once` each assert that the check's
       diagnostics hold exactly one `Error` **in total**, counted over
       every diagnostic and not filtered by path. Each would fail on
       today's code, so name the red run in the Update Log.
-- [ ] The 02a unknown-key tests (`src/config/unknown_key.rs`) pass
+- [x] The 02a unknown-key tests (`src/config/unknown_key.rs`) pass
       unchanged.
-- [ ] `grep -c "shells substrate" src/config/handle.rs` prints `0`. It
+- [x] `grep -c "shells substrate" src/config/handle.rs` prints `0`. It
       prints `1` today.
-- [ ] `grep -c '!pricing.is_empty()' src/config/handle.rs` prints `0`. It
+- [x] `grep -c '!pricing.is_empty()' src/config/handle.rs` prints `0`. It
       prints `1` today.
-- [ ] The four gates pass.
+- [x] The four gates pass.
