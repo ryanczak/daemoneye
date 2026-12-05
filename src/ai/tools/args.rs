@@ -381,6 +381,10 @@ pub(super) struct CreateAgentArgs {
     #[serde(default)]
     prompt: String,
     model: Option<String>,
+    /// A `[sandbox.profile.<name>]` name; omitted = the default profile
+    /// (no network).
+    #[serde(default)]
+    sandbox: Option<String>,
     #[serde(default)]
     memory_namespace: String,
     max_turns: Option<u32>,
@@ -568,6 +572,7 @@ impl ToolArgs for CreateAgentArgs {
                 description: self.description,
                 prompt: self.prompt,
                 model: self.model,
+                sandbox: self.sandbox,
                 memory_namespace: self.memory_namespace,
                 max_turns: self.max_turns,
                 auto_approve_read_only: self.auto_approve_read_only,

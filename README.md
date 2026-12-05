@@ -137,6 +137,7 @@ name        = "security-auditor"
 description = "Reads IAM policies and audit logs; never writes to production"
 prompt      = "You are a cautious security auditor. Analyse before acting. Never modify production systems."
 model       = "opus"
+sandbox     = "web-research"   # a [sandbox.profile.<name>] in config.toml; omitted = the default profile (no network)
 auto_approve_read_only = true
 
 [tools]
@@ -249,7 +250,9 @@ With it:
   `kit_args`, its egress policy (`network`, with the proxy lists nested as
   `network = { proxy = { allow, deny } }`),
   its secrets, and — for cloud profiles — a `cloud = { ttl, size }`
-  table. A ghost's sandbox uses its agent name's profile; a
+  table. A ghost's sandbox uses the profile its agent names with
+  `sandbox = "<profile>"` (none = the default profile; a profile that
+  is not configured refuses the run); a
   scheduled script uses `[sandbox] script_profile`; chat uses the
   default. Check what is live with `daemoneye sandbox status`.
 - **Kits.** A profile's `kit` names an sbx kit — a kit-spec v3 directory

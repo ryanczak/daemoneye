@@ -255,6 +255,9 @@ pub enum ArtifactCall {
         description: String,
         prompt: String,
         model: Option<String>,
+        /// A `[sandbox.profile.<name>]` name; omitted = the default
+        /// profile (no network).
+        sandbox: Option<String>,
         memory_namespace: String,
         max_turns: Option<u32>,
         auto_approve_read_only: bool,
@@ -1276,6 +1279,7 @@ mod tests {
                 id: x(),
                 thought_signature: None,
                 kind: CallKind::Artifact(ArtifactCall::CreateAgent {
+                    sandbox: None,
                     name: "a".to_string(),
                     description: "d".to_string(),
                     prompt: "p".to_string(),

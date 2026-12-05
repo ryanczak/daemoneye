@@ -26,6 +26,11 @@ pub struct AgentConfig {
     /// Model key from `[models.*]` in config.toml. None = use daemon default.
     #[serde(default)]
     pub model: Option<String>,
+    /// Sandbox profile name from `[sandbox.profile.<name>]` in config.toml.
+    /// None = the default profile (no network). A name that is not
+    /// configured refuses the sandboxed command.
+    #[serde(default)]
+    pub sandbox: Option<String>,
     /// Memory namespace for this agent's scoped memories.
     /// Defaults to the agent name if empty.
     #[serde(default)]
@@ -58,6 +63,7 @@ pub struct AgentInfo {
     pub name: String,
     pub description: String,
     pub model: Option<String>,
+    pub sandbox: Option<String>,
 }
 
 /// `~/.daemoneye/agents/` — root directory for agent configs.
@@ -237,6 +243,8 @@ pub fn apply_agent_to_ghost_config(
         ghost_config.tool_policy = agent.tools.clone();
     }
     ghost_config.agent = Some(agent.name.clone());
+    // sandbox_profile comes only from the agent — a runbook cannot set it.
+    ghost_config.sandbox_profile = agent.sandbox.clone();
 }
 
 /// Build a merged `GhostConfig` for a runbook, applying the agent referenced in
@@ -298,6 +306,7 @@ pub fn list_agents() -> Result<Vec<AgentInfo>> {
                 name: c.name,
                 description: c.description,
                 model: c.model,
+                sandbox: c.sandbox,
             })
         })
         .collect();
@@ -308,6 +317,7 @@ pub fn list_agents() -> Result<Vec<AgentInfo>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ipc::GhostConfig;
     use std::env;
 
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -358,6 +368,7 @@ mod tests {
             description: format!("Test agent: {}", name),
             prompt: "You are a test agent.".to_string(),
             model: Some("haiku".to_string()),
+            sandbox: None,
             memory_namespace: name.to_string(),
             max_turns: Some(10),
             auto_approve_read_only: true,
@@ -382,6 +393,51 @@ mod tests {
             assert!(loaded.auto_approve_read_only);
             assert_eq!(loaded.auto_approve_scripts, vec!["check.sh"]);
         });
+    }
+
+    #[test]
+    fn agent_sandbox_reference_round_trips() {
+        let tmp = temp_home();
+        with_home(&tmp, || {
+            let mut cfg = sample_config("test-agent");
+            cfg.sandbox = Some("web".to_string());
+            save_agent(&cfg).unwrap();
+            let loaded = load_agent("test-agent").unwrap();
+            assert_eq!(
+                loaded.sandbox,
+                Some("web".to_string()),
+                "a named sandbox profile survives a save/load"
+            );
+
+            let plain = sample_config("plain-agent");
+            save_agent(&plain).unwrap();
+            let plain_loaded = load_agent("plain-agent").unwrap();
+            assert_eq!(
+                plain_loaded.sandbox, None,
+                "an agent without sandbox loads as None"
+            );
+        });
+    }
+
+    #[test]
+    fn agent_sandbox_reference_reaches_ghost_config() {
+        let agent = sample_config("test-agent");
+        let mut with_one = agent.clone();
+        with_one.sandbox = Some("web".to_string());
+        let mut gc_named = GhostConfig::default();
+        apply_agent_to_ghost_config(&with_one, &mut gc_named);
+        assert_eq!(
+            gc_named.sandbox_profile,
+            Some("web".to_string()),
+            "the agent's sandbox names the ghost's profile"
+        );
+
+        let mut gc_plain = GhostConfig::default();
+        apply_agent_to_ghost_config(&agent, &mut gc_plain);
+        assert_eq!(
+            gc_plain.sandbox_profile, None,
+            "an agent without sandbox leaves the ghost's profile None"
+        );
     }
 
     #[test]
@@ -493,6 +549,7 @@ prompt = ""
             description: String::new(),
             prompt: String::new(),
             model: Some("haiku".to_string()),
+            sandbox: None,
             memory_namespace: "analyst".to_string(),
             max_turns: Some(5),
             auto_approve_read_only: true,
@@ -517,6 +574,7 @@ prompt = ""
             description: String::new(),
             prompt: String::new(),
             model: Some("haiku".to_string()),
+            sandbox: None,
             memory_namespace: "analyst".to_string(),
             max_turns: Some(5),
             auto_approve_read_only: true,
@@ -527,6 +585,7 @@ prompt = ""
         // Runbook has already set these fields explicitly.
         let mut gc = GhostConfig {
             model: Some("opus".to_string()),
+            sandbox_profile: None,
             max_ghost_turns: 30,
             auto_approve_commands: false, // runbook explicitly left this false
             auto_approve_scripts: vec!["runbook-script.sh".to_string()],
@@ -558,6 +617,7 @@ prompt = ""
             description: String::new(),
             prompt: String::new(),
             model: None,
+            sandbox: None,
             memory_namespace: "a".to_string(),
             max_turns: None,
             auto_approve_read_only: false,

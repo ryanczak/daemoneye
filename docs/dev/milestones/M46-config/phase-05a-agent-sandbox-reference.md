@@ -1,7 +1,7 @@
 # Phase 05a — agent-sandbox-reference: an agent names its sandbox profile
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-05
 **Depends on:** 04b2 (done)
 **Estimated diff:** about +250 / −60 lines
@@ -208,3 +208,76 @@ field.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-05 21:50 (started)
+
+**Task breakdown:**
+
+1. Add `sandbox: Option<String>` (`#[serde(default)]`) to `AgentConfig`
+   (`src/agents/mod.rs`), documented as a `[sandbox.profile.<name>]`
+   name; make `read_agent`/`list_agents` show it like `model`.
+2. Add `sandbox_profile: Option<String>` (`#[serde(default)]`) to
+   `GhostConfig` (`src/ipc_types.rs`) and have
+   `apply_agent_to_ghost_config` copy the agent's `sandbox` into it.
+3. Switch the ghost profile lookup in
+   `src/daemon/executor/ghost_exec_helpers.rs` from `g.agent.clone()` to
+   `g.sandbox_profile.clone()`, and add the fail-closed missing-profile
+   refusal (`sandbox unavailable: agent <name> names sandbox profile
+   <profile>, which is not configured`) in/just before `ensure_sandbox`.
+4. Write the five `agent_sandbox_reference_*` tests, replacing the
+   name-match tests it supersedes.
+5. Add the optional `sandbox` parameter to the `create_agent` tool
+   through the full chain (`defs.rs`, `args.rs`, `pending.rs`,
+   `pending_wire.rs`, `dispatch_artifacts.rs`, `knowledge::agents`,
+   `assets/prompts/sre.toml`, fixtures).
+6. Update README § Profiles, agent config example, and key table.
+7. Run the four gates and each acceptance-criteria command once; write
+   the `(replaced tests)` and `(evidence)` entries.
+
+### Update — 2026-12-05 22:30 (replaced tests)
+
+No test was deleted or weakened. `apply_agent_merge_respects_runbook_precedence`
+(src/agents/mod.rs) already ran through `apply_agent_to_ghost_config`, which
+now also copies the agent's `sandbox` into `GhostConfig.sandbox_profile`
+(that initializer gained `sandbox_profile: None`); its assertions are
+unchanged. The fixture-only `AgentConfig`/`GhostConfig`/`CreateAgent`
+initializers in `src/agents/mod.rs`, `src/daemon/executor/mod.rs`,
+`src/daemon/executor/knowledge/agents.rs`, `src/ai/types/pending.rs` and
+`tests/integration.rs` gained the new `sandbox` / `sandbox_profile` field
+with `None` — no assertion changed.
+
+### Update — 2026-12-05 22:35 (evidence)
+
+`cargo test --lib -- agent_sandbox_reference_` (run once, final tree):
+
+```
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 3592 filtered out; finished in 0.00s
+```
+
+The five tests: `agent_sandbox_reference_round_trips`,
+`agent_sandbox_reference_reaches_ghost_config`,
+`agent_sandbox_reference_named_like_the_agent_is_not_used`,
+`agent_sandbox_reference_missing_profile_refuses`,
+`agent_sandbox_reference_selects_the_named_profile`.
+
+Acceptance-criteria greps (run once each, final tree):
+
+```
+$ grep -n "g.agent.clone()" src/daemon/executor/ghost_exec_helpers.rs
+(no output — the old agent-name lookup is gone)
+
+$ grep -c "agent name's profile" README.md
+0
+
+$ grep -n "PROTOCOL_VERSION: u32" src/ipc.rs
+37:pub const PROTOCOL_VERSION: u32 = 1;
+
+$ git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt Cargo.toml docs/architecture.md CLAUDE.md CHANGELOG.md tests/doc_truth.rs
+(no output)
+```
+
+Four gates (final tree): `cargo fmt --all -- --check` clean; `cargo build`
+clean (no warnings); `cargo clippy --all-targets --all-features -- -D
+warnings` clean; `cargo test` all suites pass — lib
+`test result: ok. 3587 passed; 0 failed; 10 ignored`, plus every
+integration suite green (`doc_truth` included, 2 passed).

@@ -178,6 +178,12 @@ pub struct GhostConfig {
     /// to `spawn_ghost_shell`. Used for logging and audit purposes.
     #[serde(default)]
     pub agent: Option<String>,
+    /// The `[sandbox.profile.<name>]` the agent names with
+    /// `sandbox = "<profile>"`. `None` = the default profile. Copied
+    /// from the agent's `AgentConfig.sandbox` at spawn; a runbook
+    /// cannot set it. A name that is not configured refuses the run.
+    #[serde(default)]
+    pub sandbox_profile: Option<String>,
     /// Agent-level tool access policy merged from `AgentConfig.tools`.
     /// Enforced in `execute_tool_call()` before the runbook `GhostPolicy` check.
     #[serde(default)]

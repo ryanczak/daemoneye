@@ -13,6 +13,7 @@ pub struct CreateAgentArgs<'a> {
     pub description: &'a str,
     pub prompt: &'a str,
     pub model: Option<&'a str>,
+    pub sandbox: Option<&'a str>,
     pub memory_namespace: &'a str,
     pub max_turns: Option<u32>,
     pub auto_approve_read_only: bool,
@@ -33,6 +34,7 @@ where
         description,
         prompt,
         model,
+        sandbox,
         memory_namespace,
         max_turns,
         auto_approve_read_only,
@@ -53,6 +55,7 @@ where
         description: description.to_string(),
         prompt: prompt.to_string(),
         model: model.map(|s| s.to_string()),
+        sandbox: sandbox.map(|s| s.to_string()),
         memory_namespace: memory_namespace.to_string(),
         max_turns,
         auto_approve_read_only,
@@ -93,6 +96,7 @@ where
             description: description.to_string(),
             prompt: prompt.to_string(),
             model: model.map(|s| s.to_string()),
+            sandbox: sandbox.map(|s| s.to_string()),
             memory_namespace: memory_namespace.to_string(),
             max_turns,
             auto_approve_read_only,
@@ -128,6 +132,10 @@ pub fn read_agent(name: &str) -> String {
             out.push_str(&format!(
                 "  model: {}\n",
                 cfg.model.as_deref().unwrap_or("(default)")
+            ));
+            out.push_str(&format!(
+                "  sandbox: {}\n",
+                cfg.sandbox.as_deref().unwrap_or("(default profile)")
             ));
             out.push_str(&format!("  memory_namespace: {}\n", cfg.memory_namespace));
             if let Some(t) = cfg.max_turns {
@@ -168,9 +176,10 @@ pub async fn list_agents_tool() -> anyhow::Result<ToolCallOutcome> {
         let mut out = format!("{} agent(s):\n", count);
         for a in &agents {
             let model = a.model.as_deref().unwrap_or("(default)");
+            let sandbox = a.sandbox.as_deref().unwrap_or("(default profile)");
             out.push_str(&format!(
-                "  {} (model: {}) — {}\n",
-                a.name, model, a.description
+                "  {} (model: {}, sandbox: {}) — {}\n",
+                a.name, model, sandbox, a.description
             ));
         }
         Ok(ToolCallOutcome::Result(out))
@@ -323,6 +332,7 @@ mod tests {
                 description: "A test agent".to_string(),
                 prompt: "You are a test agent".to_string(),
                 model: None,
+                sandbox: None,
                 memory_namespace: "test-agent".to_string(),
                 max_turns: None,
                 auto_approve_read_only: false,

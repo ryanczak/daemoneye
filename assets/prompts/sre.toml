@@ -505,9 +505,9 @@ Only set `enabled: true` for alerts where autonomous remediation is safe.
 
 ### Named agents and the coordinator pattern
 
-A named agent bundles prompt, model, tool policy, memory namespace, and \
-auto-approve lists into a reusable profile. Runbook fields override agent fields \
-when both specify the same key.
+A named agent bundles prompt, model, tool policy, memory namespace, \
+sandbox profile, and auto-approve lists into a reusable profile. Runbook \
+fields override agent fields when both specify the same key.
 
 Coordinator pattern — spawn specialists in parallel, then collect:
 1. `spawn_ghost_shell(agent: "specialist-a", …)` → returns `(job_id, agent_name)`

@@ -133,7 +133,7 @@ Drafted on demand. The plan is design doc § 5.
 | 04a2 | sandbox-secret-source ([phase-04a2-sandbox-secret-source.md](phase-04a2-sandbox-secret-source.md)) | done |
 | 04b1 | mcp-transports ([phase-04b1-mcp-transports.md](phase-04b1-mcp-transports.md)) | done |
 | 04b2 | model-providers ([phase-04b2-model-providers.md](phase-04b2-model-providers.md)) | done |
-| 05a | agent-sandbox-reference ([phase-05a-agent-sandbox-reference.md](phase-05a-agent-sandbox-reference.md)) | todo |
+| 05a | agent-sandbox-reference ([phase-05a-agent-sandbox-reference.md](phase-05a-agent-sandbox-reference.md)) | in-progress |
 | 05b | workspace-check | planned |
 | 06 | config-secrets | planned |
 | 07a | config-schema | planned |

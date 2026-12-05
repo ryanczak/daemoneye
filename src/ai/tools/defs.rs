@@ -1376,6 +1376,12 @@ pub static TOOLS: &[ToolDef] = &[
                 description: "Model key from [models.*] in config.toml. Omit to use daemon default.",
             },
             ParamDef {
+                name: "sandbox",
+                ty: ParamTy::Str,
+                required: false,
+                description: "A [sandbox.profile.<name>] name; omitted = the default profile (no network). A name that is not configured refuses the run.",
+            },
+            ParamDef {
                 name: "memory_namespace",
                 ty: ParamTy::Str,
                 required: false,

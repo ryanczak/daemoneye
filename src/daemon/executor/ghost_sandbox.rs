@@ -74,6 +74,14 @@ pub async fn ensure_sandbox(
     id: &str,
     profile: Option<&str>,
 ) -> Result<String, String> {
+    if let Some(name) = profile
+        && !cfg.profile.contains_key(name)
+    {
+        return Err(format!(
+            "sandbox unavailable: agent names sandbox profile {name}, \
+                 which is not configured"
+        ));
+    }
     let resolved = crate::daemon::executor::sbx_lifecycle::profile_for(cfg, profile);
     // The profile's location decides the name, and the name decides
     // `--cloud` on every later argv, so it is settled before any sbx call.
@@ -736,7 +744,137 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn profile_for_is_available_to_the_routing_test() {
+    async fn agent_sandbox_reference_named_like_the_agent_is_not_used() {
+        let (_home, _dir) = crate::test_home();
+        let session = "t-sbxref-1";
+        let name = sbx::sandbox_name(SandboxKind::Ghost, session);
+        let _guard = CreatedSet::from_name(&name);
+        let (runner, calls, canned) = fake();
+        push_ready(&canned);
+        let mut cfg = enabled_sbx();
+        cfg.profile.insert(
+            "researcher".to_string(),
+            crate::config::SandboxProfile {
+                network: crate::config::SandboxNetwork::Proxy(crate::config::ProxyRules {
+                    allow: vec!["a.example".to_string()],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+
+        // The ghost's agent is named `researcher`, but `sandbox_profile` is
+        // `None`: the explicit reference wins, so the default profile
+        // (deny-network) applies.
+        let got = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None)
+            .await
+            .expect("the default profile always resolves");
+
+        assert_eq!(got, name);
+        let calls = calls.lock().unwrap();
+        assert_eq!(
+            *calls,
+            vec![
+                sbx::version_args(),
+                sbx::daemon_status_args(),
+                sbx::ls_args(),
+                sbx::create_args(
+                    &name,
+                    &NetworkPlan::None,
+                    &CreateShape::Local {
+                        memory: "1g".to_string(),
+                        cpus: 2.0
+                    },
+                    "shell",
+                    &daemoneye_mixin(),
+                    &Default::default(),
+                ),
+            ],
+            "no sandbox_profile means the default profile, not the agent name's"
+        );
+    }
+
+    #[tokio::test]
+    async fn agent_sandbox_reference_missing_profile_refuses() {
+        let session = "t-sbxref-2";
+        let name = sbx::sandbox_name(SandboxKind::Ghost, session);
+        let _guard = CreatedSet::from_name(&name);
+        let (runner, calls, canned) = fake();
+        push_ready(&canned);
+        let cfg = enabled_sbx();
+
+        let got =
+            ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, Some("nope")).await;
+
+        let msg = got.expect_err("a dangling profile reference must refuse");
+        assert!(
+            msg.starts_with("sandbox unavailable:"),
+            "the refusal starts like every other: {msg}"
+        );
+        assert!(
+            msg.contains("nope"),
+            "the refusal names the missing profile: {msg}"
+        );
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "no sbx call runs before the profile check"
+        );
+    }
+
+    #[tokio::test]
+    async fn agent_sandbox_reference_selects_the_named_profile() {
+        let (_home, _dir) = crate::test_home();
+        let session = "t-sbxref-3";
+        let name = sbx::sandbox_name(SandboxKind::Ghost, session);
+        let _guard = CreatedSet::from_name(&name);
+        let (runner, calls, canned) = fake();
+        push_ready(&canned);
+        let mut cfg = enabled_sbx();
+        cfg.profile.insert(
+            "web".to_string(),
+            crate::config::SandboxProfile {
+                network: crate::config::SandboxNetwork::Proxy(crate::config::ProxyRules {
+                    allow: vec!["w.example".to_string()],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+
+        let got = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, Some("web"))
+            .await
+            .expect("the web profile is configured");
+
+        assert_eq!(got, name);
+        let calls = calls.lock().unwrap();
+        assert_eq!(
+            *calls,
+            vec![
+                sbx::version_args(),
+                sbx::daemon_status_args(),
+                sbx::ls_args(),
+                sbx::create_args(
+                    &name,
+                    &NetworkPlan::Proxy {
+                        allow: vec!["w.example".to_string()],
+                        deny: Vec::new(),
+                    },
+                    &CreateShape::Local {
+                        memory: "1g".to_string(),
+                        cpus: 2.0,
+                    },
+                    "shell",
+                    &daemoneye_mixin(),
+                    &Default::default(),
+                ),
+                sbx::policy_allow_args(&name, "w.example"),
+            ],
+            "the named profile's plan lands on the create argv"
+        );
+    }
+
+    #[test]
+    fn profile_for_is_available_to_the_routing_test() {
         let cfg = enabled_sbx();
         assert_eq!(
             profile_for(&cfg, None).network,
