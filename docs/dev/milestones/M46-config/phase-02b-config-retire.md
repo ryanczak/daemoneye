@@ -1,7 +1,7 @@
 # Phase 02b — config-retire: `[execution]` and `[daemon] tmux_session` are removed keys
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress (bounced on [bug-02b-1](bugs/bug-02b-1.md))
 **Drafted:** 2026-12-05
 **Depends on:** 02a (done)
 **Estimated diff:** about +120 / −250 lines
@@ -128,6 +128,42 @@ In `src/config/load.rs`'s existing `#[cfg(test)] mod check_tests`:
   `[daemon]\ntmux_session = "x"`, path `daemon.tmux_session`.
 
 ## Acceptance criteria
+
+### Bounce 1 — [bug-02b-1](bugs/bug-02b-1.md) (each criterion fails on `b5d8d510`)
+
+A removed key is still reported twice: the removed-key `Error` plus a
+pathless copy of serde's `unknown field` error. Read the bug's Root cause
+first. Run each command **once**, exactly as written:
+
+- After `cargo build`, from the repo root:
+  `H=$(mktemp -d) && for k in '[execution]\nbackend = "pty"' '[daemon]\ntmux_session = "x"' '[sandbox]\nruntime = "docker"'; do mkdir -p $H/.daemoneye/etc && printf "$k"'\n\n[models.default]\nprovider = "anthropic"\nmodel = "claude-sonnet-4-6"\napi_key = "k"\n' > $H/.daemoneye/etc/config.toml && HOME=$H ./target/debug/daemoneye doctor 2>&1 | grep -oE 'config: [0-9]+ errors?|unknown field'; done; rm -rf $H`
+  prints `config: 1 error` three times and no `unknown field` line.
+  Today it prints `config: 2 errors` and `unknown field` three times
+  each.
+- `execution_table_is_a_removed_key`, `tmux_session_is_a_removed_key`
+  (`src/config/load.rs`) and `removed_key_is_reported_once`
+  (`src/config/unknown_key.rs`) each assert that the diagnostics hold
+  exactly one `Error` in total, counted over every diagnostic and not
+  filtered by path. Paste each one's red run against today's code into
+  the Update Log.
+  `cargo test --lib -- execution_table_is_a_removed_key tmux_session_is_a_removed_key removed_key_is_reported_once`
+  runs 3 tests, and all pass.
+- An unknown key that was **not** removed keeps its 02a diagnostic and
+  did-you-mean: the other `src/config/unknown_key.rs` tests pass
+  unchanged.
+- `grep -c "shells substrate" src/config/handle.rs` prints `0`. It prints
+  `1` today.
+- `grep -c '!pricing.is_empty()' src/config/handle.rs` prints `0`. It
+  prints `1` today. `reload_carries_the_reports_warnings` checks the
+  pricing warning's own wording instead.
+
+Still true after the fix:
+- the four gates pass;
+- no other test is deleted or weakened;
+- edit only `src/config/load.rs`, `src/config/unknown_key.rs`,
+  `src/config/handle.rs` and this doc.
+
+### Original criteria
 
 - The four gates pass:
   - `cargo fmt --all -- --check`
@@ -474,3 +510,35 @@ kill: (-1951440): No such process
 **Commit:** 9c101da71fc7f76c24b13e8c40f16f336808e1a7
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-05 (review: bounced)
+
+Reviewer re-ran the four gates on `b5d8d510`. All pass:
+`cargo fmt --all -- --check` exit 0, `cargo build` exit 0, clippy exit 0,
+and `cargo test` exit 0 (lib `test result: ok. 3533 passed; 0 failed;
+10 ignored`; every integration suite ok, `doc_truth` 19 passed). The two
+named tests run 2 and pass. Every original grep criterion holds, and the
+allowlist/architecture/Cargo.toml diff is empty. Only files on the closed
+list changed. The seven deleted tests are exactly the removed-code tests,
+and every `ShellsConfig` test in the old shared block survived. The two
+warning-source tests moved to the pricing warning and kept their
+exactly-once counts. Doc edits are limited to the two keys; the IPC and
+ghost-event `tmux_session` fields are untouched.
+
+**Bounced: [bug-02b-1](bugs/bug-02b-1.md) (major).**
+- Required behaviour 1 is not met. `daemoneye doctor` on a temp `HOME`
+  reports `config: 2 errors` for `[execution]`, for
+  `[daemon] tmux_session` and for the 2.17.0 `[sandbox] runtime`: the
+  removed-key `Error` plus a pathless `unknown field …` error. When
+  `removed_key_covers` drops the unknown-key diagnostic, the `None` arm
+  in `check_config_text` rebuilds it from serde's raw message. The
+  Update Log's claim that both "collapse to the one removed-key
+  diagnostic" is false. The tests count only path-matched diagnostics,
+  so they miss the copy.
+- Minor: the `RESTART_ONLY_SECTIONS` comment names a "shells substrate"
+  that is not restart-only, and `reload_carries_the_reports_warnings`
+  replaced a text check with a vacuous `!pricing.is_empty()`.
+
+Keeping `DaemonConfig` as an empty `deny_unknown_fields` struct is
+coherent: `[daemon]\ntmux_sesion = "x"` reports
+`daemon.tmux_sesion: unknown key`, and an empty `[daemon]` loads.
