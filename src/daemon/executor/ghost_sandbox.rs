@@ -688,9 +688,10 @@ mod tests {
         cfg.profile.insert(
             "researcher".to_string(),
             crate::config::SandboxProfile {
-                network: "proxy".to_string(),
-                proxy_allow: vec!["a.example".to_string()],
-                proxy_deny: Vec::new(),
+                network: crate::config::SandboxNetwork::Proxy(crate::config::ProxyRules {
+                    allow: vec!["a.example".to_string()],
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
         );
@@ -737,7 +738,10 @@ mod tests {
     #[tokio::test]
     async fn profile_for_is_available_to_the_routing_test() {
         let cfg = enabled_sbx();
-        assert_eq!(profile_for(&cfg, None).network, "none");
+        assert_eq!(
+            profile_for(&cfg, None).network,
+            crate::config::SandboxNetwork::None
+        );
     }
 
     #[tokio::test]

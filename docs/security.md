@@ -250,14 +250,16 @@ is the guard. It holds:
   itself (not per profile) reach every sandbox, ghosts included, so
   `daemoneye doctor` warns about them.
 - **Egress is policy.** `network = "none"` (the default) denies all egress;
-  `network = "proxy"` inherits the operator's global sbx policy, plus
-  `proxy_allow`, minus `proxy_deny`. Each sandbox's allowed and blocked hosts
+  `network = "proxy"` inherits the operator's global sbx policy; the table
+  form, `network = { proxy = { allow = [...], deny = [...] } }`, adds allow
+  hosts to it and blocks deny hosts. Each sandbox's allowed and blocked hosts
   are recorded before teardown (`sandbox_egress` in `events.jsonl`).
 - **No dynamically loaded MCP servers.** A local daemon sandbox is created
   with `--static-mcp none`, so no server registered with `sbx mcp add`
   can be loaded into it.
 - **Cloud sandboxes run on Docker's infrastructure.** A ghost or scheduled
-  profile may set `location = "cloud"`; its sandbox then runs in Docker's
+  profile may set a `cloud = { ttl = "1h", size = "small" }` table; its
+  sandbox then runs in Docker's
   cloud — outside this host — under the account's governance network
   policy, with a mandatory `ttl` so a dead daemon cannot leave one
   billing. Cleanup is ledger-only: the daemon removes only the cloud

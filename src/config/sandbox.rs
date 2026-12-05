@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::ByteSize;
+use super::{ByteSize, ConfigDuration};
 
 /// Sandbox resource ceilings (`[sandbox.limits]`), read by `sbx create`.
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -35,22 +35,94 @@ impl Default for SandboxLimits {
     }
 }
 
+/// How a profile's sandbox may reach the network (`network`). `None` (the
+/// default) denies all egress; `Proxy` narrows the operator's global sbx
+/// policy with per-sandbox denies and widens it with allow rules.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SandboxNetwork {
+    #[default]
+    None,
+    Proxy(ProxyRules),
+}
+
+/// The proxy mode's host lists (`network = { proxy = { … } }`). Both default
+/// to empty; deny always beats allow.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ProxyRules {
+    /// Hostnames this profile may reach. Default: empty.
+    #[serde(default)]
+    pub allow: Vec<String>,
+    /// Hostnames this profile may never reach, even when an allow rule would
+    /// cover them. Default: empty.
+    #[serde(default)]
+    pub deny: Vec<String>,
+}
+
+impl<'de> Deserialize<'de> for SandboxNetwork {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        const EXPECTING: &str =
+            "expected \"none\", \"proxy\" or { proxy = { allow = [...], deny = [...] } }";
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = SandboxNetwork;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(EXPECTING)
+            }
+            fn visit_str<E: serde::de::Error>(self, word: &str) -> Result<Self::Value, E> {
+                match word {
+                    "none" => Ok(SandboxNetwork::None),
+                    "proxy" => Ok(SandboxNetwork::Proxy(ProxyRules::default())),
+                    other => Err(E::custom(format!(
+                        "unknown network mode `{other}`: {EXPECTING}"
+                    ))),
+                }
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut access: A,
+            ) -> Result<Self::Value, A::Error> {
+                let first = access
+                    .next_key::<String>()?
+                    .ok_or_else(|| serde::de::Error::custom(EXPECTING))?;
+                if first != "proxy" {
+                    return Err(serde::de::Error::custom(EXPECTING));
+                }
+                let rules: ProxyRules = access.next_value()?;
+                if access.next_key::<String>()?.is_some() {
+                    return Err(serde::de::Error::custom(EXPECTING));
+                }
+                Ok(SandboxNetwork::Proxy(rules))
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+impl Serialize for SandboxNetwork {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            SandboxNetwork::None => serializer.serialize_str("none"),
+            SandboxNetwork::Proxy(rules) => {
+                use serde::ser::SerializeMap;
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("proxy", rules)?;
+                map.end()
+            }
+        }
+    }
+}
+
 /// Per-profile overrides (`[sandbox.profile.<name>]`), keyed by agent/profile name.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxProfile {
-    /// "none" (default, no route out) or "proxy" (egress via the containerized
-    /// proxy on a shared user-defined network).
-    #[serde(default = "default_sandbox_profile_network")]
-    pub network: String,
-    /// Hostnames this profile may reach when `network = "proxy"`. Ignored for
-    /// "none". Default: empty.
+    /// The network mode: `"none"` (default, no route out) or
+    /// `{ proxy = { allow, deny } }` (egress via the containerized proxy on a
+    /// shared user-defined network, narrowed by `deny` and widened by
+    /// `allow`).
     #[serde(default)]
-    pub proxy_allow: Vec<String>,
-    /// Hostnames this profile may never reach, even when an allow rule would
-    /// cover them. Deny always beats allow. Default: empty.
-    #[serde(default)]
-    pub proxy_deny: Vec<String>,
+    pub network: SandboxNetwork,
     /// The sbx workload: an agent name such as "shell", or a kit reference.
     /// Default: "shell".
     #[serde(default = "default_sandbox_profile_kit")]
@@ -68,24 +140,43 @@ pub struct SandboxProfile {
     /// Default: empty.
     #[serde(default)]
     pub secrets: Vec<SandboxSecret>,
-    /// `"local"` (default) or `"cloud"` — where the profile's sandbox runs.
-    /// Cloud is a sbx `--cloud` sandbox with a TTL; local is a container on
-    /// this host. Restart-only.
-    #[serde(default = "default_sandbox_profile_location")]
-    pub location: String,
-    /// The cloud sandbox's TTL, in sbx's `30m` / `2h` / `1h30m` shape. Used
-    /// only when `location = "cloud"`; the create sends `--ttl <ttl>
-    /// --on-timeout delete`, so a sandbox never outlives its daemon by
-    /// accident. Default: "1h".
-    #[serde(default = "default_sandbox_profile_ttl")]
-    pub ttl: String,
-    /// The billable cloud shape: one of micro, small, medium, large, xl.
-    /// Used only when `location = "cloud"`. Default: "small".
+    /// The cloud workload: present means the profile's sandbox runs in the
+    /// Docker cloud (a sbx `--cloud` sandbox with a TTL); absent means a
+    /// container on this host. Restart-only.
     #[serde(default)]
-    pub cloud_size: CloudSize,
+    pub cloud: Option<CloudProfile>,
 }
 
-/// The billable cloud shape (`[sandbox.profile.<name>] cloud_size`).
+/// The cloud-only keys (`[sandbox.profile.<name>.cloud]`). A present table
+/// makes the profile cloud, even when empty.
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct CloudProfile {
+    /// The cloud sandbox's TTL, in sbx's `30m` / `2h` / `1h30m` shape. The
+    /// create sends `--ttl <ttl> --on-timeout delete`, so a sandbox never
+    /// outlives its daemon by accident; a zero ttl is a load error.
+    /// Default: "1h".
+    #[serde(default = "default_cloud_ttl")]
+    pub ttl: ConfigDuration,
+    /// The billable cloud shape. Default: "small".
+    #[serde(default)]
+    pub size: CloudSize,
+}
+
+impl Default for CloudProfile {
+    fn default() -> Self {
+        Self {
+            ttl: default_cloud_ttl(),
+            size: CloudSize::default(),
+        }
+    }
+}
+
+fn default_cloud_ttl() -> ConfigDuration {
+    ConfigDuration::from_secs(3600)
+}
+
+/// The billable cloud shape (`[sandbox.profile.<name>.cloud] size`).
 #[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum CloudSize {
@@ -109,18 +200,6 @@ impl CloudSize {
     }
 }
 
-fn default_sandbox_profile_location() -> String {
-    "local".to_string()
-}
-
-fn default_sandbox_profile_ttl() -> String {
-    "1h".to_string()
-}
-
-fn default_sandbox_profile_network() -> String {
-    "none".to_string()
-}
-
 fn default_sandbox_profile_kit() -> String {
     "shell".to_string()
 }
@@ -128,16 +207,12 @@ fn default_sandbox_profile_kit() -> String {
 impl Default for SandboxProfile {
     fn default() -> Self {
         Self {
-            network: default_sandbox_profile_network(),
-            proxy_allow: Vec::new(),
-            proxy_deny: Vec::new(),
+            network: SandboxNetwork::default(),
             kit: default_sandbox_profile_kit(),
             mixins: Vec::new(),
             kit_args: std::collections::BTreeMap::new(),
             secrets: Vec::new(),
-            location: default_sandbox_profile_location(),
-            ttl: default_sandbox_profile_ttl(),
-            cloud_size: CloudSize::default(),
+            cloud: None,
         }
     }
 }
@@ -297,12 +372,23 @@ impl SandboxConfig {
                     KeyPath::new().key("sandbox").key("script_profile")
                 } else if message.contains("limits.memory") {
                     KeyPath::new().key("sandbox").key("limits").key("memory")
+                } else if message.contains("cloud.ttl") {
+                    let profile = self.zero_ttl_profile(&message);
+                    KeyPath::new()
+                        .key("sandbox")
+                        .key("profile")
+                        .key(&profile)
+                        .key("cloud")
+                        .key("ttl")
                 } else {
                     KeyPath::new().key("sandbox")
                 };
-                // The memory ceiling is not renderable by sbx, so it is an
-                // Error; every other `[sandbox]` problem is a Warning.
-                let severity = if message.contains("limits.memory") {
+                // The memory ceiling is not renderable by sbx, and a zero
+                // cloud ttl would bill forever, so both are Errors; every
+                // other `[sandbox]` problem is a Warning.
+                let severity = if message.contains("limits.memory")
+                    || message.contains("a cloud sandbox needs a deadline")
+                {
                     Severity::Error
                 } else {
                     Severity::Warning
@@ -310,6 +396,15 @@ impl SandboxConfig {
                 Diagnostic::new(severity, path, file, message)
             })
             .collect()
+    }
+
+    /// The profile name a `[sandbox] profile.<name> …` warning names.
+    fn zero_ttl_profile(&self, message: &str) -> String {
+        self.profile
+            .keys()
+            .find(|name| message.contains(&format!("profile.{name} ")))
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Every warning about this `[sandbox]` section, in a stable order. Pure:
@@ -334,17 +429,11 @@ impl SandboxConfig {
         names.sort();
         for name in names {
             let profile = &self.profile[name];
-            let network = profile.network.as_str();
-            if network != "none" && network != "proxy" {
-                out.push(format!(
-                    "[sandbox] profile.{name} network = {network:?} is invalid — only \
-                     \"none\" or \"proxy\" are supported"
-                ));
-            } else if network == "proxy" {
+            if let SandboxNetwork::Proxy(_) = profile.network {
                 out.push(format!(
                     "[sandbox] profile.{name} network = \"proxy\" inherits the operator's \
-                     global sbx network policy; proxy_allow adds hosts to it and does not \
-                     restrict it — use network = \"none\" for no egress"
+                     global sbx network policy; network.proxy.allow adds hosts to it and \
+                     does not restrict it — use network = \"none\" for no egress"
                 ));
             }
             let composition = profile_composition(profile);
@@ -362,20 +451,13 @@ impl SandboxConfig {
                     out.push(format!("[sandbox] profile.{name} {message}"));
                 }
             }
-            if profile.location != "local" && profile.location != "cloud" {
+            if let Some(cloud) = &profile.cloud
+                && cloud.ttl.get().is_zero()
+            {
                 out.push(format!(
-                    "[sandbox] profile.{name} location = {:?} is invalid — only \"local\" \
-                     or \"cloud\" are supported",
-                    profile.location
-                ));
-            }
-            if profile.location == "cloud" && !ttl_has_deadline(&profile.ttl) {
-                out.push(format!(
-                    "[sandbox] profile.{name} ttl = {:?} is invalid — expected one or \
-                         more <digits><h|m|s> groups such as \"30m\" or \"1h30m\" \
-                         (\"none\" gives a cloud sandbox no deadline, so it would outlive \
-                         the daemon)",
-                    profile.ttl
+                    "[sandbox] profile.{name} cloud.ttl = \"0s\" is invalid — \
+                         a cloud sandbox needs a deadline, or it would outlive \
+                         the daemon"
                 ));
             }
         }
@@ -395,31 +477,6 @@ pub const CLOUD_SHAPES: &[(&str, &str, &str)] = &[
     ("large", "8", "16g"),
     ("xl", "16", "32g"),
 ];
-
-/// `<digits><h|m|s>` groups, one or more, case-insensitive units — the ttl
-/// shapes sbx accepts that carry a deadline. `none` is a valid sbx value but
-/// means no deadline, so the daemon refuses it.
-pub fn ttl_has_deadline(ttl: &str) -> bool {
-    if ttl.is_empty() {
-        return false;
-    }
-    let mut digits = 0usize;
-    let mut ok = true;
-    for b in ttl.as_bytes() {
-        if b.is_ascii_digit() {
-            digits += 1;
-        } else if matches!(b, b'h' | b'm' | b's' | b'H' | b'M' | b'S') {
-            if digits == 0 {
-                ok = false;
-            }
-            digits = 0;
-        } else {
-            return false;
-        }
-    }
-    // The string must end on a unit, so the last group carried digits.
-    ok && digits == 0
-}
 
 /// Every kit name in a profile's create composition: the `daemoneye` mixin,
 /// the profile's mixins and its workload, each named by its basename (the
@@ -651,18 +708,12 @@ fn sandbox_warnings_name_a_bad_cloud_profile() {
     let mut cfg = crate::config::SandboxConfig::default();
 
     cfg.profile.insert(
-        "a".into(),
-        crate::config::SandboxProfile {
-            location: "orbital".into(),
-            ..Default::default()
-        },
-    );
-
-    cfg.profile.insert(
         "b".into(),
         crate::config::SandboxProfile {
-            location: "cloud".into(),
-            ttl: "none".into(),
+            cloud: Some(crate::config::CloudProfile {
+                ttl: crate::config::ConfigDuration::from_secs(0),
+                ..Default::default()
+            }),
             ..Default::default()
         },
     );
@@ -671,43 +722,20 @@ fn sandbox_warnings_name_a_bad_cloud_profile() {
     assert!(
         warnings
             .iter()
-            .any(|w| w.contains("profile.a") && w.contains("location")),
-        "a bad location warns, naming the profile: {warnings:?}"
+            .any(|w| w.contains("profile.b") && w.contains("cloud.ttl")),
+        "a zero cloud ttl warns, naming the profile: {warnings:?}"
     );
-    assert!(
-        warnings
-            .iter()
-            .any(|w| w.contains("profile.b") && w.contains("ttl")),
-        "a ttl without a deadline warns, naming the profile: {warnings:?}"
-    );
-
-    // Every ttl shape the plan refuses warns too.
-    for ttl in ["", "0", "1d", "h1", "1h30"] {
-        let p = crate::config::SandboxProfile {
-            location: "cloud".into(),
-            ttl: ttl.into(),
-            ..Default::default()
-        };
-        let mut one = crate::config::SandboxConfig::default();
-        one.profile.insert("t".into(), p);
-        assert!(
-            one.warnings()
-                .iter()
-                .any(|w| w.contains("ttl =") || w.contains("ttl \"")),
-            "ttl `{ttl}` warns: {:?}",
-            one.warnings()
-        );
-    }
 }
 
 #[test]
 fn an_unknown_cloud_size_is_a_load_error_at_its_path() {
-    let err =
-        toml::from_str::<crate::config::Config>("[sandbox.profile.ci]\ncloud_size = \"huge\"\n")
-            .expect_err("\"huge\" must not load");
+    let err = toml::from_str::<crate::config::Config>(
+        "[sandbox.profile.ci]\ncloud = { size = \"huge\" }\n",
+    )
+    .expect_err("\"huge\" must not load");
     let message = err.to_string();
     assert!(
-        message.contains("cloud_size") && message.contains("huge"),
+        message.contains("size") && message.contains("huge"),
         "the error names the key and the value, got: {message}"
     );
 }
@@ -721,33 +749,19 @@ fn cloud_size_round_trips_as_lowercase_words() {
         ("large", crate::config::CloudSize::Large),
         ("xl", crate::config::CloudSize::Xl),
     ] {
-        let text = format!("[sandbox.profile.ci]\ncloud_size = \"{word}\"\n");
+        let text = format!("[sandbox.profile.ci]\ncloud = {{ size = \"{word}\" }}\n");
         let cfg: crate::config::Config = toml::from_str(&text).unwrap();
         assert_eq!(
-            cfg.sandbox.profile["ci"].cloud_size, size,
+            cfg.sandbox.profile["ci"].cloud.as_ref().unwrap().size,
+            size,
             "`{word}` parses"
         );
         let written = toml::to_string(&cfg.sandbox.profile["ci"]).unwrap();
         assert!(
-            written.contains(&format!("cloud_size = \"{word}\"")),
+            written.contains(&format!("size = \"{word}\"")),
             "serializes as the lowercase word: {written}"
         );
     }
-}
-
-#[test]
-fn local_profile_ttl_and_size_never_warn() {
-    let p = crate::config::SandboxProfile {
-        ttl: "nonsense".into(),
-        ..Default::default()
-    };
-    let mut cfg = crate::config::SandboxConfig::default();
-    cfg.profile.insert("local".into(), p);
-    assert!(
-        cfg.warnings().is_empty(),
-        "a local profile's cloud keys are unused: {:?}",
-        cfg.warnings()
-    );
 }
 
 #[test]
@@ -826,5 +840,202 @@ fn sandbox_memory_must_be_whole_mib() {
     assert!(
         refused.to_string().contains("invalid size"),
         "the refusal shows the new form: {refused}"
+    );
+}
+
+#[cfg(test)]
+fn check_text(text: &str) -> crate::config::ConfigCheck {
+    crate::config::check_config_text(std::path::Path::new("config.toml"), text)
+}
+
+#[test]
+fn profile_shape_network_forms_parse() {
+    let word = |toml_network: &str| -> SandboxNetwork {
+        let text = format!("[sandbox.profile.ci]\nnetwork = {toml_network}\n");
+        toml::from_str::<crate::config::Config>(&text)
+            .unwrap_or_else(|e| panic!("`{toml_network}` parses: {e}"))
+            .sandbox
+            .profile["ci"]
+            .network
+            .clone()
+    };
+    assert_eq!(word("\"none\""), SandboxNetwork::None);
+    assert_eq!(
+        word("\"proxy\""),
+        SandboxNetwork::Proxy(ProxyRules::default())
+    );
+    assert_eq!(
+        word("{ proxy = { allow = [\"a.example\"], deny = [\"b.example\"] } }"),
+        SandboxNetwork::Proxy(ProxyRules {
+            allow: vec!["a.example".to_string()],
+            deny: vec!["b.example".to_string()],
+        })
+    );
+    assert_eq!(
+        word("{ proxy = {} }"),
+        SandboxNetwork::Proxy(ProxyRules::default())
+    );
+    let absent: crate::config::Config = toml::from_str("[sandbox.profile.ci]\n").unwrap();
+    assert_eq!(absent.sandbox.profile["ci"].network, SandboxNetwork::None);
+}
+
+#[test]
+fn profile_shape_network_unknown_word_is_an_error() {
+    let out = check_text("[sandbox.profile.ci]\nnetwork = \"open\"\n");
+    let errors: Vec<_> = out
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == crate::config::Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "one Error: {:#?}", out.diagnostics);
+    assert_eq!(errors[0].path.to_string(), "sandbox.profile.ci.network");
+    assert!(
+        errors[0].message.contains("\"none\", \"proxy\""),
+        "the refusal names the valid words: {}",
+        errors[0].message
+    );
+}
+
+#[test]
+fn profile_shape_cloud_table_makes_a_profile_cloud() {
+    let no_table = toml::from_str::<crate::config::Config>("[sandbox.profile.ci]\n").unwrap();
+    assert_eq!(
+        crate::shell::sbx::cloud_plan(&no_table.sandbox.profile["ci"]),
+        Ok(None),
+        "an absent cloud table is a local profile"
+    );
+
+    let empty: crate::config::Config =
+        toml::from_str("[sandbox.profile.ci]\ncloud = {}\n").unwrap();
+    let plan = crate::shell::sbx::cloud_plan(&empty.sandbox.profile["ci"])
+        .expect("an empty cloud table plans")
+        .expect("…with a plan");
+    assert_eq!(plan.ttl, "1h");
+    assert_eq!(plan.cpus, "2");
+    assert_eq!(plan.memory, "4g");
+
+    let sized: crate::config::Config =
+        toml::from_str("[sandbox.profile.ci]\ncloud = { ttl = \"2h\", size = \"micro\" }\n")
+            .unwrap();
+    let plan = crate::shell::sbx::cloud_plan(&sized.sandbox.profile["ci"])
+        .expect("a sized cloud table plans")
+        .expect("…with a plan");
+    assert_eq!(plan.ttl, "2h");
+    assert_eq!(plan.cpus, "1");
+    assert_eq!(plan.memory, "2g");
+}
+
+#[test]
+fn profile_shape_cloud_zero_ttl_is_an_error() {
+    let out = check_text("[sandbox.profile.ci]\ncloud = { ttl = \"0s\" }\n");
+    let errors: Vec<_> = out
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == crate::config::Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "one Error: {:#?}", out.diagnostics);
+    assert_eq!(
+        errors[0].path.to_string(),
+        "sandbox.profile.ci.cloud.ttl",
+        "{:#?}",
+        out.diagnostics
+    );
+    assert!(
+        errors[0]
+            .message
+            .contains("a cloud sandbox needs a deadline"),
+        "the refusal says why: {}",
+        errors[0].message
+    );
+}
+
+#[test]
+fn profile_shape_cloud_ttl_renders_for_sbx() {
+    let render = |text: &str| -> String {
+        let text = format!("[sandbox.profile.ci]\ncloud = {{ ttl = \"{text}\" }}\n");
+        let cfg: crate::config::Config = toml::from_str(&text).unwrap();
+        cfg.sandbox.profile["ci"]
+            .cloud
+            .as_ref()
+            .unwrap()
+            .ttl
+            .sbx_ttl()
+    };
+    assert_eq!(render("1d"), "24h");
+    assert_eq!(render("1h30m"), "1h30m");
+    assert_eq!(render("90s"), "1m30s");
+    assert_eq!(render("2h"), "2h");
+    assert_eq!(render("45m"), "45m");
+}
+
+#[test]
+fn profile_shape_moved_profile_keys_are_refused() {
+    let new_forms = [
+        ("proxy_allow", "network = { proxy = { allow = [...] } }"),
+        ("proxy_deny", "network = { proxy = { deny = [...] } }"),
+        ("location", "cloud = { … }"),
+        ("ttl", "cloud = { ttl = \"1h\" }"),
+        ("cloud_size", "cloud = { size = \"small\" }"),
+    ];
+    for (key, new_form) in new_forms {
+        let out = check_text(&format!("[sandbox.profile.ci]\n{key} = \"x\"\n"));
+        let errors: Vec<_> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == crate::config::Severity::Error)
+            .collect();
+        assert_eq!(
+            errors.len(),
+            1,
+            "`{key}` gives exactly one Error: {:#?}",
+            out.diagnostics
+        );
+        assert_eq!(
+            errors[0].path.to_string(),
+            format!("sandbox.profile.ci.{key}")
+        );
+        assert!(
+            errors[0].message.contains("2.18.0"),
+            "the refusal dates the removal: {}",
+            errors[0].message
+        );
+        assert!(
+            errors[0].message.contains(new_form),
+            "the refusal names the new form `{new_form}`: {}",
+            errors[0].message
+        );
+
+        let err = crate::config::parse_config_text(
+            std::path::Path::new("config.toml"),
+            &format!("[sandbox.profile.ci]\n{key} = \"x\"\n"),
+        )
+        .expect_err("a moved key refuses the load");
+        assert!(
+            err.downcast_ref::<crate::config::RemovedKeysError>()
+                .is_some(),
+            "`{key}` refuses with a RemovedKeysError: {err:#}"
+        );
+    }
+}
+
+#[test]
+fn profile_shape_unknown_cloud_key_is_refused() {
+    let out = check_text("[sandbox.profile.ci]\ncloud = { sizee = \"small\" }\n");
+    let errors: Vec<_> = out
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == crate::config::Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "one Error: {:#?}", out.diagnostics);
+    assert_eq!(
+        errors[0].path.to_string(),
+        "sandbox.profile.ci.cloud.sizee",
+        "{:#?}",
+        out.diagnostics
+    );
+    assert!(
+        errors[0].message.contains("size"),
+        "the refusal suggests `size`: {}",
+        errors[0].message
     );
 }

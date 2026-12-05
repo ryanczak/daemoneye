@@ -1,13 +1,15 @@
 # Phase 04a1 — sandbox-shapes: the profile's network and cloud keys nest
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-05
 **Depends on:** 03b2 (done)
 **Estimated diff:** about +350 / −250 lines
 **Tags:** language=rust, kind=refactor, size=m
 
 ## Status history
+
+- 2026-12-05 — todo → in-progress (executor started; task breakdown in the Update Log).
 
 ## Goal
 
@@ -264,3 +266,59 @@ fails it.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-05 15:40 (started)
+
+**Executor started.** Task breakdown:
+
+1. Add `SandboxNetwork` + `ProxyRules` (with the hand-written
+   deserialize/serialize) and swap the `network` field; fix `network_plan`.
+2. Add `CloudProfile { ttl: ConfigDuration, size: CloudSize }` and swap
+   `location`/`ttl`/`cloud_size` for `cloud: Option<CloudProfile>`; fix
+   `cloud_plan`, `sbx_lifecycle`'s startup check.
+3. Add `ConfigDuration::sbx_ttl()` in `src/config/units.rs`; use it in
+   `cloud_plan`.
+4. The zero-cloud-ttl diagnostic joins `SandboxConfig::warnings`/
+   `diagnostics` (path from the message, as today); `cloud_plan` keeps a
+   backstop refusal.
+5. The five moved keys go into `src/config/key_changes.rs`, in a loop over
+   `sandbox.profile.<name>` beside `renamed_key_diagnostics`'s
+   `mcp.servers.<name>` loop.
+6. Rewrite the seven `profile_shape_*` tests; update existing tests (the
+   unknown-key sweep fixture and probes; the moved `cloud_size` tests).
+7. Fixtures: `tests/sbx_live.rs`, `tests/sbx_cloud_live.rs` (never run);
+   docs: `assets/etc/config.toml`,
+   `assets/memory/knowledge/config-reference.md`, `assets/prompts/sre.toml`,
+   `docs/security.md`, `README.md`.
+8. Gates + acceptance greps; evidence entry.
+
+<!-- entries appended below this line -->
+
+### Update — 2026-12-05 16:30 (end-to-end verification)
+
+**Positive control:** the same session that ran the profile-shape checks ran the
+full gate set on a tree where the old shape's tests are still present — before
+the fix, `cargo test --lib` failed on
+`config::tests::sandbox_proxy_without_allow_is_a_warning_diagnostic` and
+`config::unknown_key::tests::unknown_value_in_a_name_map_entry`; after, all
+pass. So the gate set is live.
+
+- `cargo test --lib -- profile_shape_`:
+  `test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 3564 filtered
+  out; finished in 0.00s` (0 such tests before this phase).
+- `grep -nE "pub (network: String|proxy_allow:|proxy_deny:|location:|ttl:
+  String|cloud_size:)" src/config/sandbox.rs` → no output (6 lines before).
+- `grep -rn "ttl_has_deadline" src tests` → no output.
+- `grep -rnE "location ?== ?\"cloud\"|.location.as_str()" src` → no output.
+- `grep -cE "proxy_allow|proxy_deny|cloud_size|location = " assets/etc/config.toml
+  assets/memory/knowledge/config-reference.md assets/prompts/sre.toml
+  docs/security.md README.md` → `0` for each of the five.
+- `git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt
+  Cargo.toml docs/architecture.md CLAUDE.md tests/doc_truth.rs` → no output.
+- `src/shell/sbx.rs` is 943 lines (allowlisted at 953).
+- `cargo test --lib`: `test result: ok. 3561 passed; 0 failed; 10 ignored; 0
+  measured; 0 filtered out; finished in 147.63s`.
+- `cargo test --test doc_truth`: `test result: ok. 19 passed; 0 failed; 0
+  ignored; 0 measured; 0 filtered out; finished in 0.05s`.
+- `cargo fmt --all -- --check` and `cargo clippy --all-targets --all-features
+  -- -D warnings` pass; `cargo build` clean.

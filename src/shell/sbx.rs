@@ -85,15 +85,12 @@ pub enum NetworkPlan {
 /// `proxy` trims the lists and drops empty or all-whitespace entries in
 /// order. Unknown modes are an `Err` naming the bad value.
 pub fn network_plan(profile: &crate::config::SandboxProfile) -> Result<NetworkPlan, String> {
-    match profile.network.as_str() {
-        "none" => Ok(NetworkPlan::None),
-        "proxy" => Ok(NetworkPlan::Proxy {
-            allow: trimmed_list(&profile.proxy_allow),
-            deny: trimmed_list(&profile.proxy_deny),
+    match &profile.network {
+        crate::config::SandboxNetwork::None => Ok(NetworkPlan::None),
+        crate::config::SandboxNetwork::Proxy(rules) => Ok(NetworkPlan::Proxy {
+            allow: trimmed_list(&rules.allow),
+            deny: trimmed_list(&rules.deny),
         }),
-        other => Err(format!(
-            "unknown sandbox network mode `{other}` (expected \"none\" or \"proxy\")"
-        )),
     }
 }
 
@@ -105,10 +102,10 @@ fn trimmed_list(entries: &[String]) -> Vec<String> {
         .collect()
 }
 
-pub use crate::config::{CLOUD_SHAPES, ttl_has_deadline};
+pub use crate::config::CLOUD_SHAPES;
 
 /// The create-time shape of a cloud sandbox: the profile's `ttl` and the
-/// `--cpus` / `--memory` its `cloud_size` names.
+/// `--cpus` / `--memory` its `cloud.size` names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloudPlan {
     pub ttl: String,
@@ -117,41 +114,35 @@ pub struct CloudPlan {
 }
 
 /// Map a config profile onto the cloud create plan: `Ok(None)` for a local
-/// profile, `Ok(Some(plan))` for a cloud one, `Err(reason)` naming the bad
-/// key. The same two rules [`crate::config::SandboxConfig::warnings`]
-/// applies, so a create the config only warned about can be refused: a
-/// `location` outside `local`/`cloud`, and a cloud profile whose `ttl` has
-/// no deadline. A local profile's `ttl` is unused and never checked;
-/// `cloud_size` is a closed enum, so its shape always resolves.
+/// profile (no `cloud` table), `Ok(Some(plan))` for a cloud one, `Err(reason)`
+/// naming the bad key. The same rule [`crate::config::SandboxConfig::warnings`]
+/// applies, so a create the config only warned about can be refused: a cloud
+/// profile whose `ttl` has no deadline (a zero ttl cannot deserialize, so
+/// this is a backstop against values built in code). `size` is a closed
+/// enum, so its shape always resolves.
 pub fn cloud_plan(profile: &crate::config::SandboxProfile) -> Result<Option<CloudPlan>, String> {
-    match profile.location.as_str() {
-        "local" => Ok(None),
-        "cloud" => {
-            if !ttl_has_deadline(&profile.ttl) {
-                return Err(format!(
-                    "sandbox profile ttl = {:?} is invalid — expected one or more \
-                     <digits><h|m|s> groups such as \"30m\" or \"1h30m\" (never \"none\": \
-                     a cloud sandbox with no deadline outlives the daemon)",
-                    profile.ttl
-                ));
-            }
-            let (_, cpus, memory) = match profile.cloud_size {
-                crate::config::CloudSize::Micro => CLOUD_SHAPES[0],
-                crate::config::CloudSize::Small => CLOUD_SHAPES[1],
-                crate::config::CloudSize::Medium => CLOUD_SHAPES[2],
-                crate::config::CloudSize::Large => CLOUD_SHAPES[3],
-                crate::config::CloudSize::Xl => CLOUD_SHAPES[4],
-            };
-            Ok(Some(CloudPlan {
-                ttl: profile.ttl.clone(),
-                cpus: (*cpus).to_string(),
-                memory: (*memory).to_string(),
-            }))
-        }
-        other => Err(format!(
-            "sandbox profile location = {other:?} is invalid — expected \"local\" or \"cloud\""
-        )),
+    let Some(cloud) = &profile.cloud else {
+        return Ok(None);
+    };
+    if cloud.ttl.get().is_zero() {
+        return Err(
+            "sandbox profile cloud.ttl = \"0s\" is invalid — a cloud sandbox needs a \
+             deadline, or it would outlive the daemon"
+                .to_string(),
+        );
     }
+    let (_, cpus, memory) = match cloud.size {
+        crate::config::CloudSize::Micro => CLOUD_SHAPES[0],
+        crate::config::CloudSize::Small => CLOUD_SHAPES[1],
+        crate::config::CloudSize::Medium => CLOUD_SHAPES[2],
+        crate::config::CloudSize::Large => CLOUD_SHAPES[3],
+        crate::config::CloudSize::Xl => CLOUD_SHAPES[4],
+    };
+    Ok(Some(CloudPlan {
+        ttl: cloud.ttl.sbx_ttl(),
+        cpus: (*cpus).to_string(),
+        memory: (*memory).to_string(),
+    }))
 }
 
 /// Render `cpus` as the integer string sbx's `--cpus` flag requires

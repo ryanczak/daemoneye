@@ -246,9 +246,10 @@ async fn sbx_contract_holds_on_the_installed_sbx() {
     cfg.profile.insert(
         "live".to_string(),
         SandboxProfile {
-            network: "proxy".to_string(),
-            proxy_allow: Vec::new(),
-            proxy_deny: vec!["example.org".to_string()],
+            network: daemoneye::config::SandboxNetwork::Proxy(daemoneye::config::ProxyRules {
+                deny: vec!["example.org".to_string()],
+                ..Default::default()
+            }),
             ..SandboxProfile::default()
         },
     );

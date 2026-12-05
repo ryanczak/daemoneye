@@ -10,8 +10,8 @@ use crate::config::SandboxProfile;
 use crate::shell::sbx;
 use crate::shell::sbx::CreateShape;
 
-fn profile(network: &str, allow: &[&str], deny: &[&str]) -> SandboxProfile {
-    profile_for_pins(network, allow, deny)
+fn profile(allow: &[&str], deny: &[&str]) -> SandboxProfile {
+    profile_for_pins(allow, deny)
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn create_args_proxy_lists_each_deny_and_no_allow() {
 
 #[test]
 fn local_create_argv_is_unchanged() {
-    let profile = profile("proxy", &["a.example"], &["c.example"]);
+    let profile = profile(&["a.example"], &["c.example"]);
     let plan = sbx::network_plan(&profile).expect("proxy is a known mode");
     let argv = create_args(
         "de-ghost-r1",

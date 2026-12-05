@@ -21,11 +21,14 @@ fn push_cloud_ready(canned: &super::test_support::CannedRuns) {
 /// A cloud proxy profile with one allow host and a 30-minute ttl.
 fn cloud_profile() -> crate::config::SandboxProfile {
     crate::config::SandboxProfile {
-        location: "cloud".into(),
-        ttl: "30m".into(),
-        cloud_size: crate::config::CloudSize::Micro,
-        network: "proxy".into(),
-        proxy_allow: vec!["a.example".into()],
+        cloud: Some(crate::config::CloudProfile {
+            ttl: crate::config::ConfigDuration::from_secs(1800),
+            size: crate::config::CloudSize::Micro,
+        }),
+        network: crate::config::SandboxNetwork::Proxy(crate::config::ProxyRules {
+            allow: vec!["a.example".into()],
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }
@@ -91,7 +94,10 @@ async fn cloud_profile_with_a_bad_ttl_is_refused_before_any_sbx_call() {
     cfg.profile.insert(
         "forever".into(),
         crate::config::SandboxProfile {
-            ttl: "none".into(),
+            cloud: Some(crate::config::CloudProfile {
+                ttl: crate::config::ConfigDuration::from_secs(0),
+                ..crate::config::CloudProfile::default()
+            }),
             ..cloud_profile()
         },
     );
@@ -147,8 +153,10 @@ async fn local_profile_ensure_is_unchanged() {
     cfg.profile.insert(
         "near".into(),
         crate::config::SandboxProfile {
-            network: "proxy".into(),
-            proxy_allow: vec!["a.example".into(), "b.example".into()],
+            network: crate::config::SandboxNetwork::Proxy(crate::config::ProxyRules {
+                allow: vec!["a.example".into(), "b.example".into()],
+                ..Default::default()
+            }),
             ..Default::default()
         },
     );

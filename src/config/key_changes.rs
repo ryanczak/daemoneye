@@ -286,5 +286,64 @@ fn renamed_key_diagnostics(table: &toml::Table, file: &str) -> Vec<Diagnostic> {
             }
         }
     }
+    if let Some(profiles) = table
+        .get("sandbox")
+        .and_then(|s| s.get("profile"))
+        .and_then(|p| p.as_table())
+    {
+        for (name, entry) in profiles {
+            let Some(fields) = entry.as_table() else {
+                continue;
+            };
+            for (old, new_form) in MOVED_PROFILE_KEYS {
+                if fields.contains_key(*old) {
+                    out.push(Diagnostic::new(
+                        Severity::Error,
+                        KeyPath::new()
+                            .key("sandbox")
+                            .key("profile")
+                            .key(name)
+                            .key(old),
+                        file,
+                        format!(
+                            "[sandbox.profile.{name}] {old} was removed in 2.18.0. \
+                             {new_form}"
+                        ),
+                    ));
+                }
+            }
+        }
+    }
     out
 }
+
+/// One `(old key, new form)` per `[sandbox.profile.<name>]` key the 2.18.0
+/// profile shapes removed: `network` became an enum that carries the proxy
+/// lists, and the cloud keys moved under a `cloud = { … }` table.
+const MOVED_PROFILE_KEYS: &[(&str, &str)] = &[
+    (
+        "proxy_allow",
+        "The allow list moved into the network value: network = { proxy = \
+         { allow = [...] } }.",
+    ),
+    (
+        "proxy_deny",
+        "The deny list moved into the network value: network = { proxy = \
+         { deny = [...] } }.",
+    ),
+    (
+        "location",
+        "A profile is cloud when it has a cloud = { … } table: cloud = { \
+         ttl = \"1h\", size = \"small\" }. Delete the line for a local \
+         sandbox.",
+    ),
+    (
+        "ttl",
+        "The ttl moved under the cloud table: cloud = { ttl = \"1h\" }.",
+    ),
+    (
+        "cloud_size",
+        "The cloud shape moved under the cloud table: cloud = { size = \
+         \"small\" }.",
+    ),
+];

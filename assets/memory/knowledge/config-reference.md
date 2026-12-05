@@ -238,17 +238,13 @@ holding one refuses to load.
 | `sandbox.enabled` | boolean | true/false | false | restart |
 | `sandbox.limits.memory` | size | whole MiB, ≥ 1MiB | `1GiB` | restart |
 | `sandbox.limits.cpus` | number | ≥ 0 | 2.0 | restart |
-| `sandbox.profile.<name>.network` | string | `none` / `proxy` | `none` | restart |
-| `sandbox.profile.<name>.proxy_allow` | array of strings | any | `[]` | restart |
-| `sandbox.profile.<name>.proxy_deny` | array of strings | any | `[]` | restart |
+| `sandbox.profile.<name>.network` | string or table | `"none"` (no egress), `"proxy"` (egress via the sbx proxy), or `{ proxy = { allow = [...], deny = [...] } }` with per-sandbox host lists (deny beats allow) | `none` | restart |
 | `sandbox.profile.<name>.kit` | string | an agent name, or a kit (a name under `~/.daemoneye/kits/`, a path, git or OCI reference) | `shell` | restart |
 | `sandbox.profile.<name>.mixins` | array of strings | kit references, added after the daemon's `daemoneye` mixin | `[]` | restart |
 | `sandbox.profile.<name>.kit_args` | table of tables | `kit_args.<kit>.<arg> = "<value>"`, passed as `--kit-arg <kit>.<arg>=<value>`; a kit outside the profile's composition warns | `{}` | restart |
 | `sandbox.profile.<name>.secrets` | array of tables | each `[[sandbox.profile.<name>.secrets]]` is a `service` secret, or a custom secret (`host` list + `env`, optional `header` list), with exactly one source: `from_env` (a daemon env var, sent on stdin), `command` (an absolute path; sbx runs it) or `ref` (`op://…` or an AWS ARN). Set with `--sandbox <name>` before create; a missing env var or a refused set refuses the sandbox | `[]` | restart |
-| `sandbox.profile.<name>.location` | string | `local` / `cloud` | `local` | restart |
-| `sandbox.profile.<name>.ttl` | string | one or more digits-unit groups, `h`/`m`/`s` units case-insensitive: `30m`, `2h`, `1h30m` | `1h` | restart |
-| `sandbox.profile.<name>.cloud_size` | string | `micro` / `small` / `medium` / `large` / `xl`; any other value is a load error naming the valid values (1/2g, 2/4g, 4/8g, 8/16g, 16/32g) | `small` | restart |
-| `sandbox.script_profile` | string | a `[sandbox.profile.<name>]` name; scheduled script jobs' sandbox profile (a `location = "cloud"` one runs them in cloud) | unset (default local profile) | restart |
+| `sandbox.profile.<name>.cloud` | table | present = the profile runs in the Docker cloud; `{ ttl = "1h", size = "small" }` (ttl in sbx's `30m` / `2h` / `1h30m` shape, a zero ttl is a load error; size: `micro` / `small` / `medium` / `large` / `xl` = 1/2g, 2/4g, 4/8g, 8/16g, 16/32g); `{}` is valid and takes the defaults; absent = a container on this host | absent (local) | restart |
+| `sandbox.script_profile` | string | a `[sandbox.profile.<name>]` name; scheduled script jobs' sandbox profile (one with a `cloud = { … }` table runs them in cloud) | unset (default local profile) | restart |
 
 ## `[shells]`
 

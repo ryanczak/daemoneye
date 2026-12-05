@@ -254,13 +254,18 @@ fn spawn_probe(kind: std::io::ErrorKind) -> Probe {
     }
 }
 
-pub(crate) fn profile(network: &str, allow: &[&str], deny: &[&str]) -> SandboxProfile {
+pub(crate) fn profile(allow: &[&str], deny: &[&str]) -> SandboxProfile {
     SandboxProfile {
-        network: network.to_string(),
-        proxy_allow: allow.iter().map(|s| s.to_string()).collect(),
-        proxy_deny: deny.iter().map(|s| s.to_string()).collect(),
+        network: crate::config::SandboxNetwork::Proxy(crate::config::ProxyRules {
+            allow: allow.iter().map(|s| s.to_string()).collect(),
+            deny: deny.iter().map(|s| s.to_string()).collect(),
+        }),
         ..SandboxProfile::default()
     }
+}
+
+pub(crate) fn none_profile() -> SandboxProfile {
+    SandboxProfile::default()
 }
 
 #[test]
@@ -342,13 +347,13 @@ fn cloud_names_are_daemon_sandboxes_and_only_they_are_cloud() {
 
 #[test]
 fn network_plan_none_ignores_lists() {
-    let p = profile("none", &["a.example"], &["b.example"]);
+    let p = none_profile();
     assert_eq!(network_plan(&p), Ok(NetworkPlan::None));
 }
 
 #[test]
 fn network_plan_proxy_copies_and_trims() {
-    let p = profile("proxy", &[" a.example ", "", "  "], &["b.example"]);
+    let p = profile(&[" a.example ", "", "  "], &["b.example"]);
     assert_eq!(
         network_plan(&p),
         Ok(NetworkPlan::Proxy {
@@ -356,15 +361,6 @@ fn network_plan_proxy_copies_and_trims() {
             deny: vec!["b.example".to_string()],
         })
     );
-}
-
-#[test]
-fn network_plan_rejects_unknown_modes() {
-    for mode in ["None", " none", "", "host"] {
-        let p = profile(mode, &[], &[]);
-        let err = network_plan(&p).expect_err("unknown mode should be an Err");
-        assert!(err.contains(mode), "message `{err}` misses `{mode}`");
-    }
 }
 
 #[test]
@@ -1657,10 +1653,19 @@ fn rm_and_stop_args_take_cloud_for_cloud_names() {
     );
 }
 
+fn cloud_profile_with(ttl_secs: u64, size: crate::config::CloudSize) -> SandboxProfile {
+    SandboxProfile {
+        cloud: Some(crate::config::CloudProfile {
+            ttl: crate::config::ConfigDuration::from_secs(ttl_secs),
+            size,
+        }),
+        ..SandboxProfile::default()
+    }
+}
+
 #[test]
 fn cloud_create_carries_ttl_on_timeout_delete_and_a_shape() {
-    let mut cloud = profile("none", &[], &[]);
-    cloud.location = "cloud".to_string();
+    let cloud = cloud_profile_with(3600, crate::config::CloudSize::Small);
     let plan = sbx::cloud_plan(&cloud)
         .expect("a good cloud profile plans")
         .expect("…with a plan");
@@ -1702,8 +1707,8 @@ fn cloud_create_carries_ttl_on_timeout_delete_and_a_shape() {
 
 #[test]
 fn cloud_create_puts_allow_hosts_on_create() {
-    let mut proxy = profile("proxy", &["a.example", "b.example"], &["c.example"]);
-    proxy.location = "cloud".to_string();
+    let mut proxy = profile(&["a.example", "b.example"], &["c.example"]);
+    proxy.cloud = Some(crate::config::CloudProfile::default());
     let plan = sbx::cloud_plan(&proxy)
         .expect("a good cloud profile plans")
         .expect("…with a plan");
@@ -1768,48 +1773,32 @@ fn cloud_create_puts_allow_hosts_on_create() {
         argv.contains(&"--deny-network".to_string()) && argv.contains(&"**".to_string()),
         "`none` stays --deny-network **: {argv:?}"
     );
-    assert!(!argv.contains(&"--allow-network".to_string()));
 }
 
 #[test]
-fn cloud_plan_refuses_bad_location_ttl_and_size() {
-    let mut p = profile("none", &[], &[]);
-    p.location = "cloud".to_string();
-    p.ttl = "30m".to_string();
-    p.cloud_size = crate::config::CloudSize::Small;
-    let plan = sbx::cloud_plan(&p).expect("a good cloud profile plans");
+fn cloud_plan_maps_a_local_profile_to_none_and_a_cloud_one_to_its_shape() {
+    let local = SandboxProfile::default();
+    assert_eq!(sbx::cloud_plan(&local), Ok(None));
+
+    let p = cloud_profile_with(1800, crate::config::CloudSize::Small);
     assert_eq!(
-        plan,
-        Some(CloudPlan {
+        sbx::cloud_plan(&p),
+        Ok(Some(CloudPlan {
             ttl: "30m".to_string(),
             cpus: "2".to_string(),
             memory: "4g".to_string()
-        })
+        }))
     );
 
-    for ttl in ["2H", "1h30m"] {
-        p.ttl = ttl.to_string();
-        assert!(
-            sbx::cloud_plan(&p).is_ok(),
-            "`{ttl}` is an accepted ttl shape (case-insensitive units)"
-        );
-    }
-    for ttl in ["none", "", "0", "1d", "h1", "1h30"] {
-        p.ttl = ttl.to_string();
-        let err = sbx::cloud_plan(&p).expect_err("`{ttl}` is refused");
-        assert!(err.contains("ttl"), "`{err}` names the bad key");
-    }
-
-    p.ttl = "1h".to_string();
     use crate::config::CloudSize as Cs;
     for size in [Cs::Micro, Cs::Small, Cs::Medium, Cs::Large, Cs::Xl] {
-        p.cloud_size = size;
+        let p = cloud_profile_with(3600, size);
         assert!(sbx::cloud_plan(&p).is_ok(), "{size:?} is a billable shape");
     }
 
-    p.location = "orbital".to_string();
-    let err = sbx::cloud_plan(&p).expect_err("an unknown location is refused");
-    assert!(err.contains("location"), "`{err}` names the bad key");
+    let zero = cloud_profile_with(0, Cs::Small);
+    let err = sbx::cloud_plan(&zero).expect_err("a zero ttl is refused");
+    assert!(err.contains("ttl"), "`{err}` names the bad key");
 }
 
 #[test]

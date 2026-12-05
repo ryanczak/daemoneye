@@ -630,7 +630,7 @@ mod tests {
         let cfg = crate::config::SandboxConfig::default();
         assert_eq!(
             super::super::sbx_lifecycle::profile_for(&cfg, None).network,
-            "none",
+            crate::config::SandboxNetwork::None,
             "a chat sandbox acquires no egress: profile_for's default is network none"
         );
         assert!(resolved_policy().ssh_target.is_some());

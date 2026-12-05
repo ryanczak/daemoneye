@@ -441,7 +441,7 @@ context — by substring `query`, by turn range (epoch summaries in \
   profile names with its `kit` / `mixins` setting; `daemoneye` is the daemon's \
   own mixin. Read these before changing a profile that uses kits.
 - Sandbox facts worth remembering: a ghost or scheduled job may run in a \
-  cloud sandbox (its profile sets `location = "cloud"`), where `exec` runs \
+  cloud sandbox (its profile has a `cloud = { … }` table), where `exec` runs \
   as user `agent`. A secret is injected by sbx's proxy on HTTPS requests to \
   its host, so do not look for it in `env`. On sbx v0.55.0 that injection \
   works only in a cloud sandbox: in a local one the service receives the \

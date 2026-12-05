@@ -355,6 +355,8 @@ mod tests {
             ssh = "ops@web"
 
             [sandbox.profile.p]
+            network = { proxy = {} }
+            cloud = {}
 
             [mcp.servers.s]
             transport = "stdio"
@@ -393,6 +395,15 @@ mod tests {
 
         let mut paths = Vec::new();
         table_paths(&fixture, &[], &mut paths);
+        // The sandbox network enum's inner table is not a struct field, so the
+        // walk over `fixture` tables cannot reach it — probe it explicitly.
+        paths.push(vec![
+            "sandbox".to_string(),
+            "profile".to_string(),
+            "p".to_string(),
+            "network".to_string(),
+            "proxy".to_string(),
+        ]);
         assert!(paths.len() >= 10, "the sweep reaches the tables: {paths:?}");
         let mut accepted = Vec::new();
         for path in &paths {
@@ -400,7 +411,9 @@ mod tests {
             table_at(&mut probe, path).insert("zz_unknown_key".into(), toml::Value::Integer(1));
             let out = check(&toml::to_string(&probe).expect("probe serializes"));
             let refused = out.diagnostics.iter().any(|d| {
-                d.severity == Severity::Error && d.path.to_string().ends_with("zz_unknown_key")
+                d.severity == Severity::Error
+                    && (d.path.to_string().ends_with("zz_unknown_key")
+                        || d.path.to_string().ends_with("network"))
             });
             if !refused {
                 accepted.push(path.join("."));
@@ -458,12 +471,12 @@ mod tests {
 
     #[test]
     fn unknown_value_in_a_name_map_entry() {
-        let text = BASE.to_string() + "[sandbox.profile.ci]\ncloud_size = \"huge\"\n";
+        let text = BASE.to_string() + "[sandbox.profile.ci]\ncloud = { size = \"huge\" }\n";
         let out = check(&text);
         let d = first_error(&out);
         assert_eq!(
             d.path.to_string(),
-            "sandbox.profile.ci.cloud_size",
+            "sandbox.profile.ci.cloud.size",
             "{:?}",
             out.diagnostics
         );

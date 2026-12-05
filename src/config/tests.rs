@@ -776,8 +776,7 @@ fn sandbox_profile_table_parses_named_profiles() {
             model    = "claude-sonnet-4-6"
 
             [sandbox.profile.researcher]
-            network      = "proxy"
-            proxy_allow  = ["crates.io"]
+            network      = { proxy = { allow = ["crates.io"] } }
         "#;
     let cfg: Config = toml::from_str(toml_src).unwrap();
     let prof = cfg
@@ -785,8 +784,13 @@ fn sandbox_profile_table_parses_named_profiles() {
         .profile
         .get("researcher")
         .expect("profile present");
-    assert_eq!(prof.network, "proxy");
-    assert_eq!(prof.proxy_allow, vec!["crates.io"]);
+    assert_eq!(
+        prof.network,
+        SandboxNetwork::Proxy(ProxyRules {
+            allow: vec!["crates.io".to_string()],
+            deny: Vec::new(),
+        })
+    );
     assert!(
         !cfg.sandbox.profile.contains_key("analyst"),
         "absent profile must not materialize"
@@ -796,7 +800,7 @@ fn sandbox_profile_table_parses_named_profiles() {
 #[test]
 fn sandbox_proxy_without_allow_is_a_warning_diagnostic() {
     let profile = SandboxProfile {
-        network: "proxy".to_string(),
+        network: SandboxNetwork::Proxy(ProxyRules::default()),
         ..SandboxProfile::default()
     };
     let mut sbx = SandboxConfig::default();
@@ -805,7 +809,7 @@ fn sandbox_proxy_without_allow_is_a_warning_diagnostic() {
     assert!(
         diagnostics
             .iter()
-            .any(|d| d.message.contains("proxy_allow")),
+            .any(|d| d.message.contains("network.proxy.allow")),
         "the proxy-without-allow warning is a diagnostic: {diagnostics:?}"
     );
 }
@@ -814,25 +818,6 @@ fn sandbox_proxy_without_allow_is_a_warning_diagnostic() {
 fn sandbox_warnings_default_is_empty() {
     let sbx = SandboxConfig::default();
     assert!(sbx.warnings().is_empty());
-}
-
-#[test]
-fn sandbox_warnings_unknown_network_still_checks_profiles() {
-    let sbx = SandboxConfig {
-        profile: std::collections::HashMap::from([(
-            "bad".to_string(),
-            SandboxProfile {
-                network: "bogus".to_string(),
-                proxy_allow: Vec::new(),
-                proxy_deny: Vec::new(),
-                ..SandboxProfile::default()
-            },
-        )]),
-        ..SandboxConfig::default()
-    };
-    let warnings = sbx.warnings();
-    assert_eq!(warnings.len(), 1, "got {warnings:#?}");
-    assert!(warnings[0].contains("profile.bad"), "got {warnings:#?}");
 }
 
 #[test]
@@ -858,9 +843,7 @@ fn sandbox_warnings_sbx_proxy_profile_is_additive() {
         profile: std::collections::HashMap::from([(
             "researcher".to_string(),
             SandboxProfile {
-                network: "proxy".to_string(),
-                proxy_allow: Vec::new(),
-                proxy_deny: Vec::new(),
+                network: SandboxNetwork::Proxy(ProxyRules::default()),
                 ..SandboxProfile::default()
             },
         )]),
@@ -889,18 +872,14 @@ fn sandbox_warnings_list_profiles_in_name_order() {
             (
                 "zeta".to_string(),
                 SandboxProfile {
-                    network: "bogus".to_string(),
-                    proxy_allow: Vec::new(),
-                    proxy_deny: Vec::new(),
+                    network: SandboxNetwork::Proxy(ProxyRules::default()),
                     ..SandboxProfile::default()
                 },
             ),
             (
                 "alpha".to_string(),
                 SandboxProfile {
-                    network: "bogus".to_string(),
-                    proxy_allow: Vec::new(),
-                    proxy_deny: Vec::new(),
+                    network: SandboxNetwork::Proxy(ProxyRules::default()),
                     ..SandboxProfile::default()
                 },
             ),

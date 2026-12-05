@@ -154,7 +154,7 @@ async fn add_cloud_status(
     report: &mut crate::ipc::ContainerStatusReport,
 ) {
     let ledger = crate::daemon::executor::sbx_cloud_ledger::names();
-    if ledger.is_empty() && !cfg.profile.values().any(|p| p.location == "cloud") {
+    if ledger.is_empty() && !cfg.profile.values().any(|p| p.cloud.is_some()) {
         return;
     }
     if let Err(reason) = cloud_preflight(run).await {
@@ -713,8 +713,10 @@ mod tests {
 
     fn proxy_profile(allow: &[&str]) -> crate::config::SandboxProfile {
         crate::config::SandboxProfile {
-            network: "proxy".to_string(),
-            proxy_allow: allow.iter().map(|s| s.to_string()).collect(),
+            network: crate::config::SandboxNetwork::Proxy(crate::config::ProxyRules {
+                allow: allow.iter().map(|s| s.to_string()).collect(),
+                ..Default::default()
+            }),
             ..Default::default()
         }
     }
@@ -789,18 +791,25 @@ mod tests {
     #[test]
     fn profile_for_defaults_to_no_egress() {
         let cfg = default_config();
-        assert_eq!(profile_for(&cfg, None).network, "none");
-        assert!(profile_for(&cfg, None).proxy_allow.is_empty());
+        assert_eq!(
+            profile_for(&cfg, None).network,
+            crate::config::SandboxNetwork::None
+        );
         assert_eq!(
             profile_for(&cfg, Some("researcher")).network,
-            "none",
+            crate::config::SandboxNetwork::None,
             "an unconfigured name must not acquire egress"
         );
 
         let cfg = profiled_config("researcher", proxy_profile(&["a.example"]));
         let p = profile_for(&cfg, Some("researcher"));
-        assert_eq!(p.network, "proxy");
-        assert_eq!(p.proxy_allow, vec!["a.example".to_string()]);
+        assert_eq!(
+            p.network,
+            crate::config::SandboxNetwork::Proxy(crate::config::ProxyRules {
+                allow: vec!["a.example".to_string()],
+                deny: Vec::new(),
+            })
+        );
     }
 
     #[tokio::test]
@@ -1093,7 +1102,10 @@ mod tests {
         let cfg = profiled_config(
             "researcher",
             crate::config::SandboxProfile {
-                network: "bogus".to_string(),
+                cloud: Some(crate::config::CloudProfile {
+                    ttl: crate::config::ConfigDuration::from_secs(0),
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
         );
@@ -1108,7 +1120,7 @@ mod tests {
         )
         .await;
 
-        assert!(got.is_err(), "an unknown network mode must be an Err");
+        assert!(got.is_err(), "a zero cloud ttl must be an Err");
         assert!(
             calls.lock().unwrap().is_empty(),
             "a rejected profile must never reach sbx"

@@ -246,9 +246,10 @@ With it:
 
 - **Profiles.** A sandbox is shaped by a `[sandbox.profile.<name>]`
   section: the kit it runs (`kit`), extra mixin kits (`mixins`) with
-  `kit_args`, its egress policy (`network`, `proxy_allow`, `proxy_deny`),
-  its secrets, and — for cloud profiles — `location`, `ttl` and
-  `cloud_size`. A ghost's sandbox uses its agent name's profile; a
+  `kit_args`, its egress policy (`network`, with the proxy lists nested as
+  `network = { proxy = { allow, deny } }`),
+  its secrets, and — for cloud profiles — a `cloud = { ttl, size }`
+  table. A ghost's sandbox uses its agent name's profile; a
   scheduled script uses `[sandbox] script_profile`; chat uses the
   default. Check what is live with `daemoneye sandbox status`.
 - **Kits.** A profile's `kit` names an sbx kit — a kit-spec v3 directory
@@ -270,7 +271,7 @@ With it:
   (sbx marks custom secrets experimental).
   Cloud sandboxes inject it. Run work that needs a secret on a cloud
   profile.
-- **Cloud.** A ghost or scheduled profile may set `location = "cloud"`.
+- **Cloud.** A ghost or scheduled profile may set a `cloud = { … }` table.
   Its sandbox then runs in Docker's cloud with no local sbx daemon
   needed (and it bills to your account). Every cloud sandbox carries a
   mandatory `ttl`, so a crashed daemon cannot leave one behind, and the
@@ -279,7 +280,8 @@ With it:
   local.
 - **No network by default.** A profile's `network = "none"` denies all
   egress. `network = "proxy"` uses your global `sbx` network policy;
-  `proxy_allow` adds hosts to it and `proxy_deny` blocks them.
+  the table form, `network = { proxy = { allow = [...], deny = [...] } }`,
+  adds hosts to it and blocks others.
 - **Every request is audited.** Before a sandbox is removed, its `sbx`
   policy log (the hosts it reached and the hosts that were blocked) is
   written to the run's log and to `events.jsonl`.

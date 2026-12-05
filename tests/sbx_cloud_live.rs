@@ -180,11 +180,14 @@ fn cloud_config() -> SandboxConfig {
     cfg.profile.insert(
         "cloud".to_string(),
         SandboxProfile {
-            location: "cloud".to_string(),
-            ttl: "10m".to_string(),
-            cloud_size: daemoneye::config::CloudSize::Micro,
-            network: "proxy".to_string(),
-            proxy_allow: vec!["example.com".to_string()],
+            cloud: Some(daemoneye::config::CloudProfile {
+                ttl: daemoneye::config::ConfigDuration::from_secs(600),
+                size: daemoneye::config::CloudSize::Micro,
+            }),
+            network: daemoneye::config::SandboxNetwork::Proxy(daemoneye::config::ProxyRules {
+                allow: vec!["example.com".to_string()],
+                ..Default::default()
+            }),
             secrets: vec![SandboxSecret {
                 host: vec!["api.example.com".to_string()],
                 env: Some("DE_CLOUD_LIVE_KEY".to_string()),

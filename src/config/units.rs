@@ -20,6 +20,27 @@ impl ConfigDuration {
     pub fn from_secs(secs: u64) -> Self {
         ConfigDuration(Duration::from_secs(secs))
     }
+
+    /// Render the duration in the `--ttl` shape sbx accepts: `<n>h<n>m<n>s`
+    /// groups, zero groups left out, never a `d` — `"1d"` renders `"24h"`,
+    /// `"90s"` renders `"1m30s"`.
+    pub fn sbx_ttl(&self) -> String {
+        let secs = self.0.as_secs();
+        let hours = secs / 3600;
+        let minutes = (secs % 3600) / 60;
+        let seconds = secs % 60;
+        let mut out = String::new();
+        for (n, unit) in [(hours, "h"), (minutes, "m"), (seconds, "s")] {
+            if n > 0 {
+                out.push_str(&n.to_string());
+                out.push_str(unit);
+            }
+        }
+        if out.is_empty() {
+            out.push_str("0s");
+        }
+        out
+    }
 }
 
 impl Default for ConfigDuration {
