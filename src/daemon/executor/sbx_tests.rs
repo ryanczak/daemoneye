@@ -1773,6 +1773,7 @@ fn cloud_create_puts_allow_hosts_on_create() {
         argv.contains(&"--deny-network".to_string()) && argv.contains(&"**".to_string()),
         "`none` stays --deny-network **: {argv:?}"
     );
+    assert!(!argv.contains(&"--allow-network".to_string()));
 }
 
 #[test]

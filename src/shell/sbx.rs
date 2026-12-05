@@ -83,7 +83,7 @@ pub enum NetworkPlan {
 /// Map a config profile onto the sbx network flags. `none` ignores the
 /// allow/deny lists because a deny-all rule beats any allow (measured);
 /// `proxy` trims the lists and drops empty or all-whitespace entries in
-/// order. Unknown modes are an `Err` naming the bad value.
+/// order. The network is a closed enum, so this never returns `Err`.
 pub fn network_plan(profile: &crate::config::SandboxProfile) -> Result<NetworkPlan, String> {
     match &profile.network {
         crate::config::SandboxNetwork::None => Ok(NetworkPlan::None),
@@ -117,7 +117,7 @@ pub struct CloudPlan {
 /// profile (no `cloud` table), `Ok(Some(plan))` for a cloud one, `Err(reason)`
 /// naming the bad key. The same rule [`crate::config::SandboxConfig::warnings`]
 /// applies, so a create the config only warned about can be refused: a cloud
-/// profile whose `ttl` has no deadline (a zero ttl cannot deserialize, so
+/// profile whose `ttl` is zero (the load already refuses a zero ttl, so
 /// this is a backstop against values built in code). `size` is a closed
 /// enum, so its shape always resolves.
 pub fn cloud_plan(profile: &crate::config::SandboxProfile) -> Result<Option<CloudPlan>, String> {
@@ -175,7 +175,7 @@ pub enum CreateShape {
 
 impl CreateShape {
     /// The shape from the config limits and a profile: a cloud plan when the
-    /// profile's `location = "cloud"`, the local limits otherwise. `Err`
+    /// profile has a `cloud = { … }` table, the local limits otherwise. `Err`
     /// names the bad profile key — the same reason `cloud_plan` returns.
     /// The local memory renders in sbx's syntax: whole GiB → `"<n>g"`,
     /// otherwise whole MiB → `"<n>m"`.

@@ -353,7 +353,7 @@ pub struct SandboxConfig {
     pub profile: std::collections::HashMap<String, SandboxProfile>,
     /// The `[sandbox.profile.<name>]` a scheduled script job's sandbox is
     /// created from. Unset: the default (local, mountless) profile. A
-    /// `location = "cloud"` profile runs scheduled scripts in a cloud
+    /// profile with a `cloud = { … }` table runs scheduled scripts in a cloud
     /// sandbox. Restart-only.
     #[serde(default)]
     pub script_profile: Option<String>,

@@ -85,7 +85,7 @@ pub async fn ensure_sandbox(
             SandboxKind::Chat => {
                 return Err(format!(
                     "sandbox unavailable: profile {:?} is a cloud profile \
-                     (location = \"cloud\"), and chat sandboxes run locally",
+                     (it has a `cloud = {{ … }}` table), and chat sandboxes run locally",
                     profile.unwrap_or_default()
                 ));
             }

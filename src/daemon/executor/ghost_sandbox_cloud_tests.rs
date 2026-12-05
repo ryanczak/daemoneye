@@ -1,5 +1,5 @@
 //! `ensure_sandbox`, the run's teardown name and script staging for a
-//! `location = "cloud"` profile (M45 phase 04b), against the fake runner and
+//! cloud profile, one with `cloud = { … }` (M45 phase 04b), against the fake runner and
 //! the sbx v0.55.0 captures. A child module of `ghost_sandbox.rs`.
 
 use super::test_support::{CreatedSet, enabled_sbx, fake, ok_run, push_ready, run};

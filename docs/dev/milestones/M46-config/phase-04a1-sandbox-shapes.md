@@ -1,7 +1,7 @@
 # Phase 04a1 — sandbox-shapes: the profile's network and cloud keys nest
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress (bounced — [bug-04a1-1](bugs/bug-04a1-1.md))
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 03b2 (done)
 **Estimated diff:** about +350 / −250 lines
@@ -506,3 +506,78 @@ kill: (-2463508): No such process
   tests the Update Log does not name, and stale `location = "cloud"` text,
   one instance of it user-facing. See the bounce criteria under Acceptance
   criteria.
+
+### Update — 2026-12-05 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** the bounce asks for one restored assertion, five comment
+fixes and one Update Log entry.
+
+### Update — 2026-12-05 (replaced tests)
+
+Each test or arm the phase removed or renamed, with the test that now
+covers it. In every case the input can no longer be represented in the
+config, or it is now refused at load.
+
+- **`local_profile_ttl_and_size_never_warn`** (`src/config/sandbox.rs`,
+  deleted). A local profile has no `cloud` table, so it cannot carry a ttl
+  or size. The new coverage:
+  - `profile_shape_cloud_table_makes_a_profile_cloud` covers the absent
+    table, which `cloud_plan` maps to `Ok(None)`;
+  - `profile_shape_moved_keys_are_refused` covers a stray `ttl` or
+    `cloud_size` on a profile, which is now a load error.
+- **The ttl-shape loop in `sandbox_warnings_name_a_bad_cloud_profile`.**
+  The ttl is a `ConfigDuration`.
+  - `duration_refuses_malformed_values` (`src/config/units.rs`) covers a
+    malformed shape.
+  - `profile_shape_cloud_zero_ttl_is_an_error` covers a zero (no-deadline)
+    ttl, one `Error` at `…cloud.ttl`.
+- **`cloud_plan_refuses_bad_location_ttl_and_size`** (`sbx_tests.rs`).
+  It was renamed to
+  `cloud_plan_maps_a_local_profile_to_none_and_a_cloud_one_to_its_shape`.
+  - Its accepted-ttl and refused-ttl loops are now
+    `duration_parses_every_unit_and_combination`,
+    `duration_refuses_malformed_values` and
+    `profile_shape_cloud_ttl_renders_for_sbx`.
+  - Its `location = "orbital"` arm is gone because `location` no longer
+    exists; `profile_shape_moved_keys_are_refused` covers it.
+- **`network_plan_rejects_unknown_modes`** (`sbx_tests.rs`, deleted).
+  `SandboxNetwork` is a closed enum, so
+  `profile_shape_network_unknown_word_is_an_error` covers an unknown word
+  at load.
+- **`sandbox_warnings_unknown_network_still_checks_profiles`**
+  (`src/config/tests.rs`, deleted). An unknown network word no longer
+  loads, so there is no warning pass to continue past.
+  `profile_shape_network_unknown_word_is_an_error` covers it.
+- **The sweep predicate's `|| ends_with("network")` clause**
+  (`unknown_key.rs`). The table walk reaches
+  `sandbox.profile.<name>.network` itself, and the network visitor refuses
+  an extra key at that path, not deeper. The reviewer removed the clause
+  and the sweep failed, so it stays.
+
+### Update — 2026-12-05 (review: takeover, done)
+
+**Executor:** GLM, then Claude (direct). **Verdict:** escalated.
+bug-04a1-1 is closed.
+
+- **Restored** `assert!(!argv.contains(&"--allow-network".to_string()));`
+  at the end of `cloud_create_puts_allow_hosts_on_create`.
+- **Stale text rewritten in place**, without growing `src/shell/sbx.rs`'s
+  production lines:
+  - every `location = "cloud"` mention, including the user-facing chat
+    refusal in `ghost_sandbox.rs`, which now says the profile has a
+    `cloud = { … }` table;
+  - `network_plan`'s doc comment, which now says it never returns `Err`;
+  - `cloud_plan`'s zero-ttl backstop comment.
+
+Evidence:
+- `grep -cF 'assert!(!argv.contains(&"--allow-network".to_string()));' src/daemon/executor/sbx_tests.rs`
+  → `1`.
+- The `location = "cloud"` grep and the stale-comment grep each → nothing.
+- `cargo test --test hygiene` → `test result: ok. 16 passed; 0 failed`.
+- **Gates:**
+  - `cargo fmt --all -- --check` exit 0
+  - `cargo build` exit 0
+  - `cargo clippy --all-targets --all-features -- -D warnings` exit 0
+  - `cargo test`: lib `test result: ok. 3561 passed; 0 failed; 10 ignored`,
+    and every integration binary is ok.
