@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 /// Top-level configuration loaded from `~/.daemoneye/etc/config.toml`.
 /// All sections default to sensible values so the file is optional.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
     pub ai: AiConfig,
@@ -95,6 +96,7 @@ impl Default for Config {
 
 /// Chat-surface configuration (`[chat]` in config.toml).
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct ChatConfig {
     /// The status bar's glyph dialect: `emoji`, `symbols` or `ascii`. Any
     /// other value is a load error naming the three. Default: `emoji`. When
@@ -163,6 +165,7 @@ impl ChatConfig {
 /// ([`crate::daemon::spend::SpendLedger::spent_today`]), not the UTC day the
 /// `status` cost breakdowns use.
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct BudgetConfig {
     /// Maximum USD spend per local calendar day. `0` (the default) means
     /// off — nothing is ever refused. A negative value is warned about at
@@ -217,6 +220,7 @@ pub fn cap_status(spent: f64, cap: f64) -> CapStatus {
 
 /// Named session persistence configuration (`[sessions]` in config.toml).
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct SessionsConfig {
     /// Automatically propose a session name after this many turns.
     /// Set to 0 to disable auto-naming.  Default: 10.
@@ -251,6 +255,7 @@ fn default_load_recent_turns() -> usize {
 
 /// Event log rotation and retention configuration (`[events]` in config.toml).
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct EventsConfig {
     /// Delete dated event segments older than this many days.
     /// 0 = keep forever. The legacy `var/events.jsonl` is never deleted.
@@ -288,6 +293,7 @@ impl Default for SessionsConfig {
 /// A 5 MB bound with 5 kept rotations caps total disk usage at ~25 MB while
 /// preserving enough history for debugging.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct LoggingConfig {
     /// Rotate `daemon.log` when it exceeds this many bytes.
     /// Default: 5 MB (0x500000).
@@ -311,6 +317,7 @@ fn default_log_keep_count() -> u32 {
 
 /// Retention settings for artifact classes that are swept periodically.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct RetentionConfig {
     /// Days to keep pane log files (`var/log/panes/*.log`). 0 = keep forever.
     /// Default: 7.
@@ -357,6 +364,7 @@ impl Default for LoggingConfig {
 /// narrative cost is per-epoch and off the interactive path, so it defaults
 /// to `true`.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct DigestConfig {
     /// When true, each digest pass calls the `[models.digest]` entry (falling
     /// back to `[models.default]`) to generate a narrative summary of the
@@ -385,6 +393,7 @@ impl Default for DigestConfig {
 /// and what the post-compaction target should be.  The `emergency_pct` field
 /// is parsed now but consumed in phase 08 (async emergency compaction).
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct CompactionConfig {
     /// Elide oversized old tool_results at this % of the context window.
     #[serde(default = "default_elide_at_pct")]
@@ -451,6 +460,7 @@ impl Default for CompactionConfig {
 /// with `/approvals revoke [class]`; `revoke` always gates everything regardless of
 /// these defaults.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct ApprovalsConfig {
     /// Non-sudo terminal commands auto-approve at session start.
     /// Default: `true` — non-sudo commands run as the daemon user and are bounded
@@ -491,6 +501,7 @@ impl Default for ApprovalsConfig {
 
 /// Daemon startup configuration.
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]
+#[serde(deny_unknown_fields)]
 pub struct DaemonConfig {
     /// Deprecated and ignored: the daemon no longer observes tmux. Kept for
     /// one release so existing `config.toml` files still load; a set value
@@ -529,6 +540,7 @@ pub fn tmux_session_warning(config: &DaemonConfig) -> Option<String> {
 /// Daemon-wide limits for autonomous Ghost Shells.
 /// These are hard ceilings that individual runbooks cannot exceed.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct GhostDaemonConfig {
     /// Hard upper limit on AI turns per ghost shell.
     /// Individual runbooks may set a lower value with `max_ghost_turns`
@@ -562,6 +574,7 @@ impl Default for GhostDaemonConfig {
 /// Notification routing: built-in defaults plus user `[[notifications.route]]`
 /// tables.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct NotificationsConfig {
     /// Whether the built-in default routes stay on. Default: `true`.
     #[serde(default = "default_true")]
@@ -583,6 +596,7 @@ impl Default for NotificationsConfig {
 
 /// The sink a `[[notifications.route]]` table routes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[serde(rename_all = "snake_case")]
 pub enum RouteSink {
     History,
@@ -628,6 +642,7 @@ impl RouteConfig {
 /// When enabled, DaemonEye listens for HTTP POST alerts from Prometheus
 /// Alertmanager, Grafana, or any generic JSON alerting tool.
 #[derive(Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct WebhookConfig {
     /// Whether the webhook endpoint is active. Disabled by default.
     #[serde(default)]
@@ -698,6 +713,7 @@ impl Default for WebhookConfig {
 /// Runtime environment declaration — tells the AI how to calibrate caution,
 /// blast-radius assessment, and security posture.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct ContextConfig {
     /// One of: "personal", "development", "staging", "production".
     /// Defaults to "personal".
@@ -720,6 +736,7 @@ fn default_environment() -> String {
 /// User-defined additions to the sensitive-data masking filter.
 /// Built-in patterns always run; these are appended to the set.
 #[derive(Debug, Deserialize, Serialize, Default, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct MaskingConfig {
     /// Additional regex patterns to redact before sending context to the AI.
     /// Each matching substring is replaced with `<REDACTED>`.

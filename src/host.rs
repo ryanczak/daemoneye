@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 /// sudo_scripts = ["pg-failover"]
 /// ```
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]
+#[serde(deny_unknown_fields)]
 pub struct HostEntry {
     /// Any `ssh(1)` destination; `~/.ssh/config` is honoured, so a bare
     /// `Host` alias is valid.  Required — an entry without it is a config

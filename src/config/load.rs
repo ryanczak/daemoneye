@@ -310,13 +310,23 @@ pub fn check_config_text(path: &std::path::Path, text: &str) -> ConfigCheck {
         Ok(cfg) => Some(cfg),
         Err(err) => {
             let message = err.message().to_string();
-            let location = err
-                .span()
+            let span = err.span();
+            let location = span
+                .clone()
                 .map(|span| super::diagnostic::line_col(text, span.start));
-            let mut diagnostic = Diagnostic::new(Severity::Error, KeyPath::new(), &file, message);
-            if let Some((line, col)) = location {
-                diagnostic = diagnostic.at(line, col);
-            }
+            let unknown = super::unknown_key::unknown_key_diagnostic(&message, span, &file, text)
+                .filter(|d| !super::unknown_key::removed_key_covers(d, &removed));
+            let diagnostic = match unknown {
+                Some(d) => d,
+                None => {
+                    let mut diagnostic =
+                        Diagnostic::new(Severity::Error, KeyPath::new(), &file, message);
+                    if let Some((line, col)) = location {
+                        diagnostic = diagnostic.at(line, col);
+                    }
+                    diagnostic
+                }
+            };
             diagnostics.push(diagnostic);
             None
         }

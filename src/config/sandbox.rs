@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// Sandbox resource ceilings (`[sandbox.limits]`), read by `sbx create`.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct SandboxLimits {
     /// Memory ceiling, in sbx's `--memory` syntax. Default: "1g".
     #[serde(default = "default_sandbox_limits_memory")]
@@ -32,6 +33,7 @@ impl Default for SandboxLimits {
 
 /// Per-profile overrides (`[sandbox.profile.<name>]`), keyed by agent/profile name.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct SandboxProfile {
     /// "none" (default, no route out) or "proxy" (egress via the containerized
     /// proxy on a shared user-defined network).
@@ -241,6 +243,7 @@ fn env_name_is_valid(name: &str) -> bool {
 /// Sandboxing for agent command execution via sbx (`[sandbox]`).
 /// Nothing here takes effect while `enabled = false`.
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]
+#[serde(deny_unknown_fields)]
 pub struct SandboxConfig {
     /// Master feature flag. Default: false — behaviour is unchanged until set.
     #[serde(default)]
@@ -413,6 +416,7 @@ pub fn kit_basename(reference: &str) -> String {
 /// `backend` defaults to `"pty"`, the only substrate; `"tmux"` was removed in
 /// 2.0 and is accepted only so old configs load (`validate` warns).
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct ExecutionConfig {
     /// `"pty"` (the only supported value).
     #[serde(default = "default_execution_backend")]

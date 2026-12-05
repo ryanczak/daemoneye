@@ -16,6 +16,7 @@ mod sandbox;
 mod seeds;
 mod shells;
 mod types;
+pub mod unknown_key;
 
 pub use diagnostic::{Diagnostic, KeyPath, Segment, Severity};
 pub use handle::*;

@@ -1,7 +1,7 @@
 # Phase 02a — config-strict: an unknown key is an error with a did-you-mean
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 01b (done)
 **Estimated diff:** about +350 / −20 lines
@@ -241,3 +241,96 @@ unknown key may be corrected (behaviour 4).
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-05 10:35 UTC (started)
+
+Task breakdown:
+
+1. `src/config/unknown_key.rs` (new): `edit_distance` (hand-written
+   Levenshtein over chars) + its `edit_distance_counts_edits` test; declare
+   the module in `src/config/mod.rs`.
+2. `unknown_key.rs`: parse serde's `unknown field …` message from
+   `toml::de`'s `err.message()` (detect, expected-names extraction, the
+   `there are no fields` form); find the key's `KeyPath` by walking
+   `toml::de::DeTable::parse` spans like `locate` does; build the
+   `Diagnostic` (path, line/col, ``unknown key `X` ``, did-you-mean at
+   distance ≤ 2, else `valid keys:` list, none when no fields).
+3. `src/config/load.rs`: call it from `check_config_text` when
+   `toml::from_str` fails with an unknown-field error; drop the
+   unknown-key diagnostic when its path equals a removed-key diagnostic's
+   path.
+4. `unknown_key.rs` tests: the six named diagnostic tests
+   (`unknown_key_names_its_path_line_and_closest_key` …
+   `removed_key_is_reported_once`).
+5. Red run: the sweep test `every_config_table_refuses_an_unknown_key`,
+   run once before the attributes; note which tables fail.
+6. Add `#[serde(deny_unknown_fields)]` one file at a time (types.rs,
+   models.rs, sandbox.rs, shells.rs, mcp.rs, host.rs for `HostEntry`),
+   `cargo build` after each.
+7. Fix any fixture holding a truly unknown key; name each in the log.
+8. Acceptance-criterion commands once each on the final tree; evidence
+   entry; `cargo fmt --all`; commit.
+
+### Update — 2026-12-05 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** the run hard-failed on a NoProgressStall at turn 326,
+reading git history, with most of the phase already written. The rest
+was smaller than a re-dispatch.
+
+### Update — 2026-12-05 (review: takeover, done)
+
+**Executor:** GLM (partial), then Claude (direct). **Verdict:** escalated.
+
+**What the executor left:**
+- `unknown_key.rs`, with the distance, message parsing, path finding,
+  the diagnostic and 8 tests;
+- the `check_config_text` hook;
+- `deny_unknown_fields` on the config structs, including `HostEntry` in
+  `src/host.rs`;
+- a stray `examples/zz_probe.rs`, now deleted.
+
+**What the takeover fixed:**
+- **The path inside an array of tables.** `key_at_path` dropped the
+  array's own key, so a route key read `notifications[0].severity`. It
+  now pushes the key, then the index, giving
+  `notifications.route[0].severity`.
+- **`PromptDef`.** It had been made strict, but it is a prompt file, not
+  config.toml, and the seeded `sre.toml` carries `name` and
+  `description`. The attribute is removed.
+- **Fixture `[agents.runtime]`** in `surviving_sandbox_keys_still_load`.
+  `agents` is not a config section; it was a truly unknown key. The
+  fixture becomes `[hosts.runtime]`, which keeps the test's intent: a key
+  named like a retired one, outside `[sandbox]`.
+- **`route_with_an_unknown_key_is_refused`.** It asserted serde's
+  `unknown field` wording. It now asserts the new message
+  (``unknown key `severity` ``) and also the full path.
+- **The sweep test.** The executor never wrote
+  `every_config_table_refuses_an_unknown_key`; the takeover added it.
+  - It builds `Config::default()` plus one entry in each name map.
+  - It probes every table and every array-of-tables element.
+  - `limits.per_tool` joins the name maps, because it is keyed by tool
+    name.
+
+Red evidence (mutation): with the attribute removed from `ShellsConfig`,
+the sweep failed with
+`these tables accepted an unknown key: ["shells"]`. With it restored, the
+sweep passes. Sections that `Config::default()` leaves out (optional
+tables) are covered by a per-struct check: every `Deserialize` struct in
+`types.rs`, `models.rs`, `sandbox.rs`, `shells.rs`, `mcp.rs` and
+`host.rs` carries `deny_unknown_fields` except `PromptDef`.
+
+Evidence:
+- `cargo test --lib config::unknown_key`:
+  `test result: ok. 9 passed; 0 failed`. That is the 7 named tests plus
+  two parser tests the executor added.
+- `grep -c "deny_unknown_fields" src/config/types.rs` → `20`.
+- `grep -n "strsim" Cargo.toml` → nothing.
+- `git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt Cargo.toml`
+  → nothing.
+- **Gates:**
+  - `cargo fmt --all -- --check` exit 0
+  - `cargo build` exit 0
+  - `cargo clippy --all-targets --all-features -- -D warnings` exit 0
+  - `cargo test`: lib `test result: ok. 3538 passed; 0 failed; 10 ignored`,
+    and every integration binary is ok.

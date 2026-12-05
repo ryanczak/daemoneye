@@ -1,0 +1,444 @@
+//! The unknown-key diagnostic: when serde refuses a key `config.toml` sets,
+//! name its path, its line and column, and either the closest valid key or
+//! the list of valid keys (M46 § 3.1, first bullet).
+
+use super::diagnostic::{Diagnostic, KeyPath, Segment, Severity};
+
+/// Levenshtein distance over chars, hand-written because no dependency
+/// besides `toml_edit` and `schemars` is approved.
+pub fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let diag = prev;
+            prev = row[j + 1];
+            row[j + 1] = (diag + usize::from(ca != *cb))
+                .min(row[j] + 1)
+                .min(prev + 1);
+        }
+    }
+    row[b.len()]
+}
+
+/// serde's unknown-field message, split: the refused key and the expected
+/// names in serde's order. `None` for any other deserialize error.
+pub fn parse_unknown_field(message: &str) -> Option<(String, Vec<String>)> {
+    let rest = message.strip_prefix("unknown field `")?;
+    let (name, rest) = rest.split_once('`')?;
+    let expected = if let Some(list) = rest.strip_prefix(", expected one of ") {
+        extract_names(list)
+    } else if let Some(list) = rest.strip_prefix(", expected ") {
+        extract_names(list)
+    } else if rest == ", there are no fields" {
+        Vec::new()
+    } else {
+        return None;
+    };
+    Some((name.to_string(), expected))
+}
+
+/// `` `a`, `b`, `c` `` (or `` `a` or `b` ``) → `["a", "b", "c"]`. Anything
+/// else in the tail means the message is not today's serde shape.
+fn extract_names(tail: &str) -> Vec<String> {
+    let mut parts: Vec<&str> = tail.split(", ").collect();
+    if parts.len() == 1
+        && let Some((first, second)) = parts[0].split_once(" or ")
+    {
+        parts = vec![first, second];
+    }
+    let mut names = Vec::new();
+    let mut iter = parts.iter().peekable();
+    while let Some(part) = iter.next() {
+        let token = if iter.peek().is_none() {
+            match part.strip_prefix("or ") {
+                Some(last) => last,
+                None => *part,
+            }
+        } else {
+            *part
+        };
+        let Some(name) = token.strip_prefix('`').and_then(|n| n.strip_suffix('`')) else {
+            return Vec::new();
+        };
+        names.push(name.to_string());
+    }
+    names
+}
+
+/// The closest expected name at edit distance ≤ 2, first on a tie.
+fn closest_match<'a>(name: &str, expected: &'a [String]) -> Option<&'a str> {
+    let mut best: Option<(usize, &str)> = None;
+    for candidate in expected {
+        let d = edit_distance(name, candidate);
+        if d > 2 {
+            continue;
+        }
+        let better = match best {
+            None => true,
+            Some((bd, _)) => d < bd,
+        };
+        if better {
+            best = Some((d, candidate));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
+/// The `KeyPath` of the key whose span is `span`: the path to the table the
+/// key sits in, plus the key itself. Found by walking the parsed table the
+/// way `diagnostic::locate` does. `None` when the span matches no key.
+fn key_at_path(text: &str, span: std::ops::Range<usize>) -> Option<KeyPath> {
+    let parsed = toml::de::DeTable::parse(text).ok()?;
+    let mut path = KeyPath::new();
+    let mut stack: Vec<(&toml::de::DeTable<'_>, Vec<Segment>)> =
+        vec![(parsed.get_ref(), Vec::new())];
+    while let Some((table, prefix)) = stack.pop() {
+        for (key, value) in table.iter() {
+            if key.span() == span {
+                path.0 = prefix;
+                path.0
+                    .push(Segment::Key(key.get_ref().as_ref().to_string()));
+                return Some(path);
+            }
+            let child = match value.get_ref() {
+                toml::de::DeValue::Table(t) => t,
+                toml::de::DeValue::Array(items) => {
+                    for (i, element) in items.iter().enumerate() {
+                        if let toml::de::DeValue::Table(t) = element.get_ref() {
+                            let mut child_path = prefix.clone();
+                            child_path.push(Segment::Key(key.get_ref().as_ref().to_string()));
+                            child_path.push(Segment::Index(i));
+                            stack.push((t, child_path));
+                        }
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            let mut child_path = prefix.clone();
+            child_path.push(Segment::Key(key.get_ref().as_ref().to_string()));
+            stack.push((child, child_path));
+        }
+    }
+    None
+}
+
+/// The diagnostic for a deserialize error serde reports as an unknown
+/// field: ``unknown key `X` `` at the key's span, with a did-you-mean hint
+/// when a valid key is at edit distance ≤ 2, otherwise the valid keys. When
+/// the refused key is one phase 01a already reports as removed, `None` —
+/// the removed-key diagnostic stands alone.
+pub fn unknown_key_diagnostic(
+    message: &str,
+    span: Option<std::ops::Range<usize>>,
+    file: &str,
+    text: &str,
+) -> Option<Diagnostic> {
+    let (name, expected) = parse_unknown_field(message)?;
+    let path = span
+        .as_ref()
+        .and_then(|s| key_at_path(text, s.clone()))
+        .unwrap_or_default();
+    let mut diagnostic = Diagnostic::new(
+        Severity::Error,
+        path.clone(),
+        file,
+        format!("unknown key `{name}`"),
+    );
+    if let Some(s) = &span {
+        let (line, col) = super::diagnostic::line_col(text, s.start);
+        diagnostic = diagnostic.at(line, col);
+    }
+    if let Some(matched) = closest_match(&name, &expected) {
+        diagnostic = diagnostic.hint(&format!("did you mean `{matched}`?"));
+    } else if !expected.is_empty() {
+        let list = expected
+            .iter()
+            .map(|k| format!("`{k}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        diagnostic = diagnostic.hint(&format!("valid keys: {list}"));
+    }
+    Some(diagnostic)
+}
+
+/// `true` when `d` reports the same key a removed-key diagnostic does.
+pub fn removed_key_covers(d: &Diagnostic, removed: &[Diagnostic]) -> bool {
+    !d.path.is_empty() && removed.iter().any(|r| r.path == d.path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edit_distance_counts_edits() {
+        assert_eq!(edit_distance("usr", "user"), 1);
+        assert_eq!(edit_distance("per_tun", "per_turn"), 1);
+        assert_eq!(edit_distance("abc", "abc"), 0);
+        assert_eq!(edit_distance("", "ab"), 2);
+        assert_eq!(edit_distance("kitten", "sitting"), 3);
+    }
+
+    const BASE: &str = "[models.default]\nprovider = \"anthropic\"\n";
+
+    /// Tables keyed by a user's name: the map itself takes any key, its
+    /// entries are strict.
+    const NAME_MAPS: &[&[&str]] = &[
+        &["models"],
+        &["hosts"],
+        &["sandbox", "profile"],
+        &["mcp", "servers"],
+        &["limits", "per_tool"],
+    ];
+
+    /// Every table path in `table`, depth first: tables and the elements of
+    /// arrays of tables, never a name map's own key level.
+    fn table_paths(table: &toml::Table, prefix: &[String], out: &mut Vec<Vec<String>>) {
+        for (key, value) in table {
+            let mut path = prefix.to_vec();
+            path.push(key.clone());
+            match value {
+                toml::Value::Table(t) => {
+                    let is_map = NAME_MAPS
+                        .iter()
+                        .any(|m| m.iter().map(|s| s.to_string()).eq(path.iter().cloned()));
+                    if !is_map {
+                        out.push(path.clone());
+                    }
+                    table_paths(t, &path, out);
+                }
+                toml::Value::Array(items) => {
+                    for (i, item) in items.iter().enumerate() {
+                        if let toml::Value::Table(t) = item {
+                            let mut element = path.clone();
+                            element.push(format!("#{i}"));
+                            out.push(element.clone());
+                            table_paths(t, &element, out);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn table_at<'a>(table: &'a mut toml::Table, path: &[String]) -> &'a mut toml::Table {
+        let mut cur = table;
+        let mut i = 0;
+        while i < path.len() {
+            let value = cur.get_mut(&path[i]).expect("path exists");
+            cur = match value {
+                toml::Value::Array(items) => {
+                    i += 1;
+                    let n: usize = path[i].trim_start_matches('#').parse().expect("index");
+                    items[n].as_table_mut().expect("array of tables")
+                }
+                other => other.as_table_mut().expect("table"),
+            };
+            i += 1;
+        }
+        cur
+    }
+
+    #[test]
+    fn every_config_table_refuses_an_unknown_key() {
+        let defaults = toml::to_string(&crate::config::Config::default()).expect("serialize");
+        let mut fixture: toml::Table = defaults.parse().expect("defaults parse");
+        let extra: toml::Table = r#"
+            [models.default]
+            provider = "anthropic"
+            model = "m"
+
+            [hosts.web]
+            ssh = "ops@web"
+
+            [sandbox.profile.p]
+
+            [mcp.servers.s]
+            transport = "stdio"
+            command = "true"
+
+            [[notifications.route]]
+            sink = "history"
+        "#
+        .parse()
+        .expect("extra parses");
+        for (key, value) in extra {
+            match (fixture.get_mut(&key), value) {
+                (Some(toml::Value::Table(have)), toml::Value::Table(add)) => {
+                    for (k, v) in add {
+                        match (have.get_mut(&k), v) {
+                            (Some(toml::Value::Table(h)), toml::Value::Table(a)) => h.extend(a),
+                            (_, v) => {
+                                have.insert(k, v);
+                            }
+                        }
+                    }
+                }
+                (_, value) => {
+                    fixture.insert(key, value);
+                }
+            }
+        }
+        let clean = check(&toml::to_string(&fixture).expect("fixture serializes"));
+        let errors: Vec<String> = clean
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.to_string())
+            .collect();
+        assert!(errors.is_empty(), "the sweep fixture is clean: {errors:?}");
+
+        let mut paths = Vec::new();
+        table_paths(&fixture, &[], &mut paths);
+        assert!(paths.len() >= 10, "the sweep reaches the tables: {paths:?}");
+        let mut accepted = Vec::new();
+        for path in &paths {
+            let mut probe = fixture.clone();
+            table_at(&mut probe, path).insert("zz_unknown_key".into(), toml::Value::Integer(1));
+            let out = check(&toml::to_string(&probe).expect("probe serializes"));
+            let refused = out.diagnostics.iter().any(|d| {
+                d.severity == Severity::Error && d.path.to_string().ends_with("zz_unknown_key")
+            });
+            if !refused {
+                accepted.push(path.join("."));
+            }
+        }
+        assert!(
+            accepted.is_empty(),
+            "these tables accepted an unknown key: {accepted:?}"
+        );
+    }
+
+    fn check(text: &str) -> super::super::ConfigCheck {
+        super::super::check_config_text(std::path::Path::new("config.toml"), text)
+    }
+
+    #[test]
+    fn unknown_key_names_its_path_line_and_closest_key() {
+        let text = BASE.to_string() + "[hosts.\"web.01\"]\nssh = \"a\"\nusr = \"b\"\n";
+        let out = check(&text);
+        let errors: Vec<_> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "{:?}", out.diagnostics);
+        let d = errors[0];
+        assert_eq!(d.path.to_string(), "hosts.\"web.01\".usr");
+        assert_eq!(d.location, Some((5, 1)), "the line of `usr`");
+        assert_eq!(d.message, "unknown key `usr`");
+        assert_eq!(d.hint.as_deref(), Some("did you mean `ssh`?"));
+    }
+
+    #[test]
+    fn unknown_key_without_a_close_match_lists_the_valid_keys() {
+        let text = BASE.to_string() + "[limits]\nzzzzzz = 1\n";
+        let out = check(&text);
+        let errors: Vec<_> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "{:?}", out.diagnostics);
+        let d = errors[0];
+        assert_eq!(d.path.to_string(), "limits.zzzzzz");
+        let hint = d.hint.as_deref().expect("a hint");
+        assert!(
+            hint.starts_with("valid keys: "),
+            "the hint lists the valid keys, got: {hint}"
+        );
+        assert!(
+            hint.contains("`per_tool_batch`") || hint.contains("`tool_result_chars`"),
+            "at least two [limits] fields are named: {hint}"
+        );
+    }
+
+    #[test]
+    fn unknown_top_level_table_is_refused() {
+        let text = BASE.to_string() + "[limitz]\nx = 1\n";
+        let out = check(&text);
+        let errors: Vec<_> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "{:?}", out.diagnostics);
+        let d = errors[0];
+        assert_eq!(d.path.to_string(), "limitz");
+        assert_eq!(d.hint.as_deref(), Some("did you mean `limits`?"));
+        assert!(out.config.is_none());
+    }
+
+    #[test]
+    fn unknown_key_in_an_inline_table_is_located() {
+        let text = "limits = { per_sesion = 3 }\n".to_string() + BASE;
+        let out = check(&text);
+        let errors: Vec<_> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "{:?}", out.diagnostics);
+        let d = errors[0];
+        assert_eq!(d.path.to_string(), "limits.per_sesion");
+        assert_eq!(d.location, Some((1, 12)), "the inline form's position");
+    }
+
+    #[test]
+    fn removed_key_is_reported_once() {
+        let text = BASE.to_string() + "[webhook]\nseverity_threshold = \"warning\"\n";
+        let out = check(&text);
+        let hits: Vec<_> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.path.to_string().ends_with("severity_threshold"))
+            .collect();
+        assert_eq!(hits.len(), 1, "reported once: {:?}", out.diagnostics);
+        assert!(hits[0].message.contains("was removed in"));
+        let err = super::super::parse_config_text(std::path::Path::new("config.toml"), &text);
+        assert!(
+            err.is_err(),
+            "parse_config_text still returns the removed-keys error: {out:?}"
+        );
+    }
+
+    #[test]
+    fn parse_unknown_field_reads_serdes_three_shapes() {
+        let (name, expected) =
+            parse_unknown_field("unknown field `usr`, expected `ssh` or `user`").expect("two");
+        assert_eq!(name, "usr");
+        assert_eq!(expected, vec!["ssh".to_string(), "user".to_string()]);
+
+        let (name, expected) = parse_unknown_field(
+            "unknown field `per_tun`, expected one of `total`, `per_turn`, `per_session`",
+        )
+        .expect("three");
+        assert_eq!(name, "per_tun");
+        assert_eq!(
+            expected,
+            vec![
+                "total".to_string(),
+                "per_turn".to_string(),
+                "per_session".to_string()
+            ]
+        );
+
+        let (name, expected) =
+            parse_unknown_field("unknown field `x`, there are no fields").expect("none");
+        assert_eq!(name, "x");
+        assert!(expected.is_empty());
+
+        assert!(parse_unknown_field("missing field `sink`").is_none());
+    }
+
+    #[test]
+    fn parse_unknown_field_refuses_a_malformed_tail() {
+        assert!(parse_unknown_field("unknown field `x`, invalid type").is_none());
+        assert!(parse_unknown_field("unknown field `x`").is_none());
+    }
+}

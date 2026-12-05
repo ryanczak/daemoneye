@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 /// `cols` are the geometry every production spawn reads (`ShellsConfig::size`,
 /// via `spawn_size`), and the screen model reads `scrollback_lines`.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct ShellsConfig {
     /// Max concurrent shells one owner (a chat session, a ghost) may hold.
     /// 0 = unlimited. Default: 5.
@@ -112,6 +113,7 @@ impl ShellsConfig {
 /// All limits default to the values previously baked into the source.
 /// Set any field to `0` to remove that cap entirely.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct LimitsConfig {
     /// Maximum times any single no-approval tool (e.g. `read_file`,
     /// `search_repository`) may be called within one assistant turn.

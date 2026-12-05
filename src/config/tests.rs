@@ -1321,8 +1321,12 @@ fn route_with_an_unknown_key_is_refused() {
     let err = parse_config_text(path, toml).expect_err("an unknown key must fail");
     let text = format!("{err:#}");
     assert!(
-        text.contains("unknown field `severity`"),
+        text.contains("unknown key `severity`"),
         "the error names the unknown key: {text}"
+    );
+    assert!(
+        text.contains("notifications.route[0].severity"),
+        "the error names the key's path: {text}"
     );
 }
 
@@ -1631,8 +1635,8 @@ fn surviving_sandbox_keys_still_load() {
             api_key  = "k"
             model    = "m"
 
-            [agents.runtime]
-            image = "anything"
+            [hosts.runtime]
+            ssh = "ops@runtime"
         "#;
     parse_config_text(path, other_section).expect("only the sandbox section is checked");
 

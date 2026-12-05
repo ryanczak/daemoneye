@@ -9,6 +9,7 @@ use super::Config;
 
 /// The `[mcp]` section: MCP servers keyed by name.
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]
+#[serde(deny_unknown_fields)]
 pub struct McpConfig {
     /// One `[mcp.servers.<name>]` table per server.
     #[serde(default)]
@@ -17,6 +18,7 @@ pub struct McpConfig {
 
 /// How the client reaches an MCP server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[serde(rename_all = "lowercase")]
 pub enum McpTransport {
     #[default]

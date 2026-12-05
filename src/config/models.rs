@@ -28,6 +28,7 @@ use crate::host::HostId;
 /// context_window_tokens = 8192
 /// ```
 #[derive(Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct ModelEntry {
     /// "anthropic" | "openai" | "gemini" | "ollama" | "lmstudio"
     #[serde(default = "default_provider")]
@@ -245,6 +246,7 @@ impl ModelEntry {
 
 /// Where a pricing rate originated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum PricingSource {
     /// Rate came from the user's `config.toml` `[models.<name>]` section.
     /// Alias covers records written before pricing moved to config-only.
@@ -262,6 +264,7 @@ pub enum PricingSource {
 /// All fields are concrete `f64` values — the resolution from `Option<f64>`
 /// config fields to defaults happens in `ModelEntry::pricing()`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Pricing {
     /// Input cost per 1M tokens (USD).
     pub input_per_mtok: f64,
@@ -297,6 +300,7 @@ pub(super) fn default_models() -> std::collections::HashMap<String, ModelEntry> 
 /// Global AI settings from the `[ai]` section of `config.toml`.
 /// Provider and model configuration has moved to `[models.<name>]` entries.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct AiConfig {
     /// Name of a prompt file in `~/.daemoneye/prompts/` (without `.toml`).
     /// Defaults to `"sre"`.
