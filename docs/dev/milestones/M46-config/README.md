@@ -129,7 +129,7 @@ Drafted on demand. The plan is design doc § 5.
 | 03a | config-enums ([phase-03a-config-enums.md](phase-03a-config-enums.md)) | done |
 | 03b1 | config-durations ([phase-03b1-config-durations.md](phase-03b1-config-durations.md)) | done |
 | 03b2 | config-units-rest ([phase-03b2-config-units-rest.md](phase-03b2-config-units-rest.md)) | done |
-| 04a1 | sandbox-shapes ([phase-04a1-sandbox-shapes.md](phase-04a1-sandbox-shapes.md)) | in-progress |
+| 04a1 | sandbox-shapes ([phase-04a1-sandbox-shapes.md](phase-04a1-sandbox-shapes.md)) | review      |
 | 04a2 | sandbox-secret-source | planned |
 | 04b | mcp-model-shapes | planned |
 | 05 | config-references | planned |

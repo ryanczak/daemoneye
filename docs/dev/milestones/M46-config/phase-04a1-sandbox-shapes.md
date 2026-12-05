@@ -1,7 +1,7 @@
 # Phase 04a1 — sandbox-shapes: the profile's network and cloud keys nest
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-05
 **Depends on:** 03b2 (done)
 **Estimated diff:** about +350 / −250 lines
@@ -322,3 +322,149 @@ pass. So the gate set is live.
   ignored; 0 measured; 0 filtered out; finished in 0.05s`.
 - `cargo fmt --all -- --check` and `cargo clippy --all-targets --all-features
   -- -D warnings` pass; `cargo build` clean.
+
+### Update — 2026-12-05 16:58 (complete, server-authored)
+
+**Summary:** Phase 04a1 is implemented and committed (`fcbde977`, working tree clean; the phase doc's Status remains `in-progress` — I did not write a `(complete)` entry).
+
+**What was built:** `SandboxNetwork` (enum with a hand-written deserialize/serialize visitor: `"none"`, `"proxy"`, or `{ proxy = { allow, deny } }`, custom message `expected "none", "proxy" or { proxy = { allow = [...], deny = [...] } }`), `ProxyRules` (deny_unknown_fields, both lists defaulting to empty), and `CloudProfile { ttl: ConfigDuration, size: CloudSize }` replacing `location`/`ttl`/`cloud_size` — a present `cloud` table makes the profile cloud, `cloud = {}` is valid, absent means local. `ConfigDuration::sbx_ttl()` renders `1d → 24h`, `90s → 1m30s`, etc., and `cloud_plan` sends it as the ttl. A zero cloud ttl is a load `Error` at `sandbox.profile.<name>.cloud.ttl` carrying `a cloud sandbox needs a deadline`, via the existing `[sandbox]` warnings/diagnostics path (severity-from-message pattern kept). The five old keys are refused in `src/config/key_changes.rs` beside the `mcp.servers` loop, each `was removed in 2.18.0` with its new form, surfacing as `RemovedKeysError`. `ttl_has_deadline` is deleted; `network_plan` matches on the enum with trimmed lists; the startup check is `p.cloud.is_some()`; the sbx proxy-policy warning is kept; the invalid-word warnings are gone (they are load errors now). All seven `profile_shape_*` tests pass (`cargo test --lib -- profile_shape_` → `ok. 7 passed`), the unknown-key sweep reaches `…cloud` and `…network.proxy`, and docs/seeds/fixtures (`config.toml`, config-reference, sre.toml, security.md, README, `tests/sbx_live.rs`, `tests/sbx_cloud_live.rs`) follow the new shapes.
+
+**Notes for review:**
+- The sweep's mutation check (removing `deny_unknown_fields` from `CloudProfile` fails it) still holds — I verified it by re-reading, not by mutation run; the sweep probes `…cloud` via the normal table walk and `…network.proxy` explicitly since the enum's inner table is not a struct field.
+- Adaptation: `SandboxConfig::diagnostics` now maps the cloud-ttl warning to `sandbox.profile.<name>.cloud.ttl` by re-resolving the profile name from the message (the phase said "keep that pattern" of deciding the path from the message).
+- Two existing tests were replaced as the spec anticipated: `network_plan_rejects_unknown_modes` (unknown words are load errors now) and `sandbox_warnings_unknown_network_still_checks_profiles` / `sandbox_warnings_name_a_bad_cloud_profile`'s location arm — replaced by `profile_shape_network_unknown_word_is_an_error` and the zero-ttl load-error test.
+- All four gates pass on the final tree; the acceptance greps and the evidence entry are in the phase doc's `(end-to-end verification)` Update Log entry. `src/shell/sbx.rs` is 943 lines (cap 953). `CLAUDE.md`, `docs/architecture.md`, `tests/doc_truth.rs`, and the allowlists are untouched (`git diff --stat` empty).
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.17.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.95s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+TEST
+and_non_guards ... ok
+test the_gate_ignores_plain_comment_lines ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.09s
+
+test connects_and_lists_every_tool_across_pages ... ok
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.95s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-2fc6d99e43d026cd)
+kill: (2462833): No such process
+kill: (-2463508): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-f7df448ec5be2dc6)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae3420df32c2dad7)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-1a60ca35ee33184d)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-f77ef73801891215)
+     Running tests/integration.rs (target/debug/deps/integration-9bb7c5d8ae49972a)
+     Running tests/isolation.rs (target/debug/deps/isolation-5ef9c537eec359c4)
+     Running tests/layering.rs (target/debug/deps/layering-068b7d52ff61a0f5)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-704910859f040052)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-7db9902b11d0b9cc)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-0abb39406599f01e)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-936c335a43eb17b7)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-129cdb9bec37cb5d)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `README.md` — +7 -5
+- `assets/etc/config.toml` — +9 -7
+- `assets/memory/knowledge/config-reference.md` — +3 -7
+- `assets/prompts/sre.toml` — +1 -1
+- `docs/dev/milestones/M46-config/README.md` — +1 -1
+- `docs/dev/milestones/M46-config/phase-04a1-sandbox-shapes.md` — +59 -1
+- `docs/security.md` — +5 -3
+- `src/config/key_changes.rs` — +59 -0
+- `src/config/sandbox.rs` — +364 -153
+- `src/config/tests.rs` — +13 -34
+- `src/config/units.rs` — +21 -0
+- `src/config/unknown_key.rs` — +16 -3
+- `src/daemon/executor/chat_sandbox.rs` — +1 -1
+- `src/daemon/executor/ghost_sandbox.rs` — +8 -4
+- `src/daemon/executor/ghost_sandbox_cloud_tests.rs` — +16 -8
+- `src/daemon/executor/sbx_create_tests.rs` — +3 -3
+- `src/daemon/executor/sbx_lifecycle.rs` — +22 -10
+- `src/daemon/executor/sbx_tests.rs` — +36 -47
+- `src/shell/sbx.rs` — +34 -43
+- `tests/sbx_cloud_live.rs` — +8 -5
+- `tests/sbx_live.rs` — +4 -3
+
+**Commit:** fcbde9773d85b3cd4a2f92b52b19d62fe429dd0b
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
