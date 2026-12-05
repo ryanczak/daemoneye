@@ -1,7 +1,7 @@
 # Phase 04a2 — sandbox-secret-source: a secret's source becomes one typed value
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-05
 **Depends on:** 04a1 (done)
 **Estimated diff:** about +200 / −120 lines
@@ -266,3 +266,140 @@ git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt \
 (`sandbox.profile.<n>.secrets[0]`), which the `secret_source_is_required` test
 pins. `src/daemon/executor/sbx_tests.rs` needed no edit (its `..Default::default()`
 now goes through the hand-written `Default` impl).
+
+### Update — 2026-12-05 18:11 (complete, server-authored)
+
+**Summary:** Phase 04a2 is implemented and committed (`69e7d540`). `SandboxSecret` now carries a single required `source: SecretSource` — an externally tagged enum (`FromEnv`/`Command`/`Ref` deserialized via a checked intermediate that rejects zero-or-two-key tables) — replacing the three optional keys. `SandboxSecret::check` kept every rule except the source count; `source_args`, `apply_secrets` and the doctor's unset-variable check all match on the enum, with argv and stdin handling byte-for-byte unchanged. `key_changes.rs` refuses the three old keys with one Error each at `sandbox.profile.<name>.secrets[<i>].<key>`, naming 2.18.0 and `source = { … }`, surfaced as a `RemovedKeysError` through `into_config`. Docs (`assets/etc/config.toml`, config-reference, README, docs/security.md) and all fixtures, including the two live tests, moved to the new form.
+
+**Notes for review**
+- One adaptation beyond the closed file list: `src/config/unknown_key.rs` — a `missing field` inside a one-element array-of-tables now resolves its path to the element (`secrets[0]`) rather than the array, since toml's element span equals the array's span; this is what lets `secret_source_is_required` pin the path the spec names.
+- A test whose subject was "zero or two sources warns" (`a_failing_secret_warns_naming_the_profile`) was rewritten to exercise the still-live shape warning instead; the zero/two-source cases are now covered by `secret_source_is_required`. The zero/two-source assertions inside `secret_check_refuses_bad_shapes` were removed as specified; all other cases kept.
+- End-to-end verification is in the phase doc: all four gates green (`cargo test` 3565 lib tests + 13 suites passing, live tests never run), `cargo test --lib -- secret_source_` runs 4 passing tests (0 before — positive control), and all four grep/diff acceptance commands ran once with the required empty output. Status left at `in-progress` per the contract.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.15s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+TEST
+nt_lines ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.10s
+
+test connects_and_lists_every_tool_across_pages ... ok
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.98s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-2fc6d99e43d026cd)
+kill: (2597151): No such process
+kill: (-2597830): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-f7df448ec5be2dc6)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae3420df32c2dad7)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-1a60ca35ee33184d)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-f77ef73801891215)
+     Running tests/integration.rs (target/debug/deps/integration-9bb7c5d8ae49972a)
+     Running tests/isolation.rs (target/debug/deps/isolation-5ef9c537eec359c4)
+     Running tests/layering.rs (target/debug/deps/layering-068b7d52ff61a0f5)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-704910859f040052)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-7db9902b11d0b9cc)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-0abb39406599f01e)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-936c335a43eb17b7)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-129cdb9bec37cb5d)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `README.md` — +5 -4
+- `assets/etc/config.toml` — +2 -2
+- `assets/memory/knowledge/config-reference.md` — +1 -1
+- `docs/dev/milestones/M46-config/README.md` — +1 -1
+- `docs/dev/milestones/M46-config/phase-04a2-sandbox-secret-source.md` — +72 -1
+- `docs/security.md` — +5 -4
+- `src/cli/doctor.rs` — +1 -1
+- `src/config/key_changes.rs` — +31 -0
+- `src/config/sandbox.rs` — +259 -79
+- `src/config/unknown_key.rs` — +10 -0
+- `src/daemon/executor/ghost_sandbox.rs` — +4 -4
+- `src/daemon/executor/ghost_sandbox_cloud_tests.rs` — +2 -1
+- `src/daemon/executor/sbx_secrets.rs` — +10 -5
+- `src/shell/sbx_secret.rs` — +110 -12
+- `tests/sbx_cloud_live.rs` — +3 -1
+- `tests/sbx_live.rs` — +1 -1
+
+**Commit:** 69e7d5401fe6c16a3498a5ba5419bfa32ac991fd
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
