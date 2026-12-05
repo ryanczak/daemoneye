@@ -131,7 +131,8 @@ Drafted on demand. The plan is design doc § 5.
 | 03b2 | config-units-rest ([phase-03b2-config-units-rest.md](phase-03b2-config-units-rest.md)) | done |
 | 04a1 | sandbox-shapes ([phase-04a1-sandbox-shapes.md](phase-04a1-sandbox-shapes.md)) | done |
 | 04a2 | sandbox-secret-source ([phase-04a2-sandbox-secret-source.md](phase-04a2-sandbox-secret-source.md)) | done |
-| 04b | mcp-model-shapes | planned |
+| 04b1 | mcp-transports ([phase-04b1-mcp-transports.md](phase-04b1-mcp-transports.md)) | todo |
+| 04b2 | model-providers | planned |
 | 05 | config-references | planned |
 | 06 | config-secrets | planned |
 | 07a | config-schema | planned |

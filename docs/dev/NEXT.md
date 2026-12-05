@@ -10,11 +10,18 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 04a2, sandbox-secret-source
-([`phase-04a2-sandbox-secret-source.md`](milestones/M46-config/phase-04a2-sandbox-secret-source.md)),
-todo.
+**Active phase:** 04b1, mcp-transports
+([`phase-04b1-mcp-transports.md`](milestones/M46-config/phase-04b1-mcp-transports.md)),
+todo. Phase 04b is split: 04b1 the MCP transports, 04b2 the model
+providers.
 
 M46 history:
+Phase 04a2, sandbox-secret-source, is done (one bounce,
+[bug-04a2-1](milestones/M46-config/bugs/bug-04a2-1.md), fixed by architect
+takeover): a secret's source is one required `source = { from_env | command
+| ref = "…" }`, the three flat keys refused, and a `missing field` in an
+array-of-tables element names its index
+([`phase-04a2-sandbox-secret-source.md`](milestones/M46-config/phase-04a2-sandbox-secret-source.md)).
 Phase 04a1, sandbox-shapes, is done (one bounce,
 [bug-04a1-1](milestones/M46-config/bugs/bug-04a1-1.md), fixed by architect
 takeover): `network = "none" | "proxy" | { proxy = { allow, deny } }`,
