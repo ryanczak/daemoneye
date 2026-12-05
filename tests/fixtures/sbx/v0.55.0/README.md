@@ -240,3 +240,9 @@ Measured:
 - **Not yet ruled out.** Every local `set-custom` warned "no keychain
   detected; this secret will be stored on disk" (no keyring session in
   the measuring shell). Re-measure with the keyring unlocked.
+- **Re-measured from the PE's terminal (2026-12-04).** Still the
+  placeholder. That session printed the same "no keychain detected"
+  warning, so sbx sees no keychain on this host in either session. A
+  secret set after create is never put in the sandbox's `env`, not even
+  after a restart. Local custom-secret injection does not work here on
+  v0.55.0; `set-custom` is marked EXPERIMENTAL.

@@ -453,6 +453,15 @@ disk". The Claude shell has no keyring session, and it also started
 `sandboxd`. The PE should re-run the probe from a terminal with the
 keyring unlocked before the milestone closes.
 
+**The PE's re-probe (2026-12-04)**, from the PE's own terminal, with
+`sandboxd` started there: the same placeholder reached httpbin. The same
+"no keychain detected" warning printed, so on pinky sbx finds no keychain
+in either session. The architect then set the secret **after** create:
+still the placeholder, and a restarted sandbox has no `DE45_KEY` in `env`
+at all. **Conclusion:** on pinky with sbx v0.55.0, local sandbox-scoped
+custom secrets are not injected, whatever the order or session. sbx
+marks `secret set-custom` EXPERIMENTAL. Cloud injection works.
+
 **Architect fixes made during the close.**
 - `daemoneye sandbox --help` said "Manage the container sandbox image".
 - `sandbox status` showed an `image  not used by sbx` row. It is dropped:
