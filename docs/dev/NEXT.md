@@ -10,11 +10,18 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 03b2, config-units-rest
-([`phase-03b2-config-units-rest.md`](milestones/M46-config/phase-03b2-config-units-rest.md)),
-todo.
+**Active phase:** 04a1, sandbox-shapes
+([`phase-04a1-sandbox-shapes.md`](milestones/M46-config/phase-04a1-sandbox-shapes.md)),
+todo. (Design phase 04a is split: 04a1 the profile's network and cloud
+shapes, 04a2 the secret sources.)
 
 M46 history:
+Phase 03b2, config-units-rest, is done (one bounce,
+[bug-03b2-1](milestones/M46-config/bugs/bug-03b2-1.md), fixed by architect
+takeover): six retention keys are durations, `ByteSize` for
+`logging.log_max_size` and `sandbox.limits.memory`, the key tables in
+`src/config/key_changes.rs`
+([`phase-03b2-config-units-rest.md`](milestones/M46-config/phase-03b2-config-units-rest.md)).
 Phase 03b1, config-durations, is done (one bounce,
 [bug-03b1-1](milestones/M46-config/bugs/bug-03b1-1.md), fixed by architect
 takeover): `ConfigDuration`, nine keys renamed without `_secs`/`_days`,
