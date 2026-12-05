@@ -30,9 +30,9 @@ restart to land. Everything else swaps into the running config on reload.
 | Key | Type | Range | Default | Takes effect |
 |---|---|---|---|---|
 | `ai.prompt` | string | any | `sre` | reload |
-| `ai.first_token_timeout_secs` | integer | ≥ 0 | 600 | reload |
-| `ai.stream_idle_timeout_secs` | integer | ≥ 0 | 240 | reload |
-| `ai.connect_timeout_secs` | integer | ≥ 0 | 30 | reload |
+| `ai.first_token_timeout` | duration | ≥ 0s | `10m` | reload |
+| `ai.stream_idle_timeout` | duration | ≥ 0s | `4m` | reload |
+| `ai.connect_timeout` | duration | ≥ 0s | `30s` | reload |
 
 ## `[models.<name>]`
 
@@ -75,7 +75,7 @@ restart to land. Everything else swaps into the running config on reload.
 | `mcp.servers.<name>.enabled` | boolean | true/false | true | reload |
 | `mcp.servers.<name>.always_load` | boolean | true/false | false | reload |
 | `mcp.servers.<name>.auto_approve` | array of strings | any | `[]` | reload |
-| `mcp.servers.<name>.timeout_secs` | integer | 1–3600 | 120 | reload |
+| `mcp.servers.<name>.timeout` | duration | 1s–1h | `2m` | reload |
 
 One `[mcp.servers.<name>]` table per MCP tool server. The name becomes part of
 the tool name `mcp__<name>__<tool>`: 1–32 characters, ASCII letters, digits,
@@ -98,7 +98,7 @@ startup and skipped — it never stops the daemon. rexyMCP (`rexymcp serve
 
 | Key | Type | Range | Default | Takes effect |
 |---|---|---|---|---|
-| `context.environment` | string | `personal` / `development` / `staging` / `production` | `personal` | reload |
+| `context.environment` | string | `personal` / `development` / `staging` / `production`; any other value is a load error naming the valid values | `personal` | reload |
 
 ## `[notifications]`
 
@@ -183,7 +183,7 @@ No keys. Daemon behaviour is configured in the other sections.
 | `limits.max_turns` | integer | ≥ 0 (0 = unlimited) | 0 | reload |
 | `limits.max_tool_calls_per_session` | integer | ≥ 0 (0 = unlimited) | 0 | reload |
 | `limits.per_tool.<tool>` | integer | ≥ 0 (0 = unlimited) | none (per_tool_batch applies) | reload |
-| `limits.turn_timeout_secs` | integer | ≥ 0 (0 = no deadline) | 0 | reload |
+| `limits.turn_timeout` | duration | ≥ 0s (0s = no deadline) | `0s` | reload |
 
 ## `[compaction]`
 
@@ -247,7 +247,7 @@ holding one refuses to load.
 | `sandbox.profile.<name>.secrets` | array of tables | each `[[sandbox.profile.<name>.secrets]]` is a `service` secret, or a custom secret (`host` list + `env`, optional `header` list), with exactly one source: `from_env` (a daemon env var, sent on stdin), `command` (an absolute path; sbx runs it) or `ref` (`op://…` or an AWS ARN). Set with `--sandbox <name>` before create; a missing env var or a refused set refuses the sandbox | `[]` | restart |
 | `sandbox.profile.<name>.location` | string | `local` / `cloud` | `local` | restart |
 | `sandbox.profile.<name>.ttl` | string | one or more digits-unit groups, `h`/`m`/`s` units case-insensitive: `30m`, `2h`, `1h30m` | `1h` | restart |
-| `sandbox.profile.<name>.cloud_size` | string | `micro` / `small` / `medium` / `large` / `xl` (1/2g, 2/4g, 4/8g, 8/16g, 16/32g) | `small` | restart |
+| `sandbox.profile.<name>.cloud_size` | string | `micro` / `small` / `medium` / `large` / `xl`; any other value is a load error naming the valid values (1/2g, 2/4g, 4/8g, 8/16g, 16/32g) | `small` | restart |
 | `sandbox.script_profile` | string | a `[sandbox.profile.<name>]` name; scheduled script jobs' sandbox profile (a `location = "cloud"` one runs them in cloud) | unset (default local profile) | restart |
 
 ## `[shells]`
@@ -255,10 +255,10 @@ holding one refuses to load.
 | Key | Type | Range | Default | Takes effect |
 |---|---|---|---|---|
 | `shells.max_per_owner` | integer | ≥ 0 (0 = unlimited) | 5 | reload |
-| `shells.exited_retention_secs` | integer | ≥ 0 | 300 | reload |
-| `shells.detach_close_secs` | integer | ≥ 0 (0 = never close) | 60 | reload |
-| `shells.idle_reap_secs` | integer | ≥ 0 (0 = never reap) | 3600 | reload |
-| `shells.log_retention_days` | integer | ≥ 0 (0 = keep forever) | 7 | reload |
+| `shells.exited_retention` | duration | ≥ 0s | `5m` | reload |
+| `shells.detach_close` | duration | ≥ 0s (0s = never close) | `1m` | reload |
+| `shells.idle_reap` | duration | ≥ 0s (0s = never reap) | `1h` | reload |
+| `shells.log_retention` | duration | ≥ 0s (0s = keep forever) | `7d` | reload |
 | `shells.scrollback_lines` | integer | ≥ 0 | 5000 | reload |
 | `shells.rows` | integer | 10–200 (clamped) | 40 | reload |
 | `shells.cols` | integer | 40–500 (clamped) | 120 | reload |
@@ -267,7 +267,7 @@ holding one refuses to load.
 
 | Key | Type | Range | Default | Takes effect |
 |---|---|---|---|---|
-| `chat.glyphs` | string | `emoji` / `symbols` / `ascii`; any other value is a load error (warned at load, behaves as `emoji`) | `emoji` | reload |
+| `chat.glyphs` | string | `emoji` / `symbols` / `ascii`; any other value is a load error naming the valid values | `emoji` | reload |
 
 The status bar's glyph dialect. When the locale (`LANG`, `LC_ALL`, `LC_CTYPE`)
 is not UTF-8 the bar speaks `ascii` whatever this says.

@@ -198,7 +198,7 @@ mod tests {
                 transport: crate::config::McpTransport::Stdio,
                 command: Some("sleep".to_string()),
                 enabled: false,
-                timeout_secs: 120,
+                timeout: crate::config::ConfigDuration::from_secs(120),
                 ..Default::default()
             },
         );
@@ -208,7 +208,7 @@ mod tests {
                 transport: crate::config::McpTransport::Http,
                 url: None,
                 enabled: true,
-                timeout_secs: 120,
+                timeout: crate::config::ConfigDuration::from_secs(120),
                 ..Default::default()
             },
         );

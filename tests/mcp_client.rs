@@ -230,7 +230,7 @@ fn http_entry(url: &str, extra: &str) -> McpServerEntry {
 fn entry(extra: &str) -> McpServerEntry {
     let exe = std::env::current_exe().expect("current_exe");
     let toml = format!(
-        "transport = \"stdio\"\ncommand = {exe:?}\ntimeout_secs = 20\n{extra}\n\
+        "transport = \"stdio\"\ncommand = {exe:?}\ntimeout = \"20s\"\n{extra}\n\
          [env]\nDE_MCP_FIXTURE = \"stdio\"\n",
         exe = exe.display().to_string()
     );
@@ -483,7 +483,7 @@ async fn close_leaves_no_process() {
 
 async fn a_server_that_exits_at_once_is_a_connect_error() {
     let e: McpServerEntry =
-        toml::from_str("transport = \"stdio\"\ncommand = \"false\"\ntimeout_secs = 10\n").unwrap();
+        toml::from_str("transport = \"stdio\"\ncommand = \"false\"\ntimeout = \"10s\"\n").unwrap();
     let start = Instant::now();
     let err = match McpConnection::connect("quitter", &e).await {
         Ok(_) => panic!("a server that exits at once must not connect"),
@@ -494,7 +494,7 @@ async fn a_server_that_exits_at_once_is_a_connect_error() {
 }
 
 async fn an_unreachable_http_server_is_a_connect_error() {
-    let e = http_entry("http://127.0.0.1:9/mcp", "timeout_secs = 5");
+    let e = http_entry("http://127.0.0.1:9/mcp", "timeout = \"5s\"");
     let start = Instant::now();
     let err = match McpConnection::connect("remote", &e).await {
         Ok(_) => panic!("an unreachable http server must not connect"),
@@ -512,7 +512,7 @@ async fn an_unreachable_http_server_is_a_connect_error() {
 
 async fn http_connects_lists_and_calls() {
     let url = start_http_fixture(None, None).await;
-    let conn = connect(&http_entry(&url, "timeout_secs = 20")).await;
+    let conn = connect(&http_entry(&url, "timeout = \"20s\"")).await;
     let mut names: Vec<&str> = conn.tools().iter().map(|t| t.name.as_str()).collect();
     names.sort();
     assert_eq!(names, ["echo", "env", "fail", "image", "roots", "slow"]);
@@ -530,7 +530,7 @@ async fn http_sends_the_bearer_token_from_the_environment() {
     }
     let e = http_entry(
         &url,
-        "timeout_secs = 20\nbearer_token_env = \"DE_MCP_HTTP_TOKEN_TEST\"",
+        "timeout = \"20s\"\nbearer_token_env = \"DE_MCP_HTTP_TOKEN_TEST\"",
     );
     let conn = connect(&e).await;
     assert_eq!(text_of(&conn, "echo", json!({"text": "hi"})).await, "hi");
@@ -546,7 +546,7 @@ async fn http_a_wrong_token_is_refused() {
     }
     let e = http_entry(
         &url,
-        "timeout_secs = 20\nbearer_token_env = \"DE_MCP_HTTP_TOKEN_TEST\"",
+        "timeout = \"20s\"\nbearer_token_env = \"DE_MCP_HTTP_TOKEN_TEST\"",
     );
     let err = match McpConnection::connect("remote", &e).await {
         Ok(_) => panic!("a wrong token must not connect"),
@@ -583,14 +583,14 @@ async fn http_sends_the_static_headers() {
     let url = start_http_fixture(None, Some(("X-Fixture", "yes"))).await;
     let conn = connect(&http_entry(
         &url,
-        "timeout_secs = 20\nheaders = { X-Fixture = \"yes\" }",
+        "timeout = \"20s\"\nheaders = { X-Fixture = \"yes\" }",
     ))
     .await;
     assert_eq!(text_of(&conn, "echo", json!({"text": "hi"})).await, "hi");
     conn.close().await;
 
     let url = start_http_fixture(None, Some(("X-Fixture", "yes"))).await;
-    let e = http_entry(&url, "timeout_secs = 20\nheaders = { X-Fixture = \"no\" }");
+    let e = http_entry(&url, "timeout = \"20s\"\nheaders = { X-Fixture = \"no\" }");
     let err = match McpConnection::connect("remote", &e).await {
         Ok(_) => panic!("a wrong static header value must not connect"),
         Err(err) => format!("{err:#}"),
@@ -666,7 +666,7 @@ async fn http_an_empty_token_variable_is_a_connect_error() {
 
 async fn http_a_call_past_its_timeout_is_timed_out() {
     let url = start_http_fixture(None, None).await;
-    let conn = connect(&http_entry(&url, "timeout_secs = 20")).await;
+    let conn = connect(&http_entry(&url, "timeout = \"20s\"")).await;
     let start = Instant::now();
     let outcome = conn
         .call(
@@ -917,7 +917,7 @@ async fn supervisor_reconcile_applies_added_removed_and_changed() {
     };
 
     let mut b_changed = entry("");
-    b_changed.timeout_secs = 42;
+    b_changed.timeout = daemoneye::config::ConfigDuration::from_secs(42);
     let second = stdio_map(&[("a", &entry("")), ("b", &b_changed), ("c", &entry(""))]);
     sup.reconcile(&second);
     let a_again = wait_for(

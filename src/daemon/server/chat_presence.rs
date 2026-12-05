@@ -198,17 +198,14 @@ where
         // B11 (M36 phase-17a): the session's shells get a grace. The task
         // owns the id; no lock — presence or registry — crosses the sleep.
         // `0` keeps today's behaviour: never close on detach.
-        let grace_secs = crate::config::current().shells.detach_close_secs;
-        if grace_secs > 0 {
+        let grace = crate::config::current().shells.detach_close.get();
+        if !grace.is_zero() {
             let sid = session_id.clone();
             let reg = state.shells.clone();
             let presence = state.presence.clone();
             tokio::spawn(async move {
                 let closed = crate::daemon::executor::knowledge::close_after_detach(
-                    &reg,
-                    &presence,
-                    &sid,
-                    std::time::Duration::from_secs(grace_secs),
+                    &reg, &presence, &sid, grace,
                 )
                 .await;
                 if closed.is_empty() {

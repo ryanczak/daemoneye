@@ -257,9 +257,15 @@ pub fn unknown_value_diagnostic(
     Some(diagnostic)
 }
 
-/// `true` when `d` reports the same key a removed-key diagnostic does.
+/// `true` when `d` reports the same key a removed-key diagnostic does —
+/// removed or renamed: either way the loader already produced the one
+/// report for that path, and serde's unknown-field copy must not join it.
 pub fn removed_key_covers(d: &Diagnostic, removed: &[Diagnostic]) -> bool {
-    !d.path.is_empty() && removed.iter().any(|r| r.path == d.path)
+    !d.path.is_empty()
+        && removed.iter().any(|r| {
+            r.path == d.path
+                && (r.message.contains("was removed in") || r.message.contains("was renamed in"))
+        })
 }
 
 #[cfg(test)]

@@ -150,7 +150,7 @@ impl ConfigCheck {
         let removed_keys = self.diagnostics.iter().any(|d| {
             d.severity == Severity::Error
                 && !d.path.is_empty()
-                && d.message.contains("was removed in")
+                && (d.message.contains("was removed in") || d.message.contains("was renamed in"))
         });
         if removed_keys {
             let lines: Vec<String> = self
@@ -312,6 +312,80 @@ fn removed_key_diagnostics(table: &toml::Table, path: &std::path::Path) -> Vec<D
              observes tmux; delete the line."
                 .to_string(),
         ));
+    }
+    out.extend(renamed_key_diagnostics(table, &file));
+    out
+}
+
+/// One `(old path, new key, example duration)` per key that dropped its unit
+/// suffix in 2.18.0: a duration is a string now (`"10m"`), so the `_secs`
+/// name is a lie. An old key in the parsed table is an `Error` at its path,
+/// naming the new key and an example value.
+const RENAMED_KEYS: &[(&str, &str, &str, &str)] = &[
+    ("shells", "exited_retention_secs", "exited_retention", "5m"),
+    ("shells", "detach_close_secs", "detach_close", "1m"),
+    ("shells", "idle_reap_secs", "idle_reap", "1h"),
+    ("shells", "log_retention_days", "log_retention", "7d"),
+    ("limits", "turn_timeout_secs", "turn_timeout", "1h"),
+    (
+        "ai",
+        "first_token_timeout_secs",
+        "first_token_timeout",
+        "10m",
+    ),
+    (
+        "ai",
+        "stream_idle_timeout_secs",
+        "stream_idle_timeout",
+        "4m",
+    ),
+    ("ai", "connect_timeout_secs", "connect_timeout", "30s"),
+];
+
+/// The diagnostics for every renamed key present in `table`. The
+/// `mcp.servers` row applies to every entry in the map, naming the server.
+fn renamed_key_diagnostics(table: &toml::Table, file: &str) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for (section, old, new, example) in RENAMED_KEYS {
+        if let Some(fields) = table.get(*section).and_then(|s| s.as_table())
+            && fields.contains_key(*old)
+        {
+            out.push(Diagnostic::new(
+                Severity::Error,
+                KeyPath::new().key(section).key(old),
+                file,
+                format!(
+                    "[{section}] {old} was renamed in 2.18.0 to {new}, which takes a \
+                     duration such as \"{example}\"."
+                ),
+            ));
+        }
+    }
+    if let Some(servers) = table
+        .get("mcp")
+        .and_then(|m| m.get("servers"))
+        .and_then(|s| s.as_table())
+    {
+        for (name, entry) in servers {
+            if entry
+                .as_table()
+                .is_some_and(|e| e.contains_key("timeout_secs"))
+            {
+                out.push(Diagnostic::new(
+                    Severity::Error,
+                    KeyPath::new()
+                        .key("mcp")
+                        .key("servers")
+                        .key(name)
+                        .key("timeout_secs"),
+                    file,
+                    format!(
+                        "[mcp.servers.{name}] timeout_secs was renamed in 2.18.0 to \
+                         timeout, which takes a duration such as \"2m\"."
+                    ),
+                ));
+            }
+        }
     }
     out
 }
@@ -951,6 +1025,132 @@ mod check_tests {
                 d.location
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod renamed_key_tests {
+    use super::check_config_text;
+
+    fn check(text: &str) -> super::ConfigCheck {
+        check_config_text(std::path::Path::new("config.toml"), text)
+    }
+
+    fn base_model() -> &'static str {
+        "[models.default]\nprovider = \"anthropic\"\nmodel = \"claude-sonnet-4-6\"\n\
+         api_key = \"k\"\n"
+    }
+
+    #[test]
+    fn renamed_key_is_refused_naming_its_new_spelling() {
+        let text = base_model().to_string() + "[shells]\nidle_reap_secs = 600\n";
+        let out = check(&text);
+        let errors: Vec<_> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == super::Severity::Error)
+            .collect();
+        assert_eq!(
+            errors.len(),
+            1,
+            "exactly one Error in total, no unknown-field copy: {:?}",
+            out.diagnostics
+        );
+        assert_eq!(errors[0].path.to_string(), "shells.idle_reap_secs");
+        assert!(
+            errors[0].message.contains("renamed in 2.18.0 to idle_reap"),
+            "{:?}",
+            errors[0].message
+        );
+        let err = super::parse_config_text(std::path::Path::new("config.toml"), &text)
+            .expect_err("a renamed key refuses the load");
+        assert!(
+            err.downcast_ref::<super::RemovedKeysError>().is_some(),
+            "a renamed key is a removed-keys error: {err:#}"
+        );
+    }
+
+    #[test]
+    fn renamed_key_in_a_name_map_entry() {
+        let text = base_model().to_string()
+            + "[mcp.servers.fs]\ntransport = \"stdio\"\ncommand = \"x\"\n\
+               timeout_secs = 30\n";
+        let out = check(&text);
+        let errors: Vec<_> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == super::Severity::Error)
+            .collect();
+        assert_eq!(
+            errors.len(),
+            1,
+            "exactly one Error in total: {:?}",
+            out.diagnostics
+        );
+        assert_eq!(
+            errors[0].path.to_string(),
+            "mcp.servers.fs.timeout_secs",
+            "{:?}",
+            out.diagnostics
+        );
+        assert!(
+            errors[0].message.contains("renamed in 2.18.0 to timeout"),
+            "the refusal names the server's new key: {:?}",
+            errors[0].message
+        );
+    }
+
+    #[test]
+    fn every_renamed_key_is_refused() {
+        let rows: &[(&str, &str)] = &[
+            ("shells", "exited_retention_secs"),
+            ("shells", "detach_close_secs"),
+            ("shells", "idle_reap_secs"),
+            ("shells", "log_retention_days"),
+            ("limits", "turn_timeout_secs"),
+            ("ai", "first_token_timeout_secs"),
+            ("ai", "stream_idle_timeout_secs"),
+            ("ai", "connect_timeout_secs"),
+        ];
+        for (section, old) in rows {
+            let text = format!("{}\n[{section}]\n{old} = 10\n", base_model());
+            let out = check(&text);
+            let errors: Vec<_> = out
+                .diagnostics
+                .iter()
+                .filter(|d| d.severity == super::Severity::Error)
+                .collect();
+            assert_eq!(
+                errors.len(),
+                1,
+                "[{section}] {old} gives exactly one Error: {:?}",
+                out.diagnostics
+            );
+            assert_eq!(
+                errors[0].path.to_string(),
+                format!("{section}.{old}"),
+                "the Error sits at the old key's path"
+            );
+            assert!(
+                errors[0].message.contains("was renamed in"),
+                "{:?}",
+                errors[0].message
+            );
+        }
+        let text = base_model().to_string()
+            + "[mcp.servers.fs]\ntransport = \"stdio\"\ncommand = \"x\"\n\
+               timeout_secs = 30\n";
+        let out = check(&text);
+        let errors = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == super::Severity::Error)
+            .count();
+        assert_eq!(
+            errors, 1,
+            "the mcp.servers row also gives exactly one Error: {:?}",
+            out.diagnostics
+        );
     }
 }
 

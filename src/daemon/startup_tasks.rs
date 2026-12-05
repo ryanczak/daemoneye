@@ -112,13 +112,13 @@ async fn run_hourly_cleanup_sweep(
     crate::shell::reap_and_sweep(
         &state.shells,
         &crate::config::shells_dir(),
-        tick_config.shells.exited_retention_secs,
+        tick_config.shells.exited_retention.get().as_secs(),
         now,
     );
     crate::daemon::executor::knowledge::reap_idle_shells(
         &state.shells,
         &state.presence,
-        tick_config.shells.idle_reap_secs,
+        tick_config.shells.idle_reap.get().as_secs(),
         now,
     )
     .await;
@@ -146,7 +146,10 @@ async fn run_hourly_cleanup_sweep(
     crate::shell::with_shells(&state.shells, |store| {
         live_shell_ids.extend(store.keys().cloned());
     });
-    crate::daemon::utils::sweep_shell_logs(tick_config.shells.log_retention_days, &live_shell_ids);
+    crate::daemon::utils::sweep_shell_logs(
+        (tick_config.shells.log_retention.get().as_secs() / 86_400) as u32,
+        &live_shell_ids,
+    );
     if let Some(lp) = log_path
         && crate::daemon::utils::rotate_log_file(
             lp,

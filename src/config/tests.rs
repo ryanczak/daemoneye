@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use super::seeds::SRE_PROMPT_TOML;
 use super::*;
 
@@ -73,17 +75,25 @@ fn missing_sections_fall_back_to_defaults() {
 fn ai_timeout_keys_parse_and_default() {
     let toml = r#"
             [ai]
-            first_token_timeout_secs = 10
+            first_token_timeout = "10s"
         "#;
     let cfg: Config = toml::from_str(toml).unwrap();
-    assert_eq!(cfg.ai.first_token_timeout_secs, 10);
-    assert_eq!(cfg.ai.stream_idle_timeout_secs, 240);
-    assert_eq!(cfg.ai.connect_timeout_secs, 30);
+    assert_eq!(cfg.ai.first_token_timeout.get(), Duration::from_secs(10));
+    assert_eq!(
+        cfg.ai.stream_idle_timeout.get(),
+        Duration::from_secs(240),
+        "stream_idle_timeout must still default to 240 s"
+    );
+    assert_eq!(
+        cfg.ai.connect_timeout.get(),
+        Duration::from_secs(30),
+        "connect_timeout must still default to 30 s"
+    );
 
     let def = AiConfig::default();
-    assert_eq!(def.first_token_timeout_secs, 600);
-    assert_eq!(def.stream_idle_timeout_secs, 240);
-    assert_eq!(def.connect_timeout_secs, 30);
+    assert_eq!(def.first_token_timeout.get(), Duration::from_secs(600));
+    assert_eq!(def.stream_idle_timeout.get(), Duration::from_secs(240));
+    assert_eq!(def.connect_timeout.get(), Duration::from_secs(30));
 }
 
 #[test]
@@ -397,13 +407,17 @@ fn limits_zero_means_uncapped() {
 }
 
 #[test]
-fn turn_timeout_secs_parses_and_defaults_to_zero() {
-    let toml = "[limits]\nturn_timeout_secs = 10\n";
+fn turn_timeout_parses_and_defaults_to_zero() {
+    let toml = "[limits]\nturn_timeout = \"10s\"\n";
     let cfg: Config = toml::from_str(toml).unwrap();
-    assert_eq!(cfg.limits.turn_timeout_secs, 10);
+    assert_eq!(cfg.limits.turn_timeout.get(), Duration::from_secs(10));
 
     let cfg: Config = toml::from_str("").unwrap();
-    assert_eq!(cfg.limits.turn_timeout_secs, 0);
+    assert_eq!(
+        cfg.limits.turn_timeout.get(),
+        Duration::from_secs(0),
+        "0s = no deadline"
+    );
 }
 
 #[test]
@@ -929,45 +943,55 @@ fn shells_size_clamps_nonsense() {
 fn shells_config_defaults() {
     let shells = ShellsConfig::default();
     assert_eq!(shells.max_per_owner, 5);
-    assert_eq!(shells.exited_retention_secs, 300);
-    assert_eq!(shells.log_retention_days, 7);
+    assert_eq!(shells.exited_retention.get(), Duration::from_secs(300));
+    assert_eq!(
+        shells.log_retention.get(),
+        Duration::from_secs(7 * 86_400),
+        "the default is 7 days"
+    );
     assert_eq!(shells.scrollback_lines, 5000);
 }
 
 #[test]
-fn detach_close_secs_defaults_to_60_and_zero_is_allowed() {
+fn detach_close_defaults_to_60_and_zero_is_allowed() {
     let no_shells_table: Config = toml::from_str("[models.default]\n").unwrap();
     assert_eq!(
-        no_shells_table.shells.detach_close_secs, 60,
-        "a config with no [shells] table defaults detach_close_secs to 60"
+        no_shells_table.shells.detach_close.get(),
+        Duration::from_secs(60),
+        "a config with no [shells] table defaults detach_close to 60 s"
     );
-    let zero: Config = toml::from_str("[shells]\ndetach_close_secs = 0\n").unwrap();
+    let zero: Config = toml::from_str("[shells]\ndetach_close = \"0s\"\n").unwrap();
     assert_eq!(
-        zero.shells.detach_close_secs, 0,
-        "detach_close_secs = 0 parses as 0 (never close on detach)"
+        zero.shells.detach_close.get(),
+        Duration::from_secs(0),
+        "detach_close = \"0s\" parses as 0 (never close on detach)"
     );
-    let set: Config = toml::from_str("[shells]\ndetach_close_secs = 42\n").unwrap();
+    let set: Config = toml::from_str("[shells]\ndetach_close = \"42s\"\n").unwrap();
     assert_eq!(
-        set.shells.detach_close_secs, 42,
+        set.shells.detach_close.get(),
+        Duration::from_secs(42),
         "an explicit value passes through"
     );
 }
 
 #[test]
-fn idle_reap_secs_defaults_to_3600_and_zero_is_allowed() {
+fn idle_reap_defaults_to_3600_and_zero_is_allowed() {
     let no_shells_table: Config = toml::from_str("[models.default]\n").unwrap();
     assert_eq!(
-        no_shells_table.shells.idle_reap_secs, 3600,
-        "a config with no [shells] table defaults idle_reap_secs to 3600"
+        no_shells_table.shells.idle_reap.get(),
+        Duration::from_secs(3600),
+        "a config with no [shells] table defaults idle_reap to 3600 s"
     );
-    let zero: Config = toml::from_str("[shells]\nidle_reap_secs = 0\n").unwrap();
+    let zero: Config = toml::from_str("[shells]\nidle_reap = \"0s\"\n").unwrap();
     assert_eq!(
-        zero.shells.idle_reap_secs, 0,
-        "idle_reap_secs = 0 parses as 0 (never reap)"
+        zero.shells.idle_reap.get(),
+        Duration::from_secs(0),
+        "idle_reap = \"0s\" parses as 0 (never reap)"
     );
-    let set: Config = toml::from_str("[shells]\nidle_reap_secs = 42\n").unwrap();
+    let set: Config = toml::from_str("[shells]\nidle_reap = \"42s\"\n").unwrap();
     assert_eq!(
-        set.shells.idle_reap_secs, 42,
+        set.shells.idle_reap.get(),
+        Duration::from_secs(42),
         "an explicit value passes through"
     );
 }
@@ -975,24 +999,29 @@ fn idle_reap_secs_defaults_to_3600_and_zero_is_allowed() {
 #[test]
 fn shells_config_parses_from_toml() {
     let all: Config = toml::from_str(
-        "[shells]\nmax_per_owner = 12\nexited_retention_secs = 999\n\
-             log_retention_days = 30\nscrollback_lines = 8000\n",
+        "[shells]\nmax_per_owner = 12\nexited_retention = \"999s\"\n\
+             log_retention = \"30d\"\nscrollback_lines = 8000\n",
     )
     .unwrap();
     assert_eq!(all.shells.max_per_owner, 12);
-    assert_eq!(all.shells.exited_retention_secs, 999);
-    assert_eq!(all.shells.log_retention_days, 30);
+    assert_eq!(all.shells.exited_retention.get(), Duration::from_secs(999));
+    assert_eq!(
+        all.shells.log_retention.get(),
+        Duration::from_secs(30 * 86_400)
+    );
     assert_eq!(all.shells.scrollback_lines, 8000);
 
     let partial: Config = toml::from_str("[shells]\nmax_per_owner = 12\n").unwrap();
     assert_eq!(partial.shells.max_per_owner, 12);
     assert_eq!(
-        partial.shells.exited_retention_secs, 300,
-        "exited_retention_secs must still default"
+        partial.shells.exited_retention.get(),
+        Duration::from_secs(300),
+        "exited_retention must still default"
     );
     assert_eq!(
-        partial.shells.log_retention_days, 7,
-        "log_retention_days must still default"
+        partial.shells.log_retention.get(),
+        Duration::from_secs(7 * 86_400),
+        "log_retention must still default"
     );
     assert_eq!(
         partial.shells.scrollback_lines, 5000,

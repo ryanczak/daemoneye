@@ -319,7 +319,7 @@ Every command the agent runs, in chat, in a ghost, or in a scheduled job, goes t
 - **Shells outlive the daemon.** Each shell is hosted by a detached `daemoneye shell-host` process, so a daemon restart adopts its running shells instead of killing them. A shell's owner (which chat session or ghost run holds it) and its host survive the restart through an owner sidecar beside the lock file, so the maintenance sweeps keep working across restarts.
 - **Real exit codes.** A marker protocol wraps each command, so the agent gets the command's actual exit status, never a guess. The wrapper runs the command in a brace group, so a heredoc terminator (`python3 - <<'EOF' … EOF`) or a trailing comment can no longer swallow the marker and hang the shell with every later command typed into it.
 - **Everything is recorded.** Each shell is logged byte for byte as asciicast v2 under `~/.daemoneye/var/log/shells/`, with a per-command index. The agent reads it with `read_shell`, `find_in_shells` and the `history` tools. You replay it with `/logs` and `/log <id>`. All output is masked before the model sees it.
-- **Idle shells are reaped.** The maintenance tick closes a chat session's shells after `[shells] detach_close_secs` (60 s) with no re-attach, and closes a shell idle at its prompt past `[shells] idle_reap_secs` (3600 s) — a silent long-running command is never killed, and `/shell` shells, dedicated shells and other sessions' shells are never touched. Exited shells leave the registry after their own retention below.
+- **Idle shells are reaped.** The maintenance tick closes a chat session's shells after `[shells] detach_close` (1 m) with no re-attach, and closes a shell idle at its prompt past `[shells] idle_reap` (1 h) — a silent long-running command is never killed, and `/shell` shells, dedicated shells and other sessions' shells are never touched. Exited shells leave the registry after their own retention below.
 - **The reader is honest about lag.** A shell reader scans and offers only output that is new since the last read; a subscriber that falls behind is reported as lagged rather than silently dropped, and the reader's meta index is saved atomically so a corrupt read can never reset it.
 - **Follow and join.** `/shells` lists the live shells, and `/tail <id>` follows one. `/agents` attaches to a running ghost: pause it (`Ctrl+P` stops the job itself, inside a sandbox too), resume it, interrupt it, or type into it. `/shell [host]` opens a shell of your own.
 - **Remote hosts.** Declare `[hosts.<name>]` once, and `open_shell`, `run_terminal_command`, `read_file` and `edit_file` accept `host: "<name>"`. The connection runs in a local PTY shell using your own keys and agent, through one SSH ControlMaster per host. Nothing is installed on the remote host, and a command there never starts a tmux server. `/hosts` lists the configured hosts.
@@ -785,9 +785,9 @@ model    = "claude-sonnet-4-6"
 
 # [ai]
 # prompt                   = "sre"  # prompt file in ~/.daemoneye/etc/prompts/ (without .toml)
-# first_token_timeout_secs = 600     # max wait for the first token (retried, bounded)
-# stream_idle_timeout_secs = 240     # max gap between chunks mid-stream (never retried)
-# connect_timeout_secs     = 30      # TCP/TLS connect budget; there is no total request timeout
+# first_token_timeout = "10m"        # max wait for the first token (retried, bounded)
+# stream_idle_timeout = "4m"         # max gap between chunks mid-stream (never retried)
+# connect_timeout     = "30s"        # TCP/TLS connect budget; there is no total request timeout
 
 # [context]
 # environment = "personal"   # "personal" | "development" | "staging" | "production"
@@ -813,7 +813,7 @@ model    = "claude-sonnet-4-6"
 # tool_result_chars         = 16000  # max chars fed back to the AI per tool result (0 = unlimited)
 # max_turns                 = 0      # max AI turns per chat session (0 = unlimited; ghosts use max_ghost_turns)
 # max_tool_calls_per_session = 0     # cumulative non-approval tool calls per session (0 = unlimited)
-# turn_timeout_secs         = 0      # wall-clock ceiling on one chat turn incl. tools (0 = no deadline)
+# turn_timeout              = "0s"   # wall-clock ceiling on one chat turn incl. tools (0s = no deadline)
 
 # [limits.per_tool]
 # read_file         = 200   # override per_tool_batch for this tool only (0 = unlimited for this tool)
@@ -888,14 +888,14 @@ For `lmstudio`, start the local server from the LM Studio app and load a model.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `prompt` | string | `"sre"` | Name of a prompt file in `~/.daemoneye/etc/prompts/` (without `.toml`). |
-| `first_token_timeout_secs` | integer | `600` | Max wait for the **first** token of a response. Covers slow prefill on long prompts and cold local models. A stall here is retried a bounded number of times, because no output has reached you yet. |
-| `stream_idle_timeout_secs` | integer | `240` | Max gap between chunks **once the stream has produced a token**. A stall here is never retried — tokens already reached you, and a re-issue would duplicate output. |
-| `connect_timeout_secs` | integer | `30` | TCP/TLS connect budget. This is the **only** timeout on the shared HTTP client: there is deliberately no total request timeout, so a long generation is never killed for taking a long time. |
+| `first_token_timeout` | duration | `"10m"` | Max wait for the **first** token of a response. Covers slow prefill on long prompts and cold local models. A stall here is retried a bounded number of times, because no output has reached you yet. |
+| `stream_idle_timeout` | duration | `"4m"` | Max gap between chunks **once the stream has produced a token**. A stall here is never retried — tokens already reached you, and a re-issue would duplicate output. |
+| `connect_timeout` | duration | `"30s"` | TCP/TLS connect budget. This is the **only** timeout on the shared HTTP client: there is deliberately no total request timeout, so a long generation is never killed for taking a long time. |
 
 These are two-phase stream bounds, and the split matters: a generation may run
 for as long as it likes provided tokens keep arriving. Only a genuine stall —
-no first token within `first_token_timeout_secs`, or no data for
-`stream_idle_timeout_secs` mid-stream — ends it, and the error names which of
+no first token within `first_token_timeout`, or no data for
+`stream_idle_timeout` mid-stream — ends it, and the error names which of
 the two happened.
 
 ### `[context]` section
@@ -1067,7 +1067,7 @@ Controls how many tool calls the AI can make per turn and per session, and how m
 | `tool_result_chars` | integer | `16000` | Maximum characters of output fed back to the AI per tool result. Longer results are truncated. `0` = unlimited. |
 | `max_turns` | integer | `0` | Maximum AI turns per interactive chat session. Ghost shells use `ghost.max_ghost_turns` instead. `0` = unlimited. |
 | `max_tool_calls_per_session` | integer | `0` | Cumulative cap on non-approval tool calls across the entire session. `0` = unlimited. Reset with `/limits reset` in chat. |
-| `turn_timeout_secs` | integer | `0` | Wall-clock ceiling on a single chat turn, including tool execution. On expiry the turn aborts with a visible error naming the limit. `0` = no deadline. Ghost shells use their own 300 s per-turn bound instead. |
+| `turn_timeout` | duration | `"0s"` | Wall-clock ceiling on a single chat turn, including tool execution. On expiry the turn aborts with a visible error naming the limit. `0s` = no deadline. Ghost shells use their own 300 s per-turn bound instead. |
 
 Per-tool overrides via `[limits.per_tool]` let you raise or lower `per_tool_batch` for specific tools:
 
@@ -1141,10 +1141,10 @@ values are checked at daemon startup; see the lifecycle table in
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `max_per_owner` | integer | `5` | Maximum concurrent shells one owner (a chat session, a ghost) may hold. `0` = unlimited. |
-| `exited_retention_secs` | integer | `300` | How long an exited shell's registry record stays listed before it is reaped. `0` = reap a dead shell on the pass after its host is first seen dead. The `.cast` log has a separate, day-based retention below. |
-| `detach_close_secs` | integer | `60` | Seconds a chat session's shells survive after its last connection detaches; when the window passes with no re-attach, its non-dedicated shells are closed (a `dedicated` shell, a `/shell` shell and other sessions' shells are never touched). `0` = never close on detach. |
-| `idle_reap_secs` | integer | `3600` | Seconds a shell's recording may sit silent (no bytes added to its `.cast`) before the maintenance tick's hourly pass closes it — when it is not a `/shell` shell, has no command in flight, its chat session (if any) is absent and a foreground probe still reads it at a prompt (so a silent long-running command is never killed). `0` = never reap. |
-| `log_retention_days` | integer | `7` | Days to keep `var/log/shells/*.cast` (and their `.meta.json` sidecars). `0` = keep forever. A shell still in the registry is never swept, however old its log. |
+| `exited_retention` | duration | `"5m"` | How long an exited shell's registry record stays listed before it is reaped. `0s` = reap a dead shell on the pass after its host is first seen dead. The `.cast` log has a separate retention below. |
+| `detach_close` | duration | `"1m"` | How long a chat session's shells survive after its last connection detaches; when the window passes with no re-attach, its non-dedicated shells are closed (a `dedicated` shell, a `/shell` shell and other sessions' shells are never touched). `0s` = never close on detach. |
+| `idle_reap` | duration | `"1h"` | How long a shell's recording may sit silent (no bytes added to its `.cast`) before the maintenance tick's hourly pass closes it — when it is not a `/shell` shell, has no command in flight, its chat session (if any) is absent and a foreground probe still reads it at a prompt (so a silent long-running command is never killed). `0s` = never reap. |
+| `log_retention` | duration | `"7d"` | How long to keep `var/log/shells/*.cast` (and their `.meta.json` sidecars). `0s` = keep forever. A shell still in the registry is never swept, however old its log. |
 | `scrollback_lines` | integer | `5000` | Rows of scrollback the screen model retains per shell. |
 | `rows` | integer | `40` | Rows of the PTY every shell spawns with. Clamped to `10..=200`, so `0` cannot open an unusable terminal. |
 | `cols` | integer | `120` | Columns of the PTY every shell spawns with. Clamped to `40..=500`. |
@@ -1152,10 +1152,10 @@ values are checked at daemon startup; see the lifecycle table in
 ```toml
 [shells]
 max_per_owner        = 5
-exited_retention_secs = 300
-detach_close_secs    = 60
-idle_reap_secs       = 3600
-log_retention_days   = 7
+exited_retention = "5m"
+detach_close     = "1m"
+idle_reap        = "1h"
+log_retention    = "7d"
 scrollback_lines     = 5000
 rows                 = 40
 cols                 = 120
@@ -1197,7 +1197,7 @@ args         = ["serve", "--config", "/home/me/work/myrepo/rexymcp.toml"]
 env          = { CLAUDE_PROJECT_DIR = "/home/me/work/myrepo" }
 roots        = ["/home/me/work/myrepo"]
 auto_approve = ["executor_health", "model_scorecard"]
-timeout_secs = 1800       # continue_phase can block this long
+timeout = "30m"          # continue_phase can block this long
 
 # A remote server over Streamable HTTP
 [mcp.servers.remote]
@@ -1221,7 +1221,7 @@ bearer_token_env = "MCP_REMOTE_TOKEN"
 | `enabled` | bool | `true` | `false` keeps the entry configured but never started. |
 | `always_load` | bool | `false` | `true` sends the server's tools on every request instead of waiting for `load_tools`. |
 | `auto_approve` | list of strings | `[]` | The server's own tool names (not the `mcp__…` names) that a chat calls without a prompt; `"*"` approves every tool. |
-| `timeout_secs` | integer, 1–3600 | `120` | The per-call timeout. A call past it is cancelled on the server (`notifications/cancelled`), and the model is told it timed out. |
+| `timeout` | duration, 1s–1h | `"2m"` | The per-call timeout. A call past it is cancelled on the server (`notifications/cancelled`), and the model is told it timed out. |
 
 **Approval.** In a chat, every MCP call not in `auto_approve` shows a panel with the server, the tool, any hints the server declares about the tool (shown, never trusted) and the masked arguments. You can answer **Y**, **A** (approve this tool for the rest of the session), **N**, or type a message to redirect the model. `daemoneye ask --raw` denies the panel. A Ghost Shell never prompts: it sees and calls only the MCP tools its agent's tool policy names in an explicit `allow` list. A deny-only policy gives it none.
 

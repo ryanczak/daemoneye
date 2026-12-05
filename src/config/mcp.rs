@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use super::Config;
 
@@ -56,8 +57,8 @@ pub struct McpServerEntry {
     pub always_load: bool,
     #[serde(default)]
     pub auto_approve: Vec<String>,
-    #[serde(default = "mcp_default_timeout_secs")]
-    pub timeout_secs: u64,
+    #[serde(default = "mcp_default_timeout")]
+    pub timeout: super::units::ConfigDuration,
 }
 
 /// What serde gives an entry that sets only `transport` (stdio): enabled,
@@ -78,7 +79,7 @@ impl Default for McpServerEntry {
             enabled: mcp_default_true(),
             always_load: false,
             auto_approve: Vec::new(),
-            timeout_secs: mcp_default_timeout_secs(),
+            timeout: mcp_default_timeout(),
         }
     }
 }
@@ -87,8 +88,8 @@ fn mcp_default_true() -> bool {
     true
 }
 
-fn mcp_default_timeout_secs() -> u64 {
-    120
+fn mcp_default_timeout() -> super::units::ConfigDuration {
+    super::units::ConfigDuration::from_secs(120)
 }
 
 impl McpServerEntry {
@@ -175,10 +176,11 @@ impl McpServerEntry {
                 }
             }
         }
-        if !(1..=3600).contains(&self.timeout_secs) {
+        let timeout = self.timeout.get();
+        if timeout < Duration::from_secs(1) || timeout > Duration::from_secs(3600) {
             problems.push(format!(
-                "[mcp.servers.{name}] timeout_secs must be in 1..=3600, got {}.",
-                self.timeout_secs
+                "[mcp.servers.{name}] timeout must be in 1s..=1h, got {}.",
+                self.timeout
             ));
         }
         if let Some(cwd) = &self.cwd
@@ -251,7 +253,7 @@ mod tests {
             toml::from_str("transport = \"stdio\"").expect("a bare entry parses");
         assert_eq!(McpServerEntry::default(), parsed);
         assert!(parsed.enabled);
-        assert_eq!(parsed.timeout_secs, 120);
+        assert_eq!(parsed.timeout.get(), Duration::from_secs(120));
     }
     use crate::config::Config;
 
@@ -279,7 +281,11 @@ mod tests {
         assert_eq!(stdio.env.get("RUST_LOG").map(String::as_str), Some("warn"));
         assert!(stdio.enabled, "enabled defaults to true");
         assert!(!stdio.always_load, "always_load defaults to false");
-        assert_eq!(stdio.timeout_secs, 120, "timeout_secs defaults to 120");
+        assert_eq!(
+            stdio.timeout.get(),
+            Duration::from_secs(120),
+            "timeout defaults to 120 s"
+        );
         assert!(
             stdio.env_passthrough.is_empty(),
             "env_passthrough defaults to []"
@@ -326,8 +332,8 @@ mod tests {
              [mcp.servers.a__b]\ntransport = \"stdio\"\ncommand = \"x\"\n\
              [mcp.servers.\"a.b\"]\ntransport = \"stdio\"\ncommand = \"x\"\n\
              [mcp.servers.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]\ntransport = \"stdio\"\ncommand = \"x\"\n\
-             [mcp.servers.tzero]\ntransport = \"stdio\"\ncommand = \"x\"\ntimeout_secs = 0\n\
-             [mcp.servers.tbig]\ntransport = \"stdio\"\ncommand = \"x\"\ntimeout_secs = 3601\n\
+             [mcp.servers.tzero]\ntransport = \"stdio\"\ncommand = \"x\"\ntimeout = \"0s\"\n\
+             [mcp.servers.tbig]\ntransport = \"stdio\"\ncommand = \"x\"\ntimeout = \"1h1s\"\n\
              [mcp.servers.relcwd]\ntransport = \"stdio\"\ncommand = \"x\"\ncwd = \"rel/dir\"\n\
              [mcp.servers.relroot]\ntransport = \"stdio\"\ncommand = \"x\"\nroots = [\"rel/root\"]\n",
         )
@@ -411,7 +417,7 @@ mod tests {
              args = [\"serve\"]\n\
              roots = [\"/home/user/work\"]\n\
              auto_approve = [\"search\"]\n\
-             timeout_secs = 60\n\
+             timeout = \"1m\"\n\
              \n\
              [mcp.servers.remote]\n\
              transport = \"http\"\n\

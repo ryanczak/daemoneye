@@ -728,7 +728,7 @@ fn seeded_config_template_has_no_phantom_keys() {
     assert!(
         known
             .iter()
-            .any(|(_, f)| f.contains("transport") && f.contains("timeout_secs")),
+            .any(|(_, f)| f.contains("transport") && f.contains("timeout")),
         "config_sections(transport) must find McpServerEntry so [mcp.servers.*] keys are checked",
     );
 

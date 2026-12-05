@@ -1,7 +1,7 @@
 # Phase 03b1 — config-durations: a duration is a typed value, and its key drops `_secs`
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-05
 **Depends on:** 03a (done)
 **Estimated diff:** about +400 / −150 lines
@@ -241,3 +241,80 @@ weakened.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-05 13:20 (started)
+
+Work has begun on phase 03b1. Plan (task breakdown):
+
+1. Create `src/config/units.rs` with `ConfigDuration` (`get`, `from_secs`,
+   `FromStr`, `Display`, serde impls) and its `#[cfg(test)]` module;
+   declare and re-export it from `src/config/mod.rs`.
+2. Convert the nine keys one at a time (field rename + type change, then fix
+   every line the compiler names before the next key):
+   `shells.exited_retention`, `shells.detach_close`, `shells.idle_reap`,
+   `shells.log_retention`, `limits.turn_timeout`, `ai.first_token_timeout`,
+   `ai.stream_idle_timeout`, `ai.connect_timeout`, `mcp.servers.<n>.timeout`.
+3. Add the rename table to `removed_key_diagnostics` in `load.rs`, extend
+   `ConfigCheck::into_config` to treat `was renamed in` like `was removed in`,
+   and fix `removed_key_covers` so an old key is reported once.
+4. Move every test fixture that writes an old key name to the new name.
+5. Update docs: `assets/etc/config.toml`, `assets/memory/knowledge/
+   config-reference.md` (including the two 03a-review follow-ups),
+   `README.md`, `src/shell/sbx.rs` doc comment.
+6. Run the acceptance-criteria commands once each on the final tree, capture
+   the `(evidence)` entry.
+
+### Update — 2026-12-05 13:55 (evidence)
+
+All four gates, run on the final tree:
+
+```
+$ cargo fmt --all -- --check   → clean (no output)
+$ cargo build                  → warning-free (0 warnings)
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Checking daemoneye v2.17.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 35.91s
+$ cargo test  (14 suites, all green)
+test result: ok. 3546 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 147.63s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.71s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.52s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.08s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.95s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Acceptance-criteria commands, each run once:
+
+```
+$ cargo test --lib -- config::units renamed_key_ every_renamed_key_is_refused
+running 7 tests
+test config::units::tests::duration_displays_canonically ... ok
+test config::units::tests::duration_parses_every_unit_and_combination ... ok
+test config::units::tests::duration_refuses_malformed_values ... ok
+test config::units::tests::duration_in_toml_is_a_string_with_a_unit ... ok
+test config::load::renamed_key_tests::renamed_key_in_a_name_map_entry ... ok
+test config::load::renamed_key_tests::renamed_key_is_refused_naming_its_new_spelling ... ok
+test config::load::renamed_key_tests::every_renamed_key_is_refused ... ok
+test result: ok. 7 passed; 0 failed; ... (7, not 0)
+
+$ grep -rnE "pub (exited_retention_secs|detach_close_secs|idle_reap_secs|log_retention_days|turn_timeout_secs|first_token_timeout_secs|stream_idle_timeout_secs|connect_timeout_secs|timeout_secs):" \
+    src/config/shells.rs src/config/models.rs src/config/mcp.rs
+(0 lines — was 9)
+
+$ grep -cE "idle_reap_secs|first_token_timeout_secs" assets/etc/config.toml assets/memory/knowledge/config-reference.md
+assets/etc/config.toml:0
+assets/memory/knowledge/config-reference.md:0
+
+$ grep -n "behaves as \`emoji\`" assets/memory/knowledge/config-reference.md
+(0 lines)
+
+$ git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt Cargo.toml docs/architecture.md
+(0 lines)
+```

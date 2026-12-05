@@ -209,19 +209,16 @@ where
         }
     }
 
-    let timeout_secs = entry.timeout_secs.max(1);
+    let timeout = entry.timeout.get().max(Duration::from_secs(1));
     let outcome = super::client::with_keepalive_client(
         client,
-        conn.call(
-            &tool,
-            args,
-            Duration::from_secs(timeout_secs),
-            cancel_future(ctx.cancel),
-        ),
+        conn.call(&tool, args, timeout, cancel_future(ctx.cancel)),
     )
     .await?;
     event(&server, &tool, outcome.event_outcome());
-    Ok(ToolCallOutcome::Result(outcome.to_text(name, timeout_secs)))
+    Ok(ToolCallOutcome::Result(
+        outcome.to_text(name, timeout.as_secs()),
+    ))
 }
 
 #[cfg(test)]

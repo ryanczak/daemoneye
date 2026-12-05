@@ -306,17 +306,17 @@ pub struct AiConfig {
     /// Defaults to `"sre"`.
     #[serde(default = "default_prompt")]
     pub prompt: String,
-    /// Max wait in seconds for the first real token of a response. Covers slow
-    /// prefill on long prompts. Defaults to 600.
-    #[serde(default = "default_first_token_timeout_secs")]
-    pub first_token_timeout_secs: u64,
-    /// Max gap in seconds between chunks once the stream has produced a token.
-    /// Defaults to 240.
-    #[serde(default = "default_stream_idle_timeout_secs")]
-    pub stream_idle_timeout_secs: u64,
-    /// TCP/TLS connect budget in seconds. Defaults to 30.
-    #[serde(default = "default_connect_timeout_secs")]
-    pub connect_timeout_secs: u64,
+    /// Max wait for the first real token of a response. Covers slow
+    /// prefill on long prompts. Defaults to `"10m"`.
+    #[serde(default = "default_first_token_timeout")]
+    pub first_token_timeout: super::units::ConfigDuration,
+    /// Max gap between chunks once the stream has produced a token.
+    /// Defaults to `"4m"`.
+    #[serde(default = "default_stream_idle_timeout")]
+    pub stream_idle_timeout: super::units::ConfigDuration,
+    /// TCP/TLS connect budget. Defaults to `"30s"`.
+    #[serde(default = "default_connect_timeout")]
+    pub connect_timeout: super::units::ConfigDuration,
 }
 
 impl AiConfig {
@@ -325,9 +325,9 @@ impl AiConfig {
     /// `ai::init_stream_timeouts(&AiConfig)` did in place.
     pub fn stream_timeouts(&self) -> crate::ai::StreamTimeouts {
         crate::ai::StreamTimeouts {
-            first_token: std::time::Duration::from_secs(self.first_token_timeout_secs),
-            stream_idle: std::time::Duration::from_secs(self.stream_idle_timeout_secs),
-            connect: std::time::Duration::from_secs(self.connect_timeout_secs),
+            first_token: self.first_token_timeout.get(),
+            stream_idle: self.stream_idle_timeout.get(),
+            connect: self.connect_timeout.get(),
         }
     }
 }
@@ -336,25 +336,25 @@ fn default_prompt() -> String {
     "sre".to_string()
 }
 
-fn default_first_token_timeout_secs() -> u64 {
-    600
+fn default_first_token_timeout() -> super::units::ConfigDuration {
+    super::units::ConfigDuration::from_secs(600)
 }
 
-fn default_stream_idle_timeout_secs() -> u64 {
-    240
+fn default_stream_idle_timeout() -> super::units::ConfigDuration {
+    super::units::ConfigDuration::from_secs(240)
 }
 
-fn default_connect_timeout_secs() -> u64 {
-    30
+fn default_connect_timeout() -> super::units::ConfigDuration {
+    super::units::ConfigDuration::from_secs(30)
 }
 
 impl Default for AiConfig {
     fn default() -> Self {
         AiConfig {
             prompt: default_prompt(),
-            first_token_timeout_secs: default_first_token_timeout_secs(),
-            stream_idle_timeout_secs: default_stream_idle_timeout_secs(),
-            connect_timeout_secs: default_connect_timeout_secs(),
+            first_token_timeout: default_first_token_timeout(),
+            stream_idle_timeout: default_stream_idle_timeout(),
+            connect_timeout: default_connect_timeout(),
         }
     }
 }

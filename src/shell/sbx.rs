@@ -118,10 +118,11 @@ pub struct CloudPlan {
 
 /// Map a config profile onto the cloud create plan: `Ok(None)` for a local
 /// profile, `Ok(Some(plan))` for a cloud one, `Err(reason)` naming the bad
-/// key. The same three rules [`crate::config::SandboxConfig::warnings`]
-/// applies, so a create the config only warned about can be refused. A local
-/// profile's `ttl` is unused and never checked; `cloud_size` is a closed
-/// enum, so its shape always resolves.
+/// key. The same two rules [`crate::config::SandboxConfig::warnings`]
+/// applies, so a create the config only warned about can be refused: a
+/// `location` outside `local`/`cloud`, and a cloud profile whose `ttl` has
+/// no deadline. A local profile's `ttl` is unused and never checked;
+/// `cloud_size` is a closed enum, so its shape always resolves.
 pub fn cloud_plan(profile: &crate::config::SandboxProfile) -> Result<Option<CloudPlan>, String> {
     match profile.location.as_str() {
         "local" => Ok(None),

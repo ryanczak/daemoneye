@@ -142,7 +142,7 @@ pub struct ShellRecord {
     pub dedicated: bool,
     /// Unix seconds when this shell's host was **first observed** dead, set by
     /// the reaper. `None` while the host is alive. The record is kept for
-    /// `[shells] exited_retention_secs` after this, so an operator can still
+    /// `[shells] exited_retention` after this, so an operator can still
     /// see that the shell existed.
     pub exited_unix: Option<u64>,
     /// The most recent `Foreground` the daemon observed on this shell, with

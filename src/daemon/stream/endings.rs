@@ -209,7 +209,7 @@ where
     Ok(())
 }
 
-/// The turn ran past `[limits] turn_timeout_secs`.
+/// The turn ran past `[limits] turn_timeout`.
 pub(super) async fn end_turn_timeout<W>(
     tx: &mut W,
     config: &Config,
@@ -218,11 +218,12 @@ pub(super) async fn end_turn_timeout<W>(
 where
     W: AsyncWrite + Unpin,
 {
+    let timeout = config.limits.turn_timeout.get();
     send_response_split(
         tx,
         Response::Error(format!(
-            "Turn exceeded [limits] turn_timeout_secs ({}s) — aborting.",
-            config.limits.turn_timeout_secs
+            "Turn exceeded [limits] turn_timeout ({}) — aborting.",
+            crate::config::ConfigDuration::from_secs(timeout.as_secs())
         )),
     )
     .await?;
@@ -233,8 +234,8 @@ where
             Vec::new(),
             Vec::new(),
             Some(format!(
-                "the turn exceeded [limits] turn_timeout_secs ({}s) and was aborted",
-                config.limits.turn_timeout_secs
+                "the turn exceeded [limits] turn_timeout ({}) and was aborted",
+                crate::config::ConfigDuration::from_secs(timeout.as_secs())
             )),
             None,
         ),

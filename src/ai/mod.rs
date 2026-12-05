@@ -929,9 +929,9 @@ mod stream_timeout_reinit_tests {
         );
 
         let cfg = crate::config::AiConfig {
-            first_token_timeout_secs: 11,
-            stream_idle_timeout_secs: 22,
-            connect_timeout_secs: 33,
+            first_token_timeout: crate::config::ConfigDuration::from_secs(11),
+            stream_idle_timeout: crate::config::ConfigDuration::from_secs(22),
+            connect_timeout: crate::config::ConfigDuration::from_secs(33),
             ..Default::default()
         };
         init_stream_timeouts(cfg.stream_timeouts());

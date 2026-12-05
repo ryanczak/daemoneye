@@ -147,9 +147,9 @@ pub struct McpConnection {
 
 impl McpConnection {
     /// Start (stdio) the server `name`, complete the handshake and list
-    /// every tool, all within `entry.timeout_secs`.
+    /// every tool, all within `entry.timeout`.
     pub async fn connect(name: &str, entry: &McpServerEntry) -> Result<Self> {
-        let limit = Duration::from_secs(entry.timeout_secs.max(1));
+        let limit = entry.timeout.get().max(Duration::from_secs(1));
         match tokio::time::timeout(limit, Self::connect_unbounded(name, entry)).await {
             Ok(result) => result,
             Err(_) => bail!(

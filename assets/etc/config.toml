@@ -175,9 +175,9 @@ prompt = "sre"
 # tokens keep arriving; only a genuine stall ends it.  A stall before the first
 # token is retried (nothing reached you yet); a mid-stream stall never is (a
 # re-issue would duplicate output).
-# first_token_timeout_secs = 600   # max wait for the first token (default: 600)
-# stream_idle_timeout_secs = 240   # max gap between chunks mid-stream (default: 240)
-# connect_timeout_secs     = 30    # TCP/TLS connect budget (default: 30).  This is the
+# first_token_timeout  = "10m"   # max wait for the first token (default: 10m)
+# stream_idle_timeout  = "4m"    # max gap between chunks mid-stream (default: 4m)
+# connect_timeout      = "30s"   # TCP/TLS connect budget (default: 30s).  This is the
 #                                  # only timeout on the shared HTTP client — there is
 #                                  # deliberately no total request timeout.
 
@@ -252,8 +252,8 @@ prompt = "sre"
 # tool_result_chars         = 16000  # max chars fed back to the AI per tool result (0 = unlimited)
 # max_turns                 = 0      # max AI turns per chat session (0 = unlimited; ghosts use max_ghost_turns)
 # max_tool_calls_per_session = 0     # cumulative non-approval tool calls per session (0 = unlimited)
-# turn_timeout_secs         = 0      # wall-clock ceiling on one chat turn incl. tool execution
-#                                    # (0 = no deadline; ghosts use their own 300 s bound)
+# turn_timeout              = "0s"   # wall-clock ceiling on one chat turn incl. tool execution
+#                                    # (0s = no deadline; ghosts use their own 300 s bound)
 
 # [limits.per_tool]
 # read_file         = 200   # override per_tool_batch for this tool only (0 = unlimited for this tool)
@@ -311,21 +311,21 @@ prompt = "sre"
 #
 # max_per_owner        = 5      # max concurrent shells one owner (a chat
 #                               # session, a ghost) may hold; 0 = unlimited
-# exited_retention_secs = 300   # how long an exited shell stays listed before
+# exited_retention     = "5m"   # how long an exited shell stays listed before
 #                               # it is reaped
-# detach_close_secs    = 60    # seconds a chat session's shells survive its
+# detach_close         = "1m"   # duration a chat session's shells survive its
 #                               # last detach; its non-dedicated shells close
 #                               # then (dedicated, /shell and other sessions'
 #                               # shells are never touched); 0 = never close
 #                               # on detach
-# idle_reap_secs       = 3600  # seconds a shell's recording may sit silent
+# idle_reap            = "1h"   # how long a shell's recording may sit silent
 #                               # (no bytes added to its .cast) before the
 #                               # maintenance tick closes it, when it is not a
 #                               # /shell shell, has no command in flight, its
 #                               # session is absent and it still answers at a
-#                               # prompt; 0 = never reap
-# log_retention_days   = 7      # days to keep var/log/shells/*.cast;
-#                               # 0 = keep forever
+#                               # prompt; 0s = never reap
+# log_retention        = "7d"   # how long to keep var/log/shells/*.cast;
+#                               # 0s = keep forever
 # scrollback_lines     = 5000   # rows of scrollback the screen model retains
 #                               # per shell
 # rows                 = 40     # rows of the PTY every shell spawns with
@@ -482,7 +482,7 @@ glyphs = "emoji"   # the bar's glyph dialect: "emoji" (default), "symbols"
 # enabled         = true                     # false keeps the entry configured but never started
 # always_load     = false                    # true renders the server's tools on every request
 # auto_approve    = ["search"]               # tool names called without a prompt
-# timeout_secs    = 120                      # per-call timeout, 1..=3600
+# timeout         = "2m"                     # per-call timeout, 1s..=1h
 
 # [mcp.servers.remote]
 # transport        = "http"                  # Streamable HTTP endpoint

@@ -116,7 +116,7 @@ pub static POLICY_TABLE: &[LifecycleEntry] = &[
         intent: LifecycleIntent::Sweep {
             default_retention_days: 7,
         },
-        config_key: Some("shells.log_retention_days"),
+        config_key: Some("shells.log_retention"),
         implemented: ImplementationStatus::Implemented,
         note: "sweep_shell_logs() on the daemon's 60th-tick sweep deletes \
                var/log/shells/*.cast and .cast.meta.json past retention; a \

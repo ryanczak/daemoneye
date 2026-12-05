@@ -15,24 +15,24 @@ pub struct ShellsConfig {
     pub max_per_owner: u32,
     /// How long an exited shell stays listed before it is reaped.
     /// Default: 300 seconds.
-    #[serde(default = "default_shells_exited_retention_secs")]
-    pub exited_retention_secs: u64,
+    #[serde(default = "default_shells_exited_retention")]
+    pub exited_retention: super::units::ConfigDuration,
     /// Seconds a chat session's non-dedicated shells survive its last
     /// presence detach. The daemon closes them when the window passes with
     /// no presence for the session. `0` = never close on detach.
     /// Default: 60 seconds.
-    #[serde(default = "default_shells_detach_close_secs")]
-    pub detach_close_secs: u64,
+    #[serde(default = "default_shells_detach_close")]
+    pub detach_close: super::units::ConfigDuration,
     /// Seconds a shell's recording must have been silent — no bytes added to
     /// its `.cast` — before the maintenance tick closes it, when it is not a
     /// user shell, has no command in flight and its host still answers at a
     /// prompt. `0` = never reap.
     /// Default: 3600 seconds.
-    #[serde(default = "default_shells_idle_reap_secs")]
-    pub idle_reap_secs: u64,
+    #[serde(default = "default_shells_idle_reap")]
+    pub idle_reap: super::units::ConfigDuration,
     /// Days to keep `var/log/shells/*.cast`. 0 = keep forever. Default: 7.
-    #[serde(default = "default_shells_log_retention_days")]
-    pub log_retention_days: u32,
+    #[serde(default = "default_shells_log_retention")]
+    pub log_retention: super::units::ConfigDuration,
     /// Rows of scrollback the screen model retains per shell.
     /// Default: 5000.
     #[serde(default = "default_shells_scrollback_lines")]
@@ -51,23 +51,23 @@ fn default_shells_max_per_owner() -> u32 {
 }
 
 /// Default exited-shell retention (300 s = 5 min).
-fn default_shells_exited_retention_secs() -> u64 {
-    300
+fn default_shells_exited_retention() -> super::units::ConfigDuration {
+    super::units::ConfigDuration::from_secs(300)
 }
 
 /// Default detach-close grace (60 s = 1 min).
-fn default_shells_detach_close_secs() -> u64 {
-    60
+fn default_shells_detach_close() -> super::units::ConfigDuration {
+    super::units::ConfigDuration::from_secs(60)
 }
 
 /// Default idle-reap limit (3600 s = 1 h). 0 = never reap.
-fn default_shells_idle_reap_secs() -> u64 {
-    3600
+fn default_shells_idle_reap() -> super::units::ConfigDuration {
+    super::units::ConfigDuration::from_secs(3600)
 }
 
 /// Default shell recording retention (7 days).
-fn default_shells_log_retention_days() -> u32 {
-    7
+fn default_shells_log_retention() -> super::units::ConfigDuration {
+    super::units::ConfigDuration::from_secs(7 * 86_400)
 }
 
 /// Default scrollback depth (5000 rows per shell).
@@ -89,10 +89,10 @@ impl Default for ShellsConfig {
     fn default() -> Self {
         Self {
             max_per_owner: default_shells_max_per_owner(),
-            exited_retention_secs: default_shells_exited_retention_secs(),
-            detach_close_secs: default_shells_detach_close_secs(),
-            idle_reap_secs: default_shells_idle_reap_secs(),
-            log_retention_days: default_shells_log_retention_days(),
+            exited_retention: default_shells_exited_retention(),
+            detach_close: default_shells_detach_close(),
+            idle_reap: default_shells_idle_reap(),
+            log_retention: default_shells_log_retention(),
             scrollback_lines: default_shells_scrollback_lines(),
             rows: default_shells_rows(),
             cols: default_shells_cols(),
@@ -156,12 +156,12 @@ pub struct LimitsConfig {
     #[serde(default)]
     pub per_tool: std::collections::HashMap<String, u32>,
 
-    /// Maximum wall-clock seconds for a single interactive assistant turn,
+    /// Maximum wall-clock duration for a single interactive assistant turn,
     /// including tool execution. On expiry the turn ends with a visible
     /// error. Ghost shells have their own fixed 300 s per-turn budget.
-    /// Default: 0 (no limit). Recommended when enabled: 3600.
+    /// Default: `0s` (no limit). Recommended when enabled: `"1h"`.
     #[serde(default)]
-    pub turn_timeout_secs: u64,
+    pub turn_timeout: super::units::ConfigDuration,
 }
 
 fn default_per_tool_batch() -> u32 {
@@ -180,7 +180,7 @@ impl Default for LimitsConfig {
             max_turns: 0,
             max_tool_calls_per_session: 0,
             per_tool: std::collections::HashMap::new(),
-            turn_timeout_secs: 0,
+            turn_timeout: super::units::ConfigDuration::from_secs(0),
         }
     }
 }

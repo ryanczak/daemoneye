@@ -42,10 +42,8 @@ where
         ctx.state.runs.register_active(sid, run_log.run_id())
     });
 
-    let turn_deadline = (ctx.config.limits.turn_timeout_secs > 0).then(|| {
-        tokio::time::Instant::now()
-            + std::time::Duration::from_secs(ctx.config.limits.turn_timeout_secs)
-    });
+    let turn_deadline = (!ctx.config.limits.turn_timeout.get().is_zero())
+        .then(|| tokio::time::Instant::now() + ctx.config.limits.turn_timeout.get());
 
     let mut state = TurnLoopState::default();
     let mut channel_closed_retries: u32 = 0;
