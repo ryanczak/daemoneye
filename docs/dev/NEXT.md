@@ -10,11 +10,16 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 01b, config-report-consumers
-([`phase-01b-config-report-consumers.md`](milestones/M46-config/phase-01b-config-report-consumers.md)),
-todo.
+**Active phase:** 02a, config-strict
+([`phase-02a-config-strict.md`](milestones/M46-config/phase-02a-config-strict.md)),
+todo. (Design phase 02 is split: 02a strictness, 02b the retired keys.)
 
 M46 history:
+Phase 01b, config-report-consumers, is done (one bounce,
+[bug-01b-1](milestones/M46-config/bugs/bug-01b-1.md), fixed by architect
+takeover): reload, `doctor` and `edit_file` read the report, and the
+`Reloaded` reply carries its warnings
+([`phase-01b-config-report-consumers.md`](milestones/M46-config/phase-01b-config-report-consumers.md)).
 Phase 01a, config-diagnostics, is done (one bounce,
 [bug-01a-1](milestones/M46-config/bugs/bug-01a-1.md), fixed by architect
 takeover): one `Diagnostic` report from `check_config_text`, and startup
