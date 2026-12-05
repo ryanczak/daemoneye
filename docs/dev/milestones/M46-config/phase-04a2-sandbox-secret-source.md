@@ -1,13 +1,17 @@
 # Phase 04a2 — sandbox-secret-source: a secret's source becomes one typed value
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-05
 **Depends on:** 04a1 (done)
 **Estimated diff:** about +200 / −120 lines
 **Tags:** language=rust, kind=refactor, size=s
 
 ## Status history
+
+- 2026-12-05 — todo → in-progress (executor started; task breakdown in the Update Log).
+- 2026-12-05 — in-progress → review (executor complete, `69e7d540`).
+- 2026-12-05 — review → in-progress (bounced: [bug-04a2-1](bugs/bug-04a2-1.md): a `ref` source serializes as `reference`, a missing `source` past `secrets[0]` has no path, a weakened path assertion, and a rewritten assertion the Update Log does not name).
 
 ## Goal
 
@@ -140,6 +144,26 @@ secrets live):
   `command =` lines do not match. Run it once.
 - `git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt Cargo.toml docs/architecture.md CLAUDE.md tests/doc_truth.rs`
   prints nothing. Run it once.
+- **Bounce 1 ([bug-04a2-1](bugs/bug-04a2-1.md)).** Run each once on the
+  final tree. Each must print what it names.
+  - `cargo test --lib -- secret_source_` runs 6 tests, all passing (today 4).
+    The new ones:
+    - `secret_source_serializes_as_it_parses`: each source round-trips
+      through `toml::to_string`, and the text has `ref =`, never `reference`;
+    - `secret_source_missing_in_a_later_element_is_pathed`: a missing
+      source in the second secret is an Error under
+      `sandbox.profile.ci.secrets[1]`.
+  - `cargo test --lib -- a_missing_field_names_its_array_element` runs 1
+    test, passing (today 0). It goes in `src/config/unknown_key.rs`'s tests
+    and pins `[0]` and `[1]` for a missing field in a two-element array of
+    tables.
+  - `grep -n '== "sandbox.profile.ci.secrets"' src/config/sandbox.rs`
+    prints nothing (today 1 line).
+  - `awk '/^### Update .*\(replaced tests\)/,0' docs/dev/milestones/M46-config/phase-04a2-sandbox-secret-source.md | grep -c apply_secrets_refuses_an_unset_env_var_before_any_sbx_call`
+    prints `1` or more (today `0`). Write one Update Log entry whose
+    heading contains `(replaced tests)`.
+  - Files for the bounce: `src/config/sandbox.rs`,
+    `src/config/unknown_key.rs`, this doc.
 - **Closed file list:**
   - `src/config/sandbox.rs` and `key_changes.rs`;
   - `src/shell/sbx_secret.rs`;
@@ -403,3 +427,31 @@ kill: (-2597830): No such process
 **Commit:** 69e7d5401fe6c16a3498a5ba5419bfa32ac991fd
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-05 (bounced, bug-04a2-1)
+
+- **Verdict:** bounced, [bug-04a2-1](bugs/bug-04a2-1.md) (major).
+- **Gates (reviewer re-run):**
+  - fmt, build and clippy are clean.
+  - `cargo test` is green: lib `test result: ok. 3565 passed; 0 failed; 10
+    ignored`. The other suites match the evidence entry.
+  - `cargo test --lib -- secret_source_` gives `4 passed … 3571 filtered
+    out`.
+- **Held:**
+  - the argv and stdin are byte-for-byte the same;
+  - no value reaches an argv or an error;
+  - `check()` keeps its rules and messages;
+  - the old keys give one Error each, at `secrets[<i>].<key>`, as a
+    `RemovedKeysError`, with no duplicate;
+  - the two-key, empty, unknown-key and non-table `source` Errors;
+  - the docs and the original acceptance greps.
+- **Outstanding:**
+  - `SecretSource` serializes `ref` as `reference`, and that output does not
+    parse back;
+  - `value_at_path`'s out-of-list change resolves only index 0, so a missing
+    `source` in `secrets[1]` gets an empty path;
+  - `secret_source_is_required` accepts the bare array path;
+  - the rewritten `apply_secrets_refuses_an_unset_env_var_before_any_sbx_call`
+    case is not named in the Update Log.
+
+  See the bounce criteria under Acceptance criteria.
