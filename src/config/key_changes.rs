@@ -1,0 +1,290 @@
+//! The keys a release removed or renamed (2.10.0, 2.17.0, 2.18.0): each one
+//! present in a config is an `Error` at its old path naming what replaced
+//! it. Split out of `load.rs` (M46 03b2) so the loader stays under the file
+//! cap; `check_config_text` is the only caller.
+
+use super::diagnostic::{Diagnostic, KeyPath, Severity};
+
+/// One diagnostic per key a removed in 2.10.0 or 2.17.0. The messages are
+/// today's migration texts; a key present in the parsed table is an `Error`
+/// with that key's path. Deserialization still runs afterwards, so any other
+/// error is reported too.
+pub(super) fn removed_key_diagnostics(
+    table: &toml::Table,
+    path: &std::path::Path,
+) -> Vec<Diagnostic> {
+    let file = path.display().to_string();
+    let mut out = Vec::new();
+    if table
+        .get("webhook")
+        .and_then(|w| w.get("severity_threshold"))
+        .is_some()
+    {
+        let configured = table["webhook"]["severity_threshold"]
+            .as_str()
+            .unwrap_or("");
+        out.push(Diagnostic::new(
+            Severity::Error,
+            KeyPath::new().key("webhook").key("severity_threshold"),
+            &file,
+            format!(
+                "[webhook] severity_threshold was removed in 2.10.0. Route webhook notices \
+                 instead:\n\
+                 \x20 [[notifications.route]]\n\
+                 \x20 sink = \"history\"\n\
+                 \x20 sources = [\"webhook\"]\n\
+                 \x20 min_severity = \"{configured}\"\n\
+                 Webhook alerts also route by default at warning and above."
+            ),
+        ));
+    }
+    if table
+        .get("notifications")
+        .and_then(|n| n.get("on_alert"))
+        .is_some()
+    {
+        out.push(Diagnostic::new(
+            Severity::Error,
+            KeyPath::new().key("notifications").key("on_alert"),
+            &file,
+            "[notifications] on_alert was removed in 2.10.0. Reproduce it with two routes \
+             (put your command where the placeholder is):\n\
+             \x20 [[notifications.route]]\n\
+             \x20 sink = \"command\"\n\
+             \x20 sources = [\"scheduler\", \"watchdog\"]\n\
+             \x20 command = \"<your on_alert command>\"\n\
+             \n\
+             \x20 [[notifications.route]]\n\
+             \x20 sink = \"command\"\n\
+             \x20 sources = [\"webhook\"]\n\
+             \x20 min_severity = \"warning\"\n\
+             \x20 command = \"<your on_alert command>\""
+                .to_string(),
+        ));
+    }
+    if let Some(fields) = table.get("sandbox").and_then(|s| s.as_table()) {
+        // Docker-era keys removed in 2.17.0: they applied only to the
+        // docker runtime, which no longer exists. A config holding one
+        // refuses to load rather than silently ignoring it.
+        const RETIRED: &[&str] = &[
+            "runtime",
+            "image",
+            "proxy_image",
+            "workdir",
+            "run_as",
+            "docker_host",
+        ];
+        for key in RETIRED {
+            if fields.contains_key(*key) {
+                out.push(Diagnostic::new(
+                    Severity::Error,
+                    KeyPath::new().key("sandbox").key(key),
+                    &file,
+                    format!(
+                        "[sandbox] {key} was removed in 2.17.0. It applied only to the \
+                         removed docker runtime; delete the line.{}",
+                        if *key == "runtime" {
+                            " An enabled sandbox always runs on sbx."
+                        } else {
+                            ""
+                        }
+                    ),
+                ));
+            }
+        }
+        if let Some(limits) = fields.get("limits").and_then(|l| l.as_table()) {
+            for key in ["pids", "scratch"] {
+                if limits.contains_key(key) {
+                    out.push(Diagnostic::new(
+                        Severity::Error,
+                        KeyPath::new().key("sandbox").key("limits").key(key),
+                        &file,
+                        format!(
+                            "[sandbox.limits] {key} was removed in 2.17.0. It applied only \
+                             to the removed docker runtime; delete the line."
+                        ),
+                    ));
+                }
+            }
+        }
+        if fields.contains_key("ghost_defaults") {
+            out.push(Diagnostic::new(
+                Severity::Error,
+                KeyPath::new().key("sandbox").key("ghost_defaults"),
+                &file,
+                "[sandbox.ghost_defaults] was removed in 2.17.0. It applied only to \
+                 the removed docker runtime; delete the table."
+                    .to_string(),
+            ));
+        }
+    }
+    if table.get("execution").is_some() {
+        out.push(Diagnostic::new(
+            Severity::Error,
+            KeyPath::new().key("execution"),
+            &file,
+            "[execution] was removed in 2.18.0. Commands always run in the \
+             daemon's PTY shells; delete the table."
+                .to_string(),
+        ));
+    }
+    if table
+        .get("daemon")
+        .and_then(|d| d.get("tmux_session"))
+        .is_some()
+    {
+        out.push(Diagnostic::new(
+            Severity::Error,
+            KeyPath::new().key("daemon").key("tmux_session"),
+            &file,
+            "[daemon] tmux_session was removed in 2.18.0. The daemon no longer \
+             observes tmux; delete the line."
+                .to_string(),
+        ));
+    }
+    out.extend(renamed_key_diagnostics(table, &file));
+    out
+}
+
+/// One `(old path, new key, example duration)` per key that dropped its unit
+/// suffix in 2.18.0: a duration is a string now (`"10m"`), so the `_secs`
+/// name is a lie. An old key in the parsed table is an `Error` at its path,
+/// naming the new key and an example value. The last field is the value
+/// kind: `"duration"` or `"size"`, so the refusal names the unit form.
+pub(super) const RENAMED_KEYS: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "shells",
+        "exited_retention_secs",
+        "exited_retention",
+        "5m",
+        "duration",
+    ),
+    (
+        "shells",
+        "detach_close_secs",
+        "detach_close",
+        "1m",
+        "duration",
+    ),
+    ("shells", "idle_reap_secs", "idle_reap", "1h", "duration"),
+    (
+        "shells",
+        "log_retention_days",
+        "log_retention",
+        "7d",
+        "duration",
+    ),
+    (
+        "limits",
+        "turn_timeout_secs",
+        "turn_timeout",
+        "1h",
+        "duration",
+    ),
+    (
+        "ai",
+        "first_token_timeout_secs",
+        "first_token_timeout",
+        "10m",
+        "duration",
+    ),
+    (
+        "ai",
+        "stream_idle_timeout_secs",
+        "stream_idle_timeout",
+        "4m",
+        "duration",
+    ),
+    (
+        "ai",
+        "connect_timeout_secs",
+        "connect_timeout",
+        "30s",
+        "duration",
+    ),
+    (
+        "sessions",
+        "archive_retention_days",
+        "archive_retention",
+        "7d",
+        "duration",
+    ),
+    (
+        "sessions",
+        "log_retention_days",
+        "log_retention",
+        "7d",
+        "duration",
+    ),
+    ("events", "retention_days", "retention", "90d", "duration"),
+    (
+        "retention",
+        "pane_log_retention_days",
+        "pane_log_retention",
+        "7d",
+        "duration",
+    ),
+    (
+        "retention",
+        "mailbox_retention_days",
+        "mailbox_retention",
+        "7d",
+        "duration",
+    ),
+    (
+        "webhook",
+        "dedup_window_secs",
+        "dedup_window",
+        "5m",
+        "duration",
+    ),
+    ("logging", "log_max_bytes", "log_max_size", "5MiB", "size"),
+];
+
+/// The diagnostics for every renamed key present in `table`. The
+/// `mcp.servers` row applies to every entry in the map, naming the server.
+fn renamed_key_diagnostics(table: &toml::Table, file: &str) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for (section, old, new, example, kind) in RENAMED_KEYS {
+        if let Some(fields) = table.get(*section).and_then(|s| s.as_table())
+            && fields.contains_key(*old)
+        {
+            out.push(Diagnostic::new(
+                Severity::Error,
+                KeyPath::new().key(section).key(old),
+                file,
+                format!(
+                    "[{section}] {old} was renamed in 2.18.0 to {new}, which takes a \
+                     {kind} such as \"{example}\"."
+                ),
+            ));
+        }
+    }
+    if let Some(servers) = table
+        .get("mcp")
+        .and_then(|m| m.get("servers"))
+        .and_then(|s| s.as_table())
+    {
+        for (name, entry) in servers {
+            if entry
+                .as_table()
+                .is_some_and(|e| e.contains_key("timeout_secs"))
+            {
+                out.push(Diagnostic::new(
+                    Severity::Error,
+                    KeyPath::new()
+                        .key("mcp")
+                        .key("servers")
+                        .key(name)
+                        .key("timeout_secs"),
+                    file,
+                    format!(
+                        "[mcp.servers.{name}] timeout_secs was renamed in 2.18.0 to \
+                         timeout, which takes a duration such as \"2m\"."
+                    ),
+                ));
+            }
+        }
+    }
+    out
+}

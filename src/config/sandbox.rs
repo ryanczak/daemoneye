@@ -8,7 +8,9 @@ use super::ByteSize;
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxLimits {
-    /// Memory ceiling, in sbx's `--memory` syntax. Default: "1GiB".
+    /// Memory ceiling, a size such as `"1GiB"` or `"512MiB"` (a whole number
+    /// of MiB); rendered into sbx's `--memory` form (`1g`, `512m`) at create.
+    /// Default: "1GiB".
     #[serde(default = "default_sandbox_limits_memory")]
     pub memory: ByteSize,
     /// CPU quota (`--cpus`). Default: 2.0.

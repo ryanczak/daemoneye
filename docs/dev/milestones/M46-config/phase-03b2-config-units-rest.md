@@ -1,7 +1,7 @@
 # Phase 03b2 — config-units-rest: the retention durations and the byte sizes
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress (bounced — [bug-03b2-1](bugs/bug-03b2-1.md))
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 03b1 (done)
 **Estimated diff:** about +350 / −150 lines
@@ -612,3 +612,45 @@ confirmed that it lists exactly 9 tests.
 `docs/design-reference.md:397,404` still say `dedup_window_secs`. They are
 outside this phase's file list, so they are left for the milestone close with
 `docs/architecture.md`.
+
+### Update — 2026-12-05 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** the fix moves code without changing it and edits three comments.
+
+### Update — 2026-12-05 (review: takeover, done)
+
+**Executor:** GLM, then Claude (direct). **Verdict:** escalated.
+bug-03b2-1 is closed.
+
+- **The key tables moved.**
+  - `removed_key_diagnostics`, `RENAMED_KEYS` and
+    `renamed_key_diagnostics` now live in their own child module,
+    `src/config/key_changes.rs`. They are `pub(super)`, and the code moved
+    unchanged.
+  - `check_config_text` calls `super::key_changes::removed_key_diagnostics`.
+    `RemovedKeysError` stays in `load.rs`.
+  - `load.rs` fits under the 800-line production cap again, so the
+    allowlist entry and its comment are deleted.
+- **`assets/etc/config.toml`.**
+  - The wrong "(keep forever)" is gone from the `"90d"` / `"7d"` lines.
+  - The five "(0 = keep forever; default: N)" comments now read
+    `("0s" = keep forever; default: "<duration>")`.
+- **`SandboxLimits::memory`.** Its doc comment names the size form and the
+  `1g` / `512m` rendering at create.
+
+Evidence:
+- `git diff --stat 643dcc4f -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt Cargo.toml docs/architecture.md`
+  → nothing.
+- `grep -c "src/config/load.rs" tests/hygiene_allowlist.txt` → `0`.
+- `cargo test --test hygiene` → `test result: ok. 16 passed; 0 failed`.
+- `cargo test --lib -- renamed_key removed_key` → `test result: ok. 10 passed; 0 failed`.
+  The tests did not move.
+- The corrected nine-test criterion → `test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 3558 filtered out`.
+- The config.toml comment grep → nothing.
+- **Gates:**
+  - `cargo fmt --all -- --check` exit 0
+  - `cargo build` exit 0
+  - `cargo clippy --all-targets --all-features -- -D warnings` exit 0
+  - `cargo test`: lib `test result: ok. 3557 passed; 0 failed; 10 ignored`,
+    and every integration binary is ok.

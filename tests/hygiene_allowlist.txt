@@ -27,8 +27,3 @@ test src/daemon/executor/knowledge/shell_observer_tests.rs 2233
 # per-builder cloud_first prefix and the cloud create branch.
 file src/shell/sbx.rs 953
 test src/daemon/executor/sbx_tests.rs 2054
-
-# M46 phase-03b2 — the seven renamed retention keys join RENAMED_KEYS (a
-# five-tuple row each) and the every_renamed_key_is_refused table; the
-# renames grow the file past the cap.
-file src/config/load.rs 851

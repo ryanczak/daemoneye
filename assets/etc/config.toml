@@ -369,10 +369,10 @@ prompt = "sre"
 # auto_name_turn_threshold = 10    # turns before auto-name suggestion fires (default: 10)
 # load_recent_turns = 10           # messages loaded when resuming (0 = all; default: 10)
 # archive_retention = "0s"         # delete archived session data past this age (keep forever)
-#                                  # (0 = keep forever; default: 0)
+#                                  # ("0s" = keep forever; default: "0s")
 # log_retention = "0s"             # delete an inactive session's chat log (keep forever)
 #                                  # (<id>.jsonl + <id>.meta.json) older than this
-#                                  # (0 = keep forever; default: 0)
+#                                  # ("0s" = keep forever; default: "0s")
 
 # ── Approvals ────────────────────────────────────────────────────────────────
 
@@ -410,8 +410,8 @@ prompt = "sre"
 # ── Events ───────────────────────────────────────────────────────────────────
 
 # [events]
-# retention = "90d"     # delete dated events.jsonl segments older than this (keep forever)
-#                       # (0 = keep forever; default: 90)
+# retention = "90d"     # delete dated events.jsonl segments older than this
+#                       # ("0s" = keep forever; default: "90d")
 
 # ── Logging ──────────────────────────────────────────────────────────────────
 
@@ -424,10 +424,10 @@ prompt = "sre"
 
 # [retention]
 # Sweeps for the two directories that grow without bound.
-# pane_log_retention = "7d"     # delete captured pane logs older than this (keep forever)
-#                               # (0 = keep forever; default: 7)
-# mailbox_retention  = "7d"     # delete agent mailbox results older than this (keep forever)
-#                               # (0 = keep forever; default: 7)
+# pane_log_retention = "7d"     # delete captured pane logs older than this
+#                               # ("0s" = keep forever; default: "7d")
+# mailbox_retention  = "7d"     # delete agent mailbox results older than this
+#                               # ("0s" = keep forever; default: "7d")
 
 # ── Chat ─────────────────────────────────────────────────────────────────────
 

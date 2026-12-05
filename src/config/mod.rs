@@ -5,6 +5,7 @@
 pub mod diagnostic;
 pub mod glyphs;
 mod handle;
+mod key_changes;
 pub mod kits;
 mod lifecycle;
 mod load;
