@@ -1,20 +1,24 @@
 # NEXT
 
-**Active milestone:** M45 sbx support
-([`README.md`](milestones/M45-sbx/README.md)), release 2.17.0, scoped
-2026-12-03; the PE started it on 2026-12-03 with `/rexymcp:auto 25`.
-Knowledge moves to M46, then
-DaemonEye as an MCP server.
+**Active milestone:** none. M46 Knowledge is next (not yet scoped), then
+DaemonEye as an MCP server; the PE starts it.
+M45 sbx support
+([`README.md`](milestones/M45-sbx/README.md)) closed 2026-12-04 as
+`2.17.0`; push pending the PE's go-ahead.
 M44 MCP client
 ([`README.md`](milestones/M44-mcp-client/README.md)) closed 2026-12-02 as
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 06, sbx-docs-live
-([`phase-06-sbx-docs-live.md`](milestones/M45-sbx/phase-06-sbx-docs-live.md)),
-todo: the PE approved the `docs/architecture.md` § 2.6 text on 2026-12-04
-and it is applied; Part A (the user docs) is the executor's, Part C (the
-live close on pinky) the architect's.
+**Active phase:** none.
+
+M45 history:
+Phase 06, sbx-docs-live, is done. The user docs match the sbx build and
+§ 2.6 is applied, with the PE's Network amendment. The architect ran the
+live close on pinky, local and cloud. Local custom secrets are not
+injected on sbx v0.55.0, a documented known limit the PE accepted on
+2026-12-04
+([`phase-06-sbx-docs-live.md`](milestones/M45-sbx/phase-06-sbx-docs-live.md)).
 Phase 05b, retire-docker-keys, is done: the docker-era `[sandbox]` keys
 are gone and a config holding one refuses to load (PE decision
 2026-12-04;

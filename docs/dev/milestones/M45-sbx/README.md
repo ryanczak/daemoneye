@@ -5,8 +5,9 @@ ships today. Sandboxes are defined by sbx kits (spec v3), and the AI can
 author those kits. Each sandbox gets only the secrets it declares. Ghost
 runs and scheduled jobs can run in Docker cloud sandboxes.
 
-**Status:** in-progress. Scoped 2026-12-03 against `22399359` (2.16.0); the
-PE started it on 2026-12-03 with `/rexymcp:auto 25`.
+**Status:** done. Scoped 2026-12-03 against `22399359` (2.16.0); the
+PE started it on 2026-12-03 with `/rexymcp:auto 25`; closed 2026-12-04 as
+2.17.0 (PE sign-off 2026-12-04).
 
 **Release:** 2.17.0
 
@@ -113,6 +114,10 @@ staged script, a real exit code (`exec … sh -c 'exit 7'` gives 7),
 - A profile secret reaches its sandbox through the proxy (live: a request
   to the service carries it; `env` inside the VM does not show it). It is
   gone after teardown.
+  *Met in cloud. Not met locally, because of sbx itself: on v0.55.0 a
+  local sandbox's proxy tunnels the TLS, so the service gets the
+  placeholder (re-measured from the PE's terminal). The PE accepted it as
+  a documented limit on 2026-12-04; see the Retrospective.*
 - Live: a scheduled job and a ghost run on a `location = "cloud"`
   profile both complete. After the run, `sbx --cloud ls` shows no
   DaemonEye sandbox.
@@ -150,7 +155,7 @@ staged script, a real exit code (`exec … sh -c 'exit 7'` gives 7),
 | 04d | [cloud-live](phase-04d-cloud-live.md) — the live cloud contract (`DAEMONEYE_SBX_CLOUD_LIVE`): a real cloud ghost sandbox through `ensure_sandbox` (secret, kits), staging, a run, egress, teardown, the sweep; nothing left billing | — | done (architect fix) |
 | 05 | [sbx-extras](phase-05-sbx-extras.md) — `--static-mcp none` on every local daemon sandbox (no dynamic MCP load; measured `mcp_mode` dynamic → static); a doctor `sbx diagnose` row (never FAIL). Deferred: templates (multi-GB cloud snapshots); retiring the docker-era `[sandbox]` keys (changes config loading: the PE's call) | — | done (architect touch-ups) |
 | 05b | [retire-docker-keys](phase-05b-retire-docker-keys.md) — the docker-era `[sandbox]` keys (`runtime`, `image`, `proxy_image`, `workdir`, `run_as`, `docker_host`, `limits.pids`, `limits.scratch`, `ghost_defaults`) leave `SandboxConfig`; a config holding one refuses to load, naming each (the 2.10.0 `RemovedKeysError` precedent; PE decision 2026-12-04) | — | done (architect touch-up) |
-| 06 | [sbx-docs-live](phase-06-sbx-docs-live.md) — sre.toml, README, CLAUDE.md, architecture.md (PE-approved text); the live close on pinky (local and cloud) | — | review      |
+| 06 | [sbx-docs-live](phase-06-sbx-docs-live.md) — sre.toml, README, CLAUDE.md, architecture.md (PE-approved text); the live close on pinky (local and cloud) | — | done (architect live close) |
 
 Phases are drafted one at a time. 02b, 03 and 04 are likely to split.
 
@@ -240,3 +245,59 @@ Phases are drafted one at a time. 02b, 03 and 04 are likely to split.
     `oci://docker.io/sbx/shell:latest` (DHI "shell 1.1.0"). Its spec
     version is not yet checked: confirm at 02a that it composes with a v3
     mixin.
+
+## Retrospective (2026-12-04)
+
+**Exit criteria:**
+- **#21 is fixed.** Preflight reads `sbx daemon status --json`. A
+  stopped daemon and unreadable output give two different reasons, and
+  startup logs a warning (live). Doctor reports `OK sandbox` and
+  `sandbox status` lists the daemon's sandboxes. A scheduled script runs
+  in its sandbox as `agent` and exits 0 (live, phase 06 Part C).
+- **Both live contracts pass on v0.55.0.** `sbx_live` (preflight,
+  create, prep, cp, exec exit code, policy deny, egress, ls, rm) and
+  `sbx_cloud_live`.
+- **Kits.** A profile builds its sandbox from a workload kit plus
+  mixins. The seeded `daemoneye` mixin validates online. Live: the AI
+  wrote a kit with `write_kit` (validation, diff, approval), and a ghost
+  run used it.
+- **Secrets: met in cloud, not locally.** A cloud sandbox's secret
+  reached httpbin and was not in `env`. A local sandbox sent the
+  placeholder: sbx v0.55.0's local proxy tunnels the TLS. That
+  reproduces with plain sbx and from the PE's own terminal. The PE
+  accepted it as a documented limit (README, `docs/security.md`,
+  `sre.toml`). Secret-dependent work belongs on cloud profiles until sbx
+  fixes it. No value leaks either way.
+- **Cloud.** A ghost run and a scheduled script on cloud profiles both
+  completed live. Neither left a `de-*` sandbox, secret scope or ledger
+  line behind.
+- **Every gate passes.** fmt, clippy, `cargo test` (lib 3515), hygiene,
+  layering and doc_truth. The docker-era keys are retired (05b).
+
+**Phases:**
+- 01a, 01b and 01c bounced once each. The executor fixed each bounce
+  (01a on re-dispatch).
+- 02a–02d, 03a, 03b, 04b and 04c were escalated.
+- The architect fixed or touched up 04a, 04d, 05 and 05b at review.
+- Part A of 06 was approved after architect fixes. The architect ran
+  Part C (the live close) and applied the PE-approved § 2.6 (with one
+  approved Network amendment).
+
+**Lessons:**
+- **sbx moves under us.** v0.54.1 broke four parsers while every test
+  stayed green. v0.55.0 then changed `daemon start`, `rm` and the cloud
+  policy. Pinning measured fixtures per version, plus a live contract at
+  each review, is what caught it.
+- **"Measured" has to mean end to end.** The secret phases measured
+  argv, scoping and teardown, but not a request carrying the value
+  locally. Only the live close found the local proxy forwarding TLS.
+- **A local `sbx ls` restarts a stopped sbx daemon.** Leftover checks
+  must re-stop the daemon and check its status last.
+
+**Follow-ups (not in M45):**
+- Re-measure local secret injection on each sbx upgrade, then drop the
+  known-limit notes once it works.
+- The warning for a cloud profile with `network = "proxy"` mentions the
+  "global sbx network policy". Cloud uses account governance instead.
+- Doctor's kits row reported "1 valid" for a profile that named a
+  missing local kit. It should warn.

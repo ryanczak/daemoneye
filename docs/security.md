@@ -241,6 +241,10 @@ is the guard. It holds:
   the sandbox is created, and removed at teardown. The VM never holds
   the value (a custom secret's `env` var holds a placeholder); the proxy
   puts the real value into HTTPS requests to the secret's host.
+  **On sbx v0.55.0 this holds only in the cloud.** A local sandbox's
+  proxy tunnels the TLS, so the service receives the placeholder. That
+  fails closed (no value leaks), but the request goes unauthenticated.
+  Measured 2026-12-04; see `tests/fixtures/sbx/v0.55.0/README.md`.
 - **Global secrets are a blast radius.** Secrets you set globally in sbx
   itself (not per profile) reach every sandbox, ghosts included, so
   `daemoneye doctor` warns about them.

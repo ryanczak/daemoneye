@@ -1,7 +1,7 @@
 # Phase 06 — sbx-docs-live: user docs, the architecture text, the live close
 
 **Milestone:** M45 — sbx support
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-04
 **Depends on:** phase 05b
 **Estimated diff:** about +250 / −80 lines (docs only)
@@ -471,3 +471,10 @@ marks `secret set-custom` EXPERIMENTAL. Cloud injection works.
 
 The gates pass on the final tree: fmt, clippy `-D warnings`, and
 `cargo test` (3515 lib; 14 suites, 0 failed).
+
+### 2026-12-04 — architect: done
+The PE's re-probe reproduced the local placeholder. The PE chose to
+document it and close: the known-limit wording is now in the README,
+`docs/security.md` and `sre.toml`. The PE approved the § 2.6 Network
+amendment (inherits the operator's sbx policy, with `proxy_allow`
+additions and `proxy_deny` denials), and it is applied. Status `done`.
