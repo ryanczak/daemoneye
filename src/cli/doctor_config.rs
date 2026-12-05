@@ -1,0 +1,161 @@
+//! The doctor `config` row (M46 01b), split out of `doctor.rs` to keep the
+//! file under the M31 hygiene cap.
+
+use super::{Check, DoctorInputs};
+
+/// The doctor `config` row: FAIL on any config `Error`, WARN when the report
+/// has only warnings, OK `loaded` when it is clean.
+pub(super) fn config_check(inputs: &DoctorInputs) -> Check {
+    if !inputs.config_errors.is_empty() {
+        let n = inputs.config_errors.len();
+        let mut detail = format!(
+            "{} error{}: {}",
+            n,
+            if n == 1 { "" } else { "s" },
+            inputs.config_errors.join("; ")
+        );
+        if !inputs.config_warnings.is_empty() {
+            detail.push_str(&format!(
+                "; {} warning{}",
+                inputs.config_warnings.len(),
+                if inputs.config_warnings.len() == 1 {
+                    ""
+                } else {
+                    "s"
+                }
+            ));
+        }
+        return Check::fail(
+            "config",
+            detail,
+            Some("fix config.toml in ~/.daemoneye/etc/".to_string()),
+        );
+    }
+    if !inputs.config_warnings.is_empty() {
+        let n = inputs.config_warnings.len();
+        return Check::warn(
+            "config",
+            format!(
+                "loaded with {} warning{}: {}",
+                n,
+                if n == 1 { "" } else { "s" },
+                inputs.config_warnings.join("; ")
+            ),
+            "fix config.toml in ~/.daemoneye/etc/",
+        );
+    }
+    Check::ok("config", "loaded")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::doctor::{DoctorInputs, Level};
+
+    fn inputs_with(errors: Vec<String>, warnings: Vec<String>) -> DoctorInputs {
+        DoctorInputs {
+            config_errors: errors,
+            config_warnings: warnings,
+            ..DoctorInputs::default()
+        }
+    }
+
+    #[test]
+    fn config_row_is_ok_when_clean() {
+        let check = config_check(&inputs_with(Vec::new(), Vec::new()));
+        assert_eq!(check.level, Level::Ok, "a clean report is Ok: {check:?}");
+        assert_eq!(check.detail, "loaded", "detail: {check:?}");
+    }
+
+    #[test]
+    fn config_row_warns_naming_every_warning() {
+        let check = config_check(&inputs_with(
+            Vec::new(),
+            vec![
+                "config.toml: warning: daemon.tmux_session: ignored".to_string(),
+                "config.toml: warning: models.big: resolves no pricing".to_string(),
+            ],
+        ));
+        assert_eq!(
+            check.level,
+            Level::Warn,
+            "warnings alone are Warn: {check:?}"
+        );
+        assert!(
+            check.detail.starts_with("loaded with 2 warnings:"),
+            "the detail starts with the count: {check:?}"
+        );
+        assert!(
+            check.detail.contains("daemon.tmux_session: ignored"),
+            "the detail names every warning: {check:?}"
+        );
+        assert!(
+            check.detail.contains("models.big: resolves no pricing"),
+            "the detail names every warning: {check:?}"
+        );
+        assert_eq!(
+            check.fix.as_deref(),
+            Some("fix config.toml in ~/.daemoneye/etc/"),
+            "the fix points at config.toml: {check:?}"
+        );
+    }
+
+    #[test]
+    fn config_row_fails_naming_every_error() {
+        let check = config_check(&inputs_with(
+            vec![
+                "config.toml: error: notifications.route[0].sink: bad".to_string(),
+                "config.toml: error: notifications.route[1].command: blank".to_string(),
+            ],
+            vec!["config.toml: warning: daemon.tmux_session: ignored".to_string()],
+        ));
+        assert_eq!(check.level, Level::Fail, "any error is Fail: {check:?}");
+        assert!(
+            check.detail.starts_with("2 errors:"),
+            "the detail starts with the error count: {check:?}"
+        );
+        assert!(
+            check.detail.contains("route[0].sink: bad"),
+            "the detail names every error: {check:?}"
+        );
+        assert!(
+            check.detail.contains("route[1].command: blank"),
+            "the detail names every error: {check:?}"
+        );
+        assert!(
+            check.detail.ends_with("; 1 warning"),
+            "the detail ends with the warning count: {check:?}"
+        );
+        assert_eq!(
+            check.fix.as_deref(),
+            Some("fix config.toml in ~/.daemoneye/etc/"),
+            "the fix points at config.toml: {check:?}"
+        );
+    }
+
+    /// The moved `doctor_fails_on_a_config_load_error` test: an error in the
+    /// inputs makes the whole `evaluate` run exit 1.
+    #[test]
+    fn doctor_fails_on_a_config_load_error() {
+        let inputs = DoctorInputs {
+            config_errors: vec!["parsing ~/.daemoneye/etc/config.toml: bad value".to_string()],
+            ..crate::cli::doctor::tests::inputs_base()
+        };
+        let checks = crate::cli::doctor::evaluate(&inputs);
+        let config = checks
+            .iter()
+            .find(|c| c.name == "config")
+            .expect("the config row is always present");
+        assert_eq!(config.level, Level::Fail);
+        assert!(
+            config.detail.contains("bad value"),
+            "the detail carries the error text: {}",
+            config.detail
+        );
+        assert_eq!(
+            crate::cli::doctor::exit_code(&checks),
+            1,
+            "a config error fails doctor's exit code"
+        );
+    }
+}

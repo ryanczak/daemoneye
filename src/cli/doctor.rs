@@ -17,6 +17,9 @@ use doctor_secrets::secrets_check;
 #[path = "doctor_diagnose.rs"]
 mod doctor_diagnose;
 use doctor_diagnose::diagnose_check;
+#[path = "doctor_config.rs"]
+mod doctor_config;
+use doctor_config::config_check;
 
 /// How ready one check says the host is. `Warn` is reported, never counted
 /// against the exit code: doctor checks readiness, not uptime.
@@ -71,8 +74,10 @@ impl Check {
 /// hand-build it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DoctorInputs {
-    /// `Ok(())` when `Config::load()` succeeded, `Err(text)` when not.
-    pub config: Result<(), String>,
+    /// Each `Error` diagnostic's `Display` text from the config report.
+    pub config_errors: Vec<String>,
+    /// Each `Warning` diagnostic's `Display` text from the config report.
+    pub config_warnings: Vec<String>,
     /// The default model's resolved key: empty when absent.
     pub api_key: String,
     /// The env var holding the default provider's key ("" for local providers).
@@ -147,7 +152,8 @@ pub struct McpServerForCheck {
 impl Default for DoctorInputs {
     fn default() -> Self {
         Self {
-            config: Ok(()),
+            config_errors: Vec::new(),
+            config_warnings: Vec::new(),
             api_key: String::new(),
             api_key_env_var: "",
             api_provider: "anthropic".to_string(),
@@ -276,17 +282,6 @@ fn glyph_report_line() -> String {
         crate::cli::status_bar::glyph_set_name(set),
         crate::cli::status_glyphs::glyph_sample(set)
     )
-}
-
-fn config_check(inputs: &DoctorInputs) -> Check {
-    match &inputs.config {
-        Ok(()) => Check::ok("config", "loaded"),
-        Err(text) => Check::fail(
-            "config",
-            text.clone(),
-            Some("fix config.toml in ~/.daemoneye/etc/".to_string()),
-        ),
-    }
 }
 
 fn api_key_check(inputs: &DoctorInputs) -> Check {
@@ -570,12 +565,20 @@ fn mcp_server_facts(cfg: &crate::config::Config) -> Vec<McpServerForCheck> {
 /// to [`evaluate`]. Never fails as a whole — a probe that errors becomes that
 /// check's `Fail` or `Warn`.
 pub async fn gather() -> DoctorInputs {
-    let (config, api_key, api_key_env_var, api_provider, sandbox_cfg, host_count, mcp_servers) =
-        match crate::config::Config::load() {
+    let check = crate::config::Config::check_file();
+    let path = crate::config::etc_dir().join("config.toml");
+    let config_errors: Vec<String> = check
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == crate::config::Severity::Error)
+        .map(|d| d.to_string())
+        .collect();
+    let config_warnings: Vec<String> = check.warnings().map(|d| d.to_string()).collect();
+    let (api_key, api_key_env_var, api_provider, sandbox_cfg, host_count, mcp_servers) =
+        match check.into_config(&path) {
             Ok(cfg) => {
                 let model = cfg.resolve_model(None);
                 (
-                    Ok(()),
                     model.resolve_api_key(),
                     model.api_key_env_var(),
                     model.provider.clone(),
@@ -586,8 +589,7 @@ pub async fn gather() -> DoctorInputs {
             }
             // A broken config fails only the config check; the rest of the
             // probes still run, because doctor reports rather than stops.
-            Err(e) => (
-                Err(e.to_string()),
+            Err(_) => (
                 String::new(),
                 "",
                 "anthropic".to_string(),
@@ -602,7 +604,8 @@ pub async fn gather() -> DoctorInputs {
     let shell_executable = login_shell_executable(&login_shell);
 
     let mut inputs = DoctorInputs {
-        config,
+        config_errors,
+        config_warnings,
         api_key,
         api_key_env_var,
         api_provider,
@@ -798,7 +801,8 @@ mod tests {
 
     pub(super) fn inputs_base() -> DoctorInputs {
         DoctorInputs {
-            config: Ok(()),
+            config_errors: Vec::new(),
+            config_warnings: Vec::new(),
             api_key: "sk-test".to_string(),
             api_key_env_var: "ANTHROPIC_API_KEY",
             api_provider: "anthropic".to_string(),
@@ -982,23 +986,6 @@ mod tests {
             "the detail names the count: {}",
             hosts.detail
         );
-    }
-
-    #[test]
-    fn doctor_fails_on_a_config_load_error() {
-        let inputs = DoctorInputs {
-            config: Err("parsing ~/.daemoneye/etc/config.toml: bad value".into()),
-            ..inputs_base()
-        };
-        let checks = evaluate(&inputs);
-        let config = find(&checks, "config");
-        assert_eq!(config.level, Level::Fail);
-        assert!(
-            config.detail.contains("bad value"),
-            "the detail carries the error text: {}",
-            config.detail
-        );
-        assert_eq!(exit_code(&checks), 1);
     }
 
     #[test]

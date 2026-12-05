@@ -342,12 +342,21 @@ where
     let updated = original.replacen(old_string, new_string, 1);
 
     let is_config = super::is_daemoneye_config(path);
-    if is_config && let Err(e) = crate::config::parse_config_text(&std_path, &updated) {
-        return Ok(ToolCallOutcome::Result(format!(
-            "Error: the edit would leave {} unparseable — the file is unchanged. \
-             {e:#}",
-            path
-        )));
+    if is_config {
+        let check = crate::config::check_config_text(&std_path, &updated);
+        let errors: Vec<String> = check
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == crate::config::Severity::Error)
+            .map(|d| d.to_string())
+            .collect();
+        if !errors.is_empty() {
+            return Ok(ToolCallOutcome::Result(format!(
+                "Error: the edit would leave {} invalid — the file is unchanged. {}",
+                path,
+                errors.join("\n")
+            )));
+        }
     }
 
     let mask = |s: &str| {
@@ -445,9 +454,13 @@ fn commit_local_edit_atomic(
 /// directly, so the wording stays in one place.
 fn format_edit_reload_report() -> String {
     match crate::config::daemon_reload() {
-        Ok((applied, restart_required)) => format!(
+        Ok(outcome) => format!(
             "\n\nReload: {}",
-            crate::config::format_reload(&applied, &restart_required)
+            crate::config::format_reload(
+                &outcome.applied,
+                &outcome.restart_required,
+                &outcome.warnings
+            )
         ),
         Err(e) => format!(
             "\n\nThe write succeeded, but the reload refused it: {e:#}. \

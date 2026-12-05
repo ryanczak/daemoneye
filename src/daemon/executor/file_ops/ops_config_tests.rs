@@ -761,8 +761,12 @@ async fn edit_file_config_refuses_an_unparseable_result_and_leaves_the_file() {
         panic!("expected a Result outcome")
     };
     assert!(
-        s.contains("unparseable"),
+        s.contains("invalid"),
         "the refusal names the TOML failure: {s:?}"
+    );
+    assert!(
+        s.contains("the file is unchanged"),
+        "the refusal says the file is unchanged: {s:?}"
     );
     assert!(
         !s.contains("EditFile"),
@@ -930,6 +934,7 @@ fn edit_file_config_reports_the_reload_after_the_write() {
             crate::cli::commands::format_reload(
                 &["limits.total_tool_calls_per_turn".to_string()],
                 &[],
+                &[],
             )
         ),
         "\n\nReload: applied (1 key):\n  limits.total_tool_calls_per_turn\n\
@@ -939,7 +944,7 @@ fn edit_file_config_reports_the_reload_after_the_write() {
     assert_eq!(
         format!(
             "\n\nReload: {}",
-            crate::cli::commands::format_reload(&[], &[])
+            crate::cli::commands::format_reload(&[], &[], &[])
         ),
         "\n\nReload: nothing changed",
         "a no-change reload reads as `nothing changed`"
@@ -1035,5 +1040,60 @@ async fn the_seeded_template_round_trips_through_a_config_edit() {
     assert_eq!(
         parsed.limits.total_tool_calls_per_turn, 42,
         "the running config would pick the value up"
+    );
+}
+
+#[tokio::test]
+async fn edit_file_config_refusal_names_every_error() {
+    let (_home, dir) = config_edit_test_home();
+    let cfg = dir.path().join(".daemoneye/etc/config.toml");
+    let before = std::fs::read_to_string(&cfg).unwrap();
+    let outcome = super::super::run_edit_file(
+        crate::shell::registry(),
+        super::super::EditArgs {
+            id: "t20b-two-bad-routes",
+            path: cfg.to_str().unwrap(),
+            operation: "edit",
+            old_string: Some("total_tool_calls_per_turn = 0"),
+            new_string: Some(
+                "total_tool_calls_per_turn = 0\n\
+                 [[notifications.route]]\nsink = \"command\"\n\
+                 [[notifications.route]]\nsink = \"history\"\ncommand = \"echo hi\"",
+            ),
+            content: None,
+            dest_path: None,
+            host: None,
+            sudo: false,
+        },
+        Some("sess-20b"),
+        super::super::super::GhostCtx {
+            policy: None,
+            is_ghost: false,
+        },
+        &mut NoClient,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("the refusal resolves: {e}"));
+    let ToolCallOutcome::Result(s) = outcome else {
+        panic!("expected a Result outcome")
+    };
+    assert!(
+        s.contains("invalid"),
+        "the refusal says invalid, not unparseable: {s:?}"
+    );
+    assert!(s.contains("#1"), "the refusal names route #1: {s:?}");
+    assert!(s.contains("#2"), "the refusal names route #2: {s:?}");
+    assert!(
+        s.contains("the file is unchanged"),
+        "the refusal says the file is unchanged: {s:?}"
+    );
+    assert!(
+        !s.contains("EditFile"),
+        "nothing is offered for approval: {s:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&cfg).unwrap(),
+        before,
+        "the file is byte-for-byte unchanged"
     );
 }

@@ -1,7 +1,7 @@
 # Phase 01b — config-report-consumers: reload, doctor and `edit_file` read the report
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-05
 **Depends on:** 01a (done)
 **Estimated diff:** about +300 / −80 lines
@@ -240,3 +240,77 @@ The PE approved the M46 design on 2026-12-04.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-05 09:40 UTC (started)
+
+**Executor:** (server stamps)
+
+Task breakdown:
+
+1. `src/config/handle.rs`: add `warnings: Vec<String>` to `ReloadReport`;
+   route `ConfigHandle::reload` through `Config::check_file()`; thread
+   warnings through `daemon_reload` and `format_reload` (third arg).
+2. `src/ipc.rs`: add `#[serde(default)] warnings: Vec<String>` to
+   `Response::Reloaded`; extend the round-trip test; no protocol bump.
+3. `src/ipc_tests.rs`: `reloaded_without_warnings_parses_as_empty`.
+4. `src/daemon/server/mod.rs`: fill `warnings` in the `Request::Reload` arm.
+5. `src/cli/commands/reload.rs`: pass warnings to `format_reload`;
+   `format_reload_lists_warnings` test.
+6. `src/daemon/executor/file_ops/ops.rs`: `edit_file` on config.toml
+   refuses on any `Error` naming each one (`invalid`), warnings flow to
+   the reload report; test in `ops_config_tests.rs`.
+7. `src/cli/doctor_config.rs` (new): move `config_check` + helpers +
+   tests there; report rows FAIL/WARN/OK per the spec.
+8. `src/cli/doctor.rs`: `gather` via `Config::check_file()`;
+   `DoctorInputs.config` becomes error/warning line data.
+9. Gates + acceptance-criterion commands once each on the final tree;
+   `cargo fmt --all`; commit.
+
+### Update — 2026-12-05 09:55 UTC (evidence)
+
+End-to-end verification, run once each on the final tree:
+
+`cargo fmt --all -- --check` → clean (exit 0).
+
+`cargo build` → `Finished \`dev\` profile [unoptimized + debuginfo] target(s)`.
+
+`cargo clippy --all-targets --all-features -- -D warnings` → `Finished \`dev\`
+profile [unoptimized + debuginfo] target(s) in 24.20s` (no diagnostics).
+
+`cargo test` → first suite line: `test result: ok. 3529 passed; 0 failed; 10
+ignored; 0 measured; 0 filtered out; finished in 148.76s`; all further
+`test result:` lines ok (2, 6, 19, 16, 45, 14, 13, 8, 29, 0, 8, 0 passed).
+
+The phase's acceptance-criterion command, exactly as pinned:
+
+```
+$ cargo test --lib -- reload_carries_the_reports_warnings reload_refusal_names_every_error format_reload_lists_warnings reloaded_without_warnings_parses_as_empty config_row_ edit_file_config_refusal_names_every_error
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 3531 filtered out; finished in 0.01s
+```
+
+Grep criteria:
+
+```
+$ grep -n "pub fn reload" -A3 src/config/handle.rs | grep -c check_file
+1
+$ grep -n "pub async fn gather" -A4 src/cli/doctor.rs | grep -c check_file
+1
+$ grep -n "fn config_check" src/cli/doctor.rs
+(no output)
+$ grep -c "fn config_check\|fn config_row" src/cli/doctor_config.rs
+4
+$ git diff -- src/ipc.rs | grep -c PROTOCOL_VERSION
+0
+$ git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt
+(no output)
+```
+
+`tests/hygiene.rs` passes with no allowlist change
+(`test result: ok. 16 passed; 0 failed`); `src/cli/doctor.rs` dropped from
+1421 to 1408 lines.
+
+Positive control: the 8-test command ran 0 tests before the phase and 8 now —
+a count that would differ had the tests not landed. The reload test asserts a
+tmux_session warning is present and exactly one per reload (a report with no
+warnings would fail it), and the refusal test asserts the running config
+survives and the file is byte-for-byte unchanged.

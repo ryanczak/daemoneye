@@ -144,13 +144,14 @@ where
         Request::Shutdown => handle_shutdown(tx).await?,
         Request::Refresh => handle_refresh(tx).await?,
         Request::Reload => match crate::config::daemon_reload() {
-            Ok((applied, restart_required)) => {
+            Ok(outcome) => {
                 state.mcp.reconcile(&crate::config::current().mcp.servers);
                 send_response_split(
                     tx,
                     Response::Reloaded {
-                        applied,
-                        restart_required,
+                        applied: outcome.applied,
+                        restart_required: outcome.restart_required,
+                        warnings: outcome.warnings,
                     },
                 )
                 .await?;

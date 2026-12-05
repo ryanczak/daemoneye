@@ -1500,11 +1500,13 @@ fn ipc_reload_round_trip() {
     let ok = roundtrip_resp(&Response::Reloaded {
         applied: vec!["limits.total_tool_calls_per_turn".to_string()],
         restart_required: vec!["sandbox.enabled".to_string()],
+        warnings: vec!["config.toml: warning: daemon.tmux_session: ignored".to_string()],
     });
     match ok {
         Response::Reloaded {
             applied,
             restart_required,
+            warnings,
         } => {
             assert_eq!(
                 applied,
@@ -1516,8 +1518,31 @@ fn ipc_reload_round_trip() {
                 vec!["sandbox.enabled".to_string()],
                 "restart keys survive the wire: {restart_required:?}"
             );
+            assert_eq!(
+                warnings,
+                vec!["config.toml: warning: daemon.tmux_session: ignored".to_string()],
+                "warnings survive the wire: {warnings:?}"
+            );
         }
         _ => panic!("wrong variant"),
+    }
+}
+
+/// A reply from an older daemon has no `warnings` key; the
+/// `#[serde(default)]` field parses as empty so the client never breaks.
+#[test]
+fn reloaded_without_warnings_parses_as_empty() {
+    let line =
+        r#"{"Reloaded":{"applied":["limits.total_tool_calls_per_turn"],"restart_required":[]}}"#;
+    let resp: Response = serde_json::from_str(line).expect("an older daemon's reply parses");
+    match resp {
+        Response::Reloaded { warnings, .. } => {
+            assert!(
+                warnings.is_empty(),
+                "a missing warnings key parses as empty: {warnings:?}"
+            );
+        }
+        other => panic!("wrong variant: {other:?}"),
     }
 }
 

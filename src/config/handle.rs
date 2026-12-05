@@ -49,10 +49,14 @@ impl ConfigHandle {
     /// safe to swap. Returns the reload report; the running config is only
     /// touched when the new file parses and deserializes.
     pub fn reload(&self) -> ReloadReport {
-        match Config::load() {
+        let path = etc_dir().join("config.toml");
+        let check = Config::check_file();
+        let warnings: Vec<String> = check.warnings().map(|d| d.to_string()).collect();
+        match check.into_config(&path) {
             Err(e) => ReloadReport {
                 applied: Vec::new(),
                 restart_required: Vec::new(),
+                warnings: Vec::new(),
                 error: Some(e),
             },
             Ok(mut fresh) => {
@@ -72,6 +76,7 @@ impl ConfigHandle {
                         return ReloadReport {
                             applied: Vec::new(),
                             restart_required: Vec::new(),
+                            warnings: Vec::new(),
                             error: Some(anyhow::anyhow!(
                                 "reload refused (webhook.secret): {reason}"
                             )),
@@ -106,6 +111,7 @@ impl ConfigHandle {
                 ReloadReport {
                     applied,
                     restart_required: sorted(restart_required),
+                    warnings,
                     error: None,
                 }
             }
@@ -171,11 +177,11 @@ pub fn current() -> std::sync::Arc<Config> {
 }
 
 /// The daemon-side reload: re-read the file, swap what is safe, re-init
-/// masking and the stream-timeout budgets, and hand back the two lists the
+/// masking and the stream-timeout budgets, and hand back the report the
 /// IPC reply carries. `Ok` means the file was accepted (a no-change reload
-/// gives two empty lists); `Err` is the refusal — the running config is
+/// gives empty lists); `Err` is the refusal — the running config is
 /// untouched and the error carries its path and line.
-pub fn daemon_reload() -> anyhow::Result<(Vec<String>, Vec<String>)> {
+pub fn daemon_reload() -> anyhow::Result<ReloadOutcome> {
     let handle = HANDLE.read().unwrap_or_log().clone().ok_or_else(|| {
         anyhow::anyhow!("no config handle is installed — reload is a daemon-side op")
     })?;
@@ -187,39 +193,68 @@ pub fn daemon_reload() -> anyhow::Result<(Vec<String>, Vec<String>)> {
             // streaming keeps the budgets it started with.
             crate::ai::filter::init_masking(&handle.current().masking.extra_patterns);
             crate::ai::init_stream_timeouts(handle.current().ai.stream_timeouts());
-            Ok((report.applied, report.restart_required))
+            Ok(ReloadOutcome {
+                applied: report.applied,
+                restart_required: report.restart_required,
+                warnings: report.warnings,
+            })
         }
     }
 }
 
-/// Render the reload report: two labelled lists, or `nothing changed`.
-/// Pure, so the wording is unit-testable.
-pub fn format_reload(applied: &[String], restart_required: &[String]) -> String {
-    if applied.is_empty() && restart_required.is_empty() {
-        return "nothing changed".to_string();
-    }
-    let mut lines = Vec::new();
-    if applied.is_empty() {
-        lines.push("applied: (none)".to_string());
+/// The payload of an accepted reload: what was swapped, what still waits for
+/// a restart, and the config report's warnings, in report order.
+#[derive(Debug, Clone)]
+pub struct ReloadOutcome {
+    pub applied: Vec<String>,
+    pub restart_required: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Render the reload report: two labelled lists, or `nothing changed`, then
+/// the config report's warnings when there are any. Pure, so the wording is
+/// unit-testable.
+pub fn format_reload(
+    applied: &[String],
+    restart_required: &[String],
+    warnings: &[String],
+) -> String {
+    let mut out = if applied.is_empty() && restart_required.is_empty() {
+        "nothing changed".to_string()
     } else {
-        lines.push(format!(
-            "applied ({} key{}):",
-            applied.len(),
-            if applied.len() == 1 { "" } else { "s" }
-        ));
-        lines.extend(applied.iter().map(|k| format!("  {k}")));
+        let mut lines = Vec::new();
+        if applied.is_empty() {
+            lines.push("applied: (none)".to_string());
+        } else {
+            lines.push(format!(
+                "applied ({} key{}):",
+                applied.len(),
+                if applied.len() == 1 { "" } else { "s" }
+            ));
+            lines.extend(applied.iter().map(|k| format!("  {k}")));
+        }
+        if restart_required.is_empty() {
+            lines.push("waiting for a restart: (none)".to_string());
+        } else {
+            lines.push(format!(
+                "waiting for a restart ({} key{}):",
+                restart_required.len(),
+                if restart_required.len() == 1 { "" } else { "s" }
+            ));
+            lines.extend(restart_required.iter().map(|k| format!("  {k}")));
+        }
+        lines.join("\n")
+    };
+    if !warnings.is_empty() {
+        out.push_str(&format!("\nwarnings ({}):", warnings.len()));
+        for w in warnings {
+            for (i, line) in w.lines().enumerate() {
+                let _ = i;
+                out.push_str(&format!("\n  {line}"));
+            }
+        }
     }
-    if restart_required.is_empty() {
-        lines.push("waiting for a restart: (none)".to_string());
-    } else {
-        lines.push(format!(
-            "waiting for a restart ({} key{}):",
-            restart_required.len(),
-            if restart_required.len() == 1 { "" } else { "s" }
-        ));
-        lines.extend(restart_required.iter().map(|k| format!("  {k}")));
-    }
-    lines.join("\n")
+    out
 }
 
 #[derive(Debug)]
@@ -228,6 +263,8 @@ pub struct ReloadReport {
     pub applied: Vec<String>,
     /// Dotted keys under a restart-only section that changed on disk.
     pub restart_required: Vec<String>,
+    /// The config report's `Warning` diagnostics, in report order.
+    pub warnings: Vec<String>,
     /// Refusal: the file failed to load; the running config is untouched.
     pub error: Option<anyhow::Error>,
 }
@@ -679,6 +716,97 @@ mod tests {
             super::current().limits.total_tool_calls_per_turn,
             9,
             "uninstalled, current() re-reads the file on every call"
+        );
+    }
+
+    #[test]
+    fn reload_carries_the_reports_warnings() {
+        let _guard = crate::test_home();
+        write_config("[daemon]\ntmux_session = \"x\"\n");
+        let start = Config::load().expect("start config");
+        let handle = std::sync::Arc::new(ConfigHandle::new(start));
+
+        let report = handle.reload();
+
+        assert!(
+            report.error.is_none(),
+            "a warning alone never refuses the reload: {:?}",
+            report.error
+        );
+        assert_eq!(
+            report.warnings.len(),
+            2,
+            "the pricing warning plus the tmux_session warning: {:?}",
+            report.warnings
+        );
+        let tmux = report
+            .warnings
+            .iter()
+            .find(|w| w.contains("tmux_session"))
+            .expect("the tmux_session warning is in the report");
+        assert!(
+            tmux.contains("tmux_session is ignored"),
+            "the warning's Display text appears exactly once: {tmux:?}"
+        );
+        assert!(
+            report.applied.is_empty() && report.restart_required.is_empty(),
+            "no key changed: {:?}",
+            report
+        );
+
+        write_config("[daemon]\ntmux_session = \"y\"\n[limits]\ntotal_tool_calls_per_turn = 3\n");
+        let report = handle.reload();
+        assert!(
+            report.error.is_none(),
+            "the second reload is also accepted: {:?}",
+            report.error
+        );
+        assert!(
+            report
+                .warnings
+                .iter()
+                .filter(|w| w.contains("tmux_session"))
+                .count()
+                == 1,
+            "exactly one tmux_session warning, again: {:?}",
+            report.warnings
+        );
+        assert_eq!(
+            handle.current().limits.total_tool_calls_per_turn,
+            3,
+            "the swap still happens alongside the warnings"
+        );
+    }
+
+    #[test]
+    fn reload_refusal_names_every_error() {
+        let _guard = crate::test_home();
+        write_config("[limits]\ntotal_tool_calls_per_turn = 7\n");
+        let handle = std::sync::Arc::new(ConfigHandle::new(Config::load().expect("start")));
+
+        write_config(
+            "[models.default]\nprovider = \"anthropic\"\nmodel = \"claude\"\n\
+             [[notifications.route]]\nsink = \"command\"\n\
+             [[notifications.route]]\nsink = \"history\"\ncommand = \"echo hi\"\n",
+        );
+        let report = handle.reload();
+
+        let err = report
+            .error
+            .as_ref()
+            .expect("two bad routes refuse the reload");
+        let text = format!("{err:#}");
+        assert!(text.contains("#1"), "the refusal names route #1: {text}");
+        assert!(text.contains("#2"), "the refusal names route #2: {text}");
+        assert!(
+            report.applied.is_empty() && report.restart_required.is_empty(),
+            "nothing is applied from a refused reload: {:?}",
+            report
+        );
+        assert_eq!(
+            handle.current().limits.total_tool_calls_per_turn,
+            7,
+            "the running config survives the refusal"
         );
     }
 }

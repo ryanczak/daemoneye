@@ -652,6 +652,11 @@ pub enum Response {
         /// Keys that changed under a restart-only section and are still held
         /// at their running values until the daemon restarts.
         restart_required: Vec<String>,
+        /// The config report's `Warning` diagnostics, in report order.
+        /// Empty from a daemon that predates M46 01b (`#[serde(default)]`,
+        /// no protocol bump).
+        #[serde(default)]
+        warnings: Vec<String>,
     },
 
     /// Effective limits config + live session counters (response to `QueryLimits`).
