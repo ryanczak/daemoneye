@@ -1,7 +1,7 @@
 # Bug 1 on phase-05a: the refusal omits the agent and catches scheduled scripts, and the red test is not red
 
 **Severity:** major
-**Status:** open
+**Status:** closed
 **Filed:** 2026-12-05
 
 ## What's wrong
@@ -126,10 +126,10 @@ every test. (STANDARDS §3: new code is covered by tests.)
 
 ## Definition of done
 
-- [ ] `grep -rn "agent researcher names sandbox profile nope, which is not configured" src/daemon/executor/`
+- [x] `grep -rn "agent researcher names sandbox profile nope, which is not configured" src/daemon/executor/`
       prints at least one line: a test asserts the exact reason. (Today
       it prints nothing.)
-- [ ] `cargo test --lib -- agent_sandbox_reference_` runs 8 tests, and
+- [x] `cargo test --lib -- agent_sandbox_reference_` runs 8 tests, and
       all pass. (Today it runs 5.) The three new ones:
   - `agent_sandbox_reference_lookup_ignores_the_agent_name`: drives the
     `GhostConfig` → profile step, as above.
@@ -139,13 +139,13 @@ every test. (STANDARDS §3: new code is covered by tests.)
     argv carries `NetworkPlan::None`, and there is no `Err`.
   - `agent_sandbox_reference_create_agent_carries_sandbox`: the
     `create_agent` round trip, as above.
-- [ ] `agent_sandbox_reference_missing_profile_refuses` still asserts that
+- [x] `agent_sandbox_reference_missing_profile_refuses` still asserts that
       the fake runner recorded **no** sbx call.
-- [ ] Mutation evidence in the Update Log: with the profile step changed
+- [x] Mutation evidence in the Update Log: with the profile step changed
       to read `g.agent`, `cargo test --lib -- agent_sandbox_reference_`
       fails. Paste the `test result:` line, then revert.
-- [ ] `grep -c "keyed by agent name" assets/etc/config.toml` prints `0`.
+- [x] `grep -c "keyed by agent name" assets/etc/config.toml` prints `0`.
       (Today it prints `1`.)
-- [ ] `git diff --stat 90a5c516 -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt Cargo.toml docs/architecture.md CLAUDE.md CHANGELOG.md tests/doc_truth.rs`
+- [x] `git diff --stat 90a5c516 -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt Cargo.toml docs/architecture.md CLAUDE.md CHANGELOG.md tests/doc_truth.rs`
       prints nothing.
-- [ ] All four gates pass.
+- [x] All four gates pass.

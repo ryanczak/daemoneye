@@ -1882,3 +1882,39 @@ fn a_static_call_keeps_tool_name_as_its_wire_name() {
     };
     assert_eq!(call.wire_name(), call.tool_name());
 }
+
+#[test]
+fn agent_sandbox_reference_create_agent_carries_sandbox() {
+    let args = json!({
+        "name": "researcher",
+        "description": "d",
+        "prompt": "p",
+        "sandbox": "web",
+    });
+    let Some(AiEvent::Tool(call)) = dispatch_tool_event("id1", "create_agent", &args, None) else {
+        panic!("create_agent dispatches to AiEvent::Tool");
+    };
+    let CallKind::Artifact(ArtifactCall::CreateAgent { sandbox, .. }) = &call.kind else {
+        panic!(
+            "create_agent parses to ArtifactCall::CreateAgent: {:?}",
+            call.kind
+        );
+    };
+    assert_eq!(sandbox.as_deref(), Some("web"));
+    let wire: serde_json::Value =
+        serde_json::from_str(&call.to_tool_call().arguments).expect("wire arguments are JSON");
+    assert_eq!(
+        wire["sandbox"], "web",
+        "the parameter goes back out on the wire"
+    );
+
+    let without = json!({"name": "researcher", "description": "d", "prompt": "p"});
+    let Some(AiEvent::Tool(call)) = dispatch_tool_event("id2", "create_agent", &without, None)
+    else {
+        panic!("create_agent without sandbox dispatches");
+    };
+    let CallKind::Artifact(ArtifactCall::CreateAgent { sandbox, .. }) = &call.kind else {
+        panic!("create_agent parses to ArtifactCall::CreateAgent");
+    };
+    assert_eq!(*sandbox, None, "an omitted sandbox is the default profile");
+}

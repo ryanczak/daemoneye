@@ -1,7 +1,7 @@
 # Phase 05a — agent-sandbox-reference: an agent names its sandbox profile
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 04b2 (done)
 **Estimated diff:** about +250 / −60 lines
@@ -12,6 +12,7 @@
 - 2026-12-05 — todo → in-progress (executor started; task breakdown in the Update Log).
 - 2026-12-05 — in-progress → review (executor complete, `c7ea93b0`).
 - 2026-12-05 — review → in-progress (bounced: [bug-05a-1](bugs/bug-05a-1.md): the refusal omits the agent and catches a scheduled script's dangling `script_profile`, `agent_sandbox_reference_named_like_the_agent_is_not_used` is not red on the parent, the seeded config comment still says "keyed by agent name", no test on the `create_agent` `sandbox` parameter).
+- 2026-12-05 — in-progress → done (escalated: session takeover fixed bug-05a-1).
 
 ## Goal
 
@@ -494,3 +495,58 @@ kill: (-3083576): No such process
   - The seeded `config.toml` comment still states the old rule.
   - No test covers the `create_agent` `sandbox` parameter.
 
+### Update — 2026-12-05 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** the bounce asks for one check moved to the ghost path,
+one message fixed, three tests, mutation evidence and one seeded comment.
+
+### Update — 2026-12-05 (review: takeover, done)
+
+**Executor:** GLM, then Claude (direct). **Verdict:** escalated.
+bug-05a-1 is closed.
+
+- **The check is on the ghost path only.**
+  - The new `ghost_profile(ghost, cfg)` in `ghost_sandbox.rs` turns a
+    run's `GhostConfig` into its profile: `sandbox_profile` when
+    configured, `None` when unset, and otherwise an `Err` naming the
+    agent and the profile.
+  - `ensure_ghost_sandbox` now takes `Option<&GhostConfig>` and calls
+    `ghost_profile` before any sbx call. `ghost_exec_helpers.rs` passes
+    the session's `GhostConfig`.
+  - The shared `ensure_sandbox` no longer checks, so a scheduled job's
+    dangling `script_profile` again runs on the default profile, as its
+    config warning says. Chat is unchanged.
+- **The message** is `sandbox unavailable: agent researcher names sandbox
+  profile nope, which is not configured`.
+  `agent_sandbox_reference_missing_profile_refuses` asserts the exact
+  text, and that no sbx call ran.
+- **The tests reach the lookup.** `named_like_the_agent_is_not_used`,
+  `missing_profile_refuses` and `selects_the_named_profile` now pass a
+  `GhostConfig` through `ensure_ghost_sandbox`, so they exercise the
+  `GhostConfig` → profile step.
+- **New tests:**
+  - `agent_sandbox_reference_lookup_ignores_the_agent_name`;
+  - `agent_sandbox_reference_dangling_script_profile_falls_back`;
+  - `agent_sandbox_reference_create_agent_carries_sandbox`, in
+    `src/ai/tools/dispatch_tests.rs`: dispatch, then wire, with and
+    without the parameter.
+- **`assets/etc/config.toml`:** the `[sandbox.profile]` comment says the
+  profiles are keyed by profile name, and that an agent names its profile
+  with `sandbox = "<name>"`.
+
+Evidence:
+- **Mutation.** With `ghost_profile` reading `g.agent` (when such a
+  profile exists), `cargo test --lib -- agent_sandbox_reference_` →
+  `test result: FAILED. 4 passed; 4 failed`. With the change reverted, it
+  gives `test result: ok. 8 passed; 0 failed`.
+- `grep -rn "agent researcher names sandbox profile nope, which is not configured" src/daemon/executor/`
+  → 1 line.
+- `grep -c "keyed by agent name" assets/etc/config.toml` → `0`.
+- The protected-files diff against `90a5c516` → nothing.
+- **Gates:**
+  - `cargo fmt --all -- --check` exit 0
+  - `cargo build` exit 0
+  - `cargo clippy --all-targets --all-features -- -D warnings` exit 0
+  - `cargo test`: lib `test result: ok. 3590 passed; 0 failed; 10 ignored`,
+    and every integration binary is ok.

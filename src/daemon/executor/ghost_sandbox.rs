@@ -74,14 +74,6 @@ pub async fn ensure_sandbox(
     id: &str,
     profile: Option<&str>,
 ) -> Result<String, String> {
-    if let Some(name) = profile
-        && !cfg.profile.contains_key(name)
-    {
-        return Err(format!(
-            "sandbox unavailable: agent names sandbox profile {name}, \
-                 which is not configured"
-        ));
-    }
     let resolved = crate::daemon::executor::sbx_lifecycle::profile_for(cfg, profile);
     // The profile's location decides the name, and the name decides
     // `--cloud` on every later argv, so it is settled before any sbx call.
@@ -181,14 +173,48 @@ pub async fn ensure_sandbox(
 /// name. The first call runs preflight and creates the sandbox; later calls
 /// in the same daemon return at once. `Err` is an operator-facing reason,
 /// ready to hand to the model, starting `sandbox unavailable:`.
+///
+/// The profile is the one the run's agent names (`ghost_profile`), never one
+/// named like the agent; a dangling reference refuses before any sbx call.
 pub async fn ensure_ghost_sandbox(
     sandboxes: &SandboxState,
     run: &SbxRunner,
     cfg: &crate::config::SandboxConfig,
     session: &str,
-    profile: Option<&str>,
+    ghost: Option<&crate::ipc::GhostConfig>,
 ) -> Result<String, String> {
-    ensure_sandbox(sandboxes, run, cfg, SandboxKind::Ghost, session, profile).await
+    let profile = ghost_profile(ghost, cfg)?;
+    ensure_sandbox(
+        sandboxes,
+        run,
+        cfg,
+        SandboxKind::Ghost,
+        session,
+        profile.as_deref(),
+    )
+    .await
+}
+
+/// The sandbox profile a ghost run uses: the one its agent names with
+/// `sandbox = "<profile>"` (`GhostConfig.sandbox_profile`), or `None` for
+/// the default profile. A name with no `[sandbox.profile.<name>]` is an
+/// `Err` naming the agent and the profile, so the run never falls back to
+/// the default.
+pub fn ghost_profile(
+    ghost: Option<&crate::ipc::GhostConfig>,
+    cfg: &crate::config::SandboxConfig,
+) -> Result<Option<String>, String> {
+    let Some(name) = ghost.and_then(|g| g.sandbox_profile.as_deref()) else {
+        return Ok(None);
+    };
+    if cfg.profile.contains_key(name) {
+        return Ok(Some(name.to_string()));
+    }
+    let agent = ghost.and_then(|g| g.agent.as_deref()).unwrap_or("(none)");
+    Err(format!(
+        "sandbox unavailable: agent {agent} names sandbox profile {name}, \
+         which is not configured"
+    ))
 }
 
 /// Remove `name` from the created set, then tear the sandbox down. The
@@ -704,10 +730,15 @@ mod tests {
             },
         );
 
-        let got =
-            ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, Some("researcher"))
-                .await
-                .expect("the researcher profile is a valid proxy profile");
+        let got = ensure_ghost_sandbox(
+            test_sandboxes(),
+            &runner,
+            &cfg,
+            session,
+            Some(&ghost_naming("researcher")),
+        )
+        .await
+        .expect("the researcher profile is a valid proxy profile");
 
         assert_eq!(got, name);
         let calls = calls.lock().unwrap();
@@ -743,6 +774,42 @@ mod tests {
         );
     }
 
+    /// A ghost run whose agent names `profile` with `sandbox = "…"`.
+    fn ghost_naming(profile: &str) -> crate::ipc::GhostConfig {
+        crate::ipc::GhostConfig {
+            agent: Some("some-agent".to_string()),
+            sandbox_profile: Some(profile.to_string()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn agent_sandbox_reference_lookup_ignores_the_agent_name() {
+        let mut cfg = enabled_sbx();
+        cfg.profile
+            .insert("researcher".to_string(), Default::default());
+        cfg.profile.insert("web".to_string(), Default::default());
+        let named_like = crate::ipc::GhostConfig {
+            agent: Some("researcher".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            ghost_profile(Some(&named_like), &cfg),
+            Ok(None),
+            "a profile named like the agent is not the agent's profile"
+        );
+        let explicit = crate::ipc::GhostConfig {
+            agent: Some("researcher".to_string()),
+            sandbox_profile: Some("web".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            ghost_profile(Some(&explicit), &cfg),
+            Ok(Some("web".to_string()))
+        );
+        assert_eq!(ghost_profile(None, &cfg), Ok(None));
+    }
+
     #[tokio::test]
     async fn agent_sandbox_reference_named_like_the_agent_is_not_used() {
         let (_home, _dir) = crate::test_home();
@@ -766,7 +833,12 @@ mod tests {
         // The ghost's agent is named `researcher`, but `sandbox_profile` is
         // `None`: the explicit reference wins, so the default profile
         // (deny-network) applies.
-        let got = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, None)
+        let ghost = crate::ipc::GhostConfig {
+            agent: Some("researcher".to_string()),
+            sandbox_profile: None,
+            ..Default::default()
+        };
+        let got = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, Some(&ghost))
             .await
             .expect("the default profile always resolves");
 
@@ -795,6 +867,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn agent_sandbox_reference_dangling_script_profile_falls_back() {
+        let (_home, _dir) = crate::test_home();
+        let session = "t-sbxref-4";
+        let name = sbx::sandbox_name(SandboxKind::Ghost, session);
+        let _guard = CreatedSet::from_name(&name);
+        let (runner, calls, canned) = fake();
+        push_ready(&canned);
+        let cfg = enabled_sbx();
+
+        // A scheduled job's `[sandbox] script_profile` names no profile: the
+        // job keeps running on the default profile, as the config warning
+        // says. Only an agent's reference refuses.
+        let got = ensure_sandbox(
+            test_sandboxes(),
+            &runner,
+            &cfg,
+            SandboxKind::Ghost,
+            session,
+            Some("missing"),
+        )
+        .await
+        .expect("a dangling script_profile falls back to the default profile");
+
+        assert_eq!(got, name);
+        let calls = calls.lock().unwrap();
+        assert_eq!(
+            calls.last(),
+            Some(&sbx::create_args(
+                &name,
+                &NetworkPlan::None,
+                &CreateShape::Local {
+                    memory: "1g".to_string(),
+                    cpus: 2.0
+                },
+                "shell",
+                &daemoneye_mixin(),
+                &Default::default(),
+            )),
+            "the default profile's deny-network plan is on the create argv"
+        );
+    }
+
+    #[tokio::test]
     async fn agent_sandbox_reference_missing_profile_refuses() {
         let session = "t-sbxref-2";
         let name = sbx::sandbox_name(SandboxKind::Ghost, session);
@@ -803,17 +918,19 @@ mod tests {
         push_ready(&canned);
         let cfg = enabled_sbx();
 
+        let ghost = crate::ipc::GhostConfig {
+            agent: Some("researcher".to_string()),
+            sandbox_profile: Some("nope".to_string()),
+            ..Default::default()
+        };
         let got =
-            ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, Some("nope")).await;
+            ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, Some(&ghost)).await;
 
         let msg = got.expect_err("a dangling profile reference must refuse");
-        assert!(
-            msg.starts_with("sandbox unavailable:"),
-            "the refusal starts like every other: {msg}"
-        );
-        assert!(
-            msg.contains("nope"),
-            "the refusal names the missing profile: {msg}"
+        assert_eq!(
+            msg,
+            "sandbox unavailable: agent researcher names sandbox profile nope, which is not configured",
+            "the refusal names the agent and the profile"
         );
         assert!(
             calls.lock().unwrap().is_empty(),
@@ -841,9 +958,15 @@ mod tests {
             },
         );
 
-        let got = ensure_ghost_sandbox(test_sandboxes(), &runner, &cfg, session, Some("web"))
-            .await
-            .expect("the web profile is configured");
+        let got = ensure_ghost_sandbox(
+            test_sandboxes(),
+            &runner,
+            &cfg,
+            session,
+            Some(&ghost_naming("web")),
+        )
+        .await
+        .expect("the web profile is configured");
 
         assert_eq!(got, name);
         let calls = calls.lock().unwrap();

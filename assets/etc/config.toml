@@ -279,8 +279,9 @@ prompt = "sre"
 # cpus    = 2.0    # per-sandbox CPUs
 #
 # [sandbox.profile]
-# Per-profile policy, keyed by agent name (a ghost's sandbox uses its agent's
-# profile; chat uses the default: network "none").
+# Per-profile policy, keyed by profile name. A ghost's sandbox uses the profile
+# its agent names with `sandbox = "<name>"` in agents/<agent>/config.toml (none:
+# the default, network "none"); chat uses the default.
 # [sandbox.profile.researcher]
 # network      = "none"     # "none" (default: no egress), "proxy" (the global
 #                           # sbx network policy), or a table:

@@ -10,12 +10,15 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 05a, agent-sandbox-reference
-([`phase-05a-agent-sandbox-reference.md`](milestones/M46-config/phase-05a-agent-sandbox-reference.md)),
-todo. Phase 05 is split: 05a the agent → profile reference, 05b the
-workspace check.
+**Active phase:** none drafted. Next is 05b, workspace-check.
 
 M46 history:
+Phase 05a, agent-sandbox-reference, is done (one bounce,
+[bug-05a-1](milestones/M46-config/bugs/bug-05a-1.md), fixed by architect
+takeover): an agent names its profile with `sandbox = "<profile>"`; none
+is the default profile, a dangling one refuses the ghost before any sbx
+call, and `create_agent` takes `sandbox`
+([`phase-05a-agent-sandbox-reference.md`](milestones/M46-config/phase-05a-agent-sandbox-reference.md)).
 Phase 04b2, model-providers, is done (one hard_fail repaired and resumed,
 one bounce, [bug-04b2-1](milestones/M46-config/bugs/bug-04b2-1.md), fixed
 by architect takeover): `provider` is a `ModelProvider` enum, bare word or

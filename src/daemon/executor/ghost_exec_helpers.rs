@@ -266,10 +266,10 @@ where
     C: crate::daemon::executor::client::ToolClient,
 {
     let sid = session_id.unwrap_or_default().to_string();
-    let profile = with_sessions(sessions, |store| {
+    let ghost = with_sessions(sessions, |store| {
         store
             .get(sid.as_str())
-            .and_then(|e| e.ghost_config().and_then(|g| g.sandbox_profile.clone()))
+            .and_then(|e| e.ghost_config().cloned())
     });
     let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
     let run = crate::shell::real_runner(program);
@@ -278,7 +278,7 @@ where
         &run,
         sandbox_cfg,
         &sid,
-        profile.as_deref(),
+        ghost.as_ref(),
     )
     .await
     {
