@@ -1,7 +1,7 @@
 # Phase 03b1 — config-durations: a duration is a typed value, and its key drops `_secs`
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress (bounced 2026-12-05: [bug-03b1-1](bugs/bug-03b1-1.md))
 **Drafted:** 2026-12-05
 **Depends on:** 03a (done)
 **Estimated diff:** about +400 / −150 lines
@@ -182,6 +182,21 @@ weakened.
   prints nothing. Run it once.
 - `git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt Cargo.toml docs/architecture.md`
   prints nothing. Run it once.
+- **bug-03b1-1 (bounce, 2026-12-05).** A sub-day `shells.log_retention`
+  must not turn into "keep forever"; see [bugs/bug-03b1-1.md](bugs/bug-03b1-1.md).
+  - `grep -n "86_400) as u32" src/daemon/startup_tasks.rs` prints nothing.
+    It prints 1 line today. Run it once.
+  - `cargo test --lib -- shell_log_retention_` runs at least 2 tests, all
+    passing: `shell_log_retention_under_a_day_sweeps` and
+    `shell_log_retention_keeps_partial_days`. Both go through the function the
+    hourly tick calls. It runs 0 today. Run it once.
+  - `grep -nE "Default: (300|60|3600) seconds|Days to keep" src/config/shells.rs`
+    prints nothing. It prints 4 lines today. Run it once.
+  - `duration_in_toml_is_a_string_with_a_unit` checks through
+    `check_config_text` that there is exactly one `Error`, at path
+    `shells.idle_reap`.
+  - The bounce may touch `src/daemon/utils/mod.rs` and
+    `src/daemon/utils/sweep_tests.rs`, in addition to the closed file list.
 - **Closed file list:**
   - `src/config/units.rs` (new), `mod.rs`, `shells.rs`, `models.rs`,
     `mcp.rs` and `load.rs`;
@@ -469,3 +484,25 @@ kill: (-2133062): No such process
 **Commit:** 062940f5125f5000253ddd73e3860434e1c9023a
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-05 (bounced)
+
+Bounced with [bug-03b1-1](bugs/bug-03b1-1.md) (major). The hourly tick passes
+`log_retention.get().as_secs() / 86_400` to `sweep_shell_logs`, which reads a
+day count of `0` as "keep forever". As a result, `log_retention = "12h"` keeps
+shell logs forever, and `"36h"` sweeps them after 24 h. Minor items on the same
+bug:
+- the stale doc comments on the `[shells]` fields;
+- `duration_in_toml_is_a_string_with_a_unit` does not check the Error count
+  or path.
+
+Everything else passed review:
+- the four gates;
+- the original acceptance criteria;
+- the rename table: each old key gives exactly one Error, checked end to end
+  with `daemoneye doctor` against a temp HOME;
+- the parser edge cases;
+- `doc_truth`, which is an exact-name rename, since `known` is a set of field
+  names;
+- the `mcp_client` fixtures, which are renames only;
+- the docs follow-ups.
