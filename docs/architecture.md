@@ -676,5 +676,8 @@ retrospective.
 M34 (function caps) was withdrawn by the PE on 2026-10-31.
 
 **Next:**
-- **Knowledge (M46).**
+- **Configuration management (M46).** Strict, structural config
+  with one diagnostics report, a generated schema and a `daemoneye config`
+  command (`docs/design/m46-config.md`; PE, 2026-12-04).
+- **Knowledge (M47).**
 - **DaemonEye as an MCP server** is a later milestone (M44 decision 2).

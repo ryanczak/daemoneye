@@ -1,16 +1,18 @@
-# NEXT
-
-**Active milestone:** none. M46 Knowledge is next (not yet scoped), then
-DaemonEye as an MCP server; the PE starts it.
+**Active milestone:** M46 Configuration management
+([`README.md`](milestones/M46-config/README.md)), release 2.18.0, scoped
+2026-12-04 (design: [`m46-config.md`](../design/m46-config.md)). Knowledge
+is M47, then DaemonEye as an MCP server.
 M45 sbx support
 ([`README.md`](milestones/M45-sbx/README.md)) closed 2026-12-04 as
-`2.17.0`; push pending the PE's go-ahead.
+`2.17.0`, pushed 2026-12-04.
 M44 MCP client
 ([`README.md`](milestones/M44-mcp-client/README.md)) closed 2026-12-02 as
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none.
+**Active phase:** 01a, config-diagnostics
+([`phase-01a-config-diagnostics.md`](milestones/M46-config/phase-01a-config-diagnostics.md)),
+todo.
 
 M45 history:
 Phase 06, sbx-docs-live, is done. The user docs match the sbx build and
