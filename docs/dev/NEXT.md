@@ -10,11 +10,16 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 03a, config-enums
-([`phase-03a-config-enums.md`](milestones/M46-config/phase-03a-config-enums.md)),
-todo.
+**Active phase:** 03b1, config-durations
+([`phase-03b1-config-durations.md`](milestones/M46-config/phase-03b1-config-durations.md)),
+todo. (Design phase 03b is split: 03b1 the duration type and nine keys,
+03b2 the rest.)
 
 M46 history:
+Phase 03a, config-enums, is done (approved after one refined
+re-dispatch): `chat.glyphs`, `context.environment` and `cloud_size` are
+enums, and a bad value is an `Error` at its key path
+([`phase-03a-config-enums.md`](milestones/M46-config/phase-03a-config-enums.md)).
 Phase 02b, config-retire, is done (one bounce,
 [bug-02b-1](milestones/M46-config/bugs/bug-02b-1.md), fixed by architect
 takeover): `[execution]` and `[daemon] tmux_session` are removed keys,
