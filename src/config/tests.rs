@@ -899,58 +899,7 @@ fn sandbox_warnings_list_profiles_in_name_order() {
     assert!(warnings[1].contains("profile.zeta"), "got {warnings:#?}");
 }
 
-// ── ExecutionConfig and ShellsConfig (M20 phase-01) ─────────────────────
-
-#[test]
-fn execution_backend_defaults_to_pty() {
-    let exec = ExecutionConfig::default();
-    assert_eq!(exec.backend, "pty");
-}
-
-/// A config written before phase 05 still says `backend = "tmux"`. It
-/// must load, keep the value for the startup warning, and validate
-/// without panicking. Nothing reads the value for routing any more:
-/// every command takes the PTY substrate.
-#[test]
-fn old_tmux_backend_config_still_loads() {
-    let old: Config = toml::from_str("[execution]\nbackend = \"tmux\"\n")
-        .expect("an old tmux-backend config must still parse");
-    assert_eq!(old.execution.backend, "tmux");
-    assert_eq!(
-        old.execution.diagnostics("config.toml").len(),
-        1,
-        "the retired backend warns"
-    );
-    let src = include_str!("../daemon/executor/mod.rs");
-    assert!(
-        !src.contains("execution.backend"),
-        "the executor must not branch on the backend value"
-    );
-}
-
-#[test]
-fn execution_config_parses_from_toml() {
-    let with_pty: Config = toml::from_str("[execution]\nbackend = \"pty\"\n").unwrap();
-    assert_eq!(with_pty.execution.backend, "pty");
-
-    let empty: Config = toml::from_str("").unwrap();
-    assert_eq!(empty.execution.backend, "pty");
-}
-
-#[test]
-fn execution_diagnostics_do_not_panic() {
-    for backend in ["tmux", "pty", "nonsense"] {
-        let diagnostics = ExecutionConfig {
-            backend: backend.to_string(),
-        }
-        .diagnostics("config.toml");
-        assert_eq!(
-            diagnostics.is_empty(),
-            backend == "pty",
-            "{backend}: {diagnostics:?}"
-        );
-    }
-}
+// ── ShellsConfig (M20 phase-01) ─────────────────────────────────────────
 
 #[test]
 fn shells_config_defaults_to_40_by_120() {
@@ -1848,66 +1797,6 @@ fn model_entry_and_webhook_debug_hide_their_secrets() {
     assert!(
         !model_text.contains("<redacted>"),
         "an empty api key shows as \"\", not the placeholder: {model_text}"
-    );
-}
-
-#[test]
-fn tmux_session_warning_warns_on_some_and_stays_silent_on_none() {
-    let mut cfg = DaemonConfig::default();
-    assert_eq!(
-        tmux_session_warning(&cfg),
-        None,
-        "no configured tmux_session means no warning"
-    );
-
-    cfg.tmux_session = Some("leftover".to_string());
-    assert_eq!(
-        tmux_session_warning(&cfg),
-        Some(
-            "[daemon] tmux_session is ignored: the daemon no longer observes tmux. \
-             Delete the line."
-                .to_string()
-        ),
-        "a configured tmux_session yields exactly one warning message"
-    );
-
-    cfg.tmux_session = Some(String::new());
-    assert!(
-        tmux_session_warning(&cfg).is_some(),
-        "even an empty configured value warns — the line itself is the problem"
-    );
-
-    let diagnostics = cfg.diagnostics("config.toml");
-    assert_eq!(diagnostics.len(), 1, "the same warning as a diagnostic");
-    assert_eq!(diagnostics[0].path.to_string(), "daemon.tmux_session");
-    assert_eq!(diagnostics[0].severity, Severity::Warning);
-    assert!(
-        DaemonConfig::default()
-            .diagnostics("config.toml")
-            .is_empty()
-    );
-}
-
-#[test]
-fn daemon_config_defaults_to_no_tmux_session() {
-    let cfg = DaemonConfig::default();
-    assert_eq!(
-        cfg.tmux_session, None,
-        "the default DaemonConfig must not name a tmux session"
-    );
-}
-
-#[test]
-fn daemon_config_loads_a_configured_tmux_session_as_ignored() {
-    let cfg: Config = toml::from_str("[daemon]\ntmux_session = \"x\"").expect("parse config");
-    assert_eq!(
-        cfg.daemon.tmux_session.as_deref(),
-        Some("x"),
-        "the deprecated key must still load without error"
-    );
-    assert!(
-        tmux_session_warning(&cfg.daemon).is_some(),
-        "a loaded tmux_session produces the warning"
     );
 }
 

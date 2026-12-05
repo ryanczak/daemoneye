@@ -52,8 +52,6 @@ pub struct Config {
     #[serde(default)]
     pub sandbox: SandboxConfig,
     #[serde(default)]
-    pub execution: ExecutionConfig,
-    #[serde(default)]
     pub shells: ShellsConfig,
     /// Daily spend cap. Default: off (`0.0`).
     #[serde(default)]
@@ -86,7 +84,6 @@ impl Default for Config {
             logging: LoggingConfig::default(),
             retention: RetentionConfig::default(),
             sandbox: SandboxConfig::default(),
-            execution: ExecutionConfig::default(),
             shells: ShellsConfig::default(),
             budget: BudgetConfig::default(),
             chat: ChatConfig::default(),
@@ -503,38 +500,7 @@ impl Default for ApprovalsConfig {
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct DaemonConfig {
-    /// Deprecated and ignored: the daemon no longer observes tmux. Kept for
-    /// one release so existing `config.toml` files still load; a set value
-    /// logs one warning.
-    #[serde(default)]
-    pub tmux_session: Option<String>,
-}
-
-impl DaemonConfig {
-    /// The diagnostic form of [`tmux_session_warning`]: one `Warning` naming
-    /// `daemon.tmux_session` when the ignored key is set.
-    pub fn diagnostics(&self, file: &str) -> Vec<super::diagnostic::Diagnostic> {
-        use super::diagnostic::{Diagnostic, KeyPath, Severity};
-        match tmux_session_warning(self) {
-            None => Vec::new(),
-            Some(message) => vec![Diagnostic::new(
-                Severity::Warning,
-                KeyPath::new().key("daemon").key("tmux_session"),
-                file,
-                message,
-            )],
-        }
-    }
-}
-
-/// The one-line warning for a configured `[daemon] tmux_session`, or `None`
-/// when nothing is configured. Pure, so a test can assert on it.
-pub fn tmux_session_warning(config: &DaemonConfig) -> Option<String> {
-    config.tmux_session.as_ref().map(|_| {
-        "[daemon] tmux_session is ignored: the daemon no longer observes tmux. \
-         Delete the line."
-            .to_string()
-    })
+    // no keys
 }
 
 /// Daemon-wide limits for autonomous Ghost Shells.

@@ -484,23 +484,22 @@ mod tests {
     #[test]
     fn startup_config_reports_each_warning() {
         let (_guard, _home) = crate::test_home();
-        let text = "[daemon]\ntmux_session = \"x\"\n\n\
-                    [models.default]\nprovider = \"anthropic\"\nmodel = \"m\"\n";
+        let text = "[models.default]\nprovider = \"anthropic\"\nmodel = \"m\"\n";
         let path = crate::config::etc_dir().join("config.toml");
         std::fs::write(&path, text).expect("write config.toml");
         let expected: Vec<String> = crate::config::check_config_text(&path, text)
             .warnings()
             .map(|d| d.to_string())
             .collect();
-        let tmux = expected
+        let pricing = expected
             .iter()
-            .find(|w| w.contains("daemon.tmux_session"))
-            .expect("the fixture warns on tmux_session");
+            .find(|w| w.contains("pricing"))
+            .expect("the fixture warns on the model's pricing");
 
         let (loaded, warnings) = startup_config();
         assert!(loaded.is_ok(), "a warning never refuses the start");
         assert_eq!(
-            warnings.iter().filter(|w| *w == tmux).count(),
+            warnings.iter().filter(|w| *w == pricing).count(),
             1,
             "the start path logs the warning exactly once: {warnings:?}"
         );

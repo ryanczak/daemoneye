@@ -1,7 +1,7 @@
 # Phase 02b — config-retire: `[execution]` and `[daemon] tmux_session` are removed keys
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-05
 **Depends on:** 02a (done)
 **Estimated diff:** about +120 / −250 lines
@@ -206,3 +206,135 @@ In `src/config/load.rs`'s existing `#[cfg(test)] mod check_tests`:
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-05 11:30 (started)
+
+Work has begun: status flipped to in-progress (here and in the milestone
+README's phase table).
+
+Task list:
+
+1. Add the two removed-key diagnostics to `removed_key_diagnostics`
+   (`src/config/load.rs`), one for the whole `[execution]` table, one for
+   `[daemon] tmux_session`, plus the two named tests
+   (`execution_table_is_a_removed_key`,
+   `tmux_session_is_a_removed_key`). Verify the whole-table duplicate
+   drop works via `removed_key_covers`.
+2. Delete the code: `ExecutionConfig` and its `diagnostics`
+   (`sandbox.rs`); `Config.execution` and its default (`types.rs`);
+   `DaemonConfig.tmux_session`, `DaemonConfig::diagnostics` and
+   `tmux_session_warning` (`types.rs`); the `check_config_text` call
+   sites (`load.rs`).
+3. `cargo build` and follow every error the compiler names.
+4. `handle.rs`: drop `"execution"` from `RESTART_ONLY_SECTIONS`,
+   `section_json`, `ALL_SECTIONS` and the reload copy.
+5. Tests: delete the removed-code tests, switch the two warning-source
+   tests to the unknown-pricing warning, name every deletion in the
+   Update Log.
+6. Docs: `assets/etc/config.toml`,
+   `assets/memory/knowledge/config-reference.md`, `README.md`,
+   `CLAUDE.md`, `docs/REQUIREMENTS.md`.
+7. Gates, acceptance-criterion greps, end-to-end evidence entry, fmt,
+   commit.
+
+### Update — 2026-12-05 04:05 (end-to-end verification)
+
+Each acceptance-criterion command, run once on the final tree. The two
+`2 tests` runs are the phase's named tests — they ran 0 before this phase.
+
+`cargo test --lib -- execution_table_is_a_removed_key tmux_session_is_a_removed_key`:
+
+```
+running 2 tests
+test config::load::check_tests::tmux_session_is_a_removed_key ... ok
+test config::load::check_tests::execution_table_is_a_removed_key ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 3541 filtered out; finished in 0.00s
+```
+
+`grep -rnE "ExecutionConfig|tmux_session_warning|\.execution\b" src` — no
+output (exit 1).
+
+`grep -n "tmux_session" src/config/types.rs` — no output (exit 1).
+
+`grep -c '"execution"' src/config/handle.rs` → `0`.
+
+`grep -nE "^## .\[execution\]|daemon\.tmux_session"
+assets/memory/knowledge/config-reference.md` — no output (exit 1).
+
+`git diff --stat -- docs/architecture.md tests/hygiene_allowlist.txt
+tests/layering_allowlist.txt Cargo.toml` — no output.
+
+`cargo test --test doc_truth`:
+
+```
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+```
+
+The four gates:
+
+```
+cargo fmt --all -- --check   (exit 0)
+cargo build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.89s
+cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 31.15s
+cargo test
+test result: ok. 3533 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 150.66s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.65s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.51s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.05s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.94s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Positive control for the removed-key check being live: the two named tests
+seed a known-bad file (one with `[execution]`, one with
+`[daemon] tmux_session`) beside a valid `[models.default]` and assert
+exactly one `Error` diagnostic each, plus the `RemovedKeysError` refusal —
+an empty or pass-through check would report zero diagnostics and a clean
+load.
+
+Grep proving the pinned literals landed:
+`grep -rn "removed in 2.18.0" src/config/load.rs` finds the two
+diagnostics (lines 297 and 311) and their test assertions (879, 903).
+
+### Update — 2026-12-05 04:05 (progress)
+
+Notes beyond the task list:
+
+- The whole-table duplicate drop works as designed. `removed_key_covers`
+  compares full paths, so the loader's `execution` diagnostic and serde's
+  unknown-field error (empty-path unknown table) both collapse to the one
+  removed-key diagnostic; the two named tests assert exactly one hit.
+- `DaemonConfig` keeps its empty struct (`#[serde(deny_unknown_fields)]`)
+  rather than being deleted: `Config.daemon` is still a restart-only
+  section and the doc-truth gates derive sections from the struct. It
+  gained a `// no keys` filler so `rustfmt` keeps the braces expanded
+  (an empty `pub struct DaemonConfig {}` is reformatted onto one line,
+  which breaks `tests/doc_truth.rs`'s `struct_body` brace matcher).
+- The seeded template and README keep a commented `[daemon]` (and its
+  `[ghost]` ceilings) heading so the config-template gate still finds
+  every field; the `[execution]` block and `tmux_session` line are gone.
+- Tests deleted: `execution_backend_defaults_to_pty`,
+  `old_tmux_backend_config_still_loads`,
+  `execution_config_parses_from_toml`, `execution_diagnostics_do_not_panic`
+  (all in `src/config/tests.rs`); `tmux_session_warning_warns_on_some_and_stays_silent_on_none`,
+  `daemon_config_defaults_to_no_tmux_session`,
+  `daemon_config_loads_a_configured_tmux_session_as_ignored`
+  (all in `src/config/tests.rs`).
+- Tests switched to the unknown-pricing warning (as the spec's recipe):
+  `reload_carries_the_reports_warnings` (`src/config/handle.rs`) and
+  `startup_config_reports_each_warning` (`src/daemon/startup.rs`). Their
+  exactly-once assertions are kept.
+- Sample-text `tmux_session` strings in `ipc_tests.rs`,
+  `doctor_config.rs`, `cli/commands/reload.rs` and `diagnostic.rs` are
+  untouched, per the spec.

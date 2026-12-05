@@ -289,6 +289,30 @@ fn removed_key_diagnostics(table: &toml::Table, path: &std::path::Path) -> Vec<D
             ));
         }
     }
+    if table.get("execution").is_some() {
+        out.push(Diagnostic::new(
+            Severity::Error,
+            KeyPath::new().key("execution"),
+            &file,
+            "[execution] was removed in 2.18.0. Commands always run in the \
+             daemon's PTY shells; delete the table."
+                .to_string(),
+        ));
+    }
+    if table
+        .get("daemon")
+        .and_then(|d| d.get("tmux_session"))
+        .is_some()
+    {
+        out.push(Diagnostic::new(
+            Severity::Error,
+            KeyPath::new().key("daemon").key("tmux_session"),
+            &file,
+            "[daemon] tmux_session was removed in 2.18.0. The daemon no longer \
+             observes tmux; delete the line."
+                .to_string(),
+        ));
+    }
     out
 }
 
@@ -355,18 +379,11 @@ pub fn check_config_text(path: &std::path::Path, text: &str) -> ConfigCheck {
         }
         diagnostics.extend(limits_diagnostics(&cfg.limits, &file, text));
         diagnostics.extend(
-            cfg.execution
-                .diagnostics(&file)
-                .into_iter()
-                .map(|d| at_path(d, text)),
-        );
-        diagnostics.extend(
             cfg.chat
                 .diagnostics(&file)
                 .into_iter()
                 .map(|d| at_path(d, text)),
         );
-        diagnostics.extend(daemon_diagnostics(&cfg.daemon, &file, text));
         diagnostics.extend(route_diagnostics(cfg, &file, text));
     }
 
@@ -517,15 +534,6 @@ fn at_path(d: Diagnostic, text: &str) -> Diagnostic {
 /// Every `[limits] per_tool` diagnostic for an approval-gated tool.
 fn limits_diagnostics(limits: &LimitsConfig, file: &str, text: &str) -> Vec<Diagnostic> {
     limits
-        .diagnostics(file)
-        .into_iter()
-        .map(|d| at_path(d, text))
-        .collect()
-}
-
-/// The `[daemon] tmux_session` diagnostic, located in the file.
-fn daemon_diagnostics(daemon: &DaemonConfig, file: &str, text: &str) -> Vec<Diagnostic> {
-    daemon
         .diagnostics(file)
         .into_iter()
         .map(|d| at_path(d, text))
@@ -848,6 +856,54 @@ mod check_tests {
         for d in &removed {
             assert_eq!(d.severity, super::Severity::Error);
         }
+        let err = super::parse_config_text(std::path::Path::new("config.toml"), &text)
+            .expect_err("a removed key refuses the load");
+        assert!(
+            err.downcast_ref::<super::RemovedKeysError>().is_some(),
+            "still the typed removed-keys error: {err:#}"
+        );
+    }
+
+    #[test]
+    fn execution_table_is_a_removed_key() {
+        let text = "[execution]\nbackend = \"pty\"\n\n".to_string() + base_model();
+        let out = check(&text);
+        let hits: Vec<_> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.path.to_string() == "execution")
+            .collect();
+        assert_eq!(hits.len(), 1, "{:?}", out.diagnostics);
+        assert_eq!(hits[0].severity, super::Severity::Error);
+        assert!(
+            hits[0].message.contains("removed in 2.18.0"),
+            "{:?}",
+            hits[0].message
+        );
+        let err = super::parse_config_text(std::path::Path::new("config.toml"), &text)
+            .expect_err("a removed key refuses the load");
+        assert!(
+            err.downcast_ref::<super::RemovedKeysError>().is_some(),
+            "still the typed removed-keys error: {err:#}"
+        );
+    }
+
+    #[test]
+    fn tmux_session_is_a_removed_key() {
+        let text = "[daemon]\ntmux_session = \"x\"\n\n".to_string() + base_model();
+        let out = check(&text);
+        let hits: Vec<_> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.path.to_string() == "daemon.tmux_session")
+            .collect();
+        assert_eq!(hits.len(), 1, "{:?}", out.diagnostics);
+        assert_eq!(hits[0].severity, super::Severity::Error);
+        assert!(
+            hits[0].message.contains("removed in 2.18.0"),
+            "{:?}",
+            hits[0].message
+        );
         let err = super::parse_config_text(std::path::Path::new("config.toml"), &text)
             .expect_err("a removed key refuses the load");
         assert!(

@@ -21,8 +21,8 @@ wait for a restart. A hand edit of the file lands at `daemoneye reload` (or a
 restart). Secrets — `models.<name>.api_key`, `webhook.secret` — show masked in
 every read; they are never echoed back.
 
-A key under a restart-only section (`daemon`, `webhook`, `sandbox`,
-`execution`) keeps its running value across a reload and needs a daemon
+A key under a restart-only section (`daemon`, `webhook`, `sandbox`)
+keeps its running value across a reload and needs a daemon
 restart to land. Everything else swaps into the running config on reload.
 
 ## `[ai]`
@@ -154,9 +154,7 @@ min_severity = "warning"
 
 ## `[daemon]`
 
-| Key | Type | Range | Default | Takes effect |
-|---|---|---|---|---|
-| `daemon.tmux_session` | string | any | unset — **ignored** (deprecated in 2.14: the daemon no longer observes tmux; a set value logs a warning) | restart |
+No keys. Daemon behaviour is configured in the other sections.
 
 ## `[digest]`
 
@@ -251,12 +249,6 @@ holding one refuses to load.
 | `sandbox.profile.<name>.ttl` | string | one or more digits-unit groups, `h`/`m`/`s` units case-insensitive: `30m`, `2h`, `1h30m` | `1h` | restart |
 | `sandbox.profile.<name>.cloud_size` | string | `micro` / `small` / `medium` / `large` / `xl` (1/2g, 2/4g, 4/8g, 8/16g, 16/32g) | `small` | restart |
 | `sandbox.script_profile` | string | a `[sandbox.profile.<name>]` name; scheduled script jobs' sandbox profile (a `location = "cloud"` one runs them in cloud) | unset (default local profile) | restart |
-
-## `[execution]`
-
-| Key | Type | Range | Default | Takes effect |
-|---|---|---|---|---|
-| `execution.backend` | string | `pty` (only) | `pty` | restart |
 
 ## `[shells]`
 

@@ -101,7 +101,6 @@ impl ConfigHandle {
                 fresh.webhook = old.webhook.clone();
                 fresh.webhook.secret = fresh_secret;
                 fresh.sandbox = old.sandbox.clone();
-                fresh.execution = old.execution.clone();
 
                 let applied = dotted_diff_map(&old, &fresh);
                 {
@@ -269,8 +268,8 @@ pub struct ReloadReport {
 }
 
 /// The sections a reload refuses to swap live: binding, sandbox creation and
-/// the execution substrate all latch at startup.
-const RESTART_ONLY_SECTIONS: [&str; 4] = ["daemon", "webhook", "sandbox", "execution"];
+/// the shells substrate all latch at startup.
+const RESTART_ONLY_SECTIONS: [&str; 3] = ["daemon", "webhook", "sandbox"];
 
 /// Serialize one top-level section to JSON so two `Config`s can be compared
 /// section by section. `name` is a `[models.*]`-free top-level key.
@@ -294,7 +293,6 @@ fn section_json(cfg: &Config, name: &str) -> Option<serde_json::Value> {
         "logging" => serde_json::to_value(&cfg.logging),
         "retention" => serde_json::to_value(&cfg.retention),
         "sandbox" => serde_json::to_value(&cfg.sandbox),
-        "execution" => serde_json::to_value(&cfg.execution),
         "shells" => serde_json::to_value(&cfg.shells),
         "budget" => serde_json::to_value(&cfg.budget),
         "chat" => serde_json::to_value(&cfg.chat),
@@ -341,7 +339,6 @@ const ALL_SECTIONS: &[&str] = &[
     "logging",
     "retention",
     "sandbox",
-    "execution",
     "shells",
     "budget",
     "chat",
@@ -721,7 +718,7 @@ mod tests {
     #[test]
     fn reload_carries_the_reports_warnings() {
         let _guard = crate::test_home();
-        write_config("[daemon]\ntmux_session = \"x\"\n");
+        write_config("[models.default]\nprovider = \"anthropic\"\nmodel = \"m\"\n");
         let start = Config::load().expect("start config");
         let handle = std::sync::Arc::new(ConfigHandle::new(start));
 
@@ -734,18 +731,18 @@ mod tests {
         );
         assert_eq!(
             report.warnings.len(),
-            2,
-            "the pricing warning plus the tmux_session warning: {:?}",
+            1,
+            "the pricing warning: {:?}",
             report.warnings
         );
-        let tmux = report
+        let pricing = report
             .warnings
             .iter()
-            .find(|w| w.contains("tmux_session"))
-            .expect("the tmux_session warning is in the report");
+            .find(|w| w.contains("pricing"))
+            .expect("the pricing warning is in the report");
         assert!(
-            tmux.contains("tmux_session is ignored"),
-            "the warning's Display text appears exactly once: {tmux:?}"
+            !pricing.is_empty(),
+            "the warning's Display text appears exactly once: {pricing:?}"
         );
         assert!(
             report.applied.is_empty() && report.restart_required.is_empty(),
@@ -753,7 +750,10 @@ mod tests {
             report
         );
 
-        write_config("[daemon]\ntmux_session = \"y\"\n[limits]\ntotal_tool_calls_per_turn = 3\n");
+        write_config(
+            "[models.default]\nprovider = \"anthropic\"\nmodel = \"m2\"\n\
+             [limits]\ntotal_tool_calls_per_turn = 3\n",
+        );
         let report = handle.reload();
         assert!(
             report.error.is_none(),
@@ -764,10 +764,10 @@ mod tests {
             report
                 .warnings
                 .iter()
-                .filter(|w| w.contains("tmux_session"))
+                .filter(|w| w.contains("pricing"))
                 .count()
                 == 1,
-            "exactly one tmux_session warning, again: {:?}",
+            "exactly one pricing warning, again: {:?}",
             report.warnings
         );
         assert_eq!(

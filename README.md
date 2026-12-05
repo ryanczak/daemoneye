@@ -25,7 +25,7 @@ DaemonEye 1.x drove your tmux panes. 2.0 runs its own shells, reaches remote hos
 - **`daemoneye doctor`.** Prints one line per readiness check: config, API key, shell, daemon, sandbox, hosts, MCP servers, tmux, and the sudo scripts `install-sudoers` installed, which it warns about when a copy no longer matches its source.
 
 **Upgrading from 1.x.**
-- `[execution] backend = "tmux"` still loads, with a startup warning, and commands run in PTY shells.
+- `[execution]` was removed in 2.18.0. Commands always run in the daemon's PTY shells; delete the table.
 - A scheduled job with the retired `Command` action is refused with a logged reason. Recreate it as a script job.
 
 ---
@@ -334,7 +334,7 @@ tmux is never required, and the daemon never runs it. When you run `daemoneye ch
 - **A client that fits its pane.** The chat sizes itself to its pane (and waits out the resize when a split opens it), and upgrades to truecolor when tmux reports the client supports it.
 - **Program status passes through.** While the chat runs it sets `allow-passthrough` on its own pane so its OSC 7501 status reaches the outer terminal, and restores the option on exit.
 - **Copy.** In the transcript viewer, `y` loads the focused block into a tmux buffer.
-- **No pane context since 2.14.** Before 2.14 the daemon polled your tmux session every 2 s and showed the model your panes (`/pane`, the pane map). The model now sees the daemon's own shells, inside tmux or not; `[daemon] tmux_session` and `daemon --session` load, warn, and are ignored.
+- **No pane context since 2.14.** Before 2.14 the daemon polled your tmux session every 2 s and showed the model your panes (`/pane`, the pane map). The model now sees the daemon's own shells, inside tmux or not.
 - **A chat key binding.** `daemoneye setup` prints one you can add to `~/.tmux.conf`:
 
   ```sh
@@ -756,7 +756,7 @@ View logs with `daemoneye logs` (tails `~/.daemoneye/var/log/daemon.log`) or thr
 
 ## Configuration
 
-DaemonEye stores its configuration in `~/.daemoneye/etc/config.toml`. The file is created automatically on first launch with default values. Every key below also appears — commented, with its default — in the seeded template (`assets/etc/config.toml`); a test gate keeps that template in sync with the config structs, so the file on disk is always a complete reference. A hand edit to the file takes effect when the daemon next reloads it (`daemoneye reload`) or restarts — not at the next request; a few sections (`[daemon]`, `[sandbox]`, `[execution]`) always wait for a restart, as does `[webhook]` except `webhook.secret`, which a reload rotates.
+DaemonEye stores its configuration in `~/.daemoneye/etc/config.toml`. The file is created automatically on first launch with default values. Every key below also appears — commented, with its default — in the seeded template (`assets/etc/config.toml`); a test gate keeps that template in sync with the config structs, so the file on disk is always a complete reference. A hand edit to the file takes effect when the daemon next reloads it (`daemoneye reload`) or restarts — not at the next request; a few sections (`[daemon]`, `[sandbox]`) always wait for a restart, as does `[webhook]` except `webhook.secret`, which a reload rotates.
 
 ### Full example
 
@@ -842,7 +842,7 @@ model    = "claude-sonnet-4-6"
 # mailbox_retention_days  = 7   # delete agents/*/mailbox/*.json older than this (0 = keep forever)
 
 # [daemon]
-# tmux_session = "x"          # ignored (deprecated): the daemon no longer observes tmux — delete the line
+# (no keys — daemon behaviour is configured in the other sections)
 
 # [webhook]
 # enabled = false
@@ -1132,19 +1132,9 @@ Periodic sweeps for the two artifact directories that otherwise grow without bou
 | `pane_log_retention_days` | integer | `7` | Delete captured pane logs (`var/log/panes/*.log`, legacy logs from 1.x background jobs; 2.0 writes none) older than this many days. `0` = keep forever. |
 | `mailbox_retention_days` | integer | `7` | Delete agent mailbox results (`agents/<name>/mailbox/*.json`) older than this many days. `0` = keep forever. |
 
-### `[execution]` section
-
-Selects the substrate `run_terminal_command` runs on. `"pty"` is the only
-substrate: the daemon's PTY shells. `"tmux"` was removed in 2.0; it still
-loads, with a startup warning, and commands run in PTY shells.
-
-| Key | Type | Default | Description |
-|---|---|---|---|
-| `backend` | string | `"pty"` | `"pty"` is the only substrate: the daemon's PTY shells, recorded as asciicast v2 logs in `~/.daemoneye/var/log/shells/`. `"tmux"` was removed in 2.0: it still loads, with a startup warning, and commands run in PTY shells. Any other value falls back to `"pty"` with a warning. |
-
 ### `[shells]` section
 
-Settings for the PTY-backed shell engine (`[execution] backend = "pty"`). All
+Settings for the PTY-backed shell engine. All
 values are checked at daemon startup; see the lifecycle table in
 `src/config/lifecycle.rs` for the artifact rows these sweeps cover.
 
@@ -1239,11 +1229,8 @@ bearer_token_env = "MCP_REMOTE_TOKEN"
 
 ### `[daemon]` section
 
-Controls daemon startup and session ownership. Use this when running DaemonEye as a systemd user service so ghost shells, scheduled jobs, and webhook-triggered automation work without any `daemoneye chat` client connected.
-
-| Key | Type | Default | Description |
-|---|---|---|---|
-| `tmux_session` | string | *(none)* | **Ignored (deprecated):** the daemon no longer observes tmux. A set value loads, logs one warning, and changes nothing. Delete the line. |
+Daemon startup. It has no keys; daemon behaviour is configured in the other
+sections. Use DaemonEye as a systemd user service so ghost shells, scheduled jobs, and webhook-triggered automation work without any `daemoneye chat` client connected.
 
 `daemoneye chat` runs in place and never attaches to a tmux window.
 

@@ -304,13 +304,6 @@ prompt = "sre"
 # header   = ["X-Api-Key"]        # optional: the headers it goes in
 # command  = "/usr/bin/pass show example/api-key"  # or: from_env / ref (op:// or an AWS ARN); an absolute path
 
-# ── Execution ────────────────────────────────────────────────────────────────
-
-# [execution]
-# Execution substrate for agent shells: "pty" is the only substrate — the
-# daemon's PTY shells. "tmux" was removed in 2.0 and loads with a warning.
-# backend = "pty"             # the only supported value
-
 # ── Shells ───────────────────────────────────────────────────────────────────
 
 # [shells]
@@ -343,8 +336,7 @@ prompt = "sre"
 # ── Daemon ───────────────────────────────────────────────────────────────────
 
 # [daemon]
-# tmux_session = "…"           # deprecated and ignored: the daemon no longer observes tmux;
-#                              # a set value logs a warning at startup. Delete the line.
+# (no keys — daemon behaviour is configured in the other sections)
 
 # ── Digest ───────────────────────────────────────────────────────────────────
 

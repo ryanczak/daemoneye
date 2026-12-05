@@ -1,4 +1,4 @@
-//! Config sections: [sandbox] and [execution].
+//! Config section: [sandbox].
 
 use serde::{Deserialize, Serialize};
 
@@ -410,57 +410,6 @@ pub fn profile_composition(profile: &SandboxProfile) -> Vec<String> {
 pub fn kit_basename(reference: &str) -> String {
     let last = reference.rsplit('/').next().unwrap_or(reference);
     last.strip_suffix(".zip").unwrap_or(last).to_string()
-}
-
-/// Execution backend selection (`[execution]`).
-/// `backend` defaults to `"pty"`, the only substrate; `"tmux"` was removed in
-/// 2.0 and is accepted only so old configs load (`validate` warns).
-#[derive(Debug, Deserialize, Serialize, Clone)]
-#[serde(deny_unknown_fields)]
-pub struct ExecutionConfig {
-    /// `"pty"` (the only supported value).
-    #[serde(default = "default_execution_backend")]
-    pub backend: String,
-}
-
-fn default_execution_backend() -> String {
-    "pty".to_string()
-}
-
-impl Default for ExecutionConfig {
-    fn default() -> Self {
-        Self {
-            backend: default_execution_backend(),
-        }
-    }
-}
-
-impl ExecutionConfig {
-    /// Every diagnostic for the `[execution] backend` check, in a stable
-    /// order: the retired tmux backend, then an unrecognised value.
-    pub fn diagnostics(&self, file: &str) -> Vec<super::diagnostic::Diagnostic> {
-        use super::diagnostic::{Diagnostic, KeyPath, Severity};
-        let normalised = self.backend.trim().to_ascii_lowercase();
-        let message = if normalised == "tmux" {
-            "[execution] backend = \"tmux\" was removed — commands run in PTY shells. \
-             Delete the `backend` line or set it to \"pty\"."
-                .to_string()
-        } else if normalised != "pty" {
-            format!(
-                "[execution] backend = {:?} is invalid — supported value is \"pty\". \
-                 Falling back to the default, \"pty\".",
-                self.backend
-            )
-        } else {
-            return Vec::new();
-        };
-        vec![Diagnostic::new(
-            Severity::Warning,
-            KeyPath::new().key("execution").key("backend"),
-            file,
-            message,
-        )]
-    }
 }
 
 #[cfg(test)]
