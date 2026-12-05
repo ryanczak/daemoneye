@@ -1,7 +1,7 @@
 # Phase 04b2 — model-providers: a model's provider becomes one typed value
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-05
 **Depends on:** 04b1 (done)
 **Estimated diff:** about +300 / −150 lines
@@ -333,3 +333,143 @@ from `src/cost.rs` / `ghost/turn_helpers.rs` fixtures.
 
 **Verification:** all four gates pass; the greps above are quoted from the
 run; `git status` is clean at `ef06dc9b`.
+
+### Update — 2026-12-05 21:34 (complete, server-authored)
+
+**Summary:** `ModelEntry.provider` is now the `ModelProvider` enum (`Anthropic`, `Gemini`, `Openai/Ollama/Lmstudio(CompatibleProvider)`) with a hand-written Deserialize accepting both the bare word and the one-key table form (mirroring `SandboxNetwork`'s visitor), a round-tripping Serialize, `name()`/`Display` printing the bare word, and a `Debug` impl that prints only the name — never the key. `ModelEntry.base_url` is deleted in favour of `ModelEntry::base_url()`; the flat `base_url` key is refused by a per-model row in `key_changes.rs` (`RemovedKeysError` via `into_config`, with `removed_key_covers` suppressing the duplicate serde diagnostic). Consumers take `provider.name()`; the `load.rs` pricing-diagnostics skip and `startup.rs` key-prefix warnings match the enum exhaustively; `assets/etc/config.toml`, `config-reference.md`, `README.md` and all fixtures moved to the new shape. All five `model_provider_*` tests pass (`cargo test --lib -- model_provider_` → `5 passed; 0 failed`), the full gate set is green (`fmt --check`, `build`, `clippy -D warnings`, `cargo test`: 3580 lib + all integration/doc_truth/hygiene/isolation suites, 0 failures), and every acceptance grep was run once and quoted in the phase doc's `(end-to-end verification)` entry. One noted adaptation: `tests/hygiene_allowlist.txt` gained a single `fn` entry (`removed_key_diagnostics` at 160 lines) because the per-model refusal joined its existing per-server/per-profile loops; `parse_provider` lives as a `#[cfg(test)]` free function under `crate::config` so fixtures in `cost.rs`/`ghost/turn_helpers.rs` can reach it. Work is committed (`ef06dc9b`, `77cf087c`) and `git status` is clean; the phase doc's `Status:` remains `in-progress` for the server's completion tail.
+
+**Notes for review:** the resumed run picked up from the architect's repaired `models.rs` and edited only the lines the compiler named; `grep -nE 'pub base_url|pub provider: String' src/config/models.rs` still prints line 35, which is `CompatibleProvider.base_url` — the field the spec creates — not the deleted entry field.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.15s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+TEST
+lines ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.14s
+
+test connects_and_lists_every_tool_across_pages ... ok
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-2fc6d99e43d026cd)
+kill: (3000951): No such process
+kill: (-3001632): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-f7df448ec5be2dc6)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae3420df32c2dad7)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-1a60ca35ee33184d)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-f77ef73801891215)
+     Running tests/integration.rs (target/debug/deps/integration-9bb7c5d8ae49972a)
+     Running tests/isolation.rs (target/debug/deps/isolation-5ef9c537eec359c4)
+     Running tests/layering.rs (target/debug/deps/layering-068b7d52ff61a0f5)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-704910859f040052)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-7db9902b11d0b9cc)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-0abb39406599f01e)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-936c335a43eb17b7)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-129cdb9bec37cb5d)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `README.md` — +4 -6
+- `assets/etc/config.toml` — +2 -3
+- `assets/memory/knowledge/config-reference.md` — +1 -2
+- `docs/dev/milestones/M46-config/phase-04b2-model-providers.md` — +0 -1
+- `src/cli/doctor.rs` — +1 -1
+- `src/config/key_changes.rs` — +24 -0
+- `src/config/load.rs` — +4 -1
+- `src/config/models.rs` — +276 -1
+- `src/config/tests.rs` — +17 -13
+- `src/cost.rs` — +3 -3
+- `src/daemon/auto_name.rs` — +1 -1
+- `src/daemon/briefing.rs` — +1 -1
+- `src/daemon/digest.rs` — +1 -1
+- `src/daemon/ghost/turn_helpers.rs` — +7 -4
+- `src/daemon/server/handlers.rs` — +1 -1
+- `src/daemon/startup.rs` — +6 -4
+- `src/daemon/stream/conversation_helpers.rs` — +5 -4
+- `src/daemon/stream.rs` — +1 -1
+- `src/daemon/webhook/process.rs` — +1 -1
+- `tests/harness/mod.rs` — +1 -2
+- `tests/hygiene_allowlist.txt` — +3 -0
+- `tests/isolation.rs` — +10 -4
+
+**Commit:** f332a71fba054db070fe36959ee72e0fbcde64c8
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
