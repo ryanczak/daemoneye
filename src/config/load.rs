@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::path::PathBuf;
 
 use super::seeds::SRE_PROMPT_TOML;
@@ -133,6 +133,50 @@ impl std::error::Error for RemovedKeysError {}
 pub struct ConfigCheck {
     pub diagnostics: Vec<Diagnostic>,
     pub config: Option<Config>,
+}
+
+impl ConfigCheck {
+    /// The `Warning` diagnostics, in report order.
+    pub fn warnings(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Warning)
+    }
+
+    /// The config, or the error a load refuses with: a [`RemovedKeysError`]
+    /// when the file still sets a removed key, otherwise every `Error`
+    /// diagnostic, one per line. `Warning`s never refuse.
+    pub fn into_config(self, path: &std::path::Path) -> anyhow::Result<Config> {
+        let removed_keys = self.diagnostics.iter().any(|d| {
+            d.severity == Severity::Error
+                && !d.path.is_empty()
+                && d.message.contains("was removed in")
+        });
+        if removed_keys {
+            let lines: Vec<String> = self
+                .diagnostics
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .map(|d| d.message.clone())
+                .collect();
+            return Err(anyhow::Error::new(RemovedKeysError(format!(
+                "{}: {}",
+                path.display(),
+                lines.join("\n\n")
+            ))));
+        }
+        let errors: Vec<String> = self
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.to_string())
+            .collect();
+        if !errors.is_empty() {
+            anyhow::bail!("{}: {}", path.display(), errors.join("\n"));
+        }
+        self.config
+            .ok_or_else(|| anyhow::anyhow!("checking {}: no config", path.display()))
+    }
 }
 
 /// One diagnostic per key a removed in 2.10.0 or 2.17.0. The messages are
@@ -478,8 +522,7 @@ fn daemon_diagnostics(daemon: &DaemonConfig, file: &str, text: &str) -> Vec<Diag
         .collect()
 }
 
-/// Every `[[notifications.route]]` diagnostic — today's `validate_routes`
-/// refusals, one `Error` per bad route. The message keeps today's wording
+/// Every `[[notifications.route]]` diagnostic: one `Error` per bad route. The message keeps today's wording
 /// (the 1-based route position).
 fn route_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnostic> {
     let mut out = Vec::new();
@@ -526,40 +569,11 @@ fn route_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnostic> {
 }
 
 /// Parse `config.toml` text the way [`Config::load`] does: run every
-/// config-only check, and hand back the `Config`. Shared by `load` and
-/// the `edit_file` config path, which validates an edited file in memory
-/// before prompting — the error carries the same `parsing <path>` context
-/// either way.
+/// config check, and hand back the `Config` or the refusal
+/// ([`ConfigCheck::into_config`]). Shared by `load` and the `edit_file`
+/// config path, which validates an edited file in memory before prompting.
 pub fn parse_config_text(path: &std::path::Path, text: &str) -> anyhow::Result<Config> {
-    let check = check_config_text(path, text);
-    let removed_keys = check.diagnostics.iter().any(|d| {
-        d.severity == Severity::Error && !d.path.is_empty() && d.message.contains("was removed in")
-    });
-    if removed_keys {
-        let lines: Vec<String> = check
-            .diagnostics
-            .iter()
-            .filter(|d| d.severity == Severity::Error)
-            .map(|d| d.message.clone())
-            .collect();
-        return Err(anyhow::Error::new(RemovedKeysError(format!(
-            "{}: {}",
-            path.display(),
-            lines.join("\n\n")
-        ))));
-    }
-    let errors: Vec<&Diagnostic> = check
-        .diagnostics
-        .iter()
-        .filter(|d| d.severity == Severity::Error)
-        .collect();
-    if !errors.is_empty() {
-        let lines: Vec<String> = errors.iter().map(|d| d.to_string()).collect();
-        anyhow::bail!("{}: {}", path.display(), lines.join("\n"));
-    }
-    check
-        .config
-        .ok_or_else(|| anyhow::anyhow!("parsing {}", path.display()))
+    check_config_text(path, text).into_config(path)
 }
 
 impl Config {
@@ -603,13 +617,7 @@ impl Config {
     /// Load configuration from `~/.daemoneye/etc/config.toml`.
     /// Returns `Config::default()` if the file does not exist yet.
     pub fn load() -> Result<Self> {
-        let path = etc_dir().join("config.toml");
-        if !path.exists() {
-            return Ok(Config::default());
-        }
-        let text = std::fs::read_to_string(&path)
-            .with_context(|| format!("reading {}", path.display()))?;
-        super::parse_config_text(&path, &text)
+        Self::check_file().into_config(&etc_dir().join("config.toml"))
     }
 
     /// Check `~/.daemoneye/etc/config.toml` without refusing on a `Warning`.
@@ -634,38 +642,6 @@ impl Config {
                 config: None,
             },
         }
-    }
-
-    /// The `[[notifications.route]]` tables: an `Err` per bad route, each
-    /// naming it by its 1-based position. An `Err` fails the load, so
-    /// `reload` keeps the running config. The diagnostic-producing form is
-    /// `route_diagnostics` in `check_config_text`.
-    pub fn validate_routes(&self) -> Result<()> {
-        for (i, route) in self.notifications.route.iter().enumerate() {
-            let name = format!("[[notifications.route]] #{}", i + 1);
-            match route.sink {
-                crate::config::RouteSink::Command => {
-                    let blank = route
-                        .command
-                        .as_deref()
-                        .map(|c| c.trim().is_empty())
-                        .unwrap_or(true);
-                    if blank {
-                        anyhow::bail!(
-                            "{name}: sink = \"command\" requires a non-empty command key"
-                        );
-                    }
-                }
-                crate::config::RouteSink::History
-                | crate::config::RouteSink::ChatNotice
-                | crate::config::RouteSink::Analyze => {
-                    if route.command.is_some() {
-                        anyhow::bail!("{name}: the command key only applies to sink = \"command\"");
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 
     /// Return the path to the schedules JSON store: `~/.daemoneye/var/run/schedules.json`.
@@ -746,7 +722,7 @@ mod check_tests {
         assert_eq!(
             warnings.len(),
             3,
-            "the base model, the unknown-pricing model and the dangling              script_profile warn: {:?}",
+            "the base model, the unknown-pricing model and the dangling script_profile warn: {:?}",
             out.diagnostics
         );
         assert!(

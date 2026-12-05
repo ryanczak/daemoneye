@@ -311,10 +311,16 @@ mod tests {
             Some((1, 9))
         );
 
-        let dotted = "top = 1\n[a]\nb = 2\n";
+        let under_header = "top = 1\n[a]\nb = 2\n";
         assert_eq!(
-            locate(dotted, &KeyPath::new().key("a").key("b")),
+            locate(under_header, &KeyPath::new().key("a").key("b")),
             Some((3, 1))
+        );
+
+        let dotted_key = "limits.per_tool = 3\n";
+        assert_eq!(
+            locate(dotted_key, &KeyPath::new().key("limits").key("per_tool")),
+            Some((1, 8))
         );
 
         let inline = "a = { b = 1 }\n";

@@ -1,7 +1,7 @@
 # Bug 1 on phase-01a: the daemon no longer logs any config warning at start
 
 **Severity:** major
-**Status:** open
+**Status:** closed (2026-12-05, architect takeover)
 **Filed:** 2026-12-05
 
 ## What's wrong
@@ -77,9 +77,9 @@ logging, so the gates stayed green.
 
 ## Definition of done
 
-- [ ] `grep -c check_file src/daemon/startup.rs` prints a number ≥ 1
+- [x] `grep -c check_file src/daemon/startup.rs` prints a number ≥ 1
       (prints `0` today).
-- [ ] A test named `startup_config_reports_each_warning` in
+- [x] A test named `startup_config_reports_each_warning` in
       `src/daemon/startup.rs`'s own `#[cfg(test)]` module passes. It
       holds the crate HOME test guard, writes an `etc/config.toml` that
       has one warning (for example `[daemon] tmux_session = "x"` beside a
@@ -88,16 +88,16 @@ logging, so the gates stayed green.
       `Display` text exactly once. The test calls the function
       production calls. `cargo test --lib startup_config_reports_each_warning`
       runs 0 tests today.
-- [ ] `grep -nE "\.validate\(\)|validate_hosts|validate_mcp" src/daemon/startup.rs`
+- [x] `grep -nE "\.validate\(\)|validate_hosts|validate_mcp" src/daemon/startup.rs`
       prints nothing. Use this exact pattern; it prints line 26 today.
-- [ ] `grep -n "pub fn load() " -A9 src/config/load.rs | grep -c check_file`
+- [x] `grep -n "pub fn load() " -A9 src/config/load.rs | grep -c check_file`
       prints a number ≥ 1 (prints `0` today).
-- [ ] `grep -c 'requires a non-empty command key' src/config/load.rs`
+- [x] `grep -c 'requires a non-empty command key' src/config/load.rs`
       prints `1` (prints `2` today). The route rules have one
       implementation.
-- [ ] `grep -cE '"[a-z_]+\.[a-z_]+ = ' src/config/diagnostic.rs` prints a
+- [x] `grep -cE '"[a-z_]+\.[a-z_]+ = ' src/config/diagnostic.rs` prints a
       number ≥ 1 (prints `0` today). `locate_finds_the_key_line` has a
       real dotted-key case.
-- [ ] The existing `RemovedKeysError` tests and the startup
+- [x] The existing `RemovedKeysError` tests and the startup
       removed-keys refusal still pass, unchanged.
-- [ ] The four gates pass.
+- [x] The four gates pass.

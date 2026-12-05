@@ -23,8 +23,7 @@ use tasks::{
 
 /// The startup host warnings (M37 phase-06): each entry whose `ssh` names the
 /// daemon's own machine — that entry's `host:` is refused by the host gate.
-/// (`validate_hosts` and `validate_mcp` problems now arrive in the startup
-/// config report; phase 01a's `check_config_text` carries them.)
+/// The other host and MCP problems are in the startup config report.
 fn warn_host_problems(startup_config: &crate::config::Config) {
     for warn in startup_config.self_host_problems(&crate::daemon::utils::daemon_hostname()) {
         log::warn!("{warn}");
@@ -64,11 +63,24 @@ fn sweep_stale_var_run_artifacts() {
     }
 }
 
-/// Load the daemon's config at startup. A file that fails to parse runs on
-/// the defaults (and the ghost foreground gate fails closed), except a file
-/// that still sets a key removed in 2.10.0.
+/// Load the daemon's config at startup and log the report's warnings, each
+/// once. A file with an `Error` runs on the defaults (and the ghost
+/// foreground gate fails closed), except a file that still sets a removed
+/// key: that refuses the start.
 fn load_startup_config() -> Result<Config> {
-    match crate::config::Config::load() {
+    let (loaded, warnings) = startup_config();
+    for line in &warnings {
+        log::warn!("{line}");
+    }
+    loaded
+}
+
+/// The start path's config load: the config (or the refusal), and the
+/// report's `Warning` diagnostics in their `Display` form, each once.
+fn startup_config() -> (Result<Config>, Vec<String>) {
+    let check = Config::check_file();
+    let warnings: Vec<String> = check.warnings().map(|d| d.to_string()).collect();
+    let loaded = match check.into_config(&crate::config::etc_dir().join("config.toml")) {
         Ok(cfg) => {
             crate::config::set_startup_error(Ok(()));
             Ok(cfg)
@@ -78,13 +90,14 @@ fn load_startup_config() -> Result<Config> {
                 .is_some()
             {
                 log::error!("{e:#}");
-                return Err(e);
+                return (Err(e), warnings);
             }
             log::error!("Failed to load config, using defaults: {e:#}");
             crate::config::set_startup_error(Err(anyhow::anyhow!("{e:#}")));
             Ok(Config::default())
         }
-    }
+    };
+    (loaded, warnings)
 }
 
 fn init_logging_and_stdio(log_file: &Option<PathBuf>) -> Result<()> {
@@ -466,7 +479,33 @@ pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::sweep_after_preflight;
+    use super::{startup_config, sweep_after_preflight};
+
+    #[test]
+    fn startup_config_reports_each_warning() {
+        let (_guard, _home) = crate::test_home();
+        let text = "[daemon]\ntmux_session = \"x\"\n\n\
+                    [models.default]\nprovider = \"anthropic\"\nmodel = \"m\"\n";
+        let path = crate::config::etc_dir().join("config.toml");
+        std::fs::write(&path, text).expect("write config.toml");
+        let expected: Vec<String> = crate::config::check_config_text(&path, text)
+            .warnings()
+            .map(|d| d.to_string())
+            .collect();
+        let tmux = expected
+            .iter()
+            .find(|w| w.contains("daemon.tmux_session"))
+            .expect("the fixture warns on tmux_session");
+
+        let (loaded, warnings) = startup_config();
+        assert!(loaded.is_ok(), "a warning never refuses the start");
+        assert_eq!(
+            warnings.iter().filter(|w| *w == tmux).count(),
+            1,
+            "the start path logs the warning exactly once: {warnings:?}"
+        );
+        assert_eq!(warnings, expected, "nothing but the report's warnings");
+    }
 
     #[test]
     fn startup_sweeps_after_a_good_preflight() {

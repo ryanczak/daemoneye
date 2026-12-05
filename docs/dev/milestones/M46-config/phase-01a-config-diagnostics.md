@@ -1,7 +1,7 @@
 # Phase 01a — config-diagnostics: one report of every config problem
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress (bounced on [bug-01a-1](bugs/bug-01a-1.md))
+**Status:** done
 **Drafted:** 2026-12-04
 **Depends on:** none
 **Estimated diff:** about +450 / −120 lines
@@ -527,3 +527,56 @@ Judged acceptable as they are:
   they are stronger.
 - Messages keep today's wording.
 - Budget and compaction still correct the value.
+
+### Update — 2026-12-05 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** the bounce is five small, fully specified fixes in three
+files. GLM has stalled on small bounces before (it burns hundreds of
+read-only turns), so taking it over costs less than a re-dispatch.
+
+### Update — 2026-12-05 (review: takeover, done)
+
+**Executor:** Claude (direct). **Verdict:** escalated. bug-01a-1 is closed.
+
+- **Required behaviour 4.** `ConfigCheck::warnings()` and
+  `ConfigCheck::into_config(path)` now hold the refusal rules. A removed
+  key gives `RemovedKeysError`; any other `Error` gives one line per
+  diagnostic. `parse_config_text` and `Config::load` are both one call
+  into them; `load` is `check_file().into_config(…)`.
+  - `Config::validate_routes` is deleted: it had no caller, and
+    `route_diagnostics` is now the only implementation.
+- **Required behaviour 5.** `startup.rs` `startup_config()` returns the
+  config (or the refusal) together with each `Warning` in its `Display`
+  form. `load_startup_config` logs each one once at warn level.
+  - The removed-key refusal and the fallback to defaults (with
+    `set_startup_error`) are unchanged.
+  - The stale `validate_hosts`/`validate_mcp` doc comment is reworded.
+- **New test.** `startup_config_reports_each_warning` writes a
+  `[daemon] tmux_session` config under `crate::test_home()` and calls
+  `startup_config()`. It asserts that the tmux warning's `Display` text
+  appears exactly once, and that the lines are exactly the report's
+  warnings. The fixture also gets a pricing warning for model `m`.
+- **Test cleanups.**
+  - `locate_finds_the_key_line` has a real dotted key:
+    `limits.per_tool = 3` → (1, 8). The old case is renamed `under_header`.
+  - The stray run of spaces in `check_collects_every_problem` is fixed.
+
+Evidence:
+- **Bounce criteria**, run once each on the final tree:
+  - `grep -c check_file src/daemon/startup.rs` → `1`
+  - `cargo test --lib startup_config_reports_each_warning` →
+    `test result: ok. 1 passed; 0 failed`
+  - `grep -nE "\.validate\(\)|validate_hosts|validate_mcp" src/daemon/startup.rs`
+    → nothing (exit 1)
+  - `grep -n "pub fn load() " -A9 src/config/load.rs | grep -c check_file` → `2`
+  - `grep -c 'requires a non-empty command key' src/config/load.rs` → `1`
+  - `grep -cE '"[a-z_]+\.[a-z_]+ = ' src/config/diagnostic.rs` → `1`
+- **Acceptance grep 1:** prints nothing.
+- **Allowlists:** `git diff 7ed31e2d -- tests/` is empty.
+- **Gates:**
+  - `cargo fmt --all -- --check` exit 0
+  - `cargo build` exit 0
+  - `cargo clippy --all-targets --all-features -- -D warnings` exit 0
+  - `cargo test`: lib `test result: ok. 3521 passed; 0 failed; 10 ignored`.
+    Every integration binary is ok (hygiene 19, layering 16, doc_truth 13).
