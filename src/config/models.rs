@@ -7,6 +7,153 @@ pub use crate::host::HostEntry;
 use super::Config;
 use crate::host::HostId;
 
+/// A model's provider: one value the type checks. The bare word
+/// (`provider = "openai"`) works for every provider; the table form
+/// (`provider = { openai = { base_url = "…" } }`) exists for the three
+/// OpenAI-compatible providers and carries their `base_url`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ModelProvider {
+    #[default]
+    Anthropic,
+    Gemini,
+    Openai(CompatibleProvider),
+    Ollama(CompatibleProvider),
+    Lmstudio(CompatibleProvider),
+}
+
+/// The provider-specific fields of an OpenAI-compatible provider
+/// (`provider = { openai = { … } }`).
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct CompatibleProvider {
+    /// Override the API base URL.  Useful for custom Ollama/LMStudio hosts or
+    /// any OpenAI-compatible proxy.
+    /// Defaults: ollama → http://localhost:11434/v1,
+    ///           lmstudio → http://localhost:1234/v1,
+    ///           openai → https://api.openai.com/v1 (or $OPENAI_API_BASE).
+    #[serde(default)]
+    pub base_url: Option<String>,
+}
+
+impl ModelProvider {
+    /// The bare config word for this provider, as every log line and message
+    /// formats it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            ModelProvider::Anthropic => "anthropic",
+            ModelProvider::Gemini => "gemini",
+            ModelProvider::Openai(_) => "openai",
+            ModelProvider::Ollama(_) => "ollama",
+            ModelProvider::Lmstudio(_) => "lmstudio",
+        }
+    }
+
+    fn compatible(&self) -> Option<&CompatibleProvider> {
+        match self {
+            ModelProvider::Openai(c) | ModelProvider::Ollama(c) | ModelProvider::Lmstudio(c) => {
+                Some(c)
+            }
+            ModelProvider::Anthropic | ModelProvider::Gemini => None,
+        }
+    }
+}
+
+impl std::fmt::Display for ModelProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for ModelProvider {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        const WORDS: &str = "\"anthropic\", \"openai\", \"gemini\", \"ollama\" or \"lmstudio\"";
+        const EXPECTING: &str = "expected a provider name (anthropic, openai, gemini, ollama \
+                                 or lmstudio) or { <name> = { base_url = \"…\" } }";
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = ModelProvider;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(EXPECTING)
+            }
+            fn visit_str<E: serde::de::Error>(self, word: &str) -> Result<Self::Value, E> {
+                match word {
+                    "anthropic" => Ok(ModelProvider::Anthropic),
+                    "gemini" => Ok(ModelProvider::Gemini),
+                    "openai" => Ok(ModelProvider::Openai(CompatibleProvider::default())),
+                    "ollama" => Ok(ModelProvider::Ollama(CompatibleProvider::default())),
+                    "lmstudio" => Ok(ModelProvider::Lmstudio(CompatibleProvider::default())),
+                    other => Err(E::custom(format!(
+                        "unknown provider `{other}`: valid providers are {WORDS}"
+                    ))),
+                }
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut access: A,
+            ) -> Result<Self::Value, A::Error> {
+                let first = access
+                    .next_key::<String>()?
+                    .ok_or_else(|| serde::de::Error::custom(EXPECTING))?;
+                let provider = match first.as_str() {
+                    "openai" => ModelProvider::Openai(access.next_value()?),
+                    "ollama" => ModelProvider::Ollama(access.next_value()?),
+                    "lmstudio" => ModelProvider::Lmstudio(access.next_value()?),
+                    "anthropic" | "gemini" => {
+                        return Err(serde::de::Error::custom(format!(
+                            "`{first}` takes no options: write the bare word \
+                             provider = \"{first}\""
+                        )));
+                    }
+                    other => {
+                        return Err(serde::de::Error::custom(format!(
+                            "unknown provider `{other}`: valid providers are {WORDS}"
+                        )));
+                    }
+                };
+                if access.next_key::<String>()?.is_some() {
+                    return Err(serde::de::Error::custom(format!(
+                        "one provider per table: write provider = {{ {first} = {{ … }} }}"
+                    )));
+                }
+                Ok(provider)
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+impl Serialize for ModelProvider {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            ModelProvider::Anthropic => serializer.serialize_str("anthropic"),
+            ModelProvider::Gemini => serializer.serialize_str("gemini"),
+            ModelProvider::Openai(c) if c.base_url.is_none() => serializer.serialize_str("openai"),
+            ModelProvider::Ollama(c) if c.base_url.is_none() => serializer.serialize_str("ollama"),
+            ModelProvider::Lmstudio(c) if c.base_url.is_none() => {
+                serializer.serialize_str("lmstudio")
+            }
+            ModelProvider::Openai(c) => {
+                use serde::ser::SerializeMap;
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("openai", c)?;
+                map.end()
+            }
+            ModelProvider::Ollama(c) => {
+                use serde::ser::SerializeMap;
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("ollama", c)?;
+                map.end()
+            }
+            ModelProvider::Lmstudio(c) => {
+                use serde::ser::SerializeMap;
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("lmstudio", c)?;
+                map.end()
+            }
+        }
+    }
+}
+
 /// Per-model AI provider configuration.  Define one or more named entries in
 /// `config.toml` under `[models.<name>]`.  A `[models.default]` entry is
 /// required; it is used when no model override is in effect.
@@ -22,17 +169,18 @@ use crate::host::HostId;
 /// model    = "claude-opus-4-6"
 ///
 /// [models.local]
-/// provider = "ollama"
+/// provider = { ollama = { base_url = "http://localhost:11434/v1" } }
 /// model    = "llama3:70b"
-/// base_url = "http://localhost:11434/v1"
 /// context_window_tokens = 8192
 /// ```
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ModelEntry {
-    /// "anthropic" | "openai" | "gemini" | "ollama" | "lmstudio"
-    #[serde(default = "default_provider")]
-    pub provider: String,
+    /// The provider: `"anthropic"`, `"openai"`, `"gemini"`, `"ollama"` or
+    /// `"lmstudio"`; the OpenAI-compatible ones may carry options:
+    /// `provider = { openai = { base_url = "…" } }`.
+    #[serde(default)]
+    pub provider: ModelProvider,
     /// API key.  Empty → resolved from the provider's environment variable
     /// (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`).
     #[serde(default)]
@@ -41,13 +189,6 @@ pub struct ModelEntry {
     /// `"gpt-4o"`, `"gemini-2.5-pro"`, `"llama3:70b"`).
     #[serde(default = "default_model")]
     pub model: String,
-    /// Override the API base URL.  Useful for custom Ollama/LMStudio hosts or
-    /// any OpenAI-compatible proxy.
-    /// Defaults: ollama → http://localhost:11434/v1,
-    ///           lmstudio → http://localhost:1234/v1,
-    ///           openai → https://api.openai.com/v1 (or $OPENAI_API_BASE).
-    #[serde(default)]
-    pub base_url: Option<String>,
     /// Override the model's context-window size in tokens.
     /// Set this for local models where the automatic lookup is wrong.
     #[serde(default)]
@@ -74,9 +215,6 @@ pub struct ModelEntry {
     pub cache_write_cost_per_mtok: Option<f64>,
 }
 
-fn default_provider() -> String {
-    "anthropic".to_string()
-}
 fn default_model() -> String {
     "claude-sonnet-4-6".to_string()
 }
@@ -92,7 +230,7 @@ pub const PROVIDER_KEY_VARS: &[&str] = &["ANTHROPIC_API_KEY", "OPENAI_API_KEY", 
 impl std::fmt::Debug for ModelEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut d = f.debug_struct("ModelEntry");
-        d.field("provider", &self.provider);
+        d.field("provider", &self.provider.name());
         // The api_key is a secret: shown only as a placeholder, or "" when
         // unset, so a config dump never prints the key.
         if self.api_key.is_empty() {
@@ -101,7 +239,6 @@ impl std::fmt::Debug for ModelEntry {
             d.field("api_key", &"<redacted>");
         }
         d.field("model", &self.model);
-        d.field("base_url", &self.base_url);
         d.field("context_window_tokens", &self.context_window_tokens);
         d.field("max_tokens", &self.max_tokens);
         d.field("input_cost_per_mtok", &self.input_cost_per_mtok);
@@ -115,10 +252,9 @@ impl std::fmt::Debug for ModelEntry {
 impl Default for ModelEntry {
     fn default() -> Self {
         ModelEntry {
-            provider: default_provider(),
+            provider: ModelProvider::default(),
             api_key: String::new(),
             model: default_model(),
-            base_url: None,
             context_window_tokens: None,
             max_tokens: None,
             input_cost_per_mtok: None,
@@ -130,13 +266,25 @@ impl Default for ModelEntry {
 }
 
 impl ModelEntry {
+    /// The provider-specific fields, when the provider is one of the three
+    /// OpenAI-compatible ones.
+    fn compatible(&self) -> Option<&CompatibleProvider> {
+        self.provider.compatible()
+    }
+
+    /// The provider's configured `base_url`, when it set one through the
+    /// provider table.
+    pub fn base_url(&self) -> Option<&str> {
+        self.compatible().and_then(|c| c.base_url.as_deref())
+    }
+
     /// The environment variable name that holds the API key for this provider.
     pub fn api_key_env_var(&self) -> &'static str {
-        match self.provider.as_str() {
-            "openai" => "OPENAI_API_KEY",
-            "gemini" => "GEMINI_API_KEY",
-            "ollama" | "lmstudio" => "",
-            _ => "ANTHROPIC_API_KEY",
+        match self.provider {
+            ModelProvider::Openai(_) => "OPENAI_API_KEY",
+            ModelProvider::Gemini => "GEMINI_API_KEY",
+            ModelProvider::Ollama(_) | ModelProvider::Lmstudio(_) => "",
+            ModelProvider::Anthropic => "ANTHROPIC_API_KEY",
         }
     }
 
@@ -147,9 +295,11 @@ impl ModelEntry {
         }
         // Local providers don't require a real key — use a dummy so the OpenAI
         // client can still set the Authorization header without panicking.
-        match self.provider.as_str() {
-            "ollama" | "lmstudio" => return "local".to_string(),
-            _ => {}
+        match self.provider {
+            ModelProvider::Ollama(_) | ModelProvider::Lmstudio(_) => {
+                return "local".to_string();
+            }
+            ModelProvider::Anthropic | ModelProvider::Gemini | ModelProvider::Openai(_) => {}
         }
         let env_var = self.api_key_env_var();
         if env_var.is_empty() {
@@ -159,17 +309,17 @@ impl ModelEntry {
     }
 
     /// Resolve the effective API base URL.
-    /// Priority: explicit `base_url` → provider default → $OPENAI_API_BASE (openai only).
+    /// Priority: provider `base_url` → provider default → $OPENAI_API_BASE (openai only).
     pub fn effective_base_url(&self) -> String {
-        if let Some(ref u) = self.base_url {
-            return u.clone();
+        if let Some(u) = self.base_url() {
+            return u.to_string();
         }
-        match self.provider.as_str() {
-            "ollama" => "http://localhost:11434/v1".to_string(),
-            "lmstudio" => "http://localhost:1234/v1".to_string(),
-            "openai" => std::env::var("OPENAI_API_BASE")
+        match &self.provider {
+            ModelProvider::Ollama(_) => "http://localhost:11434/v1".to_string(),
+            ModelProvider::Lmstudio(_) => "http://localhost:1234/v1".to_string(),
+            ModelProvider::Openai(_) => std::env::var("OPENAI_API_BASE")
                 .unwrap_or_else(|_| "https://api.openai.com/v1".to_string()),
-            _ => String::new(),
+            ModelProvider::Anthropic | ModelProvider::Gemini => String::new(),
         }
     }
 
@@ -232,7 +382,10 @@ impl ModelEntry {
             });
         }
 
-        if self.provider == "ollama" || self.provider == "lmstudio" {
+        if matches!(
+            self.provider,
+            ModelProvider::Ollama(_) | ModelProvider::Lmstudio(_)
+        ) {
             return Some(Pricing::zero());
         }
 
@@ -437,6 +590,281 @@ impl PromptDef {
             system: "You are a helpful terminal assistant. \
                      When suggesting commands put each on its own line."
                 .to_string(),
+        }
+    }
+}
+
+/// Parse a bare provider word through the same deserialize path a config
+/// file takes. Test fixtures build entries exactly as production does.
+#[cfg(test)]
+pub(crate) fn parse_provider(word: &str) -> ModelProvider {
+    #[derive(serde::Deserialize)]
+    struct Wrapper {
+        provider: ModelProvider,
+    }
+    let text = format!("provider = \"{word}\"");
+    let wrapper: Wrapper =
+        toml::from_str(&text).unwrap_or_else(|err| panic!("valid provider word `{word}`: {err}"));
+    wrapper.provider
+}
+
+#[cfg(test)]
+mod provider_tests {
+    use super::*;
+
+    fn check(text: &str) -> crate::config::ConfigCheck {
+        crate::config::check_config_text(std::path::Path::new("config.toml"), text)
+    }
+
+    fn path_of(path: &crate::config::KeyPath) -> Vec<&str> {
+        path.0
+            .iter()
+            .map(|seg| match seg {
+                crate::config::Segment::Key(k) => k.as_str(),
+                crate::config::Segment::Index(i) => {
+                    let _ = i;
+                    unreachable!("models paths have no array indexes")
+                }
+            })
+            .collect()
+    }
+
+    fn entry_with_provider(provider_toml: &str) -> crate::config::ConfigCheck {
+        check(&format!("[models.default]\nprovider = {provider_toml}\n"))
+    }
+
+    fn provider_of(text: &str) -> ModelProvider {
+        check(text)
+            .into_config(std::path::Path::new("config.toml"))
+            .and_then(|cfg| {
+                cfg.models
+                    .get("default")
+                    .map(|e| e.provider.clone())
+                    .ok_or_else(|| anyhow::anyhow!("no [models.default]"))
+            })
+            .unwrap_or_else(|err| panic!("valid provider config must load: {err:#}"))
+    }
+
+    #[test]
+    fn model_provider_forms_parse() {
+        for (word, expected) in [
+            ("anthropic", ModelProvider::Anthropic),
+            ("gemini", ModelProvider::Gemini),
+            (
+                "openai",
+                ModelProvider::Openai(CompatibleProvider::default()),
+            ),
+            (
+                "ollama",
+                ModelProvider::Ollama(CompatibleProvider::default()),
+            ),
+            (
+                "lmstudio",
+                ModelProvider::Lmstudio(CompatibleProvider::default()),
+            ),
+        ] {
+            assert_eq!(
+                provider_of(&format!("[models.default]\nprovider = \"{word}\"\n")),
+                expected,
+                "bare word `{word}`"
+            );
+        }
+
+        assert_eq!(
+            provider_of(
+                "[models.default]\nprovider = { openai = { base_url = \"https://proxy/v1\" } }\n"
+            ),
+            ModelProvider::Openai(CompatibleProvider {
+                base_url: Some("https://proxy/v1".to_string()),
+            }),
+            "openai table form keeps base_url"
+        );
+        assert_eq!(
+            provider_of("[models.default]\nprovider = { ollama = {} }\n"),
+            ModelProvider::Ollama(CompatibleProvider::default()),
+            "an empty inner table is valid"
+        );
+        assert_eq!(
+            provider_of(
+                "[models.default]\nprovider = { lmstudio = { base_url = \"http://h:1234/v1\" } }\n"
+            ),
+            ModelProvider::Lmstudio(CompatibleProvider {
+                base_url: Some("http://h:1234/v1".to_string()),
+            }),
+            "lmstudio table form keeps base_url"
+        );
+
+        let base = |word: &str, extra: &str| {
+            let cfg = check(&format!("[models.default]\nprovider = {word}\n{extra}"))
+                .into_config(std::path::Path::new("config.toml"))
+                .expect("valid provider config");
+            cfg.models["default"].effective_base_url()
+        };
+        assert_eq!(base("\"anthropic\"", ""), "", "anthropic has no base URL");
+        assert_eq!(
+            base("\"ollama\"", ""),
+            "http://localhost:11434/v1",
+            "bare ollama gets its default base URL"
+        );
+        assert_eq!(
+            base("\"lmstudio\"", ""),
+            "http://localhost:1234/v1",
+            "bare lmstudio gets its default base URL"
+        );
+        assert_eq!(
+            base(
+                "{ ollama = { base_url = \"http://gpu-box:11434/v1\" } }",
+                ""
+            ),
+            "http://gpu-box:11434/v1",
+            "a configured URL wins over the default"
+        );
+        assert_eq!(base("\"gemini\"", ""), "", "gemini has no base URL");
+    }
+
+    #[test]
+    fn model_provider_unknown_word_is_an_error() {
+        let check = entry_with_provider("\"claude\"");
+        let errors: Vec<_> = check
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == crate::config::Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "exactly one error: {errors:?}");
+        let d = errors[0];
+        assert_eq!(
+            path_of(&d.path),
+            ["models", "default", "provider"],
+            "the error is at models.default.provider: {:?}",
+            d.path
+        );
+        assert!(
+            d.message.contains("anthropic") && d.message.contains("lmstudio"),
+            "the message names the valid words: {}",
+            d.message
+        );
+    }
+
+    #[test]
+    fn model_provider_table_only_for_compatible() {
+        for provider_toml in [
+            "{ anthropic = { base_url = \"x\" } }",
+            "{ gemini = {} }",
+            "{ openai = {}, ollama = {} }",
+            "{ ollama = { url = \"x\" } }",
+        ] {
+            let check = entry_with_provider(provider_toml);
+            let errors: Vec<_> = check
+                .diagnostics
+                .iter()
+                .filter(|d| d.severity == crate::config::Severity::Error)
+                .collect();
+            assert_eq!(errors.len(), 1, "{provider_toml}: one error: {errors:?}");
+            let d = errors[0];
+            let path = path_of(&d.path);
+            assert!(
+                path.starts_with(&["models", "default", "provider"]),
+                "{provider_toml}: path under models.default.provider: {path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn model_provider_old_base_url_is_refused() {
+        let text = "[models.default]\nprovider = \"anthropic\"\nbase_url = \"http://h/v1\"\n";
+        let path = std::path::Path::new("config.toml");
+        let check = check(text);
+        let errors: Vec<_> = check
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == crate::config::Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "exactly one error in total: {errors:?}");
+        assert_eq!(
+            path_of(&errors[0].path),
+            ["models", "default", "base_url"],
+            "the error is at models.default.base_url"
+        );
+        assert!(
+            errors[0].message.contains("2.18.0"),
+            "the message names the version: {}",
+            errors[0].message
+        );
+        assert!(
+            errors[0].message.contains("provider = {"),
+            "the message names the new form: {}",
+            errors[0].message
+        );
+        let err = check.into_config(path).expect_err("a removed key refuses");
+        assert!(
+            err.downcast_ref::<crate::config::RemovedKeysError>()
+                .is_some(),
+            "into_config returns a RemovedKeysError: {err:#}"
+        );
+    }
+
+    #[test]
+    fn model_provider_serializes_as_it_parses() {
+        let providers = [
+            ModelProvider::Anthropic,
+            ModelProvider::Gemini,
+            ModelProvider::Openai(CompatibleProvider::default()),
+            ModelProvider::Openai(CompatibleProvider {
+                base_url: Some("https://proxy/v1".to_string()),
+            }),
+            ModelProvider::Ollama(CompatibleProvider::default()),
+            ModelProvider::Ollama(CompatibleProvider {
+                base_url: Some("http://h:11434/v1".to_string()),
+            }),
+            ModelProvider::Lmstudio(CompatibleProvider::default()),
+            ModelProvider::Lmstudio(CompatibleProvider {
+                base_url: Some("http://h:1234/v1".to_string()),
+            }),
+        ];
+        for provider in providers {
+            let entry = ModelEntry {
+                provider: provider.clone(),
+                ..ModelEntry::default()
+            };
+            let text = toml::to_string(&entry)
+                .unwrap_or_else(|err| panic!("serializing {provider:?}: {err}"));
+            let back: ModelEntry = toml::from_str(&text)
+                .unwrap_or_else(|err| panic!("the output parses back: {text}: {err}"));
+            assert_eq!(
+                back.provider, provider,
+                "{provider:?} round-trips through toml"
+            );
+            assert_eq!(back.model, entry.model);
+            assert_eq!(back.context_window_tokens, entry.context_window_tokens);
+
+            let has_base_url = match &provider {
+                ModelProvider::Openai(c)
+                | ModelProvider::Ollama(c)
+                | ModelProvider::Lmstudio(c) => c.base_url.is_some(),
+                ModelProvider::Anthropic | ModelProvider::Gemini => false,
+            };
+            if !has_base_url {
+                let word_line = format!("provider = \"{}\"", provider.name());
+                assert!(
+                    text.contains(&word_line),
+                    "a bare provider writes the bare word: {text}"
+                );
+            }
+            // base_url may only appear inside the provider table: at most one
+            // occurrence, in the `[provider.<word>]` section.
+            let base_url_lines: Vec<_> = text.lines().filter(|l| l.contains("base_url")).collect();
+            assert!(
+                base_url_lines.len() <= 1,
+                "base_url appears more than once: {text}"
+            );
+            assert!(
+                !has_base_url || !base_url_lines.is_empty(),
+                "a base_url provider must write it: {text}"
+            );
+            assert_eq!(
+                back.provider, provider,
+                "{provider:?} round-trips through toml"
+            );
         }
     }
 }

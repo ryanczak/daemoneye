@@ -7,6 +7,7 @@ use super::server::handle_client;
 use super::session::SessionStore;
 use super::utils::log_event;
 use super::{DaemonState, instance, ready};
+use crate::config::ModelProvider;
 use crate::config::{Config, default_socket_path};
 use crate::daemon::run::RunRegistry;
 use crate::scheduler::ScheduleStore;
@@ -174,20 +175,21 @@ fn validate_and_init_config(startup_config: &Config) -> Result<()> {
             env_var = env_var,
         );
     }
-    match default_model.provider.as_str() {
-        "anthropic" if !api_key.starts_with("sk-ant-") => {
+    match default_model.provider {
+        ModelProvider::Anthropic if !api_key.starts_with("sk-ant-") => {
             log::warn!(
                 "API key for provider 'anthropic' should start with 'sk-ant-'. \
                  The configured key may be invalid — check your config."
             );
         }
-        "openai" if !api_key.starts_with("sk-") => {
+        ModelProvider::Openai(_) if !api_key.starts_with("sk-") => {
             log::warn!(
                 "API key for provider 'openai' should start with 'sk-'. \
                  The configured key may be invalid — check your config."
             );
         }
-        _ => {}
+        ModelProvider::Gemini | ModelProvider::Ollama(_) | ModelProvider::Lmstudio(_) => {}
+        ModelProvider::Anthropic | ModelProvider::Openai(_) => {}
     }
     log::info!(
         "Provider: {} / {}",

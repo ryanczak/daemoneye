@@ -582,7 +582,7 @@ pub async fn gather() -> DoctorInputs {
                 (
                     model.resolve_api_key(),
                     model.api_key_env_var(),
-                    model.provider.clone(),
+                    model.provider.name().to_string(),
                     cfg.sandbox.clone(),
                     cfg.hosts.len(),
                     mcp_server_facts(&cfg),

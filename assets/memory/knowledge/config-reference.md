@@ -38,10 +38,9 @@ restart to land. Everything else swaps into the running config on reload.
 
 | Key | Type | Range | Default | Takes effect |
 |---|---|---|---|---|
-| `models.<name>.provider` | string | `anthropic` / `openai` / `gemini` / `ollama` / `lmstudio` | `anthropic` | reload |
+| `models.<name>.provider` | string or table | `anthropic` / `openai` / `gemini` / `ollama` / `lmstudio`; the OpenAI-compatible ones may be a table: `{ openai = { base_url = "…" } }` (also `ollama`, `lmstudio`) | `anthropic` | reload |
 | `models.<name>.api_key` | string | any (masked) | none | reload |
 | `models.<name>.model` | string | any | `claude-sonnet-4-6` | reload |
-| `models.<name>.base_url` | string | URL | none | reload |
 | `models.<name>.context_window_tokens` | integer | ≥ 0 | none (auto-lookup) | reload |
 | `models.<name>.max_tokens` | integer | ≥ 0 | none (8192 in effect) | reload |
 | `models.<name>.input_cost_per_mtok` | number | ≥ 0 | none (warns) | reload |

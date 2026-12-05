@@ -16,14 +16,17 @@ pub(super) fn resolve_ghost_client(
     session_id: &str,
 ) -> (crate::config::ModelEntry, Arc<Box<dyn crate::ai::AiClient>>) {
     let model_entry = config.resolve_model(ghost_active_model);
-    metrics.set_model(model_entry.provider.clone(), model_entry.model.clone());
+    metrics.set_model(
+        model_entry.provider.name().to_string(),
+        model_entry.model.clone(),
+    );
     let used_model = config.resolve_model_key(ghost_active_model);
     if let Some(warning) = model_fallback_warning(session_id, ghost_active_model, used_model) {
         log::warn!("{warning}");
     }
     log::info!("Ghost Shell {session_id}: using model '{used_model}'");
     let client: Arc<Box<dyn crate::ai::AiClient>> = Arc::new(make_client(
-        &model_entry.provider,
+        model_entry.provider.name(),
         model_entry.resolve_api_key(),
         model_entry.model.clone(),
         model_entry.effective_base_url(),
@@ -269,7 +272,7 @@ fn record_ghost_turn_cost(
         spend,
     });
     metrics.record_model_call(
-        model_entry.provider.clone(),
+        model_entry.provider.name().to_string(),
         model_entry.model.clone(),
         usage,
         record.cost.total_cost_usd,
@@ -736,7 +739,7 @@ mod tests {
             _tmp: tmp,
             sessions,
             model_entry: crate::config::ModelEntry {
-                provider: "anthropic".into(),
+                provider: crate::config::parse_provider("anthropic"),
                 model: "test".into(),
                 ..Default::default()
             },

@@ -1,7 +1,7 @@
 # Phase 04b2 — model-providers: a model's provider becomes one typed value
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-05
 **Depends on:** 04b1 (done)
 **Estimated diff:** about +300 / −150 lines
@@ -235,3 +235,24 @@ In `src/config/models.rs`'s tests, or `src/config/tests.rs` if
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-05 20:16 (started)
+
+Work on phase 04b2 has begun. Task breakdown:
+
+1. Add `CompatibleProvider` and `ModelProvider` (hand-written Deserialize/Serialize,
+   `name()`, `Display`, `Debug`-safe) to `src/config/models.rs`; swap
+   `ModelEntry.provider` to the enum, delete `ModelEntry.base_url`, add
+   `ModelEntry::base_url()`.
+2. Rewrite `api_key_env_var`, `resolve_api_key`, `effective_base_url`, `pricing`
+   and the `Debug` impl on the enum, exhaustively.
+3. Add the flat `base_url` removed-key row in `src/config/key_changes.rs`
+   (per-model loop) and verify `removed_key_covers` suppresses the serde copy.
+4. Fix every consumer the compiler names (`src/config/load.rs` pricing skip,
+   `src/daemon/startup.rs` key-prefix match, `provider.name()` at string sites).
+5. Move the test fixtures to the new shape; replace unrepresentable tests; write
+   the five `model_provider_*` tests.
+6. Update `assets/etc/config.toml`, `assets/memory/knowledge/config-reference.md`
+   and `README.md`.
+7. Run the acceptance-criteria greps and the four gates; write the
+   `(replaced tests)` and `(evidence)` entries.

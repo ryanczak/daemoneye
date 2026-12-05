@@ -52,13 +52,14 @@ pub(super) fn spawn_chat_model_task(
     let active_entry = ctx
         .config
         .resolve_model(ctx.session_active_model.as_deref());
-    run_log
-        .metrics_mut()
-        .set_model(active_entry.provider.clone(), active_entry.model.clone());
+    run_log.metrics_mut().set_model(
+        active_entry.provider.name().to_string(),
+        active_entry.model.clone(),
+    );
     run_log.metrics_mut().record_turn();
     crate::daemon::run::emit_turn_started(run_log.run_id(), run_log.metrics().turns as usize);
     let client_instance = make_client(
-        &active_entry.provider,
+        active_entry.provider.name(),
         active_entry.resolve_api_key(),
         active_entry.model.clone(),
         active_entry.effective_base_url(),

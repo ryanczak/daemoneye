@@ -52,7 +52,7 @@ pub async fn suggest_session_name(
     let model_entry =
         config.resolve_model(config.models.contains_key("digest").then_some("digest"));
     let client = crate::ai::make_client(
-        &model_entry.provider,
+        model_entry.provider.name(),
         model_entry.resolve_api_key(),
         model_entry.model.clone(),
         model_entry.effective_base_url(),

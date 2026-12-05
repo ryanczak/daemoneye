@@ -150,7 +150,7 @@ pub fn emit_cost(call: CostCall<'_>) -> CostRecord {
         agent_name: call.attribution.agent_name.clone(),
         is_ghost: call.attribution.is_ghost,
         parent_job_id: call.attribution.parent_job_id.clone(),
-        provider: call.model_entry.provider.clone(),
+        provider: call.model_entry.provider.name().to_string(),
         model: call.model_entry.model.clone(),
         tokens: call.usage.clone(),
         cost: cost.clone(),
@@ -316,7 +316,7 @@ mod tests {
     #[test]
     fn local_provider_user_rates_produce_nonzero_cost() {
         let entry = crate::config::ModelEntry {
-            provider: "ollama".to_string(),
+            provider: crate::config::parse_provider("ollama"),
             model: "llama3.2".to_string(),
             input_cost_per_mtok: Some(10.0),
             output_cost_per_mtok: Some(50.0),
@@ -463,7 +463,7 @@ mod emit_tests {
 
     fn model_entry() -> crate::config::ModelEntry {
         crate::config::ModelEntry {
-            provider: "anthropic".to_string(),
+            provider: crate::config::parse_provider("anthropic"),
             api_key: String::new(),
             model: "claude-sonnet-4-6".to_string(),
             input_cost_per_mtok: Some(3.0),

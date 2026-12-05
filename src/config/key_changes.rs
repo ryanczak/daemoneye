@@ -170,6 +170,30 @@ pub(super) fn removed_key_diagnostics(
                 .to_string(),
         ));
     }
+    let model_entries = table.get("models").and_then(|m| m.as_table());
+    if let Some(models) = model_entries {
+        let offenders: Vec<&String> = models
+            .iter()
+            .filter_map(|(name, entry)| {
+                entry
+                    .as_table()
+                    .is_some_and(|fields| fields.contains_key("base_url"))
+                    .then_some(name)
+            })
+            .collect();
+        for name in offenders {
+            out.push(Diagnostic::new(
+                Severity::Error,
+                KeyPath::new().key("models").key(name).key("base_url"),
+                &file,
+                format!(
+                    "[models.{name}] base_url was removed in 2.18.0. It moved under \
+                     the provider: provider = {{ openai = {{ base_url = \"…\" }} }} \
+                     (or ollama / lmstudio)."
+                ),
+            ));
+        }
+    }
     out.extend(renamed_key_diagnostics(table, &file));
     out
 }

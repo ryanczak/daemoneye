@@ -256,7 +256,7 @@ fn build_daemon_status(
         pid,
         active_sessions: sess.active_sessions,
         total_turns: sess.total_turns,
-        provider: active_entry.provider.clone(),
+        provider: active_entry.provider.name().to_string(),
         model: active_entry.model.clone(),
         available_models: config
             .available_models()

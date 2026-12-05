@@ -206,7 +206,7 @@ fn record_model_call(
         spend,
     });
     run_log.metrics_mut().record_model_call(
-        active_entry.provider.clone(),
+        active_entry.provider.name().to_string(),
         active_entry.model.clone(),
         usage,
         record.cost.total_cost_usd,

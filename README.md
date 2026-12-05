@@ -777,9 +777,8 @@ model    = "claude-sonnet-4-6"
 # model    = "claude-opus-4-6"
 
 # [models.local]
-# provider  = "ollama"
-# model     = "llama3.2"
-# base_url  = "http://localhost:11434/v1"
+# provider = { ollama = { base_url = "http://gpu-box:11434/v1" } }
+# model    = "llama3.2"
 # context_window_tokens = 8192
 
 # [models.gpt]
@@ -862,10 +861,9 @@ Each named model is a separate TOML table. `[models.default]` is required and us
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `provider` | string | `"anthropic"` | AI backend to use. See valid values below. |
+| `provider` | string or table | `"anthropic"` | AI backend to use. A bare word (`"openai"`) or, for the OpenAI-compatible providers, a table carrying their options: `provider = { openai = { base_url = "https://proxy/v1" } }` (also `ollama` and `lmstudio`). See valid values below. |
 | `api_key` | string | `""` | API key for the chosen provider. If empty, falls back to the provider's environment variable. Not required for `ollama` or `lmstudio`. |
 | `model` | string | `"claude-sonnet-4-6"` | Model name passed to the provider API. |
-| `base_url` | string | *(provider default)* | Override the API base URL. Useful for pointing at a remote Ollama host, LM Studio instance, or any OpenAI-compatible proxy. |
 | `context_window_tokens` | integer | *(model lookup)* | Override the context-window size in tokens. Set this for local models where the automatic lookup is inaccurate. |
 | `max_tokens` | integer | `8192` | Maximum tokens the model may generate per response. Raise it for long-form answers or models whose reasoning tokens count against the output budget. |
 | `input_cost_per_mtok` | float | *(built-in default)* | Override input cost in USD per million tokens. |
@@ -1261,7 +1259,7 @@ Artifacts (runbooks, scripts, memories) created during a named session are tagge
 | `ANTHROPIC_API_KEY` | API key for the `anthropic` provider (used if `api_key` is not set in config). |
 | `OPENAI_API_KEY` | API key for the `openai` provider (used if `api_key` is not set in config). |
 | `GEMINI_API_KEY` | API key for the `gemini` provider (used if `api_key` is not set in config). |
-| `OPENAI_API_BASE` | Override the base URL for the `openai` provider (fallback; prefer `base_url` in config). |
+| `OPENAI_API_BASE` | Override the base URL for the `openai` provider (fallback; prefer `provider = { openai = { base_url = "…" } }` in config). |
 
 ---
 

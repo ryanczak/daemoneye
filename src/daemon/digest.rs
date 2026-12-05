@@ -172,7 +172,7 @@ pub async fn summarize_once(
     }
 
     let client = crate::ai::make_client(
-        &model_entry.provider,
+        model_entry.provider.name(),
         model_entry.resolve_api_key(),
         model_entry.model.clone(),
         model_entry.effective_base_url(),

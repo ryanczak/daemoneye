@@ -3,13 +3,17 @@ use std::time::Duration;
 use super::seeds::SRE_PROMPT_TOML;
 use super::*;
 
+fn parse_provider(word: &str) -> ModelProvider {
+    crate::config::parse_provider(word)
+}
+
 // ── Default values ───────────────────────────────────────────────────────
 
 #[test]
 fn default_config_values_match_the_shipped_defaults() {
     let cfg = Config::default();
     let entry = cfg.resolve_model(None);
-    assert_eq!(entry.provider, "anthropic");
+    assert_eq!(entry.provider.name(), "anthropic");
     assert_eq!(entry.model, "claude-sonnet-4-6");
     assert_eq!(cfg.ai.prompt, "sre");
     assert_eq!(cfg.context.environment.as_str(), "personal");
@@ -34,7 +38,7 @@ fn parse_models_section() {
         "#;
     let cfg: Config = toml::from_str(toml).unwrap();
     let def = cfg.resolve_model(None);
-    assert_eq!(def.provider, "openai");
+    assert_eq!(def.provider.name(), "openai");
     assert_eq!(def.model, "gpt-4o");
     let big = cfg.resolve_model(Some("big"));
     assert_eq!(big.model, "claude-opus-4-6");
@@ -66,7 +70,7 @@ fn parse_masking_section() {
 fn missing_sections_fall_back_to_defaults() {
     let cfg: Config = toml::from_str("").unwrap();
     let entry = cfg.resolve_model(None);
-    assert_eq!(entry.provider, "anthropic");
+    assert_eq!(entry.provider.name(), "anthropic");
     assert_eq!(cfg.context.environment.as_str(), "personal");
     assert!(cfg.masking.extra_patterns.is_empty());
 }
@@ -100,7 +104,7 @@ fn ai_timeout_keys_parse_and_default() {
 fn resolve_model_unknown_name_falls_back_to_default() {
     let cfg = Config::default();
     let entry = cfg.resolve_model(Some("nonexistent"));
-    assert_eq!(entry.provider, "anthropic");
+    assert_eq!(entry.provider.name(), "anthropic");
 }
 
 #[test]
@@ -555,7 +559,7 @@ fn config_migration_old_toml_without_limits_section_matches_constants() {
 #[test]
 fn model_entry_with_explicit_pricing_overrides_defaults() {
     let entry = ModelEntry {
-        provider: "anthropic".to_string(),
+        provider: parse_provider("anthropic"),
         model: "claude-sonnet-4-6".to_string(),
         input_cost_per_mtok: Some(5.0),
         output_cost_per_mtok: Some(20.0),
@@ -575,7 +579,7 @@ fn model_entry_with_explicit_pricing_overrides_defaults() {
 fn model_entry_without_pricing_returns_none() {
     // No cost fields in config → Unknown pricing; cost accounting reports $0+.
     let entry = ModelEntry {
-        provider: "anthropic".to_string(),
+        provider: parse_provider("anthropic"),
         model: "claude-sonnet-4-6".to_string(),
         ..ModelEntry::default()
     };
@@ -587,7 +591,7 @@ fn model_entry_no_cost_fields_returns_none() {
     // Any model without cost fields in config returns None regardless of name.
     for model in &["claude-unknown-future-model", "claude-sonnet-4-6", "gpt-4o"] {
         let entry = ModelEntry {
-            provider: "anthropic".to_string(),
+            provider: parse_provider("anthropic"),
             model: model.to_string(),
             ..ModelEntry::default()
         };
@@ -599,7 +603,7 @@ fn model_entry_no_cost_fields_returns_none() {
 fn local_provider_pricing_is_zero() {
     for provider in &["ollama", "lmstudio"] {
         let entry = ModelEntry {
-            provider: provider.to_string(),
+            provider: parse_provider(provider),
             model: "some-local-model".to_string(),
             ..ModelEntry::default()
         };
@@ -616,7 +620,7 @@ fn local_provider_pricing_is_zero() {
 fn local_provider_with_user_rates_uses_them() {
     for provider in &["ollama", "lmstudio"] {
         let entry = ModelEntry {
-            provider: provider.to_string(),
+            provider: parse_provider(provider),
             model: "some-local-model".to_string(),
             input_cost_per_mtok: Some(1.0),
             output_cost_per_mtok: Some(2.0),
@@ -642,7 +646,7 @@ fn local_provider_with_user_rates_uses_them() {
 #[test]
 fn local_provider_partial_rates_price_unset_buckets_at_zero() {
     let entry = ModelEntry {
-        provider: "ollama".to_string(),
+        provider: parse_provider("ollama"),
         model: "some-local-model".to_string(),
         output_cost_per_mtok: Some(3.0),
         ..ModelEntry::default()
@@ -659,7 +663,7 @@ fn local_provider_partial_rates_price_unset_buckets_at_zero() {
 fn pricing_partial_override_unset_fields_are_zero() {
     // User sets input rate only; unset fields default to 0.0.
     let entry = ModelEntry {
-        provider: "anthropic".to_string(),
+        provider: parse_provider("anthropic"),
         model: "claude-sonnet-4-6".to_string(),
         input_cost_per_mtok: Some(4.0),
         ..ModelEntry::default()
@@ -677,7 +681,7 @@ fn pricing_user_override_on_unknown_model_uses_zero_for_unset_rates() {
     // User sets input rate only on a model with no builtin entry.
     // Missing rates fall back to 0.0 (no builtin to merge with).
     let entry = ModelEntry {
-        provider: "anthropic".to_string(),
+        provider: parse_provider("anthropic"),
         model: "claude-unknown-future-model".to_string(),
         input_cost_per_mtok: Some(6.0),
         ..ModelEntry::default()
@@ -1701,7 +1705,7 @@ fn provider_key_vars_cover_every_provider() {
     let providers = ["anthropic", "openai", "gemini", "ollama", "lmstudio"];
     for provider in providers {
         let entry = ModelEntry {
-            provider: provider.to_string(),
+            provider: parse_provider(provider),
             ..ModelEntry::default()
         };
         let env_var = entry.api_key_env_var();

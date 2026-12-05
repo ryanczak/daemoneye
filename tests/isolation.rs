@@ -404,10 +404,13 @@ max_ghost_turns: 1
     config.models.insert(
         "default".to_string(),
         daemoneye::config::ModelEntry {
-            provider: "openai".to_string(),
+            provider: daemoneye::config::ModelProvider::Openai(
+                daemoneye::config::CompatibleProvider {
+                    base_url: Some(env.stub_base_url()),
+                },
+            ),
             api_key: "test-key".to_string(),
             model: "test-model".to_string(),
-            base_url: Some(env.stub_base_url()),
             input_cost_per_mtok: Some(3.0),
             output_cost_per_mtok: Some(15.0),
             cache_read_cost_per_mtok: Some(0.3),
@@ -667,10 +670,13 @@ ssh_target: e2e-host
     config.models.insert(
         "default".to_string(),
         daemoneye::config::ModelEntry {
-            provider: "openai".to_string(),
+            provider: daemoneye::config::ModelProvider::Openai(
+                daemoneye::config::CompatibleProvider {
+                    base_url: Some(env.stub_base_url()),
+                },
+            ),
             api_key: "test-key".to_string(),
             model: "test-model".to_string(),
-            base_url: Some(env.stub_base_url()),
             input_cost_per_mtok: Some(3.0),
             output_cost_per_mtok: Some(15.0),
             cache_read_cost_per_mtok: Some(0.3),

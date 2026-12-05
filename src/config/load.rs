@@ -262,7 +262,10 @@ fn pricing_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnostic> 
         .into_iter()
         .filter_map(|name| {
             let entry = &cfg.models[name];
-            if entry.provider == "ollama" || entry.provider == "lmstudio" {
+            if matches!(
+                entry.provider,
+                ModelProvider::Ollama(_) | ModelProvider::Lmstudio(_)
+            ) {
                 return None;
             }
             if entry.pricing().is_some() {

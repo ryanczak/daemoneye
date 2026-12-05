@@ -126,10 +126,9 @@ impl IsolatedEnv {
     fn build_test_config(&self) -> String {
         format!(
             r#"[models.default]
-provider = "openai"
+provider = {{ openai = {{ base_url = "{}" }} }}
 api_key  = "test-key-not-a-real-credential"
 model    = "claude-sonnet-4-6"
-base_url = "{}"
 input_cost_per_mtok       = 3.00
 output_cost_per_mtok      = 15.00
 cache_read_cost_per_mtok  = 0.30

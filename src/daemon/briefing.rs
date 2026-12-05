@@ -94,7 +94,7 @@ async fn do_generate_briefing(
 
     let model_entry = config.resolve_model(model_key);
     let client = make_client(
-        &model_entry.provider,
+        model_entry.provider.name(),
         model_entry.resolve_api_key(),
         model_entry.model.clone(),
         model_entry.effective_base_url(),
