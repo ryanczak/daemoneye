@@ -313,7 +313,6 @@ diff is `tests/hygiene_allowlist.txt`, one `fn` entry for
 `removed_key_diagnostics` (now 160 lines) because the per-model refusal
 joined the per-server and per-profile loops there.
 
-### Update — 2026-12-05 21:30 (complete)
 
 **Summary:** `ModelEntry.provider` is the `ModelProvider` enum
 (`Anthropic`, `Gemini`, `Openai/Ollama/Lmstudio(CompatibleProvider)`), with a
