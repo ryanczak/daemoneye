@@ -10,11 +10,16 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 02b, config-retire
-([`phase-02b-config-retire.md`](milestones/M46-config/phase-02b-config-retire.md)),
+**Active phase:** 03a, config-enums
+([`phase-03a-config-enums.md`](milestones/M46-config/phase-03a-config-enums.md)),
 todo.
 
 M46 history:
+Phase 02b, config-retire, is done (one bounce,
+[bug-02b-1](milestones/M46-config/bugs/bug-02b-1.md), fixed by architect
+takeover): `[execution]` and `[daemon] tmux_session` are removed keys,
+each reported once
+([`phase-02b-config-retire.md`](milestones/M46-config/phase-02b-config-retire.md)).
 Phase 02a, config-strict, is done (the executor stalled near the end; the
 architect took it over): every config struct refuses an unknown key, with
 the key path and a did-you-mean
