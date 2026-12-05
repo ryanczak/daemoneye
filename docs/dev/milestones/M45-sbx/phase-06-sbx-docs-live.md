@@ -446,8 +446,8 @@ DaemonEye:
 - with an HTTP-level `--method ANY` allow rule.
 
 Every time, httpbin echoed the placeholder. The policy log lists each
-request as `proxy_type: "forward"`: the local proxy tunnelled the TLS and
-never saw the header. A likely cause is the environment: every
+request as `proxy_type: "forward"`. (A later HTTP-rule probe showed the
+proxy does decrypt the request; see the PE re-probe below.) A likely cause is the environment: every
 `set-custom` printed "no keychain detected; this secret will be stored on
 disk". The Claude shell has no keyring session, and it also started
 `sandboxd`. The PE should re-run the probe from a terminal with the
@@ -478,3 +478,19 @@ document it and close: the known-limit wording is now in the README,
 `docs/security.md` and `sre.toml`. The PE approved the § 2.6 Network
 amendment (inherits the operator's sbx policy, with `proxy_allow`
 additions and `proxy_deny` denials), and it is applied. Status `done`.
+
+### 2026-12-04 — architect: keyring, rule type and scope ruled out
+- **Keyring.** sbx's "no keychain detected" means nothing on the D-Bus
+  session bus owns `org.freedesktop.secrets` (pinky is SSH-only, so
+  `gnome-keyring-daemon` was not running for `matt`). With the PE's
+  keyring unlocked the warning went away, and the placeholder still
+  arrived.
+- **Rule type.** With an HTTP `--method ANY` rule, the policy log reads
+  `l7-required`: the proxy decrypted the request, and still sent the
+  placeholder. (The earlier HTTP-rule probe had been refused by the
+  account policy, `authorization_required`.)
+- **Scope.** A **global** custom secret (PE-approved, dummy value,
+  removed straight after) also arrived as the placeholder.
+- **Conclusion.** Local custom-secret injection does not work on
+  v0.55.0 under any condition DaemonEye controls. The "tunnels the TLS"
+  wording was false and is gone from the docs.

@@ -266,8 +266,8 @@ With it:
   never holds it. Each sandbox gets only its own profile's secrets. Secrets you set globally in sbx
   itself reach *every* sandbox, so `daemoneye doctor` warns about them.
   **Known limit (sbx v0.55.0):** a *local* sandbox's custom secret is
-  not injected. Its proxy tunnels the TLS, so the service receives the
-  placeholder, not the value (sbx marks custom secrets experimental).
+  not injected: the service receives the placeholder, not the value
+  (sbx marks custom secrets experimental).
   Cloud sandboxes inject it. Run work that needs a secret on a cloud
   profile.
 - **Cloud.** A ghost or scheduled profile may set `location = "cloud"`.

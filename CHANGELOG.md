@@ -74,9 +74,8 @@ sandboxes. The retrospective is in `docs/dev/milestones/M45-sbx/README.md`.
   refuses to load and names each key to delete.
 
 ### Known limits
-- **Local custom secrets on sbx v0.55.0.** A local sandbox's proxy
-  tunnels the TLS, so the service receives the placeholder, not the
-  value. Nothing leaks, but the request goes unauthenticated. Cloud
+- **Local custom secrets on sbx v0.55.0.** A local sandbox's service
+  receives the placeholder, not the value. Nothing leaks, but the request goes unauthenticated. Cloud
   sandboxes inject the value. Run work that needs a secret on a cloud
   profile.
 

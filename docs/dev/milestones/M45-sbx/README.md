@@ -115,8 +115,8 @@ staged script, a real exit code (`exec … sh -c 'exit 7'` gives 7),
   to the service carries it; `env` inside the VM does not show it). It is
   gone after teardown.
   *Met in cloud. Not met locally, because of sbx itself: on v0.55.0 a
-  local sandbox's proxy tunnels the TLS, so the service gets the
-  placeholder (re-measured from the PE's terminal). The PE accepted it as
+  local sandbox's service gets the placeholder, whatever the secret's
+  scope, the rule type or the keyring (see the fixture notes). The PE accepted it as
   a documented limit on 2026-12-04; see the Retrospective.*
 - Live: a scheduled job and a ghost run on a `location = "cloud"`
   profile both complete. After the run, `sbx --cloud ls` shows no
@@ -263,8 +263,9 @@ Phases are drafted one at a time. 02b, 03 and 04 are likely to split.
   run used it.
 - **Secrets: met in cloud, not locally.** A cloud sandbox's secret
   reached httpbin and was not in `env`. A local sandbox sent the
-  placeholder: sbx v0.55.0's local proxy tunnels the TLS. That
-  reproduces with plain sbx and from the PE's own terminal. The PE
+  placeholder. That reproduces with plain sbx, from the PE's own
+  terminal, with a keyring running, with an HTTP-level rule (the proxy
+  decrypted the request) and with a global secret. The PE
   accepted it as a documented limit (README, `docs/security.md`,
   `sre.toml`). Secret-dependent work belongs on cloud profiles until sbx
   fixes it. No value leaks either way.
@@ -290,7 +291,7 @@ Phases are drafted one at a time. 02b, 03 and 04 are likely to split.
   each review, is what caught it.
 - **"Measured" has to mean end to end.** The secret phases measured
   argv, scoping and teardown, but not a request carrying the value
-  locally. Only the live close found the local proxy forwarding TLS.
+  locally. Only the live close found that the value never arrives.
 - **A local `sbx ls` restarts a stopped sbx daemon.** Leftover checks
   must re-stop the daemon and check its status last.
 

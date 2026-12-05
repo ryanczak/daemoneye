@@ -246,3 +246,13 @@ Measured:
   secret set after create is never put in the sandbox's `env`, not even
   after a restart. Local custom-secret injection does not work here on
   v0.55.0; `set-custom` is marked EXPERIMENTAL.
+- **Ruled out the same day.**
+  - **Keyring:** with `gnome-keyring` running and unlocked, the warning
+    is gone, but the placeholder still arrives. The warning means
+    nothing owns `org.freedesktop.secrets` on the session bus; then sbx
+    stores secrets under `~/.config/com.docker.sandboxes/`.
+  - **TCP rule:** with an HTTP `--method ANY` rule the log reads
+    `rule: "l7-required"`, so the proxy decrypts the request, and still
+    sends the placeholder.
+  - **Sandbox scope:** a global custom secret (no `--sandbox`) behaves
+    the same.
