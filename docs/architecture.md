@@ -340,8 +340,9 @@ commands and MCP servers are not sandboxed.
   never from `config.toml` and never in an argv or a log, and it is
   removed at teardown. Global sbx secrets reach every sandbox, so
   doctor warns about them.
-- **Network.** A profile denies all egress or narrows the operator's
-  sbx policy. Each sandbox's egress log is read before teardown.
+- **Network.** A profile denies all egress, or inherits the operator's
+  sbx policy with its own additions (`proxy_allow`) and denials
+  (`proxy_deny`). Each sandbox's egress log is read before teardown.
   Daemon sandboxes take no dynamically loaded MCP servers.
 - **Cloud.** A ghost or scheduled profile may set `location =
   "cloud"`. Its sandbox runs in Docker's cloud with no local sbx
@@ -670,9 +671,10 @@ retrospective.
 | 2.14.0 | 2026-11-29 | M42 Performance & concurrency |
 | 2.15.0 | 2026-12-01 | M43 Architecture & debt |
 | 2.16.0 | 2026-12-02 | M44 MCP client |
+| 2.17.0 | 2026-12-04 | M45 sbx support |
 
 M34 (function caps) was withdrawn by the PE on 2026-10-31.
 
 **Next:**
-- **Knowledge (M45).**
+- **Knowledge (M46).**
 - **DaemonEye as an MCP server** is a later milestone (M44 decision 2).

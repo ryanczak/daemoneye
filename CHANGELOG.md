@@ -8,6 +8,78 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
 
 ## [Unreleased]
 
+## [2.17.0] — 2026-12-04 — M45 sbx support
+
+`[sandbox] enabled = true` works again with the sbx CLI that ships
+today (v0.55.0); issue #21. Sandboxes are built from sbx kits (spec v3),
+and the AI can write those kits. Each sandbox gets only the secrets it
+declares. Ghost runs and scheduled jobs can run in Docker cloud
+sandboxes. The retrospective is in `docs/dev/milestones/M45-sbx/README.md`.
+
+### Added
+- **Kits.**
+  - A sandbox profile names a workload kit (`kit`) and `mixins`.
+  - A seeded, daemon-owned `daemoneye` mixin replaces the old root prep
+    step.
+  - A profile's kits are validated with `sbx kit validate`, and
+    `daemoneye doctor` has a kits row.
+- **Kit tools.**
+  - `write_kit` and `delete_kit` (core): sbx validates a kit before you
+    are asked. Every write is asked and never approved for the session.
+  - `read_kit` and `list_kits` (deferred group `kits`).
+- **Per-sandbox secrets** (`[[sandbox.profile.<name>.secrets]]`).
+  - Service or custom secrets, from `from_env`, `command` or `ref`.
+  - Each is set with `--sandbox <name>` before create. A `from_env`
+    value goes to sbx on stdin, never in an argv or a log.
+  - A failed set or create removes the scope's secrets and refuses the
+    sandbox.
+  - `sandbox status` lists secret names and scopes, never values.
+  - Doctor warns about global sbx secrets and unset `from_env`
+    variables.
+  - The startup sweep removes orphaned `de-*` secret scopes.
+- **Cloud sandboxes.**
+  - A ghost's agent profile, or `[sandbox] script_profile` for scheduled
+    scripts, may set `location = "cloud"`.
+  - The run gets a `de-cloud-*` sandbox with a mandatory `ttl` and
+    `--on-timeout delete`. It needs no local sbx daemon.
+  - Each daemon keeps a ledger of the cloud sandboxes it created. It
+    sweeps and lists only those, never another machine's.
+- **`daemoneye doctor` sbx diagnose row.** It repeats `sbx diagnose`'s
+  own verdict and never fails.
+- **No dynamic MCP in sandboxes.** Local daemon sandboxes are created
+  with `--static-mcp none`.
+- **Live contracts.** `DAEMONEYE_SBX_LIVE=1` (`tests/sbx_live.rs`) and
+  `DAEMONEYE_SBX_CLOUD_LIVE=1` (`tests/sbx_cloud_live.rs`, bills). Both
+  run on demand only.
+
+### Fixed
+- **Preflight (#21).** It reads `sbx daemon status --json`, so a running
+  sbx daemon is recognised again. A stopped daemon and unreadable output
+  now give different reasons. With sandboxes on, a failed preflight at
+  startup logs a warning.
+- **sbx output drift.** DaemonEye reads v0.54.1/v0.55.0 `create`, `ls`,
+  policy-log and signed-out output again. An unreadable policy-log entry
+  is reported, never dropped.
+- **Pause and resume in sandboxes.** The in-VM signal script is
+  dash-safe; pause had never reached the foreground job.
+- **Sandbox create** has its own longer bound, so a cold kit pull or
+  build no longer times out at 10 s.
+- **The hint for a stopped sbx daemon** says
+  `sbx daemon start --detach`.
+
+### Removed
+- **The docker-era `[sandbox]` keys**: `runtime`, `image`,
+  `proxy_image`, `workdir`, `run_as`, `docker_host`, `limits.pids`,
+  `limits.scratch` and `[sandbox.ghost_defaults]`. A config holding one
+  refuses to load and names each key to delete.
+
+### Known limits
+- **Local custom secrets on sbx v0.55.0.** A local sandbox's proxy
+  tunnels the TLS, so the service receives the placeholder, not the
+  value. Nothing leaks, but the request goes unauthenticated. Cloud
+  sandboxes inject the value. Run work that needs a secret on a cloud
+  profile.
+
 ## [2.16.0] — 2026-12-02 — M44 MCP client
 
 DaemonEye now uses MCP servers as tools: local servers over stdio and
