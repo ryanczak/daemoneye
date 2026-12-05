@@ -1,13 +1,17 @@
 # Phase 04b1 — mcp-transports: an MCP server's transport becomes one typed table
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-05
 **Depends on:** 04a2 (done)
 **Estimated diff:** about +300 / −250 lines
 **Tags:** language=rust, kind=refactor, size=m
 
 ## Status history
+
+- 2026-12-05 — todo → in-progress (executor started; task breakdown in the Update Log).
+- 2026-12-05 — in-progress → review (executor complete, `a4f9847f`).
+- 2026-12-05 — review → in-progress (bounced: [bug-04b1-1](bugs/bug-04b1-1.md): a stdio command is now trimmed, an unused transport serde path with an `expect`, the blank-command rule untested, the `mcp_client` http entries lost their connect timeouts).
 
 ## Goal
 
@@ -185,6 +189,23 @@ says otherwise:
   prints nothing. Run it once.
 - `git diff -- tests/doc_truth.rs | grep -c '^[-+] '` prints `4` or
   less: the two edits above. Run it once.
+- **Bounce 1 ([bug-04b1-1](bugs/bug-04b1-1.md)).** Run each once on the
+  final tree. Each must print what it names.
+  - `cargo test --lib -- command_is_passed_verbatim` runs 1 test, passing
+    (today 0). It goes in `src/mcp/stdio.rs`'s tests: a command with
+    leading and trailing spaces reaches `Command` unchanged
+    (`as_std().get_program()`), and a blank one is still refused.
+  - `awk '/^#\[cfg\(test\)\]/{exit} {print}' src/config/mcp.rs | grep -cE '\.(expect|unwrap)\(|panic!\('`
+    prints `0` (today `1`).
+  - `cargo test --lib -- validate_mcp_reports_a_blank_stdio_command` runs
+    1 test, passing (today 0). For `stdio = { command = "  " }` it asserts
+    exactly one problem, naming the entry and containing `needs a command`.
+  - `grep -cE 'timeout = \\"(5|20)s\\"|ConfigDuration::from_secs\((5|20)\)' tests/mcp_client.rs`
+    prints `8` or more (today `1`). `cargo test --test mcp_client` passes.
+  - The bug's §5 nits are fixed, or declined with a reason in the Update
+    Log.
+  - Files for the bounce: `src/mcp/stdio.rs`, `src/config/mcp.rs`,
+    `tests/mcp_client.rs`, `src/cli/doctor.rs` (nit only), this doc.
 - **Closed file list:**
   - `src/config/mcp.rs` and `key_changes.rs`;
   - `src/mcp/mod.rs`, `stdio.rs`, `http.rs`, `supervisor.rs` and
@@ -510,3 +531,43 @@ kill: (-2775575): No such process
 **Commit:** a4f9847f866847e26db6e420b4901d0a95199916
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-05 (bounced, bug-04b1-1)
+
+- **Verdict:** bounced, [bug-04b1-1](bugs/bug-04b1-1.md) (major).
+- **Gates (reviewer re-run):**
+  - fmt, build and clippy are clean.
+  - `cargo test` is green: lib `test result: ok. 3573 passed; 0 failed; 10
+    ignored`. The other suites match the evidence entry.
+  - `cargo test --lib -- mcp_shape_` gives `5 passed`.
+- **Held:**
+  - The Load errors: neither and both give `mcp.servers.x`; a missing
+    `command` or `url` gives `mcp.servers.x.stdio` or `.http`. A foreign or
+    typo'd key in a transport table gives
+    `mcp.servers.x.<stdio|http>.<key>`, with a valid-keys hint.
+  - Each of the nine old keys gives one Error at its own path, with no
+    duplicate, as a `RemovedKeysError`. `timeout_secs` is still refused as
+    renamed.
+  - Serialize round-trips for both transports with non-default `roots`,
+    `enabled`, `always_load`, `auto_approve` and `timeout`, alone and
+    inside a full `Config`. It writes no `transport` key and not the unset
+    transport.
+  - The README example and the uncommented template examples load clean.
+  - The env, cwd, url, headers and bearer-token handling is unchanged, and
+    no value appears in an error.
+  - The `problems()` messages are unchanged, except the deleted ones.
+  - `tests/doc_truth.rs` has the two edits and nothing else.
+  - The out-of-list `handle.rs`, `load.rs` and `unknown_key.rs` changes
+    are fixtures only, and the unknown-key sweep still reaches the
+    `stdio` table. The reload report names `mcp.servers.b.stdio.args`.
+  - Neither allowlist grew, and every acceptance grep holds.
+- **Outstanding:**
+  - `stdio::command` trims the configured command;
+  - `TransportToml` is an unused second serde path, with an `expect` in
+    production code;
+  - no test covers the blank-command rule;
+  - the `mcp_client` http entries dropped their 5 s and 20 s connect
+    timeouts;
+  - doc and Update Log nits.
+
+  See the bounce criteria under Acceptance criteria.
