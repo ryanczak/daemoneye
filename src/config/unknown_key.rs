@@ -177,15 +177,16 @@ fn value_at_path(text: &str, span: std::ops::Range<usize>) -> Option<KeyPath> {
             let mut child_path = prefix.clone();
             child_path.push(Segment::Key(key.get_ref().as_ref().to_string()));
             if value.span() == span {
-                // An array-of-tables element's span covers its whole
-                // `[[…]]` block and equals the array's span for a
-                // one-element array — prefer the element, so a
-                // `missing field` inside it names the element.
+                // An array-of-tables element's span can equal the
+                // array's own span — prefer the element, so a `missing
+                // field` inside it names the element.
                 if let toml::de::DeValue::Array(items) = value.get_ref()
-                    && let Some(t) = items.first()
-                    && let toml::de::DeValue::Table(_) = t.get_ref()
+                    && let Some(i) = items.iter().position(|element| {
+                        element.span() == span
+                            && matches!(element.get_ref(), toml::de::DeValue::Table(_))
+                    })
                 {
-                    child_path.push(Segment::Index(0));
+                    child_path.push(Segment::Index(i));
                 }
                 let mut path = KeyPath::new();
                 path.0 = child_path;
@@ -198,6 +199,11 @@ fn value_at_path(text: &str, span: std::ops::Range<usize>) -> Option<KeyPath> {
                         if let toml::de::DeValue::Table(t) = element.get_ref() {
                             let mut element_path = child_path.clone();
                             element_path.push(Segment::Index(i));
+                            if element.span() == span {
+                                let mut path = KeyPath::new();
+                                path.0 = element_path;
+                                return Some(path);
+                            }
                             stack.push((t, element_path));
                         }
                     }
@@ -575,6 +581,25 @@ mod tests {
         let d = errors[0];
         assert_eq!(d.path.to_string(), "limits.per_sesion");
         assert_eq!(d.location, Some((1, 12)), "the inline form's position");
+    }
+
+    #[test]
+    fn a_missing_field_names_its_array_element() {
+        let route = "[[notifications.route]]\nsink = \"history\"\n";
+        let missing = "[[notifications.route]]\nnames = [\"x\"]\n";
+        for (routes, expected) in [
+            (format!("{missing}{route}"), "notifications.route[0]"),
+            (format!("{route}{missing}"), "notifications.route[1]"),
+        ] {
+            let out = check(&(BASE.to_string() + &routes));
+            let d = first_error(&out);
+            assert!(d.message.contains("missing field"), "{:?}", out.diagnostics);
+            assert!(
+                d.path.to_string().starts_with(expected),
+                "expected a path under {expected}: {:?}",
+                out.diagnostics
+            );
+        }
     }
 
     #[test]

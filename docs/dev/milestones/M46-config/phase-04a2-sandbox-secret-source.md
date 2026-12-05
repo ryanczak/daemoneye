@@ -1,7 +1,7 @@
 # Phase 04a2 — sandbox-secret-source: a secret's source becomes one typed value
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 04a1 (done)
 **Estimated diff:** about +200 / −120 lines
@@ -12,6 +12,7 @@
 - 2026-12-05 — todo → in-progress (executor started; task breakdown in the Update Log).
 - 2026-12-05 — in-progress → review (executor complete, `69e7d540`).
 - 2026-12-05 — review → in-progress (bounced: [bug-04a2-1](bugs/bug-04a2-1.md): a `ref` source serializes as `reference`, a missing `source` past `secrets[0]` has no path, a weakened path assertion, and a rewritten assertion the Update Log does not name).
+- 2026-12-05 — in-progress → done (escalated: session takeover fixed bug-04a2-1).
 
 ## Goal
 
@@ -455,3 +456,65 @@ kill: (-2597830): No such process
     case is not named in the Update Log.
 
   See the bounce criteria under Acceptance criteria.
+
+### Update — 2026-12-05 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** the bounce asks for one serde rename, one index fix in
+`value_at_path`, a tightened assertion, three tests and one Update Log
+entry.
+
+### Update — 2026-12-05 (replaced tests)
+
+Each test or case the phase removed or rewrote, with the test that now
+covers it. In each case the old subject was the source count, which is now
+a load error.
+
+- **`a_failing_secret_warns_naming_the_profile`** (`src/config/sandbox.rs`).
+  Its secret had no source; it now has a `FromEnv` source and a service
+  plus a `host`, so it still covers the warning that names the profile
+  (the service-versus-custom rule). `secret_source_is_required` covers a
+  missing source.
+- **The no-source case in
+  `apply_secrets_refuses_an_unset_env_var_before_any_sbx_call`**
+  (`src/daemon/executor/sbx_secrets.rs`). It was a secret with no source,
+  refused with "declare exactly one source". It is now `FromEnv("")`,
+  refused with "is not a valid environment variable name", so the test
+  still covers a failing `check` refusing before any sbx call.
+  `secret_source_is_required` covers the missing source at load.
+- **The source-count arms of `secret_check_refuses_bad_shapes`**.
+  `secret_source_is_required` covers zero and two sources.
+
+### Update — 2026-12-05 (review: takeover, done)
+
+**Executor:** GLM, then Claude (direct). **Verdict:** escalated.
+bug-04a2-1 is closed.
+
+- **`SourceFields`** (`src/config/sandbox.rs`), the serialize side, now
+  renames `reference` to `ref` and skips unset sources, like the
+  deserialize-side `Fields`. A `SandboxSecret` writes a config its loader
+  accepts.
+- **`value_at_path`** (`src/config/unknown_key.rs`) now compares each
+  array-of-tables element's span and names the element it matches, at any
+  index; the array-span branch picks the matching element instead of
+  hard-coding `[0]`. A `missing field` in `secrets[1]` or
+  `notifications.route[1]` names that element.
+- **`secret_source_is_required`** asserts the `secrets[0]` prefix only.
+- **New tests:** `secret_source_serializes_as_it_parses`,
+  `secret_source_missing_in_a_later_element_is_pathed` and
+  `a_missing_field_names_its_array_element`. Each was checked by undoing
+  its fix: all three fail without it and pass with it.
+
+Evidence:
+- `cargo test --lib -- secret_source_` → `test result: ok. 6 passed; 0 failed`.
+- `cargo test --lib -- a_missing_field_names_its_array_element` →
+  `test result: ok. 1 passed; 0 failed`.
+- `grep -n '== "sandbox.profile.ci.secrets"' src/config/sandbox.rs` →
+  nothing.
+- The protected-files diff against `0050a431` → nothing.
+- **Gates:**
+  - `cargo fmt --all -- --check` exit 0
+  - `cargo build` exit 0
+  - `cargo clippy --all-targets --all-features -- -D warnings` exit 0
+  - `cargo test`: lib `test result: ok. 3568 passed; 0 failed; 10 ignored`,
+    and every integration binary is ok.

@@ -265,8 +265,11 @@ pub enum SecretSource {
 
 #[derive(Debug, Serialize, Clone, PartialEq, Eq, Default)]
 struct SourceFields {
+    #[serde(skip_serializing_if = "Option::is_none")]
     from_env: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     command: Option<String>,
+    #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
     reference: Option<String>,
 }
 
@@ -832,12 +835,58 @@ mod secret_tests {
                 errors[0]
                     .path
                     .to_string()
-                    .starts_with("sandbox.profile.ci.secrets[0]")
-                    || errors[0].path.to_string() == "sandbox.profile.ci.secrets",
+                    .starts_with("sandbox.profile.ci.secrets[0]"),
                 "the Error sits under the secret: {}",
                 errors[0].path
             );
         }
+    }
+
+    #[test]
+    fn secret_source_serializes_as_it_parses() {
+        for source in [
+            SecretSource::FromEnv("GH_TOKEN".to_string()),
+            SecretSource::Command("/usr/bin/pass show x".to_string()),
+            SecretSource::Ref("op://vault/item/field".to_string()),
+        ] {
+            let secret = SandboxSecret {
+                service: Some("github".into()),
+                host: Vec::new(),
+                env: None,
+                header: Vec::new(),
+                source: source.clone(),
+            };
+            let text = toml::to_string(&secret).expect("serializes");
+            assert!(!text.contains("reference"), "no `reference` key: {text}");
+            if let SecretSource::Ref(_) = source {
+                assert!(text.contains("ref ="), "the key is `ref`: {text}");
+            }
+            let back: SandboxSecret = toml::from_str(&text).expect("parses back");
+            assert_eq!(back.source, source, "round-trips: {text}");
+        }
+    }
+
+    #[test]
+    fn secret_source_missing_in_a_later_element_is_pathed() {
+        let text = "[models.default]\nprovider = \"anthropic\"\n\
+                    [[sandbox.profile.ci.secrets]]\nservice = \"github\"\n\
+                    source = { from_env = \"GH_TOKEN\" }\n\
+                    [[sandbox.profile.ci.secrets]]\nservice = \"openai\"\n";
+        let check = crate::config::check_config_text(std::path::Path::new("config.toml"), text);
+        let errors: Vec<_> = check
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == crate::config::Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "{:?}", check.diagnostics);
+        assert!(
+            errors[0]
+                .path
+                .to_string()
+                .starts_with("sandbox.profile.ci.secrets[1]"),
+            "the Error names the second secret: {:?}",
+            check.diagnostics
+        );
     }
 
     #[test]
