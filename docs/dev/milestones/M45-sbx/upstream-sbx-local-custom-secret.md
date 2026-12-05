@@ -1,7 +1,7 @@
 # sbx v0.55.0: custom secrets are not injected in local sandboxes (the placeholder reaches the service)
 
-*Draft upstream report for Docker Sandboxes, written at the M45 close
-(2026-12-04). It has not been filed; the PE decides where and whether.*
+*Filed 2026-12-04 as [docker/sbx-releases#969](https://github.com/docker/sbx-releases/issues/969)
+(the PE's request). Related: docker/sbx-releases#873.*
 
 ## Summary
 
