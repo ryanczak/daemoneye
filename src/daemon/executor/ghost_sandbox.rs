@@ -1166,6 +1166,7 @@ mod secret_tests {
 
     use super::test_support::{CreatedSet, enabled_sbx, fake, ok_run, push_ready, run};
     use super::*;
+    use crate::config::SecretSource;
     use crate::daemon::executor::sbx;
     use futures_util::FutureExt;
     use std::sync::Mutex;
@@ -1198,13 +1199,13 @@ mod secret_tests {
             secrets: vec![
                 crate::config::SandboxSecret {
                     service: Some("github".into()),
-                    from_env: Some("DE_03A_TEST_GH_TOKEN".into()),
+                    source: SecretSource::FromEnv("DE_03A_TEST_GH_TOKEN".into()),
                     ..Default::default()
                 },
                 crate::config::SandboxSecret {
                     host: vec!["api.example.com".into()],
                     env: Some("DE_TEST_KEY".into()),
-                    from_env: Some("DE_03A_TEST_CUSTOM".into()),
+                    source: SecretSource::FromEnv("DE_03A_TEST_CUSTOM".into()),
                     ..Default::default()
                 },
             ],
@@ -1295,8 +1296,7 @@ mod secret_tests {
         let mut cfg = enabled_sbx();
         let mut profile = secret_profile();
         for secret in &mut profile.secrets {
-            secret.from_env = None;
-            secret.command = Some("/usr/bin/true".into());
+            secret.source = SecretSource::Command("/usr/bin/true".into());
         }
         cfg.profile.insert("researcher".to_string(), profile);
         *test_sandboxes().secret_runner.lock().unwrap() = Some(stdin_runner);

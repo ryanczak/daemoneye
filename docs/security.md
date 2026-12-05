@@ -234,10 +234,11 @@ is the guard. It holds:
   `.ssh`, the scripts directory and the daemon's sockets are never mounted.
 - **Secrets go through the proxy, never into the VM's environment.** A
   sandbox profile declares its secrets
-  (`[[sandbox.profile.<name>.secrets]]`). A value never comes from
-  `config.toml` and never appears in an argv or a log: a `from_env`
-  value goes to sbx on stdin, and sbx resolves a `command` or `ref`
-  itself. Each is set on sbx's proxy, scoped to that one sandbox, before
+  (`[[sandbox.profile.<name>.secrets]]`, each with one
+  `source = { from_env = … }` / `{ command = … }` / `{ ref = … }`). A
+  value never comes from `config.toml` and never appears in an argv or
+  a log: a `from_env` value goes to sbx on stdin, and sbx resolves a
+  `command` or `ref` itself. Each is set on sbx's proxy, scoped to that one sandbox, before
   the sandbox is created, and removed at teardown. The VM never holds
   the value (a custom secret's `env` var holds a placeholder); the proxy
   puts the real value into HTTPS requests to the secret's host.

@@ -395,7 +395,7 @@ async fn sbx_contract_holds_on_the_installed_sbx() {
         let secrets = vec![daemoneye::config::SandboxSecret {
             host: vec!["api.example.com".to_string()],
             env: Some("DE_LIVE_KEY".to_string()),
-            from_env: Some("DE_LIVE_VALUE_SRC".to_string()),
+            source: daemoneye::config::SecretSource::FromEnv("DE_LIVE_VALUE_SRC".to_string()),
             ..Default::default()
         }];
         let env_lookup = |name: &str| {

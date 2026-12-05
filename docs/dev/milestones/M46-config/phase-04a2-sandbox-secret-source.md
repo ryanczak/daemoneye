@@ -1,7 +1,7 @@
 # Phase 04a2 — sandbox-secret-source: a secret's source becomes one typed value
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-05
 **Depends on:** 04a1 (done)
 **Estimated diff:** about +200 / −120 lines
@@ -195,3 +195,74 @@ secrets live):
 ## Update Log
 
 <!-- entries appended below this line -->
+### Update — 2026-12-05 17:12 (started)
+
+Work on phase 04a2 has begun.
+
+**Task breakdown:**
+1. Add `SecretSource` enum to `src/config/sandbox.rs`; swap `SandboxSecret` fields to required `source`.
+2. Fix `check()` rules and load errors; add old-key refusal rows in `src/config/key_changes.rs`.
+3. Update consumers (`src/shell/sbx_secret.rs`, `src/daemon/executor/sbx_secrets.rs`, `src/cli/doctor.rs`) matching on the source.
+4. Fix all test fixtures, including `tests/sbx_live.rs` / `tests/sbx_cloud_live.rs`.
+5. Update docs: `assets/etc/config.toml`, `assets/memory/knowledge/config-reference.md`, `README.md`, `docs/security.md`.
+6. Write the named tests (`secret_source_*`, `secret_source_argv_is_unchanged`).
+7. Run acceptance-criteria commands once on the final tree; capture evidence.
+
+### Update — 2026-12-05 17:55 (end-to-end verification)
+
+All four gates ran on the final tree, and each acceptance-criteria command ran
+once.
+
+**Gate results (`test result:` lines only):**
+
+```
+cargo build            Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.51s
+cargo clippy --all-targets --all-features -- -D warnings
+                       Finished `dev` profile [unoptimized + debuginfo] in 16.52s (0 warnings)
+cargo fmt --all -- --check  (run via `cargo fmt --all`; clean)
+cargo test: 14 suites, all ok:
+  test result: ok. 3565 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 149.27s   (lib)
+  test result: ok. 2 passed; 0 failed  (bug_tracker)
+  test result: ok. 6 passed; 0 failed  (doc_truth)
+  test result: ok. 19 passed; 0 failed (hygiene)
+  test result: ok. 16 passed; 0 failed (integration)
+  test result: ok. 45 passed; 0 failed; 2 ignored (isolation)
+  test result: ok. 14 passed; 0 failed; 1 ignored (layering)
+  test result: ok. 13 passed; 0 failed (lock_invariant)
+  test result: ok. 8 passed; 0 failed  (mcp_client)
+  test result: ok. 29 passed; 0 failed (unit main)
+  test result: ok. 0 passed; 1 ignored (sbx_cloud_live, sbx_live — never run)
+  test result: ok. 8 passed; 0 failed  (tmux_read_only)
+  test result: ok. 0 passed (doc-tests)
+```
+
+**`cargo test --lib -- secret_source_` (ran once):**
+
+```
+running 4 tests
+test shell::sbx_secret::tests::secret_source_argv_is_unchanged ... ok
+test config::sandbox::secret_tests::secret_source_forms_parse ... ok
+test config::sandbox::secret_tests::secret_source_is_required ... ok
+test config::sandbox::secret_tests::secret_source_old_keys_are_refused ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 3571 filtered out; finished in 0.00s
+```
+
+**Positive control:** the same filter ran 0 tests before this phase (the phase
+doc pins that); after it, 4 named tests run and pass — the suite is live, not
+silently green.
+
+**Grep acceptance checks (each ran once; `exit 1` = no matches, as required):**
+
+```
+grep -nE "pub (from_env|command|reference):" src/config/sandbox.rs   → no output (exit 1)
+grep -rn "exactly one source" src                                     → no output (exit 1)
+grep -nE '^# *from_env *=|^# *command *= *"/' assets/etc/config.toml  → no output (exit 1)
+git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt \
+    Cargo.toml docs/architecture.md CLAUDE.md tests/doc_truth.rs      → no output (exit 0, no diff)
+```
+
+**Files touched beyond the closed list:** `src/config/unknown_key.rs` — a
+`missing field` inside a one-element array-of-tables now names the element
+(`sandbox.profile.<n>.secrets[0]`), which the `secret_source_is_required` test
+pins. `src/daemon/executor/sbx_tests.rs` needed no edit (its `..Default::default()`
+now goes through the hand-written `Default` impl).

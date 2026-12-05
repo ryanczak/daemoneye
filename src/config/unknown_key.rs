@@ -177,6 +177,16 @@ fn value_at_path(text: &str, span: std::ops::Range<usize>) -> Option<KeyPath> {
             let mut child_path = prefix.clone();
             child_path.push(Segment::Key(key.get_ref().as_ref().to_string()));
             if value.span() == span {
+                // An array-of-tables element's span covers its whole
+                // `[[…]]` block and equals the array's span for a
+                // one-element array — prefer the element, so a
+                // `missing field` inside it names the element.
+                if let toml::de::DeValue::Array(items) = value.get_ref()
+                    && let Some(t) = items.first()
+                    && let toml::de::DeValue::Table(_) = t.get_ref()
+                {
+                    child_path.push(Segment::Index(0));
+                }
                 let mut path = KeyPath::new();
                 path.0 = child_path;
                 return Some(path);

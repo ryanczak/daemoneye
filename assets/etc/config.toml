@@ -299,12 +299,12 @@ prompt = "sre"
 # it is created. A value never appears in a command line or a log.
 # [[sandbox.profile.researcher.secrets]]
 # service  = "github"       # an sbx service secret (github, anthropic, openai, ...)
-# from_env = "GH_TOKEN"     # the value comes from this daemon env var, sent on stdin
+# source   = { from_env = "GH_TOKEN" }  # the value comes from this daemon env var, sent on stdin
 # [[sandbox.profile.researcher.secrets]]
 # host     = ["api.example.com"]  # a custom secret: the hosts the proxy injects it for
 # env      = "EXAMPLE_API_KEY"    # the sandbox sees this var set to a placeholder
 # header   = ["X-Api-Key"]        # optional: the headers it goes in
-# command  = "/usr/bin/pass show example/api-key"  # or: from_env / ref (op:// or an AWS ARN); an absolute path
+# source   = { command = "/usr/bin/pass show example/api-key" }  # or { from_env = "…" } / { ref = "op://…" }; an absolute path
 
 # ── Shells ───────────────────────────────────────────────────────────────────
 

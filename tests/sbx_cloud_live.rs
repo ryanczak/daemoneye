@@ -191,7 +191,9 @@ fn cloud_config() -> SandboxConfig {
             secrets: vec![SandboxSecret {
                 host: vec!["api.example.com".to_string()],
                 env: Some("DE_CLOUD_LIVE_KEY".to_string()),
-                from_env: Some("DE_CLOUD_LIVE_VALUE_SRC".to_string()),
+                source: daemoneye::config::SecretSource::FromEnv(
+                    "DE_CLOUD_LIVE_VALUE_SRC".to_string(),
+                ),
                 ..Default::default()
             }],
             ..SandboxProfile::default()

@@ -10,7 +10,7 @@
 //! printed.
 
 use super::sbx::{cloud_first, is_cloud_sandbox};
-use crate::config::SandboxSecret;
+use crate::config::{SandboxSecret, SecretSource};
 
 /// Argv for `sbx --no-input secret set … --sandbox <name>` (service) or
 /// `sbx --no-input secret set-custom --sandbox <name> …` (custom). The bool
@@ -60,13 +60,12 @@ pub fn secret_set_args(sandbox: &str, secret: &SandboxSecret) -> (Vec<String>, b
 /// The source flags for one secret: `--value-stdin` (custom secrets only)
 /// + `true` when the value comes on stdin, `--command <cmd>` or `--ref <ref>` + `false` otherwise.
 fn source_args(secret: &SandboxSecret) -> (Vec<String>, bool) {
-    if let Some(command) = &secret.command {
-        return (vec!["--command".to_string(), command.clone()], false);
-    }
-    if let Some(reference) = &secret.reference {
-        return (vec!["--ref".to_string(), reference.clone()], false);
-    }
-    (vec!["--value-stdin".to_string()], true)
+    let (source, stdin) = match &secret.source {
+        SecretSource::Command(command) => (vec!["--command".to_string(), command.clone()], false),
+        SecretSource::Ref(reference) => (vec!["--ref".to_string(), reference.clone()], false),
+        SecretSource::FromEnv(_) => (vec!["--value-stdin".to_string()], true),
+    };
+    (source, stdin)
 }
 
 /// Argv for one sandbox's secret listing: `sbx secret ls --sandbox <n> --json`.
@@ -288,7 +287,7 @@ mod tests {
     fn service_from_env() -> SandboxSecret {
         SandboxSecret {
             service: Some("github".into()),
-            from_env: Some("GH_TOKEN".into()),
+            source: SecretSource::FromEnv("GH_TOKEN".into()),
             ..Default::default()
         }
     }
@@ -298,7 +297,7 @@ mod tests {
             host: vec!["api.example.com".into(), "www.example.com".into()],
             env: Some("DE_TEST_KEY".into()),
             header: vec!["X-Trace".into()],
-            from_env: Some("DE_TEST_VALUE".into()),
+            source: SecretSource::FromEnv("DE_TEST_VALUE".into()),
             ..Default::default()
         }
     }
@@ -355,7 +354,7 @@ mod tests {
     fn secret_set_args_pass_command_and_ref_through() {
         let service_command = SandboxSecret {
             service: Some("github".into()),
-            command: Some("/usr/local/bin/get-gh".into()),
+            source: SecretSource::Command("/usr/local/bin/get-gh".into()),
             ..Default::default()
         };
         let (argv, stdin) = secret_set_args("de-ghost-t", &service_command);
@@ -378,7 +377,7 @@ mod tests {
         let custom_ref = SandboxSecret {
             host: vec!["api.example.com".into()],
             env: Some("DE_TEST_KEY".into()),
-            reference: Some("op://vault/item/field".into()),
+            source: SecretSource::Ref("op://vault/item/field".into()),
             ..Default::default()
         };
         let (argv, stdin) = secret_set_args("de-ghost-t", &custom_ref);
@@ -399,6 +398,105 @@ mod tests {
             ]
         );
         assert!(!stdin, "sbx resolves a ref secret itself");
+    }
+
+    #[test]
+    fn secret_source_argv_is_unchanged() {
+        // A `Command` source: the same `--command <cmd>` argv as before.
+        let command = SandboxSecret {
+            service: Some("github".into()),
+            source: SecretSource::Command("/usr/local/bin/get-gh".into()),
+            ..Default::default()
+        };
+        let (argv, stdin) = secret_set_args("de-ghost-t", &command);
+        assert_eq!(
+            argv,
+            vec![
+                "--no-input",
+                "secret",
+                "set",
+                "github",
+                "--sandbox",
+                "de-ghost-t",
+                "--command",
+                "/usr/local/bin/get-gh",
+                "-f"
+            ],
+            "the command argv is byte-for-byte what it was"
+        );
+        assert!(!stdin);
+
+        // A `Ref` source: the same `--ref <ref>` argv as before.
+        let reference = SandboxSecret {
+            service: Some("github".into()),
+            source: SecretSource::Ref("op://vault/item/field".into()),
+            ..Default::default()
+        };
+        let (argv, stdin) = secret_set_args("de-ghost-t", &reference);
+        assert_eq!(
+            argv,
+            vec![
+                "--no-input",
+                "secret",
+                "set",
+                "github",
+                "--sandbox",
+                "de-ghost-t",
+                "--ref",
+                "op://vault/item/field",
+                "-f"
+            ],
+            "the ref argv is byte-for-byte what it was"
+        );
+        assert!(!stdin);
+
+        // A `FromEnv` source: a service secret sends its value on stdin
+        // (no `--value-stdin` flag); only a custom secret takes that flag.
+        let from_env = SandboxSecret {
+            service: Some("github".into()),
+            source: SecretSource::FromEnv("GH_TOKEN".into()),
+            ..Default::default()
+        };
+        let (argv, stdin) = secret_set_args("de-ghost-t", &from_env);
+        assert_eq!(
+            argv,
+            vec![
+                "--no-input",
+                "secret",
+                "set",
+                "github",
+                "--sandbox",
+                "de-ghost-t",
+                "-f"
+            ],
+            "the service from_env argv is byte-for-byte what it was"
+        );
+        assert!(stdin, "a from_env value goes on stdin");
+
+        let custom_from_env = SandboxSecret {
+            host: vec!["api.example.com".into()],
+            env: Some("DE_TEST_KEY".into()),
+            source: SecretSource::FromEnv("GH_TOKEN".into()),
+            ..Default::default()
+        };
+        let (argv, stdin) = secret_set_args("de-ghost-t", &custom_from_env);
+        assert_eq!(
+            argv,
+            vec![
+                "--no-input",
+                "secret",
+                "set-custom",
+                "--sandbox",
+                "de-ghost-t",
+                "--host",
+                "api.example.com",
+                "--env",
+                "DE_TEST_KEY",
+                "--value-stdin"
+            ],
+            "the custom from_env argv is byte-for-byte what it was"
+        );
+        assert!(stdin, "a from_env value goes on stdin");
     }
 
     #[test]

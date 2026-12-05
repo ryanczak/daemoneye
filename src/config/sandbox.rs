@@ -218,10 +218,11 @@ impl Default for SandboxProfile {
 }
 
 /// One declared sandbox secret (`[[sandbox.profile.<name>.secrets]]`). Its
-/// shape — exactly one of service / custom, exactly one source — is checked
-/// by [`SandboxSecret::check`], so a half-declared secret warns at load and
-/// the apply path refuses before any `sbx` call.
-#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+/// shape — exactly one of service / custom — is checked by
+/// [`SandboxSecret::check`], so a half-declared secret warns at load and
+/// the apply path refuses before any `sbx` call. The `source` field is a
+/// required, typed value: exactly one of the three forms.
+#[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxSecret {
     /// A service secret's name (`github`, `anthropic`, …). Present iff the
@@ -237,16 +238,118 @@ pub struct SandboxSecret {
     /// A custom secret's bound HTTP headers.
     #[serde(default)]
     pub header: Vec<String>,
-    /// Source: the daemon environment variable holding the value, sent to
-    /// sbx on stdin.
-    #[serde(default)]
-    pub from_env: Option<String>,
-    /// Source: a host command printing the value; must be an absolute path.
-    #[serde(default)]
-    pub command: Option<String>,
-    /// Source: a 1Password / AWS reference sbx resolves itself.
-    #[serde(rename = "ref", default)]
-    pub reference: Option<String>,
+    /// Where the value comes from — exactly one of the three forms:
+    /// `source = { from_env = "GH_TOKEN" }`, `source = { command =
+    /// "/usr/bin/pass …" }` or `source = { ref = "op://…" }`.
+    pub source: SecretSource,
+}
+
+/// Where one secret's value comes from (`source = { … }`): the daemon
+/// environment variable holding it, a host command printing it, or a
+/// reference sbx resolves itself. A value is never stored in config.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(
+    try_from = "SourceFields",
+    into = "SourceFields",
+    expecting = "expected a source table with exactly one of from_env, command or ref"
+)]
+pub enum SecretSource {
+    /// The daemon environment variable holding the value, sent to sbx on
+    /// stdin.
+    FromEnv(String),
+    /// A host command printing the value; must be an absolute path.
+    Command(String),
+    /// A 1Password / AWS reference sbx resolves itself.
+    Ref(String),
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq, Eq, Default)]
+struct SourceFields {
+    from_env: Option<String>,
+    command: Option<String>,
+    reference: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for SourceFields {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            #[serde(default)]
+            from_env: Option<String>,
+            #[serde(default)]
+            command: Option<String>,
+            #[serde(rename = "ref", default)]
+            reference: Option<String>,
+        }
+        let fields = Fields::deserialize(deserializer)?;
+        let set = [
+            fields.from_env.is_some(),
+            fields.command.is_some(),
+            fields.reference.is_some(),
+        ]
+        .iter()
+        .filter(|set| **set)
+        .count();
+        if set != 1 {
+            return Err(D::Error::custom(
+                "declare exactly one of `from_env`, `command` or `ref`",
+            ));
+        }
+        Ok(SourceFields {
+            from_env: fields.from_env,
+            command: fields.command,
+            reference: fields.reference,
+        })
+    }
+}
+
+impl TryFrom<SourceFields> for SecretSource {
+    type Error = String;
+    fn try_from(fields: SourceFields) -> Result<Self, Self::Error> {
+        if let Some(var) = fields.from_env {
+            return Ok(SecretSource::FromEnv(var));
+        }
+        if let Some(command) = fields.command {
+            return Ok(SecretSource::Command(command));
+        }
+        if let Some(reference) = fields.reference {
+            return Ok(SecretSource::Ref(reference));
+        }
+        Err("declare exactly one of `from_env`, `command` or `ref`".to_string())
+    }
+}
+
+impl From<SecretSource> for SourceFields {
+    fn from(source: SecretSource) -> Self {
+        match source {
+            SecretSource::FromEnv(var) => SourceFields {
+                from_env: Some(var),
+                ..Default::default()
+            },
+            SecretSource::Command(command) => SourceFields {
+                command: Some(command),
+                ..Default::default()
+            },
+            SecretSource::Ref(reference) => SourceFields {
+                reference: Some(reference),
+                ..Default::default()
+            },
+        }
+    }
+}
+
+impl Default for SandboxSecret {
+    fn default() -> Self {
+        Self {
+            service: None,
+            host: Vec::new(),
+            env: None,
+            header: Vec::new(),
+            source: SecretSource::FromEnv(String::new()),
+        }
+    }
 }
 
 impl SandboxSecret {
@@ -263,14 +366,6 @@ impl SandboxSecret {
     /// Is this a custom (host/env/header) secret? `false` means service.
     fn is_custom(&self) -> bool {
         !self.host.is_empty() || !self.header.is_empty() || self.env.is_some()
-    }
-
-    /// How many sources are declared.
-    fn source_count(&self) -> usize {
-        [&self.from_env, &self.command, &self.reference]
-            .iter()
-            .filter(|s| s.is_some())
-            .count()
     }
 
     /// Refuse a secret whose declared shape sbx could not honour, naming the
@@ -305,20 +400,20 @@ impl SandboxSecret {
                 "secret {label}: a custom secret needs at least one `host`"
             ));
         }
-        if self.source_count() != 1 {
-            return Err(format!(
-                "secret {label}: declare exactly one source — `from_env`, `command` or `ref`"
-            ));
-        }
-        if let Some(command) = &self.command
-            && !command.starts_with('/')
-        {
-            return Err(format!(
-                "secret {label}: `command` must be an absolute path starting with `/` \
-                 (sbx runs it from a fresh temp dir)"
-            ));
-        }
-        for name in [self.env.as_deref(), self.from_env.as_deref()]
+        let from_env = match &self.source {
+            SecretSource::FromEnv(var) => Some(var),
+            SecretSource::Command(command) => {
+                if !command.starts_with('/') {
+                    return Err(format!(
+                        "secret {label}: `command` must be an absolute path starting with `/` \
+                         (sbx runs it from a fresh temp dir)"
+                    ));
+                }
+                None
+            }
+            SecretSource::Ref(_) => None,
+        };
+        for name in [self.env.as_deref(), from_env.map(String::as_str)]
             .into_iter()
             .flatten()
         {
@@ -506,8 +601,9 @@ mod secret_tests {
         let both = SandboxSecret {
             service: Some("github".into()),
             host: vec!["api.github.com".into()],
-            from_env: Some("GH_TOKEN".into()),
-            ..Default::default()
+            env: None,
+            header: Vec::new(),
+            source: SecretSource::FromEnv("GH_TOKEN".into()),
         };
         assert_eq!(
             both.check().err().unwrap(),
@@ -515,7 +611,7 @@ mod secret_tests {
         );
         // Neither.
         let neither = SandboxSecret {
-            from_env: Some("GH_TOKEN".into()),
+            source: SecretSource::FromEnv("GH_TOKEN".into()),
             ..Default::default()
         };
         assert_eq!(
@@ -525,7 +621,7 @@ mod secret_tests {
         // A custom secret with no host.
         let no_host = SandboxSecret {
             env: Some("API_KEY".into()),
-            from_env: Some("TOKEN".into()),
+            source: SecretSource::FromEnv("TOKEN".into()),
             ..Default::default()
         };
         assert_eq!(
@@ -535,7 +631,7 @@ mod secret_tests {
         // A custom secret with no env.
         let no_env = SandboxSecret {
             host: vec!["api.example.com".into()],
-            from_env: Some("TOKEN".into()),
+            source: SecretSource::FromEnv("TOKEN".into()),
             ..Default::default()
         };
         assert_eq!(
@@ -546,7 +642,7 @@ mod secret_tests {
         let service_env = SandboxSecret {
             service: Some("github".into()),
             env: Some("DE_TEST_KEY".into()),
-            from_env: Some("GH_TOKEN".into()),
+            source: SecretSource::FromEnv("GH_TOKEN".into()),
             ..Default::default()
         };
         assert_eq!(
@@ -557,37 +653,17 @@ mod secret_tests {
         let service_header = SandboxSecret {
             service: Some("github".into()),
             header: vec!["X-A".into()],
-            from_env: Some("GH_TOKEN".into()),
+            source: SecretSource::FromEnv("GH_TOKEN".into()),
             ..Default::default()
         };
         assert_eq!(
             service_header.check().err().unwrap(),
             "secret github: `header` applies only to a custom secret"
         );
-        // Zero sources.
-        let zero = SandboxSecret {
-            service: Some("github".into()),
-            ..Default::default()
-        };
-        assert_eq!(
-            zero.check().err().unwrap(),
-            "secret github: declare exactly one source — `from_env`, `command` or `ref`"
-        );
-        // Two sources.
-        let two = SandboxSecret {
-            service: Some("github".into()),
-            from_env: Some("GH_TOKEN".into()),
-            command: Some("/usr/bin/op".into()),
-            ..Default::default()
-        };
-        assert_eq!(
-            two.check().err().unwrap(),
-            "secret github: declare exactly one source — `from_env`, `command` or `ref`"
-        );
         // A relative command.
         let relative = SandboxSecret {
             service: Some("github".into()),
-            command: Some("op read x".into()),
+            source: SecretSource::Command("op read x".into()),
             ..Default::default()
         };
         assert_eq!(
@@ -598,7 +674,7 @@ mod secret_tests {
         // A bad env var name.
         let bad_env = SandboxSecret {
             service: Some("github".into()),
-            from_env: Some("GH-TOKEN".into()),
+            source: SecretSource::FromEnv("GH-TOKEN".into()),
             ..Default::default()
         };
         assert_eq!(
@@ -609,7 +685,7 @@ mod secret_tests {
         let bad_custom = SandboxSecret {
             host: vec!["api.example.com".into()],
             env: Some("9BAD".into()),
-            from_env: Some("TOKEN".into()),
+            source: SecretSource::FromEnv("TOKEN".into()),
             ..Default::default()
         };
         assert_eq!(
@@ -619,14 +695,14 @@ mod secret_tests {
         // Valid service and custom secrets pass.
         let service = SandboxSecret {
             service: Some("github".into()),
-            from_env: Some("GH_TOKEN".into()),
+            source: SecretSource::FromEnv("GH_TOKEN".into()),
             ..Default::default()
         };
         assert_eq!(service.check(), Ok(()));
         let custom = SandboxSecret {
             host: vec!["api.example.com".into()],
             env: Some("DE_TEST_KEY".into()),
-            command: Some("/usr/local/bin/get-key".into()),
+            source: SecretSource::Command("/usr/local/bin/get-key".into()),
             ..Default::default()
         };
         assert_eq!(custom.check(), Ok(()));
@@ -640,25 +716,28 @@ mod secret_tests {
 
             [[profile.x.secrets]]
             service = "github"
-            from_env = "GH_TOKEN"
+            source = { from_env = "GH_TOKEN" }
 
             [[profile.x.secrets]]
             host = ["api.example.com"]
             env = "DE_TEST_KEY"
-            command = "/usr/local/bin/get-key"
+            source = { command = "/usr/local/bin/get-key" }
         "#;
         let value: toml::Value = toml::from_str(toml).expect("fixture TOML");
         let cfg: crate::config::SandboxConfig = value.try_into().expect("the secret tables decode");
         let secrets = &cfg.profile["x"].secrets;
         assert_eq!(secrets.len(), 2, "both secrets parse: {secrets:?}");
         assert_eq!(secrets[0].service.as_deref(), Some("github"));
-        assert_eq!(secrets[0].from_env.as_deref(), Some("GH_TOKEN"));
+        assert_eq!(
+            secrets[0].source,
+            SecretSource::FromEnv("GH_TOKEN".to_string())
+        );
         assert_eq!(secrets[0].check(), Ok(()));
         assert_eq!(secrets[1].host, vec!["api.example.com".to_string()]);
         assert_eq!(secrets[1].env.as_deref(), Some("DE_TEST_KEY"));
         assert_eq!(
-            secrets[1].command.as_deref(),
-            Some("/usr/local/bin/get-key")
+            secrets[1].source,
+            SecretSource::Command("/usr/local/bin/get-key".to_string())
         );
         assert_eq!(secrets[1].check(), Ok(()));
 
@@ -668,7 +747,7 @@ mod secret_tests {
             [profile.x]
             [[profile.x.secrets]]
             service = "github"
-            from_env = "GH_TOKEN"
+            source = { from_env = "GH_TOKEN" }
             from_evn = "GH_TOKEN"
         "#;
         let value: toml::Value = toml::from_str(bad).expect("fixture TOML");
@@ -686,9 +765,10 @@ mod secret_tests {
         let mut profile = crate::config::SandboxProfile::default();
         profile.secrets.push(SandboxSecret {
             service: Some("github".into()),
-            from_env: Some("GH_TOKEN".into()),
-            command: Some("/usr/bin/op".into()),
-            ..Default::default()
+            host: vec!["api.github.com".into()],
+            env: None,
+            header: Vec::new(),
+            source: SecretSource::FromEnv("GH_TOKEN".into()),
         });
         let mut cfg = crate::config::SandboxConfig::default();
         cfg.profile.insert("researcher".into(), profile);
@@ -696,9 +776,109 @@ mod secret_tests {
         assert_eq!(
             warnings,
             vec![
-                "[sandbox] profile.researcher secret github: declare exactly one source — \
-                 `from_env`, `command` or `ref`"
+                "[sandbox] profile.researcher secret github: declare exactly one of \
+                 `service` or `host`/`env`"
             ]
+        );
+    }
+
+    #[test]
+    fn secret_source_forms_parse() {
+        for (text, expected) in [
+            (
+                "source = { from_env = \"GH_TOKEN\" }",
+                SecretSource::FromEnv("GH_TOKEN".to_string()),
+            ),
+            (
+                "source = { command = \"/usr/bin/pass show x\" }",
+                SecretSource::Command("/usr/bin/pass show x".to_string()),
+            ),
+            (
+                "source = { ref = \"op://vault/item/field\" }",
+                SecretSource::Ref("op://vault/item/field".to_string()),
+            ),
+        ] {
+            let toml = format!("[[profile.ci.secrets]]\nservice = \"github\"\n{text}\n");
+            let value: toml::Value = toml::from_str(&toml).expect("fixture TOML");
+            let cfg: crate::config::SandboxConfig = value.try_into().expect("the secret decodes");
+            assert_eq!(
+                cfg.profile["ci"].secrets[0].source, expected,
+                "`{text}` parses to its variant with the value intact"
+            );
+        }
+    }
+
+    #[test]
+    fn secret_source_is_required() {
+        for text in [
+            "service = \"github\"",
+            "service = \"github\"\nsource = { from_env = \"A\", command = \"/b\" }",
+            "service = \"github\"\nsource = {}",
+        ] {
+            let toml = format!("[sandbox.profile.ci]\n[[sandbox.profile.ci.secrets]]\n{text}\n");
+            let check = check_text(&toml);
+            let errors: Vec<_> = check
+                .diagnostics
+                .iter()
+                .filter(|d| d.severity == crate::config::Severity::Error)
+                .collect();
+            assert_eq!(
+                errors.len(),
+                1,
+                "`{text}` gives exactly one Error: {:?}",
+                check.diagnostics
+            );
+            assert!(
+                errors[0]
+                    .path
+                    .to_string()
+                    .starts_with("sandbox.profile.ci.secrets[0]")
+                    || errors[0].path.to_string() == "sandbox.profile.ci.secrets",
+                "the Error sits under the secret: {}",
+                errors[0].path
+            );
+        }
+    }
+
+    #[test]
+    fn secret_source_old_keys_are_refused() {
+        for key in ["from_env", "command", "ref"] {
+            let toml = format!(
+                "[sandbox.profile.ci]\n[[sandbox.profile.ci.secrets]]\nservice = \"github\"\n\
+                 {key} = \"x\"\n"
+            );
+            let check = check_text(&toml);
+            let errors: Vec<_> = check
+                .diagnostics
+                .iter()
+                .filter(|d| d.severity == crate::config::Severity::Error)
+                .collect();
+            assert_eq!(
+                errors.len(),
+                1,
+                "`{key}` gives exactly one Error: {:?}",
+                check.diagnostics
+            );
+            assert_eq!(
+                errors[0].path.to_string(),
+                format!("sandbox.profile.ci.secrets[0].{key}"),
+                "the Error sits at the removed key"
+            );
+            assert!(
+                errors[0].message.contains("2.18.0") && errors[0].message.contains("source = {"),
+                "the message names the removal and the new form: {}",
+                errors[0].message
+            );
+        }
+        let toml = "[sandbox.profile.ci]\n[[sandbox.profile.ci.secrets]]\nservice = \"github\"\n\
+                    from_env = \"x\"\n";
+        let err = check_text(toml)
+            .into_config(std::path::Path::new("config.toml"))
+            .expect_err("a removed key refuses the config");
+        assert!(
+            err.downcast_ref::<crate::config::RemovedKeysError>()
+                .is_some(),
+            "`from_env` refuses with a RemovedKeysError: {err:#}"
         );
     }
 }

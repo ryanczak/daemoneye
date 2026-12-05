@@ -312,6 +312,37 @@ fn renamed_key_diagnostics(table: &toml::Table, file: &str) -> Vec<Diagnostic> {
                     ));
                 }
             }
+            for (index, secret) in fields
+                .get("secrets")
+                .and_then(|s| s.as_array())
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                let Some(secret_fields) = secret.as_table() else {
+                    continue;
+                };
+                for old in ["from_env", "command", "ref"] {
+                    if secret_fields.contains_key(old) {
+                        out.push(Diagnostic::new(
+                            Severity::Error,
+                            KeyPath::new()
+                                .key("sandbox")
+                                .key("profile")
+                                .key(name)
+                                .key("secrets")
+                                .index(index)
+                                .key(old),
+                            file,
+                            format!(
+                                "[sandbox.profile.{name}.secrets] {old} was removed in \
+                                 2.18.0. The source is one typed value now: \
+                                 source = {{ {old} = \"…\" }}."
+                            ),
+                        ));
+                    }
+                }
+            }
         }
     }
     out

@@ -673,7 +673,7 @@ pub async fn gather() -> DoctorInputs {
             inputs
                 .profile_secrets
                 .push((secret.label(), secret.check()));
-            if let Some(var) = &secret.from_env
+            if let crate::config::SecretSource::FromEnv(var) = &secret.source
                 && std::env::var(var).map(|v| v.is_empty()) != Ok(false)
             {
                 inputs.unset_from_env.push(var.clone());

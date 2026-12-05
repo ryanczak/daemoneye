@@ -259,10 +259,11 @@ With it:
   are asked, and every write is asked.
 - **Secrets.** A profile declares the secrets its sandboxes need, as
   `[[sandbox.profile.<name>.secrets]]` entries (`service` or
-  `host`/`env`/`header`, with `from_env`, `command` or `ref` naming
-  where the value comes from). A value is never stored in `config.toml`
-  and never put on a command line: a `from_env` value goes to sbx on
-  stdin, and sbx resolves a `command` or `ref` itself. sbx's proxy
+  `host`/`env`/`header`, with a required `source = { … }` naming where
+  the value comes from: `from_env`, `command` or `ref`). A value is
+  never stored in `config.toml` and never put on a command line: a
+  `from_env` value goes to sbx on stdin, and sbx resolves a `command`
+  or `ref` itself. sbx's proxy
   injects it into HTTPS requests to the secret's host; the sandbox
   never holds it. Each sandbox gets only its own profile's secrets. Secrets you set globally in sbx
   itself reach *every* sandbox, so `daemoneye doctor` warns about them.

@@ -4,6 +4,7 @@
 
 use super::test_support::{CreatedSet, enabled_sbx, fake, ok_run, push_ready, run};
 use super::*;
+use crate::config::SecretSource;
 use crate::daemon::executor::sbx;
 use futures_util::FutureExt;
 
@@ -204,7 +205,7 @@ async fn cloud_secrets_are_set_before_the_cloud_create() {
         crate::config::SandboxProfile {
             secrets: vec![crate::config::SandboxSecret {
                 service: Some("github".into()),
-                from_env: Some("DE_04B_TEST_GH_TOKEN".into()),
+                source: SecretSource::FromEnv("DE_04B_TEST_GH_TOKEN".into()),
                 ..Default::default()
             }],
             ..cloud_profile()

@@ -34,7 +34,7 @@ pub async fn apply_secrets(
     }
     let mut values: Vec<(usize, String)> = Vec::new();
     for (i, secret) in secrets.iter().enumerate() {
-        if let Some(var) = &secret.from_env {
+        if let crate::config::SecretSource::FromEnv(var) = &secret.source {
             match env_lookup(var) {
                 Some(value) if !value.is_empty() => values.push((i, value)),
                 _ => {
@@ -126,6 +126,7 @@ pub async fn remove_scoped_secrets(run: &SbxRunner, sandbox: &str) -> Result<usi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::SecretSource;
     use futures_util::FutureExt;
     use std::sync::{Arc, Mutex};
 
@@ -173,7 +174,7 @@ mod tests {
     fn service_from_env() -> SandboxSecret {
         SandboxSecret {
             service: Some("github".into()),
-            from_env: Some("GH_TOKEN".into()),
+            source: SecretSource::FromEnv("GH_TOKEN".into()),
             ..Default::default()
         }
     }
@@ -182,7 +183,7 @@ mod tests {
         SandboxSecret {
             host: vec!["api.example.com".into()],
             env: Some("DE_TEST_KEY".into()),
-            from_env: Some("DE_TEST_VALUE".into()),
+            source: SecretSource::FromEnv("DE_TEST_VALUE".into()),
             ..Default::default()
         }
     }
@@ -295,12 +296,16 @@ mod tests {
         // A bad shape refuses before any call too.
         let bad = vec![SandboxSecret {
             service: Some("github".into()),
+            source: SecretSource::FromEnv(String::new()),
             ..Default::default()
         }];
         let err = apply_secrets(&run, &stdin, "de-ghost-t", &bad, &empty_env)
             .await
-            .expect_err("a secret with no source must refuse");
-        assert!(err.contains("declare exactly one source"), "got: {err}");
+            .expect_err("an empty env var name must refuse");
+        assert!(
+            err.contains("is not a valid environment variable name"),
+            "got: {err}"
+        );
         assert!(
             calls.lock().unwrap().is_empty(),
             "still no sbx call: {:?}",
