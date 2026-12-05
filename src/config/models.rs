@@ -67,8 +67,9 @@ impl std::fmt::Display for ModelProvider {
 impl<'de> Deserialize<'de> for ModelProvider {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         const WORDS: &str = "\"anthropic\", \"openai\", \"gemini\", \"ollama\" or \"lmstudio\"";
-        const EXPECTING: &str = "expected a provider name (anthropic, openai, gemini, ollama \
-                                 or lmstudio) or { <name> = { base_url = \"…\" } }";
+        // serde prefixes `expecting` with "expected" itself.
+        const EXPECTING: &str = "a provider name (anthropic, openai, gemini, ollama or \
+                                 lmstudio) or { <name> = { base_url = \"…\" } }";
         struct Visitor;
         impl<'de> serde::de::Visitor<'de> for Visitor {
             type Value = ModelProvider;
@@ -93,7 +94,7 @@ impl<'de> Deserialize<'de> for ModelProvider {
             ) -> Result<Self::Value, A::Error> {
                 let first = access
                     .next_key::<String>()?
-                    .ok_or_else(|| serde::de::Error::custom(EXPECTING))?;
+                    .ok_or_else(|| serde::de::Error::custom(format!("expected {EXPECTING}")))?;
                 let provider = match first.as_str() {
                     "openai" => ModelProvider::Openai(access.next_value()?),
                     "ollama" => ModelProvider::Ollama(access.next_value()?),
@@ -800,6 +801,41 @@ mod provider_tests {
             err.downcast_ref::<crate::config::RemovedKeysError>()
                 .is_some(),
             "into_config returns a RemovedKeysError: {err:#}"
+        );
+    }
+
+    #[test]
+    fn old_base_url_message_names_the_entry_provider() {
+        let check = check("[models.default]\nprovider = \"ollama\"\nbase_url = \"http://h/v1\"\n");
+        let errors: Vec<_> = check
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == crate::config::Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "exactly one error: {errors:?}");
+        assert_eq!(path_of(&errors[0].path), ["models", "default", "base_url"]);
+        assert!(
+            errors[0].message.contains("provider = { ollama = {")
+                && !errors[0].message.contains("openai ="),
+            "the message names the entry's own provider: {}",
+            errors[0].message
+        );
+    }
+
+    #[test]
+    fn wrong_type_provider_message_reads_once() {
+        let check = entry_with_provider("3");
+        let errors: Vec<_> = check
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == crate::config::Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "exactly one error: {errors:?}");
+        assert_eq!(path_of(&errors[0].path), ["models", "default", "provider"]);
+        assert!(
+            !errors[0].message.contains("expected expected"),
+            "\"expected\" appears once: {}",
+            errors[0].message
         );
     }
 

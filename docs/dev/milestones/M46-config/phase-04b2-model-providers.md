@@ -1,7 +1,7 @@
 # Phase 04b2 — model-providers: a model's provider becomes one typed value
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 04b1 (done)
 **Estimated diff:** about +300 / −150 lines
@@ -12,6 +12,7 @@
 - 2026-12-05 — todo → in-progress (executor started; task breakdown in the Update Log).
 - 2026-12-05 — in-progress → review (executor complete after an architect repair and resume, `ef06dc9b`).
 - 2026-12-05 — review → in-progress (bounced: [bug-04b2-1](bugs/bug-04b2-1.md): the hygiene allowlist grew by a `removed_key_diagnostics` entry, the old-key message always names `openai`, a doubled "expected", out-of-list files not named in the log).
+- 2026-12-05 — in-progress → done (escalated: session takeover fixed bug-04b2-1).
 
 ## Goal
 
@@ -549,3 +550,63 @@ kill: (-3001632): No such process
 - **Failed:** the protected-files criterion. `tests/hygiene_allowlist.txt`
   gained a `fn` entry, avoidable and with a wrong stated reason. Also the
   bug's §2–§4.
+
+### Update — 2026-12-05 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** the bounce asks for one loop moved into a helper, the three
+allowlist lines deleted, one message fixed, one word dropped, two tests
+and one Update Log entry.
+
+### Update — 2026-12-05 (files outside the closed list)
+
+The executor changed these files without naming them. Each is a site the
+compiler named for the `provider` / `base_url` change, or a fixture moved
+to the new shape. No assertion was weakened.
+- `src/cost.rs`, `src/daemon/auto_name.rs`, `src/daemon/briefing.rs`,
+  `src/daemon/digest.rs`, `src/daemon/server/handlers.rs`,
+  `src/daemon/stream.rs`, `src/daemon/stream/conversation_helpers.rs`,
+  `src/daemon/webhook/process.rs`, `src/daemon/ghost/turn_helpers.rs`
+  and `src/cli/doctor.rs`: each now takes `provider.name()` /
+  `to_string()` where it wanted a `String`.
+- `src/config/tests.rs`, `tests/isolation.rs` and `tests/harness/mod.rs`:
+  fixtures that built a `ModelEntry` with a `String` provider or a flat
+  `base_url`.
+
+### Update — 2026-12-05 (review: takeover, done)
+
+**Executor:** GLM (one hard_fail at turn 50, repaired by the architect,
+then resumed), then Claude (direct). **Verdict:** escalated.
+bug-04b2-1 is closed.
+
+- **Allowlist.** The flat-`base_url` refusal now lives in its own helper,
+  `model_base_url_diagnostics` (`src/config/key_changes.rs`).
+  `removed_key_diagnostics` calls it and is back under the 150-line cap.
+  The three lines the executor added to `tests/hygiene_allowlist.txt`
+  are deleted, so the file matches `ded7c263`.
+- **Message.** The refusal names the entry's own provider when it is
+  `openai`, `ollama` or `lmstudio`, in bare-word or table form. For
+  anthropic, gemini or no provider, it gives the openai form, and says
+  only the OpenAI-compatible providers take a `base_url`.
+- **Wording.** `ModelProvider`'s `EXPECTING` no longer starts with
+  "expected", because serde adds that word itself. The empty-table
+  error, which does not go through serde's prefix, adds the word
+  explicitly.
+- **New tests:** `old_base_url_message_names_the_entry_provider` and
+  `wrong_type_provider_message_reads_once`. Both fail with their fixes
+  undone, and pass with them.
+
+Evidence:
+- `git diff --stat ded7c263 -- tests/hygiene_allowlist.txt` → nothing.
+- `grep -c removed_key_diagnostics tests/hygiene_allowlist.txt` → `0`.
+- `cargo test --lib -- old_base_url_message_names_the_entry_provider
+  wrong_type_provider_message_reads_once model_provider_` →
+  `test result: ok. 7 passed; 0 failed`.
+- `cargo test --test hygiene` →
+  `test result: ok. 16 passed; 0 failed`.
+- **Gates:**
+  - `cargo fmt --all -- --check` exit 0
+  - `cargo build` exit 0
+  - `cargo clippy --all-targets --all-features -- -D warnings` exit 0
+  - `cargo test`: lib `test result: ok. 3582 passed; 0 failed; 10 ignored`,
+    and every integration binary is ok.

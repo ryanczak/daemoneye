@@ -170,31 +170,48 @@ pub(super) fn removed_key_diagnostics(
                 .to_string(),
         ));
     }
-    let model_entries = table.get("models").and_then(|m| m.as_table());
-    if let Some(models) = model_entries {
-        let offenders: Vec<&String> = models
-            .iter()
-            .filter_map(|(name, entry)| {
-                entry
-                    .as_table()
-                    .is_some_and(|fields| fields.contains_key("base_url"))
-                    .then_some(name)
-            })
-            .collect();
-        for name in offenders {
-            out.push(Diagnostic::new(
-                Severity::Error,
-                KeyPath::new().key("models").key(name).key("base_url"),
-                &file,
-                format!(
-                    "[models.{name}] base_url was removed in 2.18.0. It moved under \
-                     the provider: provider = {{ openai = {{ base_url = \"…\" }} }} \
-                     (or ollama / lmstudio)."
-                ),
-            ));
-        }
-    }
+    out.extend(model_base_url_diagnostics(table, &file));
     out.extend(renamed_key_diagnostics(table, &file));
+    out
+}
+
+/// A flat `models.<name>.base_url`, removed in 2.18.0: it moved under the
+/// provider. The message names the entry's own provider when it is one of
+/// the three OpenAI-compatible ones that take a `base_url`.
+fn model_base_url_diagnostics(table: &toml::Table, file: &str) -> Vec<Diagnostic> {
+    const COMPATIBLE: [&str; 3] = ["openai", "ollama", "lmstudio"];
+    let Some(models) = table.get("models").and_then(|m| m.as_table()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (name, entry) in models {
+        let Some(fields) = entry.as_table() else {
+            continue;
+        };
+        if !fields.contains_key("base_url") {
+            continue;
+        }
+        let word = match fields.get("provider") {
+            Some(toml::Value::String(word)) => Some(word.as_str()),
+            Some(toml::Value::Table(t)) if t.len() == 1 => t.keys().next().map(String::as_str),
+            _ => None,
+        };
+        let form = match word.filter(|w| COMPATIBLE.contains(w)) {
+            Some(word) => format!("provider = {{ {word} = {{ base_url = \"…\" }} }}"),
+            None => "provider = { openai = { base_url = \"…\" } } (or ollama / lmstudio; \
+                     only the OpenAI-compatible providers take a base_url)"
+                .to_string(),
+        };
+        out.push(Diagnostic::new(
+            Severity::Error,
+            KeyPath::new().key("models").key(name).key("base_url"),
+            file,
+            format!(
+                "[models.{name}] base_url was removed in 2.18.0. It moved under \
+                 the provider: {form}."
+            ),
+        ));
+    }
     out
 }
 

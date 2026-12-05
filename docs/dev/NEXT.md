@@ -10,11 +10,16 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 04b2, model-providers
-([`phase-04b2-model-providers.md`](milestones/M46-config/phase-04b2-model-providers.md)),
-todo.
+**Active phase:** none drafted. Next is 05, config-references (design
+§ 5).
 
 M46 history:
+Phase 04b2, model-providers, is done (one hard_fail repaired and resumed,
+one bounce, [bug-04b2-1](milestones/M46-config/bugs/bug-04b2-1.md), fixed
+by architect takeover): `provider` is a `ModelProvider` enum, bare word or
+`{ openai | ollama | lmstudio = { base_url } }`, and a flat `base_url` is
+refused
+([`phase-04b2-model-providers.md`](milestones/M46-config/phase-04b2-model-providers.md)).
 Phase 04b1, mcp-transports, is done (one bounce,
 [bug-04b1-1](milestones/M46-config/bugs/bug-04b1-1.md), fixed by architect
 takeover): an MCP server is `stdio = { command, args, env,
