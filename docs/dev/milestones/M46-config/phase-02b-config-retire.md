@@ -1,0 +1,208 @@
+# Phase 02b — config-retire: `[execution]` and `[daemon] tmux_session` are removed keys
+
+**Milestone:** M46 — Configuration management
+**Status:** todo
+**Drafted:** 2026-12-05
+**Depends on:** 02a (done)
+**Estimated diff:** about +120 / −250 lines
+**Tags:** language=rust, kind=refactor, size=s
+
+## Status history
+
+## Goal
+
+Two config keys still load but do nothing.
+- **`[execution] backend`.** `"pty"` is its only value.
+  `ExecutionConfig::diagnostics` warns on anything else, and the daemon
+  runs PTY shells regardless.
+- **`[daemon] tmux_session`.** It is ignored, and `tmux_session_warning`
+  warns when it is set.
+
+Both are kept only to warn. After this phase:
+- **Both are removed keys.** Like the retired docker keys of 2.17.0,
+  each is one `Error` diagnostic in the report that names the key and
+  says to delete it. A config that holds one refuses to load, with a
+  `RemovedKeysError`.
+- **Their code goes:**
+  - `ExecutionConfig`;
+  - `Config.execution`;
+  - `DaemonConfig.tmux_session`;
+  - `tmux_session_warning`;
+  - the `"execution"` restart-only section.
+- **The docs stop describing them as live keys.**
+
+Design: `docs/design/m46-config.md` § 3.1, "Retired keys go".
+Backward compatibility is not a goal (README decision 3).
+
+## Required behaviour
+
+1. **Removed-key diagnostics** (`src/config/load.rs`,
+   `removed_key_diagnostics`, next to the 2.17.0 sandbox entries).
+   - `[execution]` present at all, with any content → one `Error`, path
+     `execution`, message:
+     ``[execution] was removed in 2.18.0. Commands always run in the
+     daemon's PTY shells; delete the table.``
+   - `[daemon] tmux_session` present → one `Error`, path
+     `daemon.tmux_session`, message:
+     ``[daemon] tmux_session was removed in 2.18.0. The daemon no longer
+     observes tmux; delete the line.``
+   - Both messages contain `was removed in`, so `ConfigCheck::into_config`
+     returns a `RemovedKeysError`, as for the other removed keys.
+   - **Each is reported once.** Once the fields are gone, serde also
+     refuses them as unknown fields. Phase 02a's `removed_key_covers`
+     drops that duplicate when the paths are equal.
+     - Check that it works for a whole table (`execution`), not only for
+       a key.
+     - If it does not, make the duplicate drop work, and say how in the
+       Update Log.
+2. **The code goes.**
+   - `ExecutionConfig` and its `diagnostics` (`src/config/sandbox.rs`).
+   - The `execution` field of `Config` and its default
+     (`src/config/types.rs`).
+   - Its diagnostics call in `check_config_text`.
+   - `DaemonConfig.tmux_session`, `DaemonConfig::diagnostics` (if
+     nothing else is left in it) and `tmux_session_warning`
+     (`src/config/types.rs`).
+   - In `src/config/handle.rs`:
+     - `"execution"` leaves `RESTART_ONLY_SECTIONS` and every match on a
+       section name;
+     - reload no longer copies `execution`.
+   - The `[execution]` doc comments elsewhere in `src/` that describe a
+     live key.
+3. **Tests that used these keys.**
+   - Tests that only exercised the removed code are deleted:
+     - the `ExecutionConfig` tests;
+     - the `tmux_session_warning` tests;
+     - `daemon_config_defaults_to_no_tmux_session`;
+     - `daemon_config_loads_a_configured_tmux_session_as_ignored`.
+
+     Name each one you delete in the Update Log.
+   - Tests that **wrote `tmux_session` into a config file only to get a
+     warning** switch to another `Warning` source. A model with no known
+     pricing works, e.g. `provider = "anthropic"`, `model = "m"`. Keep
+     their assertions: exactly once, the warning still reported. They
+     are:
+     - the reload-warning tests in `src/config/handle.rs`;
+     - `startup_config_reports_each_warning` in `src/daemon/startup.rs`.
+   - Tests that hold a `tmux_session` **string** only as sample text (in
+     `ipc_tests.rs`, `doctor_config.rs`, `cli/commands/reload.rs` and
+     `diagnostic.rs`) stay as they are; they load no config.
+4. **Docs.** Remove every passage that describes the two keys as
+   current:
+   - `assets/etc/config.toml`: the commented `[execution]` block and the
+     `tmux_session` line.
+   - `assets/memory/knowledge/config-reference.md`: the `## [execution]`
+     section and the `daemon.tmux_session` row. `tests/doc_truth.rs`
+     cross-checks this file against `Config` and the restart-only
+     sections.
+   - `README.md`:
+     - the `[execution]` section;
+     - the `tmux_session` rows and lines;
+     - the line under "Upgrading from 1.x" that says
+       `[execution] backend = "tmux"` still loads. It becomes: removed in
+       2.18.0, delete the table.
+   - `CLAUDE.md`:
+     - the `shell_exec.rs` row's "when `[execution] backend = "pty"`";
+     - the Important Invariants list of restart-only sections (`daemon`,
+       `webhook`, `sandbox`).
+   - `docs/REQUIREMENTS.md`: FR-1.1.8's mention of a configured
+     `[daemon] tmux_session`.
+
+   **Do not edit `docs/architecture.md`.** Its one `[execution]` mention
+   is fixed at the milestone close, with the PE's approval.
+
+   The IPC `Ask { tmux_session, … }` field and the ghost event's
+   `tmux_session` field are **not** config keys, and they stay.
+
+## Tests (names; you write the bodies)
+
+In `src/config/load.rs`'s existing `#[cfg(test)] mod check_tests`:
+
+- `execution_table_is_a_removed_key`. A file with
+  `[execution]\nbackend = "pty"` beside a valid `[models.default]`:
+  - gives exactly one diagnostic whose path is `execution`, an `Error`
+    whose message contains `removed in 2.18.0`;
+  - `parse_config_text` returns an error that downcasts to
+    `RemovedKeysError`.
+- `tmux_session_is_a_removed_key`. The same checks for
+  `[daemon]\ntmux_session = "x"`, path `daemon.tmux_session`.
+
+## Acceptance criteria
+
+- The four gates pass:
+  - `cargo fmt --all -- --check`
+  - `cargo build`
+  - `cargo clippy --all-targets --all-features -- -D warnings`
+  - `cargo test`
+
+  Paste their `test result:` lines into an `(evidence)` entry. Never
+  paste per-test `… ok` lines.
+- `cargo test --lib -- execution_table_is_a_removed_key tmux_session_is_a_removed_key`
+  runs 2 tests, and both pass. It runs 0 today. Run it once.
+- `grep -rnE "ExecutionConfig|tmux_session_warning|\.execution\b" src`
+  prints nothing. It prints several lines today. Run it once.
+- `grep -n "tmux_session" src/config/types.rs` prints nothing. Run it
+  once.
+- `grep -c '"execution"' src/config/handle.rs` prints `0`. It prints `3`
+  today. Run it once.
+- `grep -nE "^## .\[execution\]|daemon\.tmux_session" assets/memory/knowledge/config-reference.md`
+  prints nothing. Run it once.
+- `git diff --stat -- docs/architecture.md tests/hygiene_allowlist.txt tests/layering_allowlist.txt Cargo.toml`
+  prints nothing. Run it once.
+- **Closed file list:**
+  - `src/config/load.rs`, `types.rs`, `sandbox.rs`, `handle.rs` and
+    `tests.rs`;
+  - `src/daemon/startup.rs`;
+  - any other `src/` file the compiler names for a removed symbol;
+  - `assets/etc/config.toml` and
+    `assets/memory/knowledge/config-reference.md`;
+  - `README.md`, `CLAUDE.md` and `docs/REQUIREMENTS.md`;
+  - this doc.
+- **Budget:** 1200 turns (`max_turns`); use them efficiently.
+  - **First edit by turn 5:** add the two removed-key diagnostics and
+    their tests in `load.rs`.
+  - **Edit order:**
+    1. `load.rs`;
+    2. `types.rs` and `sandbox.rs`, deleting the fields and types;
+    3. `cargo build`, following every error the compiler names;
+    4. `handle.rs`;
+    5. the tests;
+    6. the docs.
+  - Then an edit at least every 8 turns.
+  - Do not search git history; everything you need is in the current
+    tree.
+  - Never use `sed -i`; use the edit tools.
+  - The post-write lint hook strips imports that only tests use, so
+    gate test-only imports with `#[cfg(test)]`.
+
+## Spec
+
+1. **Break down.** Write a numbered task list into one Update Log entry.
+2. **Implement.** Required behaviour 1–3 and the tests. Done when
+   `cargo build` passes and the two named tests pass.
+3. **Docs.** Required behaviour 4. Done when the config-reference grep
+   prints nothing and `cargo test --test doc_truth` passes.
+4. **Meet the acceptance criteria.** Run each command **once**, on the
+   final tree.
+5. **Capture the evidence.** Done when the `(evidence)` entry is
+   written.
+
+## Authorizations
+
+- Removing `[execution]` and `[daemon] tmux_session` from the config, and
+  deleting the tests that only exercised them. The PE decided on
+  2026-12-04 that backward compatibility is not a goal, and the design's
+  § 3.1 names both removals.
+- Editing `README.md`, `CLAUDE.md` and `docs/REQUIREMENTS.md` for these
+  keys only.
+
+## Out of scope
+
+- `docs/architecture.md` (milestone close, with the PE's approval).
+- The IPC `tmux_session` field and the ghost event field.
+- Any other key, enum or unit change (phases 03–04).
+- New dependencies.
+
+## Update Log
+
+<!-- entries appended below this line -->

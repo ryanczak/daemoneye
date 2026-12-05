@@ -10,11 +10,15 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 02a, config-strict
-([`phase-02a-config-strict.md`](milestones/M46-config/phase-02a-config-strict.md)),
-todo. (Design phase 02 is split: 02a strictness, 02b the retired keys.)
+**Active phase:** 02b, config-retire
+([`phase-02b-config-retire.md`](milestones/M46-config/phase-02b-config-retire.md)),
+todo.
 
 M46 history:
+Phase 02a, config-strict, is done (the executor stalled near the end; the
+architect took it over): every config struct refuses an unknown key, with
+the key path and a did-you-mean
+([`phase-02a-config-strict.md`](milestones/M46-config/phase-02a-config-strict.md)).
 Phase 01b, config-report-consumers, is done (one bounce,
 [bug-01b-1](milestones/M46-config/bugs/bug-01b-1.md), fixed by architect
 takeover): reload, `doctor` and `edit_file` read the report, and the
