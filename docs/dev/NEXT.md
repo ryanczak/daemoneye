@@ -10,7 +10,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted. Next is 05b, workspace-check.
+**Active phase:** 05b, workspace-check
+([`phase-05b-workspace-check.md`](milestones/M46-config/phase-05b-workspace-check.md)),
+todo. It reports and does not gate start or reload; the gate is a PE
+decision.
 
 M46 history:
 Phase 05a, agent-sandbox-reference, is done (one bounce,
