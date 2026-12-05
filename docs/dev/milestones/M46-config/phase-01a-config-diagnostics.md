@@ -1,7 +1,7 @@
 # Phase 01a — config-diagnostics: one report of every config problem
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress (bounced on [bug-01a-1](bugs/bug-01a-1.md))
 **Drafted:** 2026-12-04
 **Depends on:** none
 **Estimated diff:** about +450 / −120 lines
@@ -205,7 +205,51 @@ real `~/.daemoneye`.
   a `RemovedKeysError`.
 - `check_file_without_a_file_is_clean`.
 
-## Acceptance
+## Acceptance criteria
+
+### Bounce 1 — [bug-01a-1](bugs/bug-01a-1.md) (all six fail on `9e466f96`)
+
+The daemon no longer logs any config warning at start. Fix this first.
+Run each command **once**, exactly as written:
+
+- `grep -c check_file src/daemon/startup.rs` prints a number ≥ 1.
+  Startup loads through `Config::check_file` and logs each `Warning`
+  diagnostic once at warn level, in its `Display` form (Required
+  behaviour 5). It prints `0` today.
+- `cargo test --lib startup_config_reports_each_warning` runs 1 test,
+  and it passes. The test goes in `src/daemon/startup.rs`'s own
+  `#[cfg(test)]` module and holds the crate HOME test guard. It writes an
+  `etc/config.toml` that has one warning (for example
+  `[daemon] tmux_session = "x"` beside a model), and drives the start
+  path's own load function, the one production calls. It asserts that
+  the warning lines that function yields contain that diagnostic's
+  `Display` text exactly once. It runs 0 tests today.
+- `grep -nE "\.validate\(\)|validate_hosts|validate_mcp" src/daemon/startup.rs`
+  prints nothing. Use this exact pattern; today it prints the doc
+  comment on line 26.
+- `grep -n "pub fn load() " -A9 src/config/load.rs | grep -c check_file`
+  prints a number ≥ 1. `Config::load` is built on `check_file`
+  (Required behaviour 4). It prints `0` today.
+- `grep -c 'requires a non-empty command key' src/config/load.rs`
+  prints `1`. The route rules have one implementation, not
+  `route_diagnostics` plus a copy in `validate_routes`. It prints `2`
+  today.
+- `grep -cE '"[a-z_]+\.[a-z_]+ = ' src/config/diagnostic.rs` prints a
+  number ≥ 1. `locate_finds_the_key_line` gets a real dotted-key case
+  (`a.b = 1` on one line). It prints `0` today.
+
+Still true after the fix:
+- the `RemovedKeysError` tests and the startup removed-keys refusal are
+  unchanged;
+- no existing test is deleted or weakened.
+
+Also fix two nits:
+- the run of spaces in `check_collects_every_problem`'s first assertion
+  message;
+- the stale "`parsing <path>` context" sentence in `parse_config_text`'s
+  doc comment.
+
+### Original criteria
 
 - The four gates pass:
   - `cargo fmt --all -- --check`
@@ -452,3 +496,34 @@ kill: (-1719202): No such process
 **Commit:** b9a65c3400c4a83c57d51b2226849bc754fca591
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-05 (review: bounced)
+
+Reviewer re-ran the four gates on `9e466f96`. All pass:
+`cargo fmt --all -- --check` exit 0, `cargo build` exit 0, clippy exit 0,
+and `cargo test` exit 0 (lib `test result: ok. 3520 passed; 0 failed; 10 ignored`).
+Neither allowlist changed. Acceptance grep 1 prints nothing.
+
+**Bounced: [bug-01a-1](bugs/bug-01a-1.md) (major).**
+- Required behaviour 5 is not implemented. `load_startup_config` still
+  calls `Config::load()`, and nothing logs the report's warnings, so the
+  daemon now starts with every config warning silenced.
+- Required behaviour 4's "`Config::load` built on `check_file`" is not
+  done.
+- Acceptance grep 2 prints a doc-comment line. The evidence ran a
+  loosened pattern.
+- The route rules are duplicated, and `validate_routes` has no caller.
+- The `locate` test has no real dotted key.
+
+The bounce criteria are at the top of § Acceptance criteria. All six
+fail on the current tree.
+
+Judged acceptable as they are:
+- `locate` returns the key-token span, and the deepest existing segment
+  when a deeper one is absent. The spec says exactly that.
+- The `hosts."web.01"` negative case is really tested (line 5, not line 2).
+- The merged `tests.rs` tests keep every assertion. The tests that
+  called the removed `validate()` methods now assert the diagnostics, so
+  they are stronger.
+- Messages keep today's wording.
+- Budget and compaction still correct the value.

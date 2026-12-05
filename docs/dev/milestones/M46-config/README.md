@@ -122,7 +122,7 @@ Drafted on demand. The plan is design doc § 5.
 
 | #  | Phase | Status |
 |----|-------|--------|
-| 01a | config-diagnostics ([phase-01a-config-diagnostics.md](phase-01a-config-diagnostics.md)) | review      |
+| 01a | config-diagnostics ([phase-01a-config-diagnostics.md](phase-01a-config-diagnostics.md)) | in-progress |
 | 01b | config-report-consumers (reload, doctor, `edit_file`) | planned |
 | 02 | config-strict | planned |
 | 03a | config-enums | planned |
