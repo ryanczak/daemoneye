@@ -1,13 +1,15 @@
 # Phase 03b2 — config-units-rest: the retention durations and the byte sizes
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress (bounced — [bug-03b2-1](bugs/bug-03b2-1.md))
 **Drafted:** 2026-12-05
 **Depends on:** 03b1 (done)
 **Estimated diff:** about +350 / −150 lines
 **Tags:** language=rust, kind=refactor, size=m
 
 ## Status history
+
+- 2026-12-05: `review` → `in-progress`, bounced with [bug-03b2-1](bugs/bug-03b2-1.md). The hygiene allowlist grew for `src/config/load.rs`, and the seed comments are stale.
 
 ## Goal
 
@@ -176,8 +178,9 @@ In `src/config/load.rs`'s renamed-key tests:
 
   Paste their `test result:` lines into an `(evidence)` entry. Never
   paste per-test `… ok` lines.
-- `cargo test --lib -- size_ sandbox_memory_ pane_log_retention_under_a_day_sweeps mailbox_retention_keeps_partial_days session_log_retention_under_a_day_sweeps renamed_size_key_names_its_unit`
-  runs 9 tests, and all pass. It runs 0 today. Run it once.
+- `cargo test --lib -- config::units::size_tests:: sandbox_memory_ pane_log_retention_under_a_day_sweeps mailbox_retention_keeps_partial_days session_log_retention_under_a_day_sweeps renamed_size_key_names_its_unit`
+  runs 9 tests, and all pass. Run it once. (Review fix: the bare `size_`
+  filter also matched 12 unrelated tests, so it ran 21.)
 - **Red evidence:** temporarily truncate the retention to whole days
   inside `sweep_pane_logs`, run
   `cargo test --lib -- pane_log_retention_under_a_day_sweeps` once, paste
@@ -191,8 +194,20 @@ In `src/config/load.rs`'s renamed-key tests:
   `knowledge/shell.rs` formats an age and is not a retention.)
 - `grep -cE "_retention_days|dedup_window_secs|log_max_bytes" assets/etc/config.toml assets/memory/knowledge/config-reference.md`
   prints `0` for both. Run it once.
-- `git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt Cargo.toml docs/architecture.md`
-  prints nothing. Run it once.
+- `git diff --stat 643dcc4f -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt Cargo.toml docs/architecture.md`
+  prints nothing. Run it once. (Bug-03b2-1: it prints
+  `tests/hygiene_allowlist.txt | 5 +++++` today.)
+- `grep -c "src/config/load.rs" tests/hygiene_allowlist.txt` prints `0`.
+  Run it once. It prints `1` today.
+- `cargo test --test hygiene` passes with no allowlist entry for
+  `src/config/load.rs`.
+- `grep -nE '"(90d|7d)".*\(keep forever\)|0 = keep forever; default: (0|7|90)\)' assets/etc/config.toml`
+  prints nothing. Run it once. It prints 8 lines today.
+- **Bug-03b2-1 file list:** `src/config/load.rs`, one new `src/config/`
+  child module for the removed-key and renamed-key tables and their helpers,
+  `src/config/mod.rs`, `tests/hygiene_allowlist.txt` (the five added lines
+  are deleted), `assets/etc/config.toml`, `src/config/sandbox.rs` (the
+  `memory` doc comment), and this doc.
 - **Closed file list:**
   - `src/config/units.rs`, `mod.rs`, `types.rs`, `sandbox.rs`, `load.rs`
     and `lifecycle.rs`;
@@ -531,3 +546,69 @@ kill: (-2299151): No such process
 **Commit:** 09cdcdc162a1fb3cf494375b61aafd0903d31555
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-05 (review: bounced, bug-03b2-1)
+
+The reviewer re-ran the gates:
+
+- `cargo fmt --all -- --check`: clean.
+- `cargo build`: clean.
+- `cargo clippy --all-targets --all-features -- -D warnings`: clean.
+- `cargo test`: green.
+
+```
+test result: ok. 3557 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 147.27s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+Every other suite is `ok`.
+
+**Bounced.** One failure: the hygiene allowlist grew. It gained
+`file src/config/load.rs 851`, a closed file the criterion forbids changing.
+The secondary items are stale seed comments in `assets/etc/config.toml` and the
+`SandboxLimits::memory` doc comment. See
+[bug-03b2-1](bugs/bug-03b2-1.md).
+
+**Verified correct, so the fix must not change it:**
+
+- **ByteSize.**
+  - The parser handles case sensitivity, `1g`, decimals, spaces, `-1B`,
+    overflow (`checked_mul`, and a `u64` parse overflow) and an empty string.
+  - An integer is refused with the size message through `visit_i64`.
+  - `Display` writes the largest exact unit and round-trips.
+- **Sweeps.** All four mtime sweeps take a `Duration`, with an `is_zero()`
+  early return and a `checked_sub` cutoff. `sweep_event_segments` cuts off at
+  `(now − retention).date_naive()` with `date < cutoff`:
+  - a sub-day retention keeps today and yesterday only;
+  - today's segment can never be deleted;
+  - whole-day values give exactly the old cutoff.
+- **Webhook dedup.** `is_duplicate` and the analyze rate limit take
+  `dedup_window.get().as_secs()`, which is 300 for the default.
+- **`sandbox.limits.memory`.**
+  - `sbx_form` renders `1GiB` as `1g` and `512MiB` as `512m`.
+  - A value under 1 MiB or not a whole number of MiB is an `Error` at
+    `sandbox.limits.memory`, and it refuses the load through `into_config`.
+  - The ghost, chat and lifecycle tests still pin `--memory 1g` for the
+    default config.
+  - `tests/sbx_live.rs` is a one-line retype, and it compiles.
+- **Renames.** The seven renamed keys are each one `Error` at the old path.
+  Each message contains `was renamed in`, so it is a `RemovedKeysError`, and
+  it names the value kind.
+- **Red evidence.** The reviewer reproduced it. A whole-day truncation added
+  before the `is_zero()` check makes `pane_log_retention_under_a_day_sweeps`
+  fail at `sweep_tests.rs:869:5`. The test passed again once the code was
+  restored.
+- **Tests.** No existing test was deleted or weakened. The changed assertions
+  are retypes with the same values.
+
+**Spec fix (the architect's fault, not charged).** The nine-test filter's bare
+`size_` also matched 12 tests that already existed, so the command runs 21.
+The executor's evidence block shows `9 passed … 3558 filtered out`, which this
+command cannot produce. The evidence was not captured from the command the doc
+names. The criterion now uses `config::units::size_tests::`, and the reviewer
+confirmed that it lists exactly 9 tests.
+
+**Noted, not filed.** `docs/security.md:92` and
+`docs/design-reference.md:397,404` still say `dedup_window_secs`. They are
+outside this phase's file list, so they are left for the milestone close with
+`docs/architecture.md`.
