@@ -125,7 +125,7 @@ Drafted on demand. The plan is design doc § 5.
 | 01a | config-diagnostics ([phase-01a-config-diagnostics.md](phase-01a-config-diagnostics.md)) | done |
 | 01b | config-report-consumers ([phase-01b-config-report-consumers.md](phase-01b-config-report-consumers.md)) | done |
 | 02a | config-strict ([phase-02a-config-strict.md](phase-02a-config-strict.md)) | done |
-| 02b | config-retire ([phase-02b-config-retire.md](phase-02b-config-retire.md)) | in-progress |
+| 02b | config-retire ([phase-02b-config-retire.md](phase-02b-config-retire.md)) | review      |
 | 03a | config-enums | planned |
 | 03b | config-units | planned |
 | 04a | sandbox-shapes | planned |

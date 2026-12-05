@@ -1,7 +1,7 @@
 # Phase 02b — config-retire: `[execution]` and `[daemon] tmux_session` are removed keys
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-05
 **Depends on:** 02a (done)
 **Estimated diff:** about +120 / −250 lines
@@ -338,3 +338,139 @@ Notes beyond the task list:
 - Sample-text `tmux_session` strings in `ipc_tests.rs`,
   `doctor_config.rs`, `cli/commands/reload.rs` and `diagnostic.rs` are
   untouched, per the spec.
+
+### Update — 2026-12-05 12:08 (complete, server-authored)
+
+**Summary:** Phase 02b (config-retire) is implemented and committed (`feat:` on the final tree, working tree clean; phase status left at `in-progress` for the server's completion tail). `[execution]` (whole table, any content) and `[daemon] tmux_session` are now removed keys: each produces exactly one `Error` diagnostic naming the key with the 2.18.0 wording, and a config holding either refuses to load with a `RemovedKeysError`. The code is gone — `ExecutionConfig` and its `diagnostics`, `Config.execution`, `DaemonConfig.tmux_session`, `tmux_session_warning`, `daemon_diagnostics`, and `"execution"` from `RESTART_ONLY_SECTIONS`, `ALL_SECTIONS`, `section_json` and the reload copy — and the docs (`assets/etc/config.toml`, config-reference, README, CLAUDE.md, docs/REQUIREMENTS.md) stop describing them as live keys; `docs/architecture.md` was not touched.
+
+**Notes for review**
+
+- The whole-table duplicate drop works as designed (`removed_key_covers` compares full paths), so no change was needed there; the two named tests assert exactly one diagnostic each.
+- `DaemonConfig` was kept as an empty `deny_unknown_fields` struct rather than deleted — `daemon` remains a restart-only section and `tests/doc_truth.rs` derives sections from the struct. It carries a `// no keys` filler because rustfmt collapses an empty `pub struct DaemonConfig {}` onto one line, which breaks doc_truth's brace-matching `struct_body`; that is the only reason the struct is not one line.
+- Tests deleted (all in `src/config/tests.rs`): `execution_backend_defaults_to_pty`, `old_tmux_backend_config_still_loads`, `execution_config_parses_from_toml`, `execution_diagnostics_do_not_panic`, `tmux_session_warning_warns_on_some_and_stays_silent_on_none`, `daemon_config_defaults_to_no_tmux_session`, `daemon_config_loads_a_configured_tmux_session_as_ignored`. The two warning-source tests (`reload_carries_the_reports_warnings`, `startup_config_reports_each_warning`) now use the unknown-pricing warning per the spec's recipe, keeping their exactly-once assertions. Sample-text `tmux_session` strings in `ipc_tests.rs`, `doctor_config.rs`, `reload.rs` and `diagnostic.rs` were left alone.
+- E2E verification (its own Update Log entry): the named tests run 2/2 pass; all five greps match the acceptance criteria (zero hits where zero is required, `0` for the handle.rs count, empty diff on the closed files); `cargo test --test doc_truth` 19 passed; all four gates clean (`fmt --check`, build, clippy `-D warnings`, full `cargo test` 3533 lib + all suites, 0 failed). Positive control: the named tests seed a known-bad file beside a valid `[models.default]` and require exactly one Error plus the typed refusal, so a no-op check would fail.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.14s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+TEST
+lines ... ok
+test the_gate_skips_test_only_items_and_non_guards ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.06s
+
+test connects_and_lists_every_tool_across_pages ... ok
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.95s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-2fc6d99e43d026cd)
+kill: (1950763): No such process
+kill: (-1951440): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-f7df448ec5be2dc6)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae3420df32c2dad7)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-1a60ca35ee33184d)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-f77ef73801891215)
+     Running tests/integration.rs (target/debug/deps/integration-9bb7c5d8ae49972a)
+     Running tests/isolation.rs (target/debug/deps/isolation-5ef9c537eec359c4)
+     Running tests/layering.rs (target/debug/deps/layering-068b7d52ff61a0f5)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-704910859f040052)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-7db9902b11d0b9cc)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-0abb39406599f01e)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-936c335a43eb17b7)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-129cdb9bec37cb5d)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +3 -3
+- `README.md` — +7 -20
+- `assets/etc/config.toml` — +1 -9
+- `assets/memory/knowledge/config-reference.md` — +3 -11
+- `docs/REQUIREMENTS.md` — +1 -1
+- `docs/dev/milestones/M46-config/README.md` — +1 -1
+- `docs/dev/milestones/M46-config/phase-02b-config-retire.md` — +133 -1
+- `src/config/handle.rs` — +16 -16
+- `src/config/load.rs` — +72 -16
+- `src/config/sandbox.rs` — +1 -52
+- `src/config/tests.rs` — +1 -112
+- `src/config/types.rs` — +1 -35
+- `src/daemon/startup.rs` — +5 -6
+
+**Commit:** 9c101da71fc7f76c24b13e8c40f16f336808e1a7
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
