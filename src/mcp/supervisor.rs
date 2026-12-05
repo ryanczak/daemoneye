@@ -67,7 +67,7 @@ impl ServerSlot {
     fn status(&self, name: &str) -> McpServerStatus {
         McpServerStatus {
             name: name.to_string(),
-            transport: self.entry.transport,
+            transport: self.entry.transport.kind(),
             state: self.shared.lock().unwrap_or_log().state.clone(),
         }
     }

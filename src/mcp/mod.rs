@@ -16,7 +16,7 @@ mod supervisor;
 pub use catalog::McpCatalog;
 pub use supervisor::{McpServerState, McpServerStatus, McpSupervisor};
 
-use crate::config::{McpServerEntry, McpTransport};
+use crate::config::McpServerEntry;
 use anyhow::{Context, Result, anyhow, bail};
 use rmcp::Peer;
 use rmcp::ServiceExt;
@@ -164,15 +164,15 @@ impl McpConnection {
         let handshake = |e: rmcp::service::ClientInitializeError| {
             anyhow!("mcp server {name}: handshake failed: {e}")
         };
-        let (service, pid) = match entry.transport {
-            McpTransport::Http => {
+        let (service, pid) = match &entry.transport {
+            crate::config::McpServerTransport::Http(http) => {
                 let transport =
-                    http::transport(entry).with_context(|| format!("mcp server {name}"))?;
+                    http::transport(http).with_context(|| format!("mcp server {name}"))?;
                 let service = client.serve(transport).await.map_err(handshake)?;
                 (service, None)
             }
-            McpTransport::Stdio => {
-                let cmd = stdio::command(entry).with_context(|| format!("mcp server {name}"))?;
+            crate::config::McpServerTransport::Stdio(stdio) => {
+                let cmd = stdio::command(stdio).with_context(|| format!("mcp server {name}"))?;
                 let (child, stderr) = TokioChildProcess::builder(cmd)
                     .stderr(std::process::Stdio::piped())
                     .spawn()

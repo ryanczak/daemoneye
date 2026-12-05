@@ -545,6 +545,13 @@ fn tmux_check(inputs: &DoctorInputs) -> Check {
     }
 }
 
+/// Is `name` on PATH as a plain file? The same shape `which_ssh` / `which_sbx`
+/// use.
+fn binary_present(name: &str) -> bool {
+    std::env::split_paths(&std::env::var("PATH").unwrap_or_default())
+        .any(|dir| dir.join(name).is_file())
+}
+
 /// The facts the `mcp` doctor row needs, from the loaded config (M44 04b).
 fn mcp_server_facts(cfg: &crate::config::Config) -> Vec<McpServerForCheck> {
     cfg.mcp
@@ -552,10 +559,10 @@ fn mcp_server_facts(cfg: &crate::config::Config) -> Vec<McpServerForCheck> {
         .iter()
         .map(|(name, entry)| McpServerForCheck {
             name: name.clone(),
-            transport: entry.transport,
-            command: entry.command.clone(),
-            url: entry.url.clone(),
-            bearer_token_env: entry.bearer_token_env.clone(),
+            transport: entry.transport.kind(),
+            command: entry.stdio().map(|s| s.command.clone()),
+            url: entry.http().map(|h| h.url.clone()),
+            bearer_token_env: entry.http().and_then(|h| h.bearer_token_env.clone()),
             enabled: entry.enabled,
             problems: entry.problems(name),
         })
@@ -563,8 +570,7 @@ fn mcp_server_facts(cfg: &crate::config::Config) -> Vec<McpServerForCheck> {
 }
 
 /// The I/O side: run every probe, keep going when one errors, hand the facts
-/// to [`evaluate`]. Never fails as a whole — a probe that errors becomes that
-/// check's `Fail` or `Warn`.
+/// to [`evaluate`].
 pub async fn gather() -> DoctorInputs {
     let check = crate::config::Config::check_file();
     let path = crate::config::etc_dir().join("config.toml");
@@ -701,13 +707,6 @@ fn is_executable_file(path: &std::path::Path) -> bool {
     std::fs::metadata(path)
         .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         .unwrap_or(false)
-}
-
-/// Is `name` on PATH as a plain file? The same shape `which_ssh` / `which_sbx`
-/// use.
-fn binary_present(name: &str) -> bool {
-    std::env::split_paths(&std::env::var("PATH").unwrap_or_default())
-        .any(|dir| dir.join(name).is_file())
 }
 
 // ── Colour helpers (the same palette status.rs renders with) ─────────────────

@@ -5,6 +5,34 @@
 
 use super::diagnostic::{Diagnostic, KeyPath, Severity};
 
+/// The `[mcp.servers.<name>]` keys a release before 2.18.0 set at the
+/// entry's own level, and what replaced each. Each present key is an `Error`
+/// at its old path naming the new form.
+const REMOVED_ENTRY_KEYS: [(&str, &str); 9] = [
+    (
+        "transport",
+        "The transport is now one typed table: set `stdio = { … }` or \
+         `http = { … }` on the entry.",
+    ),
+    (
+        "command",
+        "Move it and any `args` into `stdio = { command = …, args = … }`.",
+    ),
+    ("args", "Move it into `stdio = { args = […] }`."),
+    ("env", "Move it into `stdio = { env = { … } }`."),
+    (
+        "env_passthrough",
+        "Move it into `stdio = { env_passthrough = […] }`.",
+    ),
+    ("cwd", "Move it into `stdio = { cwd = … }`."),
+    ("url", "Move it into `http = { url = … }`."),
+    ("headers", "Move it into `http = { headers = { … } }`."),
+    (
+        "bearer_token_env",
+        "Move it into `http = { bearer_token_env = … }`.",
+    ),
+];
+
 /// One diagnostic per key a removed in 2.10.0 or 2.17.0. The messages are
 /// today's migration texts; a key present in the parsed table is an `Error`
 /// with that key's path. Deserialization still runs afterwards, so any other
@@ -266,10 +294,10 @@ fn renamed_key_diagnostics(table: &toml::Table, file: &str) -> Vec<Diagnostic> {
         .and_then(|s| s.as_table())
     {
         for (name, entry) in servers {
-            if entry
-                .as_table()
-                .is_some_and(|e| e.contains_key("timeout_secs"))
-            {
+            let Some(fields) = entry.as_table() else {
+                continue;
+            };
+            if fields.contains_key("timeout_secs") {
                 out.push(Diagnostic::new(
                     Severity::Error,
                     KeyPath::new()
@@ -283,6 +311,19 @@ fn renamed_key_diagnostics(table: &toml::Table, file: &str) -> Vec<Diagnostic> {
                          timeout, which takes a duration such as \"2m\"."
                     ),
                 ));
+            }
+            for (old, new_form) in REMOVED_ENTRY_KEYS {
+                if fields.contains_key(old) {
+                    out.push(Diagnostic::new(
+                        Severity::Error,
+                        KeyPath::new().key("mcp").key("servers").key(name).key(old),
+                        file,
+                        format!(
+                            "[mcp.servers.{name}] {old} was removed in 2.18.0. \
+                             {new_form}"
+                        ),
+                    ));
+                }
             }
         }
     }

@@ -275,3 +275,97 @@ Task list (Spec items 1–5):
    tree; run the four gates.
 5. **Capture the evidence.** Write the `(replaced tests)` and `(evidence)`
    entries.
+
+### Update — 2026-12-05 19:55 (replaced tests)
+
+Existing tests moved to the new shape, and the tests whose subject is now a
+load error rather than a warning. Every case below is still covered by the
+test named after the arrow:
+
+- `src/config/mcp.rs::tests::mcp_config_parses_stdio_and_http_servers` — the
+  fixture entries moved to `stdio = { … }` / `http = { … }`; the
+  `transport == McpTransport::*` assertions became `kind()` assertions.
+- `src/config/mcp.rs::tests::validate_mcp_reports_bad_entries` — the
+  `nocmd` stdio case (a stdio table without `command`) is now a load error;
+  moved to `mcp_shape_needs_exactly_one_transport`. The other eight cases
+  remain.
+- `src/config/mcp.rs::tests::validate_mcp_reports_transport_exclusive_and_empty_fields`
+  — kept its empty-field cases (`bearer_token_env = " "`, `env_passthrough =
+  [""]`); the cross-transport cases moved to
+  `mcp_shape_foreign_key_in_a_transport_is_an_error`, as the phase doc states.
+- `src/config/handle.rs::tests::reload_reports_added_removed_and_changed_mcp_servers`
+  — fixtures moved to the new shape; the changed-field path is now
+  `mcp.servers.b.stdio.args`.
+- `src/config/load.rs::renamed_key_tests::{every_renamed_key_is_refused, renamed_key_in_a_name_map_entry}`
+  — the fixture entry moved to `stdio = { command = "x" }` beside
+  `timeout_secs`, so the one remaining refused key is the renamed one.
+- `src/config/unknown_key.rs::tests::every_config_table_refuses_an_unknown_key`
+  — the sweep fixture's `[mcp.servers.s]` moved to the new shape.
+- `src/daemon/server/mcp.rs::tests::mcp_list_reports_disabled_and_invalid_servers`
+  — the `off`/`nourl` entries moved to the new shape; the invalid detail
+  assertion now pins the scheme message (url is required at load, so the
+  "needs a url" message no longer exists).
+- `src/mcp/stdio.rs`, `src/mcp/http.rs`, `src/mcp/mod.rs`,
+  `src/mcp/supervisor.rs` tests that built entries — moved to
+  `StdioServer`/`HttpServer` fields or `transport.kind()`.
+- `tests/mcp_client.rs` — every entry builder (`entry`, `http_entry`,
+  `entry_with_mark`, the inline `toml::from_str` fixtures) moved to
+  `stdio = { … }` / `http = { … }`; no test was deleted.
+
+### Update — 2026-12-05 19:58 (evidence)
+
+All four gates on the final tree (capture mechanically from `/tmp/gates.txt`
+of this run; each command ran once):
+
+```
+$ cargo fmt --all -- --check
+fmt: ok
+
+$ cargo build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.03s
+
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+$ cargo test
+test result: ok. 3573 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 147.12s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.73s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.18s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.50s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.87s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.12s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s (x2)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.99s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+The phase's pinned commands, each run once on the final tree (captured from
+`/tmp/acceptance.txt`):
+
+```
+$ cargo test --lib -- mcp_shape_
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 3578 filtered out; finished in 0.00s
+
+$ grep -c "must not set" src/config/mcp.rs
+0
+
+$ grep -nE '^# *(transport|url|bearer_token_env) *=|^# *command *= *"rexymcp"' assets/etc/config.toml
+(no output)
+
+$ grep -cE '^\| `mcp\.servers\.<name>\.(transport|command|args|env|env_passthrough|cwd|url|headers|bearer_token_env)`' assets/memory/knowledge/config-reference.md
+0
+
+$ git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt Cargo.toml docs/architecture.md CLAUDE.md CHANGELOG.md
+(no output)
+
+$ git diff -- tests/doc_truth.rs | grep -c '^[-+] '
+4
+```
+
+Positive control: the `mcp_shape_` count went from 0 to 5 and the
+`must not set` grep from 8 to 0 in this session — both would have read
+differently had the phase not landed.

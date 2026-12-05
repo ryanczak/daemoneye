@@ -2,7 +2,7 @@
 //! and the bearer token from `bearer_token_env` — read at connect. Every
 //! header value is set sensitive and never appears in an error.
 
-use crate::config::McpServerEntry;
+use crate::config::HttpServer;
 use anyhow::{Context, Result, anyhow};
 use reqwest::header::{HeaderName, HeaderValue};
 use rmcp::transport::streamable_http_client::{
@@ -15,9 +15,9 @@ use std::collections::HashMap;
 const RESERVED: [&str; 4] = ["accept", "mcp-session-id", "last-event-id", "authorization"];
 
 /// The configured static headers, parsed and marked sensitive.
-pub(crate) fn headers(entry: &McpServerEntry) -> Result<HashMap<HeaderName, HeaderValue>> {
-    let mut map = HashMap::with_capacity(entry.headers.len());
-    for (name, value) in &entry.headers {
+pub(crate) fn headers(server: &HttpServer) -> Result<HashMap<HeaderName, HeaderValue>> {
+    let mut map = HashMap::with_capacity(server.headers.len());
+    for (name, value) in &server.headers {
         let lower = name.to_ascii_lowercase();
         if RESERVED.contains(&lower.as_str()) {
             return Err(anyhow!(
@@ -36,8 +36,8 @@ pub(crate) fn headers(entry: &McpServerEntry) -> Result<HashMap<HeaderName, Head
 
 /// The bearer token for `bearer_token_env`, read at connect. The variable's
 /// value is never named.
-pub(crate) fn bearer_token(entry: &McpServerEntry) -> Result<Option<String>> {
-    let Some(var) = &entry.bearer_token_env else {
+pub(crate) fn bearer_token(server: &HttpServer) -> Result<Option<String>> {
+    let Some(var) = &server.bearer_token_env else {
         return Ok(None);
     };
     match std::env::var(var) {
@@ -51,17 +51,18 @@ pub(crate) fn bearer_token(entry: &McpServerEntry) -> Result<Option<String>> {
     }
 }
 
-/// The rmcp transport for `entry`: the url, the static headers and the
+/// The rmcp transport for `server`: the url, the static headers and the
 /// bearer token.
 pub(crate) fn transport(
-    entry: &McpServerEntry,
+    server: &HttpServer,
 ) -> Result<StreamableHttpClientTransport<reqwest::Client>> {
-    let url = entry.url.as_deref().context("an http server needs a url")?;
+    let url = server.url.as_str();
+    anyhow::ensure!(!url.is_empty(), "an http server needs a url");
     let mut config = StreamableHttpClientTransportConfig::with_uri(url.to_string());
-    if let Some(token) = bearer_token(entry)? {
+    if let Some(token) = bearer_token(server)? {
         config = config.auth_header(token);
     }
-    let headers = headers(entry)?;
+    let headers = headers(server)?;
     if !headers.is_empty() {
         config = config.custom_headers(headers);
     }

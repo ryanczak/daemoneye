@@ -627,7 +627,7 @@ fn config_sections(src: &str) -> Vec<(String, String)> {
             .unwrap_or(ty)
             .trim();
         if ty == "McpConfig" {
-            out.push((format!("{name}.servers"), "McpServerEntry".to_string()));
+            out.push((format!("{name}.servers"), "McpServerToml".to_string()));
             continue;
         }
         if ty.ends_with("Config") || ty.ends_with("Entry") {
@@ -728,8 +728,8 @@ fn seeded_config_template_has_no_phantom_keys() {
     assert!(
         known
             .iter()
-            .any(|(_, f)| f.contains("transport") && f.contains("timeout")),
-        "config_sections(transport) must find McpServerEntry so [mcp.servers.*] keys are checked",
+            .any(|(_, f)| f.contains("stdio") && f.contains("timeout")),
+        "config_sections(stdio) must find McpServerToml so [mcp.servers.*] keys are checked",
     );
 
     let mut phantom = Vec::new();

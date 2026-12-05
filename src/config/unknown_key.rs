@@ -375,8 +375,7 @@ mod tests {
             cloud = {}
 
             [mcp.servers.s]
-            transport = "stdio"
-            command = "true"
+            stdio = { command = "true" }
 
             [[notifications.route]]
             sink = "history"

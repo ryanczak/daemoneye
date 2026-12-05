@@ -425,15 +425,15 @@ mod tests {
     fn reload_reports_added_removed_and_changed_mcp_servers() {
         let (_guard, _home) = crate::test_home();
         write_config(
-            "[mcp.servers.a]\ntransport = \"stdio\"\ncommand = \"a\"\n\
-             [mcp.servers.b]\ntransport = \"stdio\"\ncommand = \"b\"\n",
+            "[mcp.servers.a]\nstdio = { command = \"a\" }\n\
+             [mcp.servers.b]\nstdio = { command = \"b\" }\n",
         );
         let start = Config::load().expect("start config");
         let handle = std::sync::Arc::new(ConfigHandle::new(start));
 
         write_config(
-            "[mcp.servers.b]\ntransport = \"stdio\"\ncommand = \"b\"\nargs = [\"-v\"]\n\
-             [mcp.servers.c]\ntransport = \"stdio\"\ncommand = \"c\"\n",
+            "[mcp.servers.b]\nstdio = { command = \"b\", args = [\"-v\"] }\n\
+             [mcp.servers.c]\nstdio = { command = \"c\" }\n",
         );
         let report = handle.reload();
 
@@ -449,7 +449,7 @@ mod tests {
             "the removed server is named: {applied:?}"
         );
         assert!(
-            applied.contains(&"mcp.servers.b.args".to_string()),
+            applied.contains(&"mcp.servers.b.stdio.args".to_string()),
             "the changed field is named: {applied:?}"
         );
         assert!(

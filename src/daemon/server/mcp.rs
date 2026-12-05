@@ -195,8 +195,10 @@ mod tests {
         servers.insert(
             "off".to_string(),
             crate::config::McpServerEntry {
-                transport: crate::config::McpTransport::Stdio,
-                command: Some("sleep".to_string()),
+                transport: crate::config::McpServerTransport::Stdio(crate::config::StdioServer {
+                    command: "sleep".to_string(),
+                    ..Default::default()
+                }),
                 enabled: false,
                 timeout: crate::config::ConfigDuration::from_secs(120),
                 ..Default::default()
@@ -205,8 +207,10 @@ mod tests {
         servers.insert(
             "nourl".to_string(),
             crate::config::McpServerEntry {
-                transport: crate::config::McpTransport::Http,
-                url: None,
+                transport: crate::config::McpServerTransport::Http(crate::config::HttpServer {
+                    url: String::new(),
+                    ..Default::default()
+                }),
                 enabled: true,
                 timeout: crate::config::ConfigDuration::from_secs(120),
                 ..Default::default()
@@ -241,8 +245,9 @@ mod tests {
         let bad = rows.iter().find(|r| r.name == "nourl").expect("nourl row");
         assert_eq!(bad.state, "invalid");
         assert!(
-            bad.detail.contains("needs a url"),
-            "the invalid detail names the missing url: {}",
+            bad.detail
+                .contains("http transport url must start with http://"),
+            "the invalid detail names the bad url: {}",
             bad.detail
         );
         assert_eq!(bad.transport, "http");

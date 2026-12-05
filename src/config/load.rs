@@ -862,7 +862,7 @@ mod renamed_key_tests {
     #[test]
     fn renamed_key_in_a_name_map_entry() {
         let text = base_model().to_string()
-            + "[mcp.servers.fs]\ntransport = \"stdio\"\ncommand = \"x\"\n\
+            + "[mcp.servers.fs]\nstdio = { command = \"x\" }\n\
                timeout_secs = 30\n";
         let out = check(&text);
         let errors: Vec<_> = out
@@ -934,7 +934,7 @@ mod renamed_key_tests {
             );
         }
         let text = base_model().to_string()
-            + "[mcp.servers.fs]\ntransport = \"stdio\"\ncommand = \"x\"\n\
+            + "[mcp.servers.fs]\nstdio = { command = \"x\" }\n\
                timeout_secs = 30\n";
         let out = check(&text);
         let errors = out

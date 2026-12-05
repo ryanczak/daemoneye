@@ -1194,33 +1194,24 @@ The name becomes part of every tool name, `mcp__<name>__<tool>`. Names are 1–3
 # rexyMCP as a stdio server. rexyMCP checks a repo_path against
 # CLAUDE_PROJECT_DIR (it does not read roots/list), so set it in env.
 [mcp.servers.rexymcp]
-transport    = "stdio"
-command      = "rexymcp"
-args         = ["serve", "--config", "/home/me/work/myrepo/rexymcp.toml"]
-env          = { CLAUDE_PROJECT_DIR = "/home/me/work/myrepo" }
+stdio        = { command = "rexymcp",
+                 args = ["serve", "--config", "/home/me/work/myrepo/rexymcp.toml"],
+                 env = { CLAUDE_PROJECT_DIR = "/home/me/work/myrepo" } }
 roots        = ["/home/me/work/myrepo"]
 auto_approve = ["executor_health", "model_scorecard"]
 timeout = "30m"          # continue_phase can block this long
 
 # A remote server over Streamable HTTP
 [mcp.servers.remote]
-transport        = "http"
-url              = "https://mcp.example.com/mcp"
-bearer_token_env = "MCP_REMOTE_TOKEN"
+http            = { url = "https://mcp.example.com/mcp",
+                    bearer_token_env = "MCP_REMOTE_TOKEN" }
 ```
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `transport` | `"stdio"` / `"http"` | *(required)* | How the server is reached. |
-| `command` | string | *(required for stdio)* | The program to start; a bare name is looked up on `PATH`. |
-| `args` | list of strings | `[]` | Arguments for `command`. |
-| `env` | table of strings | `{}` | Variables set in the child. |
-| `env_passthrough` | list of strings | `[]` | Daemon environment variables copied into the child. A stdio server starts with a cleared environment: `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL` and `TMPDIR`, then these, then `env`. The daemon's API keys never reach a server unless you pass them. |
-| `cwd` | absolute path | *(the daemon's)* | The child's working directory. |
+| `stdio` | table | *(none — exactly one of `stdio` / `http`)* | A local server run as a child process: `command` (required; a bare name is looked up on `PATH`), `args` (`[]`), `env` (`{}`), `env_passthrough` (`[]`), `cwd` (absolute; default the daemon's). A stdio server starts with a cleared environment: `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL` and `TMPDIR`, then `env_passthrough`, then `env`. The daemon's API keys never reach a server unless you pass them. |
+| `http` | table | *(none — exactly one of `stdio` / `http`)* | A remote server over Streamable HTTP: `url` (required, `http(s)://`), `headers` (`{}`; static, non-secret — `Authorization` and the protocol's own headers are refused by name), `bearer_token_env` (none; the variable holding a bearer token, read from the daemon's environment at connect time — no secret is stored in `config.toml`). |
 | `roots` | list of absolute paths | `[]` | The directories the server is told it may work in, answered through `roots/list`. |
-| `url` | `http(s)://` URL | *(required for http)* | The Streamable HTTP endpoint. |
-| `headers` | table of strings | `{}` | Static, non-secret headers. `Authorization` and the protocol's own headers are refused by name. |
-| `bearer_token_env` | string | *(none)* | The variable holding a bearer token, read from the daemon's environment at connect time. No secret is stored in `config.toml`. |
 | `enabled` | bool | `true` | `false` keeps the entry configured but never started. |
 | `always_load` | bool | `false` | `true` sends the server's tools on every request instead of waiting for `load_tools`. |
 | `auto_approve` | list of strings | `[]` | The server's own tool names (not the `mcp__…` names) that a chat calls without a prompt; `"*"` approves every tool. |

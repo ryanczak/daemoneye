@@ -1,8 +1,8 @@
 //! A stdio server's process: its command, a cleared environment, and the
 //! task that drains its stderr into the daemon log.
 
-use crate::config::McpServerEntry;
-use anyhow::{Context, Result};
+use crate::config::StdioServer;
+use anyhow::Result;
 use tokio::io::AsyncReadExt;
 use tokio::process::{ChildStderr, Command};
 
@@ -21,25 +21,27 @@ const STDERR_LINE_CHARS: usize = 1000;
 const STDERR_BUFFER_CAP: usize = 64 * 1024;
 
 /// The server's command: `command` + `args`, the cleared environment, `cwd`.
-pub(crate) fn command(entry: &McpServerEntry) -> Result<Command> {
-    let program = entry
+pub(crate) fn command(server: &StdioServer) -> Result<Command> {
+    let program = server
         .command
-        .as_deref()
-        .filter(|c| !c.trim().is_empty())
-        .context("a stdio server needs a command")?;
+        .as_str()
+        .strip_prefix(" ")
+        .map_or(server.command.as_str(), |c| c)
+        .trim();
+    anyhow::ensure!(!program.is_empty(), "a stdio server needs a command");
     let mut cmd = Command::new(program);
-    cmd.args(&entry.args).env_clear();
+    cmd.args(&server.args).env_clear();
     let inherited = BASE_ENV
         .iter()
         .copied()
-        .chain(entry.env_passthrough.iter().map(String::as_str));
+        .chain(server.env_passthrough.iter().map(String::as_str));
     for var in inherited {
         if let Some(value) = std::env::var_os(var) {
             cmd.env(var, value);
         }
     }
-    cmd.envs(&entry.env);
-    if let Some(cwd) = &entry.cwd {
+    cmd.envs(&server.env);
+    if let Some(cwd) = &server.cwd {
         cmd.current_dir(cwd);
     }
     Ok(cmd)
