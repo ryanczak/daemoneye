@@ -22,13 +22,8 @@ const STDERR_BUFFER_CAP: usize = 64 * 1024;
 
 /// The server's command: `command` + `args`, the cleared environment, `cwd`.
 pub(crate) fn command(server: &StdioServer) -> Result<Command> {
-    let program = server
-        .command
-        .as_str()
-        .strip_prefix(" ")
-        .map_or(server.command.as_str(), |c| c)
-        .trim();
-    anyhow::ensure!(!program.is_empty(), "a stdio server needs a command");
+    let program = server.command.as_str();
+    anyhow::ensure!(!program.trim().is_empty(), "a stdio server needs a command");
     let mut cmd = Command::new(program);
     cmd.args(&server.args).env_clear();
     let inherited = BASE_ENV
@@ -78,4 +73,24 @@ fn log_line(name: &str, line: &[u8]) {
     let masked = crate::ai::mask_sensitive(&text);
     let cut: String = masked.chars().take(STDERR_LINE_CHARS).collect();
     log::debug!("mcp[{name}] stderr: {cut}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn server(command: &str) -> StdioServer {
+        StdioServer {
+            command: command.to_string(),
+            ..StdioServer::default()
+        }
+    }
+
+    #[test]
+    fn command_is_passed_verbatim() {
+        let cmd = command(&server(" /opt/x ")).expect("a non-blank command builds");
+        assert_eq!(cmd.as_std().get_program(), " /opt/x ");
+        let err = command(&server("  ")).expect_err("a blank command is refused");
+        assert!(err.to_string().contains("needs a command"), "{err}");
+    }
 }

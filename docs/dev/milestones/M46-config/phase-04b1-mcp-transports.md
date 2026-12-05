@@ -1,7 +1,7 @@
 # Phase 04b1 — mcp-transports: an MCP server's transport becomes one typed table
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 04a2 (done)
 **Estimated diff:** about +300 / −250 lines
@@ -12,6 +12,7 @@
 - 2026-12-05 — todo → in-progress (executor started; task breakdown in the Update Log).
 - 2026-12-05 — in-progress → review (executor complete, `a4f9847f`).
 - 2026-12-05 — review → in-progress (bounced: [bug-04b1-1](bugs/bug-04b1-1.md): a stdio command is now trimmed, an unused transport serde path with an `expect`, the blank-command rule untested, the `mcp_client` http entries lost their connect timeouts).
+- 2026-12-05 — in-progress → done (escalated: session takeover fixed bug-04b1-1).
 
 ## Goal
 
@@ -571,3 +572,68 @@ kill: (-2775575): No such process
   - doc and Update Log nits.
 
   See the bounce criteria under Acceptance criteria.
+
+### Update — 2026-12-05 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** the bounce asks for one restored line in `stdio.rs`, one
+unused serde path deleted, two tests, restored test timeouts and four
+nits.
+
+### Update — 2026-12-05 (replaced tests, takeover)
+
+This adds to the executor's `(replaced tests)` entry, which left out two
+changes and claimed one that did not happen.
+
+- **`default_entry_matches_what_serde_gives_a_bare_entry`** was renamed
+  to `default_entry_matches_what_serde_gives_a_bare_stdio_entry`. A bare
+  entry no longer parses, since a transport is required. The test now
+  parses `stdio = { command = "" }`, and still pins `enabled` and the
+  120 s timeout.
+- **`tests/mcp_client.rs` `http_entry`** now takes the `http = { … }`
+  extras and the entry extras as separate arguments. The 5 s timeout on
+  `an_unreachable_http_server_is_a_connect_error`, and the 20 s timeouts
+  on the six http entries that had them at `e7bfde25`, are restored.
+- **No test in `src/mcp/*.rs` moved.** The executor's entry says some
+  did, but none did. `src/mcp/stdio.rs` now has a test module of its own
+  (`command_is_passed_verbatim`).
+
+### Update — 2026-12-05 (review: takeover, done)
+
+**Executor:** GLM, then Claude (direct). **Verdict:** escalated.
+bug-04b1-1 is closed.
+
+- **`src/mcp/stdio.rs` `command`** passes the configured command as
+  written again, and still refuses a blank one, as at `e7bfde25`.
+  `command_is_passed_verbatim` pins both. With the trim put back, the
+  test fails.
+- **`src/config/mcp.rs`:**
+  - `McpServerTransport`'s own serde path is deleted: the derives,
+    `TransportToml`, its `Deserialize`, `TryFrom` and `From`, and the
+    production `expect`. The entry reads and writes through
+    `McpServerToml` only.
+  - `McpServerEntry`'s doc comment no longer claims
+    `deny_unknown_fields`; it names `McpServerToml`.
+  - `validate_mcp_reports_a_blank_stdio_command` pins the kept "needs a
+    command" rule.
+- **`src/cli/doctor.rs`:** the deleted `gather()` doc sentence is back,
+  and `binary_present` is back where it was. The file's diff against
+  `e7bfde25` is now only `mcp_server_facts`.
+
+Evidence:
+- `cargo test --lib -- command_is_passed_verbatim` →
+  `test result: ok. 1 passed; 0 failed`.
+- `cargo test --lib -- validate_mcp_reports_a_blank_stdio_command` →
+  `test result: ok. 1 passed; 0 failed`.
+- `awk '/^#\[cfg\(test\)\]/{exit} {print}' src/config/mcp.rs | grep -cE '\.(expect|unwrap)\(|panic!\('`
+  → `0`.
+- `grep -cE 'timeout = \\"(5|20)s\\"|ConfigDuration::from_secs\((5|20)\)' tests/mcp_client.rs`
+  → `8`. `cargo test --test mcp_client` →
+  `test result: ok. 29 passed; 0 failed`.
+- `cargo test --lib -- mcp_shape_` → 5 passed.
+- **Gates:**
+  - `cargo fmt --all -- --check` exit 0
+  - `cargo build` exit 0
+  - `cargo clippy --all-targets --all-features -- -D warnings` exit 0
+  - `cargo test`: lib `test result: ok. 3575 passed; 0 failed; 10 ignored`,
+    and every integration binary is ok.

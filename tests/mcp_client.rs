@@ -217,11 +217,13 @@ async fn start_http_fixture(
     format!("http://127.0.0.1:{port}/mcp")
 }
 
-/// An http entry against `url`, with the given TOML extras (including
-/// `timeout` when needed; the default is 120 s).
-fn http_entry(url: &str, token_env: Option<&str>, extra: &str) -> McpServerEntry {
-    let mut e: McpServerEntry = toml::from_str(&format!("http = {{ url = {url:?}, {extra} }}"))
-        .unwrap_or_else(|e| panic!("entry parses: {e}"));
+/// An http entry against `url`: `http_extra` goes inside the `http = { … }`
+/// table (headers), `extra` on the entry (`timeout` when needed; the
+/// default is 120 s).
+fn http_entry(url: &str, token_env: Option<&str>, http_extra: &str, extra: &str) -> McpServerEntry {
+    let toml = format!("http = {{ url = {url:?}, {http_extra} }}\n{extra}");
+    let mut e: McpServerEntry =
+        toml::from_str(&toml).unwrap_or_else(|e| panic!("entry parses: {e}\n{toml}"));
     if let daemoneye::config::McpServerTransport::Http(http) = &mut e.transport {
         http.bearer_token_env = token_env.map(str::to_string);
     }
@@ -504,7 +506,7 @@ async fn a_server_that_exits_at_once_is_a_connect_error() {
 }
 
 async fn an_unreachable_http_server_is_a_connect_error() {
-    let e = http_entry("http://127.0.0.1:9/mcp", None, "");
+    let e = http_entry("http://127.0.0.1:9/mcp", None, "", "timeout = \"5s\"");
     let start = Instant::now();
     let err = match McpConnection::connect("remote", &e).await {
         Ok(_) => panic!("an unreachable http server must not connect"),
@@ -522,7 +524,7 @@ async fn an_unreachable_http_server_is_a_connect_error() {
 
 async fn http_connects_lists_and_calls() {
     let url = start_http_fixture(None, None).await;
-    let conn = connect(&http_entry(&url, None, "")).await;
+    let conn = connect(&http_entry(&url, None, "", "timeout = \"20s\"")).await;
     let mut names: Vec<&str> = conn.tools().iter().map(|t| t.name.as_str()).collect();
     names.sort();
     assert_eq!(names, ["echo", "env", "fail", "image", "roots", "slow"]);
@@ -538,7 +540,12 @@ async fn http_sends_the_bearer_token_from_the_environment() {
     unsafe {
         std::env::set_var("DE_MCP_HTTP_TOKEN_TEST", "s3cret");
     }
-    let e = http_entry(&url, Some("DE_MCP_HTTP_TOKEN_TEST"), "");
+    let e = http_entry(
+        &url,
+        Some("DE_MCP_HTTP_TOKEN_TEST"),
+        "",
+        "timeout = \"20s\"",
+    );
     let conn = connect(&e).await;
     assert_eq!(text_of(&conn, "echo", json!({"text": "hi"})).await, "hi");
     conn.close().await;
@@ -551,7 +558,12 @@ async fn http_a_wrong_token_is_refused() {
     unsafe {
         std::env::set_var("DE_MCP_HTTP_TOKEN_TEST", "wrong");
     }
-    let e = http_entry(&url, Some("DE_MCP_HTTP_TOKEN_TEST"), "");
+    let e = http_entry(
+        &url,
+        Some("DE_MCP_HTTP_TOKEN_TEST"),
+        "",
+        "timeout = \"20s\"",
+    );
     let err = match McpConnection::connect("remote", &e).await {
         Ok(_) => panic!("a wrong token must not connect"),
         Err(err) => format!("{err:#}"),
@@ -570,6 +582,7 @@ async fn http_an_unset_token_variable_is_a_connect_error() {
         "http://127.0.0.1:9/mcp",
         Some("DE_MCP_HTTP_TOKEN_UNSET_TEST"),
         "",
+        "",
     );
     let start = Instant::now();
     let err = match McpConnection::connect("remote", &e).await {
@@ -586,12 +599,23 @@ async fn http_an_unset_token_variable_is_a_connect_error() {
 
 async fn http_sends_the_static_headers() {
     let url = start_http_fixture(None, Some(("X-Fixture", "yes"))).await;
-    let conn = connect(&http_entry(&url, None, "headers = { X-Fixture = \"yes\" }")).await;
+    let conn = connect(&http_entry(
+        &url,
+        None,
+        "headers = { X-Fixture = \"yes\" }",
+        "timeout = \"20s\"",
+    ))
+    .await;
     assert_eq!(text_of(&conn, "echo", json!({"text": "hi"})).await, "hi");
     conn.close().await;
 
     let url = start_http_fixture(None, Some(("X-Fixture", "yes"))).await;
-    let e = http_entry(&url, None, "headers = { X-Fixture = \"no\" }");
+    let e = http_entry(
+        &url,
+        None,
+        "headers = { X-Fixture = \"no\" }",
+        "timeout = \"20s\"",
+    );
     let err = match McpConnection::connect("remote", &e).await {
         Ok(_) => panic!("a wrong static header value must not connect"),
         Err(err) => format!("{err:#}"),
@@ -608,6 +632,7 @@ async fn http_a_bad_or_reserved_header_is_refused_by_name() {
             "http://127.0.0.1:9/mcp",
             None,
             &format!("headers = {{ {name:?} = {value:?} }}"),
+            "",
         );
         let start = Instant::now();
         let err = match McpConnection::connect("remote", &e).await {
@@ -629,6 +654,7 @@ async fn http_an_authorization_header_is_refused_by_name() {
         "http://127.0.0.1:9/mcp",
         None,
         "headers = { Authorization = \"v3\" }",
+        "",
     );
     let start = Instant::now();
     let err = match McpConnection::connect("remote", &e).await {
@@ -650,7 +676,12 @@ async fn http_an_empty_token_variable_is_a_connect_error() {
     unsafe {
         std::env::set_var("DE_MCP_HTTP_EMPTY_TEST", "");
     }
-    let e = http_entry("http://127.0.0.1:9/mcp", Some("DE_MCP_HTTP_EMPTY_TEST"), "");
+    let e = http_entry(
+        "http://127.0.0.1:9/mcp",
+        Some("DE_MCP_HTTP_EMPTY_TEST"),
+        "",
+        "",
+    );
     let start = Instant::now();
     let err = match McpConnection::connect("remote", &e).await {
         Ok(_) => panic!("an empty token variable must not connect"),
@@ -666,7 +697,7 @@ async fn http_an_empty_token_variable_is_a_connect_error() {
 
 async fn http_a_call_past_its_timeout_is_timed_out() {
     let url = start_http_fixture(None, None).await;
-    let conn = connect(&http_entry(&url, None, "")).await;
+    let conn = connect(&http_entry(&url, None, "", "timeout = \"20s\"")).await;
     let start = Instant::now();
     let outcome = conn
         .call(
@@ -737,7 +768,7 @@ async fn supervisor_connects_every_enabled_server() {
             url: String::new(),
             ..Default::default()
         }),
-        ..http_entry("not a url", None, "")
+        ..http_entry("not a url", None, "", "")
     };
     let servers = stdio_map(&[
         ("a", &entry("")),

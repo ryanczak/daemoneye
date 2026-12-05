@@ -54,12 +54,8 @@ pub struct HttpServer {
 }
 
 /// One transport, and only its keys: `stdio = { … }` or `http = { … }`.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-#[serde(
-    try_from = "TransportToml",
-    into = "TransportToml",
-    expecting = "expected a stdio or http table with exactly one of stdio or http"
-)]
+/// Read and written through `McpServerToml`'s `stdio` / `http` fields.
+#[derive(Debug, Clone, PartialEq)]
 pub enum McpServerTransport {
     Stdio(StdioServer),
     Http(HttpServer),
@@ -72,63 +68,6 @@ impl McpServerTransport {
         match self {
             McpServerTransport::Stdio(_) => McpTransport::Stdio,
             McpServerTransport::Http(_) => McpTransport::Http,
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Clone, PartialEq, Default)]
-struct TransportToml {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    stdio: Option<StdioServer>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    http: Option<HttpServer>,
-}
-
-impl<'de> Deserialize<'de> for TransportToml {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        use serde::de::Error;
-        #[derive(serde::Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Fields {
-            #[serde(default)]
-            stdio: Option<StdioServer>,
-            #[serde(default)]
-            http: Option<HttpServer>,
-        }
-        let fields = Fields::deserialize(deserializer)?;
-        let set = usize::from(fields.stdio.is_some()) + usize::from(fields.http.is_some());
-        if set != 1 {
-            return Err(D::Error::custom("declare exactly one of `stdio` or `http`"));
-        }
-        Ok(TransportToml {
-            stdio: fields.stdio,
-            http: fields.http,
-        })
-    }
-}
-
-impl TryFrom<TransportToml> for McpServerTransport {
-    type Error = String;
-    fn try_from(fields: TransportToml) -> Result<Self, Self::Error> {
-        if let Some(stdio) = fields.stdio {
-            return Ok(McpServerTransport::Stdio(stdio));
-        }
-        let http = fields.http.expect("exactly one transport is set");
-        Ok(McpServerTransport::Http(http))
-    }
-}
-
-impl From<McpServerTransport> for TransportToml {
-    fn from(transport: McpServerTransport) -> Self {
-        match transport {
-            McpServerTransport::Stdio(stdio) => TransportToml {
-                stdio: Some(stdio),
-                http: None,
-            },
-            McpServerTransport::Http(http) => TransportToml {
-                stdio: None,
-                http: Some(http),
-            },
         }
     }
 }
@@ -156,8 +95,9 @@ pub struct McpServerToml {
     pub timeout: super::units::ConfigDuration,
 }
 
-/// One `[mcp.servers.<name>]` entry. `deny_unknown_fields` refuses a typo'd
-/// key at load, naming it — the same choice as `RouteConfig` in types.rs.
+/// One `[mcp.servers.<name>]` entry, read and written through
+/// `McpServerToml`, whose `deny_unknown_fields` refuses a typo'd key at
+/// load, naming it.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(try_from = "McpServerToml", into = "McpServerToml")]
 pub struct McpServerEntry {
@@ -713,6 +653,18 @@ mod tests {
             );
         }
         assert_eq!(problems.len(), 2, "one problem per fault: {problems:#?}");
+    }
+
+    #[test]
+    fn validate_mcp_reports_a_blank_stdio_command() {
+        let cfg: Config = toml::from_str("[mcp.servers.blank]\nstdio = { command = \"  \" }\n")
+            .expect("a blank command parses; validation is separate");
+        let problems = cfg.validate_mcp();
+        assert_eq!(problems.len(), 1, "one problem: {problems:#?}");
+        assert!(
+            problems[0].contains("[mcp.servers.blank]") && problems[0].contains("needs a command"),
+            "the problem names the entry and the rule: {problems:#?}"
+        );
     }
 
     #[test]
