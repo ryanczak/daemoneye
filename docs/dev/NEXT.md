@@ -10,12 +10,17 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 04b1, mcp-transports
-([`phase-04b1-mcp-transports.md`](milestones/M46-config/phase-04b1-mcp-transports.md)),
-todo. Phase 04b is split: 04b1 the MCP transports, 04b2 the model
-providers.
+**Active phase:** 04b2, model-providers
+([`phase-04b2-model-providers.md`](milestones/M46-config/phase-04b2-model-providers.md)),
+todo.
 
 M46 history:
+Phase 04b1, mcp-transports, is done (one bounce,
+[bug-04b1-1](milestones/M46-config/bugs/bug-04b1-1.md), fixed by architect
+takeover): an MCP server is `stdio = { command, args, env,
+env_passthrough, cwd }` or `http = { url, headers, bearer_token_env }`,
+exactly one, and the nine flat keys are refused
+([`phase-04b1-mcp-transports.md`](milestones/M46-config/phase-04b1-mcp-transports.md)).
 Phase 04a2, sandbox-secret-source, is done (one bounce,
 [bug-04a2-1](milestones/M46-config/bugs/bug-04a2-1.md), fixed by architect
 takeover): a secret's source is one required `source = { from_env | command

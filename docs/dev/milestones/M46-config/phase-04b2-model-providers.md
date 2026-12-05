@@ -1,0 +1,237 @@
+# Phase 04b2 — model-providers: a model's provider becomes one typed value
+
+**Milestone:** M46 — Configuration management
+**Status:** todo
+**Drafted:** 2026-12-05
+**Depends on:** 04b1 (done)
+**Estimated diff:** about +300 / −150 lines
+**Tags:** language=rust, kind=refactor, size=m
+
+## Status history
+
+## Goal
+
+A model entry (`[models.<name>]`, `ModelEntry` in `src/config/models.rs`)
+has today:
+- `provider: String`, which is checked nowhere. An unknown word falls
+  into the `_` arms and behaves like `anthropic`.
+- `base_url: Option<String>`. Only the OpenAI-compatible backend
+  (`openai`, `ollama`, `lmstudio`) reads it; `anthropic` and `gemini`
+  ignore it silently.
+
+Design § 3.1 ("Choices are enums" and "A model's provider-specific fields
+move under the provider") makes the provider one value the type checks:
+
+```toml
+[models.default]
+provider = "anthropic"                      # or "openai", "gemini", "ollama", "lmstudio"
+
+[models.local]
+provider = { ollama = { base_url = "http://gpu-box:11434/v1" } }
+model    = "llama3.2"
+```
+
+The bare word still works for every provider. The table form exists only
+for the three OpenAI-compatible providers, and its one key is
+`base_url`. Every other key on the entry, including `api_key`, stays
+where it is; phase 06 moves `api_key` to the `Secret` type.
+
+## Required behaviour
+
+1. **`ModelProvider`** is a new enum in `src/config/models.rs`:
+   - `Anthropic`, `Gemini`, `Openai(CompatibleProvider)`,
+     `Ollama(CompatibleProvider)` and `Lmstudio(CompatibleProvider)`.
+   - `CompatibleProvider { base_url: Option<String> }` sets
+     `deny_unknown_fields`.
+   - `ModelEntry.provider` becomes `ModelProvider`, with the default
+     `Anthropic`. `ModelEntry.base_url` is deleted.
+   - **Deserialize** takes either form:
+     - the bare word: `"anthropic"`, `"openai"`, `"gemini"`, `"ollama"`
+       or `"lmstudio"`;
+     - a one-key table, `{ openai = { … } }`, `{ ollama = { … } }` or
+       `{ lmstudio = { … } }`.
+
+     Write it by hand, the way `SandboxNetwork`'s visitor in
+     `src/config/sandbox.rs` reads `"none"` / `"proxy"` /
+     `{ proxy = { … } }`.
+   - **Load errors.** Each of these gives a load `Error` at
+     `models.<name>.provider`, or under it:
+     - an unknown word, whose message names the five valid words;
+     - a table for `anthropic` or `gemini`;
+     - a table with two keys;
+     - an unknown key inside the inner table.
+   - **Serialize must round-trip.** It writes the bare word when there is
+     no `base_url`, and the table form when there is one. The output
+     parses back equal. (bug-04a2-1 and bug-04b1-1 were both
+     serialize-side mistakes.)
+   - `ModelProvider::name() -> &'static str` returns the bare word.
+     `Display` prints the same word, so every message and log line that
+     formats `provider` reads exactly as today.
+   - `ModelEntry::base_url() -> Option<&str>` reads it from the
+     compatible variants.
+2. **Behaviour is unchanged for every valid config:**
+   - `api_key_env_var`, `resolve_api_key`, `effective_base_url` (the
+     defaults, and `$OPENAI_API_BASE` for openai), `pricing` (local
+     providers are free), the `pricing_diagnostics` skip in
+     `src/config/load.rs`, and the key-prefix warnings in
+     `src/daemon/startup.rs`.
+   - These match on the enum exhaustively, with no `_` arm standing in
+     for anthropic.
+   - The `Debug` impl prints the provider's name. It never prints the
+     api_key.
+3. **Consumers take the name where they want a string.** Run metrics,
+   the run record, `SessionInfo`, status, `top`, digest, briefing,
+   auto-name and the ghost turn helpers all carry the provider as a
+   `String` today, and keep doing so: they take `provider.name()` /
+   `to_string()`. No IPC or on-disk type changes. The compiler names
+   every site.
+4. **The old key is refused.**
+   - `base_url` directly in a model entry gives exactly one `Error`, at
+     `models.<name>.base_url`. Its message contains `was removed in
+     2.18.0` and names the new form, ``provider = { <provider> = {
+     base_url = "…" } }``.
+   - It goes in `src/config/key_changes.rs`, in a per-model loop beside
+     the per-server and per-profile loops. `into_config` makes it a
+     `RemovedKeysError`.
+   - `removed_key_covers` keeps the unknown-field diagnostic from
+     appearing a second time.
+5. **Docs, seeds and fixtures:**
+   - in `assets/etc/config.toml`, the `[models.local]` example moves to
+     the table form;
+   - in `assets/memory/knowledge/config-reference.md`:
+     - the `models.<name>.provider` row says "string or table" and
+       describes the table form;
+     - the `models.<name>.base_url` row is deleted;
+   - in `README.md`:
+     - the `[models.local]` example moves to the table form;
+     - the `base_url` row of the models key table is deleted, and the
+       `provider` row describes the table form;
+     - the `OPENAI_API_BASE` row says `provider = { openai = { base_url
+       } }` in place of "`base_url` in config";
+   - every fixture that builds a `ModelEntry` or writes `base_url`.
+
+   Do not edit `CLAUDE.md`, `docs/architecture.md`, `CHANGELOG.md` or
+   `tests/doc_truth.rs`.
+
+## Tests (names; you write the bodies)
+
+In `src/config/models.rs`'s tests, or `src/config/tests.rs` if
+`models.rs`'s production lines would pass 800. Each runs through
+`check_config_text` unless it says otherwise.
+
+- `model_provider_forms_parse`:
+  - each bare word parses to its variant;
+  - `{ openai = { base_url = "https://proxy/v1" } }`, `{ ollama = {} }`
+    and `{ lmstudio = { base_url = "http://h:1234/v1" } }` parse to their
+    variant, with `base_url` intact;
+  - `effective_base_url` is `http://localhost:11434/v1` for a bare
+    ollama, `http://localhost:1234/v1` for a bare lmstudio, the
+    configured URL when one is set, and empty for anthropic and gemini.
+- `model_provider_unknown_word_is_an_error`: `provider = "claude"` gives
+  one `Error` at `models.default.provider`, whose message names
+  `anthropic` and `lmstudio`.
+- `model_provider_table_only_for_compatible`:
+  `{ anthropic = { base_url = "x" } }`, `{ gemini = {} }`,
+  `{ openai = {}, ollama = {} }` and `{ ollama = { url = "x" } }` each
+  give an `Error` whose path starts with `models.default.provider`.
+- `model_provider_old_base_url_is_refused`:
+  - `base_url = "http://h/v1"` directly in an entry gives exactly one
+    `Error` in total;
+  - the Error is at `models.default.base_url`, and its message contains
+    `2.18.0` and `provider = {`;
+  - `into_config` returns an error that downcasts to `RemovedKeysError`.
+- `model_provider_serializes_as_it_parses`:
+  - each variant, with and without a `base_url`, goes through
+    `toml::to_string` and back and stays equal;
+  - a bare provider writes `provider = "<word>"`;
+  - no output contains `base_url` outside the provider table.
+
+**Existing tests:**
+- Fixtures move to the new shape.
+- A test whose subject is now unrepresentable is replaced, not deleted.
+  For example, a test of an unknown provider falling back to anthropic is
+  replaced by `model_provider_unknown_word_is_an_error`. Name each one in
+  an Update Log entry headed `(replaced tests)`, with the test that now
+  covers it.
+- No other test is deleted or weakened.
+- `provider_key_vars_cover_every_provider` keeps its subject.
+
+## Acceptance criteria
+
+- **The four gates pass:**
+  - `cargo fmt --all -- --check`
+  - `cargo build`
+  - `cargo clippy --all-targets --all-features -- -D warnings`
+  - `cargo test`
+
+  Paste the `test result:` lines into an `(evidence)` entry, never
+  per-test `… ok` lines.
+- `cargo test --lib -- model_provider_` runs 5 tests, and all pass. It
+  runs 0 today. Run it once.
+- `grep -rnE 'provider == "|provider\.as_str\(\)' src --include=*.rs`
+  prints nothing. It prints 6 lines today. Run it once.
+- `grep -nE 'pub base_url|pub provider: String' src/config/models.rs`
+  prints nothing. It prints 2 lines today. Run it once.
+- `grep -nE '^# *base_url *=' assets/etc/config.toml` prints nothing. It
+  prints 1 line today. Run it once.
+- `grep -c 'models.<name>.base_url' assets/memory/knowledge/config-reference.md`
+  prints `0`. It prints 1 today. Run it once.
+- `git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt Cargo.toml docs/architecture.md CLAUDE.md CHANGELOG.md tests/doc_truth.rs`
+  prints nothing. Run it once.
+- `awk '/^#\[cfg\(test\)\]/{exit} {print}' src/config/models.rs | grep -cE '\.(expect|unwrap)\(|panic!\('`
+  prints `0`. Run it once.
+- **Closed file list:**
+  - `src/config/models.rs`, `key_changes.rs` and `load.rs`;
+  - `src/daemon/startup.rs`;
+  - every file the compiler names for the `provider` / `base_url`
+    change, and the test files that build a `ModelEntry`;
+  - `assets/etc/config.toml`,
+    `assets/memory/knowledge/config-reference.md` and `README.md`;
+  - this doc.
+
+  Name every file outside the first two bullets in the Update Log, with
+  the reason.
+- **Budget:** 1200 turns (`max_turns`); use them efficiently.
+  - **First edit by turn 3:** add `ModelProvider` and
+    `CompatibleProvider` to `src/config/models.rs`.
+  - **Then:** swap the fields, run `cargo build`, and fix each line it
+    names. After that come the old-key row, the tests, the fixtures and
+    the docs.
+  - Make an edit at least every 8 turns. Work compiler-first. Do not
+    survey callers or search git history.
+  - **Never use `sed -i`.**
+  - Gate test-only imports with `#[cfg(test)]`; the post-write lint hook
+    strips them otherwise.
+  - Do not reformat, move or reword code you are not changing.
+
+## Spec
+
+1. **Break down.** Write a numbered task list into one Update Log entry.
+2. **Implement.** Required behaviour 1–4 and the tests. Done when
+   `cargo build` passes and `cargo test --lib -- model_provider_` runs 5
+   tests, all passing.
+3. **Docs and fixtures.** Required behaviour 5. Done when
+   `cargo test --lib`, `cargo test --test doc_truth` and
+   `cargo test --test integration` pass.
+4. **Meet the acceptance criteria.** Run each command **once**, on the
+   final tree.
+5. **Capture the evidence.** Write the `(replaced tests)` and
+   `(evidence)` entries, then set **Status** to `review`.
+
+## Authorizations
+
+- Making `provider` an enum, moving `base_url` under the OpenAI-compatible
+  providers, and refusing a flat `base_url`. The PE approved this on
+  2026-12-04: design § 3.1 and README decision 3.
+
+## Out of scope
+
+- `api_key` (phase 06's `Secret` type).
+- The built-in context-window table, and pricing.
+- `CLAUDE.md`, `docs/architecture.md` and `CHANGELOG.md` (the milestone
+  close).
+- New dependencies.
+
+## Update Log
+
+<!-- entries appended below this line -->
