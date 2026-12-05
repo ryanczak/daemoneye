@@ -10,7 +10,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted. Next is 06, config-secrets.
+**Active phase:** 06a, secret-type
+([`phase-06a-secret-type.md`](milestones/M46-config/phase-06a-secret-type.md)),
+todo. It adds the `Secret` value type and moves `api_key` and
+`webhook.secret` onto it. 06b moves the MCP headers and bearer token.
 
 **Open for the PE (from 05b):** should a workspace `Error` refuse daemon
 start and reload (design § 3.2), given that an AI `delete_agent` can
