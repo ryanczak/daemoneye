@@ -10,8 +10,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted. Next is 05, config-references (design
-§ 5).
+**Active phase:** 05a, agent-sandbox-reference
+([`phase-05a-agent-sandbox-reference.md`](milestones/M46-config/phase-05a-agent-sandbox-reference.md)),
+todo. Phase 05 is split: 05a the agent → profile reference, 05b the
+workspace check.
 
 M46 history:
 Phase 04b2, model-providers, is done (one hard_fail repaired and resumed,
