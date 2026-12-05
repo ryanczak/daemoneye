@@ -1,10 +1,12 @@
 pub use crate::events::*;
 
-/// Delete dated event segments whose filename date is older than
-/// `retention_days` days before today (UTC). The legacy `var/events.jsonl`
-/// is never deleted. When `retention_days == 0`, this is a no-op.
-pub fn sweep_event_segments(retention_days: u32) {
-    if retention_days == 0 {
+/// Delete dated event segments whose filename date is older than the date
+/// of `now − retention` (UTC). A sub-day retention keeps at most today's and
+/// yesterday's segments; it never deletes today's and never keeps
+/// everything. The legacy `var/events.jsonl` is never deleted. A zero
+/// retention is a no-op.
+pub fn sweep_event_segments(retention: std::time::Duration) {
+    if retention.is_zero() {
         return;
     }
 
@@ -13,8 +15,11 @@ pub fn sweep_event_segments(retention_days: u32) {
         return;
     };
 
-    let today = chrono::Utc::now().date_naive();
-    let cutoff = today - chrono::Duration::days(retention_days as i64);
+    let now = chrono::Utc::now();
+    let Ok(ago) = chrono::Duration::from_std(retention) else {
+        return;
+    };
+    let cutoff = (now - ago).date_naive();
 
     for entry in entries.filter_map(|e| e.ok()) {
         let path = entry.path();

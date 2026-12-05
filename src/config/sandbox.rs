@@ -2,20 +2,22 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::ByteSize;
+
 /// Sandbox resource ceilings (`[sandbox.limits]`), read by `sbx create`.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxLimits {
-    /// Memory ceiling, in sbx's `--memory` syntax. Default: "1g".
+    /// Memory ceiling, in sbx's `--memory` syntax. Default: "1GiB".
     #[serde(default = "default_sandbox_limits_memory")]
-    pub memory: String,
+    pub memory: ByteSize,
     /// CPU quota (`--cpus`). Default: 2.0.
     #[serde(default = "default_sandbox_limits_cpus")]
     pub cpus: f64,
 }
 
-fn default_sandbox_limits_memory() -> String {
-    "1g".to_string()
+fn default_sandbox_limits_memory() -> ByteSize {
+    ByteSize::from_bytes(1024 * 1024 * 1024)
 }
 
 fn default_sandbox_limits_cpus() -> f64 {
@@ -291,10 +293,19 @@ impl SandboxConfig {
             .map(|message| {
                 let path = if message.contains("script_profile") {
                     KeyPath::new().key("sandbox").key("script_profile")
+                } else if message.contains("limits.memory") {
+                    KeyPath::new().key("sandbox").key("limits").key("memory")
                 } else {
                     KeyPath::new().key("sandbox")
                 };
-                Diagnostic::new(Severity::Warning, path, file, message)
+                // The memory ceiling is not renderable by sbx, so it is an
+                // Error; every other `[sandbox]` problem is a Warning.
+                let severity = if message.contains("limits.memory") {
+                    Severity::Error
+                } else {
+                    Severity::Warning
+                };
+                Diagnostic::new(severity, path, file, message)
             })
             .collect()
     }
@@ -303,6 +314,12 @@ impl SandboxConfig {
     /// the caller decides what to do with them.
     pub fn warnings(&self) -> Vec<String> {
         let mut out = Vec::new();
+        if self.limits.memory.get() == 0 || !self.limits.memory.get().is_multiple_of(1024 * 1024) {
+            out.push(format!(
+                "[sandbox] limits.memory must be a whole number of MiB, at least 1MiB — got {}",
+                self.limits.memory
+            ));
+        }
         if let Some(name) = &self.script_profile
             && !self.profile.contains_key(name)
         {
@@ -755,5 +772,57 @@ fn sandbox_warnings_name_an_unknown_script_profile() {
     assert!(
         !cfg.warnings().iter().any(|w| w.contains("script_profile")),
         "an unset script_profile does not warn"
+    );
+}
+
+#[test]
+fn sandbox_memory_renders_in_sbx_syntax() {
+    for (text, sbx) in [("1GiB", "1g"), ("512MiB", "512m"), ("1536MiB", "1536m")] {
+        let memory: crate::config::ByteSize = text.parse().expect("a valid size");
+        assert_eq!(memory.sbx_form(), sbx, "{text} renders as {sbx}");
+    }
+}
+
+#[test]
+fn sandbox_memory_must_be_whole_mib() {
+    for (text, expectation) in [
+        ("1536KiB", "a whole number of MiB"),
+        ("0B", "at least 1MiB"),
+    ] {
+        let memory: crate::config::ByteSize = text.parse().expect("a parseable size");
+        let cfg = crate::config::SandboxConfig {
+            limits: SandboxLimits {
+                memory,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let diagnostics = cfg.diagnostics("config.toml");
+        let errors: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.severity == crate::config::Severity::Error)
+            .collect();
+        assert_eq!(
+            errors.len(),
+            1,
+            "memory = {text} gives exactly one Error: {diagnostics:?}"
+        );
+        assert_eq!(
+            errors[0].path.to_string(),
+            "sandbox.limits.memory",
+            "the Error sits at the key's path: {diagnostics:?}"
+        );
+        assert!(
+            errors[0].message.contains(expectation),
+            "the refusal says {expectation}: {:?}",
+            errors[0].message
+        );
+    }
+
+    let refused = toml::from_str::<crate::config::Config>("[sandbox.limits]\nmemory = \"1g\"\n")
+        .expect_err("the sbx spelling refuses");
+    assert!(
+        refused.to_string().contains("invalid size"),
+        "the refusal shows the new form: {refused}"
     );
 }

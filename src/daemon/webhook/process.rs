@@ -111,7 +111,7 @@ pub async fn process_alert(alert: InternalAlert, state: Arc<WebhookState>) {
     let cfg = &config.webhook;
 
     // 1. Deduplication check: a duplicate is discarded here.
-    if is_duplicate(&alert, &state.dedup, cfg.dedup_window_secs) {
+    if is_duplicate(&alert, &state.dedup, cfg.dedup_window.get().as_secs()) {
         return;
     }
 
@@ -457,12 +457,12 @@ pub(crate) fn watchdog_message(alert_msg: &str) -> String {
 
 /// Run runbook-based AI analysis for the alert, rate-limited per alert name.
 pub(crate) async fn maybe_analyze_alert(notice: &crate::bus::Notice, state: &WebhookState) {
-    // Rate limit: skip if we analysed the same alert_name within dedup_window_secs.
+    // Rate limit: skip if we analysed the same alert_name within dedup_window.
     let config = state.daemon.config.current();
     {
         let mut rl = state.rate_limit.lock().unwrap_or_log();
         let now = now_secs();
-        let window = config.webhook.dedup_window_secs;
+        let window = config.webhook.dedup_window.get().as_secs();
         rl.retain(|_, &mut last| now.saturating_sub(last) < window);
         if let Some(&last) = rl.get(&notice.name)
             && now.saturating_sub(last) < window

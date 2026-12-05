@@ -14,6 +14,10 @@ fn with_test_home<F: FnOnce()>(f: F) {
     }
 }
 
+fn days(n: u64) -> std::time::Duration {
+    std::time::Duration::from_secs(n * 86_400)
+}
+
 fn last_event_line(path: &std::path::Path) -> serde_json::Value {
     let content = std::fs::read_to_string(path).expect("the events file was written");
     let last = content.lines().last().expect("at least one line");
@@ -217,7 +221,7 @@ fn sweep_deletes_only_expired_segments() {
         write_event(&legacy, "legacy", "2019-01-01T00:00:00+00:00");
 
         // retention_days = 90: old_seg should be deleted, recent_seg and legacy kept
-        sweep_event_segments(90);
+        sweep_event_segments(days(90));
         assert!(!old_seg.exists());
         assert!(recent_seg.exists());
         assert!(legacy.exists());
@@ -225,7 +229,7 @@ fn sweep_deletes_only_expired_segments() {
         // retention_days = 0: no-op
         let old_seg2 = events_dir.join(format!("events-{}.jsonl", old_date.format("%Y%m%d")));
         write_event(&old_seg2, "old2", "2020-01-01T00:00:00+00:00");
-        sweep_event_segments(0);
+        sweep_event_segments(days(0));
         assert!(old_seg2.exists());
     });
 }
@@ -383,7 +387,7 @@ fn sweeping_a_segment_removes_its_events_rows() {
         .unwrap();
     assert_eq!(map_count, 1, "events_map should have a row before sweep");
 
-    sweep_event_segments(14);
+    sweep_event_segments(days(14));
 
     assert!(!seg_path.exists(), "expired segment should be deleted");
 
@@ -451,7 +455,7 @@ fn sweeping_a_segment_leaves_other_segments_indexed() {
     );
     crate::memory::index::index_event_segment(&format!("events-{new}")).unwrap();
 
-    sweep_event_segments(14);
+    sweep_event_segments(days(14));
 
     assert!(!seg_path_old.exists(), "old segment should be deleted");
     let conn = crate::memory::index::open_index().unwrap();
@@ -503,7 +507,7 @@ fn sweep_event_segments_zero_retention_removes_nothing() {
     write_event(&seg_path, "zero retention event", "2026-01-01T00:00:00Z");
     crate::memory::index::index_event_segment("events-20260101").unwrap();
 
-    sweep_event_segments(0);
+    sweep_event_segments(days(0));
 
     assert!(
         seg_path.exists(),
@@ -549,7 +553,7 @@ fn sweep_event_segments_survives_unwritable_index() {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(index_dir, std::fs::Permissions::from_mode(0o000)).unwrap();
 
-    sweep_event_segments(14);
+    sweep_event_segments(days(14));
 
     assert!(
         !seg_path.exists(),

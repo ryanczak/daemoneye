@@ -704,7 +704,7 @@ fn sandbox_defaults_are_disabled() {
 #[test]
 fn sandbox_limits_defaults_match_documented_values() {
     let l = SandboxLimits::default();
-    assert_eq!(l.memory, "1g");
+    assert_eq!(l.memory.get(), 1024 * 1024 * 1024);
     assert_eq!(l.cpus, 2.0);
 }
 
@@ -719,7 +719,7 @@ fn missing_sandbox_section_uses_defaults() {
     let cfg: Config = toml::from_str(toml_src).unwrap();
     let sbx = &cfg.sandbox;
     assert!(!sbx.enabled);
-    assert_eq!(sbx.limits.memory, "1g");
+    assert_eq!(sbx.limits.memory.get(), 1024 * 1024 * 1024);
     assert_eq!(sbx.limits.cpus, 2.0);
     assert!(sbx.profile.is_empty());
     assert!(sbx.script_profile.is_none());
@@ -738,13 +738,13 @@ fn sandbox_section_parses_surviving_fields() {
             script_profile = "researcher"
 
             [sandbox.limits]
-            memory = "2g"
+            memory = "2GiB"
             cpus   = 4.0
         "#;
     let cfg: Config = toml::from_str(toml_src).unwrap();
     let sbx = &cfg.sandbox;
     assert!(sbx.enabled);
-    assert_eq!(sbx.limits.memory, "2g");
+    assert_eq!(sbx.limits.memory.get(), 2 * 1024 * 1024 * 1024);
     assert_eq!(sbx.limits.cpus, 4.0);
     assert_eq!(sbx.script_profile.as_deref(), Some("researcher"));
 }
@@ -763,7 +763,7 @@ fn partial_sandbox_section_fills_remaining_defaults() {
     let cfg: Config = toml::from_str(toml_src).unwrap();
     let sbx = &cfg.sandbox;
     assert!(sbx.enabled);
-    assert_eq!(sbx.limits.memory, "1g");
+    assert_eq!(sbx.limits.memory.get(), 1024 * 1024 * 1024);
     assert_eq!(sbx.limits.cpus, 2.0);
 }
 
@@ -840,7 +840,7 @@ fn sandbox_warnings_never_flag_shared_keys() {
     let sbx = SandboxConfig {
         enabled: true,
         limits: SandboxLimits {
-            memory: "4g".to_string(),
+            memory: crate::config::ByteSize::from_bytes(4 * 1024 * 1024 * 1024),
             cpus: 8.0,
         },
         ..SandboxConfig::default()
@@ -1581,7 +1581,7 @@ fn surviving_sandbox_keys_still_load() {
             script_profile = "nightly"
 
             [sandbox.limits]
-            memory = "2g"
+            memory = "2GiB"
             cpus   = 4.0
 
             [sandbox.profile.nightly]
@@ -1589,7 +1589,7 @@ fn surviving_sandbox_keys_still_load() {
         "#;
     let cfg = parse_config_text(path, surviving).expect("the surviving keys parse");
     assert!(cfg.sandbox.enabled);
-    assert_eq!(cfg.sandbox.limits.memory, "2g");
+    assert_eq!(cfg.sandbox.limits.memory.get(), 2 * 1024 * 1024 * 1024);
     assert_eq!(cfg.sandbox.script_profile.as_deref(), Some("nightly"));
 
     let profile_key_named_like_retired = r#"

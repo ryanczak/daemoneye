@@ -417,7 +417,7 @@ Long sessions don't get truncated at an arbitrary message count — DaemonEye ma
 
 **Optional memory extraction.** Set `extract_memories = true` in `[compaction]` and each epoch build additionally asks the digest model to propose up to three durable facts, written to persistent memory as `knowledge` entries stamped `source: compaction`. Off by default — it costs a small model call per epoch and writes to shared memory.
 
-**Retention.** Session archives are kept forever unless you set `[sessions] archive_retention_days`. Per-session chat logs are kept forever unless you set `[sessions] log_retention_days`. The event log rotates into dated segments (`var/log/events/events-YYYYMMDD.jsonl`) with a 90-day default retention.
+**Retention.** Session archives are kept forever unless you set `[sessions] archive_retention`. Per-session chat logs are kept forever unless you set `[sessions] log_retention`. The event log rotates into dated segments (`var/log/events/events-YYYYMMDD.jsonl`) with a 90-day default retention.
 
 ---
 
@@ -831,15 +831,15 @@ model    = "claude-sonnet-4-6"
 # narrative_enabled = true  # spend a [models.digest] call on a natural-language epoch summary
 
 # [events]
-# retention_days = 90       # delete dated event segments older than this (0 = keep forever)
+# retention = "90d"         # delete dated event segments older than this ("0s" = keep forever)
 
 # [logging]
-# log_max_bytes  = 5242880  # rotate daemon.log past this size (default 5 MiB)
+# log_max_size   = "5MiB"   # rotate daemon.log past this size (default 5 MiB)
 # log_keep_count = 5        # rotated copies to keep
 
 # [retention]
-# pane_log_retention_days = 7   # delete var/log/panes/*.log older than this (0 = keep forever)
-# mailbox_retention_days  = 7   # delete agents/*/mailbox/*.json older than this (0 = keep forever)
+# pane_log_retention = "7d"     # delete var/log/panes/*.log older than this ("0s" = keep forever)
+# mailbox_retention  = "7d"     # delete agents/*/mailbox/*.json older than this ("0s" = keep forever)
 
 # [daemon]
 # (no keys — daemon behaviour is configured in the other sections)
@@ -850,7 +850,7 @@ model    = "claude-sonnet-4-6"
 # bind_addr = "127.0.0.1"   # set to "0.0.0.0" to expose on all interfaces
 # secret = ""               # Bearer token; empty = no auth
 # auto_analyze = true
-# dedup_window_secs = 300
+# dedup_window = "5m"
 ```
 
 ### `[models.<name>]` sections
@@ -1020,7 +1020,7 @@ Seeds the approval state at the start of every session — for `daemoneye chat` 
 | `bind_addr` | string | `"127.0.0.1"` | IP address to bind the webhook listener. Set to `"0.0.0.0"` to expose on all interfaces — **only with `secret` set**: a non-loopback bind with an empty secret is refused and the daemon fails to start, because every webhook post can launch a ghost shell that runs arbitrary commands. |
 | `secret` | string | `""` | Bearer token for authentication. Empty = no auth. |
 | `auto_analyze` | bool | `true` | Run the runbook-based AI analysis for the alerts the `analyze` routes match (by default, webhook alerts at `warning` or above), when a matching runbook exists. `false` turns the analysis off whatever the routes say. |
-| `dedup_window_secs` | integer | `300` | Suppress duplicate alerts with the same fingerprint within this many seconds. |
+| `dedup_window` | duration | `"5m"` | Suppress duplicate alerts with the same fingerprint within this window. |
 
 > **Removed in 2.10.0:** `[webhook] severity_threshold`. A config file that
 > still sets it fails to load with an error showing the equivalent
@@ -1112,7 +1112,7 @@ model    = "claude-haiku-4-5-20251001"
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `retention_days` | integer | `90` | Delete dated event segments (`var/log/events/events-YYYYMMDD.jsonl`) older than this many days. `0` = keep forever. The legacy `var/log/events.jsonl` is never deleted. |
+| `retention` | duration | `"90d"` | Delete dated event segments (`var/log/events/events-YYYYMMDD.jsonl`) older than this duration. `"0s"` = keep forever. The legacy `var/log/events.jsonl` is never deleted. |
 
 ### `[logging]` section
 
@@ -1120,7 +1120,7 @@ Rotation for `~/.daemoneye/var/log/daemon.log`. The live log was observed reachi
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `log_max_bytes` | integer | `5242880` (5 MiB) | Rotate `daemon.log` once it exceeds this size. Rotated files are `daemon.log.1` … `daemon.log.N`. |
+| `log_max_size` | size | `"5MiB"` | Rotate `daemon.log` once it exceeds this size. Rotated files are `daemon.log.1` … `daemon.log.N`. |
 | `log_keep_count` | integer | `5` | Number of rotated files to keep. |
 
 ### `[retention]` section
@@ -1129,8 +1129,8 @@ Periodic sweeps for the two artifact directories that otherwise grow without bou
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `pane_log_retention_days` | integer | `7` | Delete captured pane logs (`var/log/panes/*.log`, legacy logs from 1.x background jobs; 2.0 writes none) older than this many days. `0` = keep forever. |
-| `mailbox_retention_days` | integer | `7` | Delete agent mailbox results (`agents/<name>/mailbox/*.json`) older than this many days. `0` = keep forever. |
+| `pane_log_retention` | duration | `"7d"` | Delete captured pane logs (`var/log/panes/*.log`, legacy logs from 1.x background jobs; 2.0 writes none) older than this duration. `"0s"` = keep forever. |
+| `mailbox_retention` | duration | `"7d"` | Delete agent mailbox results (`agents/<name>/mailbox/*.json`) older than this duration. `"0s"` = keep forever. |
 
 ### `[shells]` section
 
@@ -1243,8 +1243,8 @@ Controls named session persistence — saving and resuming conversation history 
 | `auto_name_enabled` | bool | `true` | After `auto_name_turn_threshold` turns, prompt the user with an AI-suggested session name in the chat. |
 | `auto_name_turn_threshold` | integer | `10` | Number of user turns before an auto-name suggestion is offered. |
 | `load_recent_turns` | integer | `10` | Number of most-recent turns loaded when resuming a saved session with `/session load`. `0` loads the complete history (may exceed the context window). |
-| `archive_retention_days` | integer | `0` | Delete session archive files (`<id>.archive.jsonl`) whose mtime is older than this many days. `0` = keep forever. Archives belonging to active sessions are never swept. |
-| `log_retention_days` | integer | `0` | Delete an inactive session's chat log (`<id>.jsonl`) and its resume state (`<id>.meta.json`) once the log is older than this many days. `0` = keep forever. Archives and epoch files are never touched. |
+| `archive_retention` | duration | `"0s"` | Delete session archive files (`<id>.archive.jsonl`) whose mtime is older than this duration. `"0s"` = keep forever. Archives belonging to active sessions are never swept. |
+| `log_retention` | duration | `"0s"` | Delete an inactive session's chat log (`<id>.jsonl`) and its resume state (`<id>.meta.json`) once the log is older than this duration. `"0s"` = keep forever. Archives and epoch files are never touched. |
 
 **In-chat session commands:**
 
@@ -1441,7 +1441,7 @@ port = 9393
 bind_addr = "127.0.0.1"
 secret = "change-me"          # set a Bearer token; leave empty to disable auth
 auto_analyze = true
-dedup_window_secs = 300
+dedup_window = "5m"
 ```
 
 In your Alertmanager config:
@@ -1614,7 +1614,7 @@ Every command the AI proposes — whether approved, denied, or timed out — is 
 
 `wait` is `true` for a waited command and `false` for a `wait: false` one. `shell` is the PTY shell id for a run and `null` for an approval decision, which ran nothing. `exit` is the command's real exit code, present only on a run. `mode` and `pane` are kept for existing readers; new readers should use `wait` and `shell`. `status` is `approved` / `denied` / `timeout` / `refused`, or a path-specific failure. `out` is the first 200 characters of output.
 
-Segments older than `[events] retention_days` (default 90) are swept automatically by the daemon. A pre-rotation `var/log/events.jsonl` is still read by every consumer (`daemoneye costs`, `daemoneye status`, `search_repository`, epoch tallies) and is never rotated or deleted — date-ranged reads span the legacy file and the segments transparently.
+Segments older than `[events] retention` (default "90d") are swept automatically by the daemon. A pre-rotation `var/log/events.jsonl` is still read by every consumer (`daemoneye costs`, `daemoneye status`, `search_repository`, epoch tallies) and is never rotated or deleted — date-ranged reads span the legacy file and the segments transparently.
 
 ---
 

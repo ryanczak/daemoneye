@@ -62,10 +62,10 @@ pub static POLICY_TABLE: &[LifecycleEntry] = &[
     LifecycleEntry {
         path: "var/log/daemon.log",
         intent: LifecycleIntent::Rotate,
-        config_key: Some("logging.log_max_bytes"),
+        config_key: Some("logging.log_max_size"),
         implemented: ImplementationStatus::Implemented,
         note: "rotated by rotate_log_file() from the cleanup tick; \
-               logging.log_max_bytes bound, logging.log_keep_count copies",
+               logging.log_max_size bound, logging.log_keep_count copies",
         lazy: false,
     },
     LifecycleEntry {
@@ -73,7 +73,7 @@ pub static POLICY_TABLE: &[LifecycleEntry] = &[
         intent: LifecycleIntent::Sweep {
             default_retention_days: 90,
         },
-        config_key: Some("events.retention_days"),
+        config_key: Some("events.retention"),
         implemented: ImplementationStatus::Implemented,
         note: "swept every 60th cleanup tick; sane default",
         lazy: true,
@@ -83,9 +83,9 @@ pub static POLICY_TABLE: &[LifecycleEntry] = &[
         intent: LifecycleIntent::Sweep {
             default_retention_days: 0,
         },
-        config_key: Some("sessions.archive_retention_days"),
+        config_key: Some("sessions.archive_retention"),
         implemented: ImplementationStatus::Implemented,
-        note: "two keys: sessions.archive_retention_days sweeps <id>.archive.jsonl; sessions.log_retention_days sweeps <id>.jsonl + <id>.meta.json; both default 0 (keep forever)",
+        note: "two keys: sessions.archive_retention sweeps <id>.archive.jsonl; sessions.log_retention sweeps <id>.jsonl + <id>.meta.json; both default 0s (keep forever)",
         lazy: false,
     },
     LifecycleEntry {
@@ -106,9 +106,9 @@ pub static POLICY_TABLE: &[LifecycleEntry] = &[
         intent: LifecycleIntent::Sweep {
             default_retention_days: 7,
         },
-        config_key: Some("retention.pane_log_retention_days"),
+        config_key: Some("retention.pane_log_retention"),
         implemented: ImplementationStatus::Implemented,
-        note: "swept every 60th cleanup tick; operator-tunable via retention.pane_log_retention_days",
+        note: "swept every 60th cleanup tick; operator-tunable via retention.pane_log_retention",
         lazy: false,
     },
     LifecycleEntry {
@@ -310,9 +310,9 @@ pub static POLICY_TABLE: &[LifecycleEntry] = &[
         intent: LifecycleIntent::Sweep {
             default_retention_days: 7,
         },
-        config_key: Some("retention.mailbox_retention_days"),
+        config_key: Some("retention.mailbox_retention"),
         implemented: ImplementationStatus::Implemented,
-        note: "swept every 60th cleanup tick across all agent mailboxes; operator-tunable via retention.mailbox_retention_days",
+        note: "swept every 60th cleanup tick across all agent mailboxes; operator-tunable via retention.mailbox_retention",
         lazy: false,
     },
 ];

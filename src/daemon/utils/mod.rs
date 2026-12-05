@@ -20,14 +20,15 @@ pub use shell::*;
 pub use sudo::*;
 pub use warnings::*;
 
-/// Delete session archive files (`*.archive.jsonl`) whose mtime is older than
-/// `retention_days` days. 0 = keep forever (no-op). Active sessions (present
-/// in the in-memory store) are never swept.
+/// Delete session archive files (`*.archive.jsonl`) whose mtime is older
+/// than `retention` (any duration — never rounded to whole days). Zero =
+/// keep forever (no-op). Active sessions (present in the in-memory store)
+/// are never swept.
 pub fn sweep_session_archives(
-    retention_days: u32,
+    retention: std::time::Duration,
     active_sessions: &std::collections::HashSet<String>,
 ) {
-    if retention_days == 0 {
+    if retention.is_zero() {
         return;
     }
 
@@ -37,7 +38,9 @@ pub fn sweep_session_archives(
     };
 
     let now = std::time::SystemTime::now();
-    let cutoff = now - std::time::Duration::from_secs(retention_days as u64 * 86_400);
+    let Some(cutoff) = now.checked_sub(retention) else {
+        return;
+    };
 
     for entry in entries.filter_map(|e| e.ok()) {
         let path = entry.path();
@@ -82,15 +85,15 @@ pub fn sweep_session_archives(
 }
 
 /// Delete an inactive session's chat log (`<id>.jsonl`) and its resume state
-/// (`<id>.meta.json`) when the log's mtime is older than `retention_days`
-/// days. 0 = keep forever (no-op). Archives (`<id>.archive.jsonl`) and epoch
-/// files (`<id>.epochs.jsonl`) are never touched: they also end in `.jsonl`,
-/// and they feed the memory index.
+/// (`<id>.meta.json`) when the log's mtime is older than `retention` (any
+/// duration — never rounded to whole days). Zero = keep forever (no-op).
+/// Archives (`<id>.archive.jsonl`) and epoch files (`<id>.epochs.jsonl`) are
+/// never touched: they also end in `.jsonl`, and they feed the memory index.
 pub fn sweep_session_logs(
-    retention_days: u32,
+    retention: std::time::Duration,
     active_sessions: &std::collections::HashSet<String>,
 ) {
-    if retention_days == 0 {
+    if retention.is_zero() {
         return;
     }
 
@@ -100,7 +103,9 @@ pub fn sweep_session_logs(
     };
 
     let now = std::time::SystemTime::now();
-    let cutoff = now - std::time::Duration::from_secs(retention_days as u64 * 86_400);
+    let Some(cutoff) = now.checked_sub(retention) else {
+        return;
+    };
 
     for entry in entries.filter_map(|e| e.ok()) {
         let path = entry.path();
@@ -147,9 +152,10 @@ pub fn sweep_session_logs(
 }
 
 /// Delete pane log files (`*.log`) in `var/log/panes/` whose mtime is older
-/// than `retention_days` days. 0 = keep forever (no-op).
-pub fn sweep_pane_logs(retention_days: u32) {
-    if retention_days == 0 {
+/// than `retention` (any duration — never rounded to whole days). Zero =
+/// keep forever (no-op).
+pub fn sweep_pane_logs(retention: std::time::Duration) {
+    if retention.is_zero() {
         return;
     }
 
@@ -159,7 +165,9 @@ pub fn sweep_pane_logs(retention_days: u32) {
     };
 
     let now = std::time::SystemTime::now();
-    let cutoff = now - std::time::Duration::from_secs(retention_days as u64 * 86_400);
+    let Some(cutoff) = now.checked_sub(retention) else {
+        return;
+    };
 
     for entry in entries.filter_map(|e| e.ok()) {
         let path = entry.path();
@@ -262,10 +270,11 @@ pub fn sweep_shell_logs(
 }
 
 /// Delete mailbox files (`*.json`) in every agent's `agents/<name>/mailbox/`
-/// directory whose mtime is older than `retention_days` days. 0 = keep forever
-/// (no-op). An agent with no mailbox directory is silently skipped.
-pub fn sweep_agent_mailboxes(retention_days: u32) {
-    if retention_days == 0 {
+/// directory whose mtime is older than `retention` (any duration — never
+/// rounded to whole days). Zero = keep forever (no-op). An agent with no
+/// mailbox directory is silently skipped.
+pub fn sweep_agent_mailboxes(retention: std::time::Duration) {
+    if retention.is_zero() {
         return;
     }
 
@@ -275,7 +284,9 @@ pub fn sweep_agent_mailboxes(retention_days: u32) {
     };
 
     let now = std::time::SystemTime::now();
-    let cutoff = now - std::time::Duration::from_secs(retention_days as u64 * 86_400);
+    let Some(cutoff) = now.checked_sub(retention) else {
+        return;
+    };
 
     for agent_entry in agent_entries.filter_map(|e| e.ok()) {
         let mailbox = agent_entry.path().join("mailbox");

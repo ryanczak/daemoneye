@@ -24,11 +24,11 @@ pub struct RetentionWarning {
 pub fn retention_warnings(cfg: &Config) -> Vec<RetentionWarning> {
     let mut warnings = Vec::new();
 
-    if cfg.sessions.archive_retention_days == 0 {
+    if cfg.sessions.archive_retention.get().is_zero() {
         warnings.push(RetentionWarning {
             artifact_class: "session archives",
-            config_key: "sessions.archive_retention_days",
-            suggestion: "Set to a non-zero value (e.g. 7) to sweep expired archives",
+            config_key: "sessions.archive_retention",
+            suggestion: "Set to a duration such as \"7d\" to sweep expired archives",
         });
     }
 
@@ -42,17 +42,17 @@ mod tests {
     #[test]
     fn warns_when_archive_retention_is_zero() {
         let cfg = Config::default();
-        // archive_retention_days defaults to 0
+        // archive_retention defaults to 0s
         let warnings = retention_warnings(&cfg);
         assert_eq!(warnings.len(), 1);
         assert_eq!(warnings[0].artifact_class, "session archives");
-        assert_eq!(warnings[0].config_key, "sessions.archive_retention_days");
+        assert_eq!(warnings[0].config_key, "sessions.archive_retention");
     }
 
     #[test]
     fn no_warning_when_archive_retention_is_nonzero() {
         let mut cfg = Config::default();
-        cfg.sessions.archive_retention_days = 7;
+        cfg.sessions.archive_retention = "7d".parse().unwrap();
         let warnings = retention_warnings(&cfg);
         assert!(warnings.is_empty());
     }
@@ -60,7 +60,7 @@ mod tests {
     #[test]
     fn empty_when_all_retentions_nonzero() {
         let mut cfg = Config::default();
-        cfg.sessions.archive_retention_days = 30;
+        cfg.sessions.archive_retention = "30d".parse().unwrap();
         let warnings = retention_warnings(&cfg);
         assert!(warnings.is_empty());
     }

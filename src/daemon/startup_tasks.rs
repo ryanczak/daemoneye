@@ -97,14 +97,14 @@ async fn run_hourly_cleanup_sweep(
     active_ids: &std::collections::HashSet<String>,
 ) {
     let tick_config = state.config.current();
-    crate::daemon::utils::sweep_event_segments(tick_config.events.retention_days);
+    crate::daemon::utils::sweep_event_segments(tick_config.events.retention.get());
     crate::daemon::utils::sweep_session_archives(
-        tick_config.sessions.archive_retention_days,
+        tick_config.sessions.archive_retention.get(),
         active_ids,
     );
-    crate::daemon::utils::sweep_session_logs(tick_config.sessions.log_retention_days, active_ids);
-    crate::daemon::utils::sweep_pane_logs(tick_config.retention.pane_log_retention_days);
-    crate::daemon::utils::sweep_agent_mailboxes(tick_config.retention.mailbox_retention_days);
+    crate::daemon::utils::sweep_session_logs(tick_config.sessions.log_retention.get(), active_ids);
+    crate::daemon::utils::sweep_pane_logs(tick_config.retention.pane_log_retention.get());
+    crate::daemon::utils::sweep_agent_mailboxes(tick_config.retention.mailbox_retention.get());
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -150,7 +150,7 @@ async fn run_hourly_cleanup_sweep(
     if let Some(lp) = log_path
         && crate::daemon::utils::rotate_log_file(
             lp,
-            tick_config.logging.log_max_bytes,
+            tick_config.logging.log_max_size.get(),
             tick_config.logging.log_keep_count,
         )
     {

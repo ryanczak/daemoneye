@@ -1,6 +1,7 @@
-//! `ConfigDuration`: a config duration is a string with a unit — `"90s"`,
-//! `"10m"`, `"1h30m"`, `"7d"` — parsed into one typed value (M46 § 3.1,
-//! "Units are types"). Hand-written parser, no new dependency.
+//! `ConfigDuration` and `ByteSize`: a config duration or size is a string
+//! with a unit — `"90s"`, `"10m"`, `"1h30m"`, `"7d"`, `"5MiB"` — parsed into
+//! one typed value (M46 § 3.1, "Units are types"). Hand-written parser, no
+//! new dependency.
 
 use std::time::Duration;
 
@@ -165,6 +166,118 @@ impl<'de> serde::Deserialize<'de> for ConfigDuration {
     }
 }
 
+/// A byte size parsed from a config string such as `"5MiB"` or `"1GiB"`.
+/// Holds a `u64` byte count; [`ByteSize::get`] reads it. The units are
+/// `B`, `KiB`, `MiB`, `GiB` and `TiB` (powers of 1024), case-sensitive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ByteSize(u64);
+
+impl ByteSize {
+    /// The byte count this value holds.
+    pub fn get(&self) -> u64 {
+        self.0
+    }
+
+    /// Build one from a number of bytes — for defaults and tests.
+    pub fn from_bytes(bytes: u64) -> Self {
+        ByteSize(bytes)
+    }
+
+    /// The largest unit that divides the value exactly, in sbx-style
+    /// `<digits><unit>` form: `5MiB`, `1536KiB`, `0B`.
+    fn display_form(bytes: u64) -> String {
+        if bytes == 0 {
+            return "0B".to_string();
+        }
+        const UNITS: [(u64, &str); 4] = [
+            (1024 * 1024 * 1024 * 1024, "TiB"),
+            (1024 * 1024 * 1024, "GiB"),
+            (1024 * 1024, "MiB"),
+            (1024, "KiB"),
+        ];
+        for (factor, unit) in UNITS {
+            if bytes.is_multiple_of(factor) {
+                return format!("{}{unit}", bytes / factor);
+            }
+        }
+        format!("{bytes}B")
+    }
+}
+
+impl std::fmt::Display for ByteSize {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&Self::display_form(self.0))
+    }
+}
+
+impl ByteSize {
+    /// Render the size in sbx's `--memory` syntax: whole GiB → `"<n>g"`,
+    /// otherwise whole MiB → `"<n>m"`. A size that is not a whole number of
+    /// MiB, or is zero, is a config error (`SandboxConfig::warnings`) and
+    /// never reaches sbx; this falls back to whole MiB.
+    pub fn sbx_form(&self) -> String {
+        let mib = self.0 / (1024 * 1024);
+        if self.0.is_multiple_of(1024 * 1024 * 1024) {
+            format!("{}g", self.0 / (1024 * 1024 * 1024))
+        } else {
+            format!("{mib}m")
+        }
+    }
+}
+
+impl std::str::FromStr for ByteSize {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        const REFUSAL: &str = "expected a number and a unit, such as \"512MiB\" or \"1GiB\"";
+        let invalid = || format!("invalid size `{text}`: {REFUSAL}");
+        let digits_end = text
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(text.len());
+        if digits_end == 0 || digits_end == text.len() {
+            return Err(invalid());
+        }
+        let (digits, unit) = text.split_at(digits_end);
+        let factor = match unit {
+            "B" => 1,
+            "KiB" => 1024,
+            "MiB" => 1024 * 1024,
+            "GiB" => 1024 * 1024 * 1024,
+            "TiB" => 1024 * 1024 * 1024 * 1024,
+            _ => return Err(invalid()),
+        };
+        let value = digits.parse::<u64>().map_err(|_| invalid())?;
+        let bytes = value.checked_mul(factor).ok_or_else(invalid)?;
+        Ok(ByteSize(bytes))
+    }
+}
+
+impl serde::Serialize for ByteSize {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ByteSize {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        const REFUSAL: &str = "a size is a string with a unit, such as \"5MiB\"";
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = ByteSize;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(REFUSAL)
+            }
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Self::Value, E> {
+                text.parse::<ByteSize>().map_err(E::custom)
+            }
+            fn visit_i64<E: serde::de::Error>(self, _v: i64) -> Result<Self::Value, E> {
+                Err(E::custom(REFUSAL))
+            }
+        }
+        deserializer.deserialize_str(Visitor)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,5 +368,66 @@ mod tests {
             Duration::from_secs(600),
             "\"10m\" loads as 600 s"
         );
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    #[test]
+    fn size_parses_every_unit() {
+        for (text, bytes) in [
+            ("0B", 0u64),
+            ("512B", 512),
+            ("4KiB", 4 * 1024),
+            ("5MiB", 5 * 1024 * 1024),
+            ("1GiB", 1024 * 1024 * 1024),
+            ("2TiB", 2 * 1024u64 * 1024 * 1024 * 1024),
+        ] {
+            let parsed: ByteSize = text
+                .parse()
+                .unwrap_or_else(|e| panic!("{text:?} must parse: {e}"));
+            assert_eq!(parsed.get(), bytes, "{text:?} is {bytes} bytes");
+        }
+    }
+
+    #[test]
+    fn size_refuses_malformed_values() {
+        for text in [
+            "5",
+            "",
+            "5MB",
+            "5mib",
+            "1g",
+            "1.5GiB",
+            "5 MiB",
+            "-1B",
+            "18446744073709551616B",
+            "17179869184GiB",
+        ] {
+            let err = text
+                .parse::<ByteSize>()
+                .expect_err(&format!("{text:?} is refused"));
+            assert!(
+                err.contains("invalid size"),
+                "the refusal of {text:?} says `invalid size`: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn size_displays_with_the_largest_exact_unit() {
+        for (bytes, text) in [
+            (0u64, "0B"),
+            (5 * 1024 * 1024, "5MiB"),
+            (1536 * 1024, "1536KiB"),
+            (1024 * 1024 * 1024, "1GiB"),
+        ] {
+            let shown = ByteSize::from_bytes(bytes).to_string();
+            assert_eq!(shown, text, "{bytes} bytes display as {text}");
+            let round: ByteSize = shown.parse().expect("the display re-parses");
+            assert_eq!(round.get(), bytes, "round trip");
+        }
     }
 }

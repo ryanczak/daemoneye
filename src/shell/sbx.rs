@@ -186,15 +186,17 @@ impl CreateShape {
     /// The shape from the config limits and a profile: a cloud plan when the
     /// profile's `location = "cloud"`, the local limits otherwise. `Err`
     /// names the bad profile key — the same reason `cloud_plan` returns.
+    /// The local memory renders in sbx's syntax: whole GiB → `"<n>g"`,
+    /// otherwise whole MiB → `"<n>m"`.
     pub fn from_profile(
-        memory: &str,
+        memory: &crate::config::ByteSize,
         cpus: f64,
         profile: &crate::config::SandboxProfile,
     ) -> Result<CreateShape, String> {
         match cloud_plan(profile)? {
             Some(plan) => Ok(CreateShape::Cloud(plan)),
             None => Ok(CreateShape::Local {
-                memory: memory.to_string(),
+                memory: memory.sbx_form(),
                 cpus,
             }),
         }

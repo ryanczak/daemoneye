@@ -128,7 +128,7 @@ Drafted on demand. The plan is design doc § 5.
 | 02b | config-retire ([phase-02b-config-retire.md](phase-02b-config-retire.md)) | done |
 | 03a | config-enums ([phase-03a-config-enums.md](phase-03a-config-enums.md)) | done |
 | 03b1 | config-durations ([phase-03b1-config-durations.md](phase-03b1-config-durations.md)) | done |
-| 03b2 | config-units-rest ([phase-03b2-config-units-rest.md](phase-03b2-config-units-rest.md)) | todo |
+| 03b2 | config-units-rest ([phase-03b2-config-units-rest.md](phase-03b2-config-units-rest.md)) | in-progress |
 | 04a | sandbox-shapes | planned |
 | 04b | mcp-model-shapes | planned |
 | 05 | config-references | planned |

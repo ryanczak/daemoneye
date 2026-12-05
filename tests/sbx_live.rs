@@ -241,7 +241,7 @@ async fn sbx_contract_holds_on_the_installed_sbx() {
     //     1g memory, 1 CPU.
     let id = format!("live-{}", std::process::id());
     let mut cfg = SandboxConfig::default();
-    cfg.limits.memory = "1g".to_string();
+    cfg.limits.memory = "1GiB".parse().expect("a valid size");
     cfg.limits.cpus = 1.0;
     cfg.profile.insert(
         "live".to_string(),

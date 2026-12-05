@@ -206,7 +206,14 @@ mod tests {
     async fn analyze_rate_limit_drops_expired_names() {
         let state = state(true);
         let now = crate::webhook::process::now_secs_pub();
-        let window = state.daemon.config.current().webhook.dedup_window_secs;
+        let window = state
+            .daemon
+            .config
+            .current()
+            .webhook
+            .dedup_window
+            .get()
+            .as_secs();
         {
             let mut rl = state.rate_limit.lock().unwrap_or_log();
             rl.insert("stale".to_string(), now - window - 1);

@@ -142,7 +142,7 @@ min_severity = "warning"
 | `webhook.port` | integer | 0–65535 | 9393 | restart |
 | `webhook.secret` | string | any (masked) | none | restart |
 | `webhook.auto_analyze` | boolean | true/false | true | restart |
-| `webhook.dedup_window_secs` | integer | ≥ 0 | 300 | restart |
+| `webhook.dedup_window` | duration | ≥ 0s | `5m` | restart |
 | `webhook.bind_addr` | string (IP) | any | `127.0.0.1` | restart |
 
 ## `[ghost]`
@@ -203,28 +203,28 @@ No keys. Daemon behaviour is configured in the other sections.
 | `sessions.auto_name_turn_threshold` | integer | ≥ 0 (0 = never) | 10 | reload |
 | `sessions.auto_name_enabled` | boolean | true/false | true | reload |
 | `sessions.load_recent_turns` | integer | ≥ 0 (0 = all) | 10 | reload |
-| `sessions.archive_retention_days` | integer | ≥ 0 (0 = keep forever) | 0 | reload |
-| `sessions.log_retention_days` | integer | ≥ 0 (0 = keep forever) | 0 | reload |
+| `sessions.archive_retention` | duration | ≥ 0s (0s = keep forever) | `0s` | reload |
+| `sessions.log_retention` | duration | ≥ 0s (0s = keep forever) | `0s` | reload |
 
 ## `[events]`
 
 | Key | Type | Range | Default | Takes effect |
 |---|---|---|---|---|
-| `events.retention_days` | integer | ≥ 0 (0 = keep forever) | 90 | reload |
+| `events.retention` | duration | ≥ 0s (0s = keep forever) | `90d` | reload |
 
 ## `[logging]`
 
 | Key | Type | Range | Default | Takes effect |
 |---|---|---|---|---|
-| `logging.log_max_bytes` | integer (bytes) | ≥ 0 | 5242880 | reload |
+| `logging.log_max_size` | size | ≥ 0B | `5MiB` | reload |
 | `logging.log_keep_count` | integer | ≥ 0 | 5 | reload |
 
 ## `[retention]`
 
 | Key | Type | Range | Default | Takes effect |
 |---|---|---|---|---|
-| `retention.pane_log_retention_days` | integer | ≥ 0 (0 = keep forever) | 7 | reload |
-| `retention.mailbox_retention_days` | integer | ≥ 0 (0 = keep forever) | 7 | reload |
+| `retention.pane_log_retention` | duration | ≥ 0s (0s = keep forever) | `7d` | reload |
+| `retention.mailbox_retention` | duration | ≥ 0s (0s = keep forever) | `7d` | reload |
 
 ## `[sandbox]`
 
@@ -236,7 +236,7 @@ holding one refuses to load.
 | Key | Type | Range | Default | Takes effect |
 |---|---|---|---|---|
 | `sandbox.enabled` | boolean | true/false | false | restart |
-| `sandbox.limits.memory` | string (sbx `--memory`) | any | `1g` | restart |
+| `sandbox.limits.memory` | size | whole MiB, ≥ 1MiB | `1GiB` | restart |
 | `sandbox.limits.cpus` | number | ≥ 0 | 2.0 | restart |
 | `sandbox.profile.<name>.network` | string | `none` / `proxy` | `none` | restart |
 | `sandbox.profile.<name>.proxy_allow` | array of strings | any | `[]` | restart |

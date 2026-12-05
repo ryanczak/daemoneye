@@ -31,7 +31,7 @@ pub use sandbox::*;
 pub use seeds::*;
 pub use shells::*;
 pub use types::*;
-pub use units::ConfigDuration;
+pub use units::{ByteSize, ConfigDuration};
 
 #[cfg(test)]
 #[path = "tests.rs"]

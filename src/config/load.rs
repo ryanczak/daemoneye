@@ -91,7 +91,7 @@ pub fn sessions_dir() -> PathBuf {
 
 /// Path to the append-only archive of every message this session has
 /// exchanged. NEVER rewritten or truncated by any code path — retention
-/// (config `[sessions] archive_retention_days`) deletes whole files only.
+/// (config `[sessions] archive_retention`) deletes whole files only.
 pub fn archive_file(id: &str) -> PathBuf {
     sessions_dir().join(format!("{}.archive.jsonl", id))
 }
@@ -320,33 +320,103 @@ fn removed_key_diagnostics(table: &toml::Table, path: &std::path::Path) -> Vec<D
 /// One `(old path, new key, example duration)` per key that dropped its unit
 /// suffix in 2.18.0: a duration is a string now (`"10m"`), so the `_secs`
 /// name is a lie. An old key in the parsed table is an `Error` at its path,
-/// naming the new key and an example value.
-const RENAMED_KEYS: &[(&str, &str, &str, &str)] = &[
-    ("shells", "exited_retention_secs", "exited_retention", "5m"),
-    ("shells", "detach_close_secs", "detach_close", "1m"),
-    ("shells", "idle_reap_secs", "idle_reap", "1h"),
-    ("shells", "log_retention_days", "log_retention", "7d"),
-    ("limits", "turn_timeout_secs", "turn_timeout", "1h"),
+/// naming the new key and an example value. The last field is the value
+/// kind: `"duration"` or `"size"`, so the refusal names the unit form.
+const RENAMED_KEYS: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "shells",
+        "exited_retention_secs",
+        "exited_retention",
+        "5m",
+        "duration",
+    ),
+    (
+        "shells",
+        "detach_close_secs",
+        "detach_close",
+        "1m",
+        "duration",
+    ),
+    ("shells", "idle_reap_secs", "idle_reap", "1h", "duration"),
+    (
+        "shells",
+        "log_retention_days",
+        "log_retention",
+        "7d",
+        "duration",
+    ),
+    (
+        "limits",
+        "turn_timeout_secs",
+        "turn_timeout",
+        "1h",
+        "duration",
+    ),
     (
         "ai",
         "first_token_timeout_secs",
         "first_token_timeout",
         "10m",
+        "duration",
     ),
     (
         "ai",
         "stream_idle_timeout_secs",
         "stream_idle_timeout",
         "4m",
+        "duration",
     ),
-    ("ai", "connect_timeout_secs", "connect_timeout", "30s"),
+    (
+        "ai",
+        "connect_timeout_secs",
+        "connect_timeout",
+        "30s",
+        "duration",
+    ),
+    (
+        "sessions",
+        "archive_retention_days",
+        "archive_retention",
+        "7d",
+        "duration",
+    ),
+    (
+        "sessions",
+        "log_retention_days",
+        "log_retention",
+        "7d",
+        "duration",
+    ),
+    ("events", "retention_days", "retention", "90d", "duration"),
+    (
+        "retention",
+        "pane_log_retention_days",
+        "pane_log_retention",
+        "7d",
+        "duration",
+    ),
+    (
+        "retention",
+        "mailbox_retention_days",
+        "mailbox_retention",
+        "7d",
+        "duration",
+    ),
+    (
+        "webhook",
+        "dedup_window_secs",
+        "dedup_window",
+        "5m",
+        "duration",
+    ),
+    ("logging", "log_max_bytes", "log_max_size", "5MiB", "size"),
 ];
 
 /// The diagnostics for every renamed key present in `table`. The
 /// `mcp.servers` row applies to every entry in the map, naming the server.
 fn renamed_key_diagnostics(table: &toml::Table, file: &str) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    for (section, old, new, example) in RENAMED_KEYS {
+    for (section, old, new, example, kind) in RENAMED_KEYS {
         if let Some(fields) = table.get(*section).and_then(|s| s.as_table())
             && fields.contains_key(*old)
         {
@@ -356,7 +426,7 @@ fn renamed_key_diagnostics(table: &toml::Table, file: &str) -> Vec<Diagnostic> {
                 file,
                 format!(
                     "[{section}] {old} was renamed in 2.18.0 to {new}, which takes a \
-                     duration such as \"{example}\"."
+                     {kind} such as \"{example}\"."
                 ),
             ));
         }
@@ -1111,6 +1181,13 @@ mod renamed_key_tests {
             ("ai", "first_token_timeout_secs"),
             ("ai", "stream_idle_timeout_secs"),
             ("ai", "connect_timeout_secs"),
+            ("sessions", "archive_retention_days"),
+            ("sessions", "log_retention_days"),
+            ("events", "retention_days"),
+            ("retention", "pane_log_retention_days"),
+            ("retention", "mailbox_retention_days"),
+            ("webhook", "dedup_window_secs"),
+            ("logging", "log_max_bytes"),
         ];
         for (section, old) in rows {
             let text = format!("{}\n[{section}]\n{old} = 10\n", base_model());
@@ -1150,6 +1227,35 @@ mod renamed_key_tests {
             errors, 1,
             "the mcp.servers row also gives exactly one Error: {:?}",
             out.diagnostics
+        );
+    }
+
+    #[test]
+    fn renamed_size_key_names_its_unit() {
+        let text = base_model().to_string() + "[logging]\nlog_max_bytes = 5242880\n";
+        let out = check(&text);
+        let errors: Vec<_> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == super::Severity::Error)
+            .collect();
+        assert_eq!(
+            errors.len(),
+            1,
+            "exactly one Error in total: {:?}",
+            out.diagnostics
+        );
+        assert!(
+            errors[0]
+                .message
+                .contains("renamed in 2.18.0 to log_max_size"),
+            "the refusal names the new key: {:?}",
+            errors[0].message
+        );
+        assert!(
+            errors[0].message.contains("a size such as"),
+            "the refusal names the value kind: {:?}",
+            errors[0].message
         );
     }
 }

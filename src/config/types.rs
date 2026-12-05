@@ -204,16 +204,16 @@ pub struct SessionsConfig {
     /// Set to 0 to load the complete history (may exceed context window).  Default: 10.
     #[serde(default = "default_load_recent_turns")]
     pub load_recent_turns: usize,
-    /// Delete session archive files whose mtime is older than this many
-    /// days. 0 = keep forever (default).
+    /// Delete session archive files whose mtime is older than this
+    /// duration. `"0s"` = keep forever (default).
     #[serde(default)]
-    pub archive_retention_days: u32,
+    pub archive_retention: ConfigDuration,
     /// Delete an inactive session's chat log (`<id>.jsonl`) and its resume
     /// state (`<id>.meta.json`) once the log has not been written for this
-    /// many days. 0 = keep forever (default). Archives and epoch files are
-    /// never touched: they have their own lifecycle and feed the index.
+    /// duration. `"0s"` = keep forever (default). Archives and epoch files
+    /// are never touched: they have their own lifecycle and feed the index.
     #[serde(default)]
-    pub log_retention_days: u32,
+    pub log_retention: ConfigDuration,
 }
 
 fn default_auto_name_turn_threshold() -> usize {
@@ -228,20 +228,21 @@ fn default_load_recent_turns() -> usize {
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct EventsConfig {
-    /// Delete dated event segments older than this many days.
-    /// 0 = keep forever. The legacy `var/events.jsonl` is never deleted.
-    #[serde(default = "default_events_retention_days")]
-    pub retention_days: u32,
+    /// Delete dated event segments whose day is older than the date of
+    /// `now − retention`. `"0s"` = keep forever. The legacy
+    /// `var/events.jsonl` is never deleted. Default: `"90d"`.
+    #[serde(default = "default_events_retention")]
+    pub retention: ConfigDuration,
 }
 
-fn default_events_retention_days() -> u32 {
-    90
+fn default_events_retention() -> ConfigDuration {
+    ConfigDuration::from_secs(90 * 86_400)
 }
 
 impl Default for EventsConfig {
     fn default() -> Self {
         Self {
-            retention_days: default_events_retention_days(),
+            retention: default_events_retention(),
         }
     }
 }
@@ -252,8 +253,8 @@ impl Default for SessionsConfig {
             auto_name_turn_threshold: default_auto_name_turn_threshold(),
             auto_name_enabled: default_true(),
             load_recent_turns: default_load_recent_turns(),
-            archive_retention_days: 0,
-            log_retention_days: 0,
+            archive_retention: ConfigDuration::from_secs(0),
+            log_retention: ConfigDuration::from_secs(0),
         }
     }
 }
@@ -266,19 +267,18 @@ impl Default for SessionsConfig {
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct LoggingConfig {
-    /// Rotate `daemon.log` when it exceeds this many bytes.
-    /// Default: 5 MB (0x500000).
-    #[serde(default = "default_log_max_bytes")]
-    pub log_max_bytes: u64,
+    /// Rotate `daemon.log` when it exceeds this size. Default: `"5MiB"`.
+    #[serde(default = "default_log_max_size")]
+    pub log_max_size: ByteSize,
     /// Number of rotated files to keep (`daemon.log.1` … `daemon.log.N`).
     /// Default: 5.
     #[serde(default = "default_log_keep_count")]
     pub log_keep_count: u32,
 }
 
-/// 5 MB — bounds the observed 25.8 MB growth to a single rotation cycle.
-fn default_log_max_bytes() -> u64 {
-    5 * 1024 * 1024
+/// 5 MiB — bounds the observed 25.8 MB growth to a single rotation cycle.
+fn default_log_max_size() -> ByteSize {
+    ByteSize::from_bytes(5 * 1024 * 1024)
 }
 
 /// Keep 5 rotated copies, giving ~25 MB total on disk at default size.
@@ -290,37 +290,37 @@ fn default_log_keep_count() -> u32 {
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct RetentionConfig {
-    /// Days to keep pane log files (`var/log/panes/*.log`). 0 = keep forever.
-    /// Default: 7.
-    #[serde(default = "default_pane_log_retention_days")]
-    pub pane_log_retention_days: u32,
-    /// Days to keep agent mailbox entries (`agents/*/mailbox/*.json`). 0 = keep forever.
-    /// Default: 7.
-    #[serde(default = "default_mailbox_retention_days")]
-    pub mailbox_retention_days: u32,
+    /// Keep pane log files (`var/log/panes/*.log`) this long. `"0s"` =
+    /// keep forever. Default: `"7d"`.
+    #[serde(default = "default_pane_log_retention")]
+    pub pane_log_retention: ConfigDuration,
+    /// Keep agent mailbox entries (`agents/*/mailbox/*.json`) this long.
+    /// `"0s"` = keep forever. Default: `"7d"`.
+    #[serde(default = "default_mailbox_retention")]
+    pub mailbox_retention: ConfigDuration,
 }
 
 impl Default for RetentionConfig {
     fn default() -> Self {
         RetentionConfig {
-            pane_log_retention_days: default_pane_log_retention_days(),
-            mailbox_retention_days: default_mailbox_retention_days(),
+            pane_log_retention: default_pane_log_retention(),
+            mailbox_retention: default_mailbox_retention(),
         }
     }
 }
 
-fn default_pane_log_retention_days() -> u32 {
-    7
+fn default_pane_log_retention() -> ConfigDuration {
+    ConfigDuration::from_secs(7 * 86_400)
 }
 
-fn default_mailbox_retention_days() -> u32 {
-    7
+fn default_mailbox_retention() -> ConfigDuration {
+    ConfigDuration::from_secs(7 * 86_400)
 }
 
 impl Default for LoggingConfig {
     fn default() -> Self {
         Self {
-            log_max_bytes: default_log_max_bytes(),
+            log_max_size: default_log_max_size(),
             log_keep_count: default_log_keep_count(),
         }
     }
@@ -596,9 +596,10 @@ pub struct WebhookConfig {
     /// Run runbook-based AI analysis when a matching runbook is found.
     #[serde(default = "default_true")]
     pub auto_analyze: bool,
-    /// Seconds to suppress duplicate alerts by fingerprint. Default 300.
+    /// Suppress duplicate alerts by fingerprint for this duration.
+    /// Default: `"5m"`.
     #[serde(default = "default_dedup_window")]
-    pub dedup_window_secs: u64,
+    pub dedup_window: ConfigDuration,
     /// IP address to bind the webhook listener to. Default "127.0.0.1" (localhost only).
     /// Set to "0.0.0.0" to accept connections from all interfaces.
     #[serde(default = "default_webhook_bind")]
@@ -618,7 +619,7 @@ impl std::fmt::Debug for WebhookConfig {
             d.field("secret", &"<redacted>");
         }
         d.field("auto_analyze", &self.auto_analyze);
-        d.field("dedup_window_secs", &self.dedup_window_secs);
+        d.field("dedup_window", &self.dedup_window);
         d.field("bind_addr", &self.bind_addr);
         d.finish()
     }
@@ -630,8 +631,8 @@ fn default_webhook_port() -> u16 {
 pub(super) fn default_true() -> bool {
     true
 }
-fn default_dedup_window() -> u64 {
-    300
+fn default_dedup_window() -> ConfigDuration {
+    ConfigDuration::from_secs(5 * 60)
 }
 fn default_webhook_bind() -> String {
     "127.0.0.1".to_string()
@@ -644,7 +645,7 @@ impl Default for WebhookConfig {
             port: default_webhook_port(),
             secret: String::new(),
             auto_analyze: default_true(),
-            dedup_window_secs: default_dedup_window(),
+            dedup_window: default_dedup_window(),
             bind_addr: default_webhook_bind(),
         }
     }

@@ -240,7 +240,7 @@ prompt = "sre"
 # port = 9393
 # secret = ""            # Bearer token; empty = no auth (allowed loopback only)
 # auto_analyze = true   # analyse the alerts the "analyze" routes match
-# dedup_window_secs = 300
+# dedup_window = "5m"      # suppress duplicate alerts by fingerprint for this long
 # bind_addr = "127.0.0.1"          # non-loopback + empty secret -> daemon refuses to start
 # (per-IP rate limit: 30 req per 60 s window, constants in src/webhook/server.rs)
 
@@ -276,7 +276,7 @@ prompt = "sre"
 #                                        # (unset: the default local profile)
 #
 # [sandbox.limits]
-# memory  = "1g"   # per-sandbox memory
+# memory  = "1GiB"   # per-sandbox memory
 # cpus    = 2.0    # per-sandbox CPUs
 #
 # [sandbox.profile]
@@ -368,9 +368,9 @@ prompt = "sre"
 # auto_name_enabled = true         # propose a name after N turns (default: true)
 # auto_name_turn_threshold = 10    # turns before auto-name suggestion fires (default: 10)
 # load_recent_turns = 10           # messages loaded when resuming (0 = all; default: 10)
-# archive_retention_days = 0       # delete archived session data older than this
+# archive_retention = "0s"         # delete archived session data past this age (keep forever)
 #                                  # (0 = keep forever; default: 0)
-# log_retention_days = 0           # delete an inactive session's chat log
+# log_retention = "0s"             # delete an inactive session's chat log (keep forever)
 #                                  # (<id>.jsonl + <id>.meta.json) older than this
 #                                  # (0 = keep forever; default: 0)
 
@@ -410,23 +410,23 @@ prompt = "sre"
 # ── Events ───────────────────────────────────────────────────────────────────
 
 # [events]
-# retention_days = 90   # delete dated events.jsonl segments older than this
+# retention = "90d"     # delete dated events.jsonl segments older than this (keep forever)
 #                       # (0 = keep forever; default: 90)
 
 # ── Logging ──────────────────────────────────────────────────────────────────
 
 # [logging]
 # Rotation for ~/.daemoneye/var/log/daemon.log.
-# log_max_bytes  = 5242880   # rotate once the log exceeds this size (default: 5 MiB)
+# log_max_size   = "5MiB"    # rotate once the log exceeds this size
 # log_keep_count = 5         # rotated files to keep (default: 5)
 
 # ── Retention ────────────────────────────────────────────────────────────────
 
 # [retention]
 # Sweeps for the two directories that grow without bound.
-# pane_log_retention_days = 7   # delete captured pane logs older than this
+# pane_log_retention = "7d"     # delete captured pane logs older than this (keep forever)
 #                               # (0 = keep forever; default: 7)
-# mailbox_retention_days  = 7   # delete agent mailbox results older than this
+# mailbox_retention  = "7d"     # delete agent mailbox results older than this (keep forever)
 #                               # (0 = keep forever; default: 7)
 
 # ── Chat ─────────────────────────────────────────────────────────────────────
