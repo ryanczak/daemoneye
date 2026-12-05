@@ -269,8 +269,9 @@ fn glyph_report_line() -> String {
     );
     let configured = crate::config::Config::load()
         .ok()
-        .and_then(|cfg| cfg.chat.glyph_set().ok())
-        .unwrap_or(&crate::cli::status_glyphs::EMOJI);
+        .map_or(&crate::cli::status_glyphs::EMOJI, |cfg| {
+            cfg.chat.glyph_set()
+        });
     let set = crate::cli::status_bar::glyph_set_for_locale(configured, utf8);
     let forced = if utf8 {
         String::new()

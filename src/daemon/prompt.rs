@@ -73,7 +73,7 @@ pub fn build_first_turn_prompt_in(ctx: &PromptCtx, shells: &crate::shell::ShellR
     );
     let sys_ctx = crate::sys_context::refresh_sys_context().format_for_ai();
     let daemon_host = crate::daemon::daemon_hostname();
-    let environment = &ctx.config.context.environment;
+    let environment = ctx.config.context.environment.as_str();
     let width_hint = ctx.chat_width
         .map(|w| format!("\n- Chat display width: {w} columns (write prose as continuous paragraphs; the terminal word-wraps automatically — do not insert hard line breaks within paragraphs)"))
         .unwrap_or_default();

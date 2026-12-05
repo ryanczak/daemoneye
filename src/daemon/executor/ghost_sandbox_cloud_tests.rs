@@ -23,7 +23,7 @@ fn cloud_profile() -> crate::config::SandboxProfile {
     crate::config::SandboxProfile {
         location: "cloud".into(),
         ttl: "30m".into(),
-        cloud_size: "micro".into(),
+        cloud_size: crate::config::CloudSize::Micro,
         network: "proxy".into(),
         proxy_allow: vec!["a.example".into()],
         ..Default::default()

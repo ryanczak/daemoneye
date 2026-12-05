@@ -205,14 +205,14 @@ async fn run_compaction(
 
     // Render context block and compact.
     let chain = epochs::read_epochs(&snapshot.session_id);
-    let env = config.context.environment.clone();
+    let env = config.context.environment.as_str();
     let host = crate::daemon::utils::daemon_hostname();
     let rendered = epochs::render_context_block(&chain);
 
     let compacted = epochs::compact_with_epochs(
         snapshot.messages.clone(),
         &rendered,
-        &env,
+        env,
         &host,
         record.turn_end as usize,
         tail_start,

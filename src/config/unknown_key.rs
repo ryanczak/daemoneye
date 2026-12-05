@@ -165,6 +165,98 @@ pub fn unknown_key_diagnostic(
     Some(diagnostic)
 }
 
+/// The `KeyPath` of the key whose **value**'s span is `span` — the key that
+/// holds the bad value serde refused. Walks the parsed table the way
+/// `key_at_path` walks it for key spans. `None` when no value's span matches.
+fn value_at_path(text: &str, span: std::ops::Range<usize>) -> Option<KeyPath> {
+    let parsed = toml::de::DeTable::parse(text).ok()?;
+    let mut stack: Vec<(&toml::de::DeTable<'_>, Vec<Segment>)> =
+        vec![(parsed.get_ref(), Vec::new())];
+    while let Some((table, prefix)) = stack.pop() {
+        for (key, value) in table.iter() {
+            let mut child_path = prefix.clone();
+            child_path.push(Segment::Key(key.get_ref().as_ref().to_string()));
+            if value.span() == span {
+                let mut path = KeyPath::new();
+                path.0 = child_path;
+                return Some(path);
+            }
+            match value.get_ref() {
+                toml::de::DeValue::Table(t) => stack.push((t, child_path)),
+                toml::de::DeValue::Array(items) => {
+                    for (i, element) in items.iter().enumerate() {
+                        if let toml::de::DeValue::Table(t) = element.get_ref() {
+                            let mut element_path = child_path.clone();
+                            element_path.push(Segment::Index(i));
+                            stack.push((t, element_path));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// serde's unknown-variant message, split: the refused value and the valid
+/// ones in serde's order. `None` for any other deserialize error.
+pub fn parse_unknown_variant(message: &str) -> Option<(String, Vec<String>)> {
+    let rest = message.strip_prefix("unknown variant `")?;
+    let (name, rest) = rest.split_once('`')?;
+    let expected = if let Some(list) = rest.strip_prefix(", expected one of ") {
+        extract_names(list)
+    } else {
+        let list = rest.strip_prefix(", expected ")?;
+        extract_names(list)
+    };
+    if expected.is_empty() {
+        return None;
+    }
+    Some((name.to_string(), expected))
+}
+
+/// The diagnostic for a deserialize error at a **value** (a bad enum choice,
+/// a wrong type): the key that holds the value names the path, and the
+/// line and column are the value's. For an unknown variant the message
+/// becomes ``unknown value `X` `` with a did-you-mean hint at edit distance
+/// ≤ 2, otherwise the valid values; any other message stays serde's, with
+/// no hint. `None` when the span matches no value.
+pub fn unknown_value_diagnostic(
+    message: &str,
+    span: Option<std::ops::Range<usize>>,
+    file: &str,
+    text: &str,
+) -> Option<Diagnostic> {
+    let span = span?;
+    let path = value_at_path(text, span.clone())?;
+    let mut diagnostic = match parse_unknown_variant(message) {
+        Some((name, expected)) => {
+            let mut d = Diagnostic::new(
+                Severity::Error,
+                path,
+                file,
+                format!("unknown value `{name}`"),
+            );
+            if let Some(matched) = closest_match(&name, &expected) {
+                d = d.hint(&format!("did you mean `{matched}`?"));
+            } else {
+                let list = expected
+                    .iter()
+                    .map(|k| format!("`{k}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                d = d.hint(&format!("valid values: {list}"));
+            }
+            d
+        }
+        None => Diagnostic::new(Severity::Error, path, file, message.to_string()),
+    };
+    let (line, col) = super::diagnostic::line_col(text, span.start);
+    diagnostic = diagnostic.at(line, col);
+    Some(diagnostic)
+}
+
 /// `true` when `d` reports the same key a removed-key diagnostic does.
 pub fn removed_key_covers(d: &Diagnostic, removed: &[Diagnostic]) -> bool {
     !d.path.is_empty() && removed.iter().any(|r| r.path == d.path)
@@ -316,6 +408,73 @@ mod tests {
 
     fn check(text: &str) -> super::super::ConfigCheck {
         super::super::check_config_text(std::path::Path::new("config.toml"), text)
+    }
+
+    fn first_error(out: &super::super::ConfigCheck) -> &Diagnostic {
+        out.diagnostics
+            .iter()
+            .find(|d| d.severity == Severity::Error)
+            .expect("an error diagnostic")
+    }
+
+    #[test]
+    fn unknown_value_names_its_path_and_closest_value() {
+        let text = BASE.to_string() + "[chat]\nglyphs = \"emojii\"\n";
+        let out = check(&text);
+        let d = first_error(&out);
+        assert_eq!(d.path.to_string(), "chat.glyphs", "{:?}", out.diagnostics);
+        assert_eq!(d.location, Some((4, 10)), "the value's line and column");
+        assert_eq!(d.message, "unknown value `emojii`");
+        assert_eq!(d.hint.as_deref(), Some("did you mean `emoji`?"));
+        assert!(out.config.is_none());
+    }
+
+    #[test]
+    fn unknown_value_without_a_close_match_lists_the_valid_values() {
+        let text = BASE.to_string() + "[context]\nenvironment = \"qa\"\n";
+        let out = check(&text);
+        let d = first_error(&out);
+        assert_eq!(
+            d.path.to_string(),
+            "context.environment",
+            "{:?}",
+            out.diagnostics
+        );
+        let hint = d.hint.as_deref().expect("a hint");
+        assert!(
+            hint.starts_with("valid values: "),
+            "the hint lists the valid values, got: {hint}"
+        );
+        for word in ["personal", "development", "staging", "production"] {
+            assert!(hint.contains(&format!("`{word}`")), "{word} named: {hint}");
+        }
+    }
+
+    #[test]
+    fn unknown_value_in_a_name_map_entry() {
+        let text = BASE.to_string() + "[sandbox.profile.ci]\ncloud_size = \"huge\"\n";
+        let out = check(&text);
+        let d = first_error(&out);
+        assert_eq!(
+            d.path.to_string(),
+            "sandbox.profile.ci.cloud_size",
+            "{:?}",
+            out.diagnostics
+        );
+        assert_eq!(d.message, "unknown value `huge`");
+    }
+
+    #[test]
+    fn a_wrong_type_gets_its_key_path() {
+        let text = BASE.to_string() + "[chat]\nglyphs = 3\n";
+        let out = check(&text);
+        let d = first_error(&out);
+        assert_eq!(d.path.to_string(), "chat.glyphs", "{:?}", out.diagnostics);
+        assert_eq!(
+            d.message, "wanted string or table",
+            "serde's message, unchanged"
+        );
+        assert!(d.hint.is_none(), "no hint for a wrong type");
     }
 
     #[test]

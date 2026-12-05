@@ -75,12 +75,12 @@ pub fn enforce_ghost_working_set(
             crate::daemon::context::epochs::append_epoch(session_id, &record);
             let chain = crate::daemon::context::epochs::read_epochs(session_id);
             let rendered = crate::daemon::context::epochs::render_context_block(&chain);
-            let env = config.context.environment.clone();
+            let env = config.context.environment.as_str();
             let host = crate::daemon::utils::daemon_hostname();
             messages = crate::daemon::context::epochs::compact_with_epochs(
                 messages,
                 &rendered,
-                &env,
+                env,
                 &host,
                 record.turn_end as usize,
                 ts,

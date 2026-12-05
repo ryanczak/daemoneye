@@ -232,10 +232,7 @@ fn init_chat_status_model(
     let context_window = resolved.context_window();
     let model = resolved.model.clone();
     let glyphs = crate::cli::status_bar::glyph_set_for_locale(
-        config
-            .chat
-            .glyph_set()
-            .unwrap_or(&crate::cli::status_glyphs::EMOJI),
+        config.chat.glyph_set(),
         crate::cli::status_bar::locale_is_utf8(
             std::env::var("LANG").ok().as_deref(),
             std::env::var("LC_ALL").ok().as_deref(),

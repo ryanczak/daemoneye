@@ -182,7 +182,7 @@ fn cloud_config() -> SandboxConfig {
         SandboxProfile {
             location: "cloud".to_string(),
             ttl: "10m".to_string(),
-            cloud_size: "micro".to_string(),
+            cloud_size: daemoneye::config::CloudSize::Micro,
             network: "proxy".to_string(),
             proxy_allow: vec!["example.com".to_string()],
             secrets: vec![SandboxSecret {

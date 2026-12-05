@@ -91,68 +91,42 @@ impl Default for Config {
     }
 }
 
+/// The status bar's glyph dialect (`[chat] glyphs`).
+#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum GlyphDialect {
+    #[default]
+    Emoji,
+    Symbols,
+    Ascii,
+}
+
+impl GlyphDialect {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            GlyphDialect::Emoji => "emoji",
+            GlyphDialect::Symbols => "symbols",
+            GlyphDialect::Ascii => "ascii",
+        }
+    }
+}
+
 /// Chat-surface configuration (`[chat]` in config.toml).
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
+#[derive(Default)]
 pub struct ChatConfig {
     /// The status bar's glyph dialect: `emoji`, `symbols` or `ascii`. Any
     /// other value is a load error naming the three. Default: `emoji`. When
     /// the locale is not UTF-8 the bar speaks ASCII whatever this says.
-    #[serde(default = "default_glyphs")]
-    pub glyphs: String,
-}
-
-fn default_glyphs() -> String {
-    "emoji".to_string()
-}
-
-impl Default for ChatConfig {
-    fn default() -> Self {
-        ChatConfig {
-            glyphs: default_glyphs(),
-        }
-    }
+    #[serde(default)]
+    pub glyphs: GlyphDialect,
 }
 
 impl ChatConfig {
-    /// The configured dialect, or the load error for a name that is not one
-    /// of the three. The error names them in the same order the docs do.
-    pub fn glyph_set(&self) -> Result<&'static super::glyphs::GlyphSet, String> {
-        super::glyphs::glyph_set_by_name(&self.glyphs).ok_or_else(|| {
-            format!(
-                "[chat] glyphs = {:?} is not a dialect — supported values are {}",
-                self.glyphs,
-                super::glyphs::GLYPH_DIALECTS
-                    .iter()
-                    .map(|d| format!("\"{d}\""))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        })
-    }
-
-    /// The diagnostic form of [`ChatConfig::warnings`] — one `Warning`
-    /// naming `chat.glyphs` when the dialect is unknown.
-    pub fn diagnostics(&self, file: &str) -> Vec<super::diagnostic::Diagnostic> {
-        use super::diagnostic::{Diagnostic, KeyPath, Severity};
-        match self.glyph_set() {
-            Ok(_) => Vec::new(),
-            Err(message) => vec![Diagnostic::new(
-                Severity::Warning,
-                KeyPath::new().key("chat").key("glyphs"),
-                file,
-                message,
-            )],
-        }
-    }
-
-    /// Every warning about this `[chat]` section, in a stable order — the
-    /// same shape `WebhookConfig::warnings` gives its section.
-    pub fn warnings(&self) -> Vec<String> {
-        self.diagnostics("")
-            .into_iter()
-            .map(|d| d.message)
-            .collect()
+    /// The configured dialect.
+    pub fn glyph_set(&self) -> &'static super::glyphs::GlyphSet {
+        super::glyphs::glyph_set_for(self.glyphs)
     }
 }
 
@@ -680,23 +654,34 @@ impl Default for WebhookConfig {
 /// blast-radius assessment, and security posture.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
+#[derive(Default)]
 pub struct ContextConfig {
-    /// One of: "personal", "development", "staging", "production".
-    /// Defaults to "personal".
-    #[serde(default = "default_environment")]
-    pub environment: String,
+    /// One of: `personal`, `development`, `staging`, `production`. Any other
+    /// value is a load error naming the four. Defaults to `personal`.
+    #[serde(default)]
+    pub environment: Environment,
 }
 
-impl Default for ContextConfig {
-    fn default() -> Self {
-        Self {
-            environment: default_environment(),
+/// The deployment environment (`[context] environment`).
+#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Environment {
+    #[default]
+    Personal,
+    Development,
+    Staging,
+    Production,
+}
+
+impl Environment {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Environment::Personal => "personal",
+            Environment::Development => "development",
+            Environment::Staging => "staging",
+            Environment::Production => "production",
         }
     }
-}
-
-fn default_environment() -> String {
-    "personal".to_string()
 }
 
 /// User-defined additions to the sensitive-data masking filter.
@@ -719,27 +704,51 @@ mod chat_tests {
     fn chat_config_rejects_an_unknown_glyph_set() {
         let ok: Config = toml::from_str("[chat]\nglyphs = \"emoji\"\n").unwrap();
         assert_eq!(
-            ok.chat.glyph_set().map(super::glyphs::glyph_set_name),
-            Ok("emoji"),
+            super::glyphs::glyph_set_name(ok.chat.glyph_set()),
+            "emoji",
             "\"emoji\" must load"
         );
-        let bad: Config = toml::from_str("[chat]\nglyphs = \"fancy\"\n").unwrap();
-        let err = bad.chat.glyph_set().expect_err("\"fancy\" must not load");
+        let err = toml::from_str::<Config>("[chat]\nglyphs = \"fancy\"\n")
+            .expect_err("\"fancy\" must not load");
+        let message = err.to_string();
         assert!(
-            err.contains("emoji") && err.contains("symbols") && err.contains("ascii"),
-            "the error names all three dialects, got: {err}"
+            message.contains("emoji") && message.contains("symbols") && message.contains("ascii"),
+            "the error names all three dialects, got: {message}"
         );
     }
 
     #[test]
-    fn chat_diagnostics_report_an_unknown_glyph_set_as_a_warning() {
-        let bad: Config = toml::from_str("[chat]\nglyphs = \"fancy\"\n").unwrap();
-        let diagnostics = bad.chat.diagnostics("config.toml");
-        assert_eq!(diagnostics.len(), 1, "one warning: {diagnostics:?}");
-        assert_eq!(diagnostics[0].path.to_string(), "chat.glyphs");
-        assert!(diagnostics[0].message.contains("emoji"));
-        let ok: Config = toml::from_str("[chat]\nglyphs = \"emoji\"\n").unwrap();
-        assert!(ok.chat.diagnostics("config.toml").is_empty());
+    fn choices_round_trip_as_lowercase_words() {
+        for (word, dialect) in [
+            ("emoji", GlyphDialect::Emoji),
+            ("symbols", GlyphDialect::Symbols),
+            ("ascii", GlyphDialect::Ascii),
+        ] {
+            let cfg: Config = toml::from_str(&format!("[chat]\nglyphs = \"{word}\"\n")).unwrap();
+            assert_eq!(cfg.chat.glyphs, dialect, "`{word}` parses");
+            assert_eq!(cfg.chat.glyphs.as_str(), word, "and writes back");
+            let written = toml::to_string(&cfg.chat).unwrap();
+            assert!(
+                written.contains(&format!("glyphs = \"{word}\"")),
+                "serializes as the lowercase word: {written}"
+            );
+        }
+        for (word, environment) in [
+            ("personal", Environment::Personal),
+            ("development", Environment::Development),
+            ("staging", Environment::Staging),
+            ("production", Environment::Production),
+        ] {
+            let cfg: Config =
+                toml::from_str(&format!("[context]\nenvironment = \"{word}\"\n")).unwrap();
+            assert_eq!(cfg.context.environment, environment, "`{word}` parses");
+            assert_eq!(cfg.context.environment.as_str(), word, "and writes back");
+            let written = toml::to_string(&cfg.context).unwrap();
+            assert!(
+                written.contains(&format!("environment = \"{word}\"")),
+                "serializes as the lowercase word: {written}"
+            );
+        }
     }
 }
 

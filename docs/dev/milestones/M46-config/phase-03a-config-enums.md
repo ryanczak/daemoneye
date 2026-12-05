@@ -243,3 +243,83 @@ open-ended.
   output.
 - An edit every few turns is expected. Reading more than three files in
   a row without an edit is the stall to avoid.
+
+### Update — 2026-12-05 12:35 (started)
+
+**Executor:** work begun. Task breakdown:
+
+1. Break down — write this task list (this entry).
+2. Implement — edit order:
+   2a. `GlyphDialect` enum in `src/config/types.rs` (`ChatConfig.glyphs`),
+       build, fix compiler-named callers (chat_loop.rs, doctor.rs, glyphs.rs).
+   2b. `Environment` enum in `src/config/types.rs`
+       (`ContextConfig.environment`), build, fix the four readers
+       (prompt.rs, ghost_ws.rs, background.rs, ask_helpers.rs).
+   2c. `CloudSize` enum in `src/config/sandbox.rs`
+       (`SandboxProfile.cloud_size`), build, fix the `[sandbox]` warning
+       and `shell/sbx.rs` cloud-plan mapping.
+   2d. `src/config/unknown_key.rs`: value-span → key-path resolution for
+       deserialize errors at a value (unknown variant message rewrite,
+       edit-distance-2 hint, valid-values hint; wrong type keeps serde's
+       message with no hint).
+   2e. Tests: the five named tests, plus reworks of
+       `chat_config_rejects_an_unknown_glyph_set`, the sandbox
+       `cloud_size` warning tests, and the sbx invalid-size tests
+       (naming any deleted test in a follow-up entry).
+3. Meet the acceptance criteria — run each command once on the final tree.
+4. Capture the evidence — write the `(evidence)` Update Log entry.
+
+### Update — 2026-12-05 13:10 (progress)
+
+**Three enums in, callers fixed, lib tests green (3533 passed).**
+
+Deleted test: `chat_diagnostics_report_an_unknown_glyph_set_as_a_warning`
+(types.rs) — its only subject was the removed `ChatConfig::diagnostics`
+warning path, which the spec removes. The `cloud_size` assertions inside
+`sandbox_warnings_name_a_bad_cloud_profile` and
+`cloud_plan_refuses_bad_location_ttl_and_size` were reworked onto the new
+error-at-load / enum-closure shape rather than deleted; a new
+`an_unknown_cloud_size_is_a_load_error_at_its_path` covers the refused
+value at load.
+
+Next: value-span → key-path resolution in `unknown_key.rs`, then the five
+named tests.
+
+### Update — 2026-12-05 13:40 (end-to-end verification)
+
+**Positive control:** the phase's five named tests ran against the real
+`check_config_text` → `toml::from_str` path (no fakes) and pass; the wrong-type
+test pins serde's literal message `wanted string or table`, which only appears
+if the deserialize path is live.
+
+`cargo test --lib -- unknown_value_ a_wrong_type_gets_its_key_path choices_round_trip_as_lowercase_words`
+(criterion: runs 5 tests, all pass; ran 0 today) — captured output:
+
+```
+running 5 tests
+test config::unknown_key::tests::a_wrong_type_gets_its_key_path ... ok
+test config::types::chat_tests::choices_round_trip_as_lowercase_words ... ok
+test config::unknown_key::tests::unknown_value_names_its_path_and_closest_value ... ok
+test config::unknown_key::tests::unknown_value_in_a_name_map_entry ... ok
+test config::unknown_key::tests::unknown_value_without_a_close_match_lists_the_valid_values ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 3544 filtered out
+```
+
+`grep -nE "pub (glyphs|environment|cloud_size): String" src/config/types.rs src/config/sandbox.rs`
+(criterion: prints nothing) — printed nothing; exit 1 (no match).
+
+`grep -n "is invalid" src/shell/sbx.rs src/config/sandbox.rs | grep -c cloud_size`
+(criterion: prints 0) — printed `0`.
+
+`git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt Cargo.toml docs/architecture.md`
+(criterion: prints nothing) — printed nothing.
+
+Four gates on the final tree:
+```
+cargo fmt --all -- --check                 ok
+cargo build                                ok (Finished dev profile)
+cargo clippy --all-targets --all-features -- -D warnings   ok
+cargo test   test result: ok. 3539 passed; 0 failed; 10 ignored  (lib)
+             all further suites 0 failed (16 hygiene, 45 doc-examples, …)
+```

@@ -165,13 +165,13 @@ async fn run_emergency_compaction(
             );
             let _ = crate::daemon::context::epochs::maybe_rollup(id, config, spend).await;
             let chain = crate::daemon::context::epochs::read_epochs(id);
-            let env = config.context.environment.clone();
+            let env = config.context.environment.as_str();
             let host = crate::daemon::utils::daemon_hostname();
             let rendered = crate::daemon::context::epochs::render_context_block(&chain);
             *messages = crate::daemon::context::epochs::compact_with_epochs(
                 std::mem::take(messages),
                 &rendered,
-                &env,
+                env,
                 &host,
                 record.turn_end as usize,
                 ts,

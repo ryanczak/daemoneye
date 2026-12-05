@@ -242,6 +242,15 @@ pub fn glyph_set_by_name(name: &str) -> Option<&'static GlyphSet> {
     }
 }
 
+/// The set a [`crate::config::types::GlyphDialect`] resolves to.
+pub fn glyph_set_for(dialect: crate::config::types::GlyphDialect) -> &'static GlyphSet {
+    match dialect {
+        crate::config::types::GlyphDialect::Emoji => &EMOJI,
+        crate::config::types::GlyphDialect::Symbols => &SYMBOLS,
+        crate::config::types::GlyphDialect::Ascii => &ASCII,
+    }
+}
+
 /// The dialect's name, for doctor and the config error paths.
 pub fn glyph_set_name(g: &GlyphSet) -> &'static str {
     if std::ptr::eq(g, &EMOJI) {

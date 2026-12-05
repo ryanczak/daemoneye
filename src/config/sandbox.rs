@@ -77,8 +77,32 @@ pub struct SandboxProfile {
     pub ttl: String,
     /// The billable cloud shape: one of micro, small, medium, large, xl.
     /// Used only when `location = "cloud"`. Default: "small".
-    #[serde(default = "default_sandbox_profile_cloud_size")]
-    pub cloud_size: String,
+    #[serde(default)]
+    pub cloud_size: CloudSize,
+}
+
+/// The billable cloud shape (`[sandbox.profile.<name>] cloud_size`).
+#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum CloudSize {
+    Micro,
+    #[default]
+    Small,
+    Medium,
+    Large,
+    Xl,
+}
+
+impl CloudSize {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            CloudSize::Micro => "micro",
+            CloudSize::Small => "small",
+            CloudSize::Medium => "medium",
+            CloudSize::Large => "large",
+            CloudSize::Xl => "xl",
+        }
+    }
 }
 
 fn default_sandbox_profile_location() -> String {
@@ -87,10 +111,6 @@ fn default_sandbox_profile_location() -> String {
 
 fn default_sandbox_profile_ttl() -> String {
     "1h".to_string()
-}
-
-fn default_sandbox_profile_cloud_size() -> String {
-    "small".to_string()
 }
 
 fn default_sandbox_profile_network() -> String {
@@ -113,7 +133,7 @@ impl Default for SandboxProfile {
             secrets: Vec::new(),
             location: default_sandbox_profile_location(),
             ttl: default_sandbox_profile_ttl(),
-            cloud_size: default_sandbox_profile_cloud_size(),
+            cloud_size: CloudSize::default(),
         }
     }
 }
@@ -330,37 +350,25 @@ impl SandboxConfig {
                     profile.location
                 ));
             }
-            if profile.location == "cloud" {
-                if !ttl_has_deadline(&profile.ttl) {
-                    out.push(format!(
-                        "[sandbox] profile.{name} ttl = {:?} is invalid — expected one or \
+            if profile.location == "cloud" && !ttl_has_deadline(&profile.ttl) {
+                out.push(format!(
+                    "[sandbox] profile.{name} ttl = {:?} is invalid — expected one or \
                          more <digits><h|m|s> groups such as \"30m\" or \"1h30m\" \
                          (\"none\" gives a cloud sandbox no deadline, so it would outlive \
                          the daemon)",
-                        profile.ttl
-                    ));
-                }
-                if !CLOUD_SHAPES
-                    .iter()
-                    .any(|(size, _, _)| *size == profile.cloud_size)
-                {
-                    let names: Vec<&str> = CLOUD_SHAPES.iter().map(|(n, _, _)| *n).collect();
-                    out.push(format!(
-                        "[sandbox] profile.{name} cloud_size = {:?} is invalid — expected \
-                         one of {}",
-                        profile.cloud_size,
-                        names.join(", ")
-                    ));
-                }
+                    profile.ttl
+                ));
             }
         }
         out
     }
 }
 
-/// The billable cloud shapes sbx's `--cpus`/`--memory` pair accepts. Defined
-/// once, here in the config layer: the config warnings and the sbx create
-/// plan (`shell::sbx::cloud_plan`) both read it.
+/// The billable cloud shapes sbx's `--cpus`/`--memory` pair accepts, in
+/// [`crate::config::CloudSize`] variant order. Kept as a table of the
+/// daemon-flag shapes; the config layer no longer validates against it
+/// (an unknown size is a deserialize error now), so the only reader is the
+/// sbx create plan.
 pub const CLOUD_SHAPES: &[(&str, &str, &str)] = &[
     ("micro", "1", "2g"),
     ("small", "2", "4g"),
@@ -640,15 +648,6 @@ fn sandbox_warnings_name_a_bad_cloud_profile() {
         },
     );
 
-    cfg.profile.insert(
-        "c".into(),
-        crate::config::SandboxProfile {
-            location: "cloud".into(),
-            cloud_size: "huge".into(),
-            ..Default::default()
-        },
-    );
-
     let warnings = cfg.warnings();
     assert!(
         warnings
@@ -661,12 +660,6 @@ fn sandbox_warnings_name_a_bad_cloud_profile() {
             .iter()
             .any(|w| w.contains("profile.b") && w.contains("ttl")),
         "a ttl without a deadline warns, naming the profile: {warnings:?}"
-    );
-    assert!(
-        warnings
-            .iter()
-            .any(|w| w.contains("profile.c") && w.contains("cloud_size")),
-        "an unknown cloud_size warns, naming the profile: {warnings:?}"
     );
 
     // Every ttl shape the plan refuses warns too.
@@ -689,10 +682,44 @@ fn sandbox_warnings_name_a_bad_cloud_profile() {
 }
 
 #[test]
+fn an_unknown_cloud_size_is_a_load_error_at_its_path() {
+    let err =
+        toml::from_str::<crate::config::Config>("[sandbox.profile.ci]\ncloud_size = \"huge\"\n")
+            .expect_err("\"huge\" must not load");
+    let message = err.to_string();
+    assert!(
+        message.contains("cloud_size") && message.contains("huge"),
+        "the error names the key and the value, got: {message}"
+    );
+}
+
+#[test]
+fn cloud_size_round_trips_as_lowercase_words() {
+    for (word, size) in [
+        ("micro", crate::config::CloudSize::Micro),
+        ("small", crate::config::CloudSize::Small),
+        ("medium", crate::config::CloudSize::Medium),
+        ("large", crate::config::CloudSize::Large),
+        ("xl", crate::config::CloudSize::Xl),
+    ] {
+        let text = format!("[sandbox.profile.ci]\ncloud_size = \"{word}\"\n");
+        let cfg: crate::config::Config = toml::from_str(&text).unwrap();
+        assert_eq!(
+            cfg.sandbox.profile["ci"].cloud_size, size,
+            "`{word}` parses"
+        );
+        let written = toml::to_string(&cfg.sandbox.profile["ci"]).unwrap();
+        assert!(
+            written.contains(&format!("cloud_size = \"{word}\"")),
+            "serializes as the lowercase word: {written}"
+        );
+    }
+}
+
+#[test]
 fn local_profile_ttl_and_size_never_warn() {
     let p = crate::config::SandboxProfile {
         ttl: "nonsense".into(),
-        cloud_size: "gigantic".into(),
         ..Default::default()
     };
     let mut cfg = crate::config::SandboxConfig::default();

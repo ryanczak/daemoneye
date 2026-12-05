@@ -338,7 +338,9 @@ pub fn check_config_text(path: &std::path::Path, text: &str) -> ConfigCheck {
             let location = span
                 .clone()
                 .map(|span| super::diagnostic::line_col(text, span.start));
-            match super::unknown_key::unknown_key_diagnostic(&message, span, &file, text) {
+            match super::unknown_key::unknown_value_diagnostic(&message, span.clone(), &file, text)
+                .or_else(|| super::unknown_key::unknown_key_diagnostic(&message, span, &file, text))
+            {
                 // A removed key: its removed-key diagnostic is the one report.
                 Some(d) if super::unknown_key::removed_key_covers(&d, &removed) => {}
                 Some(d) => diagnostics.push(d),
@@ -377,12 +379,6 @@ pub fn check_config_text(path: &std::path::Path, text: &str) -> ConfigCheck {
             diagnostics.push(at_path(d, text));
         }
         diagnostics.extend(limits_diagnostics(&cfg.limits, &file, text));
-        diagnostics.extend(
-            cfg.chat
-                .diagnostics(&file)
-                .into_iter()
-                .map(|d| at_path(d, text)),
-        );
         diagnostics.extend(route_diagnostics(cfg, &file, text));
     }
 

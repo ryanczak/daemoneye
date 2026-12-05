@@ -10,7 +10,7 @@ fn default_config_values_match_the_shipped_defaults() {
     assert_eq!(entry.provider, "anthropic");
     assert_eq!(entry.model, "claude-sonnet-4-6");
     assert_eq!(cfg.ai.prompt, "sre");
-    assert_eq!(cfg.context.environment, "personal");
+    assert_eq!(cfg.context.environment.as_str(), "personal");
     assert!(cfg.masking.extra_patterns.is_empty());
 }
 
@@ -46,7 +46,7 @@ fn parse_context_section() {
             environment = "production"
         "#;
     let cfg: Config = toml::from_str(toml).unwrap();
-    assert_eq!(cfg.context.environment, "production");
+    assert_eq!(cfg.context.environment.as_str(), "production");
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn missing_sections_fall_back_to_defaults() {
     let cfg: Config = toml::from_str("").unwrap();
     let entry = cfg.resolve_model(None);
     assert_eq!(entry.provider, "anthropic");
-    assert_eq!(cfg.context.environment, "personal");
+    assert_eq!(cfg.context.environment.as_str(), "personal");
     assert!(cfg.masking.extra_patterns.is_empty());
 }
 

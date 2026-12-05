@@ -1776,7 +1776,7 @@ fn cloud_plan_refuses_bad_location_ttl_and_size() {
     let mut p = profile("none", &[], &[]);
     p.location = "cloud".to_string();
     p.ttl = "30m".to_string();
-    p.cloud_size = "small".to_string();
+    p.cloud_size = crate::config::CloudSize::Small;
     let plan = sbx::cloud_plan(&p).expect("a good cloud profile plans");
     assert_eq!(
         plan,
@@ -1801,13 +1801,11 @@ fn cloud_plan_refuses_bad_location_ttl_and_size() {
     }
 
     p.ttl = "1h".to_string();
-    for size in ["micro", "small", "medium", "large", "xl"] {
-        p.cloud_size = size.to_string();
-        assert!(sbx::cloud_plan(&p).is_ok(), "`{size}` is a billable shape");
+    use crate::config::CloudSize as Cs;
+    for size in [Cs::Micro, Cs::Small, Cs::Medium, Cs::Large, Cs::Xl] {
+        p.cloud_size = size;
+        assert!(sbx::cloud_plan(&p).is_ok(), "{size:?} is a billable shape");
     }
-    p.cloud_size = "huge".to_string();
-    let err = sbx::cloud_plan(&p).expect_err("an unknown shape is refused");
-    assert!(err.contains("cloud_size"), "`{err}` names the bad key");
 
     p.location = "orbital".to_string();
     let err = sbx::cloud_plan(&p).expect_err("an unknown location is refused");

@@ -120,7 +120,8 @@ pub struct CloudPlan {
 /// profile, `Ok(Some(plan))` for a cloud one, `Err(reason)` naming the bad
 /// key. The same three rules [`crate::config::SandboxConfig::warnings`]
 /// applies, so a create the config only warned about can be refused. A local
-/// profile's `ttl` and `cloud_size` are unused and never checked.
+/// profile's `ttl` is unused and never checked; `cloud_size` is a closed
+/// enum, so its shape always resolves.
 pub fn cloud_plan(profile: &crate::config::SandboxProfile) -> Result<Option<CloudPlan>, String> {
     match profile.location.as_str() {
         "local" => Ok(None),
@@ -133,16 +134,12 @@ pub fn cloud_plan(profile: &crate::config::SandboxProfile) -> Result<Option<Clou
                     profile.ttl
                 ));
             }
-            let Some((_, cpus, memory)) = CLOUD_SHAPES
-                .iter()
-                .find(|(name, _, _)| *name == profile.cloud_size)
-            else {
-                let names: Vec<&str> = CLOUD_SHAPES.iter().map(|(n, _, _)| *n).collect();
-                return Err(format!(
-                    "sandbox profile cloud_size = {:?} is invalid — expected one of {}",
-                    profile.cloud_size,
-                    names.join(", ")
-                ));
+            let (_, cpus, memory) = match profile.cloud_size {
+                crate::config::CloudSize::Micro => CLOUD_SHAPES[0],
+                crate::config::CloudSize::Small => CLOUD_SHAPES[1],
+                crate::config::CloudSize::Medium => CLOUD_SHAPES[2],
+                crate::config::CloudSize::Large => CLOUD_SHAPES[3],
+                crate::config::CloudSize::Xl => CLOUD_SHAPES[4],
             };
             Ok(Some(CloudPlan {
                 ttl: profile.ttl.clone(),
