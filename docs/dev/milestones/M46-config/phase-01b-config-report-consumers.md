@@ -1,7 +1,7 @@
 # Phase 01b — config-report-consumers: reload, doctor and `edit_file` read the report
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-05
 **Depends on:** 01a (done)
 **Estimated diff:** about +300 / −80 lines
@@ -314,3 +314,138 @@ a count that would differ had the tests not landed. The reload test asserts a
 tmux_session warning is present and exactly one per reload (a report with no
 warnings would fail it), and the refusal test asserts the running config
 survives and the file is byte-for-byte unchanged.
+
+### Update — 2026-12-05 10:18 (complete, server-authored)
+
+**Summary:** Phase 01b is implemented and committed (`feat:` on a clean tree; phase doc status left at `in-progress` for the server's completion tail). `ConfigHandle::reload` now loads through `Config::check_file()`, so `ReloadReport` and a new `ReloadOutcome` carry the report's warnings; `Response::Reloaded` gained `#[serde(default)] warnings: Vec<String>` with no protocol bump; `format_reload` takes the warnings as a third argument and appends a `warnings (N):` block with two-space indentation (including a warning's multi-line hint); doctor's `config` row moved to the new `src/cli/doctor_config.rs` (FAIL naming every error + warning count, WARN naming every warning, OK when clean) and `gather` loads through `check_file`; `edit_file` on config.toml now checks the candidate with `check_config_text`, refusing with `invalid` and naming every `Error` while warnings alone never refuse.
+
+**Notes for review**
+
+- All acceptance criteria verified on the final tree: the pinned 8-test `cargo test --lib` command runs 8 tests, all passing (0 before); both `grep -c check_file` criteria print `1`; `config_check` is gone from `doctor.rs` (4 matches in `doctor_config.rs`); `PROTOCOL_VERSION` diff count 0; hygiene/layering allowlists untouched; `tests/hygiene.rs` passes with no allowlist change (doctor.rs shrank 1421→1408 lines).
+- All four gates pass: `fmt --check`, `build`, `clippy -D warnings`, full `cargo test` (3529 lib tests, 0 failed; all integration suites ok).
+- Adaptation note: the spec's `format_reload` warning block says a hint line "keeps the indent" — I applied one indent to each line of the warning's `Display`, so a hint renders as four spaces total (two block + two continuation) since the hint line itself carries two leading spaces. The unit test pins that rendering; flag it if the intent was absolute two-space continuation.
+- The new `reload_carries_the_reports_warnings` test found the default config also emits a `models.default` pricing warning in the sandbox home; the test counts both rather than assuming a warnings-only file, which is faithful to the real report.
+- The moved `doctor_fails_on_a_config_load_error` test lives in `doctor_config.rs`'s test module and reaches `evaluate`/`inputs_base` through `crate::cli::doctor` (they're not re-exported), keeping every original assertion.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.15s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+nt_lines ... ok
+test the_gate_skips_cfg_test_impl_and_trait_fns ... ok
+test production_lock_sites_never_unwrap_or_expect ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.03s
+
+test connects_and_lists_every_tool_across_pages ... ok
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.92s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-2fc6d99e43d026cd)
+kill: (1802540): No such process
+kill: (-1803216): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-f7df448ec5be2dc6)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae3420df32c2dad7)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-1a60ca35ee33184d)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-f77ef73801891215)
+     Running tests/integration.rs (target/debug/deps/integration-9bb7c5d8ae49972a)
+     Running tests/isolation.rs (target/debug/deps/isolation-5ef9c537eec359c4)
+     Running tests/layering.rs (target/debug/deps/layering-068b7d52ff61a0f5)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-704910859f040052)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-7db9902b11d0b9cc)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-0abb39406599f01e)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-936c335a43eb17b7)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-129cdb9bec37cb5d)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M46-config/README.md` — +1 -1
+- `docs/dev/milestones/M46-config/phase-01b-config-report-consumers.md` — +75 -1
+- `src/cli/commands/reload.rs` — +37 -3
+- `src/cli/doctor.rs` — +25 -38
+- `src/cli/doctor_config.rs` — +161 -0
+- `src/config/handle.rs` — +159 -31
+- `src/daemon/executor/file_ops/ops.rs` — +21 -8
+- `src/daemon/executor/file_ops/ops_config_tests.rs` — +62 -2
+- `src/daemon/server/mod.rs` — +4 -3
+- `src/ipc.rs` — +5 -0
+- `src/ipc_tests.rs` — +25 -0
+
+**Commit:** b1cb481d13dc264b08e927f7a3a8f4bab7b8a979
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
