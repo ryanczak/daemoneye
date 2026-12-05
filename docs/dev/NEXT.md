@@ -10,12 +10,19 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 05b, workspace-check
-([`phase-05b-workspace-check.md`](milestones/M46-config/phase-05b-workspace-check.md)),
-todo. It reports and does not gate start or reload; the gate is a PE
-decision.
+**Active phase:** none drafted. Next is 06, config-secrets.
+
+**Open for the PE (from 05b):** should a workspace `Error` refuse daemon
+start and reload (design § 3.2), given that an AI `delete_agent` can
+leave one behind? And is splitting the severities by what the run time
+does (refused = `Error`, falls back = `Warning`) acceptable?
 
 M46 history:
+Phase 05b, workspace-check, is done (GLM stalled read-only and the
+architect took it over): `check_workspace` reports dangling agent,
+runbook and prompt references and unused profiles at start, in the
+reload reply and in `doctor`, and gates nothing
+([`phase-05b-workspace-check.md`](milestones/M46-config/phase-05b-workspace-check.md)).
 Phase 05a, agent-sandbox-reference, is done (one bounce,
 [bug-05a-1](milestones/M46-config/bugs/bug-05a-1.md), fixed by architect
 takeover): an agent names its profile with `sandbox = "<profile>"`; none

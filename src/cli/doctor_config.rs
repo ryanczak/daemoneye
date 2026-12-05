@@ -3,6 +3,21 @@
 
 use super::{Check, DoctorInputs};
 
+/// Add the workspace check's diagnostics for `cfg` (M46 05b) to the config
+/// row's lists: its `Error`s to `errors`, its `Warning`s to `warnings`.
+pub(super) fn add_workspace(
+    cfg: &crate::config::Config,
+    errors: &mut Vec<String>,
+    warnings: &mut Vec<String>,
+) {
+    for d in crate::daemon::workspace_check::check_workspace(cfg) {
+        match d.severity {
+            crate::config::Severity::Error => errors.push(d.to_string()),
+            crate::config::Severity::Warning => warnings.push(d.to_string()),
+        }
+    }
+}
+
 /// The doctor `config` row: FAIL on any config `Error`, WARN when the report
 /// has only warnings, OK `loaded` when it is clean.
 pub(super) fn config_check(inputs: &DoctorInputs) -> Check {
@@ -45,6 +60,13 @@ pub(super) fn config_check(inputs: &DoctorInputs) -> Check {
         );
     }
     Check::ok("config", "loaded")
+}
+
+/// Is `name` on PATH as a plain file? The same shape `which_ssh` / `which_sbx`
+/// use. Here, not in `doctor.rs`, to keep that file under the hygiene cap.
+pub(super) fn binary_present(name: &str) -> bool {
+    std::env::split_paths(&std::env::var("PATH").unwrap_or_default())
+        .any(|dir| dir.join(name).is_file())
 }
 
 #[cfg(test)]

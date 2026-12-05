@@ -145,13 +145,22 @@ where
         Request::Refresh => handle_refresh(tx).await?,
         Request::Reload => match crate::config::daemon_reload() {
             Ok(outcome) => {
-                state.mcp.reconcile(&crate::config::current().mcp.servers);
+                let running = crate::config::current();
+                state.mcp.reconcile(&running.mcp.servers);
+                // The workspace check (M46 05b) rides in the warnings and
+                // never refuses the reload.
+                let mut warnings = outcome.warnings;
+                warnings.extend(
+                    crate::daemon::workspace_check::check_workspace(&running)
+                        .iter()
+                        .map(|d| d.to_string()),
+                );
                 send_response_split(
                     tx,
                     Response::Reloaded {
                         applied: outcome.applied,
                         restart_required: outcome.restart_required,
-                        warnings: outcome.warnings,
+                        warnings,
                     },
                 )
                 .await?;

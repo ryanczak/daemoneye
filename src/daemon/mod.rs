@@ -35,6 +35,7 @@ pub use crate::metrics as stats;
 pub mod stream;
 pub mod utils;
 pub mod webhook;
+pub mod workspace_check;
 pub use startup::run_daemon;
 pub use state::DaemonState;
 

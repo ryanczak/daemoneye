@@ -19,7 +19,7 @@ mod doctor_diagnose;
 use doctor_diagnose::diagnose_check;
 #[path = "doctor_config.rs"]
 mod doctor_config;
-use doctor_config::config_check;
+use doctor_config::{binary_present, config_check};
 
 /// How ready one check says the host is. `Warn` is reported, never counted
 /// against the exit code: doctor checks readiness, not uptime.
@@ -568,16 +568,17 @@ fn mcp_server_facts(cfg: &crate::config::Config) -> Vec<McpServerForCheck> {
 pub async fn gather() -> DoctorInputs {
     let check = crate::config::Config::check_file();
     let path = crate::config::etc_dir().join("config.toml");
-    let config_errors: Vec<String> = check
+    let mut config_errors: Vec<String> = check
         .diagnostics
         .iter()
         .filter(|d| d.severity == crate::config::Severity::Error)
         .map(|d| d.to_string())
         .collect();
-    let config_warnings: Vec<String> = check.warnings().map(|d| d.to_string()).collect();
+    let mut config_warnings: Vec<String> = check.warnings().map(|d| d.to_string()).collect();
     let (api_key, api_key_env_var, api_provider, sandbox_cfg, host_count, mcp_servers) =
         match check.into_config(&path) {
             Ok(cfg) => {
+                doctor_config::add_workspace(&cfg, &mut config_errors, &mut config_warnings);
                 let model = cfg.resolve_model(None);
                 (
                     model.resolve_api_key(),
@@ -701,13 +702,6 @@ fn is_executable_file(path: &std::path::Path) -> bool {
     std::fs::metadata(path)
         .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         .unwrap_or(false)
-}
-
-/// Is `name` on PATH as a plain file? The same shape `which_ssh` / `which_sbx`
-/// use.
-fn binary_present(name: &str) -> bool {
-    std::env::split_paths(&std::env::var("PATH").unwrap_or_default())
-        .any(|dir| dir.join(name).is_file())
 }
 
 // ── Colour helpers (the same palette status.rs renders with) ─────────────────

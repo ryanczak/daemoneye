@@ -1,13 +1,16 @@
 # Phase 05b — workspace-check: dangling references in the files that name config
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 05a (done)
 **Estimated diff:** about +350 / −10 lines
 **Tags:** language=rust, kind=feature, size=m
 
 ## Status history
+
+- 2026-12-05 — todo → in-progress (dispatched; hard_fail, a 60-turn read-only stall with no edit).
+- 2026-12-05 — in-progress → done (escalated: session takeover).
 
 ## Goal
 
@@ -190,3 +193,72 @@ agents, runbooks and prompts under that HOME:
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-05 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** the dispatch hard-failed after 60 read-only turns with no
+edit (`NoProgressStall`). This is the GLM read-paralysis pattern, and for
+new code of this size a takeover is quicker and more certain than a
+refined re-dispatch.
+
+### Update — 2026-12-05 (review: takeover, done)
+
+**Executor:** Claude (direct); the GLM run made no change.
+**Verdict:** escalated.
+
+- **`src/daemon/workspace_check.rs`** (new) holds
+  `check_workspace(cfg) -> Vec<Diagnostic>`, with four rule groups: the
+  agents, the runbooks, the prompt and the unused profiles. Each
+  diagnostic names the file the reference is in and its key.
+- **Deviation from the doc: severity follows what the run time does.**
+  The doc made every dangling reference an `Error`. Running the check on
+  a fresh test HOME showed that the three **seeded** agents (architect,
+  researcher, sysadmin) name models (`opus`, `gemini-pro`, `lmstudio`)
+  that the starter config does not define. `doctor` fails its config
+  row on any `Error`, so every fresh install would have exited 1. The
+  split is now:
+  - **`Error`**, for what the run time refuses: an agent's `sandbox`
+    profile (the ghost is refused, 05a) and a runbook `hosts:` entry
+    (the host gate refuses it).
+  - **`Warning`**, naming the fallback, for what the run time silently
+    falls back from:
+    - an agent's `model` (the default model);
+    - a runbook's `agent:` (the runbook's own settings,
+      `merge_runbook_ghost_config_from`);
+    - `[ai] prompt` (the built-in minimal prompt);
+    - and, as the doc says, an unused profile.
+
+  This is flagged for the PE beside the start/reload gate question. The
+  seeded agents' model names belong to phase 07b's starter config.
+- **Wiring:**
+  - `validate_and_init_config` (`src/daemon/startup.rs`) logs each
+    diagnostic at `error` or `warn`;
+  - the `Request::Reload` arm (`src/daemon/server/mod.rs`) appends each
+    one to `Response::Reloaded.warnings`;
+  - `doctor`'s `gather` calls `doctor_config::add_workspace`, which adds
+    them to `config_errors` / `config_warnings`.
+
+  Nothing refuses start or reload.
+- **`src/cli/doctor.rs`** sits at its 800-line cap. The new call took it
+  to 801, so `binary_present` moved to `src/cli/doctor_config.rs`, which
+  `doctor.rs` imports. The allowlists are untouched.
+- **Tests:**
+  - five `workspace_check_` tests, each taking `crate::test_home()` once
+    and clearing the seeded agents first;
+  - the real `~/.daemoneye/agents/researcher/config.toml` still has its
+    2026-10-12 mtime, so no test wrote to the real HOME.
+
+Evidence:
+- `cargo test --lib -- workspace_check_` →
+  `test result: ok. 5 passed; 0 failed`.
+- `grep -n "check_workspace" src/daemon/startup.rs src/daemon/server/mod.rs src/cli/doctor_config.rs`
+  → 3 lines. `doctor.rs` reaches it through `doctor_config::add_workspace`.
+- `grep -c "test_home()" src/daemon/workspace_check.rs` → `5`.
+- The protected-files diff → nothing.
+- **Gates:**
+  - `cargo fmt --all -- --check` exit 0
+  - `cargo build` exit 0
+  - `cargo clippy --all-targets --all-features -- -D warnings` exit 0
+  - `cargo test`: lib `test result: ok. 3595 passed; 0 failed; 10 ignored`,
+    hygiene `16 passed`, and every integration binary is ok.

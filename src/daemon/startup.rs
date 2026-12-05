@@ -145,6 +145,13 @@ fn init_logging_and_stdio(log_file: &Option<PathBuf>) -> Result<()> {
 
 fn validate_and_init_config(startup_config: &Config) -> Result<()> {
     warn_host_problems(startup_config);
+    // The workspace check (M46 05b) reports and never refuses the start.
+    for d in crate::daemon::workspace_check::check_workspace(startup_config) {
+        match d.severity {
+            crate::config::Severity::Error => log::error!("{d}"),
+            crate::config::Severity::Warning => log::warn!("{d}"),
+        }
+    }
 
     for warn in crate::daemon::utils::retention_warnings(startup_config) {
         log::warn!(
