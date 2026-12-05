@@ -248,8 +248,7 @@ pub fn format_reload(
     if !warnings.is_empty() {
         out.push_str(&format!("\nwarnings ({}):", warnings.len()));
         for w in warnings {
-            for (i, line) in w.lines().enumerate() {
-                let _ = i;
+            for line in w.lines() {
                 out.push_str(&format!("\n  {line}"));
             }
         }

@@ -36,7 +36,7 @@ pub(super) fn config_check(inputs: &DoctorInputs) -> Check {
         return Check::warn(
             "config",
             format!(
-                "loaded with {} warning{}: {}",
+                "{} warning{}: {}",
                 n,
                 if n == 1 { "" } else { "s" },
                 inputs.config_warnings.join("; ")
@@ -82,7 +82,7 @@ mod tests {
             "warnings alone are Warn: {check:?}"
         );
         assert!(
-            check.detail.starts_with("loaded with 2 warnings:"),
+            check.detail.starts_with("2 warnings:"),
             "the detail starts with the count: {check:?}"
         );
         assert!(

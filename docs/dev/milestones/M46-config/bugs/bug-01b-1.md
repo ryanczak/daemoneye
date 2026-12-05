@@ -1,7 +1,7 @@
 # Bug 1 on phase-01b: doctor's WARN detail does not start with the count; dead index in `format_reload`
 
 **Severity:** minor
-**Status:** open
+**Status:** closed (2026-12-05, architect takeover)
 **Filed:** 2026-12-05
 
 ## What's wrong
@@ -46,15 +46,15 @@
 
 ## Definition of done
 
-- [ ] `grep -c 'loaded with' src/cli/doctor_config.rs` prints `0`
+- [x] `grep -c 'loaded with' src/cli/doctor_config.rs` prints `0`
       (prints `2` today).
-- [ ] `grep -c 'starts_with("2 warnings:")' src/cli/doctor_config.rs`
+- [x] `grep -c 'starts_with("2 warnings:")' src/cli/doctor_config.rs`
       prints `1` (prints `0` today).
-- [ ] `grep -c "let _ = i;" src/config/handle.rs` prints `0` (prints `1`
+- [x] `grep -c "let _ = i;" src/config/handle.rs` prints `0` (prints `1`
       today).
-- [ ] `grep -c "lines().enumerate()" src/config/handle.rs` prints `0`
+- [x] `grep -c "lines().enumerate()" src/config/handle.rs` prints `0`
       (prints `1` today).
-- [ ] `cargo test --lib -- config_row_ format_reload_lists_warnings` runs
+- [x] `cargo test --lib -- config_row_ format_reload_lists_warnings` runs
       4 tests, and all pass.
-- [ ] No other test is changed, deleted or weakened.
-- [ ] The four gates pass.
+- [x] No other test is changed, deleted or weakened.
+- [x] The four gates pass.

@@ -1,7 +1,7 @@
 # Phase 01b — config-report-consumers: reload, doctor and `edit_file` read the report
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress (bounced on [bug-01b-1](bugs/bug-01b-1.md))
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 01a (done)
 **Estimated diff:** about +300 / −80 lines
@@ -527,3 +527,33 @@ Judged acceptable as they are:
   would fail on broken code: the warning block, the row levels, the
   `invalid` wording and the `#1`/`#2` naming are each asserted.
 
+### Update — 2026-12-05 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** two one-line fixes in two files; a re-dispatch costs more
+than the fix.
+
+### Update — 2026-12-05 (review: takeover, done)
+
+**Executor:** Claude (direct). **Verdict:** escalated. bug-01b-1 is closed.
+
+- **Doctor WARN detail.** It now starts with the count:
+  `N warning(s): w1; w2`. `config_row_warns_naming_every_warning`
+  asserts `starts_with("2 warnings:")`.
+- **`format_reload`'s warning loop.** It is `for line in w.lines()`;
+  the dead `enumerate()` index and its `let _ = i;` are gone.
+
+Evidence:
+- **Bounce criteria**, each run once:
+  - `grep -c 'loaded with' src/cli/doctor_config.rs` → `0`
+  - `grep -c 'starts_with("2 warnings:")' src/cli/doctor_config.rs` → `1`
+  - `grep -c "let _ = i;" src/config/handle.rs` → `0`
+  - `grep -c "lines().enumerate()" src/config/handle.rs` → `0`
+  - `cargo test --lib -- config_row_ format_reload_lists_warnings` →
+    `test result: ok. 4 passed; 0 failed`
+- **Gates:**
+  - `cargo fmt --all -- --check` exit 0
+  - `cargo build` exit 0
+  - `cargo clippy --all-targets --all-features -- -D warnings` exit 0
+  - `cargo test`: lib `test result: ok. 3529 passed; 0 failed; 10 ignored`,
+    and every integration binary is ok.
