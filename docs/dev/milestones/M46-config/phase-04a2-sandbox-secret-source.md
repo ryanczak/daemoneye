@@ -1,0 +1,197 @@
+# Phase 04a2 — sandbox-secret-source: a secret's source becomes one typed value
+
+**Milestone:** M46 — Configuration management
+**Status:** todo
+**Drafted:** 2026-12-05
+**Depends on:** 04a1 (done)
+**Estimated diff:** about +200 / −120 lines
+**Tags:** language=rust, kind=refactor, size=s
+
+## Status history
+
+## Goal
+
+A sandbox secret (`[[sandbox.profile.<name>.secrets]]`, `SandboxSecret` in
+`src/config/sandbox.rs`) names its value's source with three optional
+keys today: `from_env`, `command` and `ref`. `SandboxSecret::check` then
+counts them and warns unless exactly one is set. Design § 3.1 ("A sandbox
+secret's source becomes one of `from_env`, `command` or `reference`, as an
+enum") makes the source one value the type checks:
+
+```toml
+[[sandbox.profile.ci.secrets]]
+service = "github"
+source  = { from_env = "GH_TOKEN" }
+# or: source = { command = "/usr/bin/pass show example/api-key" }
+# or: source = { ref = "op://vault/item/field" }
+```
+
+Exactly one source becomes a load-time fact, not a warning. The rest of
+the secret (`service`, or `host` / `env` / `header` for a custom secret)
+and its other `check` rules are unchanged.
+
+## Required behaviour
+
+1. **`SecretSource`** is an externally tagged serde enum in
+   `src/config/sandbox.rs`.
+   - Its variants are `FromEnv(String)`, `Command(String)` and
+     `Ref(String)`, spelled `from_env`, `command` and `ref` in TOML.
+   - `SandboxSecret` loses `from_env`, `command` and `reference`, and
+     gains `source: SecretSource`, a **required** field with no default.
+   - **Load errors.** Each of these gives a load `Error` whose path is
+     under `sandbox.profile.<name>.secrets[<i>]`:
+     - a missing `source`;
+     - a `source` table with no key, two keys or an unknown key;
+     - a `source` that is not a table.
+
+     Check what serde/toml report for each; if a message is unclear,
+     wrap it the way `ConfigDuration` does.
+2. **`check()` keeps every rule except the source count**:
+   - service vs custom;
+   - a custom secret needs `env` and at least one `host`;
+   - `env` / `header` only on a custom secret;
+   - a `command` source must be an absolute path;
+   - `env` and a `from_env` variable must be valid names.
+
+   Its messages are unchanged, apart from the deleted "declare exactly one
+   source" message.
+3. **Consumers match on the source.** The compiler names them:
+   - `source_args` in `src/shell/sbx_secret.rs`: `Command` →
+     `--command <cmd>`, `Ref` → `--ref <ref>`, `FromEnv` →
+     `--value-stdin`;
+   - `apply_secrets` in `src/daemon/executor/sbx_secrets.rs`, the env
+     lookup for `FromEnv`;
+   - the doctor's unset-`from_env` check in `src/cli/doctor.rs`;
+   - test fixtures.
+
+   **The argv and the stdin handling stay byte-for-byte the same.** A
+   value is never put in an argv or a log.
+4. **The three old keys are refused.**
+   - `from_env`, `command` and `ref` directly in a secret table each give
+     exactly one `Error`, at `sandbox.profile.<name>.secrets[<i>].<key>`.
+     Its message contains `was removed in 2.18.0` and names the new form,
+     for example ``source = { from_env = "…" }``.
+   - They go in `src/config/key_changes.rs`, beside 04a1's profile loop:
+     iterate each profile's `secrets` array. `into_config` makes them a
+     `RemovedKeysError`.
+5. **Docs, seeds and fixtures:**
+   - the commented secrets example in `assets/etc/config.toml`;
+   - the `sandbox.profile.<name>.secrets` row in
+     `assets/memory/knowledge/config-reference.md` (keep the one row);
+   - the README's secrets paragraph;
+   - `docs/security.md`'s secrets paragraph;
+   - every fixture, including `tests/sbx_live.rs` and
+     `tests/sbx_cloud_live.rs`. These compile in `cargo test`, but
+     **never run them**.
+
+   Do not edit `CLAUDE.md`, `docs/architecture.md` or
+   `tests/doc_truth.rs`.
+
+## Tests (names; you write the bodies)
+
+In `src/config/sandbox.rs`'s tests:
+
+- `secret_source_forms_parse`: the three `source` forms each parse to
+  their variant, with the value intact.
+- `secret_source_is_required`:
+  - through `check_config_text`, a secret with no `source` gives an
+    `Error` whose path starts with `sandbox.profile.ci.secrets[0]`;
+  - so do `source = { from_env = "A", command = "/b" }` and
+    `source = {}`.
+- `secret_source_old_keys_are_refused`:
+  - each of `from_env`, `command` and `ref` written directly in the
+    secret gives exactly one `Error` in total;
+  - the Error is at `sandbox.profile.ci.secrets[0].<key>`, and its message
+    contains `2.18.0` and `source = {`;
+  - `into_config` returns an error that downcasts to `RemovedKeysError`.
+
+In `src/shell/sbx_secret.rs`'s tests (or wherever the argv tests for
+secrets live):
+
+- `secret_source_argv_is_unchanged`:
+  - the exact argv for a `Command` and a `Ref` secret;
+  - for `FromEnv`, `--value-stdin` and stdin = true.
+
+**Existing tests:**
+- Fixtures move to `source = …`.
+- A test whose subject was "zero or two sources warns" is replaced by
+  `secret_source_is_required`; name it in the Update Log.
+- No other test is deleted or weakened.
+- `secret_check_refuses_bad_shapes` keeps every case except the
+  source-count ones.
+
+## Acceptance criteria
+
+- **The four gates pass:**
+  - `cargo fmt --all -- --check`
+  - `cargo build`
+  - `cargo clippy --all-targets --all-features -- -D warnings`
+  - `cargo test`
+
+  Paste the `test result:` lines into an `(evidence)` entry, never
+  per-test `… ok` lines.
+- `cargo test --lib -- secret_source_` runs 4 tests, and all pass. It runs
+  0 today. Run it once.
+- `grep -nE "pub (from_env|command|reference):" src/config/sandbox.rs`
+  prints nothing. It prints 3 lines today. Run it once.
+- `grep -rn "exactly one source" src` prints nothing. Run it once.
+- `grep -nE '^# *from_env *=|^# *command *= *"/' assets/etc/config.toml`
+  prints nothing. It prints 2 lines today; the notification and MCP
+  `command =` lines do not match. Run it once.
+- `git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt Cargo.toml docs/architecture.md CLAUDE.md tests/doc_truth.rs`
+  prints nothing. Run it once.
+- **Closed file list:**
+  - `src/config/sandbox.rs` and `key_changes.rs`;
+  - `src/shell/sbx_secret.rs`;
+  - `src/daemon/executor/sbx_secrets.rs`;
+  - `src/cli/doctor.rs`;
+  - the test files that build secrets (the compiler names them);
+  - `tests/sbx_live.rs` and `tests/sbx_cloud_live.rs`;
+  - `assets/etc/config.toml`,
+    `assets/memory/knowledge/config-reference.md`, `README.md` and
+    `docs/security.md`;
+  - this doc.
+
+  Name any other file in the Update Log.
+- **Budget:** 1200 turns (`max_turns`); use them efficiently.
+  - **First edit by turn 3:** add `SecretSource` to
+    `src/config/sandbox.rs`.
+  - **Then:** swap the fields, run `cargo build`, and fix each line it
+    names. After that come the old-key rows, the tests, the fixtures and
+    the docs.
+  - Make an edit at least every 8 turns. Work compiler-first. Do not
+    survey callers or search git history.
+  - **Never use `sed -i`.**
+  - Gate test-only imports with `#[cfg(test)]`; the post-write lint hook
+    strips them otherwise.
+
+## Spec
+
+1. **Break down.** Write a numbered task list into one Update Log entry.
+2. **Implement.** Required behaviour 1–4 and the tests. Done when
+   `cargo build` passes and `cargo test --lib -- secret_source_` runs 4
+   tests, all passing.
+3. **Docs and fixtures.** Required behaviour 5. Done when
+   `cargo test --lib` and `cargo test --test doc_truth` pass.
+4. **Meet the acceptance criteria.** Run each command **once**, on the
+   final tree.
+5. **Capture the evidence.** Write the `(evidence)` entry, then set
+   **Status** to `review`.
+
+## Authorizations
+
+- Replacing the three source keys with `source` and refusing the old
+  ones. The PE approved this on 2026-12-04: design § 3.1 and README
+  decision 3.
+
+## Out of scope
+
+- Nesting service versus custom secrets.
+- Phase 06's `Secret` type (`{ env = … }` / `{ file = … }` references
+  for the daemon's own secrets).
+- `CLAUDE.md` and `docs/architecture.md` (the milestone close).
+- New dependencies.
+
+## Update Log
+
+<!-- entries appended below this line -->

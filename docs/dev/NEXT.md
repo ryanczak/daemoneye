@@ -10,12 +10,16 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 04a1, sandbox-shapes
-([`phase-04a1-sandbox-shapes.md`](milestones/M46-config/phase-04a1-sandbox-shapes.md)),
-todo. (Design phase 04a is split: 04a1 the profile's network and cloud
-shapes, 04a2 the secret sources.)
+**Active phase:** 04a2, sandbox-secret-source
+([`phase-04a2-sandbox-secret-source.md`](milestones/M46-config/phase-04a2-sandbox-secret-source.md)),
+todo.
 
 M46 history:
+Phase 04a1, sandbox-shapes, is done (one bounce,
+[bug-04a1-1](milestones/M46-config/bugs/bug-04a1-1.md), fixed by architect
+takeover): `network = "none" | "proxy" | { proxy = { allow, deny } }`,
+`cloud = { ttl, size }` (present = cloud), the five flat keys refused
+([`phase-04a1-sandbox-shapes.md`](milestones/M46-config/phase-04a1-sandbox-shapes.md)).
 Phase 03b2, config-units-rest, is done (one bounce,
 [bug-03b2-1](milestones/M46-config/bugs/bug-03b2-1.md), fixed by architect
 takeover): six retention keys are durations, `ByteSize` for
