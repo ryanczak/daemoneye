@@ -1,7 +1,7 @@
 # Phase 04a1 — sandbox-shapes: the profile's network and cloud keys nest
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress (bounced — [bug-04a1-1](bugs/bug-04a1-1.md))
 **Drafted:** 2026-12-05
 **Depends on:** 03b2 (done)
 **Estimated diff:** about +350 / −250 lines
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-05 — todo → in-progress (executor started; task breakdown in the Update Log).
+- 2026-12-05 — in-progress → review (executor complete, `fcbde977`).
+- 2026-12-05 — review → in-progress (bounced: [bug-04a1-1](bugs/bug-04a1-1.md) — a dropped sbx argv pin, unnamed removed tests, stale `location = "cloud"` text).
 
 ## Goal
 
@@ -202,6 +204,21 @@ fails it.
   prints nothing. Run it once.
   - `src/shell/sbx.rs` is allowlisted at 953 production lines, and its
     count may not grow. Put new helpers in `src/config/`, not there.
+- **Bounce 1 ([bug-04a1-1](bugs/bug-04a1-1.md)).** Each prints what it
+  names, on the final tree. Run each once.
+  - `grep -cF 'assert!(!argv.contains(&"--allow-network".to_string()));' src/daemon/executor/sbx_tests.rs`
+    prints `1` (today `0`).
+  - `grep -rn 'location = \\\?"cloud\\\?"' src` prints nothing (today 4 lines).
+  - `grep -rnE 'Unknown modes are an|a zero ttl cannot deserialize' src`
+    prints nothing (today 2 lines).
+  - `awk '/^### Update .*\(replaced tests\)/,0' docs/dev/milestones/M46-config/phase-04a1-sandbox-shapes.md | grep -cE 'local_profile_ttl_and_size_never_warn|cloud_plan_refuses_bad_location_ttl_and_size'`
+    prints `2` or more (today `0`). Write one Update Log entry whose heading
+    contains `(replaced tests)`, naming every removed or renamed test and arm
+    the bug lists, each with the test that now covers it.
+  - Files for the bounce: `src/daemon/executor/sbx_tests.rs`,
+    `src/config/sandbox.rs`, `src/shell/sbx.rs` (comment lines changed in
+    place, no production-line growth), `src/daemon/executor/ghost_sandbox.rs`,
+    `src/daemon/executor/ghost_sandbox_cloud_tests.rs`, this doc.
 - **Closed file list:**
   - `src/config/sandbox.rs`, `units.rs`, `mod.rs`, `unknown_key.rs` and
     `key_changes.rs`;
@@ -468,3 +485,24 @@ kill: (-2463508): No such process
 **Commit:** fcbde9773d85b3cd4a2f92b52b19d62fe429dd0b
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-05 (bounced, bug-04a1-1)
+
+- **Verdict:** bounced — [bug-04a1-1](bugs/bug-04a1-1.md) (major).
+- **Gates (reviewer re-run):** fmt, build and clippy clean; `cargo test`
+  green — `cargo test --lib`: `test result: ok. 3561 passed; 0 failed; 10
+  ignored; 0 measured; 0 filtered out`; `cargo test --lib -- profile_shape_`:
+  `test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 3564 filtered
+  out`.
+- **Held:** the shapes, the visitor (the `alow` key in the proxy table is
+  refused at `…network.proxy.alow` with a suggestion), the Serialize round
+  trips, the zero-ttl Error that refuses the load, `sbx_ttl`, the moved-key
+  Errors (one each, `RemovedKeysError`), the cloud argv pin, and the original
+  acceptance greps.
+- **Mutation, run by the reviewer:** with `deny_unknown_fields` removed from
+  `CloudProfile`, the sweep fails on `sandbox.profile.p.cloud`. The file was
+  restored.
+- **Outstanding:** the deleted `--allow-network` absence pin, the removed
+  tests the Update Log does not name, and stale `location = "cloud"` text,
+  one instance of it user-facing. See the bounce criteria under Acceptance
+  criteria.
