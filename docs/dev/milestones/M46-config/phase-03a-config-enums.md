@@ -1,7 +1,7 @@
 # Phase 03a — config-enums: a choice is an enum, and a bad value is an error at its key
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 02b (done)
 **Estimated diff:** about +250 / −120 lines
@@ -461,3 +461,55 @@ kill: (-2042891): No such process
 **Commit:** a7a9eaf48044b221508950cbc67d1bd65de596a8
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-05
+
+- **Verdict:** approved_first_try
+- **Bounces:** none (one refined re-dispatch after a read-only stall,
+  before any review)
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** accepted:
+  - Four files outside the closed list, each a compile fix the enum
+    forced: `src/config/tests.rs` (`.as_str()` in three asserts),
+    `src/daemon/executor/ghost_sandbox_cloud_tests.rs`,
+    `src/daemon/executor/sbx_tests.rs` and `tests/sbx_cloud_live.rs`
+    (`CloudSize::Micro` / `Small` for a string). The Update Log names only
+    `sbx_tests.rs`.
+  - The Update Log calls the `sbx_tests.rs` change a "compaction". It is
+    not one. The file went from 2054 to 2052 lines because the
+    `"huge"`-is-refused assertion of
+    `cloud_plan_refuses_bad_location_ttl_and_size` went with the branch it
+    tested, and the size loop now iterates over the enum. Nothing else in
+    the file changed. The hygiene gate fails only when a count grows, so
+    `tests/hygiene_allowlist.txt` stays at 2054, unchanged.
+  - Deleted test `chat_diagnostics_report_an_unknown_glyph_set_as_a_warning`.
+    Its only subject was `ChatConfig::diagnostics`, which this phase
+    removed. `unknown_value_names_its_path_and_closest_value` covers it as
+    an `Error` at `chat.glyphs`.
+  - `cloud_size` round-trips in its own `sandbox.rs` test
+    (`cloud_size_round_trips_as_lowercase_words`), as the spec allowed.
+- **Reviewer checks:**
+  - **The real binary.** `daemoneye doctor`, run under temp `HOME`s:
+    - `chat.glyphs = "emojii"` reports `2:10 chat.glyphs: unknown value`.
+    - `context.environment = "qa"` and
+      `sandbox.profile.ci.cloud_size = "huge"` are reported at their own
+      paths.
+    - `glyphs = 3` reports `chat.glyphs: wanted string or table`.
+    - A wrong type in the second `[[sandbox.profile.ci.secrets]]` reports
+      the full path `sandbox.profile.ci.secrets[1].service`.
+  - **Unchanged behaviour:**
+    - `CLOUD_SHAPES` is unchanged, so the positional match gives every
+      size the same `--cpus`/`--memory` as before.
+    - The prompt renders `{environment}` from `as_str()`, the same word
+      as before.
+    - No 02a test changed, and `unknown_key.rs` has no deleted lines.
+- **Follow-ups (minor, not bounced):**
+  - `assets/memory/knowledge/config-reference.md:270` still says a bad
+    `chat.glyphs` is "warned at load, behaves as `emoji`". It is now a
+    load error. The row needs a fix before 07b regenerates the reference;
+    03b touches this file and can carry it.
+  - The doc comment on `shell::sbx::cloud_plan` (`src/shell/sbx.rs:121`)
+    still says "the same three rules" `SandboxConfig::warnings` applies.
+    There are two now.
+- **Calibration:** the executor's "positive control" was a passing unit
+  test. The reviewer's doctor run above is the live check.

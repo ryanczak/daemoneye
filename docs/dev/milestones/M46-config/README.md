@@ -126,7 +126,7 @@ Drafted on demand. The plan is design doc § 5.
 | 01b | config-report-consumers ([phase-01b-config-report-consumers.md](phase-01b-config-report-consumers.md)) | done |
 | 02a | config-strict ([phase-02a-config-strict.md](phase-02a-config-strict.md)) | done |
 | 02b | config-retire ([phase-02b-config-retire.md](phase-02b-config-retire.md)) | done |
-| 03a | config-enums ([phase-03a-config-enums.md](phase-03a-config-enums.md)) | review      |
+| 03a | config-enums ([phase-03a-config-enums.md](phase-03a-config-enums.md)) | done |
 | 03b | config-units | planned |
 | 04a | sandbox-shapes | planned |
 | 04b | mcp-model-shapes | planned |
