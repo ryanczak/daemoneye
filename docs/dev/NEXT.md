@@ -10,9 +10,16 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 01a, config-diagnostics
-([`phase-01a-config-diagnostics.md`](milestones/M46-config/phase-01a-config-diagnostics.md)),
+**Active phase:** 01b, config-report-consumers
+([`phase-01b-config-report-consumers.md`](milestones/M46-config/phase-01b-config-report-consumers.md)),
 todo.
+
+M46 history:
+Phase 01a, config-diagnostics, is done (one bounce,
+[bug-01a-1](milestones/M46-config/bugs/bug-01a-1.md), fixed by architect
+takeover): one `Diagnostic` report from `check_config_text`, and startup
+logs its warnings
+([`phase-01a-config-diagnostics.md`](milestones/M46-config/phase-01a-config-diagnostics.md)).
 
 M45 history:
 Phase 06, sbx-docs-live, is done. The user docs match the sbx build and

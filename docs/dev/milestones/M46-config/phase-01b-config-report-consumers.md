@@ -1,0 +1,242 @@
+# Phase 01b — config-report-consumers: reload, doctor and `edit_file` read the report
+
+**Milestone:** M46 — Configuration management
+**Status:** todo
+**Drafted:** 2026-12-05
+**Depends on:** 01a (done)
+**Estimated diff:** about +300 / −80 lines
+**Tags:** language=rust, kind=feature, size=m
+
+## Status history
+
+## Goal
+
+Phase 01a built one config report. `check_config_text(path, text)`
+returns a `ConfigCheck`, which holds every `Diagnostic` and the `Config`
+when there is no `Error`. Daemon startup now logs its warnings. Three
+other callers still see only a pass/fail result, so they drop every
+warning:
+- `daemoneye reload` (and the `Response::Reloaded` reply);
+- the `config` row of `daemoneye doctor`;
+- `edit_file` on `~/.daemoneye/etc/config.toml`.
+
+After this phase, all three carry the report:
+- **A reload carries the warnings.** The reply and `daemoneye reload`
+  list them. An `Error` still refuses the reload whole, and the refusal
+  names every error.
+- **Doctor's `config` row:**
+  - FAIL on any `Error`;
+  - WARN when the report has only warnings;
+  - OK when it is clean.
+- **`edit_file` on config.toml:**
+  - its refusal lists every `Error` in the candidate file;
+  - the reload report after the write shows the warnings.
+
+Design: `docs/design/m46-config.md` § 3.2: "A `Warning` is logged at
+start, carried in the reload reply, and shown by `doctor` and
+`config check`."
+
+## Required behaviour
+
+1. **Reload reads the report.**
+   - `ConfigHandle::reload` (`src/config/handle.rs`) loads through
+     `Config::check_file()`, not `Config::load()`.
+   - `ReloadReport` gains `warnings`: each `Warning` diagnostic's
+     `Display` text, in report order. Phase 01a's
+     `ConfigCheck::warnings()` yields them.
+   - Reload refusals:
+     - An `Error` refuses the reload whole and keeps the running config,
+       as today. The refusal text is `ConfigCheck::into_config`'s, so it
+       names every error, one per line.
+     - The webhook-secret refusal is unchanged.
+   - A refused reload carries no warnings.
+   - `daemon_reload()` hands the warnings to its callers with `applied`
+     and `restart_required`. Choose the return shape; a small struct is
+     fine.
+2. **The wire.** `Response::Reloaded` (`src/ipc.rs`) gains
+   `warnings: Vec<String>` under `#[serde(default)]`, so a reply from an
+   older daemon without the field still parses (as empty).
+   - Do **not** bump `PROTOCOL_VERSION`: a `#[serde(default)]` field is
+     backward compatible (CLAUDE.md, Important Invariants).
+   - The daemon's `Request::Reload` arm (`src/daemon/server/mod.rs`)
+     fills it in.
+3. **`format_reload`** (`src/config/handle.rs`, re-exported as
+   `cli::commands::format_reload`) takes the warnings as a third
+   argument.
+   - With no warnings, its output is byte-for-byte today's.
+   - With warnings, today's output is followed by a block:
+     - a line `warnings (N):`, where `N` is the count;
+     - then each warning on its own line, indented two spaces;
+     - a warning whose `Display` text spans two lines (its `hint:`
+       line) keeps the indent on both lines.
+
+     This also holds when nothing changed: `nothing changed`, then the
+     block.
+   - `daemoneye reload` (`src/cli/commands/reload.rs`) and `edit_file`'s
+     reload report (`format_edit_reload_report` in
+     `src/daemon/executor/file_ops/ops.rs`) both print through it.
+4. **Doctor's `config` row** (`src/cli/doctor.rs`).
+   - `gather` loads through `Config::check_file()`. The rest of
+     `gather` reads the report's config, or the defaults when there is
+     an `Error`, as it does today.
+   - `DoctorInputs.config: Result<(), String>` becomes plain data
+     holding the report's error and warning lines (each diagnostic's
+     `Display` text). Choose the field names.
+   - The row:
+     - **FAIL** when there is any `Error`. The detail starts with the
+       error count (`1 error`, `2 errors`) and names every error's text.
+       When there are warnings too, it ends by naming their count.
+     - **WARN** when there are only warnings. The detail starts with the
+       warning count and names every warning's text.
+     - **OK `loaded`** when the report is clean, as today.
+     - The fix for FAIL and WARN stays `fix config.toml in
+       ~/.daemoneye/etc/`.
+   - **`src/cli/doctor.rs` is about 5 lines under the hygiene cap of
+     800 production lines.** Move the `config` row (`config_check` plus
+     the new helpers) into a new child module `src/cli/doctor_config.rs`,
+     attached with `#[path]` the way `doctor_secrets.rs` is, with its
+     tests in that file. `tests/hygiene.rs` must pass without an
+     allowlist change.
+5. **`edit_file` on config.toml** (`src/daemon/executor/file_ops/ops.rs`,
+   the `is_config` check in the `edit` operation). It checks the
+   candidate text with `check_config_text`.
+   - **Any `Error` refuses:**
+     - the result names the path, says the file is unchanged, and lists
+       every `Error` diagnostic's `Display` text, one per line;
+     - nothing is offered for approval and the file is untouched, as
+       today;
+     - the refusal says `invalid` instead of today's `unparseable`,
+       because it now covers more than TOML syntax.
+   - **Warnings alone never refuse.** The edit goes to the approval
+     prompt as today, and the reload report after the write lists the
+     warnings (behaviour 3).
+
+## Tests (names; you write the bodies)
+
+Put each test in the named module's existing `#[cfg(test)]` block.
+`doctor_config.rs` is the exception: it gets its own block.
+
+- `src/config/handle.rs`:
+  - `reload_carries_the_reports_warnings`. A file whose only warning is
+    `[daemon] tmux_session = "x"` reloads; the report's `warnings` holds
+    that diagnostic's `Display` text exactly once; and the swap still
+    happens.
+  - `reload_refusal_names_every_error`. A file with two bad
+    `[[notifications.route]]` tables (one `sink = "command"` with no
+    `command`, one `sink = "history"` with a `command`) is refused. The
+    error text names both `#1` and `#2`, and the running config is
+    unchanged.
+- `src/cli/commands/reload.rs`:
+  - `format_reload_lists_warnings`. It must contain `warnings (2):` and
+    each warning indented two spaces. It must start with `nothing
+    changed` when both key lists are empty.
+- `src/ipc_tests.rs`:
+  - `reloaded_without_warnings_parses_as_empty`. A `Reloaded` JSON line
+    with no `warnings` key deserializes, and `warnings` is empty.
+  - The existing `Reloaded` round trip also carries one warning.
+- `src/cli/doctor_config.rs`:
+  - `config_row_fails_naming_every_error`;
+  - `config_row_warns_naming_every_warning`;
+  - `config_row_is_ok_when_clean`.
+- `src/daemon/executor/file_ops/ops_config_tests.rs`:
+  - `edit_file_config_refusal_names_every_error`. An edit that makes
+    two bad routes is refused. The result names both, contains
+    `the file is unchanged`, and offers nothing for approval. The file
+    is byte-for-byte unchanged.
+
+Existing tests:
+- Calls to `format_reload` and builders of `DoctorInputs` change to fit
+  the new signatures, keeping every assertion.
+- `edit_file_config_refuses_an_unparseable_result_and_leaves_the_file`
+  changes only its `contains("unparseable")` to `contains("invalid")`.
+- `doctor_fails_on_a_config_load_error` moves to `doctor_config.rs` with
+  its assertions kept.
+- No other test is deleted or weakened.
+
+## Acceptance criteria
+
+- The four gates pass:
+  - `cargo fmt --all -- --check`
+  - `cargo build`
+  - `cargo clippy --all-targets --all-features -- -D warnings`
+  - `cargo test`
+
+  Paste their `test result:` lines into an `(evidence)` entry. Never
+  paste per-test `… ok` lines.
+- `cargo test --lib -- reload_carries_the_reports_warnings reload_refusal_names_every_error format_reload_lists_warnings reloaded_without_warnings_parses_as_empty config_row_ edit_file_config_refusal_names_every_error`
+  runs 8 tests, and all pass. It runs 0 today. Run it once.
+- `grep -n "pub fn reload" -A3 src/config/handle.rs | grep -c check_file`
+  prints `1`; it prints `0` today. Run it once.
+- `grep -n "pub async fn gather" -A4 src/cli/doctor.rs | grep -c check_file`
+  prints `1`; it prints `0` today. Run it once.
+  (`glyph_report_line`'s own `Config::load()` stays.)
+- `grep -n "fn config_check" src/cli/doctor.rs` prints nothing, and
+  `grep -c "fn config_check\|fn config_row" src/cli/doctor_config.rs`
+  prints a number ≥ 1. Run each once.
+- `grep -n "PROTOCOL_VERSION: u32" src/ipc.rs` prints the same value as
+  before the phase (`git diff -- src/ipc.rs | grep -c PROTOCOL_VERSION`
+  prints `0`).
+- `git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt`
+  prints nothing.
+- **Closed file list:**
+  - `src/config/handle.rs`;
+  - `src/ipc.rs`, `src/ipc_tests.rs`;
+  - `src/daemon/server/mod.rs`;
+  - `src/cli/commands/reload.rs`;
+  - `src/cli/doctor.rs` and `src/cli/doctor_config.rs` (new);
+  - `src/daemon/executor/file_ops/ops.rs` and `ops_config_tests.rs`;
+  - this doc.
+
+  If the compiler names another file (another `format_reload` or
+  `daemon_reload` caller), edit it and say why in the Update Log.
+- **Budget:** 1200 turns (`max_turns`); use them efficiently.
+  - First edit by turn 5: add `warnings` to `ReloadReport`.
+  - **Edit order:**
+    1. `handle.rs` (reload, `daemon_reload`, `format_reload`);
+    2. `ipc.rs`;
+    3. `server/mod.rs`;
+    4. `reload.rs`;
+    5. `ops.rs`;
+    6. `doctor_config.rs`, then `doctor.rs`.
+
+    Run `cargo build` after each step.
+  - Then make an edit at least every 8 turns.
+  - Never use `sed -i`; use the edit tools.
+  - The post-write lint hook strips imports that only tests use, so
+    gate test-only imports with `#[cfg(test)]`.
+
+## Spec
+
+1. **Break down.** Write a numbered task list into one Update Log entry.
+2. **Implement.** Required behaviour 1–5 and the tests, in that order.
+   Done when `cargo build` passes and the acceptance criterion's
+   `cargo test --lib -- …` command runs 8 tests, all passing.
+3. **Meet the acceptance criteria.** Run each command **once**, on the
+   final tree.
+4. **Capture the evidence.** Done when the `(evidence)` entry is
+   written.
+
+## Authorizations
+
+- Adding the `#[serde(default)]` `warnings` field to `Response::Reloaded`
+  without a protocol bump.
+- Changing `format_reload`'s signature and every caller.
+- Rewording the `edit_file` config refusal from `unparseable` to
+  `invalid`, and updating that one assertion.
+- The new module `src/cli/doctor_config.rs`.
+
+The PE approved the M46 design on 2026-12-04.
+
+## Out of scope
+
+- Strictness, unknown keys and did-you-mean (phase 02).
+- `daemoneye config check` (phase 08a).
+- The doctor `mcp` row's own `problems` list.
+- `edit_file` losing its config.toml exception (phase 08c).
+- Any change to a severity, or to what loads.
+- `self_host_problems` and `retention_warnings`.
+- New dependencies.
+
+## Update Log
+
+<!-- entries appended below this line -->
