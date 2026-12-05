@@ -186,14 +186,18 @@ pub fn sweep_pane_logs(retention_days: u32) {
 }
 
 /// Delete asciicast logs (`*.cast`) and their `.meta.json` sidecars in
-/// `var/log/shells/` whose mtime is older than `retention_days` days.
-/// 0 = keep forever (no-op). A log whose shell is still registered is never
+/// `var/log/shells/` whose mtime is older than `retention` (`[shells]
+/// log_retention`, any duration — never rounded to whole days). Zero = keep
+/// forever (no-op). A log whose shell is still registered is never
 /// deleted, however old it is — a long-running shell that has been quiet past
 /// the retention still owns its recording. A file whose stem does not start
 /// with a valid shell id is kept too: if ownership cannot be read off the
 /// name, the file cannot be proven not to belong to a live shell.
-pub fn sweep_shell_logs(retention_days: u32, live_ids: &std::collections::BTreeSet<String>) {
-    if retention_days == 0 {
+pub fn sweep_shell_logs(
+    retention: std::time::Duration,
+    live_ids: &std::collections::BTreeSet<String>,
+) {
+    if retention.is_zero() {
         return;
     }
 
@@ -203,7 +207,9 @@ pub fn sweep_shell_logs(retention_days: u32, live_ids: &std::collections::BTreeS
     };
 
     let now = std::time::SystemTime::now();
-    let cutoff = now - std::time::Duration::from_secs(retention_days as u64 * 86_400);
+    let Some(cutoff) = now.checked_sub(retention) else {
+        return;
+    };
 
     for entry in entries.filter_map(|e| e.ok()) {
         let path = entry.path();

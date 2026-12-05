@@ -14,23 +14,24 @@ pub struct ShellsConfig {
     #[serde(default = "default_shells_max_per_owner")]
     pub max_per_owner: u32,
     /// How long an exited shell stays listed before it is reaped.
-    /// Default: 300 seconds.
+    /// Default: `"5m"`.
     #[serde(default = "default_shells_exited_retention")]
     pub exited_retention: super::units::ConfigDuration,
-    /// Seconds a chat session's non-dedicated shells survive its last
+    /// How long a chat session's non-dedicated shells survive its last
     /// presence detach. The daemon closes them when the window passes with
-    /// no presence for the session. `0` = never close on detach.
-    /// Default: 60 seconds.
+    /// no presence for the session. `"0s"` = never close on detach.
+    /// Default: `"1m"`.
     #[serde(default = "default_shells_detach_close")]
     pub detach_close: super::units::ConfigDuration,
-    /// Seconds a shell's recording must have been silent — no bytes added to
+    /// How long a shell's recording must have been silent — no bytes added to
     /// its `.cast` — before the maintenance tick closes it, when it is not a
     /// user shell, has no command in flight and its host still answers at a
-    /// prompt. `0` = never reap.
-    /// Default: 3600 seconds.
+    /// prompt. `"0s"` = never reap.
+    /// Default: `"1h"`.
     #[serde(default = "default_shells_idle_reap")]
     pub idle_reap: super::units::ConfigDuration,
-    /// Days to keep `var/log/shells/*.cast`. 0 = keep forever. Default: 7.
+    /// How long to keep `var/log/shells/*.cast`, to the second (never rounded
+    /// to whole days). `"0s"` = keep forever. Default: `"7d"`.
     #[serde(default = "default_shells_log_retention")]
     pub log_retention: super::units::ConfigDuration,
     /// Rows of scrollback the screen model retains per shell.

@@ -311,6 +311,63 @@ fn sweep_agent_mailboxes_zero_is_noop() {
     }
 }
 
+fn days(n: u64) -> std::time::Duration {
+    std::time::Duration::from_secs(n * 86_400)
+}
+
+/// Backdate a file by `secs` seconds, the sub-day form of [`backdate`].
+fn backdate_secs(path: &std::path::Path, secs: u64) {
+    let mtime = std::time::SystemTime::now() - std::time::Duration::from_secs(secs);
+    let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    f.set_times(std::fs::FileTimes::new().set_modified(mtime))
+        .unwrap();
+}
+
+/// The `[shells] log_retention` value the hourly tick hands the sweep.
+fn shell_log_retention(text: &str) -> std::time::Duration {
+    text.parse::<crate::config::ConfigDuration>()
+        .expect("a valid duration")
+        .get()
+}
+
+#[test]
+fn shell_log_retention_under_a_day_sweeps() {
+    let (_guard, _home) = crate::test_home();
+    let logs_dir = crate::config::shell_logs_dir();
+    std::fs::create_dir_all(&logs_dir).unwrap();
+    let cast = logs_dir.join("s5-1788699323.cast");
+    std::fs::write(&cast, b"{\"version\": 2}").unwrap();
+    backdate_secs(&cast, 13 * 3600);
+
+    sweep_shell_logs(shell_log_retention("12h"), &BTreeSet::new());
+
+    assert!(
+        !cast.exists(),
+        "a 13 h old log is past a 12h retention and must be swept, not kept forever"
+    );
+}
+
+#[test]
+fn shell_log_retention_keeps_partial_days() {
+    let (_guard, _home) = crate::test_home();
+    let logs_dir = crate::config::shell_logs_dir();
+    std::fs::create_dir_all(&logs_dir).unwrap();
+    let young = logs_dir.join("s6-1788699323.cast");
+    let old = logs_dir.join("s6-1788699324.cast");
+    std::fs::write(&young, b"{\"version\": 2}").unwrap();
+    std::fs::write(&old, b"{\"version\": 2}").unwrap();
+    backdate_secs(&young, 30 * 3600);
+    backdate_secs(&old, 40 * 3600);
+
+    sweep_shell_logs(shell_log_retention("36h"), &BTreeSet::new());
+
+    assert!(
+        young.exists(),
+        "a 30 h old log is within a 36h retention and must be kept"
+    );
+    assert!(!old.exists(), "a 40 h old log is past a 36h retention");
+}
+
 #[test]
 fn utils_sweep_shell_logs_deletes_an_old_cast_and_its_sidecar() {
     let _lock = crate::test_home_guard();
@@ -329,7 +386,7 @@ fn utils_sweep_shell_logs_deletes_an_old_cast_and_its_sidecar() {
     backdate(&cast, 30);
     backdate(&sidecar, 30);
 
-    sweep_shell_logs(7, &BTreeSet::new());
+    sweep_shell_logs(days(7), &BTreeSet::new());
 
     assert!(
         !cast.exists(),
@@ -363,7 +420,7 @@ fn utils_sweep_shell_logs_deletes_a_fresh_spelled_sidecar_but_keeps_a_young_one(
 
     // The expired sidecar is swept under the producer's spelling.
     backdate(&sidecar, 30);
-    sweep_shell_logs(7, &BTreeSet::new());
+    sweep_shell_logs(days(7), &BTreeSet::new());
     assert!(
         !sidecar.exists(),
         "an expired <stem>.meta.json sidecar past retention must be swept"
@@ -371,7 +428,7 @@ fn utils_sweep_shell_logs_deletes_a_fresh_spelled_sidecar_but_keeps_a_young_one(
 
     // A young sidecar at the producer's spelling survives retention.
     std::fs::write(&sidecar, b"{\"shell_id\": \"s4\"}").unwrap();
-    sweep_shell_logs(7, &BTreeSet::new());
+    sweep_shell_logs(days(7), &BTreeSet::new());
     assert!(
         sidecar.exists(),
         "a young <stem>.meta.json sidecar within retention must never be swept"
@@ -399,7 +456,7 @@ fn utils_sweep_shell_logs_keeps_a_log_whose_shell_is_still_registered() {
 
     let mut live = BTreeSet::new();
     live.insert("s3".to_string());
-    sweep_shell_logs(7, &live);
+    sweep_shell_logs(days(7), &live);
 
     assert!(
         cast.exists(),
@@ -426,9 +483,12 @@ fn utils_sweep_shell_logs_zero_retention_is_a_no_op() {
     std::fs::write(&cast, b"{\"version\": 2}").unwrap();
     backdate(&cast, 30);
 
-    sweep_shell_logs(0, &BTreeSet::new());
+    sweep_shell_logs(std::time::Duration::ZERO, &BTreeSet::new());
 
-    assert!(cast.exists(), "retention_days=0 must keep the log forever");
+    assert!(
+        cast.exists(),
+        "a zero retention (\"0s\") must keep the log forever"
+    );
 
     match old_home {
         Some(v) => unsafe { std::env::set_var("HOME", v) },

@@ -233,13 +233,20 @@ mod tests {
 
     #[test]
     fn duration_in_toml_is_a_string_with_a_unit() {
-        let err =
-            toml::from_str::<Config>("shells_idle_reap_marker = 0\n[shells]\nidle_reap = 600\n")
-                .expect_err("an integer is refused");
-        let text = format!("{err:#}");
+        let text = "[models.default]\nprovider = \"anthropic\"\nmodel = \"claude-sonnet-4-6\"\n\
+                    [shells]\nidle_reap = 600\n";
+        let out = crate::config::check_config_text(std::path::Path::new("config.toml"), text);
+        let errors: Vec<_> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == crate::config::Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "exactly one Error: {:?}", out.diagnostics);
+        assert_eq!(errors[0].path.to_string(), "shells.idle_reap");
         assert!(
-            text.contains("a duration is a string"),
-            "the refusal says a duration is a string, got: {text}"
+            errors[0].message.contains("a duration is a string"),
+            "the refusal says a duration is a string, got: {}",
+            errors[0].message
         );
 
         let cfg: Config = toml::from_str("[shells]\nidle_reap = \"10m\"\n").expect("parses");

@@ -1,7 +1,7 @@
 # Phase 03b1 — config-durations: a duration is a typed value, and its key drops `_secs`
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress (bounced 2026-12-05: [bug-03b1-1](bugs/bug-03b1-1.md))
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 03a (done)
 **Estimated diff:** about +400 / −150 lines
@@ -506,3 +506,58 @@ Everything else passed review:
   names;
 - the `mcp_client` fixtures, which are renames only;
 - the docs follow-ups.
+
+### Update — 2026-12-05 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** the fix is one signature, one tick call and two tests.
+Phase 03b2 reuses the same seam, and a re-dispatch costs more than the
+fix.
+
+### Update — 2026-12-05 (review: takeover, done)
+
+**Executor:** GLM, then Claude (direct). **Verdict:** escalated.
+bug-03b1-1 is closed.
+
+- **The sweep takes the duration.**
+  - `sweep_shell_logs(retention: std::time::Duration, …)` returns when
+    `retention.is_zero()`.
+  - Its cutoff is `now.checked_sub(retention)`. A retention too large to
+    subtract sweeps nothing.
+  - The hourly tick passes `shells.log_retention.get()`, so nothing is
+    rounded to whole days and there is no `as u32` cast.
+- **New tests** in `src/daemon/utils/sweep_tests.rs`:
+  - `shell_log_retention_under_a_day_sweeps`: with `"12h"`, a 13 h old
+    cast is swept;
+  - `shell_log_retention_keeps_partial_days`: with `"36h"`, a 30 h cast
+    is kept and a 40 h cast is swept.
+
+  Both parse the value through `ConfigDuration`, as the tick's config
+  does. The five existing shell-log sweep tests are unchanged apart from
+  their argument (`days(7)`, or `Duration::ZERO` for the keep-forever
+  test).
+- **Red evidence (mutation).** Re-adding whole-day truncation inside the
+  sweep failed both new tests: "a 13 h old log … must be swept, not kept
+  forever" and "a 30 h old log is within a 36h retention and must be
+  kept". The tests pass once the truncation is removed.
+- **The minor items.**
+  - The five `[shells]` duration doc comments now use duration spelling.
+  - `duration_in_toml_is_a_string_with_a_unit` goes through
+    `check_config_text`. It checks exactly one `Error`, at the path
+    `shells.idle_reap`, and the stray marker line is gone.
+- **Left for the milestone close.** `docs/architecture.md` (lines
+  ~631–639) still names the old `[shells]` keys. It is fixed at 09, with
+  the PE's approval.
+
+Evidence:
+- `grep -n "86_400) as u32" src/daemon/startup_tasks.rs` → nothing.
+- `grep -nE "Default: (300|60|3600) seconds|Days to keep" src/config/shells.rs`
+  → nothing.
+- `cargo test --lib -- shell_log_retention_ duration_in_toml_is_a_string_with_a_unit utils_sweep_shell_logs`
+  → `test result: ok. 7 passed; 0 failed`.
+- **Gates:**
+  - `cargo fmt --all -- --check` exit 0
+  - `cargo build` exit 0
+  - `cargo clippy --all-targets --all-features -- -D warnings` exit 0
+  - `cargo test`: lib `test result: ok. 3548 passed; 0 failed; 10 ignored`,
+    and every integration binary is ok.
