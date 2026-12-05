@@ -1,13 +1,17 @@
 # Phase 04b2 — model-providers: a model's provider becomes one typed value
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-05
 **Depends on:** 04b1 (done)
 **Estimated diff:** about +300 / −150 lines
 **Tags:** language=rust, kind=refactor, size=m
 
 ## Status history
+
+- 2026-12-05 — todo → in-progress (executor started; task breakdown in the Update Log).
+- 2026-12-05 — in-progress → review (executor complete after an architect repair and resume, `ef06dc9b`).
+- 2026-12-05 — review → in-progress (bounced: [bug-04b2-1](bugs/bug-04b2-1.md): the hygiene allowlist grew by a `removed_key_diagnostics` entry, the old-key message always names `openai`, a doubled "expected", out-of-list files not named in the log).
 
 ## Goal
 
@@ -180,6 +184,36 @@ In `src/config/models.rs`'s tests, or `src/config/tests.rs` if
   prints nothing. Run it once.
 - `awk '/^#\[cfg\(test\)\]/{exit} {print}' src/config/models.rs | grep -cE '\.(expect|unwrap)\(|panic!\('`
   prints `0`. Run it once.
+- **Bounce 1 ([bug-04b2-1](bugs/bug-04b2-1.md)).** Run each once on the
+  final tree. Each must print what it names.
+  - `git diff --stat ded7c263 -- tests/hygiene_allowlist.txt` prints
+    nothing (today it prints `1 file changed, 3 insertions(+)`). No
+    function in `src/config/key_changes.rs` is over 150 lines. The
+    per-server and per-profile loops that Required behaviour 4 names are
+    in `renamed_key_diagnostics` (`key_changes.rs:298-414`, 117 lines).
+  - `grep -c removed_key_diagnostics tests/hygiene_allowlist.txt` prints
+    `0` (today `2`). `cargo test --test hygiene` passes.
+  - `cargo test --lib -- old_base_url_message_names_the_entry_provider`
+    runs 1 test, passing (today 0). It goes in `src/config/models.rs`'s
+    `provider_tests`. Through `check_config_text`, `provider = "ollama"`
+    with a flat `base_url` gives exactly one `Error`, at
+    `models.default.base_url`. Its message contains
+    `provider = { ollama = {` and does not contain `openai =`.
+  - `cargo test --lib -- wrong_type_provider_message_reads_once` runs 1
+    test, passing (today 0). `provider = 3` gives exactly one `Error`, at
+    `models.default.provider`, whose message does not contain
+    `expected expected`.
+  - `cargo test --lib -- model_provider_` still runs 5 tests, all
+    passing.
+  - An Update Log entry names each out-of-list file in bug §4, with its
+    reason.
+  - The `pub base_url|pub provider: String` grep above prints exactly
+    one line: `CompatibleProvider.base_url`. That field is `pub` because
+    `tests/isolation.rs` builds it. (Reviewer: the "prints nothing" was a
+    spec defect.)
+  - Files for the bounce: `src/config/key_changes.rs`,
+    `src/config/models.rs`, `tests/hygiene_allowlist.txt` (to delete the
+    04b2 lines only), and this doc.
 - **Closed file list:**
   - `src/config/models.rs`, `key_changes.rs` and `load.rs`;
   - `src/daemon/startup.rs`;
@@ -473,3 +507,45 @@ kill: (-3001632): No such process
 **Commit:** f332a71fba054db070fe36959ee72e0fbcde64c8
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-05 (bounced, bug-04b2-1)
+
+- **Verdict:** bounced, [bug-04b2-1](bugs/bug-04b2-1.md) (major).
+- **Gates (reviewer re-run):**
+  - fmt, build and clippy are clean.
+  - `cargo test` is green: lib `test result: ok. 3580 passed; 0 failed;
+    10 ignored`. doc_truth gives 19 passed, hygiene 16, integration 45
+    (2 ignored), isolation 14 (1 ignored), layering 13, mcp_client 29.
+    These match the evidence entry.
+  - `cargo test --lib -- model_provider_` gives `5 passed`.
+- **Held:**
+  - The probes ran through `check_config_text`:
+    - an unknown word gives one Error at `models.default.provider`
+      naming the five words;
+    - an anthropic or gemini table gives "takes no options";
+    - two keys give "one provider per table";
+    - an unknown word in the table form is refused;
+    - an unknown inner key gives one Error at
+      `models.default.provider.ollama.url`;
+    - an inner value that is not a table gives one Error at
+      `….provider.ollama`;
+    - the dotted `[models.default.provider.ollama]` form loads.
+  - A flat `base_url` gives exactly one Error at
+    `models.default.base_url`, a `RemovedKeysError`, with no duplicate.
+  - Every variant, with and without `base_url`, round-trips through
+    `toml::to_string`: the bare word, or a `[provider.<word>]` subtable.
+  - `Debug` prints the bare name, and `Display` prints the bare word.
+  - `api_key_env_var`, `resolve_api_key`, `effective_base_url`,
+    `pricing`, the `pricing_diagnostics` skip and the startup key-prefix
+    warnings match `ded7c263` for every valid provider. Every match is
+    exhaustive, with no `_` arm standing in for anthropic.
+  - The isolation and harness fixtures only move to the new shape, and no
+    assertion changed.
+  - The docs and seeds are accurate. No flat `base_url =` example is left
+    in assets, the README or src.
+  - `f332a71f` removed only the duplicate `(complete)` heading.
+  - The other acceptance greps hold. `pub base_url` prints one line,
+    `CompatibleProvider.base_url`; that is a spec defect, re-pinned.
+- **Failed:** the protected-files criterion. `tests/hygiene_allowlist.txt`
+  gained a `fn` entry, avoidable and with a wrong stated reason. Also the
+  bug's §2–§4.

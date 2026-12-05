@@ -132,7 +132,7 @@ Drafted on demand. The plan is design doc § 5.
 | 04a1 | sandbox-shapes ([phase-04a1-sandbox-shapes.md](phase-04a1-sandbox-shapes.md)) | done |
 | 04a2 | sandbox-secret-source ([phase-04a2-sandbox-secret-source.md](phase-04a2-sandbox-secret-source.md)) | done |
 | 04b1 | mcp-transports ([phase-04b1-mcp-transports.md](phase-04b1-mcp-transports.md)) | done |
-| 04b2 | model-providers ([phase-04b2-model-providers.md](phase-04b2-model-providers.md)) | review      |
+| 04b2 | model-providers ([phase-04b2-model-providers.md](phase-04b2-model-providers.md)) | in-progress |
 | 05 | config-references | planned |
 | 06 | config-secrets | planned |
 | 07a | config-schema | planned |
