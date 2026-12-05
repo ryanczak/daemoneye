@@ -356,28 +356,40 @@ impl Default for AiConfig {
 }
 
 impl Config {
-    /// Walk `[hosts.*]` and return one human-readable problem per bad entry.
-    /// Never panics and never stops the daemon: a typo'd host must not take
-    /// the whole thing down, so the caller only logs what comes back.
-    pub fn validate_hosts(&self) -> Vec<String> {
+    /// One human-readable problem per bad `[hosts.<name>]` entry, in a
+    /// stable order. Never panics and never stops the daemon: a typo'd host
+    /// must not take the whole thing down, so the caller only logs what
+    /// comes back.
+    pub fn host_problems(entry: &HostEntry, name: &str) -> Vec<String> {
         let mut problems = Vec::new();
-        for (name, entry) in &self.hosts {
-            if entry.ssh.trim().is_empty() {
-                problems.push(format!(
-                    "[hosts.{name}] ssh is empty or whitespace — every host needs a destination; \
-                     set ssh = \"user@hostname\" (or a bare alias from ~/.ssh/config)."
-                ));
-            }
-            if name.eq_ignore_ascii_case("local") {
-                problems.push(format!(
-                    "[hosts.{name}] `local` is reserved — the local host is implicit and cannot \
-                     be a [hosts] entry; remove this block and rely on HostId::Local."
-                ));
-                continue;
-            }
-            if let Err(err) = HostId::parse(name) {
-                problems.push(format!("[hosts.{name}] invalid host name: {err}"));
-            }
+        if entry.ssh.trim().is_empty() {
+            problems.push(format!(
+                "[hosts.{name}] ssh is empty or whitespace — every host needs a destination; \
+                 set ssh = \"user@hostname\" (or a bare alias from ~/.ssh/config)."
+            ));
+        }
+        if name.eq_ignore_ascii_case("local") {
+            problems.push(format!(
+                "[hosts.{name}] `local` is reserved — the local host is implicit and cannot \
+                 be a [hosts] entry; remove this block and rely on HostId::Local."
+            ));
+            return problems;
+        }
+        if let Err(err) = HostId::parse(name) {
+            problems.push(format!("[hosts.{name}] invalid host name: {err}"));
+        }
+        problems
+    }
+
+    /// Walk `[hosts.*]` and return one human-readable problem per bad entry.
+    /// The diagnostic-producing form is `load.rs`'s `host_diagnostics`, which
+    /// goes through [`Config::host_problems`].
+    pub fn validate_hosts(&self) -> Vec<String> {
+        let mut names: Vec<&String> = self.hosts.keys().collect();
+        names.sort();
+        let mut problems = Vec::new();
+        for name in names {
+            problems.extend(Config::host_problems(&self.hosts[name], name));
         }
         problems
     }

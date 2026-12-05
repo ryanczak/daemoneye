@@ -2,6 +2,7 @@
 //! and first-run asset seeding. Split across submodules in phase-09; the
 //! public surface is re-exported here.
 
+pub mod diagnostic;
 pub mod glyphs;
 mod handle;
 pub mod kits;
@@ -16,6 +17,7 @@ mod seeds;
 mod shells;
 mod types;
 
+pub use diagnostic::{Diagnostic, KeyPath, Segment, Severity};
 pub use handle::*;
 pub use kits::*;
 pub use lifecycle::*;

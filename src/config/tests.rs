@@ -4,26 +4,14 @@ use super::*;
 // ── Default values ───────────────────────────────────────────────────────
 
 #[test]
-fn default_config_has_default_model() {
+fn default_config_values_match_the_shipped_defaults() {
     let cfg = Config::default();
     let entry = cfg.resolve_model(None);
     assert_eq!(entry.provider, "anthropic");
     assert_eq!(entry.model, "claude-sonnet-4-6");
-}
-
-#[test]
-fn default_config_ai_prompt() {
-    assert_eq!(Config::default().ai.prompt, "sre");
-}
-
-#[test]
-fn default_config_environment() {
-    assert_eq!(Config::default().context.environment, "personal");
-}
-
-#[test]
-fn default_config_masking_empty() {
-    assert!(Config::default().masking.extra_patterns.is_empty());
+    assert_eq!(cfg.ai.prompt, "sre");
+    assert_eq!(cfg.context.environment, "personal");
+    assert!(cfg.masking.extra_patterns.is_empty());
 }
 
 // ── TOML parsing ─────────────────────────────────────────────────────────
@@ -244,32 +232,21 @@ fn context_window_knows_current_openai_families() {
 // ── Builtin prompt ───────────────────────────────────────────────────────
 
 #[test]
-fn builtin_sre_prompt_parses() {
-    let def = toml::from_str::<PromptDef>(SRE_PROMPT_TOML);
-    assert!(def.is_ok(), "SRE_PROMPT_TOML must be valid TOML");
-    let def = def.unwrap();
-    assert!(!def.system.is_empty());
-}
-
-#[test]
-fn builtin_minimal_prompt_is_nonempty() {
-    let def = PromptDef::builtin_minimal();
-    assert!(!def.system.is_empty());
+fn builtin_prompts_are_nonempty() {
+    let sre = toml::from_str::<PromptDef>(SRE_PROMPT_TOML);
+    let sre = sre.expect("SRE_PROMPT_TOML must be valid TOML");
+    assert!(!sre.system.is_empty());
+    assert!(!PromptDef::builtin_minimal().system.is_empty());
 }
 
 // ── load_named_prompt fallback chain ─────────────────────────────────────
 
 #[test]
-fn load_sre_prompt_falls_back_to_builtin() {
-    // "sre" should always succeed even without a file on disk (compiled-in fallback).
-    let def = load_named_prompt("sre");
-    assert!(!def.system.is_empty());
-}
-
-#[test]
-fn load_unknown_prompt_returns_minimal() {
-    let def = load_named_prompt("__nonexistent_prompt_xyz__");
-    assert!(!def.system.is_empty());
+fn load_named_prompt_falls_back_to_a_nonempty_system_prompt() {
+    let sre = load_named_prompt("sre");
+    assert!(!sre.system.is_empty());
+    let unknown = load_named_prompt("__nonexistent_prompt_xyz__");
+    assert!(!unknown.system.is_empty());
 }
 
 // ── ApprovalsConfig ──────────────────────────────────────────────────────
@@ -430,14 +407,10 @@ fn turn_timeout_secs_parses_and_defaults_to_zero() {
 }
 
 #[test]
-fn cap_u32_sentinel() {
+fn cap_sentinels_map_zero_to_uncapped() {
     assert_eq!(LimitsConfig::cap_u32(0), None);
     assert_eq!(LimitsConfig::cap_u32(1), Some(1));
     assert_eq!(LimitsConfig::cap_u32(100), Some(100));
-}
-
-#[test]
-fn cap_usize_sentinel() {
     assert_eq!(LimitsConfig::cap_usize(0), None);
     assert_eq!(LimitsConfig::cap_usize(1), Some(1));
     assert_eq!(LimitsConfig::cap_usize(80), Some(80));
@@ -452,14 +425,11 @@ fn per_tool_cap_uses_override_over_global() {
 }
 
 #[test]
-fn per_tool_cap_zero_override_means_uncapped() {
+fn per_tool_cap_zero_means_uncapped() {
     let mut limits = LimitsConfig::default();
     limits.per_tool.insert("read_file".to_string(), 0);
     assert_eq!(limits.per_tool_cap("read_file"), None);
-}
 
-#[test]
-fn per_tool_cap_zero_global_means_all_uncapped() {
     let limits = LimitsConfig {
         per_tool_batch: 0,
         ..LimitsConfig::default()
@@ -469,19 +439,29 @@ fn per_tool_cap_zero_global_means_all_uncapped() {
 }
 
 #[test]
-fn validate_approval_gated_per_tool_entry_does_not_panic() {
-    // The validate() call should warn (via log::warn!) but never panic.
-    // Verify the condition that triggers the warning: an approval-gated tool
-    // appearing in per_tool. The warning is observable in daemon.log at runtime.
+fn approval_gated_per_tool_entry_is_a_warning_diagnostic() {
     let mut limits = LimitsConfig::default();
     limits
         .per_tool
         .insert("run_terminal_command".to_string(), 5);
-    assert!(
-        limits.per_tool.contains_key("run_terminal_command"),
-        "precondition: entry must be present to trigger warning path"
+    let diagnostics = limits.diagnostics("config.toml");
+    assert_eq!(diagnostics.len(), 1, "one diagnostic: {diagnostics:?}");
+    assert_eq!(
+        diagnostics[0].path.to_string(),
+        "limits.per_tool.run_terminal_command"
     );
-    limits.validate(); // must not panic
+    assert!(
+        diagnostics[0]
+            .message
+            .contains("approval-gated and exempt from per-tool caps"),
+        "the message names the exemption: {diagnostics:?}"
+    );
+    assert!(
+        LimitsConfig::default()
+            .diagnostics("config.toml")
+            .is_empty(),
+        "a clean [limits] gives no diagnostics"
+    );
 }
 
 #[test]
@@ -503,15 +483,23 @@ fn compaction_config_defaults_and_validation() {
     assert_eq!(cfg.compaction.target_pct, 40);
     assert_eq!(cfg.compaction.emergency_pct, 85);
 
-    // An invalid pair (target_pct >= compact_at_pct) must warn and fall back
-    // to defaults for the pair so hysteresis is preserved.
-    let mut bad = Config::default();
-    bad.compaction.target_pct = 80;
-    bad.compaction.compact_at_pct = 60;
-    bad.validate_compaction();
+    // An invalid pair (target_pct >= compact_at_pct) must warn (as a
+    // diagnostic) and fall back to defaults so hysteresis is preserved.
+    let text = "[models.default]\nprovider = \"anthropic\"\nmodel = \"m\"\n\
+                [compaction]\ncompact_at_pct = 60\ntarget_pct = 80\n";
+    let check = check_config_text(std::path::Path::new("config.toml"), text);
     let d = CompactionConfig::default();
-    assert_eq!(bad.compaction.target_pct, d.target_pct);
-    assert_eq!(bad.compaction.compact_at_pct, d.compact_at_pct);
+    let corrected = check.config.expect("a compaction warning does not refuse");
+    assert_eq!(corrected.compaction.target_pct, d.target_pct);
+    assert_eq!(corrected.compaction.compact_at_pct, d.compact_at_pct);
+    assert!(
+        check
+            .diagnostics
+            .iter()
+            .any(|diag| diag.message.contains("hysteresis is lost")),
+        "the correction is reported: {:?}",
+        check.diagnostics
+    );
 }
 
 #[test]
@@ -792,23 +780,20 @@ fn sandbox_profile_table_parses_named_profiles() {
 }
 
 #[test]
-fn sandbox_validate_warns_and_never_panics() {
-    let sbx = SandboxConfig {
-        profile: std::collections::HashMap::from([(
-            "researcher".to_string(),
-            SandboxProfile {
-                network: "proxy".to_string(),
-                proxy_allow: Vec::new(),
-                proxy_deny: Vec::new(),
-                ..SandboxProfile::default()
-            },
-        )]),
-        ..SandboxConfig::default()
+fn sandbox_proxy_without_allow_is_a_warning_diagnostic() {
+    let profile = SandboxProfile {
+        network: "proxy".to_string(),
+        ..SandboxProfile::default()
     };
-    let prof = sbx.profile.get("researcher").unwrap();
-    assert_eq!(prof.network, "proxy");
-    assert!(prof.proxy_allow.is_empty());
-    sbx.validate(); // must not panic
+    let mut sbx = SandboxConfig::default();
+    sbx.profile.insert("researcher".to_string(), profile);
+    let diagnostics = sbx.diagnostics("config.toml");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("proxy_allow")),
+        "the proxy-without-allow warning is a diagnostic: {diagnostics:?}"
+    );
 }
 
 #[test]
@@ -931,7 +916,11 @@ fn old_tmux_backend_config_still_loads() {
     let old: Config = toml::from_str("[execution]\nbackend = \"tmux\"\n")
         .expect("an old tmux-backend config must still parse");
     assert_eq!(old.execution.backend, "tmux");
-    old.execution.validate();
+    assert_eq!(
+        old.execution.diagnostics("config.toml").len(),
+        1,
+        "the retired backend warns"
+    );
     let src = include_str!("../daemon/executor/mod.rs");
     assert!(
         !src.contains("execution.backend"),
@@ -949,12 +938,17 @@ fn execution_config_parses_from_toml() {
 }
 
 #[test]
-fn execution_validate_does_not_panic() {
+fn execution_diagnostics_do_not_panic() {
     for backend in ["tmux", "pty", "nonsense"] {
-        ExecutionConfig {
+        let diagnostics = ExecutionConfig {
             backend: backend.to_string(),
         }
-        .validate(); // must not panic
+        .diagnostics("config.toml");
+        assert_eq!(
+            diagnostics.is_empty(),
+            backend == "pty",
+            "{backend}: {diagnostics:?}"
+        );
     }
 }
 
@@ -1877,6 +1871,16 @@ fn tmux_session_warning_warns_on_some_and_stays_silent_on_none() {
     assert!(
         tmux_session_warning(&cfg).is_some(),
         "even an empty configured value warns — the line itself is the problem"
+    );
+
+    let diagnostics = cfg.diagnostics("config.toml");
+    assert_eq!(diagnostics.len(), 1, "the same warning as a diagnostic");
+    assert_eq!(diagnostics[0].path.to_string(), "daemon.tmux_session");
+    assert_eq!(diagnostics[0].severity, Severity::Warning);
+    assert!(
+        DaemonConfig::default()
+            .diagnostics("config.toml")
+            .is_empty()
     );
 }
 

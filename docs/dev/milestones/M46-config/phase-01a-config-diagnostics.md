@@ -1,11 +1,23 @@
 # Phase 01a — config-diagnostics: one report of every config problem
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-04
 **Depends on:** none
 **Estimated diff:** about +450 / −120 lines
 **Tags:** language=rust, kind=refactor, size=m
+
+## Status history
+
+### Update — 2026-12-05 07:40 (started)
+
+Work begun on the Spec. Task breakdown:
+
+1. Create `src/config/diagnostic.rs` with `Severity`, `KeyPath`, `Diagnostic`, `locate`, re-export from `mod.rs`; unit tests for the displays and `locate`.
+2. Convert the warning sources one file at a time (`types.rs`, `models.rs`, `mcp.rs`, `sandbox.rs`, `shells.rs`), keeping their pure text forms and dropping the log-only `validate()` methods; `cargo build` after each.
+3. Add `check_config_text` / `ConfigCheck` in `load.rs`: removed keys one diagnostic each (deserialization still runs), empty `[models]`, `validate_routes`, `validate_pricing`, `validate_compaction` + `validate_budget` (still correcting), plus every other warning source with `locate` on non-empty paths; rebuild `parse_config_text`, `Config::check_file` and `Config::load` on it.
+4. Move `src/daemon/startup.rs` onto the report: log warnings once at start, drop the five `validate()` calls and the `validate_hosts`/`validate_mcp` calls in `warn_host_problems`.
+5. Write the `check_*` tests in `load.rs`; run the four gates once on the final tree; run the acceptance greps; capture evidence.
 
 ## Goal
 
@@ -258,3 +270,51 @@ real `~/.daemoneye`.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-05 08:55 (evidence)
+
+The four gates, run once on the final tree (output captured mechanically to
+`/tmp/fmt.txt`, `/tmp/build.txt`, `/tmp/clippy.txt`, `/tmp/test.txt`):
+
+```
+cargo fmt --all -- --check
+fmt exit=0                      (no output: the tree is formatted)
+
+cargo build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.15s
+build exit=0
+
+cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.79s
+clippy exit=0
+
+cargo test
+test result: ok. 3520 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 147.38s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.60s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.56s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.02s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.91s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test exit=0
+```
+
+Acceptance greps (run once, on the final tree):
+
+```
+$ grep -n "log::warn" src/config/load.rs src/config/shells.rs src/config/types.rs src/config/sandbox.rs
+(no output — exit 1)
+
+$ grep -nE "\.validate\(\)|validate_hosts\(|validate_mcp\(" src/daemon/startup.rs
+(no output — exit 1)
+
+$ git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt
+(no output — neither allowlist changed)
+```
+

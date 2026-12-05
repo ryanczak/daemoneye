@@ -208,20 +208,27 @@ impl LimitsConfig {
         Self::cap_u32(raw)
     }
 
-    /// Emit warnings for configuration that is likely unintentional.
-    /// Call once at daemon startup after the config is loaded.
-    pub fn validate(&self) {
-        // These tools are approval-gated: per_tool entries for them are silently
-        // ignored at runtime, so surface the misconfiguration early. Shared with
-        // the runtime guard in `daemon::stream` — one list, so the warning can
-        // no longer disagree with the behaviour it describes.
-        for tool in crate::ai::tools::APPROVAL_GATED_TOOLS {
-            if self.per_tool.contains_key(*tool) {
-                log::warn!(
-                    "[limits] per_tool.{tool} is set but {tool} is approval-gated and \
-                     exempt from per-tool caps — this entry has no effect"
-                );
-            }
-        }
+    /// Every diagnostic for the `[limits] per_tool` check, in a stable order.
+    /// A `per_tool` entry for an approval-gated tool is silently ignored at
+    /// runtime, so surface the misconfiguration early — shared with the
+    /// runtime guard in `daemon::stream`, one list, so the warning can no
+    /// longer disagree with the behaviour it describes.
+    pub fn diagnostics(&self, file: &str) -> Vec<super::diagnostic::Diagnostic> {
+        use super::diagnostic::{Diagnostic, KeyPath, Severity};
+        crate::ai::tools::APPROVAL_GATED_TOOLS
+            .iter()
+            .filter(|tool| self.per_tool.contains_key(**tool))
+            .map(|tool| {
+                Diagnostic::new(
+                    Severity::Warning,
+                    KeyPath::new().key("limits").key("per_tool").key(tool),
+                    file,
+                    format!(
+                        "[limits] per_tool.{tool} is set but {tool} is approval-gated and \
+                         exempt from per-tool caps — this entry has no effect"
+                    ),
+                )
+            })
+            .collect()
     }
 }

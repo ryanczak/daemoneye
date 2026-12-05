@@ -21,19 +21,12 @@ use tasks::{
     spawn_session_counters_task, spawn_webhook_task,
 };
 
-/// The startup host warnings (M37 phase-06): each `[hosts.<name>]` problem
-/// the config validator finds, then each entry whose `ssh` names the daemon's
-/// own machine — that entry's `host:` is refused by the host gate. Beside
-/// them, each `[mcp.servers.<name>]` problem (M44 phase-02) is logged; a bad
-/// entry is skipped, never fatal.
+/// The startup host warnings (M37 phase-06): each entry whose `ssh` names the
+/// daemon's own machine — that entry's `host:` is refused by the host gate.
+/// (`validate_hosts` and `validate_mcp` problems now arrive in the startup
+/// config report; phase 01a's `check_config_text` carries them.)
 fn warn_host_problems(startup_config: &crate::config::Config) {
-    for warn in startup_config.validate_hosts() {
-        log::warn!("{warn}");
-    }
     for warn in startup_config.self_host_problems(&crate::daemon::utils::daemon_hostname()) {
-        log::warn!("{warn}");
-    }
-    for warn in startup_config.validate_mcp() {
         log::warn!("{warn}");
     }
 }
@@ -75,19 +68,18 @@ fn sweep_stale_var_run_artifacts() {
 /// the defaults (and the ghost foreground gate fails closed), except a file
 /// that still sets a key removed in 2.10.0.
 fn load_startup_config() -> Result<Config> {
-    match Config::load() {
+    match crate::config::Config::load() {
         Ok(cfg) => {
             crate::config::set_startup_error(Ok(()));
             Ok(cfg)
         }
-        Err(e)
-            if e.downcast_ref::<crate::config::RemovedKeysError>()
-                .is_some() =>
-        {
-            log::error!("{e:#}");
-            Err(e)
-        }
         Err(e) => {
+            if e.downcast_ref::<crate::config::RemovedKeysError>()
+                .is_some()
+            {
+                log::error!("{e:#}");
+                return Err(e);
+            }
             log::error!("Failed to load config, using defaults: {e:#}");
             crate::config::set_startup_error(Err(anyhow::anyhow!("{e:#}")));
             Ok(Config::default())
@@ -138,11 +130,6 @@ fn init_logging_and_stdio(log_file: &Option<PathBuf>) -> Result<()> {
 }
 
 fn validate_and_init_config(startup_config: &Config) -> Result<()> {
-    startup_config.limits.validate();
-    startup_config.sandbox.validate();
-    startup_config.execution.validate();
-    startup_config.chat.validate();
-    startup_config.daemon.validate();
     warn_host_problems(startup_config);
 
     for warn in crate::daemon::utils::retention_warnings(startup_config) {

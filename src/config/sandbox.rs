@@ -258,16 +258,26 @@ pub struct SandboxConfig {
 }
 
 impl SandboxConfig {
-    /// Emit warnings for sandbox configuration that would silently defeat the
-    /// sandbox. Call once at daemon startup after the config is loaded.
-    pub fn validate(&self) {
-        for w in self.warnings() {
-            log::warn!("{w}");
-        }
+    /// The diagnostic form of [`Self::warnings`]: one `Warning` per warning,
+    /// each under `sandbox.…` (and `sandbox.script_profile` when the message
+    /// names that key).
+    pub fn diagnostics(&self, file: &str) -> Vec<super::diagnostic::Diagnostic> {
+        use super::diagnostic::{Diagnostic, KeyPath, Severity};
+        self.warnings()
+            .into_iter()
+            .map(|message| {
+                let path = if message.contains("script_profile") {
+                    KeyPath::new().key("sandbox").key("script_profile")
+                } else {
+                    KeyPath::new().key("sandbox")
+                };
+                Diagnostic::new(Severity::Warning, path, file, message)
+            })
+            .collect()
     }
 
     /// Every warning about this `[sandbox]` section, in a stable order. Pure:
-    /// `validate()` is the caller that logs them.
+    /// the caller decides what to do with them.
     pub fn warnings(&self) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(name) = &self.script_profile
@@ -422,22 +432,30 @@ impl Default for ExecutionConfig {
 }
 
 impl ExecutionConfig {
-    /// Warn about the retired tmux backend and any unrecognised value. Never
-    /// panics and never returns a value.
-    pub fn validate(&self) {
+    /// Every diagnostic for the `[execution] backend` check, in a stable
+    /// order: the retired tmux backend, then an unrecognised value.
+    pub fn diagnostics(&self, file: &str) -> Vec<super::diagnostic::Diagnostic> {
+        use super::diagnostic::{Diagnostic, KeyPath, Severity};
         let normalised = self.backend.trim().to_ascii_lowercase();
-        if normalised == "tmux" {
-            log::warn!(
-                "[execution] backend = \"tmux\" was removed — commands run in PTY shells. \
-                 Delete the `backend` line or set it to \"pty\"."
-            );
+        let message = if normalised == "tmux" {
+            "[execution] backend = \"tmux\" was removed — commands run in PTY shells. \
+             Delete the `backend` line or set it to \"pty\"."
+                .to_string()
         } else if normalised != "pty" {
-            log::warn!(
+            format!(
                 "[execution] backend = {:?} is invalid — supported value is \"pty\". \
                  Falling back to the default, \"pty\".",
                 self.backend
-            );
-        }
+            )
+        } else {
+            return Vec::new();
+        };
+        vec![Diagnostic::new(
+            Severity::Warning,
+            KeyPath::new().key("execution").key("backend"),
+            file,
+            message,
+        )]
     }
 }
 

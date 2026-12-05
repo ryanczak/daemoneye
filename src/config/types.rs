@@ -132,20 +132,28 @@ impl ChatConfig {
         })
     }
 
-    /// Every warning about this `[chat]` section, in a stable order — the
-    /// same shape `WebhookConfig::warnings` gives its section.
-    pub fn warnings(&self) -> Vec<String> {
+    /// The diagnostic form of [`ChatConfig::warnings`] — one `Warning`
+    /// naming `chat.glyphs` when the dialect is unknown.
+    pub fn diagnostics(&self, file: &str) -> Vec<super::diagnostic::Diagnostic> {
+        use super::diagnostic::{Diagnostic, KeyPath, Severity};
         match self.glyph_set() {
             Ok(_) => Vec::new(),
-            Err(e) => vec![e],
+            Err(message) => vec![Diagnostic::new(
+                Severity::Warning,
+                KeyPath::new().key("chat").key("glyphs"),
+                file,
+                message,
+            )],
         }
     }
 
-    /// Warn about an unknown dialect at load, never fail the daemon.
-    pub fn validate(&self) {
-        for w in self.warnings() {
-            log::warn!("{w}");
-        }
+    /// Every warning about this `[chat]` section, in a stable order — the
+    /// same shape `WebhookConfig::warnings` gives its section.
+    pub fn warnings(&self) -> Vec<String> {
+        self.diagnostics("")
+            .into_iter()
+            .map(|d| d.message)
+            .collect()
     }
 }
 
@@ -492,11 +500,18 @@ pub struct DaemonConfig {
 }
 
 impl DaemonConfig {
-    /// Warn about the ignored tmux session setting. Never panics and never
-    /// returns a value; the pure [`tmux_session_warning`] carries the text.
-    pub fn validate(&self) {
-        if let Some(warning) = tmux_session_warning(self) {
-            log::warn!("{warning}");
+    /// The diagnostic form of [`tmux_session_warning`]: one `Warning` naming
+    /// `daemon.tmux_session` when the ignored key is set.
+    pub fn diagnostics(&self, file: &str) -> Vec<super::diagnostic::Diagnostic> {
+        use super::diagnostic::{Diagnostic, KeyPath, Severity};
+        match tmux_session_warning(self) {
+            None => Vec::new(),
+            Some(message) => vec![Diagnostic::new(
+                Severity::Warning,
+                KeyPath::new().key("daemon").key("tmux_session"),
+                file,
+                message,
+            )],
         }
     }
 }
@@ -731,6 +746,17 @@ mod chat_tests {
             err.contains("emoji") && err.contains("symbols") && err.contains("ascii"),
             "the error names all three dialects, got: {err}"
         );
+    }
+
+    #[test]
+    fn chat_diagnostics_report_an_unknown_glyph_set_as_a_warning() {
+        let bad: Config = toml::from_str("[chat]\nglyphs = \"fancy\"\n").unwrap();
+        let diagnostics = bad.chat.diagnostics("config.toml");
+        assert_eq!(diagnostics.len(), 1, "one warning: {diagnostics:?}");
+        assert_eq!(diagnostics[0].path.to_string(), "chat.glyphs");
+        assert!(diagnostics[0].message.contains("emoji"));
+        let ok: Config = toml::from_str("[chat]\nglyphs = \"emoji\"\n").unwrap();
+        assert!(ok.chat.diagnostics("config.toml").is_empty());
     }
 }
 

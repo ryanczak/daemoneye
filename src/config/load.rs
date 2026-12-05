@@ -127,23 +127,34 @@ impl std::fmt::Display for RemovedKeysError {
 
 impl std::error::Error for RemovedKeysError {}
 
-/// Parse `config.toml` text the way [`Config::load`] does: deserialize,
-/// run the validators, and hand back the `Config`. Shared by `load` and
-/// the `edit_file` config path, which validates an edited file in memory
-/// before prompting — the error carries the same `parsing <path>` context
-/// either way.
-pub fn parse_config_text(path: &std::path::Path, text: &str) -> anyhow::Result<Config> {
-    if let Ok(table) = text.parse::<toml::Table>() {
-        let mut removed: Vec<String> = Vec::new();
-        if table
-            .get("webhook")
-            .and_then(|w| w.get("severity_threshold"))
-            .is_some()
-        {
-            let configured = table["webhook"]["severity_threshold"]
-                .as_str()
-                .unwrap_or("");
-            removed.push(format!(
+/// The report of one config check: every diagnostic found, and the config
+/// when none of them is an `Error`.
+#[derive(Debug)]
+pub struct ConfigCheck {
+    pub diagnostics: Vec<Diagnostic>,
+    pub config: Option<Config>,
+}
+
+/// One diagnostic per key a removed in 2.10.0 or 2.17.0. The messages are
+/// today's migration texts; a key present in the parsed table is an `Error`
+/// with that key's path. Deserialization still runs afterwards, so any other
+/// error is reported too.
+fn removed_key_diagnostics(table: &toml::Table, path: &std::path::Path) -> Vec<Diagnostic> {
+    let file = path.display().to_string();
+    let mut out = Vec::new();
+    if table
+        .get("webhook")
+        .and_then(|w| w.get("severity_threshold"))
+        .is_some()
+    {
+        let configured = table["webhook"]["severity_threshold"]
+            .as_str()
+            .unwrap_or("");
+        out.push(Diagnostic::new(
+            Severity::Error,
+            KeyPath::new().key("webhook").key("severity_threshold"),
+            &file,
+            format!(
                 "[webhook] severity_threshold was removed in 2.10.0. Route webhook notices \
                  instead:\n\
                  \x20 [[notifications.route]]\n\
@@ -151,96 +162,404 @@ pub fn parse_config_text(path: &std::path::Path, text: &str) -> anyhow::Result<C
                  \x20 sources = [\"webhook\"]\n\
                  \x20 min_severity = \"{configured}\"\n\
                  Webhook alerts also route by default at warning and above."
-            ));
-        }
-        if table
-            .get("notifications")
-            .and_then(|n| n.get("on_alert"))
-            .is_some()
-        {
-            removed.push(
-                "[notifications] on_alert was removed in 2.10.0. Reproduce it with two routes \
-                 (put your command where the placeholder is):\n\
-                 \x20 [[notifications.route]]\n\
-                 \x20 sink = \"command\"\n\
-                 \x20 sources = [\"scheduler\", \"watchdog\"]\n\
-                 \x20 command = \"<your on_alert command>\"\n\
-                 \n\
-                 \x20 [[notifications.route]]\n\
-                 \x20 sink = \"command\"\n\
-                 \x20 sources = [\"webhook\"]\n\
-                 \x20 min_severity = \"warning\"\n\
-                 \x20 command = \"<your on_alert command>\""
-                    .to_string(),
-            );
-        }
-        if let Some(sandbox) = table.get("sandbox") {
-            // Docker-era keys removed in 2.17.0: they applied only to the
-            // docker runtime, which no longer exists. A config holding one
-            // refuses to load rather than silently ignoring it.
-            const RETIRED: &[&str] = &[
-                "runtime",
-                "image",
-                "proxy_image",
-                "workdir",
-                "run_as",
-                "docker_host",
-            ];
-            if let Some(fields) = sandbox.as_table() {
-                for key in RETIRED {
-                    if fields.contains_key(*key) {
-                        removed.push(format!(
-                            "[sandbox] {key} was removed in 2.17.0. It applied only to the \
-                             removed docker runtime; delete the line.{}",
-                            if *key == "runtime" {
-                                " An enabled sandbox always runs on sbx."
-                            } else {
-                                ""
-                            }
-                        ));
-                    }
-                }
-                if let Some(limits) = fields.get("limits").and_then(|l| l.as_table()) {
-                    for key in ["pids", "scratch"] {
-                        if limits.contains_key(key) {
-                            removed.push(format!(
-                                "[sandbox.limits] {key} was removed in 2.17.0. It applied only \
-                                 to the removed docker runtime; delete the line."
-                            ));
+            ),
+        ));
+    }
+    if table
+        .get("notifications")
+        .and_then(|n| n.get("on_alert"))
+        .is_some()
+    {
+        out.push(Diagnostic::new(
+            Severity::Error,
+            KeyPath::new().key("notifications").key("on_alert"),
+            &file,
+            "[notifications] on_alert was removed in 2.10.0. Reproduce it with two routes \
+             (put your command where the placeholder is):\n\
+             \x20 [[notifications.route]]\n\
+             \x20 sink = \"command\"\n\
+             \x20 sources = [\"scheduler\", \"watchdog\"]\n\
+             \x20 command = \"<your on_alert command>\"\n\
+             \n\
+             \x20 [[notifications.route]]\n\
+             \x20 sink = \"command\"\n\
+             \x20 sources = [\"webhook\"]\n\
+             \x20 min_severity = \"warning\"\n\
+             \x20 command = \"<your on_alert command>\""
+                .to_string(),
+        ));
+    }
+    if let Some(fields) = table.get("sandbox").and_then(|s| s.as_table()) {
+        // Docker-era keys removed in 2.17.0: they applied only to the
+        // docker runtime, which no longer exists. A config holding one
+        // refuses to load rather than silently ignoring it.
+        const RETIRED: &[&str] = &[
+            "runtime",
+            "image",
+            "proxy_image",
+            "workdir",
+            "run_as",
+            "docker_host",
+        ];
+        for key in RETIRED {
+            if fields.contains_key(*key) {
+                out.push(Diagnostic::new(
+                    Severity::Error,
+                    KeyPath::new().key("sandbox").key(key),
+                    &file,
+                    format!(
+                        "[sandbox] {key} was removed in 2.17.0. It applied only to the \
+                         removed docker runtime; delete the line.{}",
+                        if *key == "runtime" {
+                            " An enabled sandbox always runs on sbx."
+                        } else {
+                            ""
                         }
-                    }
-                }
-                if fields.contains_key("ghost_defaults") {
-                    removed.push(
-                        "[sandbox.ghost_defaults] was removed in 2.17.0. It applied only to \
-                         the removed docker runtime; delete the table."
-                            .to_string(),
-                    );
+                    ),
+                ));
+            }
+        }
+        if let Some(limits) = fields.get("limits").and_then(|l| l.as_table()) {
+            for key in ["pids", "scratch"] {
+                if limits.contains_key(key) {
+                    out.push(Diagnostic::new(
+                        Severity::Error,
+                        KeyPath::new().key("sandbox").key("limits").key(key),
+                        &file,
+                        format!(
+                            "[sandbox.limits] {key} was removed in 2.17.0. It applied only \
+                             to the removed docker runtime; delete the line."
+                        ),
+                    ));
                 }
             }
         }
-        if !removed.is_empty() {
-            return Err(anyhow::Error::new(RemovedKeysError(format!(
-                "{}: {}",
-                path.display(),
-                removed.join("\n\n")
-            ))));
+        if fields.contains_key("ghost_defaults") {
+            out.push(Diagnostic::new(
+                Severity::Error,
+                KeyPath::new().key("sandbox").key("ghost_defaults"),
+                &file,
+                "[sandbox.ghost_defaults] was removed in 2.17.0. It applied only to \
+                 the removed docker runtime; delete the table."
+                    .to_string(),
+            ));
         }
     }
-    let mut cfg: Config =
-        toml::from_str(text).with_context(|| format!("parsing {}", path.display()))?;
-    if cfg.models.is_empty() {
-        anyhow::bail!(
-            "{}: [models] is empty — define at least one model entry",
-            path.display()
+    out
+}
+
+/// Parse `config.toml` text and run every config-only check, collecting
+/// **every** problem — not the first. The `Config` is `Some` exactly when no
+/// diagnostic is an `Error`. Shared by `Config::load` and `check_file`; the
+/// `edit_file` config path joins in phase 01b.
+pub fn check_config_text(path: &std::path::Path, text: &str) -> ConfigCheck {
+    let file = path.display().to_string();
+    let mut diagnostics: Vec<Diagnostic> = Vec::new();
+
+    let table = text.parse::<toml::Table>().ok();
+    let removed = table
+        .as_ref()
+        .map(|t| removed_key_diagnostics(t, path))
+        .unwrap_or_default();
+
+    let deserialized: Option<Config> = match toml::from_str(text) {
+        Ok(cfg) => Some(cfg),
+        Err(err) => {
+            let message = err.message().to_string();
+            let location = err
+                .span()
+                .map(|span| super::diagnostic::line_col(text, span.start));
+            let mut diagnostic = Diagnostic::new(Severity::Error, KeyPath::new(), &file, message);
+            if let Some((line, col)) = location {
+                diagnostic = diagnostic.at(line, col);
+            }
+            diagnostics.push(diagnostic);
+            None
+        }
+    };
+
+    diagnostics.extend(removed);
+
+    let mut corrected = deserialized.clone();
+    if let Some(cfg) = &mut corrected {
+        if cfg.models.is_empty() {
+            diagnostics.push(Diagnostic::new(
+                Severity::Error,
+                KeyPath::new().key("models"),
+                &file,
+                "[models] is empty — define at least one model entry".to_string(),
+            ));
+        } else {
+            diagnostics.extend(pricing_diagnostics(cfg, &file, text));
+            diagnostics.extend(compaction_diagnostics(cfg, &file, text));
+            diagnostics.extend(budget_diagnostics(cfg, &file, text));
+        }
+        diagnostics.extend(host_diagnostics(cfg, &file, text));
+        diagnostics.extend(mcp_diagnostics(cfg, &file, text));
+        for d in cfg.sandbox.diagnostics(&file) {
+            diagnostics.push(at_path(d, text));
+        }
+        diagnostics.extend(limits_diagnostics(&cfg.limits, &file, text));
+        diagnostics.extend(
+            cfg.execution
+                .diagnostics(&file)
+                .into_iter()
+                .map(|d| at_path(d, text)),
         );
+        diagnostics.extend(
+            cfg.chat
+                .diagnostics(&file)
+                .into_iter()
+                .map(|d| at_path(d, text)),
+        );
+        diagnostics.extend(daemon_diagnostics(&cfg.daemon, &file, text));
+        diagnostics.extend(route_diagnostics(cfg, &file, text));
     }
-    cfg.validate_pricing();
-    cfg.validate_compaction();
-    cfg.validate_hosts();
-    cfg.validate_budget();
-    cfg.validate_routes()?;
-    Ok(cfg)
+
+    let has_error = diagnostics.iter().any(|d| d.severity == Severity::Error);
+    let config = if has_error { None } else { corrected };
+    ConfigCheck {
+        diagnostics,
+        config,
+    }
+}
+
+/// Every pricing diagnostic for the `[models.*]` entries that resolve no
+/// pricing (unknown model on a non-local provider) — one warning per model.
+fn pricing_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnostic> {
+    let mut names: Vec<&String> = cfg.models.keys().collect();
+    names.sort();
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let entry = &cfg.models[name];
+            if entry.provider == "ollama" || entry.provider == "lmstudio" {
+                return None;
+            }
+            if entry.pricing().is_some() {
+                return None;
+            }
+            let message = format!(
+                "[pricing] model '{name}' (provider='{}', model='{}') has no known pricing — \
+                 cost accounting will report $0 for this model. \
+                 Set input_cost_per_mtok / output_cost_per_mtok in config.toml to fix.",
+                entry.provider, entry.model
+            );
+            let mut diagnostic = Diagnostic::new(
+                Severity::Warning,
+                KeyPath::new().key("models").key(name),
+                file,
+                message,
+            );
+            if let Some((line, col)) =
+                super::diagnostic::locate(text, &KeyPath::new().key("models").key(name))
+            {
+                diagnostic = diagnostic.at(line, col);
+            }
+            Some(diagnostic)
+        })
+        .collect()
+}
+
+/// The compaction-hysteresis diagnostic. Corrects the pair in place (as the
+/// `validate_compaction` it replaces did) and reports the correction.
+fn compaction_diagnostics(cfg: &mut Config, file: &str, text: &str) -> Vec<Diagnostic> {
+    if cfg.compaction.target_pct < cfg.compaction.compact_at_pct {
+        return Vec::new();
+    }
+    let defaults = CompactionConfig::default();
+    let message = format!(
+        "[compaction] target_pct ({}) >= compact_at_pct ({}): hysteresis is lost. \
+         Falling back to defaults target_pct={}, compact_at_pct={}.",
+        cfg.compaction.target_pct,
+        cfg.compaction.compact_at_pct,
+        defaults.target_pct,
+        defaults.compact_at_pct,
+    );
+    cfg.compaction.target_pct = defaults.target_pct;
+    cfg.compaction.compact_at_pct = defaults.compact_at_pct;
+    let mut diagnostic = Diagnostic::new(
+        Severity::Warning,
+        KeyPath::new().key("compaction").key("target_pct"),
+        file,
+        message,
+    );
+    if let Some((line, col)) =
+        super::diagnostic::locate(text, &KeyPath::new().key("compaction").key("target_pct"))
+    {
+        diagnostic = diagnostic.at(line, col);
+    }
+    vec![diagnostic]
+}
+
+/// The negative-budget diagnostic. Corrects the value in place (as the
+/// `validate_budget` it replaced did) and reports the correction.
+fn budget_diagnostics(cfg: &mut Config, file: &str, text: &str) -> Vec<Diagnostic> {
+    if cfg.budget.max_cost_per_day >= 0.0 {
+        return Vec::new();
+    }
+    let message = format!(
+        "[budget] max_cost_per_day ({}) is negative — treated as 0 (no cap).",
+        cfg.budget.max_cost_per_day
+    );
+    cfg.budget.max_cost_per_day = 0.0;
+    let mut diagnostic = Diagnostic::new(
+        Severity::Warning,
+        KeyPath::new().key("budget").key("max_cost_per_day"),
+        file,
+        message,
+    );
+    if let Some((line, col)) =
+        super::diagnostic::locate(text, &KeyPath::new().key("budget").key("max_cost_per_day"))
+    {
+        diagnostic = diagnostic.at(line, col);
+    }
+    vec![diagnostic]
+}
+
+/// Every `[hosts.*]` diagnostic, one warning per bad entry.
+fn host_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnostic> {
+    let mut names: Vec<&String> = cfg.hosts.keys().collect();
+    names.sort();
+    let mut out = Vec::new();
+    for name in names {
+        let problems = Config::host_problems(&cfg.hosts[name], name);
+        for message in problems {
+            let path = KeyPath::new().key("hosts").key(name);
+            let mut diagnostic = Diagnostic::new(Severity::Warning, path.clone(), file, message);
+            if let Some((line, col)) = super::diagnostic::locate(text, &path) {
+                diagnostic = diagnostic.at(line, col);
+            }
+            out.push(diagnostic);
+        }
+    }
+    out
+}
+
+/// Every `[mcp.servers.*]` diagnostic, one warning per bad entry.
+fn mcp_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for (name, entry) in &cfg.mcp.servers {
+        for message in entry.problems(name) {
+            let path = KeyPath::new().key("mcp").key("servers").key(name);
+            let mut diagnostic = Diagnostic::new(Severity::Warning, path.clone(), file, message);
+            if let Some((line, col)) = super::diagnostic::locate(text, &path) {
+                diagnostic = diagnostic.at(line, col);
+            }
+            out.push(diagnostic);
+        }
+    }
+    out
+}
+
+/// Attach the located position of `d.path` in `text`, when the key is there.
+fn at_path(d: Diagnostic, text: &str) -> Diagnostic {
+    match super::diagnostic::locate(text, &d.path) {
+        Some((line, col)) => d.at(line, col),
+        None => d,
+    }
+}
+
+/// Every `[limits] per_tool` diagnostic for an approval-gated tool.
+fn limits_diagnostics(limits: &LimitsConfig, file: &str, text: &str) -> Vec<Diagnostic> {
+    limits
+        .diagnostics(file)
+        .into_iter()
+        .map(|d| at_path(d, text))
+        .collect()
+}
+
+/// The `[daemon] tmux_session` diagnostic, located in the file.
+fn daemon_diagnostics(daemon: &DaemonConfig, file: &str, text: &str) -> Vec<Diagnostic> {
+    daemon
+        .diagnostics(file)
+        .into_iter()
+        .map(|d| at_path(d, text))
+        .collect()
+}
+
+/// Every `[[notifications.route]]` diagnostic — today's `validate_routes`
+/// refusals, one `Error` per bad route. The message keeps today's wording
+/// (the 1-based route position).
+fn route_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for (i, route) in cfg.notifications.route.iter().enumerate() {
+        let name = format!("[[notifications.route]] #{}", i + 1);
+        let message = match route.sink {
+            crate::config::RouteSink::Command => {
+                let blank = route
+                    .command
+                    .as_deref()
+                    .map(|c| c.trim().is_empty())
+                    .unwrap_or(true);
+                if blank {
+                    Some(format!(
+                        "{name}: sink = \"command\" requires a non-empty command key"
+                    ))
+                } else {
+                    None
+                }
+            }
+            crate::config::RouteSink::History
+            | crate::config::RouteSink::ChatNotice
+            | crate::config::RouteSink::Analyze => {
+                if route.command.is_some() {
+                    Some(format!(
+                        "{name}: the command key only applies to sink = \"command\""
+                    ))
+                } else {
+                    None
+                }
+            }
+        };
+        let Some(message) = message else {
+            continue;
+        };
+        let path = KeyPath::new().key("notifications").key("route").index(i);
+        let mut diagnostic = Diagnostic::new(Severity::Error, path.clone(), file, message);
+        if let Some((line, col)) = super::diagnostic::locate(text, &path) {
+            diagnostic = diagnostic.at(line, col);
+        }
+        out.push(diagnostic);
+    }
+    out
+}
+
+/// Parse `config.toml` text the way [`Config::load`] does: run every
+/// config-only check, and hand back the `Config`. Shared by `load` and
+/// the `edit_file` config path, which validates an edited file in memory
+/// before prompting — the error carries the same `parsing <path>` context
+/// either way.
+pub fn parse_config_text(path: &std::path::Path, text: &str) -> anyhow::Result<Config> {
+    let check = check_config_text(path, text);
+    let removed_keys = check.diagnostics.iter().any(|d| {
+        d.severity == Severity::Error && !d.path.is_empty() && d.message.contains("was removed in")
+    });
+    if removed_keys {
+        let lines: Vec<String> = check
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.message.clone())
+            .collect();
+        return Err(anyhow::Error::new(RemovedKeysError(format!(
+            "{}: {}",
+            path.display(),
+            lines.join("\n\n")
+        ))));
+    }
+    let errors: Vec<&Diagnostic> = check
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    if !errors.is_empty() {
+        let lines: Vec<String> = errors.iter().map(|d| d.to_string()).collect();
+        anyhow::bail!("{}: {}", path.display(), lines.join("\n"));
+    }
+    check
+        .config
+        .ok_or_else(|| anyhow::anyhow!("parsing {}", path.display()))
 }
 
 impl Config {
@@ -293,62 +612,34 @@ impl Config {
         super::parse_config_text(&path, &text)
     }
 
-    /// A negative `budget.max_cost_per_day` is warned about and treated as
-    /// `0` (off). Called from `Config::load()`.
-    pub fn validate_budget(&mut self) {
-        if self.budget.max_cost_per_day < 0.0 {
-            log::warn!(
-                "[budget] max_cost_per_day ({}) is negative — treated as 0 (no cap).",
-                self.budget.max_cost_per_day
-            );
-            self.budget.max_cost_per_day = 0.0;
+    /// Check `~/.daemoneye/etc/config.toml` without refusing on a `Warning`.
+    /// A missing file is `Config::default()` with no diagnostics.
+    pub fn check_file() -> ConfigCheck {
+        let path = etc_dir().join("config.toml");
+        if !path.exists() {
+            return ConfigCheck {
+                diagnostics: Vec::new(),
+                config: Some(Config::default()),
+            };
+        }
+        match std::fs::read_to_string(&path) {
+            Ok(text) => check_config_text(&path, &text),
+            Err(e) => ConfigCheck {
+                diagnostics: vec![Diagnostic::new(
+                    Severity::Error,
+                    KeyPath::new(),
+                    &path.display().to_string(),
+                    format!("reading {}: {e}", path.display()),
+                )],
+                config: None,
+            },
         }
     }
 
-    /// Walk `[models.*]` at startup and log `warn!` for any model where
-    /// pricing cannot be resolved (unknown model on a non-local provider).
-    /// Called from `Config::load()` — emits at most one warning per model.
-    pub fn validate_pricing(&self) {
-        for (name, entry) in &self.models {
-            if entry.provider == "ollama" || entry.provider == "lmstudio" {
-                continue;
-            }
-            if entry.pricing().is_none() {
-                log::warn!(
-                    "[pricing] model '{}' (provider='{}', model='{}') has no known pricing — \
-                     cost accounting will report $0 for this model. \
-                     Set input_cost_per_mtok / output_cost_per_mtok in config.toml to fix.",
-                    name,
-                    entry.provider,
-                    entry.model
-                );
-            }
-        }
-    }
-
-    /// Validate compaction thresholds. Warns if `target_pct >= compact_at_pct`
-    /// (hysteresis would be lost) and falls back to defaults for the pair so the
-    /// compactor always frees a positive margin.
-    pub fn validate_compaction(&mut self) {
-        if self.compaction.target_pct >= self.compaction.compact_at_pct {
-            let defaults = CompactionConfig::default();
-            log::warn!(
-                "[compaction] target_pct ({}) >= compact_at_pct ({}): hysteresis is lost. \
-                 Falling back to defaults target_pct={}, compact_at_pct={}.",
-                self.compaction.target_pct,
-                self.compaction.compact_at_pct,
-                defaults.target_pct,
-                defaults.compact_at_pct,
-            );
-            self.compaction.target_pct = defaults.target_pct;
-            self.compaction.compact_at_pct = defaults.compact_at_pct;
-        }
-    }
-
-    /// Validate the `[[notifications.route]]` tables. Each error names the
-    /// route by its 1-based position. Called from `Config::load()` via
-    /// `parse_config_text` — an `Err` fails the load, so `reload` keeps the
-    /// running config.
+    /// The `[[notifications.route]]` tables: an `Err` per bad route, each
+    /// naming it by its 1-based position. An `Err` fails the load, so
+    /// `reload` keeps the running config. The diagnostic-producing form is
+    /// `route_diagnostics` in `check_config_text`.
     pub fn validate_routes(&self) -> Result<()> {
         for (i, route) in self.notifications.route.iter().enumerate() {
             let name = format!("[[notifications.route]] #{}", i + 1);
@@ -420,6 +711,190 @@ pub fn load_named_prompt(name: &str) -> PromptDef {
         return def;
     }
     PromptDef::builtin_minimal()
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::check_config_text;
+
+    fn check(text: &str) -> super::ConfigCheck {
+        check_config_text(std::path::Path::new("config.toml"), text)
+    }
+
+    fn base_model() -> &'static str {
+        "[models.default]\nprovider = \"anthropic\"\nmodel = \"claude-sonnet-4-6\"\n\
+         api_key = \"k\"\n"
+    }
+
+    #[test]
+    fn check_collects_every_problem() {
+        let text = base_model().to_string()
+            + "[models.ghost]\nprovider = \"openai\"\nmodel = \"no-such-model\"\n\
+             [sandbox]\nscript_profile = \"missing\"\n\
+             [[notifications.route]]\nsink = \"command\"\n";
+        let out = check(&text);
+        let warnings: Vec<_> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == super::Severity::Warning)
+            .collect();
+        let errors: Vec<_> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == super::Severity::Error)
+            .collect();
+        assert_eq!(
+            warnings.len(),
+            3,
+            "the base model, the unknown-pricing model and the dangling              script_profile warn: {:?}",
+            out.diagnostics
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|d| d.path.to_string() == "models.ghost"),
+            "the unknown-pricing warning names its model: {:?}",
+            warnings
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|d| d.path.to_string() == "sandbox.script_profile"),
+            "the dangling script_profile warning names its key: {:?}",
+            warnings
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|d| d.path.to_string() == "models.default"),
+            "the base model itself has no known pricing: {:?}",
+            warnings
+        );
+        assert_eq!(errors.len(), 1, "the command-less route is refused");
+        assert!(
+            errors[0]
+                .path
+                .to_string()
+                .starts_with("notifications.route["),
+            "the route error names its index: {:?}",
+            errors[0].path
+        );
+        assert!(out.config.is_none(), "an error means no config");
+    }
+
+    #[test]
+    fn check_parse_error_has_a_location() {
+        let text = "a = 1\nb = 2\nc = [\n";
+        let out = check(text);
+        assert!(out.config.is_none());
+        assert_eq!(out.diagnostics.len(), 1, "{:?}", out.diagnostics);
+        let d = &out.diagnostics[0];
+        assert_eq!(d.severity, super::Severity::Error);
+        assert_eq!(d.location, Some((3, 6)), "line 3, the byte offset of [");
+        assert!(d.path.is_empty(), "a syntax error has no key path");
+    }
+
+    #[test]
+    fn check_keeps_todays_severities() {
+        let warning = check(&format!(
+            "{}[models.oops]\nprovider = \"openai\"\nmodel = \"nope\"\n[hosts.bad]\nssh = \"\"\n",
+            base_model()
+        ));
+        assert_eq!(warning.diagnostics.len(), 3, "{:?}", warning.diagnostics);
+        assert!(
+            warning
+                .diagnostics
+                .iter()
+                .all(|d| d.severity == super::Severity::Warning)
+        );
+        assert!(warning.config.is_some(), "a warning still loads");
+
+        let error = check("[models]\n");
+        assert_eq!(error.diagnostics.len(), 1);
+        assert_eq!(error.diagnostics[0].severity, super::Severity::Error);
+        assert_eq!(error.diagnostics[0].path.to_string(), "models");
+        assert!(error.config.is_none(), "an error refuses the load");
+    }
+
+    #[test]
+    fn check_still_corrects_budget_and_compaction() {
+        let text = base_model().to_string()
+            + "[budget]\nmax_cost_per_day = -1.0\n\
+             [compaction]\ncompact_at_pct = 60\ntarget_pct = 80\n";
+        let out = check(&text);
+        let cfg = out.config.expect("corrections are warnings, not errors");
+        assert_eq!(cfg.budget.max_cost_per_day, 0.0);
+        let d = super::CompactionConfig::default();
+        assert_eq!(cfg.compaction.target_pct, d.target_pct);
+        assert_eq!(cfg.compaction.compact_at_pct, d.compact_at_pct);
+        for path in ["budget.max_cost_per_day", "compaction.target_pct"] {
+            let hit = out
+                .diagnostics
+                .iter()
+                .find(|diag| diag.path.to_string() == path);
+            assert!(hit.is_some(), "{path} is reported: {:?}", out.diagnostics);
+            assert_eq!(
+                hit.expect("checked above").severity,
+                super::Severity::Warning
+            );
+        }
+    }
+
+    #[test]
+    fn removed_keys_are_one_diagnostic_each_with_a_path() {
+        let text = base_model().to_string()
+            + "[webhook]\nseverity_threshold = \"warning\"\n\
+             [sandbox]\nruntime = \"docker\"\n";
+        let out = check(&text);
+        let removed: Vec<_> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.contains("was removed in"))
+            .collect();
+        assert_eq!(removed.len(), 2, "{:?}", out.diagnostics);
+        assert_eq!(
+            removed
+                .iter()
+                .map(|d| d.path.to_string())
+                .collect::<Vec<_>>(),
+            vec!["webhook.severity_threshold", "sandbox.runtime"]
+        );
+        for d in &removed {
+            assert_eq!(d.severity, super::Severity::Error);
+        }
+        let err = super::parse_config_text(std::path::Path::new("config.toml"), &text)
+            .expect_err("a removed key refuses the load");
+        assert!(
+            err.downcast_ref::<super::RemovedKeysError>().is_some(),
+            "still the typed removed-keys error: {err:#}"
+        );
+    }
+
+    #[test]
+    fn check_file_without_a_file_is_clean() {
+        let (_guard, home) = crate::test_home();
+        let out = super::Config::check_file();
+        assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+        assert!(out.config.is_some());
+        drop(home);
+    }
+
+    #[test]
+    fn check_locates_every_pathed_diagnostic() {
+        let text = base_model().to_string()
+            + "[sandbox]\nscript_profile = \"missing\"\n\
+             [hosts.bad]\nssh = \"\"\n[chat]\nglyphs = \"fancy\"\n";
+        let out = check(&text);
+        assert!(!out.diagnostics.is_empty());
+        for d in &out.diagnostics {
+            assert!(
+                d.location.is_some(),
+                "{} carries a location: {:?}",
+                d.path,
+                d.location
+            );
+        }
+    }
 }
 
 #[cfg(test)]
