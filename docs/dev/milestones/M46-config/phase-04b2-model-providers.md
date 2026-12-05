@@ -256,3 +256,81 @@ Work on phase 04b2 has begun. Task breakdown:
    and `README.md`.
 7. Run the acceptance-criteria greps and the four gates; write the
    `(replaced tests)` and `(evidence)` entries.
+
+### Update — 2026-12-05 21:20 (replaced tests)
+
+- `src/config/tests.rs::local_provider_pricing_is_zero`,
+  `local_provider_with_user_rates_uses_them`,
+  `local_provider_partial_rates_price_unset_buckets_at_zero`,
+  `provider_key_vars_cover_every_provider` and the `ModelEntry` fixtures in
+  `src/cost.rs` / `src/daemon/ghost/turn_helpers.rs` built entries with
+  `provider: String`. They now build it through
+  `crate::config::parse_provider`, which deserializes the bare word the same
+  way a config file does — the coverage is unchanged.
+- A test of an unknown provider word falling back to anthropic did not exist
+  by name; the behaviour it would have pinned is now refused, covered by
+  `model_provider_unknown_word_is_an_error`.
+- No other test was deleted or weakened. `provider_key_vars_cover_every_provider`
+  keeps its subject.
+
+### Update — 2026-12-05 21:25 (end-to-end verification)
+
+`cargo test --lib -- model_provider_`, run once:
+
+```
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 3585 filtered out; finished in 0.00s
+```
+
+Full gate set, run once on the final tree:
+
+```
+cargo fmt --all -- --check      → clean
+cargo build                     → Finished `dev` profile, zero warnings
+cargo clippy --all-targets --all-features -- -D warnings → clean
+cargo test                      →
+test result: ok. 3580 passed; 0 failed; 10 ignored; …  (lib)
+test result: ok. 19 passed; 0 failed; …              (doc_truth)
+test result: ok. 16 passed; 0 failed; …              (hygiene)
+test result: ok. 45 passed; 0 failed; 2 ignored; …   (integration)
+test result: ok. 14 passed; 0 failed; 1 ignored; …   (isolation)
+```
+
+Acceptance-criteria greps, run once:
+
+```
+$ grep -rnE 'provider == "|provider\.as_str\(\)' src --include=*.rs
+(no output — was 6 lines)
+
+$ grep -nE 'pub base_url|pub provider: String' src/config/models.rs
+35:    pub base_url: Option<String>,
+```
+
+That last hit is `CompatibleProvider.base_url` — the provider-table field the
+spec creates, not the deleted `ModelEntry.base_url`; `pub provider: String`
+is gone. The remaining flat `base_url` (grep 3), the config-reference row
+(count 0) and the `unwrap` count (0) are all clean. The only closed-file
+diff is `tests/hygiene_allowlist.txt`, one `fn` entry for
+`removed_key_diagnostics` (now 160 lines) because the per-model refusal
+joined the per-server and per-profile loops there.
+
+### Update — 2026-12-05 21:30 (complete)
+
+**Summary:** `ModelEntry.provider` is the `ModelProvider` enum
+(`Anthropic`, `Gemini`, `Openai/Ollama/Lmstudio(CompatibleProvider)`), with a
+hand-written Deserialize reading both the bare word and the one-key table
+form (mirroring `SandboxNetwork`'s visitor), a round-tripping Serialize,
+`name()`/`Display` printing the bare word, and a `Debug` impl that prints
+only the name. `ModelEntry.base_url` is deleted; `ModelEntry::base_url()`
+reads it from the compatible variants. The flat `base_url` key is refused by
+a per-model row in `key_changes.rs` (`RemovedKeysError` via `into_config`,
+`removed_key_covers` suppressing the serde copy). Consumers take
+`provider.name()`; the load.rs pricing skip and startup.rs key-prefix match
+are exhaustive on the enum. Fixtures, seeds and docs moved to the new shape.
+
+**Deviation:** none beyond the allowlist entry noted in the evidence above;
+`ModelProvider::parse` lives as `crate::config::parse_provider` (a
+`#[cfg(test)]` free function) because the enum's test module cannot be seen
+from `src/cost.rs` / `ghost/turn_helpers.rs` fixtures.
+
+**Verification:** all four gates pass; the greps above are quoted from the
+run; `git status` is clean at `ef06dc9b`.
