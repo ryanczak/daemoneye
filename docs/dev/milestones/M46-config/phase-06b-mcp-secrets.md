@@ -1,13 +1,17 @@
 # Phase 06b — mcp-secrets: `Secret` for the MCP http headers and bearer token
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-05
 **Depends on:** 06a (done)
 **Estimated diff:** about +250 / −80 lines
 **Tags:** language=rust, kind=feature, size=s
 
 ## Status history
+
+- 2026-12-05 — todo → in-progress (executor started; task breakdown in the Update Log).
+- 2026-12-05 — in-progress → review (executor complete, `7ef02371`).
+- 2026-12-05 — review → in-progress (bounced: [bug-06b-1](bugs/bug-06b-1.md): the `("bearer_token_env", "http = {")` case was deleted from `mcp_shape_old_keys_are_refused` without being named, so the reworded entry-level `REMOVED_ENTRY_KEYS` message is untested).
 
 ## Goal
 
@@ -142,6 +146,16 @@ the same way. Delete none and weaken none.
 
   Name any other file the compiler forces in the Update Log, with the
   reason.
+- **Bounce 1 ([bug-06b-1](bugs/bug-06b-1.md)).** Run each once on the
+  final tree. Each must print what it names.
+  - `grep -c '("bearer_token_env", "http = { bearer_token = { env")' src/config/mcp.rs`
+    prints `1` (today it prints `0`). The case is back in
+    `mcp_shape_old_keys_are_refused`, expecting the new form.
+  - `cargo test --lib -- mcp_shape_old_keys_are_refused` passes.
+  - `cargo test --lib -- mcp_secret_` still runs 5 tests, all passing.
+  - The only file this bounce changes is `src/config/mcp.rs`, plus this
+    doc. The Update Log names every test case the phase removed or
+    changed.
 - **Budget:** 1200 turns (`max_turns`); use them efficiently.
   - **First edit by turn 3:** add `Secret::env` and `env_name` to
     `src/config/secret.rs`.
@@ -518,3 +532,36 @@ kill: (-3363650): No such process
 **Commit:** 7ef02371d9a4a6bcb7f357d7ea95ff214e3923b9
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-05 (bounced, bug-06b-1)
+
+- **Verdict:** bounced, [bug-06b-1](bugs/bug-06b-1.md) (major).
+- **Gates (reviewer re-run):**
+  - fmt, build and clippy are clean.
+  - `cargo test` is green: lib `test result: ok. 3607 passed; 0 failed;
+    10 ignored`, mcp_client 29 passed, every other suite green.
+  - `cargo test --lib -- mcp_secret_` gives 5 passed.
+- **Held:**
+  - No secret value in `Debug`, `Serialize` or an error.
+    `src/mcp/http.rs` names the header or the variable, never a value.
+  - A literal serializes as `<secret:HEX>`. That is 06a's `Serialize`
+    for `Secret` (`src/config/secret.rs:168-176`), not a regression, so
+    `mcp_shape_serializes_as_it_parses` moving its header to the env
+    form is justified.
+  - An in-http `bearer_token_env` gives exactly one diagnostic in total,
+    not just one `Error`. The reviewer checked this with a temporary
+    `diagnostics.len() == 1` probe, and then reverted it.
+  - `literal_key_paths` lists only literal headers and tokens, sorted.
+  - The `emptybearer` removal is justified. `bearer_token = ""` is
+    covered by `mcp_secret_http_forms_parse`, and 06a refuses
+    `{ env = "" }` at parse.
+  - `src/config/tests.rs` holds only the new removal test, which is
+    acceptable.
+  - The allowlists, README.md and CLAUDE.md are unchanged. No stray
+    daemons were left.
+- **Bounced for:** the unnamed deletion of the
+  `("bearer_token_env", "http = {")` case. See the bug.
+- **Observation (not a bug):**
+  `assets/memory/knowledge/config-reference.md:65,77` still describe
+  `bearer_token_env`. That file is outside this phase's closed list,
+  and phase 07b (config-reference-gen) regenerates it.
