@@ -497,6 +497,7 @@ mod tests {
             ("cwd", "stdio = {"),
             ("url", "http = {"),
             ("headers", "http = {"),
+            ("bearer_token_env", "http = { bearer_token = { env"),
         ] {
             let toml = format!("[mcp.servers.x]\n{key} = \"v\"\nstdio = {{ command = \"a\" }}\n");
             let check =

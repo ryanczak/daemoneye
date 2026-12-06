@@ -1,7 +1,7 @@
 # Bug 1 on phase-06b: a removed-key test case was deleted, and the new entry-level message is untested
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-05)
 **Filed:** 2026-12-05
 
 ## What's wrong

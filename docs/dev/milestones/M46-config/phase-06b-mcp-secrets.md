@@ -1,7 +1,7 @@
 # Phase 06b — mcp-secrets: `Secret` for the MCP http headers and bearer token
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 06a (done)
 **Estimated diff:** about +250 / −80 lines
@@ -12,6 +12,7 @@
 - 2026-12-05 — todo → in-progress (executor started; task breakdown in the Update Log).
 - 2026-12-05 — in-progress → review (executor complete, `7ef02371`).
 - 2026-12-05 — review → in-progress (bounced: [bug-06b-1](bugs/bug-06b-1.md): the `("bearer_token_env", "http = {")` case was deleted from `mcp_shape_old_keys_are_refused` without being named, so the reworded entry-level `REMOVED_ENTRY_KEYS` message is untested).
+- 2026-12-05 — in-progress → done (architect takeover of the bounce; bug-06b-1 fixed).
 
 ## Goal
 
@@ -565,3 +566,30 @@ kill: (-3363650): No such process
   `assets/memory/knowledge/config-reference.md:65,77` still describe
   `bearer_token_env`. That file is outside this phase's closed list,
   and phase 07b (config-reference-gen) regenerates it.
+
+### Update — 2026-12-05 (escalation)
+
+The bounce for bug-06b-1 is a one-line restore. The architect took it
+over rather than re-dispatching: one assist, lever `takeover`.
+
+### Update — 2026-12-05 (review: takeover, done)
+
+- **Fixed bug-06b-1:** `mcp_shape_old_keys_are_refused` covers a
+  top-level `bearer_token_env` again. It expects the new form
+  `http = { bearer_token = { env`, so the reworded `REMOVED_ENTRY_KEYS`
+  message is tested.
+- **The reviewer's observation:** `assets/memory/knowledge/config-reference.md`
+  still described `bearer_token_env`. The milestone README requires
+  every phase that renames a key to update this file until 07b, so the
+  takeover updates the `http` row and the prose to `bearer_token` and
+  its three secret forms.
+- **Bounce 1 grep:**
+  `grep -c '("bearer_token_env", "http = { bearer_token = { env")' src/config/mcp.rs`
+  prints `1`.
+- **Gates:**
+  - fmt, build and clippy `-D warnings` are clean.
+  - `cargo test`: lib `test result: ok. 3607 passed; 0 failed;
+    10 ignored`; mcp_client `29 passed`; integration `45 passed;
+    2 ignored`; isolation `14 passed; 1 ignored`; doc_truth `19 passed`;
+    every other suite `ok`.
+- **No stray daemons:** `pgrep` printed nothing.

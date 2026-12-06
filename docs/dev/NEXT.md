@@ -10,10 +10,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 06b, mcp-secrets
-([`phase-06b-mcp-secrets.md`](milestones/M46-config/phase-06b-mcp-secrets.md)),
-todo. It moves the MCP http headers and bearer token onto `Secret`, and
-removes `bearer_token_env`.
+**Active phase:** 07a1, config-schema
+([`phase-07a1-config-schema.md`](milestones/M46-config/phase-07a1-config-schema.md)),
+todo. It derives `schemars::JsonSchema` on every config type and adds
+`config::config_schema()`. Phase 07a is split: 07a2 (schema-reload)
+adds `x-reload`/`x-secret` and drives the reload from them.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -21,6 +22,10 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+Phase 06b, mcp-secrets, is done (bounced once on bug-06b-1, a deleted
+test case, and fixed by architect takeover): the MCP http `headers` and
+`bearer_token` are `Secret` values, and `bearer_token_env` is removed
+([`phase-06b-mcp-secrets.md`](milestones/M46-config/phase-06b-mcp-secrets.md)).
 Phase 06a, secret-type, is done (approved first try): `Secret` (a
 literal, `{ env }` or `{ file }`; never printed) for `api_key` and
 `webhook.secret`, with a warning for a literal in a readable file
