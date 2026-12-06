@@ -79,7 +79,18 @@ pub fn default_pid_path() -> PathBuf {
     var_run_dir().join("daemoneye.pid")
 }
 
-/// Directory where user prompt TOML files are stored: `~/.daemoneye/etc/prompts/`.
+/// `~/.daemoneye/etc/config.toml` — the user's configuration file.
+pub fn config_path() -> PathBuf {
+    etc_dir().join("config.toml")
+}
+
+/// `~/.daemoneye/etc/config.schema.json` — the JSON schema editors use to
+/// complete and validate `config.toml` keys.
+pub fn config_schema_path() -> PathBuf {
+    etc_dir().join("config.schema.json")
+}
+
+/// `~/.daemoneye/etc/prompts/` — user prompt TOML files.
 pub fn prompts_dir() -> PathBuf {
     etc_dir().join("prompts")
 }

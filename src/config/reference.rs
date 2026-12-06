@@ -25,9 +25,11 @@ const PREAMBLE: &str = "\
 # Config Reference
 
 Every key `~/.daemoneye/etc/config.toml` can hold, with its type, range,
-default, and when a change takes effect. The seeded template
-(`assets/etc/config.toml`) shows the same keys as commented examples; where a
-commented example and the default differ, the default here wins.
+default, and when a change takes effect. An editor with a TOML schema
+extension (Taplo) completes and validates those keys live: the seeded
+starter's first line points at the copy seeded beside it,
+`~/.daemoneye/etc/config.schema.json`, which is the same schema this
+reference is generated from.
 
 This file is generated from the config schema by `config_reference()` in
 `src/config/reference.rs` — do not edit it by hand. Edit the schema's source

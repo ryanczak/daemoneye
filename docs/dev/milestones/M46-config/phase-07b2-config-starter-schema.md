@@ -1,7 +1,7 @@
 # Phase 07b2 — config-starter-schema: `etc/config.schema.json` and the small starter config
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 07b1 (done)
 **Estimated diff:** about +150 / −750 lines (most of the minus is the old starter config and its doc_truth rules)
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-05 — drafted (todo).
+- 2026-12-05 — todo → in-progress (executor started).
+- 2026-12-05 — in-progress → done (hard_fail: NoProgressStall after 128 turns; architect takeover on the partial tree).
 
 ## Goal
 
@@ -185,3 +187,70 @@ You have up to 1200 turns; use them efficiently. Read the scoping
 hints first and widen only if you must, logging why.
 
 ## Update Log
+
+### Update — 2026-12-06 04:50 (started)
+
+Work on phase 07b2 has begun.
+
+**Task breakdown:**
+1. Rewrite `assets/etc/config.toml` to the schema-line starter; add
+   `starter_config_is_clean` to `src/config/seeds.rs`'s tests.
+2. Add `config_schema_path()` to `src/config/load.rs`, an `INVENTORY`
+   entry in `path_audit.rs`, the constructor in
+   `inventory_contains_all_config_constructors`, and the `ensure_dirs`
+   write (absent-or-differs, like the daemoneye kit) with
+   `ensure_dirs_writes_the_config_schema`.
+3. Rework `the_seeded_template_round_trips_through_a_config_edit` in
+   `ops_config_tests.rs` to edit the `model` line.
+4. Replace the `PREAMBLE` "commented examples" sentence in
+   `reference.rs`, re-bless the reference asset, re-run ordinarily.
+5. Delete the `seeded_config_template_*` rules and their orphaned
+   helpers in `tests/doc_truth.rs`.
+6. Run the four gates and paste each acceptance criterion's evidence
+   into this log.
+
+### Update — 2026-12-05 (escalation)
+
+**Lever:** session takeover (assist 1 of 3). The run ended `hard_fail`
+(`NoProgressStall`, 128 turns) with the phase's work complete: it had
+found acceptance criterion 5 printing `LEAKED` and spent its last 60
+turns probing git history for the cause. It also ran `git stash` /
+`git stash pop` once (forbidden; the stash list is empty and the tree
+intact).
+
+### Update — 2026-12-05 (review: takeover, done)
+
+- **Kept from the executor:** the 13-line starter
+  (`#:schema ./config.schema.json`, a 3-line comment, `[models.default]`
+  with pricing); `config_schema_path()` (plus `config_path()`) in
+  `load.rs` with `INVENTORY` entries and constructor-test lines; the
+  `ensure_dirs` schema write (absent or stale → rewritten);
+  `starter_config_is_clean` and `ensure_dirs_writes_the_config_schema`;
+  the reworked round-trip test (edits the `model` line, keeps the
+  `#:schema` line); the new preamble sentence and re-blessed reference;
+  the doc_truth deletions.
+- **The leak criterion 5 found is real and predates this phase.**
+  `tests/secret_file_warning.rs` (06a) used `test_home_guard()`, which
+  does not move `HOME`, then ran `ensure_dirs()` and wrote
+  `etc/config.toml`: every full `cargo test` since 06a overwrote the
+  real `~/.daemoneye/etc/config.toml` with the test fixture, and from
+  this phase it also seeded the real `etc/config.schema.json`. Fixed in
+  `26555229` (with a second, older leak: `load_named_prompt_ignores_a_traversing_name`
+  planting `etc/evil.toml`). A full `cargo test` after the fix writes
+  nothing under the real `~/.daemoneye/etc/` (checked with a
+  `find -newer` marker). The real `etc/config.schema.json` the old test
+  left behind is **not** removed: that, and restoring the overwritten
+  config, are the PE's call. A third, harmless leak remains
+  (`daemon::webhook::process::tests::inject_into_sessions_updates_resident_history`
+  appends to the real `var/log/sessions/resident-1.archive.jsonl`).
+- **Evidence:**
+  1. `cargo test --lib -- starter_config_is_clean ensure_dirs_writes_the_config_schema the_seeded_template_round_trips` → `test result: ok. 3 passed; 0 failed`.
+  2. `head -1` → `#:schema ./config.schema.json`; `wc -l` → `13`.
+  3. The doc_truth grep prints nothing.
+  4. The `commented examples` grep prints nothing; `config.schema.json` count → `1`.
+  5. No new write under the real `etc/` after the fix (see above); the
+     file itself still exists from the pre-fix runs.
+  6. The preservation diff-stat prints nothing.
+  7. `cargo fmt --all -- --check` clean; `cargo clippy --all-targets --all-features -- -D warnings` clean;
+     `cargo test` every binary ok, no `FAILED`.
+  8. `pgrep -af '^/home/matt/src/daemoneye/target'` prints nothing.

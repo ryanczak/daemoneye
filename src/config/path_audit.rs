@@ -49,6 +49,11 @@ pub static INVENTORY: &[InventoryEntry] = &[
         source: "config::seeds (seeded from assets/etc/config.toml)",
     },
     InventoryEntry {
+        path: "etc/config.schema.json",
+        status: PathStatus::Current,
+        source: "config::config_schema_path() (written by config::seeds)",
+    },
+    InventoryEntry {
         path: "etc/prompts/sre.toml",
         status: PathStatus::Current,
         source: "config::seeds (seeded from assets/prompts/sre.toml)",
@@ -643,6 +648,8 @@ mod tests {
             crate::config::runbooks_dir,
             crate::config::shells_dir,
             crate::config::shell_logs_dir,
+            crate::config::config_path,
+            crate::config::config_schema_path,
             Config::schedules_path,
         ];
 

@@ -10,12 +10,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 07b2, config-starter-schema
-([`phase-07b2-config-starter-schema.md`](milestones/M46-config/phase-07b2-config-starter-schema.md)),
-todo. It
-writes `etc/config.schema.json`, puts the `#:schema` line on the starter
-config and shrinks `assets/etc/config.toml` to a `[models.default]`
-block, replacing doc_truth's `seeded_config_template_*` rules.
+**Active phase:** 08a, config-cli-read, not yet drafted. **Loop
+stopped (blocker) 2026-12-05:** a test since 06a overwrote the real
+`~/.daemoneye/etc/config.toml` on every full `cargo test` (fixed in
+`26555229`); restoring it is the PE's call.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -23,6 +21,10 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+Phase 07b2, config-starter-schema, is done (hard_fail on a read-only
+stall, architect takeover): `ensure_dirs` writes the daemon-owned
+`etc/config.schema.json`, and the starter config is 13 lines, opening
+with `#:schema ./config.schema.json`.
 Phase 07b1, config-reference-gen, is done (hard_fail on a read-only
 stall, and the architect took it over on the partial tree):
 `config::config_reference()` renders `config-reference.md` from the

@@ -3,6 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use super::load::*;
+use super::schema::config_schema;
 use super::types::Config;
 
 /// Best-effort: set `path` to `mode`. Logs and continues on failure so an
@@ -68,6 +69,24 @@ impl Config {
         let cfg_path = etc_dir().join("config.toml");
         if !cfg_path.exists() {
             std::fs::write(&cfg_path, include_str!("../../assets/etc/config.toml"))?;
+        }
+
+        // The schema file is daemon-owned and derived: a user edit is
+        // overwritten, and an upgraded binary refreshes it at its next
+        // start.
+        let schema_path = config_schema_path();
+        let schema = serde_json::to_string_pretty(config_schema())? + "\n";
+        let seeded_schema = std::fs::read_to_string(&schema_path).unwrap_or_default();
+        if seeded_schema != schema {
+            if !schema_path.exists() {
+                log::info!("seeding the config schema at {}", schema_path.display());
+            } else {
+                log::info!(
+                    "restoring the daemon-owned config schema at {}",
+                    schema_path.display()
+                );
+            }
+            std::fs::write(&schema_path, schema)?;
         }
 
         // Write the built-in SRE prompt if it doesn't already exist.
@@ -284,8 +303,88 @@ const AGENT_SYSADMIN: &str = include_str!("../../assets/agents/sysadmin/config.t
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Severity;
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
+
+    /// The starter config's first line is the editor schema pointer, it
+    /// parses with no diagnostic at all, and it carries only the
+    /// `[models.default]` block.
+    #[test]
+    fn starter_config_is_clean() {
+        let starter = include_str!("../../assets/etc/config.toml");
+        assert_eq!(
+            starter.lines().next(),
+            Some("#:schema ./config.schema.json"),
+            "the first line must be the editor's schema pointer"
+        );
+
+        let check = crate::config::check_config_text(Path::new("config.toml"), starter);
+        let errors: Vec<_> = check
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        let warnings: Vec<_> = check
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Warning)
+            .collect();
+        assert!(errors.is_empty(), "errors: {errors:#?}");
+        assert!(warnings.is_empty(), "warnings: {warnings:#?}");
+
+        let cfg = check.config.expect("a clean starter parses to a Config");
+        assert_eq!(
+            cfg.models.len(),
+            1,
+            "the starter configures exactly one model: {:?}",
+            cfg.models
+        );
+        assert!(
+            cfg.models.contains_key("default"),
+            "the model table is named `default`: {:?}",
+            cfg.models
+        );
+    }
+
+    /// `ensure_dirs` writes `etc/config.schema.json` when absent or stale,
+    /// restores it after an overwrite, and never touches `etc/config.toml`.
+    #[test]
+    fn ensure_dirs_writes_the_config_schema() {
+        let (guard, dir) = crate::test_home();
+        let _keep = (guard, dir);
+        let schema_path = crate::config::config_schema_path();
+        let config_path = crate::config::config_dir().join("etc/config.toml");
+
+        assert!(
+            schema_path.exists(),
+            "test_home() ran ensure_dirs, which seeds the schema"
+        );
+        let seeded = std::fs::read_to_string(&schema_path).expect("read the seeded schema");
+        let expected = serde_json::to_string_pretty(crate::config::config_schema())
+            .expect("schema renders")
+            + "\n";
+        assert_eq!(
+            seeded, expected,
+            "the seeded schema is config_schema(), pretty-printed"
+        );
+
+        let config_before = std::fs::read_to_string(&config_path).expect("read the seeded config");
+
+        std::fs::write(&schema_path, "{}").expect("clobber the schema");
+        crate::config::Config::ensure_dirs().expect("ensure_dirs restores the schema");
+        let restored = std::fs::read_to_string(&schema_path).expect("read the restored schema");
+        assert_eq!(
+            restored, expected,
+            "a user edit to the daemon-owned schema is overwritten"
+        );
+
+        assert_eq!(
+            std::fs::read_to_string(&config_path).expect("read the config again"),
+            config_before,
+            "the user's config.toml is byte-for-byte unchanged"
+        );
+    }
 
     /// `config-reference` seeds like the other knowledge memories and is
     /// rewritten by `--overwrite-memory`: `ensure_dirs` writes it when it is

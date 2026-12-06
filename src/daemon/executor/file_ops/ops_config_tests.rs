@@ -973,23 +973,23 @@ async fn the_seeded_template_round_trips_through_a_config_edit() {
     let read = super::super::read::run_read_file(
         crate::shell::registry(),
         cfg.to_str().unwrap(),
-        Some(200),
-        Some(60),
+        None,
+        None,
         None,
         None,
     )
     .await
-    .unwrap_or_else(|e| panic!("the seeded template's limits page is readable: {e}"));
+    .unwrap_or_else(|e| panic!("the seeded starter config is readable: {e}"));
     let ToolCallOutcome::Result(read_text) = read else {
         panic!("expected a Result outcome")
     };
-    let limits_line = read_text
+    let model_line = read_text
         .lines()
-        .find(|l| l.contains("total_tool_calls_per_turn"))
+        .find(|l| l.contains("claude-sonnet-4-6"))
         .unwrap_or("(absent)");
     assert!(
-        limits_line.contains("= 0") && limits_line.contains("max total"),
-        "the seeded template's [limits] block came back: {limits_line:?} in {read_text:?}"
+        model_line.contains("model") && model_line.contains("\"claude-sonnet-4-6\""),
+        "the starter's [models.default] block came back: {model_line:?} in {read_text:?}"
     );
 
     let (mut sink_tx, mut sink_rx, _prompts) = auto_approve_channel().await.unwrap();
@@ -1000,11 +1000,8 @@ async fn the_seeded_template_round_trips_through_a_config_edit() {
             id: "t20a-template",
             path: cfg.to_str().unwrap(),
             operation: "edit",
-            old_string: Some("# [limits]\n# per_tool_batch            = 100    # max consecutive"),
-            new_string: Some(
-                "[limits]\ntotal_tool_calls_per_turn = 42\n\n\
-                 # [limits]\n# per_tool_batch            = 100    # max consecutive",
-            ),
+            old_string: Some("model    = \"claude-sonnet-4-6\""),
+            new_string: Some("model    = \"claude-opus-4-6\""),
             content: None,
             dest_path: None,
             host: None,
@@ -1028,17 +1025,27 @@ async fn the_seeded_template_round_trips_through_a_config_edit() {
     );
     let after = std::fs::read_to_string(&cfg).unwrap();
     assert!(
-        after.contains("total_tool_calls_per_turn = 42\n"),
-        "the [limits] key landed uncommented: {}",
+        after.starts_with("#:schema ./config.schema.json"),
+        "the edited file keeps its editor schema pointer: {:?}",
+        after.lines().next()
+    );
+    assert!(
+        after.contains("model    = \"claude-opus-4-6\""),
+        "the model key landed edited: {}",
         after
             .lines()
-            .find(|l| l.starts_with("total_tool_"))
+            .find(|l| l.starts_with("model"))
             .unwrap_or("(absent)")
     );
     let parsed = crate::config::parse_config_text(&cfg, &after)
         .unwrap_or_else(|e| panic!("the edited template must parse: {e}"));
     assert_eq!(
-        parsed.limits.total_tool_calls_per_turn, 42,
+        parsed
+            .models
+            .get("default")
+            .map(|m| m.model.as_str())
+            .unwrap_or("(no default model)"),
+        "claude-opus-4-6",
         "the running config would pick the value up"
     );
 }
