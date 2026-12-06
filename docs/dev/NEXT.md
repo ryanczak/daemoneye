@@ -10,7 +10,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 08b, config-cli-edit, not yet drafted.
+**Active phase:** 08b1, config-edit-core
+([`phase-08b1-config-edit-core.md`](milestones/M46-config/phase-08b1-config-edit-core.md)),
+todo: the one edit core (`toml_edit` candidate, check, masked diff,
+atomic write). 08b is split: `config get/set/unset` is 08b2.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;

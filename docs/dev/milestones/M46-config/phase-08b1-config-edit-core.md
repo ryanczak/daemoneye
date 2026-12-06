@@ -1,0 +1,231 @@
+# Phase 08b1 — config-edit-core: the one edit path for config.toml
+
+**Milestone:** M46 — Configuration management
+**Status:** todo
+**Drafted:** 2026-12-06
+**Depends on:** 08a2 (done)
+**Estimated diff:** about +650 lines
+**Tags:** language=rust, kind=feature, size=m
+
+## Status history
+
+- 2026-12-06 — drafted (todo).
+
+## Goal
+
+Design § 3.5 names one edit core in `src/config/`. The CLI's
+`config set/unset` (08b2) and the AI tools (08c) both go through it, so
+the two cannot drift apart. Given a key and a value (or an unset), the
+core:
+1. builds the candidate text with `toml_edit`, keeping comments and
+   order;
+2. checks it with `check_config_text`, and refuses on any `Error`;
+3. renders the diff, with secrets masked;
+4. writes the file atomically.
+
+The caller reloads afterwards: the CLI through `Request::Reload`, the
+daemon tools through the handle. This phase is the core and its unit
+tests only. It adds no CLI and no tool.
+
+## Architecture references
+
+- `docs/design/m46-config.md` § 3.5 (the edit core), § 3.3 (secrets)
+  and § 3.6 ("Secrets never pass through the model").
+- 08a1/08a2:
+  - `src/config/explain.rs`: `explain()` validates a key, and
+    `key_segments()` parses one into `(name, index)` pairs (quoted
+    names, `[n]`);
+  - `src/config/show.rs`: how a secret path is matched against
+    `schema::secret_paths()` (`*` is any one segment, and an array
+    element is a `*` segment).
+- `src/config/load.rs`: `check_config_text(path, text)`.
+- `src/config/schema.rs`: `reload_class(dotted)`.
+
+## Current state (what you cannot cheaply derive)
+
+- **`toml_edit` 0.25 is already a dependency** (added with this
+  draft). It shares `toml_parser` and `toml_datetime` with `toml` 1.2.
+  Do not touch `Cargo.toml` or `Cargo.lock`.
+- **`toml_edit` 0.25 API, the parts this phase needs:**
+  - `text.parse::<toml_edit::DocumentMut>()` parses a document;
+    `doc.to_string()` writes it back unchanged apart from your edits.
+  - `doc.as_table_mut()` is the root `Table`. `Table::get_mut(key)`
+    returns `Option<&mut Item>`, and `Table::insert(key, item)` inserts
+    one. `Table::remove(key)` removes one.
+  - An `Item` is `None`, `Value(Value)`, `Table(Table)` or
+    `ArrayOfTables(ArrayOfTables)`. `item.as_table_like_mut()` covers a
+    standard table and an inline table alike.
+  - `Table::new()` with `set_implicit(true)` makes a parent table whose
+    header is not written. So inserting `hosts.web01.ssh` into a file
+    with no `[hosts]` writes only `[hosts.web01]`.
+  - `ArrayOfTables::get_mut(i)` and `remove(i)`, and
+    `Array::get_mut(i)` for an inline array.
+  - `"9500".parse::<toml_edit::Value>()` parses one TOML value.
+    `toml_edit::Value::from("text")` makes a string.
+  - `value.decor()` and `decor_mut()` hold the whitespace and comment
+    around a value. Copy the old value's decor onto the new one, so a
+    trailing `# comment` survives a set.
+- **`similar` is already a dependency.** Use
+  `similar::TextDiff::from_lines(old, new).unified_diff()` for the
+  diff. `src/cli/diff.rs` is the CLI's colouring of a diff and is in a
+  higher layer: do not import it from `config` (`tests/layering.rs`).
+- **No `HOME` here.** Every function takes its path as an argument.
+  Unit tests write only under a `tempfile::tempdir()`, never under
+  `config_dir()`.
+
+## Required behaviour
+
+New file `src/config/edit.rs`, exported from `config`.
+
+1. **`Edit`.**
+   - `Set { key, value }` and `Unset { key }`. `key` is a config key in
+     `explain`'s syntax.
+   - `value` is the text the user typed:
+     - parsed as a TOML value (`9500`, `true`, `"x"`, `["a"]`,
+       `{ env = "X" }`);
+     - when it does not parse, taken as a plain string. So `sre`, `1h`
+       and `5MiB` need no quotes.
+2. **`plan_edit(path, current_text, &Edit) -> Result<EditPlan, EditError>`.**
+   - `EditPlan` carries:
+     - `candidate` (the new text);
+     - `diff` (masked; empty when nothing changed);
+     - `reload` (`schema::reload_class` of the key, with indexes and
+       quotes gone);
+     - `warnings` (the candidate's `Warning` diagnostics).
+   - `EditError` has a `Display`. It is either:
+     - `Refused(Vec<Diagnostic>)`: the candidate's `Error`
+       diagnostics;
+     - `Invalid(String)`: a one-line reason for every other refusal.
+   - **The key** must pass `explain()`. Its error becomes `Invalid`,
+     did-you-mean included.
+   - **Set:**
+     - Navigate the document by the key's segments:
+       - create a missing table on the way (implicit parents);
+       - step into an inline table when the file has one;
+       - an array of tables needs an index, and an index past the end
+         is `Invalid` naming the length.
+     - At the last segment, replace the value in place: the same
+       position and the old decor. If there is no value yet, insert
+       one.
+     - Setting a key the file holds as a standard table (`[webhook]`)
+       is `Invalid`: "set its keys one by one".
+   - **Unset:**
+     - Remove the key, a whole table, or one array element
+       (`notifications.route[1]`).
+     - A key the file does not set is `Invalid`: "… is not set in
+       config.toml".
+   - **The check:**
+     - Run `check_config_text(path, &candidate)`. Any `Error` gives
+       `Refused`, carrying those errors.
+     - The caller's file is never touched: `plan_edit` writes nothing.
+   - **Secrets:**
+     - The candidate may not hold a string literal at a secret path
+       (any `schema::secret_paths()` match) unless the current file
+       holds the same literal at the same path. Otherwise the plan is
+       `Invalid`: "a secret is never set as a literal: use
+       `{ env = \"NAME\" }` or `{ file = \"PATH\" }`".
+     - This covers a literal passed for `models.x.api_key`, and one
+       inside an inline table set at `models.x`.
+     - The `{ env }` and `{ file }` forms are accepted.
+   - **The diff:**
+     - Mask both texts before diffing: every string literal at a
+       secret path becomes `"<secret>"`, by editing parsed copies with
+       `toml_edit`.
+     - Render a unified diff of the two masked texts.
+     - The diff never contains a literal secret's value, whether old,
+       new or unchanged.
+3. **`write_config_atomically(path, expected_current, candidate) -> anyhow::Result<()>`.**
+   - Re-read `path` first (a missing file reads as `""`). If it no
+     longer equals `expected_current`, refuse with "config.toml changed
+     since it was read; try again" and write nothing.
+   - Otherwise:
+     - write a temporary file in the same directory, named with a
+       leading `.` and ending `.de_tmp`, with mode `0600`;
+     - fsync it, rename it over `path`, and fsync the directory;
+     - on any error, remove the temporary file.
+4. **Comments, order and the `#:schema` line** survive every edit.
+   Only the edited value or entry changes.
+
+## Scope
+
+**Closed file list** (log a reason in the Update Log before touching
+any other file):
+- `src/config/edit.rs` (new), `src/config/mod.rs`
+- `src/config/explain.rs` and `src/config/show.rs` (visibility only,
+  if you reuse a helper)
+- this phase doc (Update Log, task breakdown)
+
+**Edit order** (make your first edit by turn 30):
+1. `Edit` and value parsing.
+2. Set by navigation, with its tests.
+3. Unset, with its tests.
+4. The check and the refusals.
+5. Secrets and the masked diff.
+6. `write_config_atomically`.
+7. The gates.
+
+## Acceptance criteria
+
+1. `cargo test --lib -- config::edit::` runs at least 14 tests, all
+   ok. Today it runs 0. Together they cover:
+   - a set that keeps the comments, the order and the `#:schema` line;
+   - a set on an existing key that keeps its trailing comment;
+   - a set that creates `[hosts.web01]` with no `[hosts]` header;
+   - a set inside an inline table
+     (`models.default.provider.openai.base_url`);
+   - an array-element set, and an out-of-range index;
+   - a bare word (`sre`) taken as a string, and `9500` as an integer;
+   - an unset of a key, a table and an array element, and an unset of
+     an absent key;
+   - `webhook.port = "x"` refused with a diagnostic naming
+     `webhook.port`, and an unknown key refused with a did-you-mean;
+   - a secret literal refused, both direct and inside an inline table,
+     and the `env` form accepted;
+   - a diff that never shows a literal secret already in the file;
+   - an atomic write that leaves mode `0600`, and a refused write when
+     the file changed since it was read.
+2. `grep -n 'crate::cli' src/config/edit.rs` prints nothing, and
+   `cargo test --test layering` passes.
+3. **Preservation:**
+   `git diff --stat HEAD -- Cargo.toml Cargo.lock tests/*allowlist* README.md CLAUDE.md src/main.rs src/cli`
+   prints nothing at the end of the phase.
+4. **Real-HOME check:**
+   `touch /tmp/de-08b1-marker; cargo test; find ~/.daemoneye/etc ~/.daemoneye/agents -newer /tmp/de-08b1-marker`
+   prints nothing.
+5. The four gates pass: `cargo fmt --all -- --check`, `cargo build`,
+   `cargo clippy --all-targets --all-features -- -D warnings` and
+   `cargo test`.
+6. After `cargo test`, `pgrep -af '^/home/matt/src/daemoneye/target'`
+   prints nothing.
+
+## Test plan
+
+Unit tests in `src/config/edit.rs` (acceptance criterion 1). Build the
+fixtures from inline text with a minimal valid `[models.default]`
+block. The write tests use a `tempfile::tempdir()` path only.
+
+## Authorizations
+
+- `toml_edit` is the PE-approved dependency of design § 3.5, already
+  added. Nothing else.
+
+## Out of scope
+
+- `daemoneye config get/set/unset` and the reload after a write (08b2).
+- The AI tools, the approval panel and `edit_file`'s config path (08c).
+- Setting a secret's value from a prompt (08d).
+
+## Spec
+
+1. **Break down** — read this doc, `src/config/explain.rs`
+   (`key_segments`) and `src/config/show.rs` (`is_secret`); write a
+   task breakdown into the Update Log.
+2. **Implement** — Required behaviour 1–4, in the edit order above.
+3. **DoD** — the four gates and acceptance criteria 1–6.
+4. **Evidence** — paste each criterion's command and its output (the
+   `test result:` line for test runs) into the Update Log.
+
+You have up to 1200 turns; use them efficiently. Read the scoping
+hints first and widen only if you must, logging why.
+
+## Update Log

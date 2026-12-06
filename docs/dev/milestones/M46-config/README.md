@@ -143,7 +143,8 @@ Drafted on demand. The plan is design doc § 5.
 | 07b2 | config-starter-schema ([phase-07b2-config-starter-schema.md](phase-07b2-config-starter-schema.md)) | done |
 | 08a1 | config-cli-read ([phase-08a1-config-cli-read.md](phase-08a1-config-cli-read.md)) | done |
 | 08a2 | config-show ([phase-08a2-config-show.md](phase-08a2-config-show.md)) | done |
-| 08b | config-cli-edit | planned |
+| 08b1 | config-edit-core ([phase-08b1-config-edit-core.md](phase-08b1-config-edit-core.md)) | todo |
+| 08b2 | config-cli-edit | planned |
 | 08c | config-ai-tools | planned |
 | 08d | config-ai-secrets | planned |
 | 08e | daemon-restart | planned |
