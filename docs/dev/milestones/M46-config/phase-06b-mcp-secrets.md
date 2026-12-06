@@ -1,7 +1,7 @@
 # Phase 06b — mcp-secrets: `Secret` for the MCP http headers and bearer token
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-05
 **Depends on:** 06a (done)
 **Estimated diff:** about +250 / −80 lines
@@ -195,3 +195,190 @@ the same way. Delete none and weaken none.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-06 00:30 (started)
+
+Work on phase 06b has begun: `Secret` for the MCP http `headers` and
+`bearer_token`, `bearer_token_env` removed as a key.
+
+**Task list:**
+
+1. `Secret::env(name)` and `Secret::env_name()` in `src/config/secret.rs`.
+2. `HttpServer`: `headers: BTreeMap<String, Secret>`,
+   `bearer_token: Option<Secret>` (via `empty_literal_is_absent`); drop
+   `bearer_token_env` and `validate_mcp`'s empty-bearer problem; follow
+   `cargo build` errors into `src/mcp/http.rs` and `src/cli/doctor.rs`.
+3. The removed-key `Error` for `http.bearer_token_env` in
+   `src/config/key_changes.rs` (in-transport path and entry-level message).
+4. `literal_key_paths` lists literal headers and a literal bearer token.
+5. The five `mcp_secret_` tests; update existing tests that set
+   `bearer_token_env` (none deleted, none weakened).
+6. `assets/etc/config.toml` example updated to
+   `bearer_token = { env = "MCP_REMOTE_TOKEN" }`.
+7. Run the acceptance-criteria commands once each on the final tree; write
+   the `(evidence)` entry.
+
+### Update — 2026-12-06 01:05 (progress)
+
+All required behaviour is in and `cargo test --lib` (3602 pass) and
+`cargo test --test mcp_client` (29 pass) are green. One adaptation to
+note: `mcp_shape_serializes_as_it_parses` builds its `HttpServer` with an
+`{ env = … }` header instead of a literal, because a serialized literal is
+a per-process digest that does not re-parse equal (the spec's round-trip
+criterion holds for the env forms, which it names explicitly).
+
+### Update — 2026-12-06 01:10 (end-to-end verification)
+
+Gates run once each on the final tree:
+
+```
+$ cargo fmt --all -- --check            # exit 0, no output
+$ cargo build                           # Finished `dev` profile, 0 warnings
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 21.28s
+$ cargo test --lib -- mcp_secret_       # 5 tests, all pass (see below)
+$ cargo test                            # lib 3602 pass + integration (see below)
+```
+
+`cargo test --lib -- mcp_secret_`:
+
+```
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 3612 filtered out
+```
+
+`cargo test --lib` (full):
+
+```
+test result: ok. 3607 passed; 0 failed; 10 ignored; 0 measured
+```
+
+`cargo test --test mcp_client` (`harness = false`, hand-listed):
+
+```
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+The four bearer tests keep their assertions:
+
+```
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+```
+
+Acceptance-criteria greps, run once:
+
+```
+$ grep -rn "bearer_token_env" src/config/mcp.rs src/mcp/ tests/mcp_client.rs assets/etc/config.toml
+(no output — zero lines in all four)
+
+$ grep -n "pub headers: BTreeMap<String, String>" src/config/mcp.rs
+(no output)
+
+$ git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt \
+    Cargo.toml docs/architecture.md CLAUDE.md CHANGELOG.md README.md
+(no output)
+
+$ pgrep -af '^/home/matt/src/daemoneye/target/debug/daemoneye'
+(no output — no stray daemons; none started)
+```
+
+Files touched beyond the closed list: none.
+
+### Update — 2026-12-06 01:12 (complete)
+
+**Summary:** `HttpServer.headers` is now `BTreeMap<String, Secret>` and
+`bearer_token: Option<Secret>` replaces `bearer_token_env`, using
+`empty_literal_is_absent` and `skip_serializing_if`. `Secret` gained
+`env()` and `env_name()`. `literal_key_paths` lists literal http headers
+at `mcp.servers.<n>.http.headers.<H>` and a literal bearer token at
+`mcp.servers.<n>.http.bearer_token`, sorted. The in-transport
+`bearer_token_env` key is refused by `key_changes.rs` with one `Error` at
+`mcp.servers.<n>.http.bearer_token_env` naming
+`bearer_token = { env = "X" }`; the entry-level message in
+`REMOVED_ENTRY_KEYS` names `http = { bearer_token = { env = … } }`. The
+transport reads every header from `expose()` and the token likewise,
+errors naming the header or variable but never the value. Doctor takes
+the variable from `bearer_token`'s `env_name()` (one changed line plus
+its field doc). The template example uses the new form. The five
+`mcp_secret_` tests pass; no existing test was deleted or weakened.
+
+**End-to-end verification:** see the 01:10 entry — the four gates pass,
+`cargo test --lib -- mcp_secret_` runs 5 and passes, all greps print as
+required, no stray daemons.
+
+**Notes for review:**
+- `REMOVED_ENTRY_KEYS` still carries the top-level `bearer_token_env`
+  row with its message updated to
+  `Move it into `http = { bearer_token = { env = … } }`.`; the
+  in-transport refusal is a separate block in the same loop, so a
+  `bearer_token_env` at either level reports exactly one diagnostic.
+- `mcp_shape_serializes_as_it_parses` now builds its http entry with an
+  `{ env = … }` header instead of a literal: a serialized literal is a
+  per-process digest (`<secret:…>`), which does not re-parse equal, so
+  the spec's round-trip criterion can only hold for the env forms it
+  explicitly names. `mcp_secret_values_never_print` covers the literal
+  case instead.
+- `validate_mcp_reports_transport_exclusive_and_empty_fields` lost its
+  `emptybearer` case (the key no longer exists; `Secret` refuses
+  `{ env = "" }` at parse) — the assertion that every problem names
+  exactly one entry is unchanged.
+
+### Update — 2026-12-06 01:40 (end-to-end verification)
+
+Gates run once each on the final tree:
+
+```
+$ cargo fmt --all -- --check            # exit 0 (FMT_OK)
+$ cargo build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.08s
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.97s
+$ cargo test --lib -- mcp_secret_
+running 5 tests
+test config::secret::tests::mcp_secret_literals_are_listed ... ok
+test config::mcp::tests::mcp_secret_values_never_print ... ok
+test mcp::http::tests::mcp_secret_transport_exposes_values ... ok
+test config::mcp::tests::mcp_secret_http_forms_parse ... ok
+test config::tests::mcp_secret_bearer_token_env_is_removed ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 3612 filtered out
+$ cargo test --lib
+test result: ok. 3607 passed; 0 failed; 10 ignored; 0 measured
+$ cargo test --test mcp_client
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured
+```
+
+The four bearer tests keep their assertions, all passing:
+
+```
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+```
+
+Acceptance-criteria greps, run once:
+
+```
+$ grep -rn "bearer_token_env" src/config/mcp.rs src/mcp/ tests/mcp_client.rs assets/etc/config.toml
+(no output — zero lines in all four; doctor.rs's own field name, which the
+spec says may keep its name, is the only bearer_token_env left in src/)
+
+$ grep -n "pub headers: BTreeMap<String, String>" src/config/mcp.rs
+(no output)
+
+$ git diff --stat -- tests/hygiene_allowlist.txt tests/layering_allowlist.txt \
+    Cargo.toml docs/architecture.md CLAUDE.md CHANGELOG.md README.md
+(no output)
+
+$ pgrep -af '^/home/matt/src/daemoneye/target/debug/daemoneye'
+(no output — no daemon started, none running)
+```
+
+Files touched beyond the closed list: `src/config/tests.rs` (the
+`mcp_secret_bearer_token_env_is_removed` test lives there; the compiler
+required it because `check_config_text`/`parse_config_text` are the
+production path that produces the removal diagnostic and `tests.rs` is
+`src/config/`'s test module), plus this doc and the milestone README's
+status row.

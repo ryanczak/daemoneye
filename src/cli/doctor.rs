@@ -115,7 +115,8 @@ pub struct DoctorInputs {
     /// `~/.daemoneye/scripts/`.
     pub sudo_script_copies: Vec<crate::scripts::CopyDriftEntry>,
     /// Every configured MCP server: its name, transport, command / url and
-    /// `bearer_token_env`, with the problems `validate_mcp()` found (M44 04b).
+    /// the bearer token's variable name, with the problems
+    /// `validate_mcp()` found (M44 04b).
     pub mcp_servers: Vec<McpServerForCheck>,
     /// One `(label, answer)` pair per kit the profiles name, in the order
     /// `kits_to_validate` lists them. Filled only when the sandbox preflight
@@ -143,6 +144,7 @@ pub struct McpServerForCheck {
     pub transport: crate::config::McpTransport,
     pub command: Option<String>,
     pub url: Option<String>,
+    /// The bearer token's variable name, when its `Secret` is the env form.
     pub bearer_token_env: Option<String>,
     pub enabled: bool,
     /// The problems `Config::validate_mcp()` named for this entry.
@@ -480,7 +482,7 @@ fn mcp_check(inputs: &DoctorInputs) -> Check {
                     && std::env::var_os(var).is_none()
                 {
                     warns.push(format!(
-                        "{name}: bearer_token_env {var:?} is not set in this shell — \
+                        "{name}: bearer_token {var:?} is not set in this shell — \
                              the daemon's environment may differ",
                         name = s.name
                     ));
@@ -555,7 +557,10 @@ fn mcp_server_facts(cfg: &crate::config::Config) -> Vec<McpServerForCheck> {
             transport: entry.transport.kind(),
             command: entry.stdio().map(|s| s.command.clone()),
             url: entry.http().map(|h| h.url.clone()),
-            bearer_token_env: entry.http().and_then(|h| h.bearer_token_env.clone()),
+            bearer_token_env: entry
+                .http()
+                .and_then(|h| h.bearer_token.as_ref())
+                .and_then(|s| s.env_name().map(str::to_string)),
             enabled: entry.enabled,
             problems: entry.problems(name),
         })

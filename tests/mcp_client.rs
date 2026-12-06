@@ -225,7 +225,7 @@ fn http_entry(url: &str, token_env: Option<&str>, http_extra: &str, extra: &str)
     let mut e: McpServerEntry =
         toml::from_str(&toml).unwrap_or_else(|e| panic!("entry parses: {e}\n{toml}"));
     if let daemoneye::config::McpServerTransport::Http(http) = &mut e.transport {
-        http.bearer_token_env = token_env.map(str::to_string);
+        http.bearer_token = token_env.map(daemoneye::config::Secret::env);
     }
     e
 }

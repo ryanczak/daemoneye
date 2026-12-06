@@ -26,6 +26,20 @@ impl Secret {
         Secret::Literal(value.into())
     }
 
+    /// An `{ env = "NAME" }` secret, for programmatic construction (tests,
+    /// seeds).
+    pub fn env(name: impl Into<String>) -> Self {
+        Secret::Env(name.into())
+    }
+
+    /// The variable name when this is the `Env` form, `None` otherwise.
+    pub fn env_name(&self) -> Option<&str> {
+        match self {
+            Secret::Env(name) => Some(name),
+            _ => None,
+        }
+    }
+
     /// The secret's value: the literal, the file's content, or the
     /// environment variable (`""` when unset). The only way a value leaves
     /// this type.
@@ -187,9 +201,10 @@ pub(crate) fn empty_literal_is_absent<'de, D: serde::Deserializer<'de>>(
     })
 }
 
-/// The key paths of every literal `Secret` in `cfg` — `models.<n>.api_key`
-/// and `webhook.secret` — sorted. `Config::check_file` warns on each when
-/// the file is readable by group or other.
+/// The key paths of every literal `Secret` in `cfg` — `models.<n>.api_key`,
+/// `webhook.secret`, each literal mcp http header and a literal mcp http
+/// bearer token — sorted. `Config::check_file` warns on each when the file
+/// is readable by group or other.
 pub(crate) fn literal_key_paths(cfg: &Config) -> Vec<KeyPath> {
     let mut out = Vec::new();
     let mut names: Vec<&String> = cfg.models.keys().collect();
@@ -202,6 +217,40 @@ pub(crate) fn literal_key_paths(cfg: &Config) -> Vec<KeyPath> {
     if matches!(&cfg.webhook.secret, Some(Secret::Literal(_))) {
         out.push(KeyPath::new().key("webhook").key("secret"));
     }
+    let mut servers: Vec<(&String, &super::McpServerEntry)> = cfg.mcp.servers.iter().collect();
+    servers.sort_by(|a, b| a.0.cmp(b.0));
+    for (name, entry) in servers {
+        let super::McpServerTransport::Http(http) = &entry.transport else {
+            continue;
+        };
+        let mut header_paths = Vec::new();
+        for (header, secret) in &http.headers {
+            if matches!(secret, Secret::Literal(_)) {
+                header_paths.push(
+                    KeyPath::new()
+                        .key("mcp")
+                        .key("servers")
+                        .key(name)
+                        .key("http")
+                        .key("headers")
+                        .key(header),
+                );
+            }
+        }
+        header_paths.sort_by_key(|a| a.to_string());
+        out.extend(header_paths);
+        if matches!(&http.bearer_token, Some(Secret::Literal(_))) {
+            out.push(
+                KeyPath::new()
+                    .key("mcp")
+                    .key("servers")
+                    .key(name)
+                    .key("http")
+                    .key("bearer_token"),
+            );
+        }
+    }
+    out.sort_by_key(|a| a.to_string());
     out
 }
 #[cfg(test)]
@@ -466,5 +515,41 @@ mod tests {
             "the env form warns at no mode: {:?}",
             out.diagnostics
         );
+    }
+
+    fn mcp_with_http(http_line: &str) -> Config {
+        toml::from_str(&format!(
+            "[mcp.servers.remote]\nhttp = {{ url = \"https://x\", {http_line} }}\n"
+        ))
+        .expect("the entry parses")
+    }
+
+    #[test]
+    fn mcp_secret_literals_are_listed() {
+        let cfg = mcp_with_http(
+            "headers = { X_Api = \"hdr-lit-1\", X_Env = { env = \"HDR_VAR\" } }, \
+             bearer_token = \"tok-lit-1\"",
+        );
+        let paths = literal_key_paths(&cfg)
+            .into_iter()
+            .map(|p| p.to_string())
+            .collect::<Vec<_>>();
+        assert!(
+            paths.contains(&"mcp.servers.remote.http.headers.X_Api".to_string()),
+            "the literal header is listed: {paths:?}"
+        );
+        assert!(
+            paths.contains(&"mcp.servers.remote.http.bearer_token".to_string()),
+            "the literal bearer token is listed: {paths:?}"
+        );
+        assert!(
+            !paths
+                .iter()
+                .any(|p| p.contains("X_Env") || p.contains("HDR_VAR")),
+            "an {{ env = … }} header is not listed: {paths:?}"
+        );
+        let mut sorted = paths.clone();
+        sorted.sort();
+        assert_eq!(paths, sorted, "the list is sorted");
     }
 }

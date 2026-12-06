@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use super::Config;
+use super::secret::Secret;
 
 /// The `[mcp]` section: MCP servers keyed by name.
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]
@@ -42,15 +43,22 @@ pub struct StdioServer {
     pub cwd: Option<std::path::PathBuf>,
 }
 
-/// An http server's own keys: the endpoint and how to authenticate.
+/// An http server's own keys: the endpoint and how to authenticate. Header
+/// values and the bearer token are `Secret`s: any of the three forms, never
+/// printed. `bearer_token = ""` means absent, like the seeded config's
+/// `api_key = ""`.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HttpServer {
     pub url: String,
     #[serde(default)]
-    pub headers: BTreeMap<String, String>,
-    #[serde(default)]
-    pub bearer_token_env: Option<String>,
+    pub headers: BTreeMap<String, Secret>,
+    #[serde(
+        default,
+        deserialize_with = "super::secret::empty_literal_is_absent",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub bearer_token: Option<Secret>,
 }
 
 /// One transport, and only its keys: `stdio = { … }` or `http = { … }`.
@@ -236,14 +244,6 @@ impl McpServerEntry {
                         http.url
                     ));
                 }
-                if let Some(var) = &http.bearer_token_env
-                    && var.trim().is_empty()
-                {
-                    problems.push(format!(
-                        "[mcp.servers.{name}] bearer_token_env is empty — name the \
-                             environment variable holding the bearer token, or unset it."
-                    ));
-                }
             }
         }
         let timeout = self.timeout.get();
@@ -354,14 +354,14 @@ mod tests {
             panic!("remote is http");
         };
         assert_eq!(
-            http_fields.headers.get("Authorization").map(String::as_str),
-            Some("Basic dXNlcjpwYXNz"),
+            http_fields.headers.get("Authorization").map(Secret::expose),
+            Some("Basic dXNlcjpwYXNz".to_string()),
             "a set headers entry is parsed"
         );
         assert_eq!(http_fields.url, "https://mcp.example.com/mcp");
         assert!(
-            http_fields.bearer_token_env.is_none(),
-            "bearer_token_env defaults to none"
+            http_fields.bearer_token.is_none(),
+            "bearer_token defaults to none"
         );
     }
 
@@ -390,7 +390,8 @@ mod tests {
              \n\
              [mcp.servers.remote]\n\
              http = { url = \"https://mcp.example.com/mcp\", \
-             headers = { X_Api_Version = \"2\" }, bearer_token_env = \"MCP_REMOTE_TOKEN\" }\n",
+             headers = { X_Api_Version = \"2\" }, \
+             bearer_token = { env = \"MCP_REMOTE_TOKEN\" } }\n",
         )
         .expect("both entries parse");
         let stdio = &cfg.mcp.servers["rexymcp"];
@@ -420,12 +421,12 @@ mod tests {
         };
         assert_eq!(http_fields.url, "https://mcp.example.com/mcp");
         assert_eq!(
-            http_fields.headers.get("X_Api_Version").map(String::as_str),
-            Some("2")
+            http_fields.headers.get("X_Api_Version").map(Secret::expose),
+            Some("2".to_string())
         );
         assert_eq!(
-            http_fields.bearer_token_env.as_deref(),
-            Some("MCP_REMOTE_TOKEN")
+            http_fields.bearer_token.as_ref().map(Secret::env_name),
+            Some(Some("MCP_REMOTE_TOKEN"))
         );
     }
 
@@ -496,7 +497,6 @@ mod tests {
             ("cwd", "stdio = {"),
             ("url", "http = {"),
             ("headers", "http = {"),
-            ("bearer_token_env", "http = {"),
         ] {
             let toml = format!("[mcp.servers.x]\n{key} = \"v\"\nstdio = {{ command = \"a\" }}\n");
             let check =
@@ -557,8 +557,11 @@ mod tests {
             McpServerEntry {
                 transport: McpServerTransport::Http(HttpServer {
                     url: "https://mcp.example.com/mcp".to_string(),
-                    headers: BTreeMap::from([("X_Api_Version".to_string(), "2".to_string())]),
-                    bearer_token_env: Some("MCP_REMOTE_TOKEN".to_string()),
+                    headers: BTreeMap::from([(
+                        "X_Api_Version".to_string(),
+                        Secret::env("MCP_API_VERSION"),
+                    )]),
+                    bearer_token: Some(Secret::env("MCP_REMOTE_TOKEN")),
                 }),
                 roots: Vec::new(),
                 enabled: true,
@@ -638,13 +641,13 @@ mod tests {
     #[test]
     fn validate_mcp_reports_transport_exclusive_and_empty_fields() {
         let cfg: Config = toml::from_str(
-            "[mcp.servers.emptybearer]\nhttp = { url = \"http://x\", bearer_token_env = \" \" }\n\
-             [mcp.servers.emptypass]\nstdio = { command = \"x\", env_passthrough = [\"\"] }\n",
+            "[mcp.servers.emptypass]\nstdio = { command = \"x\", env_passthrough = [\"\"] }\n",
         )
         .expect("every entry parses; validation is separate");
 
         let problems = cfg.validate_mcp();
-        for key in ["emptybearer", "emptypass"] {
+        {
+            let key = "emptypass";
             let tag = format!("[mcp.servers.{key}]");
             let hits = problems.iter().filter(|p| p.contains(&tag)).count();
             assert_eq!(
@@ -652,7 +655,7 @@ mod tests {
                 "exactly one problem must name {tag}, got: {problems:#?}"
             );
         }
-        assert_eq!(problems.len(), 2, "one problem per fault: {problems:#?}");
+        assert_eq!(problems.len(), 1, "one problem per fault: {problems:#?}");
     }
 
     #[test]
@@ -678,13 +681,93 @@ mod tests {
              \n\
              [mcp.servers.remote]\n\
              http = { url = \"https://mcp.example.com/mcp\", \
-             headers = { X_Api_Version = \"2\" }, bearer_token_env = \"MCP_REMOTE_TOKEN\" }\n",
+             headers = { X_Api_Version = \"2\" }, \
+             bearer_token = { env = \"MCP_REMOTE_TOKEN\" } }\n",
         )
         .expect("the two template examples parse");
         assert!(
             cfg.validate_mcp().is_empty(),
             "clean entries give no problems: {:?}",
             cfg.validate_mcp()
+        );
+    }
+
+    #[test]
+    fn mcp_secret_http_forms_parse() {
+        let cfg: Config = toml::from_str(
+            "[mcp.servers.remote]\n\
+             http = { url = \"https://mcp.example.com/mcp\", \
+             headers = { X_Literal = \"lit\", X_Env = { env = \"HDR_VAR\" } }, \
+             bearer_token = { env = \"B\" } }\n",
+        )
+        .expect("the entry parses");
+        let McpServerTransport::Http(http) = &cfg.mcp.servers["remote"].transport else {
+            panic!("remote is http");
+        };
+        assert_eq!(
+            http.headers.get("X_Literal"),
+            Some(&Secret::literal("lit")),
+            "a literal header parses to the literal form"
+        );
+        assert_eq!(
+            http.headers.get("X_Env"),
+            Some(&Secret::env("HDR_VAR")),
+            "an {{ env = … }} header parses to the env form"
+        );
+        assert_eq!(
+            http.bearer_token,
+            Some(Secret::env("B")),
+            "bearer_token parses to the env form"
+        );
+
+        let empty: Config = toml::from_str(
+            "[mcp.servers.remote]\nhttp = { url = \"https://x\", bearer_token = \"\" }\n",
+        )
+        .expect("an empty bearer_token parses");
+        let McpServerTransport::Http(http) = &empty.mcp.servers["remote"].transport else {
+            panic!("remote is http");
+        };
+        assert!(
+            http.bearer_token.is_none(),
+            "bearer_token = \"\" means absent"
+        );
+
+        // A literal serializes as a per-process digest that does not
+        // re-parse equal, so the round-trip holds for the env forms.
+        let env_only: Config = toml::from_str(
+            "[mcp.servers.remote]\n\
+             http = { url = \"https://mcp.example.com/mcp\", \
+             headers = { X_Env = { env = \"HDR_VAR\" } }, \
+             bearer_token = { env = \"B\" } }\n",
+        )
+        .expect("the entry parses");
+        let text = toml::to_string(&env_only.mcp.servers["remote"]).expect("serializes");
+        let back: McpServerEntry = toml::from_str(&text).expect("the output parses back");
+        assert_eq!(
+            back, env_only.mcp.servers["remote"],
+            "the entry round-trips through toml: {text}"
+        );
+    }
+
+    #[test]
+    fn mcp_secret_values_never_print() {
+        let cfg: Config = toml::from_str(
+            "[mcp.servers.remote]\n\
+             http = { url = \"https://mcp.example.com/mcp\", \
+             headers = { X_Api = \"hdr-value-xyz\" }, \
+             bearer_token = \"tok-value-xyz\" }\n",
+        )
+        .expect("the entry parses");
+        let entry = &cfg.mcp.servers["remote"];
+        let debug_text = format!("{entry:?}");
+        assert!(
+            !debug_text.contains("hdr-value-xyz") && !debug_text.contains("tok-value-xyz"),
+            "Debug never prints a secret value: {debug_text}"
+        );
+        let toml_text = toml::to_string(entry).expect("serializes");
+        assert!(
+            !toml_text.contains("hdr-value-xyz") && !toml_text.contains("tok-value-xyz"),
+            "Serialize never prints a secret value: {toml_text}"
         );
     }
 }

@@ -1893,3 +1893,50 @@ fn sandbox_warns_about_kit_args_for_a_kit_outside_the_profile() {
         cfg.warnings()
     );
 }
+
+/// A removed `[mcp.servers.<name>]` key at the entry's own level is one
+/// typed `Error`; so is `bearer_token_env` inside `http = { … }`, at its
+/// deeper path, naming the replacement with the configured variable.
+#[test]
+fn mcp_secret_bearer_token_env_is_removed() {
+    let path = std::path::Path::new("config.toml");
+    let check = check_config_text(
+        path,
+        "[mcp.servers.remote]\nhttp = { url = \"https://x\", bearer_token_env = \"TOK\" }\n",
+    );
+    let errors: Vec<_> = check
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert_eq!(
+        errors.len(),
+        1,
+        "exactly one error, no unknown-key copy beside it: {check:#?}"
+    );
+    assert_eq!(
+        errors[0].path.to_string(),
+        "mcp.servers.remote.http.bearer_token_env",
+        "the error names the key's path"
+    );
+    let text = errors[0].message.clone();
+    assert!(
+        text.contains("was removed in 2.18.0"),
+        "the message names the removal: {text}"
+    );
+    assert!(
+        text.contains("bearer_token = { env = \"TOK\" }"),
+        "the message names the replacement with the variable: {text}"
+    );
+    let err = parse_config_text(
+        path,
+        "[mcp.servers.remote]\n\
+         http = { url = \"https://x\", bearer_token_env = \"TOK\" }\n",
+    )
+    .expect_err("the removed key must fail");
+    assert!(
+        err.downcast_ref::<crate::config::RemovedKeysError>()
+            .is_some(),
+        "the removed key is the typed error: {err:#}"
+    );
+}

@@ -1,6 +1,7 @@
 //! The Streamable HTTP transport: the entry's `url`, its static `headers`,
-//! and the bearer token from `bearer_token_env` — read at connect. Every
-//! header value is set sensitive and never appears in an error.
+//! and the bearer token from `bearer_token` — read at connect. Every header
+//! value and token is a `Secret`, set sensitive and never appears in an
+//! error.
 
 use crate::config::HttpServer;
 use anyhow::{Context, Result, anyhow};
@@ -11,13 +12,13 @@ use rmcp::transport::streamable_http_client::{
 use std::collections::HashMap;
 
 /// Headers the client itself owns; a configured name colliding with one is
-/// refused (`authorization` belongs to `bearer_token_env`).
+/// refused (`authorization` belongs to `bearer_token`).
 const RESERVED: [&str; 4] = ["accept", "mcp-session-id", "last-event-id", "authorization"];
 
 /// The configured static headers, parsed and marked sensitive.
 pub(crate) fn headers(server: &HttpServer) -> Result<HashMap<HeaderName, HeaderValue>> {
     let mut map = HashMap::with_capacity(server.headers.len());
-    for (name, value) in &server.headers {
+    for (name, secret) in &server.headers {
         let lower = name.to_ascii_lowercase();
         if RESERVED.contains(&lower.as_str()) {
             return Err(anyhow!(
@@ -26,7 +27,16 @@ pub(crate) fn headers(server: &HttpServer) -> Result<HashMap<HeaderName, HeaderV
         }
         let name = HeaderName::from_bytes(name.as_bytes())
             .with_context(|| format!("header name {name:?} is not a valid header name"))?;
-        let mut value = HeaderValue::from_str(value)
+        let value = secret.expose();
+        if value.is_empty() {
+            return Err(match secret.env_name() {
+                Some(var) => {
+                    anyhow!("header {name}: the environment variable {var} is not set or empty")
+                }
+                None => anyhow!("header {name}: the value is empty"),
+            });
+        }
+        let mut value = HeaderValue::from_str(&value)
             .with_context(|| format!("header {name}: the value is not a valid header value"))?;
         value.set_sensitive(true);
         map.insert(name, value);
@@ -34,21 +44,22 @@ pub(crate) fn headers(server: &HttpServer) -> Result<HashMap<HeaderName, HeaderV
     Ok(map)
 }
 
-/// The bearer token for `bearer_token_env`, read at connect. The variable's
+/// The bearer token for `bearer_token`, read at connect. The variable's
 /// value is never named.
 pub(crate) fn bearer_token(server: &HttpServer) -> Result<Option<String>> {
-    let Some(var) = &server.bearer_token_env else {
+    let Some(secret) = &server.bearer_token else {
         return Ok(None);
     };
-    match std::env::var(var) {
-        Ok(token) if !token.is_empty() => Ok(Some(token)),
-        Ok(_) => Err(anyhow!(
-            "the environment variable {var} is set but empty — set it to the bearer token"
-        )),
-        Err(_) => Err(anyhow!(
-            "the environment variable {var} is not set — set it to the bearer token"
-        )),
+    let token = secret.expose();
+    if token.is_empty() {
+        return Err(match secret.env_name() {
+            Some(var) => anyhow!(
+                "the environment variable {var} is not set or empty — set it to the bearer token"
+            ),
+            None => anyhow!("the bearer token is empty — set it in the config or its source"),
+        });
     }
+    Ok(Some(token))
 }
 
 /// The rmcp transport for `server`: the url, the static headers and the
@@ -70,4 +81,47 @@ pub(crate) fn transport(
         reqwest::Client::new(),
         config,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_secret_transport_exposes_values() {
+        let server: HttpServer = toml::from_str(
+            "url = \"https://x\"\n\
+             headers = { X_Api = \"hdr-value-abc\" }\n\
+             bearer_token = \"tok-value-abc\"\n",
+        )
+        .expect("the entry parses");
+        let hs = headers(&server).expect("headers");
+        let got = hs
+            .iter()
+            .next()
+            .map(|(n, v)| (n.as_str(), v.to_str().expect("ascii")));
+        assert_eq!(
+            got,
+            Some(("x_api", "hdr-value-abc")),
+            "headers() sets a literal header's value"
+        );
+        assert_eq!(
+            bearer_token(&server).expect("token"),
+            Some("tok-value-abc".to_string()),
+            "bearer_token() returns a literal token"
+        );
+
+        let var = format!("DE_MCP_SECRET_TEST_{}", std::process::id());
+        let env_server: HttpServer = toml::from_str(&format!(
+            "url = \"https://x\"\nbearer_token = {{ env = \"{var}\" }}\n"
+        ))
+        .expect("the entry parses");
+        let err = bearer_token(&env_server).expect_err("an unset variable is an error");
+        let text = format!("{err:#}");
+        assert!(text.contains(&var), "the error names the variable: {text}");
+        assert!(
+            !text.contains("tok-value"),
+            "the error never names a value: {text}"
+        );
+    }
 }

@@ -29,7 +29,7 @@ const REMOVED_ENTRY_KEYS: [(&str, &str); 9] = [
     ("headers", "Move it into `http = { headers = { … } }`."),
     (
         "bearer_token_env",
-        "Move it into `http = { bearer_token_env = … }`.",
+        "Move it into `http = { bearer_token = { env = … } }`.",
     ),
 ];
 
@@ -365,6 +365,29 @@ fn renamed_key_diagnostics(table: &toml::Table, file: &str) -> Vec<Diagnostic> {
                         ),
                     ));
                 }
+            }
+            // A `bearer_token_env` inside `http = { … }` sits one level
+            // deeper than the entry keys; it refuses the same way, naming
+            // the replacement.
+            if let Some(http) = fields.get("http").and_then(|h| h.as_table())
+                && http.contains_key("bearer_token_env")
+            {
+                let configured = http["bearer_token_env"].as_str().unwrap_or("…").to_string();
+                out.push(Diagnostic::new(
+                    Severity::Error,
+                    KeyPath::new()
+                        .key("mcp")
+                        .key("servers")
+                        .key(name)
+                        .key("http")
+                        .key("bearer_token_env"),
+                    file,
+                    format!(
+                        "[mcp.servers.{name}] http.bearer_token_env was removed in \
+                         2.18.0. Name the variable as the bearer token's source: \
+                         bearer_token = {{ env = \"{configured}\" }}."
+                    ),
+                ));
             }
         }
     }

@@ -481,5 +481,5 @@ glyphs = "emoji"   # the bar's glyph dialect: "emoji" (default), "symbols"
 # timeout         = "2m"                     # per-call timeout, 1s..=1h
 
 # [mcp.servers.remote]
-# http = { url = "https://mcp.example.com/mcp", headers = { X_Api_Version = "2" }, bearer_token_env = "MCP_REMOTE_TOKEN" }
+# http = { url = "https://mcp.example.com/mcp", headers = { X_Api_Version = "2" }, bearer_token = { env = "MCP_REMOTE_TOKEN" } }
 
