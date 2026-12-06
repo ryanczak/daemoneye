@@ -72,7 +72,11 @@ impl ConfigHandle {
                         .bind_addr
                         .parse()
                         .unwrap_or_else(|_| std::net::Ipv4Addr::LOCALHOST.into());
-                    if let Err(reason) = validate_webhook_bind(&bind_ip, &fresh_secret) {
+                    let exposed = fresh_secret
+                        .as_ref()
+                        .map(Secret::expose)
+                        .unwrap_or_default();
+                    if let Err(reason) = validate_webhook_bind(&bind_ip, &exposed) {
                         return ReloadReport {
                             applied: Vec::new(),
                             restart_required: Vec::new(),
@@ -585,7 +589,7 @@ mod tests {
         );
         assert_eq!(
             handle.current().webhook.secret,
-            "old",
+            Some(Secret::literal("old")),
             "the running secret survives the refusal"
         );
     }
@@ -614,7 +618,7 @@ mod tests {
                 .models
                 .get("default")
                 .map(|m| m.api_key.clone()),
-            Some("sk-new-secret-value".to_string()),
+            Some(Some(Secret::literal("sk-new-secret-value"))),
             "models swaps live: the running config carries the new key"
         );
         let all = format!("{report:?}");
@@ -668,7 +672,7 @@ mod tests {
         );
         assert_eq!(
             handle.current().webhook.secret,
-            "new",
+            Some(Secret::literal("new")),
             "the running secret followed the reload"
         );
     }
@@ -694,7 +698,7 @@ mod tests {
         );
         assert_eq!(
             handle.current().webhook.secret,
-            "",
+            None,
             "the running config took the empty secret"
         );
     }

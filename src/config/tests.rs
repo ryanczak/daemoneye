@@ -1756,7 +1756,7 @@ fn load_named_prompt_ignores_a_traversing_name() {
 fn model_entry_and_webhook_debug_hide_their_secrets() {
     let model = ModelEntry {
         model: "claude-sonnet-4-6".to_string(),
-        api_key: "sk-xyz".to_string(),
+        api_key: Some(Secret::literal("sk-xyz")),
         ..ModelEntry::default()
     };
     let model_text = format!("{model:?}");
@@ -1774,7 +1774,7 @@ fn model_entry_and_webhook_debug_hide_their_secrets() {
     );
 
     let webhook = WebhookConfig {
-        secret: "s3cret".to_string(),
+        secret: Some(Secret::literal("s3cret")),
         ..WebhookConfig::default()
     };
     let webhook_text = format!("{webhook:?}");

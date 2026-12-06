@@ -1,7 +1,7 @@
 # Phase 06a — secret-type: `Secret` for `models.<n>.api_key` and `webhook.secret`
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-05
 **Depends on:** 05b (done)
 **Estimated diff:** about +400 / −60 lines
@@ -224,3 +224,69 @@ through `Secret`.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-05 22:55 (started)
+
+Work has begun. Numbered task list:
+
+1. Implement `Secret` in `src/config/secret.rs` (`mod` + re-export in
+   `src/config/mod.rs`): the three parse forms, `expose()`, `Debug`,
+   `Serialize`.
+2. The seven `config_secret_*` tests in `secret.rs`, until they pass.
+3. Move the two keys: `ModelEntry.api_key: Option<Secret>` and
+   `WebhookConfig.secret: Option<Secret>` with the empty-literal→`None`
+   helper; follow the compiler through every reader (handle.rs reload,
+   webhook server, startup_tasks, doctor, cost, tests).
+4. The `check_file` readable-file warning for literal secrets, walked from
+   `secret.rs`.
+5. Run each acceptance-criteria command once on the final tree.
+6. Capture the `(evidence)` entry.
+
+### Update — 2026-12-05 (end-to-end verification)
+
+**Command output tails** (full transcripts in `.rexymcp/evidence/`):
+
+- `cargo fmt --all -- --check` — clean.
+- `cargo build` — `Finished \`dev\` profile … in 0.16s`, zero warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings` — `Finished …
+  in 0.19s`.
+- `cargo test` — `3602 passed; 0 failed; 10 ignored` (lib) plus every
+  integration suite green: `13 passed`, `14 passed; 1 ignored`,
+  `16 passed`, `19 passed`, `45 passed; 2 ignored`, `8 passed` (×2),
+  `6 passed`, `2 passed`, `29 passed`, `1 passed` (the new
+  `tests/secret_file_warning.rs`).
+- `cargo test --lib -- config_secret_` — `7 passed; 0 failed`.
+- `grep -n "pub api_key: String\|pub secret: String"
+  src/config/models.rs src/config/types.rs` — no matches (exit 1).
+- `git diff --stat -- tests/hygiene_allowlist.txt
+  tests/layering_allowlist.txt Cargo.toml docs/architecture.md CLAUDE.md
+  CHANGELOG.md` — empty.
+
+**End-to-end verification** (transcript: `.rexymcp/evidence/e2e.txt`):
+
+- **Positive control, real binary:** `target/debug/daemoneye doctor`
+  against a temp HOME whose `config.toml` sets `bad_key_zzz = 1` fails the
+  config row: `FAIL  config: 1 error: …models.default.bad_key_zzz: unknown
+  key …`. The measurement can fail.
+- **Real daemon reload (pidfile pid confirmed `daemoneye`, alive):**
+  `api_key = { file = "~/key.txt" }` reloads live — `applied (1 key):
+  models.default.api_key`; the same reload **refuses** an unknown key, and
+  `grep -c "sk-literal-e2e\|sk-from-file-e2e"` over the daemon log is 0 —
+  no secret value is ever logged.
+- **Literal-secret warning, real artifact:** `tests/secret_file_warning.rs`
+  drives production `Config::check_file` over a real `config.toml` in a
+  real `~/.daemoneye/etc/` tree: at `0o644` it emits the
+  `models.default.api_key` warning; at `0o600` it emits none.
+- **Observation, for review:** through the CLI, `main()` runs
+  `Config::ensure_dirs()` before every command, and `ensure_dirs`'s
+  `lockdown_permissions` re-chmods `config.toml` to `0600` — so a user's
+  relaxed mode is corrected before `check_file` sees it, and the warning is
+  only observable through `check_file` itself (the pinned surface). This is
+  pre-existing lockdown behavior, untouched this phase.
+
+**Files outside the closed list:** `src/cost.rs` (a test fixture built
+`api_key: String::new()`), `tests/isolation.rs` (two fixtures built
+`api_key: "test-key".to_string()`), and `tests/secret_file_warning.rs`
+(new integration test driving the real `check_file`). Both are on the
+compiler's named-list for the type change; the last is the E2E harness.
+

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
-use crate::config::Config;
+use crate::config::{Config, Secret};
 use crate::daemon::scheduled::run_scheduled_job;
 use crate::daemon::{DaemonState, scheduled, supervise};
 
@@ -41,7 +41,14 @@ pub(super) async fn spawn_webhook_task(
         return Ok(());
     }
     let listener = crate::daemon::webhook::bind(startup_config).await?;
-    if startup_config.webhook.secret.is_empty() {
+    if startup_config
+        .webhook
+        .secret
+        .as_ref()
+        .map(Secret::expose)
+        .unwrap_or_default()
+        .is_empty()
+    {
         log::warn!(
             "Webhook listener enabled on port {} — no auth (set webhook.secret in config.toml to require a Bearer token)",
             startup_config.webhook.port

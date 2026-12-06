@@ -13,6 +13,7 @@ use axum::{
 use serde_json::Value;
 
 use crate::config::Config;
+use crate::config::Secret;
 use crate::config::validate_webhook_bind;
 use crate::daemon::utils::UnpoisonExt;
 
@@ -142,7 +143,16 @@ async fn handle_webhook(
         return StatusCode::TOO_MANY_REQUESTS;
     }
 
-    if !is_authorized(&state.daemon.config.current().webhook.secret, &headers) {
+    let secret = state
+        .daemon
+        .config
+        .current()
+        .webhook
+        .secret
+        .as_ref()
+        .map(Secret::expose)
+        .unwrap_or_default();
+    if !is_authorized(&secret, &headers) {
         log::warn!("Webhook: rejected request — invalid or missing Bearer token");
         crate::daemon::stats::record_webhook_rejected();
         crate::daemon::utils::log_event(
@@ -239,8 +249,14 @@ pub async fn bind(config: &Config) -> anyhow::Result<tokio::net::TcpListener> {
         .bind_addr
         .parse()
         .unwrap_or_else(|_| std::net::Ipv4Addr::LOCALHOST.into());
-    validate_webhook_bind(&bind_ip, &config.webhook.secret).map_err(anyhow::Error::msg)?;
-    if config.webhook.enabled && config.webhook.secret.trim().is_empty() {
+    let secret = config
+        .webhook
+        .secret
+        .as_ref()
+        .map(Secret::expose)
+        .unwrap_or_default();
+    validate_webhook_bind(&bind_ip, &secret).map_err(anyhow::Error::msg)?;
+    if config.webhook.enabled && secret.trim().is_empty() {
         log::warn!(
             "webhook listener on {bind_ip}:{port} requires NO auth — set webhook.secret \
              in ~/.daemoneye/etc/config.toml to require a Bearer token"
@@ -372,7 +388,7 @@ mod tests {
     async fn webhook_refuses_before_reading_the_body() {
         let _guard = crate::test_home();
         let mut cfg = crate::config::Config::default();
-        cfg.webhook.secret = "s3cret".into();
+        cfg.webhook.secret = Some(Secret::literal("s3cret"));
         let handle = std::sync::Arc::new(crate::config::ConfigHandle::new(cfg));
         let state = std::sync::Arc::new(test_state_from(handle));
         let addr: std::net::SocketAddr = "127.0.0.1:1".parse().unwrap();
@@ -489,7 +505,7 @@ mod tests {
     async fn webhook_post_over_the_cap_logs_one_discard() {
         let _guard = crate::test_home();
         let mut cfg = crate::config::Config::default();
-        cfg.webhook.secret = "s3cret".into();
+        cfg.webhook.secret = Some(Secret::literal("s3cret"));
         let handle = std::sync::Arc::new(crate::config::ConfigHandle::new(cfg));
         let state = std::sync::Arc::new(test_state_from(handle));
         let addr: std::net::SocketAddr = "127.0.0.1:1".parse().unwrap();

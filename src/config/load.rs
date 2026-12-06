@@ -493,6 +493,34 @@ impl Config {
         keys
     }
 
+    /// One `Warning` per literal `Secret` in a config the file exposes to group
+    /// or other: the value sits in a readable file. Never applied by
+    /// `check_config_text`, which has no file to check.
+    fn secret_file_warnings(cfg: Option<&Config>, path: &std::path::Path) -> Vec<Diagnostic> {
+        let Some(cfg) = cfg else {
+            return Vec::new();
+        };
+        let Ok(meta) = std::fs::metadata(path) else {
+            return Vec::new();
+        };
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o077 == 0 {
+            return Vec::new();
+        }
+        super::secret::literal_key_paths(cfg)
+            .into_iter()
+            .map(|key| {
+                Diagnostic::new(
+                    Severity::Warning,
+                    key,
+                    &path.display().to_string(),
+                    "a literal secret in a file readable by group or other".to_string(),
+                )
+                .hint("use { env = \"NAME\" } or { file = \"PATH\" }, or chmod 600 the file")
+            })
+            .collect()
+    }
+
     /// Load configuration from `~/.daemoneye/etc/config.toml`.
     /// Returns `Config::default()` if the file does not exist yet.
     pub fn load() -> Result<Self> {
@@ -510,7 +538,13 @@ impl Config {
             };
         }
         match std::fs::read_to_string(&path) {
-            Ok(text) => check_config_text(&path, &text),
+            Ok(text) => {
+                let mut check = check_config_text(&path, &text);
+                check
+                    .diagnostics
+                    .extend(Self::secret_file_warnings(check.config.as_ref(), &path));
+                check
+            }
             Err(e) => ConfigCheck {
                 diagnostics: vec![Diagnostic::new(
                     Severity::Error,

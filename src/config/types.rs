@@ -590,9 +590,10 @@ pub struct WebhookConfig {
     /// TCP port to listen on. Default 9393.
     #[serde(default = "default_webhook_port")]
     pub port: u16,
-    /// Bearer token for authentication. Empty = no auth required.
-    #[serde(default)]
-    pub secret: String,
+    /// Bearer token: a literal, `{ env = "NAME" }` or `{ file = "PATH" }`.
+    /// Absent (or `""`) = no auth required.
+    #[serde(default, deserialize_with = "super::secret::empty_literal_is_absent")]
+    pub secret: Option<super::secret::Secret>,
     /// Run runbook-based AI analysis when a matching runbook is found.
     #[serde(default = "default_true")]
     pub auto_analyze: bool,
@@ -613,11 +614,10 @@ impl std::fmt::Debug for WebhookConfig {
         d.field("port", &self.port);
         // The secret is a bearer token: shown only as a placeholder, or ""
         // when unset, so a config dump never prints it.
-        if self.secret.is_empty() {
-            d.field("secret", &"");
-        } else {
-            d.field("secret", &"<redacted>");
-        }
+        match &self.secret {
+            None => d.field("secret", &""),
+            Some(_) => d.field("secret", &"<redacted>"),
+        };
         d.field("auto_analyze", &self.auto_analyze);
         d.field("dedup_window", &self.dedup_window);
         d.field("bind_addr", &self.bind_addr);
@@ -643,7 +643,7 @@ impl Default for WebhookConfig {
         WebhookConfig {
             enabled: false,
             port: default_webhook_port(),
-            secret: String::new(),
+            secret: None,
             auto_analyze: default_true(),
             dedup_window: default_dedup_window(),
             bind_addr: default_webhook_bind(),

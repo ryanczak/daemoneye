@@ -464,7 +464,7 @@ mod emit_tests {
     fn model_entry() -> crate::config::ModelEntry {
         crate::config::ModelEntry {
             provider: crate::config::parse_provider("anthropic"),
-            api_key: String::new(),
+            api_key: None,
             model: "claude-sonnet-4-6".to_string(),
             input_cost_per_mtok: Some(3.0),
             output_cost_per_mtok: Some(15.0),

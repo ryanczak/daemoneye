@@ -182,10 +182,11 @@ pub struct ModelEntry {
     /// `provider = { openai = { base_url = "…" } }`.
     #[serde(default)]
     pub provider: ModelProvider,
-    /// API key.  Empty → resolved from the provider's environment variable
+    /// API key: a literal, `{ env = "NAME" }` or `{ file = "PATH" }`.
+    /// Absent (or `""`) → resolved from the provider's environment variable
     /// (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`).
-    #[serde(default)]
-    pub api_key: String,
+    #[serde(default, deserialize_with = "super::secret::empty_literal_is_absent")]
+    pub api_key: Option<super::secret::Secret>,
     /// Model identifier passed to the API (e.g. `"claude-sonnet-4-6"`,
     /// `"gpt-4o"`, `"gemini-2.5-pro"`, `"llama3:70b"`).
     #[serde(default = "default_model")]
@@ -234,11 +235,10 @@ impl std::fmt::Debug for ModelEntry {
         d.field("provider", &self.provider.name());
         // The api_key is a secret: shown only as a placeholder, or "" when
         // unset, so a config dump never prints the key.
-        if self.api_key.is_empty() {
-            d.field("api_key", &"");
-        } else {
-            d.field("api_key", &"<redacted>");
-        }
+        match &self.api_key {
+            None => d.field("api_key", &""),
+            Some(_) => d.field("api_key", &"<redacted>"),
+        };
         d.field("model", &self.model);
         d.field("context_window_tokens", &self.context_window_tokens);
         d.field("max_tokens", &self.max_tokens);
@@ -254,7 +254,7 @@ impl Default for ModelEntry {
     fn default() -> Self {
         ModelEntry {
             provider: ModelProvider::default(),
-            api_key: String::new(),
+            api_key: None,
             model: default_model(),
             context_window_tokens: None,
             max_tokens: None,
@@ -291,8 +291,8 @@ impl ModelEntry {
 
     /// Resolve the API key: explicit config value → env var → dummy for local providers.
     pub fn resolve_api_key(&self) -> String {
-        if !self.api_key.is_empty() {
-            return self.api_key.clone();
+        if let Some(key) = &self.api_key {
+            return key.expose();
         }
         // Local providers don't require a real key — use a dummy so the OpenAI
         // client can still set the Authorization header without panicking.
