@@ -3,6 +3,7 @@ pub(crate) mod chat_sandbox;
 pub(crate) mod client;
 mod dispatch_artifacts;
 mod dispatch_background;
+mod dispatch_config;
 mod dispatch_context;
 mod dispatch_files;
 mod dispatch_foreground;

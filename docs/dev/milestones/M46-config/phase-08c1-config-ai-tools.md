@@ -1,7 +1,7 @@
 # Phase 08c1 — config-ai-tools: the AI reads and changes its own config
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-06
 **Depends on:** 08b2 (done)
 **Estimated diff:** about +900 lines
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-06 — drafted (todo).
+- 2026-12-06 — todo → in-progress (dispatched).
+- 2026-12-06 — in-progress → done (hard_fail: NoProgressStall after 60 read-only turns with no source edit; architect takeover).
 
 ## Goal
 
@@ -260,3 +262,72 @@ You have up to 1200 turns; use them efficiently. Read the scoping
 hints first and widen only if you must, logging why.
 
 ## Update Log
+
+### Update — 2026-12-06 23:30 (started)
+
+Work has begun on the four config AI tools (`find_config_keys`,
+`explain_config_key`, `set_config`, `unset_config`) and the `config`
+deferred group.
+
+### Update — 2026-12-06 (escalation)
+
+**Lever:** session takeover (assist 1 of 3). The run ended `hard_fail`
+(`NoProgressStall`, 60 consecutive read-only turns, 75 turns) having
+edited only this doc and the milestone README. The architect implemented
+the phase directly.
+
+### Update — 2026-12-06 (review: takeover, done)
+
+- **`CallKind::Config(ConfigCall)`**, the seventh family:
+  - its variants are `FindConfigKeys`, `ExplainConfigKey`, `SetConfig`
+    and `UnsetConfig`, named for the tools rather than `Find`/`Set`,
+    matching the other families;
+  - it runs through the four args structs, the dispatch arms, the wire
+    and summary arms and `tool_name`;
+  - the two read tools are in `should_emit_tool_feedback`.
+- **`src/daemon/executor/dispatch_config.rs`** matches exhaustively:
+  - `find_config_keys` scores each `config::reference::reference_rows()`
+    row. A word in the path counts 2 and a word only in the description
+    counts 1; a tie goes to the shorter path. It returns at most 20
+    rows.
+  - `explain_config_key` returns the `KeyDoc` text plus `current value:`
+    from `show_lines` over `config::current()`.
+  - `set_config` / `unset_config` go through `change_config`:
+    1. a ghost is refused;
+    2. `plan_edit`, where a refusal or an empty diff returns with no
+       prompt;
+    3. `EditFilePrompt` with `config::edit::masked_text` on both texts
+       and `always_asked: true`;
+    4. `write_config_atomically`;
+    5. a `config_edit` event (session, key, op — never the value);
+    6. `takes effect:`, the warnings, and the shared
+       `format_edit_reload_report`.
+- **`config::reference`**: rows are now `ReferenceRow`s that the
+  Markdown renderer formats; `reference_rows()` is the walk
+  `find_config_keys` searches.
+- **`config::edit::masked_text`** = `mask_sensitive(mask_secrets(text))`.
+- **Files outside the closed list:**
+  - `src/ai/mod.rs` and `src/ai/types/mod.rs` re-export `ConfigCall`,
+    as they do the other families;
+  - `src/daemon/executor/file_ops/mod.rs` re-exports
+    `format_edit_reload_report` so it is shared rather than copied;
+  - `src/ai/tools/dispatch_tests.rs` pins the tool table (51/31/20,
+    the deferred-group list, the category counts, sample args for the
+    round trip), and every tool addition updates it.
+- **Left for phase 09:** CLAUDE.md's Key files row listing the
+  `dispatch_*.rs` modules does not name `dispatch_config.rs`. This
+  phase's authorization covers the tool table only.
+- **Evidence:**
+  1. `cargo test --lib -- dispatch_config` gave `test result: ok. 10 passed; 0 failed`.
+  2. `cargo test --test doc_truth` gave `test result: ok. 14 passed; 0 failed`.
+  3. The `grep -c` of the four table rows printed `4`, and the
+     `grep -c` of `51 tools: 31 core + 20 deferred` printed `1`.
+  4. `cargo test --lib -- config::reference::` gave
+     `test result: ok. 5 passed; 0 failed`.
+  5. The real-HOME `find -newer /tmp/de-08c1-marker` printed nothing.
+  6. The preservation diff-stat printed nothing.
+  7. Gates:
+     - `cargo fmt --all -- --check` is clean;
+     - clippy with `-D warnings` is clean;
+     - `cargo test` exits 0, with 16 `test result: ok` and no `FAILED`.
+  8. `pgrep -af '^/home/matt/src/daemoneye/target'` printed nothing.

@@ -204,6 +204,22 @@ pub enum MemoryCall {
     },
 }
 
+/// The config tools (M46 08c1): `find_config_keys`, `explain_config_key`,
+/// `set_config`, `unset_config`.
+/// Dispatched by `src/daemon/executor/dispatch_config.rs`.
+#[derive(Debug)]
+pub enum ConfigCall {
+    /// Find config keys whose path or description matches the words of
+    /// `query`.
+    FindConfigKeys { query: String },
+    /// One key's documentation and its current effective value.
+    ExplainConfigKey { key: String },
+    /// Set `key` to `value` (TOML, or a plain string) through the edit core.
+    SetConfig { key: String, value: String },
+    /// Remove `key` through the edit core.
+    UnsetConfig { key: String },
+}
+
 /// The script, runbook and agent tools: `write_script`, `list_scripts`,
 /// `read_script`, `delete_script`, `write_runbook`, `delete_runbook`,
 /// `read_runbook`, `list_runbooks`, `create_agent`, `read_agent`,
@@ -309,6 +325,8 @@ pub enum CallKind {
     },
     /// The script, runbook and agent tools — see [`ArtifactCall`].
     Artifact(ArtifactCall),
+    /// The config tools — see [`ConfigCall`].
+    Config(ConfigCall),
     /// The file tools — see [`FileCall`].
     File(FileCall),
     /// The memory and recall tools — see [`MemoryCall`].
@@ -409,6 +427,9 @@ impl PendingCall {
                 | CallKind::LoadTools { .. }
                 | CallKind::RunLog(_)
                 | CallKind::Mcp { .. }
+                | CallKind::Config(
+                    ConfigCall::FindConfigKeys { .. } | ConfigCall::ExplainConfigKey { .. }
+                )
         )
     }
 
@@ -463,6 +484,10 @@ impl PendingCall {
             CallKind::RunLog(RunLogCall::RunLogTail { .. }) => "run_log_tail",
             CallKind::RunLog(RunLogCall::RunLogSearch { .. }) => "run_log_search",
             CallKind::RunLog(RunLogCall::GetTurn { .. }) => "get_turn",
+            CallKind::Config(ConfigCall::FindConfigKeys { .. }) => "find_config_keys",
+            CallKind::Config(ConfigCall::ExplainConfigKey { .. }) => "explain_config_key",
+            CallKind::Config(ConfigCall::SetConfig { .. }) => "set_config",
+            CallKind::Config(ConfigCall::UnsetConfig { .. }) => "unset_config",
             CallKind::InvalidArgs { name, .. } => name,
         }
     }

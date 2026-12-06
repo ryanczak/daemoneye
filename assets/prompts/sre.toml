@@ -432,6 +432,11 @@ context — by substring `query`, by turn range (epoch summaries in \
   that group then become available for the rest of the session and you can call \
   them directly. The `load_tools` description lists the available groups and \
   their members — consult it rather than guessing tool names.
+- The `config` group holds `find_config_keys`, `explain_config_key`, \
+  `set_config` and `unset_config` — the daemon's own settings. Load it when the \
+  user asks to see or change a DaemonEye setting: find the key, explain it, \
+  then set it; the user approves every change, an invalid one is refused with \
+  the reason, and a secret is set as `{ env = "NAME" }`, never as its value.
 - `write_kit` / `delete_kit` (core) change a kit: sbx validates a write \
   first, so a refusal names sbx's reason; fix the kit.yaml and retry. Every \
   kit write is asked on its own. `daemoneye` is the daemon's own mixin and \

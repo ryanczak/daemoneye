@@ -167,7 +167,7 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It fo
 
 ### Current AI tools
 
-**47 tools: 31 core + 16 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
+**51 tools: 31 core + 20 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
 `src/ai/tools/defs.rs` — `core` means `None` (rendered on every request); a group
 name means the tool is omitted until `load_tools` pulls the group in. **Note the
 asymmetry**: for scripts, runbooks and memory the *write* side is core while the
@@ -216,6 +216,10 @@ asymmetry**: for scripts, runbooks and memory the *write* side is core while the
 | `delete_schedule` | core | Permanently delete a job by UUID; approval-gated from chat; refused to ghosts |
 | `spawn_ghost_shell` | core | Delegate a task to an autonomous background Ghost Shell that follows a named runbook; approval-gated from chat; `host?` runs the specialist on a configured host or "local"; the child is narrowed to the caller's hosts, pre-approved scripts, sudo/command/TUI flags and tool policy — it never holds more than its caller, and disjoint `hosts:` lists refuse the spawn |
 | `await_agent_result` | core | Block on a spawned agent's mailbox for the `job_id` returned by `spawn_ghost_shell`, until the result lands or the timeout expires |
+| `find_config_keys` | **config** | Find config keys by what they do: the query's words matched against every key's dotted path and description (the generated reference's rows), up to 20, best first, as `path — type — summary` |
+| `explain_config_key` | **config** | One key's type, default, reload class, dependencies and documentation (`config explain`), then its current effective value with secrets masked, or `not set` |
+| `set_config` | **config** | Set one key in `config.toml` through the M46 edit core (comments and order kept): a candidate with an `Error`, an unknown key or a literal secret is refused with no prompt; otherwise the file-edit panel with the masked diff and `always_asked`, the atomic write, then the reload, whose report the result carries. Refused to ghosts |
+| `unset_config` | **config** | Remove one key, table or array element from `config.toml` the same way as `set_config`. Refused to ghosts |
 | `create_agent` | **agents** | Create/update `~/.daemoneye/agents/<name>/config.toml`; approval-gated |
 | `read_agent` | **agents** | Read a named agent's full config |
 | `list_agents` | **agents** | List agents with descriptions and models |

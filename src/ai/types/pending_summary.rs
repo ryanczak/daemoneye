@@ -1,5 +1,6 @@
 use super::{
-    ArtifactCall, CallKind, FileCall, MemoryCall, PendingCall, RunLogCall, ScheduleCall, ShellCall,
+    ArtifactCall, CallKind, ConfigCall, FileCall, MemoryCall, PendingCall, RunLogCall,
+    ScheduleCall, ShellCall,
 };
 
 impl PendingCall {
@@ -38,6 +39,10 @@ impl PendingCall {
                 s
             }
             CallKind::Artifact(ArtifactCall::ReadRunbook { name, .. }) => name.clone(),
+            CallKind::Config(ConfigCall::FindConfigKeys { query }) => query.clone(),
+            CallKind::Config(ConfigCall::ExplainConfigKey { key })
+            | CallKind::Config(ConfigCall::UnsetConfig { key })
+            | CallKind::Config(ConfigCall::SetConfig { key, .. }) => key.clone(),
             CallKind::Artifact(ArtifactCall::ReadKit { name, .. }) => name.clone(),
             CallKind::Memory(MemoryCall::AddMemory { key, category, .. })
             | CallKind::Memory(MemoryCall::UpdateMemory { key, category, .. })

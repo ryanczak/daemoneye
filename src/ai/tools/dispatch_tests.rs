@@ -10,8 +10,8 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 #[test]
-fn tool_table_counts_are_47_31_16() {
-    assert_eq!(TOOLS.len(), 47, "total tools");
+fn tool_table_counts_are_51_31_20() {
+    assert_eq!(TOOLS.len(), 51, "total tools");
     assert_eq!(
         TOOLS.iter().filter(|t| t.deferred_group.is_none()).count(),
         31,
@@ -19,7 +19,7 @@ fn tool_table_counts_are_47_31_16() {
     );
     assert_eq!(
         TOOLS.iter().filter(|t| t.deferred_group.is_some()).count(),
-        16,
+        20,
         "deferred tools"
     );
 }
@@ -172,7 +172,7 @@ fn e2e_shell_context_tool_surface() {
         retired_absent,
         "get_terminal_context must be absent from TOOLS"
     );
-    assert_eq!(TOOLS.len(), 47, "the rename must not change the tool count");
+    assert_eq!(TOOLS.len(), 51, "the rename must not change the tool count");
     let core = TOOLS.iter().filter(|t| t.deferred_group.is_none()).count();
     assert_eq!(core, 31, "the rename must not change the core count");
     let rendered = render_gemini(&TOOLS.iter().collect::<Vec<_>>());
@@ -245,6 +245,9 @@ fn minimal_args(name: &str) -> Value {
             json!({"log": "s3-1788470000", "command_index": 0, "lines": 10, "filter": "."})
         }
         "load_tools" => json!({"groups": ["agents"]}),
+        "find_config_keys" => json!({"query": "webhook port"}),
+        "explain_config_key" | "unset_config" => json!({"key": "webhook.port"}),
+        "set_config" => json!({"key": "webhook.port", "value": "9501"}),
         _ => json!({}),
     }
 }
@@ -643,6 +646,10 @@ fn deferred_group_split_is_total() {
         ("get_turn", "runs"),
         ("list_shell_logs", "history"),
         ("read_shell_log", "history"),
+        ("find_config_keys", "config"),
+        ("explain_config_key", "config"),
+        ("set_config", "config"),
+        ("unset_config", "config"),
     ];
     for (name, group) in expected {
         let t = TOOLS
@@ -825,8 +832,8 @@ fn loaded_group_names_render_their_schemas() {
 fn every_tool_has_a_category() {
     assert_eq!(
         TOOLS.len(),
-        47,
-        "tool count should match the 31 core + 16 deferred claim"
+        51,
+        "tool count should match the 31 core + 20 deferred claim"
     );
     for t in TOOLS {
         assert!(
@@ -843,9 +850,9 @@ fn category_counts_match_the_assignment() {
     for t in TOOLS {
         *counts.entry(t.category).or_insert(0) += 1;
     }
-    assert_eq!(counts.get(&Category::Read), Some(&23), "Read count");
-    assert_eq!(counts.get(&Category::Write), Some(&15), "Write count");
-    assert_eq!(counts.get(&Category::Search), Some(&3), "Search count");
+    assert_eq!(counts.get(&Category::Read), Some(&24), "Read count");
+    assert_eq!(counts.get(&Category::Write), Some(&17), "Write count");
+    assert_eq!(counts.get(&Category::Search), Some(&4), "Search count");
     assert_eq!(counts.get(&Category::Run), Some(&5), "Run count");
     assert_eq!(counts.get(&Category::Meta), Some(&1), "Meta count");
     assert_eq!(counts.values().sum::<usize>(), TOOLS.len());

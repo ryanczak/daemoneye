@@ -2,7 +2,8 @@ use serde_json::{Value, json};
 
 use super::wire::ToolCall;
 use super::{
-    ArtifactCall, CallKind, FileCall, MemoryCall, PendingCall, RunLogCall, ScheduleCall, ShellCall,
+    ArtifactCall, CallKind, ConfigCall, FileCall, MemoryCall, PendingCall, RunLogCall,
+    ScheduleCall, ShellCall,
 };
 
 /// Serialize a tool-call argument object, omitting entries whose value is
@@ -68,6 +69,12 @@ impl PendingCall {
             | CallKind::Artifact(ArtifactCall::ListAgents { .. })
             | CallKind::InvalidArgs { .. } => json!({}),
             CallKind::LoadTools { groups, .. } => json!({ "groups": groups }),
+            CallKind::Config(ConfigCall::FindConfigKeys { query }) => json!({ "query": query }),
+            CallKind::Config(ConfigCall::ExplainConfigKey { key })
+            | CallKind::Config(ConfigCall::UnsetConfig { key }) => json!({ "key": key }),
+            CallKind::Config(ConfigCall::SetConfig { key, value }) => {
+                json!({ "key": key, "value": value })
+            }
             CallKind::Schedule(ScheduleCall::CancelSchedule { job_id, .. })
             | CallKind::Schedule(ScheduleCall::DeleteSchedule { job_id, .. }) => {
                 json!({ "id": job_id })

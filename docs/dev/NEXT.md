@@ -10,11 +10,7 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 08c1, config-ai-tools
-([`phase-08c1-config-ai-tools.md`](milestones/M46-config/phase-08c1-config-ai-tools.md)),
-todo: the `config` tool group (`find_config_keys`, `explain_config_key`,
-`set_config`, `unset_config`). 08c is split: the prompt, the panel's
-reload class and `edit_file` losing its config exception are 08c2.
+**Active phase:** 08c2, config-ai-prompt, not yet drafted.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -22,6 +18,10 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+Phase 08c1, config-ai-tools, is done (hard_fail on a read-only stall,
+architect takeover): the deferred `config` group — `find_config_keys`,
+`explain_config_key`, and the always-asked, ghost-refused `set_config` /
+`unset_config` over the edit core, with the reload report.
 Phase 08b2, config-cli-edit, is done (hard_fail on a read-only stall
 with no edit, architect takeover): `daemoneye config get/set/unset`
 over the edit core, then a reload of a running daemon (or a note that

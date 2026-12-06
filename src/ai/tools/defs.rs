@@ -37,7 +37,9 @@ pub static APPROVAL_GATED_TOOLS: &[&str] = &[
     "run_terminal_command",
     "schedule_command",
     "send_input",
+    "set_config",
     "spawn_ghost_shell",
+    "unset_config",
     "write_kit",
     "write_runbook",
     "write_script",
@@ -1406,6 +1408,80 @@ pub static TOOLS: &[ToolDef] = &[
                 description: "JSON array of script names in ~/.daemoneye/scripts/ pre-approved for sudo execution. Accepts either a real array [\"check.sh\"] or a JSON-encoded string \"[\\\"check.sh\\\"]\".",
             },
         ],
+    },
+    ToolDef {
+        name: "find_config_keys",
+        deferred_group: Some("config"),
+        category: Category::Search,
+        description: "Find the daemon's config keys (config.toml) by what they do: the words of \
+                      `query` are matched against every key's dotted path and description. \
+                      Returns up to 20 keys, best first, as `path — type — summary`. A map key \
+                      reads `<name>` (`models.<name>.api_key`), an array element `[]`.",
+        params: &[ParamDef {
+            name: "query",
+            ty: ParamTy::Str,
+            required: true,
+            description: "Words describing the setting, e.g. \"webhook port\" or \"ghost turns\".",
+        }],
+    },
+    ToolDef {
+        name: "explain_config_key",
+        deferred_group: Some("config"),
+        category: Category::Read,
+        description: "Explain one config key: its type, default, whether a change takes effect \
+                      on reload or at the next daemon start, what it depends on, its \
+                      documentation, and its current effective value (secrets masked).",
+        params: &[ParamDef {
+            name: "key",
+            ty: ParamTy::Str,
+            required: true,
+            description: "The dotted key, e.g. `webhook.port`, `hosts.web01.ssh` or \
+                          `notifications.route[0].sink`.",
+        }],
+    },
+    ToolDef {
+        name: "set_config",
+        deferred_group: Some("config"),
+        category: Category::Write,
+        description: "Set one key in the daemon's config.toml, keeping its comments and order. \
+                      The new file is checked first: a value or key that would make it invalid \
+                      is refused with the reason and the user is not asked. Otherwise the user \
+                      approves the change as a diff (always asked, never for the session), it \
+                      is written, and the daemon reloads; the result says whether it took effect \
+                      or waits for a restart. A secret (an api_key, a token) is never set as a \
+                      literal: use `{ env = \"NAME\" }` or `{ file = \"PATH\" }`. Ghosts cannot \
+                      call it.",
+        params: &[
+            ParamDef {
+                name: "key",
+                ty: ParamTy::Str,
+                required: true,
+                description: "The dotted key, e.g. `webhook.port` or `hosts.web01.ssh`.",
+            },
+            ParamDef {
+                name: "value",
+                ty: ParamTy::Str,
+                required: true,
+                description: "The value as TOML (`9500`, `true`, `[\"a\"]`, `{ env = \"X\" }`); \
+                              text that does not parse as TOML is taken as a plain string \
+                              (`sre`, `1h`).",
+            },
+        ],
+    },
+    ToolDef {
+        name: "unset_config",
+        deferred_group: Some("config"),
+        category: Category::Write,
+        description: "Remove one key, table or array element from the daemon's config.toml, so \
+                      it falls back to its default. Checked first, then approved by the user as \
+                      a diff (always asked), written, and reloaded, as `set_config`. Ghosts \
+                      cannot call it.",
+        params: &[ParamDef {
+            name: "key",
+            ty: ParamTy::Str,
+            required: true,
+            description: "The dotted key, e.g. `webhook.port` or `notifications.route[1]`.",
+        }],
     },
     ToolDef {
         name: "read_agent",

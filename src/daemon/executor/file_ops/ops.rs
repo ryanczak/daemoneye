@@ -452,7 +452,7 @@ fn commit_local_edit_atomic(
 /// reload` does. The formatting seam takes the error only: the applied /
 /// restart-required lists come out of [`crate::config::format_reload`]
 /// directly, so the wording stays in one place.
-fn format_edit_reload_report() -> String {
+pub(in crate::daemon::executor) fn format_edit_reload_report() -> String {
     match crate::config::daemon_reload() {
         Ok(outcome) => format!(
             "\n\nReload: {}",

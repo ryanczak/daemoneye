@@ -118,6 +118,9 @@ where
         CallKind::Background { .. } => {
             dispatch_background::dispatch(call, client, ctx, &snap.ghost_policy, is_ghost).await
         }
+        CallKind::Config(c) => {
+            dispatch_config::dispatch(c, &call.id, client, is_ghost, session_id).await
+        }
         CallKind::Schedule(c) => {
             dispatch_schedule::dispatch(c, call, client, session_id, is_ghost, schedule_store).await
         }

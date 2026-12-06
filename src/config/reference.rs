@@ -75,6 +75,7 @@ pub fn config_reference() -> String {
         out.push_str("\n\n");
         let mut rows = Vec::new();
         walk_section(defs, deref(defs, prop), name, &mut used_types, &mut rows);
+        let rows: Vec<String> = rows.iter().map(ReferenceRow::markdown).collect();
         // A section whose prose already says "No keys." needs no second line.
         if rows.is_empty() && !description.contains("No keys.") {
             out.push_str("No keys.\n");
@@ -107,6 +108,45 @@ pub fn config_reference() -> String {
     out
 }
 
+/// One key of the reference: its dotted path (`<name>` for a map key, `[]`
+/// for an array element), the Type, Default and Takes effect cells, and the
+/// description on one line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReferenceRow {
+    pub path: String,
+    pub type_words: String,
+    pub default: String,
+    pub takes_effect: &'static str,
+    pub description: String,
+}
+
+impl ReferenceRow {
+    /// The `| Key | Type | Default | Takes effect | Description |` row.
+    fn markdown(&self) -> String {
+        format!(
+            "| `{}` | {} | {} | {} | {} |",
+            self.path,
+            self.type_words,
+            self.default,
+            self.takes_effect,
+            escape_cell(&self.description),
+        )
+    }
+}
+
+/// Every key the reference lists, section by section, in its order — what
+/// `find_config_keys` searches.
+pub(crate) fn reference_rows() -> Vec<ReferenceRow> {
+    let root = config_schema();
+    let defs = &root["$defs"];
+    let mut used = BTreeSet::new();
+    let mut rows = Vec::new();
+    for (name, prop) in root["properties"].as_object().into_iter().flatten() {
+        walk_section(defs, deref(defs, prop), name, &mut used, &mut rows);
+    }
+    rows
+}
+
 /// Follow every `$ref` (`#/$defs/Name`) at this node, within `defs`.
 fn deref<'a>(defs: &'a Value, mut node: &'a Value) -> &'a Value {
     while let Some(name) = node
@@ -135,7 +175,7 @@ fn walk_section(
     section: &Value,
     name: &str,
     used: &mut BTreeSet<String>,
-    out: &mut Vec<String>,
+    out: &mut Vec<ReferenceRow>,
 ) {
     if let Some(value) = section
         .get("additionalProperties")
@@ -172,7 +212,7 @@ fn walk_leaf(
     node: &Value,
     path: &str,
     used: &mut BTreeSet<String>,
-    out: &mut Vec<String>,
+    out: &mut Vec<ReferenceRow>,
 ) {
     // An `Option<T>` field: the null branch is not a shape of its own.
     if let Some(branch) = optional_branch(node) {
@@ -265,7 +305,7 @@ fn emit_row(
     path: &str,
     owner: &Value,
     used: &mut BTreeSet<String>,
-    out: &mut Vec<String>,
+    out: &mut Vec<ReferenceRow>,
 ) {
     let takes_effect = match reload_class(&path_with_concrete_keys(path)) {
         ReloadClass::Live => "reload",
@@ -277,14 +317,13 @@ fn emit_row(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .replace('\n', " ");
-    out.push(format!(
-        "| `{}` | {} | {} | {} | {} |",
-        path,
-        type_cell(defs, node, used),
-        default_cell(owner),
+    out.push(ReferenceRow {
+        path: path.to_string(),
+        type_words: type_cell(defs, node, used),
+        default: default_cell(owner),
         takes_effect,
-        escape_cell(&description),
-    ));
+        description,
+    });
 }
 
 /// `reload_class` follows concrete map keys; a rendered row spells the entry

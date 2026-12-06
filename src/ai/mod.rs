@@ -27,8 +27,8 @@ use sse_counters::SSE_BYTES_MOVED;
 pub use filter::{mask_json_value, mask_sensitive};
 pub use tools::{DynamicTool, ToolSelection, dynamic_catalog_lines};
 pub use types::{
-    AiEvent, ArtifactCall, CallKind, FileCall, MemoryCall, Message, PendingCall, RunLogCall,
-    ScheduleCall, ShellCall, TokenBreakdown, ToolResult,
+    AiEvent, ArtifactCall, CallKind, ConfigCall, FileCall, MemoryCall, Message, PendingCall,
+    RunLogCall, ScheduleCall, ShellCall, TokenBreakdown, ToolResult,
 };
 
 pub use backends::anthropic::AnthropicClient;

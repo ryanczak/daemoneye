@@ -6,6 +6,7 @@ mod wire;
 
 pub use events::AiEvent;
 pub use pending::{
-    ArtifactCall, CallKind, FileCall, MemoryCall, PendingCall, RunLogCall, ScheduleCall, ShellCall,
+    ArtifactCall, CallKind, ConfigCall, FileCall, MemoryCall, PendingCall, RunLogCall,
+    ScheduleCall, ShellCall,
 };
 pub use wire::{Message, TokenBreakdown, ToolCall, ToolResult};

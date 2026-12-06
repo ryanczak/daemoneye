@@ -686,6 +686,12 @@ fn refuse_new_secret_literals(current_text: &str, candidate: &str) -> Result<(),
     Ok(())
 }
 
+/// `text` as an approval panel may show it: every literal at a secret path
+/// masked as `"<secret>"`, then the masking filter over the whole text.
+pub fn masked_text(text: &str) -> String {
+    crate::ai::mask_sensitive(&mask_secrets(text))
+}
+
 /// Mask every string literal at a secret path in `text` with
 /// `"<secret>"`, by editing a parsed copy with `toml_edit`. The value's
 /// decor is kept, so a trailing comment still shows in the diff.
