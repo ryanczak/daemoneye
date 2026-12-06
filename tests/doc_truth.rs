@@ -1253,29 +1253,12 @@ fn config_reference_has_no_phantom_keys() {
 #[test]
 fn config_reference_effect_matches_the_restart_only_sections() {
     let src = config_types_src();
-    // Read the restart-only set straight out of `src/config/handle.rs` — do
-    // not copy the list here. A section the reload learns to swap changes
-    // this test's expected values without any edit to the memory.
-    let handle_src = std::fs::read_to_string("src/config/handle.rs")
-        .unwrap_or_else(|e| panic!("read src/config/handle.rs: {e}"));
-    let start = handle_src
-        .find("const RESTART_ONLY_SECTIONS")
-        .unwrap_or_else(|| panic!("handle.rs no longer declares RESTART_ONLY_SECTIONS"));
-    // The declaration is `const RESTART_ONLY_SECTIONS: [&str; 4] = ["a", …]`
-    // — the value slice starts after `= [` (the `[&str; 4]` type bracket
-    // comes first and must not be matched).
-    let open = handle_src[start..]
-        .find("= [")
-        .map(|i| i + 3 + start)
-        .unwrap_or_else(|| panic!("handle.rs RESTART_ONLY_SECTIONS is no longer an array"));
-    let close = handle_src[open..]
-        .find(']')
-        .unwrap_or_else(|| panic!("handle.rs RESTART_ONLY_SECTIONS is no longer an array"))
-        + open;
-    let restart_only: Vec<String> = handle_src[open..close]
-        .split(',')
-        .map(|s| s.trim().trim_matches('"').trim().to_string())
-        .filter(|s| !s.is_empty())
+    // Read the restart-only set straight out of the config schema — do not
+    // copy the list here. A section the reload learns to swap changes this
+    // test's expected values without any edit to the memory.
+    let restart_only: Vec<String> = daemoneye::config::schema::restart_sections()
+        .into_iter()
+        .map(str::to_string)
         .collect();
     let _ = &src;
 
@@ -1293,8 +1276,14 @@ fn config_reference_effect_matches_the_restart_only_sections() {
         if !known.contains(&key) {
             continue;
         }
-        let section = key.split('.').next().unwrap_or("");
-        let expected = if restart_only.iter().any(|s| s == section) {
+        // A key may carry its own live override inside a restart section
+        // (`webhook.secret`, `sandbox.profile.*`, `sandbox.script_profile`).
+        let expected = if restart_only
+            .iter()
+            .any(|s| s == key.split('.').next().unwrap_or(""))
+            && daemoneye::config::schema::reload_class(&key)
+                != daemoneye::config::schema::ReloadClass::Live
+        {
             "restart"
         } else {
             "reload"
@@ -1310,8 +1299,8 @@ fn config_reference_effect_matches_the_restart_only_sections() {
         wrong.is_empty(),
         "config-reference's `Takes effect` column disagrees with the reload:\n{}\n\
          A key under a restart-only section must say `restart`; everything else \
-         must say `reload`. The restart-only set is RESTART_ONLY_SECTIONS in \
-         src/config/handle.rs.",
+         must say `reload`. The restart-only set is `restart_sections()` in \
+         src/config/schema.rs.",
         wrong.join("\n")
     );
 }

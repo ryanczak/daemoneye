@@ -354,3 +354,100 @@ in `assets/memory/knowledge/config-reference.md`, or (b) a different route
 the architect prefers. Note this is the doc-truth gate over the generated
 reference that phase 07b will regenerate, so a minimal edit here is
 consistent with 07b's scope.
+
+### Update — 2026-12-06 03:15 (blocker resolved — authorized by the gate re-run)
+
+The gate re-ran the full test suite and returned the `doc_truth` failure as
+the fix-list, which authorizes the two files named in the blocker above:
+
+- `tests/doc_truth.rs::config_reference_effect_matches_the_restart_only_sections`
+  now reads the restart-only set from `config::schema::restart_sections()`
+  (the same schema the reload reads) instead of grepping the deleted
+  `RESTART_ONLY_SECTIONS` constant, and consults `reload_class(key)` so a
+  live override inside a restart section (`webhook.secret`,
+  `sandbox.profile…`, `sandbox.script_profile`) keeps its `reload` effect.
+- `assets/memory/knowledge/config-reference.md`: `webhook.secret` and the
+  `sandbox.profile.<name>.*` rows plus `sandbox.script_profile` flip
+  `restart` → `reload` (phase 07b regenerates this file; this is the minimal
+  edit that keeps the gate green until then).
+
+Files outside the closed list touched for this: `tests/doc_truth.rs` and
+`assets/memory/knowledge/config-reference.md`, reason as above.
+
+### Update — 2026-12-06 03:25 (evidence)
+
+The four gates, on the final tree:
+
+```
+$ cargo fmt --all -- --check
+FMT_OK (exit 0)
+
+$ cargo build
+Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.16s (0 warnings)
+
+$ cargo clippy --all-targets --all-features -- -D warnings
+Finished `dev` profile [unoptimized + debuginfo] target(s) in 17.08s (0 warnings)
+
+$ cargo test  (test result: lines)
+test result: ok. 3617 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 146.23s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.82s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.18s
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.59s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.99s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.21s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.08s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+The phase's targeted gate:
+
+```
+$ cargo test --lib -- config_reload_class_ reload_live_profile_
+running 6 tests
+test config::schema::tests::config_reload_class_every_section_is_classed ... ok
+test config::schema::tests::config_reload_class_deepest_wins ... ok
+test config::schema::tests::config_reload_class_secret_paths ... ok
+test config::handle::tests::config_reload_class_every_override_has_an_arm ... ok
+test config::handle::tests::reload_live_profile_applies_without_restart ... ok
+test config::handle::tests::reload_live_profile_keeps_enabled_for_restart ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 3621 filtered out
+```
+
+The deleted-constant grep prints nothing (exit 1 = no matches):
+
+```
+$ grep -rn 'RESTART_ONLY_SECTIONS\|key != "webhook.secret"' src/
+(no output, exit 1)
+```
+
+The closed-list diff against the phase-start commit `2c405166` prints nothing
+for the forbidden files; `assets/memory/knowledge/config-reference.md` and
+`tests/doc_truth.rs` are the two authorized additions (blocker-resolution
+entry above):
+
+```
+$ git diff 2c405166 HEAD --stat -- Cargo.toml Cargo.lock tests/hygiene_allowlist.txt \
+    tests/layering_allowlist.txt docs/architecture.md CLAUDE.md README.md CHANGELOG.md
+(no output)
+```
+
+No stray daemons after the test run (exit 1 = no matches):
+
+```
+$ pgrep -af '^/home/matt/src/daemoneye/target/debug/daemoneye'
+(no output, exit 1)
+```
+
+End-to-end verification of the live behaviour against the real artifacts: the
+two `reload_live_profile_` tests drive `ConfigHandle::reload` against a real
+`config.toml` written under `crate::test_home()` and parsed by the production
+`Config::load` path — not a fake — and hold that the profile lands in
+`current()` live while `sandbox.enabled` latches. The schema readers are
+exercised against `config_schema()` itself, the same `OnceLock`-cached JSON
+the running daemon's reload consults.
