@@ -47,6 +47,14 @@ apply live. This phase:
   Teardown never reads the profile: it removes secrets from the
   `sbx secret ls` listing, and cloud sandboxes from the ledger.
 - The `Secret` schema (07a1) has no marker.
+- `src/config/schema.rs` (07a1) has `config_schema()`, the six
+  hand-written impls, and test-only walk helpers (`deref`, `resolves`)
+  that follow `$ref`, `anyOf`/`oneOf`/`allOf`, `properties`,
+  `additionalProperties` and `items`. Move the walk into production code
+  for `reload_class`, rather than writing a second one.
+- `src/config/types.rs` has about 720 production lines, against a cap of
+  800. The 22 attributes and three reason comments fit. Keep any helper
+  out of `types.rs`.
 
 ## Required behaviour
 
