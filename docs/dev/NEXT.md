@@ -10,10 +10,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 08a, config-cli-read, not yet drafted. **Loop
-stopped (blocker) 2026-12-05:** a test since 06a overwrote the real
-`~/.daemoneye/etc/config.toml` on every full `cargo test` (fixed in
-`26555229`); restoring it is the PE's call.
+**Active phase:** 08a1, config-cli-read
+([`phase-08a1-config-cli-read.md`](milestones/M46-config/phase-08a1-config-cli-read.md)),
+todo: `daemoneye config check/schema/explain`. 08a is split: `config
+show` and explain's dependency lines are 08a2. The PE's config was
+migrated to the 2.18 format on 2026-12-06 and the loop restarted.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
