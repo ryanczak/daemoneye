@@ -6,6 +6,7 @@ mod ask;
 mod audit_prompts;
 mod chat;
 mod chat_presence;
+mod config_cmd;
 mod costs;
 mod interrupt;
 pub(crate) mod ipc_client;
@@ -27,6 +28,7 @@ mod top_tui;
 
 pub use ask::run_ask;
 pub use audit_prompts::run_audit_prompts;
+pub use config_cmd::{ConfigCommands, run_config};
 pub use costs::{GroupBy, run_costs};
 pub use interrupt::InterruptState;
 pub use ipc_client::{connect, recv, send_request};

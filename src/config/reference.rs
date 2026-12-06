@@ -296,7 +296,8 @@ fn path_with_concrete_keys(path: &str) -> String {
 /// The Type cell: the named type in backticks when the leaf is a `$ref` to a
 /// non-struct `$defs` entry; otherwise the JSON type, followed by its range
 /// when the schema gives one, or "one of `a`, `b`" for an `enum`.
-fn type_cell(defs: &Value, node: &Value, used: &mut BTreeSet<String>) -> String {
+/// `pub(crate)`: `config explain` prints the same words.
+pub(crate) fn type_cell(defs: &Value, node: &Value, used: &mut BTreeSet<String>) -> String {
     if let Some(name) = node
         .get("$ref")
         .and_then(Value::as_str)
@@ -408,7 +409,8 @@ fn range_suffix(node: &Value) -> Option<String> {
 
 /// The Default cell: the schema's default inline in backticks, `none` when
 /// there is no default or it is `null`.
-fn default_cell(node: &Value) -> String {
+/// `pub(crate)`: `config explain` prints the same words.
+pub(crate) fn default_cell(node: &Value) -> String {
     match node.get("default") {
         None | Some(Value::Null) => "none".to_string(),
         Some(default) => format!("`{}`", escape_cell(&inline_default(default))),

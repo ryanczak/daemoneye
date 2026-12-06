@@ -1,7 +1,7 @@
 # Phase 08a1 — config-cli-read: `daemoneye config check`, `schema` and `explain`
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-06
 **Depends on:** 07b2 (done)
 **Estimated diff:** about +550 / −10 lines
@@ -227,3 +227,75 @@ You have up to 1200 turns; use them efficiently. Read the scoping
 hints first and widen only if you must, logging why.
 
 ## Update Log
+
+### Update — 2026-12-06 20:15
+
+**Started.** Status flipped to in-progress.
+
+**Task breakdown** (edit order from the spec):
+1. `src/config/explain.rs` — the `explain(key) -> Result<KeyDoc, String>` walk
+   over `config_schema()` (dotted path, quoted segments, array `[i]` or bare,
+   `$ref`, combinators), `KeyDoc` with `Display` reusing `reference::type_cell`
+   and `default_cell` (made `pub(crate)`), `reload_class` with indexes
+   stripped, `x-secret`, description from the property node with the
+   dereferenced fallback; section/table variant listing its keys. Unit tests
+   for each bullet of the spec's test plan.
+2. `src/config/load.rs` — `Config::check_path(&Path)`, the generalised body of
+   `check_file`; `check_file` delegates with `etc/config.toml`.
+3. `src/cli/commands/config_cmd.rs` — `ConfigCommands` enum (`check [--file F]`,
+   `schema`, `explain KEY`), `run_config` entry point, the pure check renderer
+   (`(path, diagnostics) -> (text, is_error)`), missing-file handling, and its
+   unit tests. Re-export from `src/cli/commands/mod.rs`.
+4. `src/main.rs` — the `Config { #[command(subcommand)] cmd }` variant and one
+   dispatch arm (file is at the 800-line cap, so nothing more).
+5. `src/config/unknown_key.rs` — `closest_match` made `pub(crate)` for
+   explain's did-you-mean.
+6. `tests/config_cli.rs` — integration test running the built binary with
+   `HOME` in a tempdir (the M46 06a gotcha), covering acceptance criterion 2.
+7. The four gates and acceptance criteria 1–7, pasted as evidence.
+
+### Update — 2026-12-06 21:05 (end-to-end verification)
+
+**Note on edits outside the closed file list:** none. `src/cli/mod.rs` was
+touched only to *revert* a stray re-export line (the `pub use config_cmd…`
+line belongs in `src/cli/commands/mod.rs`, which is on the list); the net
+diff on `src/cli/mod.rs` is empty.
+
+**End-to-end verification** (real binary, `HOME` in a tempdir; every check
+has a failing counterpart observed in the same session):
+
+1. `config schema` byte-identical to the seeded file:
+   `HOME=$TMP ./target/debug/daemoneye config schema > /tmp/schema_print.txt
+   && diff /tmp/schema_print.txt $TMP/.daemoneye/etc/config.schema.json`
+   → `SCHEMA_BYTE_IDENTICAL` (diff exits 0; a modified file would print a
+   diff and fail the `&&`).
+2. Exit statuses of `config check` / `explain` against the real binary
+   (positive controls: the bad/missing/unknown variants were run in the
+   same session and *did* fail):
+   - `config check --file /tmp/good.toml` → `exit=0`
+   - `config check --file /tmp/bad.toml` (unknown key `prot`) → `exit=1`,
+     stdout named `webhook.prot` with the `did you mean port?` hint
+   - `config check --file /tmp/missing.toml` → `exit=1`,
+     `no such file: /tmp/missing.toml` on stderr, never `: ok`
+   - `config explain webhook.port` → `exit=0`, prints
+     `takes effect: restart (applies at the next daemon start)`
+   - `config explain no.such.key` → `exit=1`,
+     `unknown config key 'no.such.key' — did you mean 'ai'?`
+3. `cargo test --lib -- config::explain:: config_cmd::` → `running 17 tests`
+   / `test result: ok. 17 passed; 0 failed` (criterion 1 asked for ≥ 8).
+4. `cargo test --test config_cli` → `8 passed; 0 failed`, running the built
+   binary with `HOME` in a tempdir (criterion 2).
+5. `wc -l < src/main.rs` → `795` (≤ 800);
+   `cargo test --test hygiene` → `16 passed; 0 failed` (criterion 3).
+6. Real-HOME check: `touch /tmp/de-08a1-marker; cargo test; find
+   ~/.daemoneye/etc ~/.daemoneye/agents -newer /tmp/de-08a1-marker`
+   → no output (criterion 4).
+7. Preservation: `git diff --stat HEAD -- Cargo.toml Cargo.lock
+   'tests/*allowlist*' README.md CLAUDE.md` → no output (criterion 5).
+8. `pgrep -af '^/home/matt/src/daemoneye/target'` → no output (criterion 7).
+9. Gates: `cargo fmt --all -- --check` clean; `cargo build` zero warnings;
+   `cargo clippy --all-targets --all-features -- -D warnings` clean; full
+   `cargo test` → `3642 passed; 0 failed` (lib) plus every integration
+   target `ok` (criterion 6).
+
+

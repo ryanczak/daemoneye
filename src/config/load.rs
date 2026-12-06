@@ -541,19 +541,26 @@ impl Config {
     /// Check `~/.daemoneye/etc/config.toml` without refusing on a `Warning`.
     /// A missing file is `Config::default()` with no diagnostics.
     pub fn check_file() -> ConfigCheck {
-        let path = etc_dir().join("config.toml");
+        Self::check_path(&etc_dir().join("config.toml"))
+    }
+
+    /// Check any config file the same way `check_file` checks
+    /// `etc/config.toml`: a missing file is `Config::default()` with no
+    /// diagnostics, a readable one goes through `check_config_text` plus the
+    /// secret-file warnings, an unreadable one is one `Error`.
+    pub fn check_path(path: &std::path::Path) -> ConfigCheck {
         if !path.exists() {
             return ConfigCheck {
                 diagnostics: Vec::new(),
                 config: Some(Config::default()),
             };
         }
-        match std::fs::read_to_string(&path) {
+        match std::fs::read_to_string(path) {
             Ok(text) => {
-                let mut check = check_config_text(&path, &text);
+                let mut check = check_config_text(path, &text);
                 check
                     .diagnostics
-                    .extend(Self::secret_file_warnings(check.config.as_ref(), &path));
+                    .extend(Self::secret_file_warnings(check.config.as_ref(), path));
                 check
             }
             Err(e) => ConfigCheck {

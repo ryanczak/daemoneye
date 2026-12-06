@@ -169,7 +169,8 @@ pub enum ReloadClass {
 }
 
 /// Follow every `$ref` (`#/$defs/Name`) at this node, within `root`.
-fn deref_schema<'a>(root: &'a Value, mut node: &'a Value) -> &'a Value {
+/// `pub(crate)`: `config explain` walks the same graph.
+pub(crate) fn deref_schema<'a>(root: &'a Value, mut node: &'a Value) -> &'a Value {
     while let Some(name) = node
         .get("$ref")
         .and_then(Value::as_str)
@@ -214,7 +215,9 @@ pub fn reload_class(dotted: &str) -> ReloadClass {
     reload_class_in(config_schema(), dotted)
 }
 
-fn reload_class_in(root: &Value, dotted: &str) -> ReloadClass {
+/// `reload_class` over an explicit root: `pub(crate)` so `config explain`
+/// can class a key whose segments it already parsed.
+pub(crate) fn reload_class_in(root: &Value, dotted: &str) -> ReloadClass {
     let steps: Vec<&str> = dotted.split('.').collect();
     match walk_reload(root, root, &steps, ReloadClass::Restart) {
         Ok(class) | Err((_, class)) => class,

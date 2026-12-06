@@ -69,7 +69,8 @@ fn extract_names(tail: &str) -> Vec<String> {
 }
 
 /// The closest expected name at edit distance ≤ 2, first on a tie.
-fn closest_match<'a>(name: &str, expected: &'a [String]) -> Option<&'a str> {
+/// `pub(crate)`: `config explain` reuses it for its did-you-mean.
+pub(crate) fn closest_match<'a>(name: &str, expected: &'a [String]) -> Option<&'a str> {
     let mut best: Option<(usize, &str)> = None;
     for candidate in expected {
         let d = edit_distance(name, candidate);
