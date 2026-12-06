@@ -1,7 +1,7 @@
 # Phase 08a1 — config-cli-read: `daemoneye config check`, `schema` and `explain`
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress (bounced 2026-12-06: bug-08a1-1, bug-08a1-2)
 **Drafted:** 2026-12-06
 **Depends on:** 07b2 (done)
 **Estimated diff:** about +550 / −10 lines
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-06 — drafted (todo).
+- 2026-12-06 — review → in-progress: bounced on bugs/bug-08a1-1.md (major) and bugs/bug-08a1-2.md (minor).
 
 ## Goal
 
@@ -146,6 +147,7 @@ any other file):
   `src/config/load.rs` (`check_path`), `src/config/reference.rs`
   (visibility only), `src/config/unknown_key.rs` (visibility only)
 - `tests/config_cli.rs` (new)
+- `src/config/schema.rs` (visibility only; added at the bounce)
 - this phase doc (Update Log, task breakdown)
 
 **Edit order** (make your first edit by turn 30):
@@ -180,6 +182,28 @@ any other file):
    `cargo test`.
 7. After `cargo test`, `pgrep -af '^/home/matt/src/daemoneye/target'`
    prints nothing.
+8. **(bug-08a1-1)** With `HOME` in a tempdir:
+   - `config explain sandbox.profile.foo.cloud.ttl` exits 0 and prints
+     ``type: `ConfigDuration` `` and ``default: `1h` ``.
+   - `config explain mcp.servers.x.stdio.command` and
+     `config explain mcp.servers.x.http.url` each exit 0 and print
+     `type: string`.
+   - `config explain mcp.servers.x.stdio` prints
+     `A stdio server's own keys: the process to start and how it runs.`
+     and a `keys:` list containing `command`.
+
+   A unit test in `explain.rs` covers a key behind an optional table.
+   (Today all four commands fail: the first three exit 1 with "is not a
+   table or an array", and the last prints no description and no keys.)
+9. **(bug-08a1-2)** `config explain webhook.port.extra` exits 1. Its
+   stderr contains `` `webhook.port` `` and `` `extra` `` and does not
+   contain ``has no `port` ``. `a_step_past_a_leaf_is_unknown` asserts
+   the leaf's name and the missing step's name. (Today the error is
+   ``… it is value, so it has no `port` ``.)
+10. **(bug-08a1-2)** The Update Log names `src/config/schema.rs` (touched
+    outside the closed file list: `deref_schema` and `reload_class_in`
+    made `pub(crate)`) and the reason. `src/config/schema.rs` is added
+    to the closed file list for visibility changes only.
 
 ## Test plan
 
@@ -429,3 +453,25 @@ kill: (-3832724): No such process
 **Commit:** 8a17976b531ccbaa09d3acee091ab4ae62e0f5a1
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-06 (bounced)
+
+Gates re-run independently: fmt clean, build clean, clippy `-D warnings`
+clean, `cargo test` all ok (lib 3642 passed). Criteria 1–7 hold:
+- `config_cli` passed 8 of 8, and every spawn sets `HOME` to a tempdir.
+- `main.rs` is 795 lines, with only the variant and the arm added.
+- The Real-HOME `find` printed nothing, and so did `pgrep`.
+- No change to the allowlist, `Cargo.*`, `README.md` or `CLAUDE.md`.
+- The `config schema` output is byte-identical to the seeded file.
+- `check_file` is unchanged.
+
+Bounced on two findings from running the binary:
+- **bug-08a1-1 (major).** The walk never enters `anyOf`/`oneOf`/`allOf`, so
+  every key behind an optional table (`sandbox.profile.<p>.cloud.*`,
+  `mcp.servers.<n>.stdio.*` / `.http.*`) is refused. The optional table's
+  description and keys are also lost.
+- **bug-08a1-2 (minor).** The step-past-a-leaf message names the wrong
+  segment, and its test cannot fail. The `schema.rs` edit was not logged.
+
+Criteria 8–10 were added. Each was run against the current tree, and each
+fails.

@@ -12,7 +12,9 @@ M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
 **Active phase:** 08a1, config-cli-read
 ([`phase-08a1-config-cli-read.md`](milestones/M46-config/phase-08a1-config-cli-read.md)),
-todo: `daemoneye config check/schema/explain`. 08a is split: `config
+in-progress (bounced 2026-12-06 on bug-08a1-1, explain never enters
+combinators, and bug-08a1-2, the past-a-leaf message):
+`daemoneye config check/schema/explain`. 08a is split: `config
 show` and explain's dependency lines are 08a2. The PE's config was
 migrated to the 2.18 format on 2026-12-06 and the loop restarted.
 
