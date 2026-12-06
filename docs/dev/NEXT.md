@@ -10,11 +10,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 07a2, schema-reload
-([`phase-07a2-schema-reload.md`](milestones/M46-config/phase-07a2-schema-reload.md)),
-todo. It adds `x-reload` and `x-secret` to the schema, drives
-`ConfigHandle::reload` from them, and makes `sandbox.profile` and
-`sandbox.script_profile` live.
+**Active phase:** 07b, config-reference-gen, not yet drafted. It
+generates the config reference and `etc/config.schema.json` from the
+schema, adds the `#:schema` line and regenerates the starter config.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -22,6 +20,13 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+Phase 07a2, schema-reload, is done (bounced on two schema-walk bugs,
+and the architect took the bounce over): every root section carries
+`x-reload`, `Secret` carries `x-secret`, `ConfigHandle::reload` holds
+the schema's restart sections and applies its live overrides back
+(`webhook.secret`, `sandbox.profile`, `sandbox.script_profile`), and
+`schema::{reload_class, restart_sections, live_overrides, secret_paths}`
+read the schema.
 Phase 07a1, config-schema, is done (hard_fail on a read-only stall, and
 the architect took it over on the partial tree): every config type
 implements `JsonSchema`, with six hand-written schemas, and

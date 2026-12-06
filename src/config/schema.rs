@@ -202,104 +202,75 @@ fn marked_reload(root: &Value, node: &Value) -> Option<ReloadClass> {
 }
 
 /// Walk the schema along a dotted config path from the root and return the
-/// deepest `x-reload` met on the way. `*` is a map key (via
-/// `additionalProperties`); combinators (`anyOf`/`oneOf`/`allOf`) are tried
-/// branch-wise; `$ref` is followed into `$defs`. A path the walk cannot
-/// follow past keeps the deepest class met before that point. A root
-/// section with no `x-reload` at all falls back to `Restart` — the test
-/// `config_reload_class_every_section_is_classed` holds that never happens.
+/// deepest `x-reload` met on the way. A key steps through `properties`, or
+/// through `additionalProperties` for a map key; `$ref` is followed into
+/// `$defs`; a combinator (`anyOf`/`oneOf`/`allOf`) branch is the same node
+/// written another way, so it is entered with the step not yet taken. A path
+/// the walk cannot follow past keeps the deepest class met before that point.
+/// A root section with no `x-reload` at all falls back to `Restart` — the
+/// test `config_reload_class_every_section_is_classed` holds that never
+/// happens.
 pub fn reload_class(dotted: &str) -> ReloadClass {
-    let root = config_schema();
-    let mut node = root;
-    let mut class = ReloadClass::Restart;
-    for key in dotted.split('.') {
-        // The property object carries the extension beside its `$ref`; read
-        // it there before following the ref into `$defs`.
-        if let Some(mark) = marked_reload(root, node) {
-            class = mark;
-        }
-        let node_ref = deref_schema(root, node);
-        let mut child = node_ref.get("properties").and_then(|p| p.get(key));
-        if child.is_none() {
-            child = node_ref
-                .get("additionalProperties")
-                .filter(|ap| ap.is_object())
-                .and_then(|ap| ap.get(key));
-        }
-        let mut combinators = ["anyOf", "oneOf", "allOf"].iter().filter_map(|c| {
-            node_ref
-                .get(c)
-                .and_then(Value::as_array)
-                .and_then(|branches| {
-                    branches.iter().find(|b| {
-                        deref_schema(root, b)
-                            .get("properties")
-                            .and_then(|p| p.get(key))
-                            .is_some()
-                            || deref_schema(root, b)
-                                .get("additionalProperties")
-                                .is_some_and(Value::is_object)
-                    })
-                })
-        });
-        node = match child.or_else(|| combinators.next()) {
-            Some(next) => next,
-            None => return class,
-        };
+    reload_class_in(config_schema(), dotted)
+}
+
+fn reload_class_in(root: &Value, dotted: &str) -> ReloadClass {
+    let steps: Vec<&str> = dotted.split('.').collect();
+    match walk_reload(root, root, &steps, ReloadClass::Restart) {
+        Ok(class) | Err((_, class)) => class,
     }
-    if let Some(mark) = marked_reload(root, node) {
-        class = mark;
+}
+
+/// `Ok` with the class at the path's end, or `Err` with the steps left
+/// unfollowed and the deepest class met before the walk stopped.
+fn walk_reload(
+    root: &Value,
+    node: &Value,
+    steps: &[&str],
+    inherited: ReloadClass,
+) -> Result<ReloadClass, (usize, ReloadClass)> {
+    let class = marked_reload(root, node).unwrap_or(inherited);
+    let Some((key, rest)) = steps.split_first() else {
+        return Ok(class);
+    };
+    let node = deref_schema(root, node);
+    let child = node
+        .get("properties")
+        .and_then(|p| p.get(*key))
+        .or_else(|| node.get("additionalProperties").filter(|ap| ap.is_object()));
+    if let Some(child) = child {
+        return walk_reload(root, child, rest, class);
     }
-    class
+    let mut stuck = (steps.len(), class);
+    for combinator in ["anyOf", "oneOf", "allOf"] {
+        for branch in node
+            .get(combinator)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            match walk_reload(root, branch, steps, class) {
+                Ok(found) => return Ok(found),
+                Err(partial) if partial.0 < stuck.0 => stuck = partial,
+                Err(_) => {}
+            }
+        }
+    }
+    Err(stuck)
 }
 
 /// The root sections classed `restart`, sorted.
 pub fn restart_sections() -> Vec<&'static str> {
     let root = config_schema();
-    let mut out: Vec<&'static str> = Vec::new();
-    if let Some(props) = root["properties"].as_object() {
-        for name in props.keys() {
-            if let Some(prop) = props.get(name)
-                && marked_reload(root, prop) == Some(ReloadClass::Restart)
-                && let Some(static_name) = static_section_name(name)
-            {
-                out.push(static_name);
-            }
-        }
-    }
+    let mut out: Vec<&'static str> = root["properties"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, prop)| marked_reload(root, prop) == Some(ReloadClass::Restart))
+        .map(|(name, _)| name.as_str())
+        .collect();
     out.sort_unstable();
     out
-}
-
-/// Map a root property name to its `&'static str`: the root properties are
-/// exactly the `Config` field names below, so a miss is a schema drift the
-/// `config_reload_class_every_section_is_classed` test catches.
-fn static_section_name(name: &str) -> Option<&'static str> {
-    const SECTIONS: [&str; 22] = [
-        "ai",
-        "models",
-        "hosts",
-        "mcp",
-        "masking",
-        "context",
-        "notifications",
-        "webhook",
-        "ghost",
-        "daemon",
-        "digest",
-        "approvals",
-        "limits",
-        "compaction",
-        "sessions",
-        "events",
-        "logging",
-        "retention",
-        "sandbox",
-        "shells",
-        "budget",
-        "chat",
-    ];
-    SECTIONS.iter().find(|s| **s == name).copied()
 }
 
 /// The dotted paths directly under a restart section whose field carries
@@ -388,7 +359,9 @@ fn join_path(prefix: &str, key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::config_schema;
-    use super::{ReloadClass, marked_reload, reload_class, restart_sections, secret_paths};
+    use super::{
+        ReloadClass, marked_reload, reload_class, reload_class_in, restart_sections, secret_paths,
+    };
     use serde_json::Value;
 
     /// One step of a config path: a table key or an array index.
@@ -692,6 +665,50 @@ secret = { env = "DE_SCHEMA_W" }
             "mcp.servers.a.stdio.command",
         ] {
             assert_eq!(reload_class(key), ReloadClass::Live, "`{key}` must be live");
+        }
+    }
+
+    #[test]
+    fn config_reload_class_follows_option_branches() {
+        // A restart section holding an optional table (`anyOf` of a `$ref`
+        // and null, schemars' shape for `Option<Struct>`) and an optional
+        // map whose values are a struct. A branch is another way of writing
+        // the same node, never an extra step in the path.
+        let root = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "sec": {
+                    "x-reload": "restart",
+                    "type": "object",
+                    "properties": {
+                        "opt": { "anyOf": [{ "$ref": "#/$defs/Inner" }, { "type": "null" }] },
+                        "map": { "oneOf": [
+                            { "type": "object", "additionalProperties": { "$ref": "#/$defs/Inner" } },
+                            { "type": "null" }
+                        ] },
+                        "other": { "type": "string" }
+                    }
+                }
+            },
+            "$defs": {
+                "Inner": {
+                    "type": "object",
+                    "properties": {
+                        "hot": { "x-reload": "live", "type": "string" },
+                        "cold": { "type": "string" }
+                    }
+                }
+            }
+        });
+        for (key, want) in [
+            ("sec.opt.hot", ReloadClass::Live),
+            ("sec.map.a.hot", ReloadClass::Live),
+            ("sec.opt.cold", ReloadClass::Restart),
+            ("sec.map.a.cold", ReloadClass::Restart),
+            ("sec.other", ReloadClass::Restart),
+            ("sec", ReloadClass::Restart),
+        ] {
+            assert_eq!(reload_class_in(&root, key), want, "`{key}`");
         }
     }
 

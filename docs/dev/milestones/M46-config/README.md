@@ -138,7 +138,7 @@ Drafted on demand. The plan is design doc § 5.
 | 06a | secret-type ([phase-06a-secret-type.md](phase-06a-secret-type.md)) | done |
 | 06b | mcp-secrets ([phase-06b-mcp-secrets.md](phase-06b-mcp-secrets.md)) | done |
 | 07a1 | config-schema ([phase-07a1-config-schema.md](phase-07a1-config-schema.md)) | done |
-| 07a2 | schema-reload ([phase-07a2-schema-reload.md](phase-07a2-schema-reload.md)) | in-progress |
+| 07a2 | schema-reload ([phase-07a2-schema-reload.md](phase-07a2-schema-reload.md)) | done |
 | 07b | config-reference-gen | planned |
 | 08a | config-cli-read | planned |
 | 08b | config-cli-edit | planned |

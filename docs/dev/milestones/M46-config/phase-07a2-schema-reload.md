@@ -1,7 +1,7 @@
 # Phase 07a2 — schema-reload: `x-reload` and `x-secret`, and a reload driven by them
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress (bounced: bug-07a2-1, bug-07a2-2)
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 07a1 (done)
 **Estimated diff:** about +300 / −60 lines
@@ -12,6 +12,7 @@
 - 2026-12-05 — todo → in-progress (executor started; task breakdown in the Update Log).
 - 2026-12-05 — in-progress → review (executor complete, `9ed0a6bb` + `73f3248e`; bookkeeping `122ac2d2`).
 - 2026-12-05 — review → in-progress (bounced: [bug-07a2-1](bugs/bug-07a2-1.md): `reload_class` loses a path step at an `anyOf`/`oneOf` branch, so a `live` field inside an optional table of a restart section classifies `Restart`; [bug-07a2-2](bugs/bug-07a2-2.md): `restart_sections()` filters through a hand-written 22-name list that silently drops a new restart section).
+- 2026-12-05 — in-progress → done (architect takeover of the bounce: both bugs fixed; gates green).
 
 ## Goal
 
@@ -612,3 +613,45 @@ kill: (-3501130): No such process
 **Commit:** 73f3248e956ef79c2bdb543419c0e302f1c02bb8
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-05 (escalation)
+
+**Lever:** session takeover (assist 1 of 3). Both bounce fixes are small
+and local to `src/config/schema.rs`; a re-dispatch would cost more than
+the edit.
+
+### Update — 2026-12-05 (review: takeover, done)
+
+- **bug-07a2-1 fixed.** `reload_class` now delegates to
+  `reload_class_in(root, dotted)`, a recursive `walk_reload` that enters
+  an `anyOf`/`oneOf`/`allOf` branch with the step not yet taken, and steps
+  into `additionalProperties` itself for a map key (the old walk looked
+  the map key up *inside* the value schema, which only worked because the
+  marked `sandbox.profile` returned early). A stuck path keeps the class
+  of the deepest partial branch. New test
+  `config_reload_class_follows_option_branches` (synthetic schema: an
+  `Option`-shaped `$ref` branch and an optional map of structs inside a
+  restart section). Red against the `9ed0a6bb` walk (parameterised over
+  `root`, otherwise unchanged):
+
+  ```
+  assertion `left == right` failed: `sec.opt.hot`
+    left: Restart
+   right: Live
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3627 filtered out; finished in 0.00s
+  ```
+
+  After the fix, `cargo test --lib -- config_reload_class_ reload_live_profile_`:
+  `test result: ok. 7 passed; 0 failed`.
+- **bug-07a2-2 fixed.** `static_section_name` and its 22-name list are
+  gone; `restart_sections()` returns the schema's own root keys (the
+  schema is `&'static`). Both bug greps print nothing.
+  `config_reload_class_every_section_is_classed` is unchanged and passes.
+- **Gates:** `cargo fmt --all -- --check` clean; `cargo build` clean;
+  `cargo clippy --all-targets --all-features -- -D warnings` clean;
+  `cargo test` all ok (lib: `3618 passed; 0 failed; 10 ignored`).
+  `pgrep -af '^/home/matt/src/daemoneye/target'` prints nothing.
+- **Out-of-list files accepted** (per review): `tests/doc_truth.rs` and
+  `config-reference.md` had to change because doc_truth parsed the
+  deleted constant. Drafting note: a phase that deletes a symbol a
+  doc_truth test parses lists that test file in its closed list.
