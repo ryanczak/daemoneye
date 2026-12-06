@@ -262,3 +262,10 @@ Evidence:
   - `cargo clippy --all-targets --all-features -- -D warnings` exit 0
   - `cargo test`: lib `test result: ok. 3595 passed; 0 failed; 10 ignored`,
     hygiene `16 passed`, and every integration binary is ok.
+
+### Update — 2026-12-05 (PE decision)
+
+The PE agreed that the workspace check reports and never gates daemon
+start or reload, and kept the severity split: `Error` where the run time
+refuses the reference, `Warning` where it falls back. Phase 09 brings
+design § 3.2 into line.

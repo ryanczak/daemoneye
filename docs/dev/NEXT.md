@@ -15,10 +15,10 @@ M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 todo. It adds the `Secret` value type and moves `api_key` and
 `webhook.secret` onto it. 06b moves the MCP headers and bearer token.
 
-**Open for the PE (from 05b):** should a workspace `Error` refuse daemon
-start and reload (design § 3.2), given that an AI `delete_agent` can
-leave one behind? And is splitting the severities by what the run time
-does (refused = `Error`, falls back = `Warning`) acceptable?
+**PE decisions (2026-12-05, from 05b):** the workspace check reports
+and never refuses daemon start or reload. This overrides design § 3.2;
+phase 09 updates that text. The severity split stands: `Error` where
+the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
 Phase 05b, workspace-check, is done (GLM stalled read-only and the
