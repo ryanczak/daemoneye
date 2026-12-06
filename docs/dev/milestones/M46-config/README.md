@@ -144,7 +144,7 @@ Drafted on demand. The plan is design doc § 5.
 | 08a1 | config-cli-read ([phase-08a1-config-cli-read.md](phase-08a1-config-cli-read.md)) | done |
 | 08a2 | config-show ([phase-08a2-config-show.md](phase-08a2-config-show.md)) | done |
 | 08b1 | config-edit-core ([phase-08b1-config-edit-core.md](phase-08b1-config-edit-core.md)) | done |
-| 08b2 | config-cli-edit | planned |
+| 08b2 | config-cli-edit ([phase-08b2-config-cli-edit.md](phase-08b2-config-cli-edit.md)) | todo |
 | 08c | config-ai-tools | planned |
 | 08d | config-ai-secrets | planned |
 | 08e | daemon-restart | planned |
