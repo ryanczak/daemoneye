@@ -5,17 +5,22 @@
 use std::borrow::Cow;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde_json::Value;
 
 use super::models::{CompatibleProvider, ModelProvider};
 use super::sandbox::{ProxyRules, SandboxNetwork};
 use super::secret::Secret;
 use super::units::{ByteSize, ConfigDuration};
 
-/// The schema for `Config`, as JSON.
-pub fn config_schema() -> serde_json::Value {
-    let mut root = schemars::schema_for!(super::Config);
-    root.insert("title".into(), "DaemonEye config.toml".into());
-    root.to_value()
+/// The schema for `Config`, as JSON. Computed once; the reload-class readers
+/// below call this on every reload diff.
+pub fn config_schema() -> &'static serde_json::Value {
+    static SCHEMA: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    SCHEMA.get_or_init(|| {
+        let mut root = schemars::schema_for!(super::Config);
+        root.insert("title".into(), "DaemonEye config.toml".into());
+        root.to_value()
+    })
 }
 
 /// A string that may not be empty.
@@ -42,6 +47,7 @@ impl JsonSchema for Secret {
         json_schema!({
             "description": "A secret value: the value itself, an environment \
                             variable name read when used, or a file read at load",
+            "x-secret": true,
             "oneOf": [
                 { "type": "string" },
                 one_key_object("env", non_empty.clone()),
@@ -154,9 +160,235 @@ impl JsonSchema for ByteSize {
     }
 }
 
+/// How a config key reloads: swapped into the running config, or held until
+/// the daemon restarts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReloadClass {
+    Live,
+    Restart,
+}
+
+/// Follow every `$ref` (`#/$defs/Name`) at this node, within `root`.
+fn deref_schema<'a>(root: &'a Value, mut node: &'a Value) -> &'a Value {
+    while let Some(name) = node
+        .get("$ref")
+        .and_then(Value::as_str)
+        .and_then(|r| r.strip_prefix("#/$defs/"))
+    {
+        match root["$defs"].get(name) {
+            Some(next) => node = next,
+            None => break,
+        }
+    }
+    node
+}
+
+/// The `x-reload` class marked on `node`, if any. `extend` puts the
+/// extension in the property's own object beside its `$ref`; read it there
+/// first, then fall through the ref into `$defs`.
+fn marked_reload(root: &Value, node: &Value) -> Option<ReloadClass> {
+    match node.get("x-reload").and_then(Value::as_str) {
+        Some("restart") => Some(ReloadClass::Restart),
+        Some("live") => Some(ReloadClass::Live),
+        _ => match deref_schema(root, node)
+            .get("x-reload")
+            .and_then(Value::as_str)
+        {
+            Some("restart") => Some(ReloadClass::Restart),
+            Some("live") => Some(ReloadClass::Live),
+            _ => None,
+        },
+    }
+}
+
+/// Walk the schema along a dotted config path from the root and return the
+/// deepest `x-reload` met on the way. `*` is a map key (via
+/// `additionalProperties`); combinators (`anyOf`/`oneOf`/`allOf`) are tried
+/// branch-wise; `$ref` is followed into `$defs`. A path the walk cannot
+/// follow past keeps the deepest class met before that point. A root
+/// section with no `x-reload` at all falls back to `Restart` — the test
+/// `config_reload_class_every_section_is_classed` holds that never happens.
+pub fn reload_class(dotted: &str) -> ReloadClass {
+    let root = config_schema();
+    let mut node = root;
+    let mut class = ReloadClass::Restart;
+    for key in dotted.split('.') {
+        // The property object carries the extension beside its `$ref`; read
+        // it there before following the ref into `$defs`.
+        if let Some(mark) = marked_reload(root, node) {
+            class = mark;
+        }
+        let node_ref = deref_schema(root, node);
+        let mut child = node_ref.get("properties").and_then(|p| p.get(key));
+        if child.is_none() {
+            child = node_ref
+                .get("additionalProperties")
+                .filter(|ap| ap.is_object())
+                .and_then(|ap| ap.get(key));
+        }
+        let mut combinators = ["anyOf", "oneOf", "allOf"].iter().filter_map(|c| {
+            node_ref
+                .get(c)
+                .and_then(Value::as_array)
+                .and_then(|branches| {
+                    branches.iter().find(|b| {
+                        deref_schema(root, b)
+                            .get("properties")
+                            .and_then(|p| p.get(key))
+                            .is_some()
+                            || deref_schema(root, b)
+                                .get("additionalProperties")
+                                .is_some_and(Value::is_object)
+                    })
+                })
+        });
+        node = match child.or_else(|| combinators.next()) {
+            Some(next) => next,
+            None => return class,
+        };
+    }
+    if let Some(mark) = marked_reload(root, node) {
+        class = mark;
+    }
+    class
+}
+
+/// The root sections classed `restart`, sorted.
+pub fn restart_sections() -> Vec<&'static str> {
+    let root = config_schema();
+    let mut out: Vec<&'static str> = Vec::new();
+    if let Some(props) = root["properties"].as_object() {
+        for name in props.keys() {
+            if let Some(prop) = props.get(name)
+                && marked_reload(root, prop) == Some(ReloadClass::Restart)
+                && let Some(static_name) = static_section_name(name)
+            {
+                out.push(static_name);
+            }
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// Map a root property name to its `&'static str`: the root properties are
+/// exactly the `Config` field names below, so a miss is a schema drift the
+/// `config_reload_class_every_section_is_classed` test catches.
+fn static_section_name(name: &str) -> Option<&'static str> {
+    const SECTIONS: [&str; 22] = [
+        "ai",
+        "models",
+        "hosts",
+        "mcp",
+        "masking",
+        "context",
+        "notifications",
+        "webhook",
+        "ghost",
+        "daemon",
+        "digest",
+        "approvals",
+        "limits",
+        "compaction",
+        "sessions",
+        "events",
+        "logging",
+        "retention",
+        "sandbox",
+        "shells",
+        "budget",
+        "chat",
+    ];
+    SECTIONS.iter().find(|s| **s == name).copied()
+}
+
+/// The dotted paths directly under a restart section whose field carries
+/// `x-reload = "live"`, sorted — the overrides a reload applies back after
+/// holding their section.
+pub fn live_overrides() -> Vec<String> {
+    let root = config_schema();
+    let mut out = Vec::new();
+    for section in restart_sections() {
+        let Some(prop) = root["properties"].get(section) else {
+            continue;
+        };
+        let targets: Vec<&Value> = std::iter::once(deref_schema(root, prop))
+            .chain(
+                ["anyOf", "oneOf", "allOf"]
+                    .iter()
+                    .filter_map(|c| prop.get(c).and_then(Value::as_array))
+                    .flatten(),
+            )
+            .collect();
+        for target in targets {
+            if let Some(fields) = target.get("properties").and_then(Value::as_object) {
+                for (field, field_schema) in fields {
+                    if marked_reload(root, field_schema) == Some(ReloadClass::Live) {
+                        out.push(format!("{section}.{field}"));
+                    }
+                }
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The dotted paths whose schema resolves to a schema marked `x-secret`,
+/// with `*` for a map key, sorted. Phase 08a masks these.
+pub fn secret_paths() -> Vec<String> {
+    let root = config_schema();
+    let mut out = Vec::new();
+    walk_secrets(root, root, "", &mut out);
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn walk_secrets(root: &Value, node: &Value, prefix: &str, out: &mut Vec<String>) {
+    let node = deref_schema(root, node);
+    if node
+        .get("x-secret")
+        .is_some_and(|v| v == &Value::Bool(true))
+    {
+        out.push(prefix.to_string());
+        return;
+    }
+    if let Some(props) = node.get("properties").and_then(Value::as_object) {
+        for (key, child) in props {
+            walk_secrets(root, child, &join_path(prefix, key), out);
+        }
+    }
+    if let Some(ap) = node.get("additionalProperties")
+        && ap.is_object()
+    {
+        walk_secrets(root, ap, &join_path(prefix, "*"), out);
+    }
+    for combinator in ["anyOf", "oneOf", "allOf"] {
+        if let Some(branches) = node.get(combinator).and_then(Value::as_array) {
+            for branch in branches {
+                walk_secrets(root, branch, prefix, out);
+            }
+        }
+    }
+    if let Some(items) = node.get("items") {
+        walk_secrets(root, items, &join_path(prefix, "*"), out);
+    }
+}
+
+fn join_path(prefix: &str, key: &str) -> String {
+    if prefix.is_empty() {
+        key.to_string()
+    } else {
+        format!("{prefix}.{key}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::config_schema;
+    use super::{ReloadClass, marked_reload, reload_class, restart_sections, secret_paths};
     use serde_json::Value;
 
     /// One step of a config path: a table key or an array index.
@@ -311,12 +543,12 @@ secret = { env = "DE_SCHEMA_W" }
     #[test]
     fn config_schema_covers_every_key() {
         let root = config_schema();
-        assert_covered(&root, &crate::config::Config::default(), "default");
+        assert_covered(root, &crate::config::Config::default(), "default");
         let full = crate::config::parse_config_text(std::path::Path::new("config.toml"), FULL)
             .expect("the fixture parses");
-        assert_covered(&root, &full, "fixture");
+        assert_covered(root, &full, "fixture");
         assert!(
-            !resolves(&root, &root, &[Step::Key("ai"), Step::Key("no_such_key")]),
+            !resolves(root, root, &[Step::Key("ai"), Step::Key("no_such_key")]),
             "a made-up key must not resolve"
         );
     }
@@ -334,7 +566,7 @@ secret = { env = "DE_SCHEMA_W" }
                         .and_then(Value::as_str)
                         .is_some_and(|d| !d.trim().is_empty())
                 };
-                !has(prop) && !has(deref(&root, prop))
+                !has(prop) && !has(deref(root, prop))
             })
             .map(|(name, _)| name)
             .collect();
@@ -362,21 +594,21 @@ secret = { env = "DE_SCHEMA_W" }
     #[test]
     fn config_schema_hand_written_types() {
         let root = config_schema();
-        let secret = branches(def(&root, "Secret"));
+        let secret = branches(def(root, "Secret"));
         assert_eq!(secret.len(), 3);
         assert_eq!(secret[0]["type"], "string");
         assert_eq!(secret[1]["required"], serde_json::json!(["env"]));
         assert_eq!(secret[2]["required"], serde_json::json!(["file"]));
-        assert_eq!(branches(def(&root, "SecretSource")).len(), 3);
+        assert_eq!(branches(def(root, "SecretSource")).len(), 3);
         for name in ["ModelProvider", "SandboxNetwork"] {
-            let b = branches(def(&root, name));
+            let b = branches(def(root, name));
             assert_eq!(b.len(), 2, "{name}");
             assert!(
                 b.iter().any(|x| x.get("enum").is_some()),
                 "{name} has an enum"
             );
         }
-        let duration = pattern(&root, "ConfigDuration");
+        let duration = pattern(root, "ConfigDuration");
         for ok in ["90s", "1h30m", "7d", "1d2h3m4s", "05m"] {
             assert!(duration.is_match(ok), "{ok} is a duration");
             assert!(
@@ -391,7 +623,7 @@ secret = { env = "DE_SCHEMA_W" }
                 "{bad} is refused"
             );
         }
-        let size = pattern(&root, "ByteSize");
+        let size = pattern(root, "ByteSize");
         for ok in ["5MiB", "512B", "1TiB"] {
             assert!(size.is_match(ok), "{ok} is a size");
             assert!(ok.parse::<crate::config::ByteSize>().is_ok(), "{ok} parses");
@@ -410,8 +642,69 @@ secret = { env = "DE_SCHEMA_W" }
         let root = config_schema();
         assert_eq!(root["additionalProperties"], false, "the root");
         for name in ["AiConfig", "SandboxConfig", "McpConfig"] {
-            assert_eq!(def(&root, name)["additionalProperties"], false, "{name}");
+            assert_eq!(def(root, name)["additionalProperties"], false, "{name}");
         }
         assert_eq!(root["title"], "DaemonEye config.toml");
+    }
+
+    #[test]
+    fn config_reload_class_every_section_is_classed() {
+        let root = config_schema();
+        let props = root["properties"].as_object().expect("the root properties");
+        let unclassed: Vec<&String> = props
+            .iter()
+            .filter(|(_, prop)| marked_reload(root, prop).is_none())
+            .map(|(name, _)| name)
+            .collect();
+        assert!(
+            unclassed.is_empty(),
+            "every root section carries x-reload: {unclassed:?}"
+        );
+        assert_eq!(restart_sections(), vec!["daemon", "sandbox", "webhook"]);
+    }
+
+    #[test]
+    fn config_reload_class_deepest_wins() {
+        for key in [
+            "sandbox.enabled",
+            "webhook.port",
+            "webhook.bind_addr",
+            "daemon",
+            "daemon.log_format",
+            "daemon.log_level",
+            "daemon.gate",
+            "daemon.pid_file",
+        ] {
+            assert_eq!(
+                reload_class(key),
+                ReloadClass::Restart,
+                "`{key}` must be restart-only"
+            );
+        }
+        for key in [
+            "webhook.secret",
+            "sandbox.profile",
+            "sandbox.profile.ci.network",
+            "sandbox.script_profile",
+            "ai.prompt",
+            "models.default.api_key",
+            "limits.total_tool_calls_per_turn",
+            "mcp.servers.a.stdio.command",
+        ] {
+            assert_eq!(reload_class(key), ReloadClass::Live, "`{key}` must be live");
+        }
+    }
+
+    #[test]
+    fn config_reload_class_secret_paths() {
+        assert_eq!(
+            secret_paths(),
+            vec![
+                "mcp.servers.*.http.bearer_token".to_string(),
+                "mcp.servers.*.http.headers.*".to_string(),
+                "models.*.api_key".to_string(),
+                "webhook.secret".to_string(),
+            ]
+        );
     }
 }

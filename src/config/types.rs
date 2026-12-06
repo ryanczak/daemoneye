@@ -7,74 +7,99 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     pub ai: AiConfig,
     /// Named model configurations.  At minimum a `[models.default]` entry should
     /// be present; it is used when no session-level override is active.
     #[serde(default = "default_models")]
+    #[schemars(extend("x-reload" = "live"))]
     pub models: std::collections::HashMap<String, ModelEntry>,
     /// Named remote execution targets, keyed by host name.  Empty by default —
     /// no `[hosts]` section is required.
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     pub hosts: std::collections::HashMap<String, HostEntry>,
     /// The `[mcp]` section: MCP servers the daemon may connect to
     /// (`[mcp.servers.<name>]`). Empty by default — no `[mcp]` section is
     /// required.
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     pub mcp: McpConfig,
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     /// The `[masking]` section: extra regexes redacted from context before it reaches the AI.
     pub masking: MaskingConfig,
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     /// The `[context]` section: which environment (personal, development, staging or production) the daemon runs in.
     pub context: ContextConfig,
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     /// The `[notifications]` section: where notices go, beyond the built-in default routes.
     pub notifications: NotificationsConfig,
     #[serde(default)]
     /// The `[webhook]` section: the HTTP endpoint that ingests alerts from external monitoring tools.
+    /// Restart-only: the listener binds its address and port once, at startup.
+    #[schemars(extend("x-reload" = "restart"))]
     pub webhook: WebhookConfig,
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     /// The `[ghost]` section: daemon-wide ceilings on autonomous ghost shells.
     pub ghost: GhostDaemonConfig,
     #[serde(default)]
     /// The `[daemon]` section: daemon startup settings.
+    /// Restart-only: these are the daemon process's own settings.
+    #[schemars(extend("x-reload" = "restart"))]
     pub daemon: DaemonConfig,
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     /// The `[digest]` section: session-compaction digest behaviour, including the AI narrative summary.
     pub digest: DigestConfig,
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     /// The `[approvals]` section: which action classes auto-approve at the start of each chat session.
     pub approvals: ApprovalsConfig,
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     /// The `[limits]` section: daemon-wide caps on tool call frequency and result size.
     pub limits: LimitsConfig,
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     /// The `[compaction]` section: when the session context compacts and what it targets.
     pub compaction: CompactionConfig,
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     /// The `[sessions]` section: named session persistence, auto-naming and history retention.
     pub sessions: SessionsConfig,
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     /// The `[events]` section: the event log's rotation and retention.
     pub events: EventsConfig,
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     /// The `[logging]` section: the daemon log's rotation size and how many rotations are kept.
     pub logging: LoggingConfig,
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     /// The `[retention]` section: how long pane logs and agent mailbox entries are kept.
     pub retention: RetentionConfig,
     #[serde(default)]
     /// The `[sandbox]` section: Docker Sandboxes (sbx) microVMs for agent work — on/off, profiles, network rules and secrets.
+    /// Restart-only: whether sandboxing is enabled latches at startup.
+    #[schemars(extend("x-reload" = "restart"))]
     pub sandbox: SandboxConfig,
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     /// The `[shells]` section: PTY shell engine settings — caps, PTY geometry and reaping.
     pub shells: ShellsConfig,
     /// Daily spend cap. Default: off (`0.0`).
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     pub budget: BudgetConfig,
     /// The chat surface's own knobs (`[chat]`): today the status bar's glyph
     /// dialect. Runtime-swappable.
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     pub chat: ChatConfig,
 }
 
@@ -609,8 +634,9 @@ pub struct WebhookConfig {
     #[serde(default = "default_webhook_port")]
     pub port: u16,
     /// Bearer token: a literal, `{ env = "NAME" }` or `{ file = "PATH" }`.
-    /// Absent (or `""`) = no auth required.
+    /// Absent (or `""`) = no auth required. Live: a reload rotates it.
     #[serde(default, deserialize_with = "super::secret::empty_literal_is_absent")]
+    #[schemars(extend("x-reload" = "live"))]
     pub secret: Option<super::secret::Secret>,
     /// Run runbook-based AI analysis when a matching runbook is found.
     #[serde(default = "default_true")]

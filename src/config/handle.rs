@@ -1,6 +1,7 @@
 //! The process-wide config handle: one `Config` the daemon swaps on reload.
 
 use super::*;
+use crate::config::schema::{ReloadClass, live_overrides, reload_class, restart_sections};
 use crate::util::UnpoisonExt;
 use std::sync::RwLock;
 
@@ -88,9 +89,12 @@ impl ConfigHandle {
                     }
                 }
                 // Restart-only sections keep their running values; keys that
-                // changed inside one are reported as waiting for a restart.
+                // changed inside one are reported as waiting for a restart,
+                // unless the key itself is classed live (`webhook.secret`,
+                // `sandbox.profile`, `sandbox.script_profile`), which the
+                // swap below applies back.
                 let mut restart_required = Vec::new();
-                for name in RESTART_ONLY_SECTIONS {
+                for name in crate::config::schema::restart_sections() {
                     let (old_v, new_v) = (section_json(&old, name), section_json(&fresh, name));
                     if old_v != new_v {
                         restart_required.extend(dotted_diff(
@@ -100,11 +104,17 @@ impl ConfigHandle {
                         ));
                     }
                 }
-                restart_required.retain(|key| key != "webhook.secret");
-                fresh.daemon = old.daemon.clone();
-                fresh.webhook = old.webhook.clone();
-                fresh.webhook.secret = fresh_secret;
-                fresh.sandbox = old.sandbox.clone();
+                restart_required.retain(|key| reload_class(key) == ReloadClass::Restart);
+                let overrides = live_overrides();
+                // Snapshot before holding: the overrides come out of the
+                // freshly parsed config, not the running one.
+                let held = fresh.clone();
+                for name in restart_sections() {
+                    hold_section(name, &mut fresh, &old);
+                }
+                for path in &overrides {
+                    apply_live_override(path, &mut fresh, &held);
+                }
 
                 let applied = dotted_diff_map(&old, &fresh);
                 {
@@ -271,9 +281,34 @@ pub struct ReloadReport {
     pub error: Option<anyhow::Error>,
 }
 
-/// The sections a reload refuses to swap live: the daemon's own settings,
-/// the webhook binding and sandbox creation all latch at startup.
-const RESTART_ONLY_SECTIONS: [&str; 3] = ["daemon", "webhook", "sandbox"];
+/// Copy one restart-only section from the running config back over the fresh
+/// one, so its keys stay until a restart. Returns `false` for a name that is
+/// not a restart section — a bug, since `restart_sections()` names them.
+fn hold_section(name: &str, fresh: &mut Config, old: &Config) -> bool {
+    match name {
+        "daemon" => fresh.daemon = old.daemon.clone(),
+        "webhook" => fresh.webhook = old.webhook.clone(),
+        "sandbox" => fresh.sandbox = old.sandbox.clone(),
+        _ => return false,
+    }
+    true
+}
+
+/// Copy one live override from the fresh config into the held config, so a
+/// reload rotates or replaces it despite its section being held. Returns
+/// `false` for a path that is not a live override — a bug, since
+/// `live_overrides()` names them.
+fn apply_live_override(path: &str, held: &mut Config, fresh: &Config) -> bool {
+    match path {
+        "webhook.secret" => held.webhook.secret = fresh.webhook.secret.clone(),
+        "sandbox.profile" => held.sandbox.profile = fresh.sandbox.profile.clone(),
+        "sandbox.script_profile" => {
+            held.sandbox.script_profile = fresh.sandbox.script_profile.clone()
+        }
+        _ => return false,
+    }
+    true
+}
 
 /// Serialize one top-level section to JSON so two `Config`s can be compared
 /// section by section. `name` is a `[models.*]`-free top-level key.
@@ -811,6 +846,132 @@ mod tests {
             handle.current().limits.total_tool_calls_per_turn,
             7,
             "the running config survives the refusal"
+        );
+    }
+
+    #[test]
+    fn config_reload_class_every_override_has_an_arm() {
+        assert_eq!(
+            live_overrides(),
+            vec![
+                "sandbox.profile".to_string(),
+                "sandbox.script_profile".to_string(),
+                "webhook.secret".to_string(),
+            ],
+            "exactly the live overrides the schema marks"
+        );
+        let held = Config::default();
+        for path in live_overrides() {
+            assert!(
+                apply_live_override(&path, &mut held.clone(), &Config::default()),
+                "`apply_live_override` has an arm for `{path}`"
+            );
+        }
+        assert!(
+            !apply_live_override("sandbox.enabled", &mut held.clone(), &Config::default()),
+            "`sandbox.enabled` is restart-only, not a live override"
+        );
+        for name in restart_sections() {
+            assert!(
+                hold_section(name, &mut held.clone(), &Config::default()),
+                "`hold_section` has an arm for `{name}`"
+            );
+        }
+        assert!(
+            !hold_section("ai", &mut held.clone(), &Config::default()),
+            "`ai` is live, not held"
+        );
+    }
+
+    #[test]
+    fn reload_live_profile_applies_without_restart() {
+        let (_guard, _home) = crate::test_home();
+        write_config("[sandbox]\nenabled = false\n");
+        let start = Config::load().expect("start config");
+        let handle = std::sync::Arc::new(ConfigHandle::new(start));
+        assert!(
+            handle.current().sandbox.profile.is_empty(),
+            "the running config starts without profiles"
+        );
+
+        write_config(
+            "[sandbox]\nenabled = false\nscript_profile = \"ci\"\n\
+             [sandbox.profile.ci]\n[sandbox.profile.ci.network]\nproxy = []\n",
+        );
+        let report = handle.reload();
+
+        assert!(
+            report.error.is_none(),
+            "a valid file reloads cleanly: {:?}",
+            report.error
+        );
+        assert!(
+            report
+                .applied
+                .iter()
+                .any(|k| k.starts_with("sandbox.profile")),
+            "the profile change is applied: {:?}",
+            report.applied
+        );
+        assert!(
+            report
+                .applied
+                .contains(&"sandbox.script_profile".to_string()),
+            "`sandbox.script_profile` is applied: {:?}",
+            report.applied
+        );
+        assert!(
+            report.restart_required.is_empty(),
+            "nothing in this change waits for a restart: {:?}",
+            report.restart_required
+        );
+        assert!(
+            handle.current().sandbox.profile.contains_key("ci"),
+            "the `ci` profile followed the swap"
+        );
+        assert!(
+            !handle.current().sandbox.enabled,
+            "`sandbox.enabled` stays at its running value"
+        );
+    }
+
+    #[test]
+    fn reload_live_profile_keeps_enabled_for_restart() {
+        let (_guard, _home) = crate::test_home();
+        write_config("[sandbox]\nenabled = false\n");
+        let start = Config::load().expect("start config");
+        let handle = std::sync::Arc::new(ConfigHandle::new(start));
+
+        write_config(
+            "[sandbox]\nenabled = true\nscript_profile = \"ci\"\n\
+             [sandbox.profile.ci]\n[sandbox.profile.ci.network]\nproxy = []\n",
+        );
+        let report = handle.reload();
+
+        assert!(
+            report.error.is_none(),
+            "a valid file reloads cleanly: {:?}",
+            report.error
+        );
+        assert!(
+            report
+                .restart_required
+                .contains(&"sandbox.enabled".to_string()),
+            "`sandbox.enabled` waits for a restart: {:?}",
+            report.restart_required
+        );
+        assert!(
+            !report.applied.contains(&"sandbox.enabled".to_string()),
+            "`sandbox.enabled` is not applied: {:?}",
+            report.applied
+        );
+        assert!(
+            !handle.current().sandbox.enabled,
+            "`sandbox.enabled` keeps its running value"
+        );
+        assert!(
+            handle.current().sandbox.profile.contains_key("ci"),
+            "the profile change is still applied"
         );
     }
 }

@@ -450,12 +450,16 @@ pub struct SandboxConfig {
     #[serde(default)]
     pub limits: SandboxLimits,
     #[serde(default)]
+    /// Profile definitions (`[sandbox.profile.<name>]`). Live: each applies
+    /// to the next sandbox created; a running sandbox keeps its profile.
+    #[schemars(extend("x-reload" = "live"))]
     pub profile: std::collections::HashMap<String, SandboxProfile>,
     /// The `[sandbox.profile.<name>]` a scheduled script job's sandbox is
     /// created from. Unset: the default (local, mountless) profile. A
     /// profile with a `cloud = { … }` table runs scheduled scripts in a cloud
-    /// sandbox. Restart-only.
+    /// sandbox. Live: applies to the next sandbox created.
     #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
     pub script_profile: Option<String>,
 }
 

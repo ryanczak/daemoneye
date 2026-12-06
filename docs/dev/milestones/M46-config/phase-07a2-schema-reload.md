@@ -1,7 +1,7 @@
 # Phase 07a2 — schema-reload: `x-reload` and `x-secret`, and a reload driven by them
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-05
 **Depends on:** 07a1 (done)
 **Estimated diff:** about +300 / −60 lines
@@ -279,3 +279,78 @@ tests are the regression net.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-06 02:05 (started)
+
+Task list:
+
+1. Add `x-reload` attributes (`extend`) to the 22 root `Config` fields in
+   `types.rs`, with the three restart-reason doc comments.
+2. Add field-level overrides (`WebhookConfig::secret`,
+   `SandboxConfig::profile`, `SandboxConfig::script_profile` = live) and the
+   `x-secret` marker on the hand-written `Secret` schema in `schema.rs`.
+3. Write the four readers in `schema.rs` (`reload_class`, `restart_sections`,
+   `live_overrides`, `secret_paths`) reusing the test-only walk helpers, and
+   the `config_reload_class_` tests for them.
+4. Rewrite `ConfigHandle::reload` around `restart_sections()` +
+   `reload_class`, add `hold_section` / `apply_live_override`, delete
+   `RESTART_ONLY_SECTIONS`, and write the `config_reload_class_every_override_has_an_arm`
+   test in `handle.rs`.
+5. Write the two `reload_live_profile_` tests in `handle.rs`.
+6. Confirm every sandbox-create caller reads the config at call time; name
+   each caller and source in the Update Log.
+7. Run the acceptance-criteria commands once each on the final tree; capture
+   the `(evidence)` entry.
+
+### Update — 2026-12-06 02:10 (progress)
+
+Task 2 note: `config_schema()` now caches in a `OnceLock` and returns
+`&'static Value`, per Required behaviour 4's "computing it once is fine". Its
+four existing call sites (all in `schema.rs` tests) needed no change.
+
+### Update — 2026-12-06 02:30 (Required behaviour 6 — sandbox-create callers)
+
+Every `ensure_sandbox`/`profile_for` caller reads the running config at call
+time. No startup copy found; no file changed for this item.
+
+- `src/daemon/scheduled.rs` `run_scheduled_job` —
+  `let config = (*state.config.current()).clone();` at each tick
+  (scheduled.rs:262, with the comment "the config goes through the handle at
+  each tick"), flows through `run_script_job` → `run_script_in_sandbox` →
+  `ensure_sandbox`.
+- `src/daemon/executor/bg_shell.rs` `start_background_sandboxed` —
+  `let cfg = crate::config::current().sandbox.clone();` at the call
+  (bg_shell.rs:110), passed to `ensure_chat_sandbox` → `ensure_sandbox`.
+- `src/daemon/executor/ghost_exec.rs` —
+  `let sandbox_cfg = crate::config::current().sandbox.clone();` at the call
+  (ghost_exec.rs:155), passed through `run_ghost_sandbox_branch` →
+  `ghost_exec_helpers` → `ensure_ghost_sandbox` → `ensure_sandbox`.
+- `src/daemon/executor/dispatch_background.rs` `start_approved` —
+  `chat_sandbox_enabled(&crate::config::current().sandbox)` at the call
+  (dispatch_background.rs:105), routing to `start_background_sandboxed`,
+  which re-reads `config::current()` itself.
+
+Teardown reads no profile, as the phase doc states — it removes secrets from
+the `sbx secret ls` listing and cloud sandboxes from the ledger.
+
+### Update — 2026-12-06 03:00 (blocker)
+
+**Blocked on:** `tests/doc_truth.rs::config_reference_effect_matches_the_restart_only_sections`
+grep-parses `RESTART_ONLY_SECTIONS` out of `src/config/handle.rs`, which this
+phase deletes; the phase doc's closed file list does not include
+`tests/doc_truth.rs` or `assets/memory/knowledge/config-reference.md`.
+
+**What I tried:** Confirming the test's failure ("handle.rs no longer declares
+RESTART_ONLY_SECTIONS"); checking the phase doc's Out of scope (phase 07b owns
+"the generated reference"); checking the closed file list (schema.rs,
+handle.rs, types.rs, sandbox.rs, a sandbox-create caller, this doc only).
+
+**What I need:** Either (a) authorization to update
+`tests/doc_truth.rs::config_reference_effect_matches_the_restart_only_sections`
+to read the restart set from `config::schema::restart_sections()` — the same
+schema the reload now reads — and to flip the three moved keys
+(`webhook.secret`, `sandbox.profile…`, `sandbox.script_profile`) to `reload`
+in `assets/memory/knowledge/config-reference.md`, or (b) a different route
+the architect prefers. Note this is the doc-truth gate over the generated
+reference that phase 07b will regenerate, so a minimal edit here is
+consistent with 07b's scope.
