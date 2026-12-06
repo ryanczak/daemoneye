@@ -5,7 +5,12 @@ use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn check_file_warns_on_a_literal_secret_in_a_readable_file() {
+    // The guard only serialises HOME and restores it on drop; it does not
+    // move it. Point HOME at a temporary directory before anything writes,
+    // or this test overwrites the real ~/.daemoneye/etc/config.toml.
     let _guard = daemoneye::test_home_guard();
+    let home = tempfile::tempdir().expect("tempdir");
+    unsafe { std::env::set_var("HOME", home.path()) };
     daemoneye::config::Config::ensure_dirs().expect("ensure_dirs");
     let path = daemoneye::config::etc_dir().join("config.toml");
     std::fs::write(

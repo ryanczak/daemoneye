@@ -1721,7 +1721,9 @@ fn provider_key_vars_cover_every_provider() {
 
 #[test]
 fn load_named_prompt_ignores_a_traversing_name() {
-    let _guard = crate::test_home_guard();
+    // `test_home()`, never the bare guard: the guard alone leaves HOME at
+    // the real home, and this test plants a file under etc/.
+    let (_guard, _home) = crate::test_home();
     let dir = prompts_dir();
     std::fs::create_dir_all(&dir).unwrap();
     // "../../evil" from etc/prompts/ resolves to etc/evil.toml, so plant the
@@ -1740,6 +1742,11 @@ fn load_named_prompt_ignores_a_traversing_name() {
         "a traversing prompt name must not read etc/evil.toml"
     );
 
+    std::fs::write(
+        dir.join("evil.toml"),
+        "name = \"evil\"\nsystem = \"EVIL\"\n",
+    )
+    .unwrap();
     let ok = load_named_prompt("evil");
     assert_eq!(
         ok.system, "EVIL",
