@@ -185,67 +185,129 @@ pub fn explain(key: &str) -> Result<KeyDoc, String> {
     let steps = parse_key(trimmed)?;
     let root = config_schema();
     let mut used_types = std::collections::BTreeSet::new();
-    walk(root, root, &steps, trimmed, &mut used_types)
+    walk(root, root, &steps, "", trimmed, &mut used_types)
 }
 
-/// Walk one step down. `node` is the current schema node (already what
-/// `owner`'s shape resolves through); `owner` is the property node the key
-/// names, whose description and default the row keeps.
+/// Walk one step down. `node` is the current schema node; a step looks for
+/// its name in the node's `properties`, then its `additionalProperties` (a
+/// map entry), then inside each `anyOf`/`oneOf`/`allOf` branch with the
+/// step not yet taken, as `schema::walk_reload` does — so a key behind an
+/// optional table (`sandbox.profile.<p>.cloud.ttl`) or a transport
+/// (`mcp.servers.<n>.stdio.command`) is reached.
 fn walk(
     root: &Value,
     node: &Value,
     steps: &[Step],
+    walked: &str,
     key: &str,
     used: &mut std::collections::BTreeSet<String>,
 ) -> Result<KeyDoc, String> {
     let Some((step, rest)) = steps.split_first() else {
         return Ok(leaf_doc(root, node, node, key, used));
     };
-    let node = deref_schema(root, node);
     let Step::Name(name, index) = step;
-    let child = node
-        .get("properties")
-        .and_then(|p| p.get(name.as_str()))
-        .map(|child| (child, child))
-        .or_else(|| {
-            node.get("additionalProperties")
-                .filter(|ap| ap.is_object())
-                .map(|value| (deref_schema(root, value), value))
+    let Some((shape, owner)) = find_child(root, node, name) else {
+        return Err(unknown(root, node, name, key));
+    };
+    let kind = child_kind(root, shape);
+    let segment = if name.contains('.') || name.is_empty() {
+        format!("\"{name}\"")
+    } else {
+        name.clone()
+    };
+    let here = match (walked.is_empty(), index) {
+        (true, None) => segment,
+        (true, Some(i)) => format!("{segment}[{i}]"),
+        (false, None) => format!("{walked}.{segment}"),
+        (false, Some(i)) => format!("{walked}.{segment}[{i}]"),
+    };
+    if index.is_some() && !matches!(kind, ChildKind::Array) {
+        return Err(format!(
+            "`{name}` in `{key}` is not an array, so it takes no `[n]` index"
+        ));
+    }
+    if rest.is_empty() {
+        return Ok(match kind {
+            ChildKind::Array if index.is_some() => {
+                let items = array_items(root, shape);
+                leaf_doc(root, items, items, key, used)
+            }
+            _ => leaf_doc(root, shape, owner, key, used),
         });
-    match child {
-        Some((shape, owner)) => {
-            if rest.is_empty() && index.is_none() {
-                return Ok(leaf_doc(root, shape, owner, key, used));
-            }
-            let child = deref_schema(root, shape);
-            match child_kind(child) {
-                ChildKind::Object => walk(root, shape, rest, key, used),
-                ChildKind::Array => {
-                    let items = array_items(root, shape);
-                    walk(root, items, rest, key, used)
-                }
-                ChildKind::Other(description) => Err(format!(
-                    "`{}` is not a table or an array — it is {}, so it has no `{}`",
-                    key.trim_end_matches(name.as_str()),
-                    description,
-                    name
-                )),
-            }
+    }
+    match kind {
+        ChildKind::Object => walk(root, shape, rest, &here, key, used),
+        ChildKind::Array => walk(root, array_items(root, shape), rest, &here, key, used),
+        ChildKind::Other => {
+            let Step::Name(next, _) = &rest[0];
+            let words = type_words(root, shape, used);
+            Err(format!(
+                "unknown config key `{key}`: `{here}` is a value ({words}), not a table, so it has no `{next}`"
+            ))
         }
-        None => Err(unknown(root, node, name, key)),
     }
 }
 
-/// The child's kind, for the "step past a leaf" error.
+/// The child `name` of `node`, as `(shape, owner)`: the owner is the
+/// property node whose description and default the row keeps. Searches the
+/// combinator branches when the node itself has no such child.
+fn find_child<'a>(root: &'a Value, node: &'a Value, name: &str) -> Option<(&'a Value, &'a Value)> {
+    let node = deref_schema(root, node);
+    if let Some(child) = node.get("properties").and_then(|p| p.get(name)) {
+        return Some((child, child));
+    }
+    if let Some(ap) = node.get("additionalProperties").filter(|ap| ap.is_object()) {
+        return Some((deref_schema(root, ap), ap));
+    }
+    for combinator in ["anyOf", "oneOf", "allOf"] {
+        for branch in node
+            .get(combinator)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(found) = find_child(root, branch, name) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// `node` dereferenced, and through an `Option<T>` wrapper — an
+/// `anyOf`/`oneOf` of one schema and `null` — to the one schema it wraps.
+fn optional_inner<'a>(root: &'a Value, node: &'a Value) -> &'a Value {
+    let node = deref_schema(root, node);
+    for key in ["anyOf", "oneOf"] {
+        if let Some(branches) = node.get(key).and_then(Value::as_array) {
+            let non_null: Vec<&Value> = branches
+                .iter()
+                .filter(|b| b.get("type").and_then(Value::as_str) != Some("null"))
+                .collect();
+            if non_null.len() == 1 && branches.len() != non_null.len() {
+                return optional_inner(root, non_null[0]);
+            }
+        }
+    }
+    node
+}
+
+/// The child's kind: a table the walk can step into, an array whose items
+/// it steps into, or a value that ends the key.
 enum ChildKind {
     Object,
     Array,
-    Other(String),
+    Other,
 }
 
-fn child_kind(node: &Value) -> ChildKind {
+/// A combinator is a table when any of its forms is one (the walk then
+/// finds the step in that form), else an array when any form is one.
+fn child_kind(root: &Value, node: &Value) -> ChildKind {
+    let node = deref_schema(root, node);
     if node.get("properties").is_some()
-        || node.get("additionalProperties").is_some()
+        || node
+            .get("additionalProperties")
+            .is_some_and(Value::is_object)
         || node.get("type").and_then(Value::as_str) == Some("object")
     {
         return ChildKind::Object;
@@ -253,22 +315,20 @@ fn child_kind(node: &Value) -> ChildKind {
     if node.get("items").is_some() {
         return ChildKind::Array;
     }
-    for key in ["anyOf", "oneOf", "allOf"] {
-        if let Some(branches) = node.get(key).and_then(Value::as_array) {
-            let kinds: Vec<ChildKind> = branches
-                .iter()
-                .filter(|b| b.get("type").and_then(Value::as_str) != Some("null"))
-                .map(child_kind)
-                .collect();
-            if kinds.len() == 1 {
-                return kinds
-                    .into_iter()
-                    .next()
-                    .unwrap_or(ChildKind::Other("one of several forms".to_string()));
-            }
-        }
+    let kinds: Vec<ChildKind> = ["anyOf", "oneOf", "allOf"]
+        .iter()
+        .filter_map(|key| node.get(*key).and_then(Value::as_array))
+        .flatten()
+        .filter(|b| b.get("type").and_then(Value::as_str) != Some("null"))
+        .map(|b| child_kind(root, b))
+        .collect();
+    if kinds.iter().any(|k| matches!(k, ChildKind::Object)) {
+        ChildKind::Object
+    } else if kinds.iter().any(|k| matches!(k, ChildKind::Array)) {
+        ChildKind::Array
+    } else {
+        ChildKind::Other
     }
-    ChildKind::Other("value".to_string())
 }
 
 /// The items schema of an array node, and the node whose description names
@@ -293,7 +353,8 @@ fn array_items<'a>(root: &'a Value, node: &'a Value) -> &'a Value {
 }
 
 /// Suggest the closest sibling when there is one.
-fn unknown(_root: &Value, node: &Value, name: &str, key: &str) -> String {
+fn unknown(root: &Value, node: &Value, name: &str, key: &str) -> String {
+    let node = optional_inner(root, node);
     let mut siblings: Vec<String> = node
         .get("properties")
         .and_then(Value::as_object)
@@ -317,7 +378,7 @@ fn leaf_doc(
     key: &str,
     used: &mut std::collections::BTreeSet<String>,
 ) -> KeyDoc {
-    let derefed = deref_schema(root, shape);
+    let derefed = optional_inner(root, shape);
     let type_words = type_words(root, shape, used);
     let default_words = default_cell(owner);
     let dotted = concrete_dotted(key);
@@ -537,10 +598,9 @@ mod tests {
     #[test]
     fn a_step_past_a_leaf_is_unknown() {
         let err = explain("webhook.port.extra").expect_err("port is a leaf");
-        assert!(
-            err.contains("extra") || err.contains("not a table"),
-            "{err}"
-        );
+        assert!(err.contains("`webhook.port`"), "names the leaf: {err}");
+        assert!(err.contains("`extra`"), "names the missing step: {err}");
+        assert!(!err.contains("has no `port`"), "{err}");
     }
 
     #[test]
@@ -555,5 +615,35 @@ mod tests {
     fn a_key_the_walk_cannot_follow_is_unknown() {
         assert!(explain("no.such.key").is_err(), "no such section");
         assert!(explain("webhook.nope").is_err(), "no such key");
+    }
+
+    #[test]
+    fn explains_a_key_behind_an_optional_table() {
+        let doc = explain("sandbox.profile.foo.cloud.ttl").expect("cloud is Option<CloudProfile>");
+        assert!(doc.type_words.contains("ConfigDuration"), "{doc}");
+        assert!(doc.default_words.contains("1h"), "{doc}");
+        let table = explain("sandbox.profile.foo.cloud").expect("the optional table itself");
+        assert!(table.keys.iter().any(|k| k == "ttl"), "{table}");
+        assert!(
+            !table.description.is_empty(),
+            "the definition's description: {table}"
+        );
+    }
+
+    #[test]
+    fn explains_the_keys_of_each_mcp_transport() {
+        for key in ["mcp.servers.x.stdio.command", "mcp.servers.x.http.url"] {
+            let doc = explain(key).unwrap_or_else(|e| panic!("{key}: {e}"));
+            assert!(doc.type_words.contains("string"), "{key}: {doc}");
+        }
+        let stdio = explain("mcp.servers.x.stdio").expect("the transport table");
+        assert!(stdio.keys.iter().any(|k| k == "command"), "{stdio}");
+        assert!(stdio.description.contains("stdio server"), "{stdio}");
+    }
+
+    #[test]
+    fn an_index_on_a_table_is_refused() {
+        let err = explain("webhook[2].port").expect_err("webhook is not an array");
+        assert!(err.contains("not an array"), "{err}");
     }
 }

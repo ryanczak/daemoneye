@@ -1,7 +1,7 @@
 # Phase 08a1 — config-cli-read: `daemoneye config check`, `schema` and `explain`
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress (bounced 2026-12-06: bug-08a1-1, bug-08a1-2)
+**Status:** done
 **Drafted:** 2026-12-06
 **Depends on:** 07b2 (done)
 **Estimated diff:** about +550 / −10 lines
@@ -11,6 +11,7 @@
 
 - 2026-12-06 — drafted (todo).
 - 2026-12-06 — review → in-progress: bounced on bugs/bug-08a1-1.md (major) and bugs/bug-08a1-2.md (minor).
+- 2026-12-06 — in-progress → done (architect takeover of the bounce).
 
 ## Goal
 
@@ -475,3 +476,59 @@ Bounced on two findings from running the binary:
 
 Criteria 8–10 were added. Each was run against the current tree, and each
 fails.
+
+### Update — 2026-12-06 (escalation)
+
+**Lever:** session takeover (assist 1 of 3). The executor's run was
+complete and green; the review bounced it on two bugs in the `explain`
+walk, both small and local to `src/config/explain.rs`, so the architect
+fixed them directly rather than re-dispatching.
+
+### Update — 2026-12-06 (review: takeover, done)
+
+- **Kept from the executor:** `ConfigCommands` and the check renderer in
+  `src/cli/commands/config_cmd.rs`; `Config::check_path`; `config
+  schema`; the key parser, `KeyDoc` and the rendering in `explain.rs`;
+  `tests/config_cli.rs`.
+- **bug-08a1-1 fixed:** the walk now finds a step through
+  `find_child`, which searches `properties`, then
+  `additionalProperties`, then each `anyOf`/`oneOf`/`allOf` branch with
+  the step not yet taken (as `schema::walk_reload`). `optional_inner`
+  unwraps an `Option<T>` wrapper, so a table behind one shows its
+  definition's description and keys. `child_kind` dereferences each
+  branch and calls a combinator a table when any form is one, so
+  `sandbox.profile.<p>.network.proxy.allow` is reached too.
+- **bug-08a1-2 fixed:** the walk tracks the path taken; a step past a
+  leaf says ``unknown config key `webhook.port.extra`: `webhook.port` is
+  a value (integer 0–65535), not a table, so it has no `extra` ``.
+  `a_step_past_a_leaf_is_unknown` asserts both names. An index on a
+  non-array (`webhook[2].port`) is now refused.
+- **Files outside the closed list:**
+  - `src/config/schema.rs`, by the executor: `deref_schema` and
+    `reload_class_in` made `pub(crate)` so `explain.rs` follows `$ref`
+    and classes a key with the same code as `reload_class`; no
+    behaviour change.
+  - `src/config/sandbox.rs`, by the architect: the
+    `sandbox.profile.<p>.cloud` doc said "Restart-only", which contradicts
+    its `live` class (07a2: profiles are read when a sandbox is
+    created). It now says so; the reference re-blessed unchanged.
+- **New tests:** `explains_a_key_behind_an_optional_table`,
+  `explains_the_keys_of_each_mcp_transport`,
+  `an_index_on_a_table_is_refused`.
+- **Evidence:**
+  1. `cargo test --lib -- config::explain:: config_cmd::` → `test result: ok. 20 passed; 0 failed`.
+  2. `cargo test --test config_cli` → ok (8 passed).
+  3. `wc -l < src/main.rs` → `795`; hygiene ok.
+  4. Real-HOME `find -newer` marker check after `cargo test` printed nothing.
+  5. Preservation diff-stat (Cargo, allowlists, README.md, CLAUDE.md) empty.
+  6. `cargo fmt --all -- --check` clean; clippy `-D warnings` clean;
+     `cargo test` exit 0, 16 `test result: ok`, no `FAILED`.
+  7. `pgrep -af '^/home/matt/src/daemoneye/target'` printed nothing.
+  8. Built binary under a temp `HOME`: `sandbox.profile.foo.cloud.ttl` →
+     ``type: `ConfigDuration` ``, ``default: `1h` ``;
+     `mcp.servers.x.stdio.command` and `mcp.servers.x.http.url` →
+     `type: string`; `mcp.servers.x.stdio` → its description and a
+     `keys:` list with `command`.
+  9. `config explain webhook.port.extra` exits 1 naming `` `webhook.port` ``
+     and `` `extra` ``.
+  10. This entry names `schema.rs` and its reason.

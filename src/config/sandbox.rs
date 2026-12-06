@@ -142,7 +142,7 @@ pub struct SandboxProfile {
     pub secrets: Vec<SandboxSecret>,
     /// The cloud workload: present means the profile's sandbox runs in the
     /// Docker cloud (a sbx `--cloud` sandbox with a TTL); absent means a
-    /// container on this host. Restart-only.
+    /// container on this host. Read when the sandbox is created.
     #[serde(default)]
     pub cloud: Option<CloudProfile>,
 }

@@ -141,7 +141,7 @@ Drafted on demand. The plan is design doc § 5.
 | 07a2 | schema-reload ([phase-07a2-schema-reload.md](phase-07a2-schema-reload.md)) | done |
 | 07b1 | config-reference-gen ([phase-07b1-config-reference-gen.md](phase-07b1-config-reference-gen.md)) | done |
 | 07b2 | config-starter-schema ([phase-07b2-config-starter-schema.md](phase-07b2-config-starter-schema.md)) | done |
-| 08a1 | config-cli-read ([phase-08a1-config-cli-read.md](phase-08a1-config-cli-read.md)) | in-progress |
+| 08a1 | config-cli-read ([phase-08a1-config-cli-read.md](phase-08a1-config-cli-read.md)) | done |
 | 08a2 | config-show | planned |
 | 08b | config-cli-edit | planned |
 | 08c | config-ai-tools | planned |
