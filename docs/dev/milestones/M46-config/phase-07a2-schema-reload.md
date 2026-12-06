@@ -1,7 +1,7 @@
 # Phase 07a2 — schema-reload: `x-reload` and `x-secret`, and a reload driven by them
 
 **Milestone:** M46 — Configuration management
-**Status:** planned
+**Status:** todo
 **Drafted:** 2026-12-05
 **Depends on:** 07a1 (done)
 **Estimated diff:** about +300 / −60 lines

@@ -10,7 +10,7 @@ use super::Config;
 use super::secret::Secret;
 
 /// The `[mcp]` section: MCP servers keyed by name.
-#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct McpConfig {
     /// One `[mcp.servers.<name>]` table per server.
@@ -19,7 +19,9 @@ pub struct McpConfig {
 }
 
 /// How the client reaches an MCP server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, schemars::JsonSchema, Deserialize,
+)]
 #[serde(deny_unknown_fields)]
 #[serde(rename_all = "lowercase")]
 pub enum McpTransport {
@@ -29,7 +31,7 @@ pub enum McpTransport {
 }
 
 /// A stdio server's own keys: the process to start and how it runs.
-#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, schemars::JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StdioServer {
     pub command: String,
@@ -47,7 +49,7 @@ pub struct StdioServer {
 /// values and the bearer token are `Secret`s: any of the three forms, never
 /// printed. `bearer_token = ""` means absent, like the seeded config's
 /// `api_key = ""`.
-#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, schemars::JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HttpServer {
     pub url: String,
@@ -84,7 +86,7 @@ impl McpServerTransport {
 /// then the keys both transports share. `deny_unknown_fields` refuses the
 /// flat transport keys a release before 2.18.0 set — those are removed keys
 /// with their own migration message (see `key_changes`).
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, schemars::JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct McpServerToml {
     #[serde(default)]
@@ -106,7 +108,7 @@ pub struct McpServerToml {
 /// One `[mcp.servers.<name>]` entry, read and written through
 /// `McpServerToml`, whose `deny_unknown_fields` refuses a typo'd key at
 /// load, naming it.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, schemars::JsonSchema, Serialize)]
 #[serde(try_from = "McpServerToml", into = "McpServerToml")]
 pub struct McpServerEntry {
     pub transport: McpServerTransport,

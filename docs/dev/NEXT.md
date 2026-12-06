@@ -10,11 +10,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 07a1, config-schema
-([`phase-07a1-config-schema.md`](milestones/M46-config/phase-07a1-config-schema.md)),
-todo. It derives `schemars::JsonSchema` on every config type and adds
-`config::config_schema()`. Phase 07a is split: 07a2 (schema-reload)
-adds `x-reload`/`x-secret` and drives the reload from them.
+**Active phase:** 07a2, schema-reload
+([`phase-07a2-schema-reload.md`](milestones/M46-config/phase-07a2-schema-reload.md)),
+todo. It adds `x-reload` and `x-secret` to the schema, drives
+`ConfigHandle::reload` from them, and makes `sandbox.profile` and
+`sandbox.script_profile` live.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -22,6 +22,11 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+Phase 07a1, config-schema, is done (hard_fail on a read-only stall, and
+the architect took it over on the partial tree): every config type
+implements `JsonSchema`, with six hand-written schemas, and
+`config::config_schema()` returns the schema
+([`phase-07a1-config-schema.md`](milestones/M46-config/phase-07a1-config-schema.md)).
 Phase 06b, mcp-secrets, is done (bounced once on bug-06b-1, a deleted
 test case, and fixed by architect takeover): the MCP http `headers` and
 `bearer_token` are `Secret` values, and `bearer_token_env` is removed

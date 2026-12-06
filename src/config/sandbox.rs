@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::{ByteSize, ConfigDuration};
 
 /// Sandbox resource ceilings (`[sandbox.limits]`), read by `sbx create`.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxLimits {
     /// Memory ceiling, a size such as `"1GiB"` or `"512MiB"` (a whole number
@@ -47,7 +47,7 @@ pub enum SandboxNetwork {
 
 /// The proxy mode's host lists (`network = { proxy = { … } }`). Both default
 /// to empty; deny always beats allow.
-#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct ProxyRules {
     /// Hostnames this profile may reach. Default: empty.
@@ -114,7 +114,7 @@ impl Serialize for SandboxNetwork {
 }
 
 /// Per-profile overrides (`[sandbox.profile.<name>]`), keyed by agent/profile name.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxProfile {
     /// The network mode: `"none"` (default, no route out) or
@@ -149,7 +149,7 @@ pub struct SandboxProfile {
 
 /// The cloud-only keys (`[sandbox.profile.<name>.cloud]`). A present table
 /// makes the profile cloud, even when empty.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct CloudProfile {
     /// The cloud sandbox's TTL, in sbx's `30m` / `2h` / `1h30m` shape. The
@@ -177,7 +177,9 @@ fn default_cloud_ttl() -> ConfigDuration {
 }
 
 /// The billable cloud shape (`[sandbox.profile.<name>.cloud] size`).
-#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(
+    Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, Copy, PartialEq, Eq, Default,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum CloudSize {
     Micro,
@@ -222,7 +224,7 @@ impl Default for SandboxProfile {
 /// [`SandboxSecret::check`], so a half-declared secret warns at load and
 /// the apply path refuses before any `sbx` call. The `source` field is a
 /// required, typed value: exactly one of the three forms.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxSecret {
     /// A service secret's name (`github`, `anthropic`, …). Present iff the
@@ -439,7 +441,7 @@ fn env_name_is_valid(name: &str) -> bool {
 
 /// Sandboxing for agent command execution via sbx (`[sandbox]`).
 /// Nothing here takes effect while `enabled = false`.
-#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxConfig {
     /// Master feature flag. Default: false — behaviour is unchanged until set.

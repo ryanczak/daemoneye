@@ -23,7 +23,7 @@ pub enum ModelProvider {
 
 /// The provider-specific fields of an OpenAI-compatible provider
 /// (`provider = { openai = { … } }`).
-#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct CompatibleProvider {
     /// Override the API base URL.  Useful for custom Ollama/LMStudio hosts or
@@ -174,7 +174,7 @@ impl Serialize for ModelProvider {
 /// model    = "llama3:70b"
 /// context_window_tokens = 8192
 /// ```
-#[derive(Deserialize, Serialize, Clone)]
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ModelEntry {
     /// The provider: `"anthropic"`, `"openai"`, `"gemini"`, `"ollama"` or
@@ -399,7 +399,7 @@ impl ModelEntry {
 // ---------------------------------------------------------------------------
 
 /// Where a pricing rate originated.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum PricingSource {
     /// Rate came from the user's `config.toml` `[models.<name>]` section.
@@ -417,7 +417,7 @@ pub enum PricingSource {
 ///
 /// All fields are concrete `f64` values — the resolution from `Option<f64>`
 /// config fields to defaults happens in `ModelEntry::pricing()`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pricing {
     /// Input cost per 1M tokens (USD).
@@ -453,7 +453,7 @@ pub(super) fn default_models() -> std::collections::HashMap<String, ModelEntry> 
 
 /// Global AI settings from the `[ai]` section of `config.toml`.
 /// Provider and model configuration has moved to `[models.<name>]` entries.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct AiConfig {
     /// Name of a prompt file in `~/.daemoneye/prompts/` (without `.toml`).

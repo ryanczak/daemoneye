@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 /// Top-level configuration loaded from `~/.daemoneye/etc/config.toml`.
 /// All sections default to sensible values so the file is optional.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, Clone, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
@@ -22,36 +22,52 @@ pub struct Config {
     #[serde(default)]
     pub mcp: McpConfig,
     #[serde(default)]
+    /// The `[masking]` section: extra regexes redacted from context before it reaches the AI.
     pub masking: MaskingConfig,
     #[serde(default)]
+    /// The `[context]` section: which environment (personal, development, staging or production) the daemon runs in.
     pub context: ContextConfig,
     #[serde(default)]
+    /// The `[notifications]` section: where notices go, beyond the built-in default routes.
     pub notifications: NotificationsConfig,
     #[serde(default)]
+    /// The `[webhook]` section: the HTTP endpoint that ingests alerts from external monitoring tools.
     pub webhook: WebhookConfig,
     #[serde(default)]
+    /// The `[ghost]` section: daemon-wide ceilings on autonomous ghost shells.
     pub ghost: GhostDaemonConfig,
     #[serde(default)]
+    /// The `[daemon]` section: daemon startup settings.
     pub daemon: DaemonConfig,
     #[serde(default)]
+    /// The `[digest]` section: session-compaction digest behaviour, including the AI narrative summary.
     pub digest: DigestConfig,
     #[serde(default)]
+    /// The `[approvals]` section: which action classes auto-approve at the start of each chat session.
     pub approvals: ApprovalsConfig,
     #[serde(default)]
+    /// The `[limits]` section: daemon-wide caps on tool call frequency and result size.
     pub limits: LimitsConfig,
     #[serde(default)]
+    /// The `[compaction]` section: when the session context compacts and what it targets.
     pub compaction: CompactionConfig,
     #[serde(default)]
+    /// The `[sessions]` section: named session persistence, auto-naming and history retention.
     pub sessions: SessionsConfig,
     #[serde(default)]
+    /// The `[events]` section: the event log's rotation and retention.
     pub events: EventsConfig,
     #[serde(default)]
+    /// The `[logging]` section: the daemon log's rotation size and how many rotations are kept.
     pub logging: LoggingConfig,
     #[serde(default)]
+    /// The `[retention]` section: how long pane logs and agent mailbox entries are kept.
     pub retention: RetentionConfig,
     #[serde(default)]
+    /// The `[sandbox]` section: Docker Sandboxes (sbx) microVMs for agent work — on/off, profiles, network rules and secrets.
     pub sandbox: SandboxConfig,
     #[serde(default)]
+    /// The `[shells]` section: PTY shell engine settings — caps, PTY geometry and reaping.
     pub shells: ShellsConfig,
     /// Daily spend cap. Default: off (`0.0`).
     #[serde(default)]
@@ -92,7 +108,9 @@ impl Default for Config {
 }
 
 /// The status bar's glyph dialect (`[chat] glyphs`).
-#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(
+    Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, Copy, PartialEq, Eq, Default,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum GlyphDialect {
     #[default]
@@ -112,7 +130,7 @@ impl GlyphDialect {
 }
 
 /// Chat-surface configuration (`[chat]` in config.toml).
-#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[derive(Default)]
 pub struct ChatConfig {
@@ -135,7 +153,7 @@ impl ChatConfig {
 /// The cap is compared against the ledger's *local*-day total
 /// ([`crate::daemon::spend::SpendLedger::spent_today`]), not the UTC day the
 /// `status` cost breakdowns use.
-#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct BudgetConfig {
     /// Maximum USD spend per local calendar day. `0` (the default) means
@@ -190,7 +208,7 @@ pub fn cap_status(spent: f64, cap: f64) -> CapStatus {
 }
 
 /// Named session persistence configuration (`[sessions]` in config.toml).
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct SessionsConfig {
     /// Automatically propose a session name after this many turns.
@@ -225,7 +243,7 @@ fn default_load_recent_turns() -> usize {
 }
 
 /// Event log rotation and retention configuration (`[events]` in config.toml).
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct EventsConfig {
     /// Delete dated event segments whose day is older than the date of
@@ -264,7 +282,7 @@ impl Default for SessionsConfig {
 /// The live `var/log/daemon.log` reached 25.8 MB in ~12 weeks (May–Aug 2025).
 /// A 5 MB bound with 5 kept rotations caps total disk usage at ~25 MB while
 /// preserving enough history for debugging.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct LoggingConfig {
     /// Rotate `daemon.log` when it exceeds this size. Default: `"5MiB"`.
@@ -287,7 +305,7 @@ fn default_log_keep_count() -> u32 {
 }
 
 /// Retention settings for artifact classes that are swept periodically.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct RetentionConfig {
     /// Keep pane log files (`var/log/panes/*.log`) this long. `"0s"` =
@@ -334,7 +352,7 @@ impl Default for LoggingConfig {
 /// short natural-language summary.  With async compaction (phase 08), the
 /// narrative cost is per-epoch and off the interactive path, so it defaults
 /// to `true`.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct DigestConfig {
     /// When true, each digest pass calls the `[models.digest]` entry (falling
@@ -363,7 +381,7 @@ impl Default for DigestConfig {
 /// Controls token-pressure-driven compaction: when to elide, when to compact,
 /// and what the post-compaction target should be.  The `emergency_pct` field
 /// is parsed now but consumed in phase 08 (async emergency compaction).
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct CompactionConfig {
     /// Elide oversized old tool_results at this % of the context window.
@@ -430,7 +448,7 @@ impl Default for CompactionConfig {
 /// moment a new session opens.  Individual approvals can always be revoked at runtime
 /// with `/approvals revoke [class]`; `revoke` always gates everything regardless of
 /// these defaults.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ApprovalsConfig {
     /// Non-sudo terminal commands auto-approve at session start.
@@ -471,7 +489,7 @@ impl Default for ApprovalsConfig {
 }
 
 /// Daemon startup configuration.
-#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct DaemonConfig {
     // no keys
@@ -479,7 +497,7 @@ pub struct DaemonConfig {
 
 /// Daemon-wide limits for autonomous Ghost Shells.
 /// These are hard ceilings that individual runbooks cannot exceed.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct GhostDaemonConfig {
     /// Hard upper limit on AI turns per ghost shell.
@@ -513,7 +531,7 @@ impl Default for GhostDaemonConfig {
 
 /// Notification routing: built-in defaults plus user `[[notifications.route]]`
 /// tables.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct NotificationsConfig {
     /// Whether the built-in default routes stay on. Default: `true`.
@@ -535,7 +553,7 @@ impl Default for NotificationsConfig {
 }
 
 /// The sink a `[[notifications.route]]` table routes to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(rename_all = "snake_case")]
 pub enum RouteSink {
@@ -549,7 +567,7 @@ pub enum RouteSink {
 /// the notice fields. `deny_unknown_fields` refuses a typo'd key at load;
 /// the filter fields are repeated from [`crate::bus::Filter`] because serde
 /// does not support `flatten` together with `deny_unknown_fields`.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RouteConfig {
     pub sink: RouteSink,
@@ -581,7 +599,7 @@ impl RouteConfig {
 /// Webhook ingestion configuration.
 /// When enabled, DaemonEye listens for HTTP POST alerts from Prometheus
 /// Alertmanager, Grafana, or any generic JSON alerting tool.
-#[derive(Deserialize, Serialize, Clone)]
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct WebhookConfig {
     /// Whether the webhook endpoint is active. Disabled by default.
@@ -653,7 +671,7 @@ impl Default for WebhookConfig {
 
 /// Runtime environment declaration — tells the AI how to calibrate caution,
 /// blast-radius assessment, and security posture.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 #[derive(Default)]
 pub struct ContextConfig {
@@ -664,7 +682,9 @@ pub struct ContextConfig {
 }
 
 /// The deployment environment (`[context] environment`).
-#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(
+    Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, Copy, PartialEq, Eq, Default,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Environment {
     #[default]
@@ -687,7 +707,7 @@ impl Environment {
 
 /// User-defined additions to the sensitive-data masking filter.
 /// Built-in patterns always run; these are appended to the set.
-#[derive(Debug, Deserialize, Serialize, Default, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Default, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct MaskingConfig {
     /// Additional regex patterns to redact before sending context to the AI.

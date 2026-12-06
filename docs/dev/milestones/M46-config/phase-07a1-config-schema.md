@@ -1,13 +1,16 @@
 # Phase 07a1 — config-schema: a JSON Schema derived from the config types
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 06b (done)
 **Estimated diff:** about +350 / −40 lines
 **Tags:** language=rust, kind=feature, size=m
 
 ## Status history
+
+- 2026-12-06 — todo → in-progress (dispatched).
+- 2026-12-06 — in-progress → done (executor hard_fail, a read-only stall after 165 turns; architect takeover on the partial tree).
 
 ## Goal
 
@@ -281,3 +284,73 @@ appears nowhere in the tree today.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-06 01:35 (started)
+
+Work has begun on phase 07a1 (config-schema).
+
+**Task breakdown:**
+
+1. Break down. — this entry.
+2. Derive. — add `schemars = "1"` to `Cargo.toml`; `pub mod schema;` +
+   `config_schema()` in `src/config/schema.rs`; add `JsonSchema` to the
+   derive list of every type reachable from `Config`, compiler-first
+   (`cargo build` names each one): the config types in
+   `types/models/sandbox/mcp/shells/secret/units.rs`, `McpServerToml`,
+   `HostEntry` (`src/host.rs`) and the bus enums `Severity`, `Source`,
+   `NoticeStatus`. Add `JsonSchema` derives only; the six hand-written
+   impls live in `schema.rs` per the phase doc, so the types' own files
+   stay within their line caps.
+3. Hand-written impls and tests. — `JsonSchema` for `Secret`,
+   `ModelProvider`, `SandboxNetwork`, `SecretSource`, `ConfigDuration`
+   and `ByteSize` in `schema.rs`, each matching its hand-written
+   `Deserialize`; then the four `config_schema_*` tests.
+4. Document the sections. — one-line doc comments on each `Config`
+   section field or section struct missing one, until
+   `config_schema_sections_are_documented` passes.
+5. Meet the acceptance criteria. — the four gates once each on the final
+   tree; `cargo test --lib -- config_schema_` once; Cargo.lock
+   `^name = ` count before/after; `git diff --stat` on the untouched
+   file list; `pgrep` for stray daemons.
+6. Capture the evidence. — an `(evidence)` Update Log entry, then
+   status → `review`.
+
+### Update — 2026-12-06 (escalation)
+
+The run ended `hard_fail` (`NoProgressStall`, 60 consecutive read-only
+turns, 165 turns in all), with no gate run and no commit. The partial
+tree built:
+- `schemars = "1"`;
+- the derives, including `HostEntry` in `src/host.rs`, which is outside
+  the closed list but is the `[hosts.*]` type;
+- `schema.rs` with the six hand-written impls;
+- the section doc comments.
+
+The tests were missing. One assist, lever `takeover`, finished the phase
+on that tree.
+
+### Update — 2026-12-06 (review: takeover, done)
+
+- **The takeover's changes:**
+  - `config_schema()` no longer calls `expect`. It sets `title` on the
+    root `Schema` and returns `to_value()`. The non-empty string schema
+    is built with `json_schema!`, not parsed from text.
+  - The `ConfigDuration` pattern is now the parser's own rule: `d`, `h`,
+    `m` and `s` groups, each at most once, largest first, any digits. The
+    stall left a pattern that refused leading zeros, which the parser
+    accepts.
+  - The four `config_schema_` tests are written. The pattern test also
+    parses each case with `FromStr`, so the pattern and the parser cannot
+    drift apart.
+  - The `[sandbox]` doc comment said "container"; it now says sbx
+    microVMs.
+- **Evidence:**
+  - fmt, build and clippy `-D warnings` are clean.
+  - `cargo test`: lib `test result: ok. 3611 passed; 0 failed;
+    10 ignored`; mcp_client `29 passed`; integration `45 passed;
+    2 ignored`; every other suite `ok`.
+  - `cargo test --lib -- config_schema_` gives 4 passed.
+  - `Cargo.lock` has 417 `name =` lines before and 417 after. The only
+    change is the direct `schemars` edge.
+  - The protected-files `git diff --stat` prints nothing.
+  - `pgrep` printed nothing.

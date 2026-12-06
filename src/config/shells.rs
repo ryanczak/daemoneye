@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 /// These values control the PTY-backed shell engine shipped by M20; `rows` and
 /// `cols` are the geometry every production spawn reads (`ShellsConfig::size`,
 /// via `spawn_size`), and the screen model reads `scrollback_lines`.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ShellsConfig {
     /// Max concurrent shells one owner (a chat session, a ghost) may hold.
@@ -113,7 +113,7 @@ impl ShellsConfig {
 /// Daemon-wide caps on tool call frequency and result size.
 /// All limits default to the values previously baked into the source.
 /// Set any field to `0` to remove that cap entirely.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct LimitsConfig {
     /// Maximum times any single no-approval tool (e.g. `read_file`,

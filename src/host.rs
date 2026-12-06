@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 /// ssh = "db01"
 /// sudo_scripts = ["pg-failover"]
 /// ```
-#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct HostEntry {
     /// Any `ssh(1)` destination; `~/.ssh/config` is honoured, so a bare
