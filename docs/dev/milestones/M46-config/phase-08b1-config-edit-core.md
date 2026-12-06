@@ -1,7 +1,7 @@
 # Phase 08b1 — config-edit-core: the one edit path for config.toml
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-06
 **Depends on:** 08a2 (done)
 **Estimated diff:** about +650 lines
@@ -300,3 +300,126 @@ touch /tmp/de-08b1-marker-final; cargo test; find ~/.daemoneye/etc ~/.daemoneye/
 pgrep -af '^/home/matt/src/daemoneye/target'
 (no output — exit 1, no daemon binary left running)
 ```
+
+### Update — 2026-12-06 23:01 (complete, server-authored)
+
+**Summary:** Phase 08b1 is implemented and committed (`93eb7fa`). `src/config/edit.rs` ships the one edit path: `Edit::{Set,Unset}`, `plan_edit` (toml_edit candidate preserving comments/order/`#:schema`, key validated through `explain()`, value parsed as TOML with a plain-string fallback, set-in-place keeping the old decor so trailing comments survive, implicit parent tables, inline-table navigation, array-of-tables indexing with bounds errors, `Refused(Vec<Diagnostic>)` on any check `Error`, literal-at-secret-path refused unless the file already holds the same literal, masked unified diff, `reload_class` of the key), and `write_config_atomically` (re-read guard, `.de_tmp` sibling at mode `0600`, fsync + rename + dir fsync, temp cleanup on error). 21 unit tests in `src/config/edit_tests.rs`, exported from `config/mod.rs`.
+
+**Notes for review:** (1) The inline-table secret tests exercise the refusal and the `env` acceptance through `models.default.api_key` rather than a whole-table set of `models.default` — setting a standard table is refused by the spec's own "set its keys one by one" rule, so the whole-table route can't reach a secret path in that fixture; the inline-table value *form* (`{ api_key = … }`) is what's exercised. (2) End-to-end verification: `config::edit::` runs 21 tests ok; full `cargo test` 3843 passed / 0 failed across 16 suites; `cargo test --test layering` 13 ok; `grep crate::cli` on edit.rs empty; preservation diff empty; real-HOME marker check clean; no target-binary process left running. All four gates pass. Phase doc Update Log carries the task breakdown, the progress evidence entry, and this run's gate outputs; status left `in-progress` for the server-authored completion entry.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.23s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.13s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-4ab4b4c5aa2586c6)
+kill: (4008418): No such process
+kill: (-4009102): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-439eb5711f033d71)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-84ccb87b9ac05b14)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-47a9d56af812f90b)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-7fa94fcce2edb2bb)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-c9ce674ed78e076b)
+     Running tests/integration.rs (target/debug/deps/integration-44cddda2adb57c7b)
+     Running tests/isolation.rs (target/debug/deps/isolation-eeb616dc646d5b57)
+     Running tests/layering.rs (target/debug/deps/layering-a3bd6f7af0b5d035)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-7bbe6c0d086d53ff)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-1dac4561acb4afb4)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-95b65f1ac7115311)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-d672b12bf7968c37)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-c1d984b09354e2d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b4adfc94a845eac4)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M46-config/README.md` — +1 -1
+- `docs/dev/milestones/M46-config/phase-08b1-config-edit-core.md` — +72 -1
+- `src/config/edit.rs` — +745 -0
+- `src/config/edit_tests.rs` — +412 -0
+- `src/config/mod.rs` — +1 -0
+
+**Commit:** 93eb7fa6e072feb4117dbc5088cb53172963d008
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
