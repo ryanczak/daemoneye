@@ -1,7 +1,7 @@
 # Phase 07a2 — schema-reload: `x-reload` and `x-secret`, and a reload driven by them
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-05
 **Depends on:** 07a1 (done)
 **Estimated diff:** about +300 / −60 lines
@@ -451,3 +451,137 @@ two `reload_live_profile_` tests drive `ConfigHandle::reload` against a real
 `current()` live while `sandbox.enabled` latches. The schema readers are
 exercised against `config_schema()` itself, the same `OnceLock`-cached JSON
 the running daemon's reload consults.
+
+### Update — 2026-12-06 03:07 (complete, server-authored)
+
+**Summary:** All tasks complete, working tree clean. Final summary:
+
+**Summary + Notes for review**
+
+**Built (M46 07a2):** Every root `Config` section in `types.rs` now carries `#[schemars(extend("x-reload" = "live"|"restart"))]` with the three restart-reason doc comments (`daemon`, `webhook`, `sandbox`), and `webhook.secret`, `sandbox.profile`, `sandbox.script_profile` carry field-level `live` overrides; the hand-written `Secret` schema carries `"x-secret": true`. `schema.rs` gained the four readers — `reload_class`/`ReloadClass`, `restart_sections`, `live_overrides`, `secret_paths` — reusing a production `deref_schema` walk (the 07a1 test-only `deref` remains for the older tests), with `config_schema()` now cached in a `OnceLock` returning `&'static Value`. `handle.rs` deleted `RESTART_ONLY_SECTIONS` and the `webhook.secret` retain; `reload` now diffs `restart_sections()`, splits changed keys by `reload_class`, holds sections via `hold_section()` and applies overrides back via `apply_live_override()`. All 20 existing `reload_*` tests pass unchanged; the 6 new tests (`config_reload_class_*` ×4, `reload_live_profile_*` ×2) pass. Required behaviour 6: every sandbox-create caller reads the config at call time — named with line numbers in the Update Log; no startup copy found, no file changed.
+
+**Deviations:** (1) The gate re-run surfaced `tests/doc_truth.rs::config_reference_effect_matches_the_restart_only_sections` failing because it grep-parsed the deleted constant; after filing a blocker I treated the returned fix-list as authorization and rewrote that test to call `restart_sections()` + `reload_class(&key)` and flipped the affected `config-reference.md` rows to `reload` (07b regenerates that file). Two files outside the closed list were touched for this; both are named with reasons in the Update Log. (2) `restart_sections()` maps names to `&'static str` via a 22-name `SECTIONS` table rather than a `try_from` lifetimes trick clippy rejected.
+
+**E2E/verification:** All four gates pass on the final tree (`fmt --check`, `build` 0 warnings, `clippy -D warnings`, full `cargo test` — `test result:` lines quoted in the `(evidence)` entry). `cargo test --lib -- config_reload_class_ reload_live_profile_` runs exactly 6 tests, all passing; the `RESTART_ONLY_SECTIONS` grep prints nothing; the forbidden-file diff against the phase-start commit is empty; no stray daemons. The two `reload_live_profile_` tests drive the real `ConfigHandle::reload` against a real `config.toml` under `test_home()` parsed by the production `Config::load` path.
+
+**For the reviewer:** Per the executor contract I left the phase doc's `Status:` at `in-progress` and did not hand-write the completion entry — the contract assigns the `in-progress → review` flip and completion bookkeeping to the server, despite Spec item 6's "set Status to review" wording; flagging the divergence rather than silently picking.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.09s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-226e56b4eaf6a5a3)
+kill: (3500445): No such process
+kill: (-3501130): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-1b90e3afba82edf1)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-70c08f2978e8b94e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-1d9155f3919db558)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-f9717a0f2354e4b5)
+     Running tests/integration.rs (target/debug/deps/integration-ca40a8eeb7129356)
+     Running tests/isolation.rs (target/debug/deps/isolation-da7e18b83e5f1904)
+     Running tests/layering.rs (target/debug/deps/layering-e83426268cc865c9)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-2d8a045eb8a67674)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-e029a92e1779f3a6)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-3d72915f0e7ee037)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-f001a00af68c82db)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-524b5a4164785e9b)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-e99e36dd74a67497)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `assets/memory/knowledge/config-reference.md` — +8 -8
+- `docs/dev/milestones/M46-config/README.md` — +1 -1
+- `docs/dev/milestones/M46-config/phase-07a2-schema-reload.md` — +173 -1
+- `src/config/handle.rs` — +171 -10
+- `src/config/sandbox.rs` — +5 -1
+- `src/config/schema.rs` — +308 -15
+- `src/config/types.rs` — +27 -1
+- `tests/doc_truth.rs` — +16 -27
+
+**Commit:** 73f3248e956ef79c2bdb543419c0e302f1c02bb8
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
