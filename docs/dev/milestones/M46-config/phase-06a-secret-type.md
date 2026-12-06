@@ -1,13 +1,17 @@
 # Phase 06a — secret-type: `Secret` for `models.<n>.api_key` and `webhook.secret`
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 05b (done)
 **Estimated diff:** about +400 / −60 lines
 **Tags:** language=rust, kind=feature, size=m
 
 ## Status history
+
+- 2026-12-05 — todo → in-progress (dispatched).
+- 2026-12-05 — in-progress → review (executor complete, commit 098b6b1d).
+- 2026-12-05 — review → done (approved first try).
 
 ## Goal
 
@@ -426,3 +430,46 @@ kill: (-3239455): No such process
 **Commit:** 098b6b1d9382164a282fd3345b6fee50549fd343
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-05
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** three files outside the closed list, all named in
+  the Update Log. `src/cost.rs` and `tests/isolation.rs` are fixtures the
+  compiler named for the type change. `tests/secret_file_warning.rs` is a
+  new integration test that mostly duplicates
+  `config_secret_literal_in_readable_file_warns` through the public API.
+  It is harmless, so I accepted it.
+- **Calibration:**
+  - The executor's end-to-end runs leaked four temp-HOME daemons
+    (`target/debug/daemoneye daemon`, HOME `/tmp/tmp.*`, started
+    16:03–16:04). Review stopped each one with `daemoneye stop` under its
+    own HOME. A spec that asks for a real-daemon e2e should require
+    `pgrep -af '^target/debug/daemoneye daemon'` to print nothing at the
+    end.
+  - The executor's evidence entry is titled `(end-to-end verification)`,
+    not `(evidence)`. It paraphrases the `test result:` counts instead of
+    pasting the lines. The server-authored entry carries the real tails.
+- **Reviewer re-run:** all four gates pass. The lib suite has 3602 passed
+  and 0 failed; every integration suite is green.
+  `cargo test --lib -- config_secret_` runs 7 and all 7 pass. The field
+  grep prints nothing. The allowlists, `Cargo.toml`, `CLAUDE.md`,
+  `docs/architecture.md` and `CHANGELOG.md` are unchanged.
+- **Mutations** (each run on the tree, then restored with `cp`; the tree
+  was clean afterwards):
+  - A literal serialized as its value: `config_secret_never_prints_the_value`
+    fails.
+  - `Debug` printing the literal: the same test fails.
+  - The file form serialized as its content instead of its path:
+    `config_secret_serializes_as_it_parses` fails.
+- **Observations for the PE (no action this phase):**
+  - `main()`'s `ensure_dirs` lockdown re-chmods `config.toml` to `0600`
+    before any CLI command runs. The readable-file warning therefore shows
+    only when something calls `check_file` directly (the daemon's own
+    reload path does).
+  - `{ file = … }` serializes as its path. A reload after the file's
+    *content* changes applies the new value but does not list
+    `models.<n>.api_key` under `applied`. This follows the spec; 08a
+    (`config show` sources) may want to account for it.
