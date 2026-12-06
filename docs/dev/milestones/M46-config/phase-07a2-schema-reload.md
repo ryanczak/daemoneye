@@ -1,13 +1,17 @@
 # Phase 07a2 — schema-reload: `x-reload` and `x-secret`, and a reload driven by them
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress (bounced: bug-07a2-1, bug-07a2-2)
 **Drafted:** 2026-12-05
 **Depends on:** 07a1 (done)
 **Estimated diff:** about +300 / −60 lines
 **Tags:** language=rust, kind=feature, size=m
 
 ## Status history
+
+- 2026-12-05 — todo → in-progress (executor started; task breakdown in the Update Log).
+- 2026-12-05 — in-progress → review (executor complete, `9ed0a6bb` + `73f3248e`; bookkeeping `122ac2d2`).
+- 2026-12-05 — review → in-progress (bounced: [bug-07a2-1](bugs/bug-07a2-1.md): `reload_class` loses a path step at an `anyOf`/`oneOf` branch, so a `live` field inside an optional table of a restart section classifies `Restart`; [bug-07a2-2](bugs/bug-07a2-2.md): `restart_sections()` filters through a hand-written 22-name list that silently drops a new restart section).
 
 ## Goal
 
@@ -190,6 +194,29 @@ tests are the regression net.
 
 ## Acceptance criteria
 
+- **Bounce 1** ([bug-07a2-1](bugs/bug-07a2-1.md),
+  [bug-07a2-2](bugs/bug-07a2-2.md)). Do these first. Every criterion
+  below still applies.
+  - `cargo test --lib -- config_reload_class_follows_` runs at least 1
+    test (`config_reload_class_follows_option_branches`), and all pass.
+    It runs 0 today. The test supplies its own schema. In that schema a
+    restart section holds:
+    - an `Option`-shaped `anyOf` branch, with one `live` field and one
+      unmarked field;
+    - a map inside a branch, whose values carry a `live` field.
+
+    Each `live` field classifies `Live`, and every other key classifies
+    `Restart`. Paste its red run against the `9ed0a6bb` walk (a mutation
+    or a splice, `test result:` line only). Run it once.
+  - `grep -nE 'fn static_section_name|SECTIONS: \[&str; 22\]' src/config/schema.rs`
+    prints nothing. It prints 2 lines today. Run it once.
+  - `grep -rnE '"budget",|"retention",' src/config/schema.rs` prints
+    nothing. It prints 2 lines today. Run it once.
+  - Change no existing test's body.
+  - The reviewer accepted the two files outside the closed list in
+    `73f3248e`, `tests/doc_truth.rs` and
+    `assets/memory/knowledge/config-reference.md`. Leave them as they are.
+
 - **The four gates pass:**
   - `cargo fmt --all -- --check`
   - `cargo build`
@@ -198,8 +225,8 @@ tests are the regression net.
 
   Paste the `test result:` lines into an `(evidence)` entry, never
   per-test `… ok` lines.
-- `cargo test --lib -- config_reload_class_ reload_live_profile_` runs 6
-  tests, and all pass. It runs 0 today. Run it once.
+- `cargo test --lib -- config_reload_class_ reload_live_profile_` runs 7
+  tests (6 before bounce 1), and all pass. Run it once.
 - `grep -rn 'RESTART_ONLY_SECTIONS\|key != "webhook.secret"' src/`
   prints nothing. It prints lines today. Run it once.
 - `git diff --stat -- Cargo.toml Cargo.lock tests/hygiene_allowlist.txt tests/layering_allowlist.txt docs/architecture.md CLAUDE.md README.md CHANGELOG.md assets/`
