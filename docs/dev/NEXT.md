@@ -10,12 +10,7 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 08b1, config-edit-core
-([`phase-08b1-config-edit-core.md`](milestones/M46-config/phase-08b1-config-edit-core.md)),
-in-progress, bounced on bug-08b1-1 (major: a literal secret under a
-dotted table name refuses every edit) and bug-08b1-2 (minor): the one
-edit core (`toml_edit` candidate, check, masked diff, atomic write). 08b
-is split: `config get/set/unset` is 08b2.
+**Active phase:** 08b2, config-cli-edit, not yet drafted.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -23,6 +18,11 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+Phase 08b1, config-edit-core, is done (bounced on a dotted-name secret
+bug and five smaller items, and the architect took the bounce over):
+`config::edit::{plan_edit, write_config_atomically}` — the `toml_edit`
+candidate keeping comments and order, the check, the refusal of any new
+secret literal, the masked diff and the atomic write.
 Phase 08a2, config-show, is done (hard_fail on a read-only stall with
 no edit, architect takeover): `daemoneye config show [KEY] [--defaults]`
 over `config::show::show_lines` (file/default marks, secrets masked),

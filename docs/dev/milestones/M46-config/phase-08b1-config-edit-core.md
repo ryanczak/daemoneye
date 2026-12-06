@@ -1,7 +1,7 @@
 # Phase 08b1 — config-edit-core: the one edit path for config.toml
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-06
 **Depends on:** 08a2 (done)
 **Estimated diff:** about +650 lines
@@ -12,6 +12,7 @@
 - 2026-12-06 — drafted (todo).
 - 2026-12-06 — in-progress.
 - 2026-12-06 — review → in-progress: bounced on bugs/bug-08b1-1.md (major) and bugs/bug-08b1-2.md (minor).
+- 2026-12-06 — in-progress → done (architect takeover of the bounce).
 
 ## Goal
 
@@ -460,3 +461,56 @@ Bounced on:
   secret test does not set an inline table.
 
 Acceptance criteria 7–8 carry the outstanding work.
+
+### Update — 2026-12-06 (escalation)
+
+**Lever:** session takeover (assist 1 of 3). The run was complete and
+green. The review bounced it on bug-08b1-1 and bug-08b1-2, all local to
+`src/config/edit.rs`, so the architect fixed them directly.
+
+### Update — 2026-12-06 (review: takeover, done)
+
+- **bug-08b1-1 fixed:**
+  - The secret walk is now one visitor, `visit_secret_literals`. It
+    carries a path as `PathSeg` segments (`Key(name)` / `Element(i)`),
+    never a joined string, so `models."gpt-4.1"` stays one segment.
+  - `refuse_new_secret_literals` compares the candidate's
+    `(path, value)` literals with the current file's.
+  - `mask_secrets` masks through the same visitor, keeping each
+    value's decor, so a trailing comment survives in the diff.
+  - Array-of-tables and inline-array elements are `*` segments, as in
+    `secret_paths()`.
+  - `holds_at` and the dotted join/split are gone.
+- **bug-08b1-2 fixed:**
+  - An index now reaches an inline array of inline tables as well as an
+    array of tables, for set, unset and stepping through
+    (`inline_element`).
+  - Every production `expect`/`unwrap_err` is gone. The code uses
+    `Table::entry().or_insert_with`, `InlineTable::get_or_insert` and
+    direct `Item::Value(Value::InlineTable(..))` patterns.
+  - `write_config_atomically` takes only `NotFound` as an empty file.
+    Any other read error refuses.
+  - `EditPlan`'s `Debug` is hand-written: it prints the candidate's
+    length, never its text.
+  - The not-an-array message now says the key names no array.
+  - An unknown key returns `explain`'s own message, which is no longer
+    prefixed twice.
+- **New tests (criterion 7):**
+  - `a_literal_under_a_dotted_table_name_does_not_block_an_unrelated_edit`
+  - `a_new_literal_under_a_dotted_table_name_is_refused`
+  - `an_inline_array_element_is_set_and_unset_by_index`
+  - `an_unreadable_file_is_not_read_as_empty`
+  - `the_plan_debug_never_shows_a_literal_secret`
+  - `a_secret_literal_in_an_inline_table_set_at_a_model_is_refused`
+- **Evidence:**
+  1. and 7. `cargo test --lib -- config::edit::` gave `test result: ok. 27 passed; 0 failed`.
+  2. `grep -c crate::cli src/config/edit.rs` printed `0`, and layering passes in the full run.
+  3. The preservation diff-stat against `64aeafc6` printed nothing.
+  4. The real-HOME `find -newer` marker check printed nothing.
+  5. Gates:
+     - `cargo fmt --all -- --check` is clean;
+     - clippy with `-D warnings` is clean;
+     - `cargo test` exits 0, with 16 `test result: ok` and no `FAILED`.
+  6. `pgrep -af '^/home/matt/src/daemoneye/target'` printed nothing.
+  8. `grep -nE '\.(expect|unwrap|unwrap_err)\(' src/config/edit.rs`
+     printed nothing.

@@ -410,3 +410,106 @@ fn every_accepted_candidate_checks_clean() {
         );
     }
 }
+
+const DOTTED: &str = "[models.default]\n\
+                      provider = \"anthropic\"\n\
+                      model = \"claude-sonnet-4-6\"\n\
+                      [models.\"gpt-4.1\"]\n\
+                      provider = \"openai\"\n\
+                      model = \"gpt-4.1\"\n\
+                      api_key = \"sk-dotted-literal\"\n";
+
+#[test]
+fn a_literal_under_a_dotted_table_name_does_not_block_an_unrelated_edit() {
+    let plan = ok(set(DOTTED, "webhook.port", "9501"));
+    assert!(plan.candidate.contains("port = 9501"), "{}", plan.candidate);
+    assert!(!plan.diff.is_empty());
+    assert!(!plan.diff.contains("sk-dotted-literal"), "{}", plan.diff);
+}
+
+#[test]
+fn a_new_literal_under_a_dotted_table_name_is_refused() {
+    let reason = invalid(set(DOTTED, "models.\"gpt-4.1\".api_key", "sk-other"));
+    assert!(reason.contains("never set as a literal"), "{reason}");
+    assert!(!reason.contains("sk-other"), "{reason}");
+    let plan = ok(set(
+        DOTTED,
+        "models.\"gpt-4.1\".api_key",
+        "{ env = \"OPENAI_API_KEY\" }",
+    ));
+    assert!(!plan.diff.contains("sk-dotted-literal"), "{}", plan.diff);
+}
+
+#[test]
+fn an_inline_array_element_is_set_and_unset_by_index() {
+    let text = format!(
+        "{BASE}[notifications]\nroute = [{{ sink = \"history\" }}, {{ sink = \"chat_notice\" }}]\n"
+    );
+    let plan = ok(set(&text, "notifications.route[1].sink", "analyze"));
+    assert!(
+        plan.candidate
+            .contains("route = [{ sink = \"history\" }, { sink = \"analyze\" }]"),
+        "{}",
+        plan.candidate
+    );
+    let plan = ok(unset(&text, "notifications.route[0]"));
+    assert!(
+        plan.candidate
+            .contains("route = [ { sink = \"chat_notice\" }]")
+            || plan
+                .candidate
+                .contains("route = [{ sink = \"chat_notice\" }]"),
+        "{}",
+        plan.candidate
+    );
+    assert!(!plan.candidate.contains("history"), "{}", plan.candidate);
+    let reason = invalid(set(&text, "notifications.route[2].sink", "history"));
+    assert!(reason.contains("holds 2"), "{reason}");
+}
+
+#[test]
+fn an_unreadable_file_is_not_read_as_empty() {
+    use std::os::unix::fs::PermissionsExt;
+    if crate::util::effective_uid() == 0 {
+        return; // root reads a mode-0000 file
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, BASE).expect("write");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let result = write_config_atomically(&path, "", "[webhook]\nport = 1\n");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    assert!(
+        result.is_err(),
+        "an unreadable file must not count as empty"
+    );
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), BASE);
+}
+
+#[test]
+fn the_plan_debug_never_shows_a_literal_secret() {
+    let plan = ok(set(DOTTED, "webhook.port", "9501"));
+    let debug = format!("{plan:?}");
+    assert!(!debug.contains("sk-dotted-literal"), "{debug}");
+    assert!(debug.contains("bytes"), "{debug}");
+}
+
+#[test]
+fn a_secret_literal_in_an_inline_table_set_at_a_model_is_refused() {
+    let reason = invalid(set(
+        BASE,
+        "models.other",
+        "{ provider = \"anthropic\", model = \"m\", api_key = \"sk-inline-literal\" }",
+    ));
+    assert!(reason.contains("never set as a literal"), "{reason}");
+    let plan = ok(set(
+        BASE,
+        "models.other",
+        "{ provider = \"anthropic\", model = \"m\", api_key = { env = \"X\" } }",
+    ));
+    assert!(
+        plan.candidate.contains("[models.default]"),
+        "{}",
+        plan.candidate
+    );
+}

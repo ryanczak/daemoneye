@@ -52,8 +52,9 @@ impl std::fmt::Display for EditError {
     }
 }
 
-/// One planned edit: everything a caller needs to show before writing.
-#[derive(Debug)]
+/// One planned edit: everything a caller needs to show before writing. Its
+/// `Debug` never prints the candidate, which may hold the file's literal
+/// secrets: only its length, and the masked diff.
 pub struct EditPlan {
     /// The new file text.
     pub candidate: String,
@@ -65,6 +66,20 @@ pub struct EditPlan {
     pub reload: ReloadClass,
     /// The candidate's `Warning` diagnostics.
     pub warnings: Vec<Diagnostic>,
+}
+
+impl std::fmt::Debug for EditPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EditPlan")
+            .field(
+                "candidate",
+                &format_args!("<{} bytes>", self.candidate.len()),
+            )
+            .field("diff", &self.diff)
+            .field("reload", &self.reload)
+            .field("warnings", &self.warnings)
+            .finish()
+    }
 }
 
 /// Plan an edit against `current_text`: build the candidate with
@@ -79,11 +94,8 @@ pub fn plan_edit(
         Edit::Set { key, value } => (key, Some(value.as_str())),
         Edit::Unset { key } => (key, None),
     };
-    if explain(key).is_err() {
-        let error = explain(key).unwrap_err();
-        return Err(EditError::Invalid(format!(
-            "unknown config key `{key}`: {error}"
-        )));
+    if let Err(error) = explain(key) {
+        return Err(EditError::Invalid(error));
     }
     let segments = key_segments(key).map_err(EditError::Invalid)?;
     let mut document: toml_edit::DocumentMut = current_text
@@ -98,7 +110,7 @@ pub fn plan_edit(
         None => unset_value(document.as_table_mut(), &segments, &key_display)?,
     }
     let candidate = document.to_string();
-    refuse_new_secret_literals(&segments, current_text, &candidate)?;
+    refuse_new_secret_literals(current_text, &candidate)?;
     let check = check_config_text(path, &candidate);
     let errors: Vec<Diagnostic> = check
         .diagnostics
@@ -130,7 +142,11 @@ pub fn write_config_atomically(
     expected_current: &str,
     candidate: &str,
 ) -> anyhow::Result<()> {
-    let on_disk = std::fs::read_to_string(path).unwrap_or_default();
+    let on_disk = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => anyhow::bail!("reading {}: {e}", path.display()),
+    };
     if on_disk != expected_current {
         anyhow::bail!("config.toml changed since it was read; try again");
     }
@@ -199,24 +215,26 @@ fn set_value(
         let Some(index) = index else {
             return set_leaf(table, name, value, key_display);
         };
-        let Some(item) = table.get_mut(name) else {
-            return Err(not_set_error(key_display));
-        };
-        let Some(array) = item.as_array_of_tables_mut() else {
+        // `route[1] = …`: replace one element of an inline array.
+        let Some(array) = table
+            .get_mut(name)
+            .and_then(toml_edit::Item::as_value_mut)
+            .and_then(toml_edit::Value::as_array_mut)
+        else {
             return Err(not_an_array_error(key_display));
         };
+        let length = array.len();
         let Some(element) = array.get_mut(index) else {
-            return Err(index_error(key_display, index, array.len()));
+            return Err(index_error(key_display, index, length));
         };
-        return set_leaf(element, last_name(segments), value, key_display);
+        replace_inline_value(element, value);
+        return Ok(());
     }
-    let Some(item) = table.get_mut(name) else {
+    let item = table.entry(name).or_insert_with(|| {
         let mut parent = toml_edit::Table::new();
         parent.set_implicit(true);
-        table.insert(name, toml_edit::Item::Table(parent));
-        let item = table.get_mut(name).expect("the table was just inserted");
-        return step_into(item, segments, value, key_display);
-    };
+        toml_edit::Item::Table(parent)
+    });
     step_into(item, segments, value, key_display)
 }
 
@@ -229,18 +247,24 @@ fn step_into(
 ) -> Result<(), EditError> {
     let (_name, index) = head(segments)?;
     if let Some(index) = index {
-        let Some(array) = item.as_array_of_tables_mut() else {
-            return Err(not_an_array_error(key_display));
+        return match item {
+            toml_edit::Item::ArrayOfTables(array) => {
+                let length = array.len();
+                let Some(element) = array.get_mut(index) else {
+                    return Err(index_error(key_display, index, length));
+                };
+                set_value(element, &segments[1..], value, key_display)
+            }
+            toml_edit::Item::Value(toml_edit::Value::Array(array)) => {
+                let element = inline_element(array, index, key_display)?;
+                set_into_inline(element, &segments[1..], value, key_display)
+            }
+            _ => Err(not_an_array_error(key_display)),
         };
-        let Some(element) = array.get_mut(index) else {
-            return Err(index_error(key_display, index, array.len()));
-        };
-        return set_value(element, &segments[1..], value, key_display);
     }
     match item {
         toml_edit::Item::Table(t) => set_value(t, &segments[1..], value, key_display),
-        toml_edit::Item::Value(v) if v.is_inline_table() => {
-            let inline = v.as_inline_table_mut().expect("checked inline above");
+        toml_edit::Item::Value(toml_edit::Value::InlineTable(inline)) => {
             set_into_inline(inline, &segments[1..], value, key_display)
         }
         _ => Err(EditError::Invalid(format!(
@@ -323,13 +347,7 @@ fn set_into_inline(
         };
         return set_into_inline(element_table, &segments[1..], value, key_display);
     }
-    if table.get_mut(name).is_none() {
-        table.insert(
-            name,
-            toml_edit::Value::InlineTable(toml_edit::InlineTable::new()),
-        );
-    }
-    let child = table.get_mut(name).expect("checked or inserted above");
+    let child = table.get_or_insert(name, toml_edit::InlineTable::new());
     let Some(child_table) = child.as_inline_table_mut() else {
         return Err(EditError::Invalid(format!(
             "`{key_display}` is a value, not a table"
@@ -372,31 +390,46 @@ fn unset_value(
         let Some(item) = table.get_mut(name) else {
             return Err(not_set_error(key_display));
         };
-        let Some(array) = item.as_array_of_tables_mut() else {
-            return Err(not_an_array_error(key_display));
+        return match item {
+            toml_edit::Item::ArrayOfTables(array) if index < array.len() => {
+                array.remove(index);
+                Ok(())
+            }
+            toml_edit::Item::ArrayOfTables(array) => {
+                Err(index_error(key_display, index, array.len()))
+            }
+            toml_edit::Item::Value(toml_edit::Value::Array(array)) if index < array.len() => {
+                array.remove(index);
+                Ok(())
+            }
+            toml_edit::Item::Value(toml_edit::Value::Array(array)) => {
+                Err(index_error(key_display, index, array.len()))
+            }
+            _ => Err(not_an_array_error(key_display)),
         };
-        if index >= array.len() {
-            return Err(index_error(key_display, index, array.len()));
-        }
-        array.remove(index);
-        return Ok(());
     }
     let Some(item) = table.get_mut(name) else {
         return Err(not_set_error(key_display));
     };
     if let Some(index) = index {
-        let Some(array) = item.as_array_of_tables_mut() else {
-            return Err(not_an_array_error(key_display));
+        return match item {
+            toml_edit::Item::ArrayOfTables(array) => {
+                let length = array.len();
+                let Some(element) = array.get_mut(index) else {
+                    return Err(index_error(key_display, index, length));
+                };
+                unset_value(element, &segments[1..], key_display)
+            }
+            toml_edit::Item::Value(toml_edit::Value::Array(array)) => {
+                let element = inline_element(array, index, key_display)?;
+                unset_into_inline(element, &segments[1..], key_display)
+            }
+            _ => Err(not_an_array_error(key_display)),
         };
-        let Some(element) = array.get_mut(index) else {
-            return Err(index_error(key_display, index, array.len()));
-        };
-        return unset_value(element, &segments[1..], key_display);
     }
     match item {
         toml_edit::Item::Table(t) => unset_value(t, &segments[1..], key_display),
-        toml_edit::Item::Value(v) if v.is_inline_table() => {
-            let inline = v.as_inline_table_mut().expect("checked inline above");
+        toml_edit::Item::Value(toml_edit::Value::InlineTable(inline)) => {
             unset_into_inline(inline, &segments[1..], key_display)
         }
         _ => Err(not_set_error(key_display)),
@@ -455,12 +488,20 @@ fn head(segments: &[(String, Option<usize>)]) -> Result<(&str, Option<usize>), E
         .ok_or_else(|| EditError::Invalid("no key given".to_string()))
 }
 
-/// The last segment's name — the leaf a set on an array element writes.
-fn last_name(segments: &[(String, Option<usize>)]) -> &str {
-    segments
-        .last()
-        .map(|(name, _)| name.as_str())
-        .unwrap_or_default()
+/// Element `index` of an inline array, as the inline table it must be
+/// (`route = [{ sink = "history" }, …]`).
+fn inline_element<'a>(
+    array: &'a mut toml_edit::Array,
+    index: usize,
+    key_display: &str,
+) -> Result<&'a mut toml_edit::InlineTable, EditError> {
+    let length = array.len();
+    match array.get_mut(index) {
+        None => Err(index_error(key_display, index, length)),
+        Some(element) => element.as_inline_table_mut().ok_or_else(|| {
+            EditError::Invalid(format!("`{key_display}[{index}]` is a value, not a table"))
+        }),
+    }
 }
 
 fn table_refusal(key_display: &str) -> EditError {
@@ -471,7 +512,7 @@ fn table_refusal(key_display: &str) -> EditError {
 
 fn not_an_array_error(key_display: &str) -> EditError {
     EditError::Invalid(format!(
-        "`{key_display}` is not an array of tables in config.toml"
+        "`{key_display}` names no array in config.toml, so it takes no `[n]` index"
     ))
 }
 
@@ -538,37 +579,105 @@ fn secret_patterns() -> Vec<Vec<String>> {
         .collect()
 }
 
-/// Whether the segments at depth `i` in a walk match `pattern`.
-fn segments_match(pattern: &[String], segs: &[&str]) -> bool {
-    pattern.len() == segs.len() && pattern.iter().zip(segs).all(|(p, s)| p == "*" || p == s)
+/// One step of a path inside a parsed document: a table key, or an array
+/// element. Paths stay segment lists — a name may itself contain a `.`
+/// (`models."gpt-4.1"`), so they are never joined and split again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PathSeg {
+    Key(String),
+    Element(usize),
 }
 
-/// Refuse a candidate that sets a string literal at a secret path the
-/// current file does not already hold the same literal at. The `{ env }`
-/// and `{ file }` forms pass.
-fn refuse_new_secret_literals(
-    _segments: &[(String, Option<usize>)],
-    current_text: &str,
-    candidate: &str,
-) -> Result<(), EditError> {
-    let patterns = secret_patterns();
-    let current: toml_edit::DocumentMut = current_text
-        .parse()
-        .map_err(|e| EditError::Invalid(format!("config.toml does not parse: {e}")))?;
-    let mut new_doc: toml_edit::DocumentMut = candidate
-        .parse()
-        .expect("the candidate just round-tripped through toml_edit");
-    let mut literals = Vec::new();
-    collect_secret_literals(
-        new_doc.as_table_mut(),
-        &mut Vec::new(),
-        &patterns,
-        &mut literals,
-    );
-    for (path, value) in literals {
-        if holds_literal(current.as_table(), &path, &value) {
+fn at_secret(path: &[PathSeg], patterns: &[Vec<String>]) -> bool {
+    patterns.iter().any(|pattern| {
+        pattern.len() == path.len()
+            && pattern.iter().zip(path).all(|(p, seg)| match seg {
+                PathSeg::Key(name) => p == "*" || p == name,
+                PathSeg::Element(_) => p == "*",
+            })
+    })
+}
+
+/// Call `f` on every string literal sitting at a secret path in `table`,
+/// with its path. Walks standard, inline and array-of-tables tables, and
+/// inline arrays.
+fn visit_secret_literals(
+    table: &mut dyn toml_edit::TableLike,
+    path: &mut Vec<PathSeg>,
+    patterns: &[Vec<String>],
+    f: &mut dyn FnMut(&[PathSeg], &mut toml_edit::Value),
+) {
+    let keys: Vec<String> = table.iter().map(|(k, _)| k.to_string()).collect();
+    for key in keys {
+        let Some(item) = table.get_mut(&key) else {
             continue;
+        };
+        path.push(PathSeg::Key(key));
+        match item {
+            toml_edit::Item::Table(t) => visit_secret_literals(t, path, patterns, f),
+            toml_edit::Item::ArrayOfTables(array) => {
+                for (i, element) in array.iter_mut().enumerate() {
+                    path.push(PathSeg::Element(i));
+                    visit_secret_literals(element, path, patterns, f);
+                    path.pop();
+                }
+            }
+            toml_edit::Item::Value(value) => visit_value(value, path, patterns, f),
+            toml_edit::Item::None => {}
         }
+        path.pop();
+    }
+}
+
+fn visit_value(
+    value: &mut toml_edit::Value,
+    path: &mut Vec<PathSeg>,
+    patterns: &[Vec<String>],
+    f: &mut dyn FnMut(&[PathSeg], &mut toml_edit::Value),
+) {
+    match value {
+        toml_edit::Value::String(_) if at_secret(path, patterns) => f(path, value),
+        toml_edit::Value::InlineTable(inline) => visit_secret_literals(inline, path, patterns, f),
+        toml_edit::Value::Array(array) => {
+            for (i, element) in array.iter_mut().enumerate() {
+                path.push(PathSeg::Element(i));
+                visit_value(element, path, patterns, f);
+                path.pop();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Every secret literal in `text`, as `(path, value)`.
+fn secret_literals(text: &str, patterns: &[Vec<String>]) -> Vec<(Vec<PathSeg>, String)> {
+    let Ok(mut doc) = text.parse::<toml_edit::DocumentMut>() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    visit_secret_literals(
+        doc.as_table_mut(),
+        &mut Vec::new(),
+        patterns,
+        &mut |path, value| {
+            if let Some(text) = value.as_str() {
+                out.push((path.to_vec(), text.to_string()));
+            }
+        },
+    );
+    out
+}
+
+/// Refuse a candidate that holds a string literal at a secret path unless
+/// the current file holds the same literal at the same path. The `{ env }`
+/// and `{ file }` forms pass.
+fn refuse_new_secret_literals(current_text: &str, candidate: &str) -> Result<(), EditError> {
+    let patterns = secret_patterns();
+    let current = secret_literals(current_text, &patterns);
+    let new_literal = secret_literals(candidate, &patterns)
+        .into_iter()
+        .any(|literal| !current.contains(&literal));
+    if new_literal {
         return Err(EditError::Invalid(
             "a secret is never set as a literal: use `{ env = \"NAME\" }` or `{ file = \"PATH\" }`"
                 .to_string(),
@@ -577,155 +686,21 @@ fn refuse_new_secret_literals(
     Ok(())
 }
 
-/// Every string literal in `table` sitting at a secret path, as
-/// `(dotted path with map keys and indexes, value)`.
-fn collect_secret_literals(
-    table: &dyn toml_edit::TableLike,
-    segs: &mut Vec<String>,
-    patterns: &[Vec<String>],
-    out: &mut Vec<(String, String)>,
-) {
-    for (key, item) in table.iter() {
-        segs.push(key.to_string());
-        let names: Vec<&str> = segs.iter().map(String::as_str).collect();
-        let at_secret = patterns.iter().any(|p| segments_match(p, &names));
-        match item {
-            toml_edit::Item::Value(value) => {
-                if at_secret {
-                    if let Some(text) = value.as_str() {
-                        out.push((segs.join("."), text.to_string()));
-                    }
-                } else if let Some(inline) = value.as_inline_table() {
-                    collect_secret_literals(inline, segs, patterns, out);
-                } else if let Some(array) = value.as_array() {
-                    let mut element_segs = segs.clone();
-                    element_segs.push("*".to_string());
-                    let element_names = names_of(&element_segs);
-                    let element_is_secret =
-                        patterns.iter().any(|p| segments_match(p, &element_names));
-                    if element_is_secret {
-                        for element in array.iter() {
-                            if let Some(text) = element.as_str() {
-                                out.push((format!("{}.*", segs.join(".")), text.to_string()));
-                            }
-                        }
-                    }
-                }
-            }
-            toml_edit::Item::Table(t) => collect_secret_literals(t, segs, patterns, out),
-            toml_edit::Item::ArrayOfTables(a) => {
-                for element in a.iter() {
-                    collect_secret_literals(element, segs, patterns, out);
-                }
-            }
-            toml_edit::Item::None => {}
-        }
-        segs.pop();
-    }
-}
-
-fn names_of(segs: &[String]) -> Vec<&str> {
-    segs.iter().map(String::as_str).collect()
-}
-
-/// Whether `table` holds exactly the string literal `value` at `path` —
-/// a dotted path whose segments may include `*` for an array element.
-fn holds_literal(table: &dyn toml_edit::TableLike, path: &str, value: &str) -> bool {
-    let segs: Vec<&str> = path.split('.').collect();
-    holds_at(table, &segs, value)
-}
-
-fn holds_at(table: &dyn toml_edit::TableLike, segs: &[&str], value: &str) -> bool {
-    let Some((first, rest)) = segs.split_first() else {
-        return false;
-    };
-    if *first == "*" {
-        // An array-of-tables element or an inline array element.
-        for (key, item) in table.iter() {
-            let _ = key;
-            match item {
-                toml_edit::Item::ArrayOfTables(a) => {
-                    if a.iter().any(|t| holds_at(t, rest, value)) {
-                        return true;
-                    }
-                }
-                toml_edit::Item::Value(v) => {
-                    if let Some(array) = v.as_array()
-                        && array
-                            .iter()
-                            .any(|e| e.as_str() == Some(value) && rest.is_empty())
-                    {
-                        return true;
-                    }
-                }
-                _ => {}
-            }
-        }
-        return false;
-    }
-    let Some(item) = table.get(first) else {
-        return false;
-    };
-    if rest.is_empty() {
-        return item.as_value().and_then(toml_edit::Value::as_str) == Some(value);
-    }
-    match item {
-        toml_edit::Item::Table(t) => holds_at(t, rest, value),
-        toml_edit::Item::Value(v) => match v.as_inline_table() {
-            Some(inline) => holds_at(inline, rest, value),
-            None => false,
-        },
-        toml_edit::Item::ArrayOfTables(a) => a.iter().any(|t| holds_at(t, rest, value)),
-        toml_edit::Item::None => false,
-    }
-}
-
 /// Mask every string literal at a secret path in `text` with
-/// `"<secret>"`, by editing a parsed copy with `toml_edit`.
+/// `"<secret>"`, by editing a parsed copy with `toml_edit`. The value's
+/// decor is kept, so a trailing comment still shows in the diff.
 fn mask_secrets(text: &str) -> String {
     let patterns = secret_patterns();
     let Ok(mut doc) = text.parse::<toml_edit::DocumentMut>() else {
         return text.to_string();
     };
-    mask_table(doc.as_table_mut(), &mut Vec::new(), &patterns);
+    visit_secret_literals(
+        doc.as_table_mut(),
+        &mut Vec::new(),
+        &patterns,
+        &mut |_, value| replace_inline_value(value, toml_edit::Value::from("<secret>")),
+    );
     doc.to_string()
-}
-
-fn mask_table(
-    table: &mut dyn toml_edit::TableLike,
-    segs: &mut Vec<String>,
-    patterns: &[Vec<String>],
-) {
-    let keys: Vec<String> = table.iter().map(|(k, _)| k.to_string()).collect();
-    for key in keys {
-        segs.push(key.clone());
-        let names: Vec<&str> = segs.iter().map(String::as_str).collect();
-        let at_secret = patterns.iter().any(|p| segments_match(p, &names));
-        if at_secret {
-            if let Some(item) = table.get_mut(&key)
-                && let toml_edit::Item::Value(value) = item
-                && value.as_str().is_some()
-            {
-                *value = toml_edit::Value::from("<secret>");
-            }
-        } else if let Some(item) = table.get_mut(&key) {
-            match item {
-                toml_edit::Item::Table(t) => mask_table(t, segs, patterns),
-                toml_edit::Item::ArrayOfTables(a) => {
-                    for element in a.iter_mut() {
-                        mask_table(element, segs, patterns);
-                    }
-                }
-                toml_edit::Item::Value(value) => {
-                    if let Some(inline) = value.as_inline_table_mut() {
-                        mask_table(inline, segs, patterns);
-                    }
-                }
-                toml_edit::Item::None => {}
-            }
-        }
-        segs.pop();
-    }
 }
 
 /// A unified diff of the two texts; empty when they are the same.
