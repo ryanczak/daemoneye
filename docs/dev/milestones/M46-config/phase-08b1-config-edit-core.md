@@ -1,7 +1,7 @@
 # Phase 08b1 — config-edit-core: the one edit path for config.toml
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-06
 **Depends on:** 08a2 (done)
 **Estimated diff:** about +650 lines
@@ -11,6 +11,7 @@
 
 - 2026-12-06 — drafted (todo).
 - 2026-12-06 — in-progress.
+- 2026-12-06 — review → in-progress: bounced on bugs/bug-08b1-1.md (major) and bugs/bug-08b1-2.md (minor).
 
 ## Goal
 
@@ -198,6 +199,23 @@ any other file):
    `cargo test`.
 6. After `cargo test`, `pgrep -af '^/home/matt/src/daemoneye/target'`
    prints nothing.
+7. **Bounce (bug-08b1-1, bug-08b1-2).** `cargo test --lib -- config::edit::`
+   runs at least 27 tests, all ok (today 21), and these six exist and
+   pass — each fails, or does not exist, on the bounced tree:
+   - `a_literal_under_a_dotted_table_name_does_not_block_an_unrelated_edit`
+     (a file with `[models."gpt-4.1"]` holding a literal `api_key`; set
+     `webhook.port`; a plan whose diff masks the literal);
+   - `a_new_literal_under_a_dotted_table_name_is_refused`;
+   - `an_inline_array_element_is_set_and_unset_by_index`
+     (`[notifications]` / `route = [{ sink = "history" }, { sink = "chat_notice" }]`);
+   - `an_unreadable_file_is_not_read_as_empty` (mode `0000`, skipped as
+     root; `write_config_atomically(path, "", …)` errors, file unchanged);
+   - `the_plan_debug_never_shows_a_literal_secret`;
+   - `a_secret_literal_in_an_inline_table_set_at_a_model_is_refused`
+     (`models.other = { provider = "anthropic", model = "m", api_key = "sk-…" }`
+     refused; the same with `api_key = { env = "X" }` plans).
+8. `grep -nE '\.(expect|unwrap|unwrap_err)\(' src/config/edit.rs` prints
+   nothing (today 6 lines: 83, 217, 243, 332, 399, 560).
 
 ## Test plan
 
@@ -423,3 +441,22 @@ kill: (-4009102): No such process
 **Commit:** 93eb7fa6e072feb4117dbc5088cb53172963d008
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-06 (bounced)
+
+Gates re-run by the reviewer: fmt, build, clippy and `cargo test` all
+pass (lib 3676 passed; `config::edit::` 21 passed); layering and hygiene
+pass; preservation diff vs `64aeafc6` empty; real-HOME marker check and
+`pgrep` clean. A scratch probe of `plan_edit` (deleted) confirmed the
+secret refusals (direct, inline table at `models.x`, `webhook.secret`,
+MCP `bearer_token` / `headers.*` including a whole `http` inline table)
+and the masked diffs for unchanged, replaced and removed literals.
+Bounced on:
+- bugs/bug-08b1-1.md (major) — a literal secret under a dotted table name
+  (`[models."gpt-4.1"]`) refuses every edit.
+- bugs/bug-08b1-2.md (minor) — inline arrays not navigated, six production
+  `expect`/`unwrap_err`, any read error taken as a missing file,
+  `EditPlan`'s `Debug` prints the unmasked candidate, the inline-table
+  secret test does not set an inline table.
+
+Acceptance criteria 7–8 carry the outstanding work.
