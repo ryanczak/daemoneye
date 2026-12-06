@@ -1,0 +1,273 @@
+# Phase 07a2 — schema-reload: `x-reload` and `x-secret`, and a reload driven by them
+
+**Milestone:** M46 — Configuration management
+**Status:** planned
+**Drafted:** 2026-12-05
+**Depends on:** 07a1 (done)
+**Estimated diff:** about +300 / −60 lines
+**Tags:** language=rust, kind=feature, size=m
+
+## Status history
+
+## Goal
+
+Design § 3.4 gives each config key two schema extensions:
+- `x-reload`, `live` or `restart`. `ConfigHandle::reload` reads it
+  instead of the hard-coded section list.
+- `x-secret`, masked in every rendering.
+
+Design § 3.6 keeps restart-only keys to a minimum and records each one's
+reason. Sandbox profiles are read when a sandbox is created, so they
+apply live. This phase:
+- adds both extensions;
+- makes the reload read restart-only from the schema;
+- moves `sandbox.profile` and `sandbox.script_profile` to live.
+
+## Architecture references
+
+- `docs/design/m46-config.md` § 3.4 (the extensions) and § 3.6
+  ("Restart-only keys are kept to a minimum").
+- Phase 07a1: `config::config_schema()` and `src/config/schema.rs`.
+
+## Current state
+
+- `src/config/handle.rs`:
+  - `RESTART_ONLY_SECTIONS` is `["daemon", "webhook", "sandbox"]`.
+  - `ConfigHandle::reload` diffs those sections into `restart_required`,
+    then copies each one back from the running config. A
+    `retain(|key| key != "webhook.secret")` and a re-assignment carry the
+    one live exception, `webhook.secret`.
+  - `ALL_SECTIONS` and `section_json` stay as they are.
+- `sandbox.profile` (a map) and `sandbox.script_profile` are read at
+  sandbox-create time, from the config the caller passes:
+  - `sbx_lifecycle::profile_for`;
+  - `ensure_sandbox`, whose callers are `scheduled.rs`,
+    `ghost_sandbox.rs` and `chat_sandbox.rs`.
+
+  Teardown never reads the profile: it removes secrets from the
+  `sbx secret ls` listing, and cloud sandboxes from the ledger.
+- The `Secret` schema (07a1) has no marker.
+
+## Required behaviour
+
+1. **`x-reload` on every root section.** Use schemars' `extend`
+   attribute on each `Config` field:
+   - `#[schemars(extend("x-reload" = "restart"))]` on `daemon`,
+     `webhook` and `sandbox`;
+   - `#[schemars(extend("x-reload" = "live"))]` on the other 19.
+
+   Each restart section's doc comment says, in one sentence, why it
+   waits for a restart. The reasons are in `handle.rs`'s comment:
+   - `daemon`: the daemon's own settings;
+   - `webhook`: the listener binds at startup;
+   - `sandbox`: whether sandboxing is enabled latches at startup.
+2. **Live overrides inside restart sections**, by the same attribute on
+   the field:
+   - `WebhookConfig.secret` is `live`, as today: a reload rotates it.
+   - `SandboxConfig.profile` and `SandboxConfig.script_profile` are
+     `live` (new). Their doc comments say they apply to the next sandbox
+     created. A sandbox that is already running keeps the profile it was
+     created with.
+3. **`x-secret`.** The hand-written `Secret` schema in `schema.rs`
+   carries `"x-secret": true` at its top level.
+4. **Readers in `schema.rs`.** Each reads `config_schema()`; computing
+   it once in a `OnceLock` is fine.
+   - **`pub fn reload_class(dotted: &str) -> ReloadClass`**, with
+     `enum ReloadClass { Live, Restart }`. It walks the schema along the
+     dotted path (`properties`; `additionalProperties` for map keys;
+     `$ref` through `$defs`; `anyOf`/`oneOf` branches). It returns the
+     **deepest** `x-reload` met on the way.
+     - A path the walk cannot follow past some point keeps the deepest
+       class met before that point.
+     - Every root section is classed, so the result is always defined.
+       Handle an unclassed root defensively by returning `Restart`, and
+       let the test make sure it never happens.
+   - **`pub fn restart_sections() -> Vec<&'static str>`**: the root
+     properties classed `restart`, sorted.
+   - **`pub fn live_overrides() -> Vec<String>`**: the dotted paths
+     **directly** under a restart section whose field carries
+     `x-reload = "live"`, sorted. Today that is `sandbox.profile`,
+     `sandbox.script_profile` and `webhook.secret`.
+   - **`pub fn secret_paths() -> Vec<String>`**: the dotted paths whose
+     schema resolves to a schema with `x-secret`, using `*` for a map
+     key, sorted. Today that is:
+     - `mcp.servers.*.http.bearer_token`
+     - `mcp.servers.*.http.headers.*`
+     - `models.*.api_key`
+     - `webhook.secret`
+
+     Phase 08a uses this to mask. Nothing reads it in this phase except
+     the test.
+5. **`ConfigHandle::reload` reads the schema.**
+   - Delete `RESTART_ONLY_SECTIONS` and the `webhook.secret` `retain`.
+   - **Report.** For each section in `restart_sections()`, diff the old
+     and fresh section as today. Each changed key goes to
+     `restart_required` if `reload_class(key)` is `Restart`, and to
+     `applied` otherwise.
+   - **Swap.** Two small typed functions in `handle.rs` do the swap. A
+     restart section is held, then each live override is applied back
+     from the fresh config:
+     - `fn hold_section(name, fresh: &mut Config, old: &Config) -> bool`
+       copies the running value back. It has an arm for each of
+       `daemon`, `webhook` and `sandbox`, and returns `false` for any
+       other name.
+     - `fn apply_live_override(path, held: &mut Config, fresh: &Config) -> bool`
+       copies one field across. It has an arm for each of
+       `webhook.secret`, `sandbox.profile` and `sandbox.script_profile`,
+       and returns `false` for any other path.
+
+     The reload calls them for `restart_sections()` and
+     `live_overrides()`. A `false` return is a bug, and a test holds
+     that it never happens.
+   - Keep everything else exactly as it is: the webhook-secret refusal
+     on an exposed listener, the warnings, the error path, `applied`
+     from `dotted_diff_map`, and the `STARTUP_ERROR` handling.
+   - `applied` must not list a key that is also in `restart_required`.
+6. **Every sandbox create reads the running config.** Confirm that each
+   caller of `ensure_sandbox`/`profile_for` passes the config it read at
+   call time (`config::current()` or `state.config.current()`), not a
+   copy taken at startup. Name each caller and its source in the Update
+   Log. If one holds a startup copy, make it read at call time.
+
+## Tests (names; you write the bodies)
+
+In `src/config/schema.rs`'s tests, prefix `config_reload_class_`. That
+prefix appears nowhere in the tree today.
+
+- `config_reload_class_every_section_is_classed`: every root property
+  has `x-reload` set to `live` or `restart`, and `restart_sections()` is
+  `["daemon", "sandbox", "webhook"]`.
+- `config_reload_class_deepest_wins`:
+  - `restart`: `sandbox.enabled`, `webhook.port`, `webhook.bind_addr`,
+    `daemon` and every key under it the walk reaches.
+  - `live`: `webhook.secret`, `sandbox.profile`,
+    `sandbox.profile.ci.network`, `sandbox.script_profile`,
+    `ai.prompt` and
+    `models.default.api_key`.
+- `config_reload_class_every_override_has_an_arm`:
+  - `live_overrides()` is exactly the three paths of Required behaviour
+    4.
+  - `apply_live_override` returns `true` for each of them, and `false`
+    for `sandbox.enabled`.
+  - `hold_section` returns `true` for each of `restart_sections()`, and
+    `false` for `ai`.
+
+  These two functions are in `handle.rs`, so this test goes in
+  `handle.rs`'s tests, with the same prefix.
+- `config_reload_class_secret_paths`: `secret_paths()` is exactly the
+  four paths of Required behaviour 4.
+
+In `src/config/handle.rs`'s tests, prefix `reload_live_profile_`. That
+prefix appears nowhere in the tree today.
+
+- `reload_live_profile_applies_without_restart`:
+  - Start with a running config that has `[sandbox] enabled = false` and
+    no profiles.
+  - Write a `config.toml` adding `[sandbox.profile.ci]` with
+    `network = "proxy"`, plus `[sandbox] script_profile = "ci"`.
+  - After `reload()`: `applied` holds a `sandbox.profile…` key and
+    `sandbox.script_profile`; `restart_required` holds neither;
+    `current().sandbox.profile` has `ci`; and
+    `current().sandbox.enabled` is still `false`.
+- `reload_live_profile_keeps_enabled_for_restart`:
+  - Write `[sandbox] enabled = true` together with a profile change.
+  - `sandbox.enabled` is in `restart_required` and not in `applied`.
+  - `current().sandbox.enabled` stays `false`, and the profile change
+    is applied.
+
+**Existing tests:** every `reload_*` test in `handle.rs` must pass
+unchanged. Delete none and weaken none.
+`reload_holds_restart_only_sections_and_names_them` and the webhook
+tests are the regression net.
+
+## Acceptance criteria
+
+- **The four gates pass:**
+  - `cargo fmt --all -- --check`
+  - `cargo build`
+  - `cargo clippy --all-targets --all-features -- -D warnings`
+  - `cargo test`
+
+  Paste the `test result:` lines into an `(evidence)` entry, never
+  per-test `… ok` lines.
+- `cargo test --lib -- config_reload_class_ reload_live_profile_` runs 6
+  tests, and all pass. It runs 0 today. Run it once.
+- `grep -rn 'RESTART_ONLY_SECTIONS\|key != "webhook.secret"' src/`
+  prints nothing. It prints lines today. Run it once.
+- `git diff --stat -- Cargo.toml Cargo.lock tests/hygiene_allowlist.txt tests/layering_allowlist.txt docs/architecture.md CLAUDE.md README.md CHANGELOG.md assets/`
+  prints nothing. Run it once.
+- **No stray daemons:**
+  `pgrep -af '^/home/matt/src/daemoneye/target/debug/daemoneye'` prints
+  nothing after the test run. Run it once.
+- **Closed file list:**
+  - `src/config/schema.rs` and `src/config/handle.rs`;
+  - `src/config/types.rs` and `src/config/sandbox.rs`, for the
+    attributes and doc comments only;
+  - a sandbox-create caller, only if Required behaviour 6 finds a
+    startup copy;
+  - this doc.
+
+  Name any other file in the Update Log, with the reason.
+- **Budget:** 1200 turns (`max_turns`); use them efficiently.
+  - **First edit by turn 3:** add the `x-reload` attributes to the 22
+    `Config` fields in `types.rs`.
+  - **Then, in order:**
+    1. the field overrides and `x-secret`;
+    2. the four readers and their tests;
+    3. `hold_section`, `apply_live_override` and the reload change;
+    4. the handle tests;
+    5. Required behaviour 6.
+  - Make an edit at least every 8 turns. Work compiler-first.
+  - **Never use `sed -i`.**
+  - Gate test-only imports with `#[cfg(test)]`; the post-write lint hook
+    strips them otherwise.
+  - Keep every function under 150 lines.
+  - **Never add a line to `tests/hygiene_allowlist.txt`.**
+- **Gotchas:**
+  - **`extend` on a field.** schemars puts the extension next to the
+    field's `$ref`, in the property's own schema object, not in
+    `$defs`. The walk must read `x-reload` from the property object
+    before it follows the `$ref`.
+  - **Diffs compare whole arrays.** `dotted_diff` stops at a non-object,
+    so a changed array is reported as the key that holds it, such as
+    `sandbox.profile.ci.secrets`. `reload_class` of that key must still
+    resolve through the map.
+  - **Never print a value.** The report names keys only. Never print or
+    log a secret value.
+  - **`crate::test_home()` is not re-entrant.** Take it once per test.
+    The handle tests already show how to write `config.toml` under it.
+
+## Spec
+
+1. **Break down.** Write a numbered task list into one Update Log entry.
+2. **The extensions and readers.** Required behaviours 1–4 and the four
+   `config_reload_class_` tests. Done when they pass.
+3. **The reload.** Required behaviour 5 and the two `reload_live_profile_`
+   tests. Done when every `reload_` test passes.
+4. **The callers.** Required behaviour 6, written in the Update Log.
+5. **Meet the acceptance criteria.** Run each command **once**, on the
+   final tree.
+6. **Capture the evidence.** Write the `(evidence)` entry, then set
+   **Status** to `review`.
+
+## Authorizations
+
+- Driving the reload from `x-reload`, and the `x-secret` marker. The PE
+  approved both on 2026-12-04: design § 3.4.
+- `sandbox.profile` and `sandbox.script_profile` apply live. The PE
+  approved this on 2026-12-04: design § 3.6. Moving `script_profile`
+  with the profiles is an architect decision: a reload validates them
+  together, so holding one and applying the other could leave
+  `script_profile` naming a profile that no longer exists.
+
+## Out of scope
+
+- Any other restart-only key moving to live.
+- Masking that reads `secret_paths()` (phase 08a).
+- The generated reference and the schema file (phase 07b).
+- The self-restart (phases 08e and 08f).
+- New dependencies.
+
+## Update Log
+
+<!-- entries appended below this line -->
