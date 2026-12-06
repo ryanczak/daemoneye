@@ -10,7 +10,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 08c, config-ai-tools, not yet drafted.
+**Active phase:** 08c1, config-ai-tools
+([`phase-08c1-config-ai-tools.md`](milestones/M46-config/phase-08c1-config-ai-tools.md)),
+todo: the `config` tool group (`find_config_keys`, `explain_config_key`,
+`set_config`, `unset_config`). 08c is split: the prompt, the panel's
+reload class and `edit_file` losing its config exception are 08c2.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
