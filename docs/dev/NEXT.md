@@ -10,12 +10,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 07b1, config-reference-gen
-([`phase-07b1-config-reference-gen.md`](milestones/M46-config/phase-07b1-config-reference-gen.md)),
-todo. It generates `config-reference.md` from the schema and replaces
-doc_truth's hand-written reference rules with a regenerate-and-compare
-test. 07b2 then writes `etc/config.schema.json` and shrinks the starter
-config.
+**Active phase:** 07b2, config-starter-schema, not yet drafted. It
+writes `etc/config.schema.json`, puts the `#:schema` line on the starter
+config and shrinks `assets/etc/config.toml` to a `[models.default]`
+block, replacing doc_truth's `seeded_config_template_*` rules.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -23,6 +21,12 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+Phase 07b1, config-reference-gen, is done (hard_fail on a read-only
+stall, and the architect took it over on the partial tree):
+`config::config_reference()` renders `config-reference.md` from the
+schema, `config_reference_is_generated` fails on any difference
+(`DAEMONEYE_BLESS_REFERENCE=1` rewrites it), and doc_truth's three
+hand-written reference rules are gone.
 Phase 07a2, schema-reload, is done (bounced on two schema-walk bugs,
 and the architect took the bounce over): every root section carries
 `x-reload`, `Secret` carries `x-secret`, `ConfigHandle::reload` holds

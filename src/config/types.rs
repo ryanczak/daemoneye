@@ -155,6 +155,9 @@ impl GlyphDialect {
 }
 
 /// Chat-surface configuration (`[chat]` in config.toml).
+///
+/// The status bar's glyph dialect. When the locale (`LANG`, `LC_ALL`,
+/// `LC_CTYPE`) is not UTF-8 the bar speaks `ascii` whatever `glyphs` says.
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[derive(Default)]
@@ -273,7 +276,7 @@ fn default_load_recent_turns() -> usize {
 pub struct EventsConfig {
     /// Delete dated event segments whose day is older than the date of
     /// `now − retention`. `"0s"` = keep forever. The legacy
-    /// `var/events.jsonl` is never deleted. Default: `"90d"`.
+    /// single-file event log is never deleted. Default: `"90d"`.
     #[serde(default = "default_events_retention")]
     pub retention: ConfigDuration,
 }
@@ -333,11 +336,11 @@ fn default_log_keep_count() -> u32 {
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct RetentionConfig {
-    /// Keep pane log files (`var/log/panes/*.log`) this long. `"0s"` =
+    /// Keep pane log files (`var/log/panes/<name>.log`) this long. `"0s"` =
     /// keep forever. Default: `"7d"`.
     #[serde(default = "default_pane_log_retention")]
     pub pane_log_retention: ConfigDuration,
-    /// Keep agent mailbox entries (`agents/*/mailbox/*.json`) this long.
+    /// Keep agent mailbox entries (`agents/<name>/mailbox/<job_id>.json`) this long.
     /// `"0s"` = keep forever. Default: `"7d"`.
     #[serde(default = "default_mailbox_retention")]
     pub mailbox_retention: ConfigDuration,
@@ -514,6 +517,8 @@ impl Default for ApprovalsConfig {
 }
 
 /// Daemon startup configuration.
+///
+/// No keys. Daemon behaviour is configured in the other sections.
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct DaemonConfig {
@@ -556,6 +561,29 @@ impl Default for GhostDaemonConfig {
 
 /// Notification routing: built-in defaults plus user `[[notifications.route]]`
 /// tables.
+///
+/// Each route table has a `sink` and filter keys:
+/// - `min_severity`: one of `debug`, `info`, `warning`, `error` or
+///   `critical`, from lowest to highest.
+/// - `sources`: any of `webhook`, `scheduler`, `watchdog`, `ghost`,
+///   `background`, `shell` and `daemon`.
+/// - `names`.
+/// - `statuses`: any of `firing`, `resolved` and `event`.
+///
+/// An empty list matches anything. A `command` route also needs a `command`
+/// key, and only a `command` route may have one. Configured routes add to
+/// the default routes:
+///
+/// | Sink | Default routes (a notice matching any one is routed) |
+/// |---|---|
+/// | `history` | webhook at `warning` or above; any ghost notice; any background notice |
+/// | `chat_notice` | webhook at `warning` or above; any ghost, scheduler or watchdog notice |
+/// | `analyze` | webhook alerts, firing or resolved, at `warning` or above |
+/// | `command` | none: command routes exist only when configured |
+///
+/// With `default_routes = false` only the configured routes apply, so ghost
+/// triggering stops unless an `analyze` route is configured. The alert
+/// registry is not routed: it records every webhook alert at every severity.
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct NotificationsConfig {

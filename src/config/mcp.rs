@@ -10,6 +10,19 @@ use super::Config;
 use super::secret::Secret;
 
 /// The `[mcp]` section: MCP servers keyed by name.
+///
+/// One `[mcp.servers.<name>]` table per MCP tool server. The name becomes
+/// part of the tool name `mcp__<name>__<tool>`: 1–32 characters, ASCII
+/// letters, digits, `-` and `_`, with no `__`. An entry sets exactly one
+/// transport table: a `stdio` table (`command` required, with optional
+/// `args`, `env`, `env_passthrough`, `cwd`) or an `http` table (`url`
+/// required, with optional `headers`, `bearer_token`; prefer
+/// `{ env = … }` or `{ file = … }` to a literal token). `roots` are the
+/// directories the server is told it may work in (`roots/list`). A bad
+/// entry is logged at daemon startup and skipped — it never stops the
+/// daemon. rexyMCP (`rexymcp serve --config <repo>/rexymcp.toml`) checks a
+/// `repo_path` against `CLAUDE_PROJECT_DIR`, not `roots/list`: set it in
+/// `env`.
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct McpConfig {

@@ -1,7 +1,7 @@
 # Phase 07b1 — config-reference-gen: the configuration reference, generated from the schema
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-05
 **Depends on:** 07a2 (done)
 **Estimated diff:** about +450 / −550 lines (most of the minus is the regenerated reference and the deleted doc_truth rules)
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-05 — drafted (todo).
+- 2026-12-05 — todo → in-progress (executor started).
+- 2026-12-05 — in-progress → done (hard_fail: NoProgressStall after 351 turns; architect takeover on the partial tree).
 
 ## Goal
 
@@ -224,3 +226,74 @@ You have up to 1200 turns; use them efficiently. Read the scoping
 hints first and widen only if you must, logging why.
 
 ## Update Log
+
+### Update — 2026-12-06 03:35 (started)
+
+**Task breakdown:**
+1. Read `src/config/schema.rs` and the current hand-written reference; confirm
+   the schema shape the renderer walks (root properties sorted, `$defs`,
+   `x-reload`, `anyOf` Option shape, map `additionalProperties`, array
+   `items`).
+2. Create `src/config/reference.rs` with the frontmatter/preamble consts and
+   `config_reference()`, plus the five `config_reference_` tests
+   (`config_reference_is_generated` first, with the
+   `DAEMONEYE_BLESS_REFERENCE=1` bless path).
+3. Wire `pub mod reference;` / `pub use reference::config_reference;` into
+   `src/config/mod.rs`.
+4. Bless `assets/memory/knowledge/config-reference.md`, then iterate the
+   renderer until the five tests pass.
+5. Move the five prose blocks into doc comments on `McpConfig`,
+   `NotificationsConfig`, `DaemonConfig`, `SandboxConfig`, `ChatConfig`
+   (drop the "Removed in 2.10.0 / 2.17.0" notes); re-bless.
+6. Delete the three hand-written rules and their exclusive helpers from
+   `tests/doc_truth.rs`.
+7. Run the four gates and the eight acceptance-criterion commands; paste
+   evidence into the Update Log; commit.
+
+### Update — 2026-12-05 (escalation)
+
+**Lever:** session takeover (assist 1 of 3). The run ended `hard_fail`
+(`NoProgressStall`, 60 consecutive read-only turns, 351 turns in all)
+while chasing two `path_audit` failures. The partial tree held the whole
+renderer, the five tests, the moved prose and the doc_truth deletions,
+so finishing it in place was cheaper than a re-dispatch.
+
+### Update — 2026-12-05 (review: takeover, done)
+
+- **Kept from the executor:** `src/config/reference.rs`
+  (`config_reference()` + the five `config_reference_` tests), the
+  `mod.rs` wiring, the prose moved into the `McpConfig`,
+  `NotificationsConfig`, `DaemonConfig`, `SandboxConfig` and
+  `ChatConfig` doc comments, and the doc_truth deletions.
+- **Fixed — row owner.** A field that is a `$ref` (or an `Option` of
+  one) rendered its *type's* description and no default
+  (`ai.connect_timeout | string | none | … A duration such as …`), and
+  the Type cell said `string`/`string or table` instead of the named
+  type. `walk_leaf` now carries the property node (`owner`) for the
+  row's description and default, and passes the un-dereferenced leaf to
+  the Type cell: `ai.connect_timeout | ConfigDuration | 30s | reload |
+  TCP/TLS connect budget…`, `webhook.secret | Secret | none | reload |
+  Bearer token…`.
+- **Fixed — the path audit** (`all_assets_audit_clean_with_empty_quarantine`,
+  `seeded_assets_have_no_unknown_fenced_paths`,
+  `audit_prompts_exits_zero_on_clean_tree`; the stall). The generated
+  reference now surfaces field doc comments, and five of them named
+  stale or wildcard paths. Fixed at the source (outside the closed list,
+  doc comments only): `models.rs` `ai.prompt` → `~/.daemoneye/etc/prompts/`;
+  `types.rs` pane logs → `var/log/panes/<name>.log`, mailboxes →
+  `agents/<name>/mailbox/<job_id>.json`, the legacy event log named
+  without a path; `shells.rs` → `var/log/shells/<id>.cast`.
+- **Evidence:**
+  1. `cargo test --lib -- config::reference::` → `test result: ok. 5 passed; 0 failed`.
+  2. `cargo test --test doc_truth` ok; the `fn config_reference_|…` grep prints nothing.
+  3. `head -5` of the asset equals `git show 972b8917:…config-reference.md | head -5` (diff empty).
+  4. `grep -c '^## '` → `23`.
+  5. The `Removed in 2.10.0|docker-era` grep prints nothing.
+  6. The preservation diff-stat prints nothing.
+  7. `cargo fmt --all -- --check` clean; `cargo build` clean;
+     `cargo clippy --all-targets --all-features -- -D warnings` clean;
+     `cargo test` every binary ok, no `FAILED`.
+  8. `pgrep -af '^/home/matt/src/daemoneye/target'` prints nothing.
+- **Drafting note:** a phase that surfaces doc comments into a seeded
+  asset meets `path_audit`; name its tests and the placeholder spelling
+  (`<name>`, never `*`) in the spec.

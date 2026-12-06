@@ -441,6 +441,19 @@ fn env_name_is_valid(name: &str) -> bool {
 
 /// Sandboxing for agent command execution via sbx (`[sandbox]`).
 /// Nothing here takes effect while `enabled = false`.
+///
+/// One `[sandbox.profile.<name>]` per profile: `network` is `"none"` (no
+/// egress), `"proxy"` (egress via the sbx proxy) or
+/// `{ proxy = { allow = [...], deny = [...] } }` with per-sandbox host lists
+/// (deny beats allow); `kit` is an agent name or a kit (a name under
+/// `~/.daemoneye/kits/`, a path, git or OCI reference); `mixins` are kit
+/// references added after the daemon's `daemoneye` mixin; `kit_args` are
+/// passed as `--kit-arg <kit>.<arg>=<value>`; each
+/// `[[sandbox.profile.<name>.secrets]]` is a `service` secret or a custom
+/// secret (`host` list + `env`, optional `header` list) with a required
+/// `source`; a `cloud = { … }` table runs the profile in the Docker cloud.
+/// Set secrets with `--sandbox <name>` before `create`; a missing env var or
+/// a refused set refuses the sandbox.
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxConfig {

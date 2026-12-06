@@ -456,7 +456,7 @@ pub(super) fn default_models() -> std::collections::HashMap<String, ModelEntry> 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct AiConfig {
-    /// Name of a prompt file in `~/.daemoneye/prompts/` (without `.toml`).
+    /// Name of a prompt file in `~/.daemoneye/etc/prompts/` (without `.toml`).
     /// Defaults to `"sre"`.
     #[serde(default = "default_prompt")]
     pub prompt: String,

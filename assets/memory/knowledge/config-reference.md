@@ -11,6 +11,10 @@ default, and when a change takes effect. The seeded template
 (`assets/etc/config.toml`) shows the same keys as commented examples; where a
 commented example and the default differ, the default here wins.
 
+This file is generated from the config schema by `config_reference()` in
+`src/config/reference.rs` — do not edit it by hand. Edit the schema's source
+(the doc comments on the `Config` structs) and the test regenerates it.
+
 **How a change lands.** Asked to edit the config, the model uses `edit_file`
 with `operation="edit"` on `~/.daemoneye/etc/config.toml`: the replacement is
 parsed as the daemon's `Config` before anything is prompted — a result that
@@ -21,92 +25,248 @@ wait for a restart. A hand edit of the file lands at `daemoneye reload` (or a
 restart). Secrets — `models.<name>.api_key`, `webhook.secret` — show masked in
 every read; they are never echoed back.
 
-A key under a restart-only section (`daemon`, `webhook`, `sandbox`)
-keeps its running value across a reload and needs a daemon
-restart to land. Everything else swaps into the running config on reload.
+The `Takes effect` column is generated from the schema's reload classes
+(`x-reload` in `src/config/schema.rs`): a key marked live swaps into the
+running config on reload; everything else keeps its running value until a
+daemon restart.
 
 ## `[ai]`
 
-| Key | Type | Range | Default | Takes effect |
+Global AI settings from the `[ai]` section of `config.toml`.
+Provider and model configuration has moved to `[models.<name>]` entries.
+
+| Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
-| `ai.prompt` | string | any | `sre` | reload |
-| `ai.first_token_timeout` | duration | ≥ 0s | `10m` | reload |
-| `ai.stream_idle_timeout` | duration | ≥ 0s | `4m` | reload |
-| `ai.connect_timeout` | duration | ≥ 0s | `30s` | reload |
+| `ai.connect_timeout` | `ConfigDuration` | `30s` | reload | TCP/TLS connect budget. Defaults to `"30s"`. |
+| `ai.first_token_timeout` | `ConfigDuration` | `10m` | reload | Max wait for the first real token of a response. Covers slow prefill on long prompts. Defaults to `"10m"`. |
+| `ai.prompt` | string | `sre` | reload | Name of a prompt file in `~/.daemoneye/etc/prompts/` (without `.toml`). Defaults to `"sre"`. |
+| `ai.stream_idle_timeout` | `ConfigDuration` | `4m` | reload | Max gap between chunks once the stream has produced a token. Defaults to `"4m"`. |
 
-## `[models.<name>]`
+## `[approvals]`
 
-| Key | Type | Range | Default | Takes effect |
+Default approval state for each action class at the start of every chat session.
+
+All defaults preserve current behaviour — only `commands` starts as `true` because
+non-sudo commands are bounded by OS permissions and require no additional trust grant.
+Set any field to `true` to skip the per-call approval prompt for that class from the
+moment a new session opens.  Individual approvals can always be revoked at runtime
+with `/approvals revoke [class]`; `revoke` always gates everything regardless of
+these defaults.
+
+| Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
-| `models.<name>.provider` | string or table | `anthropic` / `openai` / `gemini` / `ollama` / `lmstudio`; the OpenAI-compatible ones may be a table: `{ openai = { base_url = "…" } }` (also `ollama`, `lmstudio`) | `anthropic` | reload |
-| `models.<name>.api_key` | string | any (masked) | none | reload |
-| `models.<name>.model` | string | any | `claude-sonnet-4-6` | reload |
-| `models.<name>.context_window_tokens` | integer | ≥ 0 | none (auto-lookup) | reload |
-| `models.<name>.max_tokens` | integer | ≥ 0 | none (8192 in effect) | reload |
-| `models.<name>.input_cost_per_mtok` | number | ≥ 0 | none (warns) | reload |
-| `models.<name>.output_cost_per_mtok` | number | ≥ 0 | none (warns) | reload |
-| `models.<name>.cache_read_cost_per_mtok` | number | ≥ 0 | none | reload |
-| `models.<name>.cache_write_cost_per_mtok` | number | ≥ 0 | none | reload |
+| `approvals.commands` | boolean | `true` | reload | Non-sudo terminal commands auto-approve at session start. Default: `true` — non-sudo commands run as the daemon user and are bounded by OS file permissions, the same trust model used by ghost shells. |
+| `approvals.file_edits` | boolean | `false` | reload | All `edit_file` calls auto-approve at session start.  Default: `false`. |
+| `approvals.ghost_commands` | boolean | `false` | reload | Ghost shells: allow non-sudo commands without requiring the script to be listed in `auto_approve_scripts`.  Can also be set per-runbook via the `auto_approve_commands: true` frontmatter field.  Default: `false`. |
+| `approvals.runbooks` | boolean | `false` | reload | All `write_runbook` calls auto-approve at session start.  Default: `false`. |
+| `approvals.scripts` | boolean | `false` | reload | All `write_script` calls auto-approve at session start.  Default: `false`. |
+| `approvals.sudo` | boolean | `false` | reload | Sudo terminal commands auto-approve at session start.  Default: `false`. |
 
-## `[hosts.<name>]`
+## `[budget]`
 
-| Key | Type | Range | Default | Takes effect |
+Daily spend budget (`[budget]` in config.toml).
+
+The cap is compared against the ledger's *local*-day total
+([`crate::daemon::spend::SpendLedger::spent_today`]), not the UTC day the
+`status` cost breakdowns use.
+
+| Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
-| `hosts.<name>.ssh` | string | any `ssh(1)` destination | required — empty is a config error | reload |
-| `hosts.<name>.tags` | array of strings | any | `[]` | reload |
-| `hosts.<name>.sudo_scripts` | array of strings | any | `[]` (restricts nothing) | reload |
-| `hosts.<name>.sandbox_profile` | string | any (`"none"` or a profile name) | none | reload |
+| `budget.max_cost_per_day` | number | `0.0` | reload | Maximum USD spend per local calendar day. `0` (the default) means off — nothing is ever refused. A negative value is warned about at load and treated as `0`. |
 
-## `[mcp.servers.<name>]`
+## `[chat]`
 
-| Key | Type | Range | Default | Takes effect |
+Chat-surface configuration (`[chat]` in config.toml).
+
+The status bar's glyph dialect. When the locale (`LANG`, `LC_ALL`,
+`LC_CTYPE`) is not UTF-8 the bar speaks `ascii` whatever `glyphs` says.
+
+| Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
-| `mcp.servers.<name>.stdio` | table | present = a stdio server: `command` (required), `args` (`[]`), `env` (`{}`), `env_passthrough` (`[]`), `cwd` (absolute path, default the daemon's) | absent | reload |
-| `mcp.servers.<name>.http` | table | present = an http server: `url` (required, `http://` / `https://`), `headers` (`{}`, each value a secret: a string, `{ env = "NAME" }` or `{ file = "PATH" }`), `bearer_token` (none; a secret in the same three forms) | absent | reload |
-| `mcp.servers.<name>.roots` | array of strings (paths) | absolute paths | `[]` | reload |
-| `mcp.servers.<name>.enabled` | boolean | true/false | true | reload |
-| `mcp.servers.<name>.always_load` | boolean | true/false | false | reload |
-| `mcp.servers.<name>.auto_approve` | array of strings | any | `[]` | reload |
-| `mcp.servers.<name>.timeout` | duration | 1s–1h | `2m` | reload |
+| `chat.glyphs` | `GlyphDialect` | `emoji` | reload | The status bar's glyph dialect: `emoji`, `symbols` or `ascii`. Any other value is a load error naming the three. Default: `emoji`. When the locale is not UTF-8 the bar speaks ASCII whatever this says. |
 
-One `[mcp.servers.<name>]` table per MCP tool server. The name becomes part of
-the tool name `mcp__<name>__<tool>`: 1–32 characters, ASCII letters, digits,
-`-` and `_`, with no `__`. An entry sets exactly one transport table: a
-`stdio` table (`command` required, with optional `args`, `env`,
-`env_passthrough`, `cwd`) or an `http` table (`url` required, with optional
-`headers`, `bearer_token`; prefer `{ env = … }` or `{ file = … }` to a
-literal token). `roots` are the directories the
-server is told it may work in (`roots/list`). A bad entry is logged at daemon
-startup and skipped — it never stops the daemon. rexyMCP (`rexymcp serve
---config <repo>/rexymcp.toml`) checks a `repo_path` against
-`CLAUDE_PROJECT_DIR`, not `roots/list`: set it in `env`.
+## `[compaction]`
 
-## `[masking]`
+Compaction budget and threshold configuration.
 
-| Key | Type | Range | Default | Takes effect |
+Controls token-pressure-driven compaction: when to elide, when to compact,
+and what the post-compaction target should be.  The `emergency_pct` field
+is parsed now but consumed in phase 08 (async emergency compaction).
+
+| Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
-| `masking.extra_patterns` | array of strings (regex) | any | `[]` | reload |
+| `compaction.compact_at_pct` | integer ≥ 0 | `60` | reload | Build a digest and cut the working set at this %. |
+| `compaction.elide_at_pct` | integer ≥ 0 | `50` | reload | Elide oversized old tool_results at this % of the context window. |
+| `compaction.emergency_pct` | integer ≥ 0 | `85` | reload | Synchronous emergency compaction threshold (consumed in phase 08; parsed now so configs written today keep working). |
+| `compaction.extract_memories` | boolean | `false` | reload | When true, each (interactive, async) epoch build asks the digest model to propose 0–3 durable facts, written to persistent memory (category "knowledge", source "compaction"). Off by default — one small-model call per epoch, and it writes to shared memory. |
+| `compaction.rollup_after` | integer ≥ 0 | `10` | reload | Number of uncovered epochs that triggers a chapter rollup. When the count of uncovered epochs exceeds this value, the oldest ROLLUP_FOLD (5) uncovered epochs are folded into one chapter record. Default: 10. |
+| `compaction.target_pct` | integer ≥ 0 | `40` | reload | Post-compaction working-set target as % of the context window. |
 
 ## `[context]`
 
-| Key | Type | Range | Default | Takes effect |
+Runtime environment declaration — tells the AI how to calibrate caution,
+blast-radius assessment, and security posture.
+
+| Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
-| `context.environment` | string | `personal` / `development` / `staging` / `production`; any other value is a load error naming the valid values | `personal` | reload |
+| `context.environment` | `Environment` | `personal` | reload | One of: `personal`, `development`, `staging`, `production`. Any other value is a load error naming the four. Defaults to `personal`. |
+
+## `[daemon]`
+
+Daemon startup configuration.
+
+No keys. Daemon behaviour is configured in the other sections.
+
+
+## `[digest]`
+
+Session-compaction digest configuration.
+
+The structured digest (event tallies + artifact scans) always runs when
+token pressure crosses the digest threshold.  The optional *narrative*
+step calls a cheap AI model to turn the about-to-be-dropped turns into a
+short natural-language summary.  With async compaction (phase 08), the
+narrative cost is per-epoch and off the interactive path, so it defaults
+to `true`.
+
+| Key | Type | Default | Takes effect | Description |
+|---|---|---|---|---|
+| `digest.narrative_enabled` | boolean | `true` | reload | When true, each digest pass calls the `[models.digest]` entry (falling back to `[models.default]`) to generate a narrative summary of the compacted turns; the narrative is prepended to the structured tally. Default: true (cost is per-epoch and off the interactive path as of phase 08). |
+
+## `[events]`
+
+Event log rotation and retention configuration (`[events]` in config.toml).
+
+| Key | Type | Default | Takes effect | Description |
+|---|---|---|---|---|
+| `events.retention` | `ConfigDuration` | `90d` | reload | Delete dated event segments whose day is older than the date of `now − retention`. `"0s"` = keep forever. The legacy single-file event log is never deleted. Default: `"90d"`. |
+
+## `[ghost]`
+
+Daemon-wide limits for autonomous Ghost Shells.
+These are hard ceilings that individual runbooks cannot exceed.
+
+| Key | Type | Default | Takes effect | Description |
+|---|---|---|---|---|
+| `ghost.max_concurrent_ghosts` | integer ≥ 0 | `3` | reload | Maximum number of ghost shells that may run concurrently. New ghost shells are dropped (with a warning) when this limit is reached. Set to 0 to disable the cap. Default: 3. |
+| `ghost.max_ghost_turns` | integer ≥ 0 | `20` | reload | Hard upper limit on AI turns per ghost shell. Individual runbooks may set a lower value with `max_ghost_turns` but can never exceed this ceiling. Default: 20. |
+
+## `[hosts]`
+
+Named remote execution targets, keyed by host name.  Empty by default —
+no `[hosts]` section is required.
+
+| Key | Type | Default | Takes effect | Description |
+|---|---|---|---|---|
+| `hosts.<name>.sandbox_profile` | string | none | reload | M18 container profile to run this host's commands under, or `"none"`. Parsed here; **not enforced** — the container work meets the host model in a later milestone. |
+| `hosts.<name>.ssh` | string | `""` | reload | Any `ssh(1)` destination; `~/.ssh/config` is honoured, so a bare `Host` alias is valid.  Required — an entry without it is a config error. |
+| `hosts.<name>.sudo_scripts` | array of string | `[]` | reload | Scripts that may be run under `sudo` on this host, the 1.x remote-sudoers model. Enforced for ghost runbooks whose `ssh_target` resolves to this host: a script not named here is refused before it runs. An **empty list restricts nothing** — every entry written before this field existed keeps its behaviour. |
+| `hosts.<name>.tags` | array of string | `[]` | reload | Free-form labels for grouping.  Not interpreted by the daemon. |
+
+## `[limits]`
+
+Daemon-wide caps on tool call frequency and result size.
+All limits default to the values previously baked into the source.
+Set any field to `0` to remove that cap entirely.
+
+| Key | Type | Default | Takes effect | Description |
+|---|---|---|---|---|
+| `limits.max_tool_calls_per_session` | integer ≥ 0 | `0` | reload | Maximum cumulative tool calls across all turns in a single session. Default: 0 (no cap). |
+| `limits.max_turns` | integer ≥ 0 | `0` | reload | Maximum AI turns allowed per interactive chat session. Ghost shells use `[ghost] max_ghost_turns` instead — this field has no effect on ghost sessions. Default: 0 (no cap). |
+| `limits.per_tool.<name>` | integer ≥ 0 | `{}` | reload | Per-tool overrides for `per_tool_batch`.  Named entries win over the global value for that tool only.  Approval-gated tools are always exempt; any entry for them emits a warning at config load. Example: `read_file = 200` raises the cap for that tool only. |
+| `limits.per_tool_batch` | integer ≥ 0 | `100` | reload | Maximum times any single no-approval tool (e.g. `read_file`, `search_repository`) may be called within one assistant turn. Approval-gated tools (`run_terminal_command`, `edit_file`, etc.) are always exempt — the user's per-call approval prompt is their gate. Default: 100.  Set to 0 for no cap. |
+| `limits.tool_result_chars` | integer ≥ 0 | `16000` | reload | Maximum characters stored for each tool result in the conversation history.  The full result is still streamed live to the AI; only the copy kept in message history is capped to limit context bloat. Default: 16000.  Set to 0 for no cap. |
+| `limits.total_tool_calls_per_turn` | integer ≥ 0 | `0` | reload | Maximum total tool calls (across all non-approval-gated tools) the AI may make in a single assistant turn. Approval-gated tools are always exempt, same as for `per_tool_batch`. Default: 0 (no cap). |
+| `limits.turn_timeout` | `ConfigDuration` | `0s` | reload | Maximum wall-clock duration for a single interactive assistant turn, including tool execution. On expiry the turn ends with a visible error. Ghost shells have their own fixed 300 s per-turn budget. Default: `0s` (no limit). Recommended when enabled: `"1h"`. |
+
+## `[logging]`
+
+Daemon log rotation configuration (`[logging]` in config.toml).
+
+The live `var/log/daemon.log` reached 25.8 MB in ~12 weeks (May–Aug 2025).
+A 5 MB bound with 5 kept rotations caps total disk usage at ~25 MB while
+preserving enough history for debugging.
+
+| Key | Type | Default | Takes effect | Description |
+|---|---|---|---|---|
+| `logging.log_keep_count` | integer ≥ 0 | `5` | reload | Number of rotated files to keep (`daemon.log.1` … `daemon.log.N`). Default: 5. |
+| `logging.log_max_size` | `ByteSize` | `5MiB` | reload | Rotate `daemon.log` when it exceeds this size. Default: `"5MiB"`. |
+
+## `[masking]`
+
+User-defined additions to the sensitive-data masking filter.
+Built-in patterns always run; these are appended to the set.
+
+| Key | Type | Default | Takes effect | Description |
+|---|---|---|---|---|
+| `masking.extra_patterns` | array of string | `[]` | reload | Additional regex patterns to redact before sending context to the AI. Each matching substring is replaced with `<REDACTED>`. Example: `["MYCO-[A-Z0-9]{32}", "sk_live_[A-Za-z0-9]{32}"]` |
+
+## `[mcp]`
+
+The `[mcp]` section: MCP servers keyed by name.
+
+One `[mcp.servers.<name>]` table per MCP tool server. The name becomes
+part of the tool name `mcp__<name>__<tool>`: 1–32 characters, ASCII
+letters, digits, `-` and `_`, with no `__`. An entry sets exactly one
+transport table: a `stdio` table (`command` required, with optional
+`args`, `env`, `env_passthrough`, `cwd`) or an `http` table (`url`
+required, with optional `headers`, `bearer_token`; prefer
+`{ env = … }` or `{ file = … }` to a literal token). `roots` are the
+directories the server is told it may work in (`roots/list`). A bad
+entry is logged at daemon startup and skipped — it never stops the
+daemon. rexyMCP (`rexymcp serve --config <repo>/rexymcp.toml`) checks a
+`repo_path` against `CLAUDE_PROJECT_DIR`, not `roots/list`: set it in
+`env`.
+
+| Key | Type | Default | Takes effect | Description |
+|---|---|---|---|---|
+| `mcp.servers.<name>.always_load` | boolean | `false` | reload |  |
+| `mcp.servers.<name>.auto_approve` | array of string | `[]` | reload |  |
+| `mcp.servers.<name>.enabled` | boolean | `true` | reload |  |
+| `mcp.servers.<name>.http.bearer_token` | `Secret` | none | reload |  |
+| `mcp.servers.<name>.http.headers.<name>` | string or table | `{}` | reload | A secret value: the value itself, an environment variable name read when used, or a file read at load |
+| `mcp.servers.<name>.http.url` | string | none | reload |  |
+| `mcp.servers.<name>.roots` | array of string | `[]` | reload |  |
+| `mcp.servers.<name>.stdio.args` | array of string | `[]` | reload |  |
+| `mcp.servers.<name>.stdio.command` | string | none | reload |  |
+| `mcp.servers.<name>.stdio.cwd` | string | none | reload |  |
+| `mcp.servers.<name>.stdio.env.<name>` | string | `{}` | reload |  |
+| `mcp.servers.<name>.stdio.env_passthrough` | array of string | `[]` | reload |  |
+| `mcp.servers.<name>.timeout` | `ConfigDuration` | `2m` | reload |  |
+
+## `[models]`
+
+Named model configurations.  At minimum a `[models.default]` entry should
+be present; it is used when no session-level override is active.
+
+| Key | Type | Default | Takes effect | Description |
+|---|---|---|---|---|
+| `models.<name>.api_key` | `Secret` | none | reload | API key: a literal, `{ env = "NAME" }` or `{ file = "PATH" }`. Absent (or `""`) → resolved from the provider's environment variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`). |
+| `models.<name>.cache_read_cost_per_mtok` | number | none | reload | Cache-read rate (Anthropic ephemeral cache; Gemini implicit cache). Typically ~10% of input rate for Anthropic. |
+| `models.<name>.cache_write_cost_per_mtok` | number | none | reload | Cache-write rate (Anthropic cache creation; ~125% of input rate). |
+| `models.<name>.context_window_tokens` | integer ≥ 0 | none | reload | Override the model's context-window size in tokens. Set this for local models where the automatic lookup is wrong. |
+| `models.<name>.input_cost_per_mtok` | number | none | reload | Per-1M-token input cost in USD. None = unknown (will log warning). Local providers (lmstudio, ollama) are free by default; set a rate here to price a self-hosted model. |
+| `models.<name>.max_tokens` | integer ≥ 0 | none | reload | Maximum tokens the model may generate per response. Defaults to 8192; raise it for long-form answers or models whose reasoning tokens count against the output budget. |
+| `models.<name>.model` | string | `claude-sonnet-4-6` | reload | Model identifier passed to the API (e.g. `"claude-sonnet-4-6"`, `"gpt-4o"`, `"gemini-2.5-pro"`, `"llama3:70b"`). |
+| `models.<name>.output_cost_per_mtok` | number | none | reload | Per-1M-token output cost in USD. |
+| `models.<name>.provider` | `ModelProvider` | `anthropic` | reload | The provider: `"anthropic"`, `"openai"`, `"gemini"`, `"ollama"` or `"lmstudio"`; the OpenAI-compatible ones may carry options: `provider = { openai = { base_url = "…" } }`. |
 
 ## `[notifications]`
 
-| Key | Type | Range | Default | Takes effect |
-|---|---|---|---|---|
-| `notifications.default_routes` | boolean | true/false | true | reload |
-| `notifications.route` | list of route tables (written as repeated `[[notifications.route]]`) | each: `sink` (`history`, `chat_notice`, `command` or `analyze`) + filter keys | `[]` | reload |
+Notification routing: built-in defaults plus user `[[notifications.route]]`
+tables.
 
 Each route table has a `sink` and filter keys:
-- `min_severity`: one of `debug`, `info`, `warning`, `error` or `critical`, from lowest to highest.
-- `sources`: any of `webhook`, `scheduler`, `watchdog`, `ghost`, `background`, `shell` and `daemon`.
+- `min_severity`: one of `debug`, `info`, `warning`, `error` or
+  `critical`, from lowest to highest.
+- `sources`: any of `webhook`, `scheduler`, `watchdog`, `ghost`,
+  `background`, `shell` and `daemon`.
 - `names`.
 - `statuses`: any of `firing`, `resolved` and `event`.
 
-An empty list matches anything. A `command` route also needs a `command` key, and only a `command` route may have one. Configured routes add to the default routes:
+An empty list matches anything. A `command` route also needs a `command`
+key, and only a `command` route may have one. Configured routes add to
+the default routes:
 
 | Sink | Default routes (a notice matching any one is routed) |
 |---|---|
@@ -115,154 +275,153 @@ An empty list matches anything. A `command` route also needs a `command` key, an
 | `analyze` | webhook alerts, firing or resolved, at `warning` or above |
 | `command` | none: command routes exist only when configured |
 
-With `default_routes = false` only the configured routes apply, so ghost triggering stops unless an `analyze` route is configured. The alert registry is not routed: it records every webhook alert at every severity.
+With `default_routes = false` only the configured routes apply, so ghost
+triggering stops unless an `analyze` route is configured. The alert
+registry is not routed: it records every webhook alert at every severity.
 
-**Removed in 2.10.0 — never write these keys:** `[notifications] on_alert` and `[webhook] severity_threshold`. A config that sets either fails to load, at start and on `reload`, and the error shows the equivalent routes. The old alert command is now a `command` route:
-
-```toml
-[[notifications.route]]
-sink = "command"
-command = "notify-send '$DAEMONEYE_JOB' '$DAEMONEYE_MSG'"
-sources = ["webhook"]
-min_severity = "warning"
-```
-
-## `[webhook]`
-
-| Key | Type | Range | Default | Takes effect |
+| Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
-| `webhook.enabled` | boolean | true/false | false | restart |
-| `webhook.port` | integer | 0–65535 | 9393 | restart |
-| `webhook.secret` | string | any (masked) | none | reload |
-| `webhook.auto_analyze` | boolean | true/false | true | restart |
-| `webhook.dedup_window` | duration | ≥ 0s | `5m` | restart |
-| `webhook.bind_addr` | string (IP) | any | `127.0.0.1` | restart |
-
-## `[ghost]`
-
-| Key | Type | Range | Default | Takes effect |
-|---|---|---|---|---|
-| `ghost.max_ghost_turns` | integer | ≥ 0 | 20 | reload |
-| `ghost.max_concurrent_ghosts` | integer | ≥ 0 (0 = unlimited) | 3 | reload |
-
-## `[daemon]`
-
-No keys. Daemon behaviour is configured in the other sections.
-
-## `[digest]`
-
-| Key | Type | Range | Default | Takes effect |
-|---|---|---|---|---|
-| `digest.narrative_enabled` | boolean | true/false | true | reload |
-
-## `[approvals]`
-
-| Key | Type | Range | Default | Takes effect |
-|---|---|---|---|---|
-| `approvals.commands` | boolean | true/false | true | reload |
-| `approvals.sudo` | boolean | true/false | false | reload |
-| `approvals.scripts` | boolean | true/false | false | reload |
-| `approvals.runbooks` | boolean | true/false | false | reload |
-| `approvals.file_edits` | boolean | true/false | false | reload |
-| `approvals.ghost_commands` | boolean | true/false | false | reload |
-
-## `[limits]`
-
-| Key | Type | Range | Default | Takes effect |
-|---|---|---|---|---|
-| `limits.per_tool_batch` | integer | ≥ 0 (0 = unlimited) | 100 | reload |
-| `limits.total_tool_calls_per_turn` | integer | ≥ 0 (0 = unlimited) | 0 | reload |
-| `limits.tool_result_chars` | integer | ≥ 0 (0 = unlimited) | 16000 | reload |
-| `limits.max_turns` | integer | ≥ 0 (0 = unlimited) | 0 | reload |
-| `limits.max_tool_calls_per_session` | integer | ≥ 0 (0 = unlimited) | 0 | reload |
-| `limits.per_tool.<tool>` | integer | ≥ 0 (0 = unlimited) | none (per_tool_batch applies) | reload |
-| `limits.turn_timeout` | duration | ≥ 0s (0s = no deadline) | `0s` | reload |
-
-## `[compaction]`
-
-| Key | Type | Range | Default | Takes effect |
-|---|---|---|---|---|
-| `compaction.elide_at_pct` | integer (% of context window) | ≥ 0 | 50 | reload |
-| `compaction.compact_at_pct` | integer | ≥ 0 | 60 | reload |
-| `compaction.target_pct` | integer | ≥ 0 | 40 | reload |
-| `compaction.emergency_pct` | integer | ≥ 0 | 85 | reload |
-| `compaction.rollup_after` | integer | ≥ 0 | 10 | reload |
-| `compaction.extract_memories` | boolean | true/false | false | reload |
-
-## `[sessions]`
-
-| Key | Type | Range | Default | Takes effect |
-|---|---|---|---|---|
-| `sessions.auto_name_turn_threshold` | integer | ≥ 0 (0 = never) | 10 | reload |
-| `sessions.auto_name_enabled` | boolean | true/false | true | reload |
-| `sessions.load_recent_turns` | integer | ≥ 0 (0 = all) | 10 | reload |
-| `sessions.archive_retention` | duration | ≥ 0s (0s = keep forever) | `0s` | reload |
-| `sessions.log_retention` | duration | ≥ 0s (0s = keep forever) | `0s` | reload |
-
-## `[events]`
-
-| Key | Type | Range | Default | Takes effect |
-|---|---|---|---|---|
-| `events.retention` | duration | ≥ 0s (0s = keep forever) | `90d` | reload |
-
-## `[logging]`
-
-| Key | Type | Range | Default | Takes effect |
-|---|---|---|---|---|
-| `logging.log_max_size` | size | ≥ 0B | `5MiB` | reload |
-| `logging.log_keep_count` | integer | ≥ 0 | 5 | reload |
+| `notifications.default_routes` | boolean | `true` | reload | Whether the built-in default routes stay on. Default: `true`. |
+| `notifications.route[].command` | string | none | reload |  |
+| `notifications.route[].min_severity` | `Severity` | none | reload |  |
+| `notifications.route[].names` | array of string | `[]` | reload |  |
+| `notifications.route[].sink` | `RouteSink` | none | reload |  |
+| `notifications.route[].sources` | array of one of `webhook`, `scheduler`, `watchdog`, `ghost`, `background`, `shell`, `daemon` | `[]` | reload |  |
+| `notifications.route[].statuses` | array of one of `firing`, `resolved`, `event` | `[]` | reload |  |
 
 ## `[retention]`
 
-| Key | Type | Range | Default | Takes effect |
+Retention settings for artifact classes that are swept periodically.
+
+| Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
-| `retention.pane_log_retention` | duration | ≥ 0s (0s = keep forever) | `7d` | reload |
-| `retention.mailbox_retention` | duration | ≥ 0s (0s = keep forever) | `7d` | reload |
+| `retention.mailbox_retention` | `ConfigDuration` | `7d` | reload | Keep agent mailbox entries (`agents/<name>/mailbox/<job_id>.json`) this long. `"0s"` = keep forever. Default: `"7d"`. |
+| `retention.pane_log_retention` | `ConfigDuration` | `7d` | reload | Keep pane log files (`var/log/panes/<name>.log`) this long. `"0s"` = keep forever. Default: `"7d"`. |
 
 ## `[sandbox]`
 
-The docker-era keys (`runtime`, `image`, `proxy_image`, `workdir`,
-`run_as`, `docker_host`, `limits.pids`, `limits.scratch`, and the whole
-`[sandbox.ghost_defaults]` table) were removed in 2.17.0: a config
-holding one refuses to load.
+Sandboxing for agent command execution via sbx (`[sandbox]`).
+Nothing here takes effect while `enabled = false`.
 
-| Key | Type | Range | Default | Takes effect |
+One `[sandbox.profile.<name>]` per profile: `network` is `"none"` (no
+egress), `"proxy"` (egress via the sbx proxy) or
+`{ proxy = { allow = [...], deny = [...] } }` with per-sandbox host lists
+(deny beats allow); `kit` is an agent name or a kit (a name under
+`~/.daemoneye/kits/`, a path, git or OCI reference); `mixins` are kit
+references added after the daemon's `daemoneye` mixin; `kit_args` are
+passed as `--kit-arg <kit>.<arg>=<value>`; each
+`[[sandbox.profile.<name>.secrets]]` is a `service` secret or a custom
+secret (`host` list + `env`, optional `header` list) with a required
+`source`; a `cloud = { … }` table runs the profile in the Docker cloud.
+Set secrets with `--sandbox <name>` before `create`; a missing env var or
+a refused set refuses the sandbox.
+
+| Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
-| `sandbox.enabled` | boolean | true/false | false | restart |
-| `sandbox.limits.memory` | size | whole MiB, ≥ 1MiB | `1GiB` | restart |
-| `sandbox.limits.cpus` | number | ≥ 0 | 2.0 | restart |
-| `sandbox.profile.<name>.network` | string or table | `"none"` (no egress), `"proxy"` (egress via the sbx proxy), or `{ proxy = { allow = [...], deny = [...] } }` with per-sandbox host lists (deny beats allow) | `none` | reload |
-| `sandbox.profile.<name>.kit` | string | an agent name, or a kit (a name under `~/.daemoneye/kits/`, a path, git or OCI reference) | `shell` | reload |
-| `sandbox.profile.<name>.mixins` | array of strings | kit references, added after the daemon's `daemoneye` mixin | `[]` | reload |
-| `sandbox.profile.<name>.kit_args` | table of tables | `kit_args.<kit>.<arg> = "<value>"`, passed as `--kit-arg <kit>.<arg>=<value>`; a kit outside the profile's composition warns | `{}` | reload |
-| `sandbox.profile.<name>.secrets` | array of tables | each `[[sandbox.profile.<name>.secrets]]` is a `service` secret, or a custom secret (`host` list + `env`, optional `header` list), with a required `source`: `{ from_env = "…" }` (a daemon env var, sent on stdin), `{ command = "…" }` (an absolute path; sbx runs it) or `{ ref = "…" }` (`op://…` or an AWS ARN). Set with `--sandbox <name>` before create; a missing env var or a refused set refuses the sandbox | `[]` | reload |
-| `sandbox.profile.<name>.cloud` | table | present = the profile runs in the Docker cloud; `{ ttl = "1h", size = "small" }` (ttl in sbx's `30m` / `2h` / `1h30m` shape, a zero ttl is a load error; size: `micro` / `small` / `medium` / `large` / `xl` = 1/2g, 2/4g, 4/8g, 8/16g, 16/32g); `{}` is valid and takes the defaults; absent = a container on this host | absent (local) | reload |
-| `sandbox.script_profile` | string | a `[sandbox.profile.<name>]` name; scheduled script jobs' sandbox profile (one with a `cloud = { … }` table runs them in cloud) | unset (default local profile) | reload |
+| `sandbox.enabled` | boolean | `false` | restart | Master feature flag. Default: false — behaviour is unchanged until set. |
+| `sandbox.limits.cpus` | number | `2.0` | restart | CPU quota (`--cpus`). Default: 2.0. |
+| `sandbox.limits.memory` | `ByteSize` | `1GiB` | restart | Memory ceiling, a size such as `"1GiB"` or `"512MiB"` (a whole number of MiB); rendered into sbx's `--memory` form (`1g`, `512m`) at create. Default: "1GiB". |
+| `sandbox.profile.<name>.cloud.size` | `CloudSize` | `small` | reload | The billable cloud shape. Default: "small". |
+| `sandbox.profile.<name>.cloud.ttl` | `ConfigDuration` | `1h` | reload | The cloud sandbox's TTL, in sbx's `30m` / `2h` / `1h30m` shape. The create sends `--ttl <ttl> --on-timeout delete`, so a sandbox never outlives its daemon by accident; a zero ttl is a load error. Default: "1h". |
+| `sandbox.profile.<name>.kit` | string | `shell` | reload | The sbx workload: an agent name such as "shell", or a kit reference. Default: "shell". |
+| `sandbox.profile.<name>.kit_args.<name>` | table of string | `{}` | reload | Kit arguments, as kit name → argument → value. In TOML: `[sandbox.profile.<name>.kit_args.<kit>]`. Default: empty. |
+| `sandbox.profile.<name>.mixins` | array of string | `[]` | reload | Extra mixin kit references this profile composes on top of the daemon's `daemoneye` mixin. Default: empty. |
+| `sandbox.profile.<name>.network` | `SandboxNetwork` | `none` | reload | The network mode: `"none"` (default, no route out) or `{ proxy = { allow, deny } }` (egress via the containerized proxy on a shared user-defined network, narrowed by `deny` and widened by `allow`). |
+| `sandbox.profile.<name>.secrets[].env` | string | none | reload | A custom secret's environment variable name. Required for custom. |
+| `sandbox.profile.<name>.secrets[].header` | array of string | `[]` | reload | A custom secret's bound HTTP headers. |
+| `sandbox.profile.<name>.secrets[].host` | array of string | `[]` | reload | A custom secret's bound hosts. Present iff the secret is custom. |
+| `sandbox.profile.<name>.secrets[].service` | string | none | reload | A service secret's name (`github`, `anthropic`, …). Present iff the secret is a service secret. |
+| `sandbox.profile.<name>.secrets[].source` | `SecretSource` | none | reload | Where the value comes from — exactly one of the three forms: `source = { from_env = "GH_TOKEN" }`, `source = { command = "/usr/bin/pass …" }` or `source = { ref = "op://…" }`. |
+| `sandbox.script_profile` | string | none | reload | The `[sandbox.profile.<name>]` a scheduled script job's sandbox is created from. Unset: the default (local, mountless) profile. A profile with a `cloud = { … }` table runs scheduled scripts in a cloud sandbox. Live: applies to the next sandbox created. |
+
+## `[sessions]`
+
+Named session persistence configuration (`[sessions]` in config.toml).
+
+| Key | Type | Default | Takes effect | Description |
+|---|---|---|---|---|
+| `sessions.archive_retention` | `ConfigDuration` | `0s` | reload | Delete session archive files whose mtime is older than this duration. `"0s"` = keep forever (default). |
+| `sessions.auto_name_enabled` | boolean | `true` | reload | Enable the auto-naming suggestion.  Default: true. |
+| `sessions.auto_name_turn_threshold` | integer ≥ 0 | `10` | reload | Automatically propose a session name after this many turns. Set to 0 to disable auto-naming.  Default: 10. |
+| `sessions.load_recent_turns` | integer ≥ 0 | `10` | reload | Number of most-recent messages loaded when resuming a saved session. Set to 0 to load the complete history (may exceed context window).  Default: 10. |
+| `sessions.log_retention` | `ConfigDuration` | `0s` | reload | Delete an inactive session's chat log (`<id>.jsonl`) and its resume state (`<id>.meta.json`) once the log has not been written for this duration. `"0s"` = keep forever (default). Archives and epoch files are never touched: they have their own lifecycle and feed the index. |
 
 ## `[shells]`
 
-| Key | Type | Range | Default | Takes effect |
+Shell-engine settings (`[shells]`).
+These values control the PTY-backed shell engine shipped by M20; `rows` and
+`cols` are the geometry every production spawn reads (`ShellsConfig::size`,
+via `spawn_size`), and the screen model reads `scrollback_lines`.
+
+| Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
-| `shells.max_per_owner` | integer | ≥ 0 (0 = unlimited) | 5 | reload |
-| `shells.exited_retention` | duration | ≥ 0s | `5m` | reload |
-| `shells.detach_close` | duration | ≥ 0s (0s = never close) | `1m` | reload |
-| `shells.idle_reap` | duration | ≥ 0s (0s = never reap) | `1h` | reload |
-| `shells.log_retention` | duration | ≥ 0s (0s = keep forever) | `7d` | reload |
-| `shells.scrollback_lines` | integer | ≥ 0 | 5000 | reload |
-| `shells.rows` | integer | 10–200 (clamped) | 40 | reload |
-| `shells.cols` | integer | 40–500 (clamped) | 120 | reload |
+| `shells.cols` | integer 0–65535 | `120` | reload | Columns of the PTY every production spawn opens. Default: 120. |
+| `shells.detach_close` | `ConfigDuration` | `1m` | reload | How long a chat session's non-dedicated shells survive its last presence detach. The daemon closes them when the window passes with no presence for the session. `"0s"` = never close on detach. Default: `"1m"`. |
+| `shells.exited_retention` | `ConfigDuration` | `5m` | reload | How long an exited shell stays listed before it is reaped. Default: `"5m"`. |
+| `shells.idle_reap` | `ConfigDuration` | `1h` | reload | How long a shell's recording must have been silent — no bytes added to its `.cast` — before the maintenance tick closes it, when it is not a user shell, has no command in flight and its host still answers at a prompt. `"0s"` = never reap. Default: `"1h"`. |
+| `shells.log_retention` | `ConfigDuration` | `7d` | reload | How long to keep `var/log/shells/<id>.cast`, to the second (never rounded to whole days). `"0s"` = keep forever. Default: `"7d"`. |
+| `shells.max_per_owner` | integer ≥ 0 | `5` | reload | Max concurrent shells one owner (a chat session, a ghost) may hold. 0 = unlimited. Default: 5. |
+| `shells.rows` | integer 0–65535 | `40` | reload | Rows of the PTY every production spawn opens. Default: 40. |
+| `shells.scrollback_lines` | integer ≥ 0 | `5000` | reload | Rows of scrollback the screen model retains per shell. Default: 5000. |
 
-## `[chat]`
+## `[webhook]`
 
-| Key | Type | Range | Default | Takes effect |
+Webhook ingestion configuration.
+When enabled, DaemonEye listens for HTTP POST alerts from Prometheus
+Alertmanager, Grafana, or any generic JSON alerting tool.
+
+| Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
-| `chat.glyphs` | string | `emoji` / `symbols` / `ascii`; any other value is a load error naming the valid values | `emoji` | reload |
+| `webhook.auto_analyze` | boolean | `true` | restart | Run runbook-based AI analysis when a matching runbook is found. |
+| `webhook.bind_addr` | string | `127.0.0.1` | restart | IP address to bind the webhook listener to. Default "127.0.0.1" (localhost only). Set to "0.0.0.0" to accept connections from all interfaces. |
+| `webhook.dedup_window` | `ConfigDuration` | `5m` | restart | Suppress duplicate alerts by fingerprint for this duration. Default: `"5m"`. |
+| `webhook.enabled` | boolean | `false` | restart | Whether the webhook endpoint is active. Disabled by default. |
+| `webhook.port` | integer 0–65535 | `9393` | restart | TCP port to listen on. Default 9393. |
+| `webhook.secret` | `Secret` | none | reload | Bearer token: a literal, `{ env = "NAME" }` or `{ file = "PATH" }`. Absent (or `""`) = no auth required. Live: a reload rotates it. |
 
-The status bar's glyph dialect. When the locale (`LANG`, `LC_ALL`, `LC_CTYPE`)
-is not UTF-8 the bar speaks `ascii` whatever this says.
+## Value types
 
-## `[budget]`
+### `ByteSize`
 
-| Key | Type | Range | Default | Takes effect |
-|---|---|---|---|---|
-| `budget.max_cost_per_day` | number (USD) | ≥ 0 (0 = no cap; negative treated as 0) | 0.0 | reload |
+A byte size such as "5MiB" or "1GiB" — units B, KiB, MiB, GiB and TiB (powers of 1024, case-sensitive); a bare number is refused
+
+### `CloudSize`
+
+The billable cloud shape (`[sandbox.profile.<name>.cloud] size`).
+
+### `ConfigDuration`
+
+A duration such as "90s", "10m", "1h30m" or "7d" — units d, h, m and s, each at most once, largest first; a bare number is refused
+
+### `Environment`
+
+The deployment environment (`[context] environment`).
+
+### `GlyphDialect`
+
+The status bar's glyph dialect (`[chat] glyphs`).
+
+### `ModelProvider`
+
+The model's provider: the bare word, or for the three OpenAI-compatible providers a table with their options
+
+### `RouteSink`
+
+The sink a `[[notifications.route]]` table routes to.
+
+### `SandboxNetwork`
+
+How the sandbox reaches the network: "none" (default) or a proxy with allow and deny host lists
+
+### `Secret`
+
+A secret value: the value itself, an environment variable name read when used, or a file read at load
+
+### `SecretSource`
+
+Where a sandbox secret's value comes from: a daemon environment variable, a host command, or a reference sbx resolves
+
+### `Severity`
+
+The five notice severities, ordered least to most urgent.
+

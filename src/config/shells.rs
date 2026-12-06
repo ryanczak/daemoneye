@@ -30,7 +30,7 @@ pub struct ShellsConfig {
     /// Default: `"1h"`.
     #[serde(default = "default_shells_idle_reap")]
     pub idle_reap: super::units::ConfigDuration,
-    /// How long to keep `var/log/shells/*.cast`, to the second (never rounded
+    /// How long to keep `var/log/shells/<id>.cast`, to the second (never rounded
     /// to whole days). `"0s"` = keep forever. Default: `"7d"`.
     #[serde(default = "default_shells_log_retention")]
     pub log_retention: super::units::ConfigDuration,
