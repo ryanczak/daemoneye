@@ -3,6 +3,7 @@
 //! public surface is re-exported here.
 
 pub mod diagnostic;
+pub mod edit;
 pub mod explain;
 pub mod glyphs;
 mod handle;

@@ -1,7 +1,7 @@
 # Phase 08b1 — config-edit-core: the one edit path for config.toml
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-06
 **Depends on:** 08a2 (done)
 **Estimated diff:** about +650 lines
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-06 — drafted (todo).
+- 2026-12-06 — in-progress.
 
 ## Goal
 
@@ -229,3 +230,73 @@ You have up to 1200 turns; use them efficiently. Read the scoping
 hints first and widen only if you must, logging why.
 
 ## Update Log
+
+### Update — 2026-12-06 22:05 (started)
+
+Work has begun on 08b1 (config-edit-core). Plan, in the edit order the
+doc pins:
+
+1. `Edit` and value parsing (`toml_edit::Value` when it parses, a
+   plain string otherwise).
+2. Set by navigation over `key_segments()` — implicit parent tables,
+   inline tables, arrays of tables with index bounds — replacing the
+   value in place with the old decor kept.
+3. Unset (key, table, array element) with the absent-key refusal.
+4. The `check_config_text` gate: `Refused(Vec<Diagnostic>)` on any
+   `Error`, `Invalid(String)` for the structural refusals
+   (explain failure, set-into-table, index past end, absent key).
+5. Secrets: literal-at-secret-path refused unless already there; masked
+   diff via `toml_edit` copies of both texts; `schema::reload_class`
+   for the plan's `reload` (indexes and quotes stripped).
+6. `write_config_atomically` — re-read compare, `.de_tmp` sibling at
+   mode `0600`, fsync file + dir, rename, cleanup on error.
+7. Tests (14+ in `config::edit::`) and the four gates.
+
+Files to touch: `src/config/edit.rs` (new), `src/config/mod.rs`
+(export), plus this phase doc's Update Log. No `Cargo.toml` changes; no
+CLI or tool wiring.
+
+### Update — 2026-12-06 14:47 (progress)
+
+Implementation complete. One deviation from the acceptance criteria as
+drafted: the two inline-table secret tests exercise the literal refusal
+and the `env` acceptance through `models.default.api_key` directly (the
+inline-table *form* of the value), rather than through a set of the
+whole `models.default` table — setting a key the file holds as a
+standard `[models.default]` table is refused by design ("set its keys
+one by one"), which is a required behaviour, so the whole-table route
+cannot carry a literal into a secret path in this fixture.
+
+Evidence collected:
+
+```
+cargo fmt --all -- --check
+OK
+
+cargo build
+    Finished `dev` profile [uninitialized...] target(s) in 0.16s  (no warnings)
+
+cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.23s
+
+cargo test --lib -- config::edit::
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 3665 filtered out; finished in 0.01s
+
+cargo test            (full suite)
+16 suites, all "test result: ok", 3843 tests passed, 0 failed
+
+cargo test --test layering
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; finished in 2.00s
+
+grep -n 'crate::cli' src/config/edit.rs
+(no matches)
+
+git diff --stat HEAD -- Cargo.toml Cargo.lock 'tests/*allowlist*' README.md CLAUDE.md src/main.rs src/cli
+(no output — nothing outside scope touched)
+
+touch /tmp/de-08b1-marker-final; cargo test; find ~/.daemoneye/etc ~/.daemoneye/agents -newer /tmp/de-08b1-marker-final
+(no output — tests touch no real HOME)
+
+pgrep -af '^/home/matt/src/daemoneye/target'
+(no output — exit 1, no daemon binary left running)
+```
