@@ -2,8 +2,9 @@
 //! `check` prints the config report plus the workspace check and exits 1 on
 //! any `Error`; `schema` prints the JSON Schema; `explain KEY` prints one
 //! key's documentation read from the schema; `show` prints the effective
-//! values, each marked `file` or `default`, secrets masked. Read-only:
-//! nothing here writes or edits a file.
+//! values, each marked `file` or `default`, secrets masked; `get` prints one
+//! value; `set` / `unset` edit config.toml through the one edit core
+//! (`config::edit`) and then ask a running daemon to reload.
 
 use std::path::PathBuf;
 use std::process;
@@ -32,6 +33,29 @@ pub enum ConfigCommands {
         /// `notifications.route[2].sink`, or a section like `models.default`
         key: String,
     },
+    /// Print one key's effective value (a secret prints its source, never
+    /// its value)
+    Get {
+        /// The key, e.g. `webhook.port`
+        key: String,
+    },
+    /// Set a key in config.toml, keeping its comments and order. The new
+    /// file is checked first: an error refuses and leaves it unchanged.
+    /// A running daemon then reloads. A secret is never set as a literal:
+    /// use `{ env = "NAME" }` or `{ file = "PATH" }`
+    Set {
+        /// The key, e.g. `webhook.port` or `hosts.web01.ssh`
+        key: String,
+        /// The value as TOML (`9500`, `true`, `["a"]`, `{ env = "X" }`);
+        /// anything that does not parse is a plain string (`sre`, `1h`)
+        value: String,
+    },
+    /// Remove a key, a table or an array element from config.toml, then
+    /// reload a running daemon
+    Unset {
+        /// The key, e.g. `webhook.port` or `notifications.route[1]`
+        key: String,
+    },
     /// Print the effective config values, each marked `file` or `default`;
     /// secrets are masked. Without KEY, only what config.toml sets
     Show {
@@ -45,8 +69,15 @@ pub enum ConfigCommands {
 }
 
 /// `daemoneye config …` — dispatch the group's subcommands.
-pub fn run_config(cmd: ConfigCommands) -> anyhow::Result<()> {
+pub async fn run_config(cmd: ConfigCommands) -> anyhow::Result<()> {
     match cmd {
+        ConfigCommands::Get { key } => run_config_get(&key),
+        ConfigCommands::Set { key, value } => {
+            run_config_edit(crate::config::edit::Edit::Set { key, value }).await
+        }
+        ConfigCommands::Unset { key } => {
+            run_config_edit(crate::config::edit::Edit::Unset { key }).await
+        }
         ConfigCommands::Check { file } => run_config_check(file.as_deref()),
         ConfigCommands::Schema => run_config_schema(),
         ConfigCommands::Explain { key } => run_config_explain(&key),
@@ -125,7 +156,9 @@ fn run_config_explain(key: &str) -> anyhow::Result<()> {
     }
 }
 
-fn run_config_show(key: Option<&str>, defaults: bool) -> anyhow::Result<()> {
+/// The effective config and the file's text, or — when the file has an
+/// `Error` — print the errors and the `config check` hint and exit 1.
+fn effective_config_or_exit() -> (Config, String) {
     let check = Config::check_file();
     let errors: Vec<&Diagnostic> = check
         .diagnostics
@@ -140,7 +173,12 @@ fn run_config_show(key: Option<&str>, defaults: bool) -> anyhow::Result<()> {
         process::exit(1);
     };
     let text = std::fs::read_to_string(crate::config::config_path()).unwrap_or_default();
-    match crate::config::show::show_lines(cfg, &text, key, defaults) {
+    (cfg.clone(), text)
+}
+
+fn run_config_show(key: Option<&str>, defaults: bool) -> anyhow::Result<()> {
+    let (cfg, text) = effective_config_or_exit();
+    match crate::config::show::show_lines(&cfg, &text, key, defaults) {
         Ok(lines) if lines.is_empty() && key.is_some() => {
             println!("{}: not set", key.unwrap_or_default());
             Ok(())
@@ -155,6 +193,149 @@ fn run_config_show(key: Option<&str>, defaults: bool) -> anyhow::Result<()> {
             eprintln!("{message}");
             process::exit(1);
         }
+    }
+}
+
+fn run_config_get(key: &str) -> anyhow::Result<()> {
+    let (cfg, text) = effective_config_or_exit();
+    let lines = match crate::config::show::show_lines(&cfg, &text, Some(key), false) {
+        Ok(lines) => lines,
+        Err(message) => {
+            eprintln!("{message}");
+            process::exit(1);
+        }
+    };
+    let is_leaf = crate::config::explain::explain(key).is_ok_and(|doc| doc.keys.is_empty());
+    match lines.as_slice() {
+        [] if is_leaf => {
+            eprintln!("{key}: not set");
+            process::exit(1);
+        }
+        [line] if is_leaf => {
+            println!("{}", line.value);
+            Ok(())
+        }
+        _ => {
+            eprintln!("{key} is a table; use `daemoneye config show {key}`");
+            process::exit(1);
+        }
+    }
+}
+
+/// `config set` / `config unset`: plan through the edit core, print the
+/// masked diff, write atomically, then reload a running daemon.
+async fn run_config_edit(edit: crate::config::edit::Edit) -> anyhow::Result<()> {
+    use crate::config::edit::{EditError, plan_edit, write_config_atomically};
+    let path = crate::config::config_path();
+    let current = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            eprintln!("reading {}: {e}", path.display());
+            process::exit(1);
+        }
+    };
+    let plan = match plan_edit(&path, &current, &edit) {
+        Ok(plan) => plan,
+        Err(EditError::Invalid(reason)) => {
+            eprintln!("{reason}");
+            process::exit(1);
+        }
+        Err(EditError::Refused(errors)) => {
+            for d in &errors {
+                eprintln!("{d}");
+            }
+            eprintln!("refused: config.toml is unchanged");
+            process::exit(1);
+        }
+    };
+    if plan.diff.is_empty() {
+        println!("nothing changed");
+        return Ok(());
+    }
+    print!("{}", plan.diff);
+    for warning in &plan.warnings {
+        println!("{warning}");
+    }
+    println!(
+        "takes effect: {}",
+        match plan.reload {
+            crate::config::schema::ReloadClass::Live => "live (on reload)",
+            crate::config::schema::ReloadClass::Restart => "restart (at the next daemon start)",
+        }
+    );
+    if let Err(e) = write_config_atomically(&path, &current, &plan.candidate) {
+        eprintln!("{e:#}");
+        process::exit(1);
+    }
+    let (message, failed) = reload_message(&reload_running_daemon().await);
+    if failed {
+        eprintln!("{message}");
+        process::exit(1);
+    }
+    println!("{message}");
+    Ok(())
+}
+
+/// What asking the daemon to reload after a write came to.
+#[derive(Debug)]
+pub enum ReloadOutcome {
+    /// No daemon listens: the change applies when one starts.
+    NotRunning,
+    /// The daemon reloaded; its report.
+    Reloaded {
+        applied: Vec<String>,
+        restart_required: Vec<String>,
+        warnings: Vec<String>,
+    },
+    /// The daemon refused the reload, or the request failed.
+    Refused(String),
+}
+
+async fn reload_running_daemon() -> ReloadOutcome {
+    use crate::ipc::{Request, Response};
+    if matches!(
+        crate::daemon::daemon_liveness().await,
+        crate::daemon::DaemonLiveness::NotRunning
+    ) {
+        return ReloadOutcome::NotRunning;
+    }
+    match super::ipc_client::request_once(Request::Reload).await {
+        Ok(Response::Reloaded {
+            applied,
+            restart_required,
+            warnings,
+        }) => ReloadOutcome::Reloaded {
+            applied,
+            restart_required,
+            warnings,
+        },
+        Ok(Response::Error(e)) => ReloadOutcome::Refused(e),
+        Ok(other) => ReloadOutcome::Refused(format!("unexpected reply ({})", other.kind())),
+        Err(e) => ReloadOutcome::Refused(format!("{e:#}")),
+    }
+}
+
+/// The message after a write, and whether it is a failure (exit 1). The
+/// file is written in every case.
+pub fn reload_message(outcome: &ReloadOutcome) -> (String, bool) {
+    match outcome {
+        ReloadOutcome::NotRunning => (
+            "the daemon is not running; the change applies when it starts".to_string(),
+            false,
+        ),
+        ReloadOutcome::Reloaded {
+            applied,
+            restart_required,
+            warnings,
+        } => (
+            crate::config::format_reload(applied, restart_required, warnings),
+            false,
+        ),
+        ReloadOutcome::Refused(e) => (
+            format!("config.toml was written, but the daemon refused the reload: {e}"),
+            true,
+        ),
     }
 }
 
@@ -219,5 +400,32 @@ mod tests {
             text.ends_with("config.toml: 1 error(s), 1 warning(s)\n"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn reload_message_when_no_daemon_runs_is_not_a_failure() {
+        let (message, failed) = reload_message(&ReloadOutcome::NotRunning);
+        assert!(!failed);
+        assert!(message.contains("the daemon is not running"), "{message}");
+    }
+
+    #[test]
+    fn reload_message_prints_the_daemons_report() {
+        let (message, failed) = reload_message(&ReloadOutcome::Reloaded {
+            applied: vec!["webhook.dedup_window".to_string()],
+            restart_required: vec!["webhook.port".to_string()],
+            warnings: Vec::new(),
+        });
+        assert!(!failed);
+        assert!(message.contains("webhook.dedup_window"), "{message}");
+        assert!(message.contains("webhook.port"), "{message}");
+    }
+
+    #[test]
+    fn reload_message_for_a_refused_reload_is_a_failure_naming_the_write() {
+        let (message, failed) = reload_message(&ReloadOutcome::Refused("bad secret".to_string()));
+        assert!(failed);
+        assert!(message.contains("config.toml was written"), "{message}");
+        assert!(message.contains("bad secret"), "{message}");
     }
 }

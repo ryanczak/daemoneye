@@ -509,7 +509,7 @@ async fn dispatch_subcommand_group(command: Commands) -> anyhow::Result<()> {
         Commands::Mcp { cmd } => match cmd {
             McpCommands::List => cli::run_mcp_list().await?,
         },
-        Commands::Config { cmd } => cli::run_config(cmd)?,
+        Commands::Config { cmd } => cli::run_config(cmd).await?,
         Commands::InstallSudoers { script_name } => scripts::install_sudoers(&script_name)?,
         Commands::Session { cmd } => match cmd {
             SessionCommands::Import {

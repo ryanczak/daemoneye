@@ -230,3 +230,103 @@ fn config_explain_names_the_keys_that_depend_on_one() {
     assert!(ok, "{text}");
     assert!(text.contains("depended on by: webhook.secret"), "{text}");
 }
+
+/// A `HOME` seeded by one run, so the starter config (with its `#:schema`
+/// line and comments) exists; its path.
+fn seeded_home() -> (TestHome, std::path::PathBuf) {
+    let home = TestHome::new();
+    let (ok, text) = stdout_of(&home, &["config", "schema"]);
+    assert!(ok, "{text}");
+    let path = home.0.path().join(".daemoneye/etc/config.toml");
+    (home, path)
+}
+
+#[test]
+fn config_set_writes_keeps_comments_and_reports_no_daemon() {
+    let (home, path) = seeded_home();
+    let before = std::fs::read_to_string(&path).expect("starter config");
+    let comments: Vec<&str> = before.lines().filter(|l| l.starts_with('#')).collect();
+    assert!(!comments.is_empty(), "the starter has comments");
+    let (ok, text) = stdout_of(&home, &["config", "set", "webhook.port", "9501"]);
+    assert!(ok, "{text}");
+    assert!(text.contains("+port = 9501"), "the diff: {text}");
+    assert!(text.contains("the daemon is not running"), "{text}");
+    let after = std::fs::read_to_string(&path).expect("config");
+    for comment in comments {
+        assert!(after.contains(comment), "lost `{comment}`: {after}");
+    }
+    assert!(
+        after.starts_with("#:schema ./config.schema.json"),
+        "{after}"
+    );
+    let (ok, value) = stdout_of(&home, &["config", "get", "webhook.port"]);
+    assert!(ok, "{value}");
+    assert_eq!(value.trim(), "9501");
+}
+
+#[test]
+fn config_set_of_a_bad_value_is_refused_and_writes_nothing() {
+    let (home, path) = seeded_home();
+    let before = std::fs::read(&path).expect("config");
+    let (ok, text) = stdout_of(&home, &["config", "set", "webhook.port", "notaport"]);
+    assert!(!ok, "{text}");
+    assert!(text.contains("webhook.port"), "{text}");
+    assert_eq!(
+        std::fs::read(&path).expect("config"),
+        before,
+        "byte-identical"
+    );
+}
+
+#[test]
+fn config_set_refuses_a_literal_secret_and_never_echoes_it() {
+    let (home, path) = seeded_home();
+    let (ok, text) = stdout_of(
+        &home,
+        &[
+            "config",
+            "set",
+            "models.default.api_key",
+            "sk-cli-literal-XYZ",
+        ],
+    );
+    assert!(!ok, "{text}");
+    assert!(!text.contains("sk-cli-literal-XYZ"), "{text}");
+    let file = std::fs::read_to_string(&path).expect("config");
+    assert!(!file.contains("sk-cli-literal-XYZ"), "{file}");
+    let (ok, text) = stdout_of(
+        &home,
+        &[
+            "config",
+            "set",
+            "models.default.api_key",
+            "{ env = \"ANTHROPIC_API_KEY\" }",
+        ],
+    );
+    assert!(ok, "{text}");
+    let (ok, value) = stdout_of(&home, &["config", "get", "models.default.api_key"]);
+    assert!(ok, "{value}");
+    assert_eq!(value.trim(), "{ env = \"ANTHROPIC_API_KEY\" }");
+}
+
+#[test]
+fn config_unset_removes_a_key_once() {
+    let (home, _path) = seeded_home();
+    let (ok, text) = stdout_of(&home, &["config", "set", "webhook.port", "9501"]);
+    assert!(ok, "{text}");
+    let (ok, text) = stdout_of(&home, &["config", "unset", "webhook.port"]);
+    assert!(ok, "{text}");
+    let (ok, text) = stdout_of(&home, &["config", "unset", "webhook.port"]);
+    assert!(!ok, "a second unset has nothing to remove: {text}");
+    assert!(text.contains("not set"), "{text}");
+}
+
+#[test]
+fn config_get_refuses_a_table_and_an_unknown_key() {
+    let (home, _path) = seeded_home();
+    let (ok, text) = stdout_of(&home, &["config", "get", "webhook"]);
+    assert!(!ok, "{text}");
+    assert!(text.contains("config show webhook"), "{text}");
+    let (ok, text) = stdout_of(&home, &["config", "get", "no.such.key"]);
+    assert!(!ok, "{text}");
+}

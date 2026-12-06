@@ -1,7 +1,7 @@
 # Phase 08b2 — config-cli-edit: `daemoneye config get`, `set` and `unset`
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-06
 **Depends on:** 08b1 (done)
 **Estimated diff:** about +400 lines
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-06 — drafted (todo).
+- 2026-12-06 — todo → done (hard_fail: NoProgressStall after 60 read-only turns with no edit; architect takeover).
 
 ## Goal
 
@@ -186,3 +187,46 @@ You have up to 1200 turns; use them efficiently. Read the scoping
 hints first and widen only if you must, logging why.
 
 ## Update Log
+
+### Update — 2026-12-06 (escalation)
+
+**Lever:** session takeover (assist 1 of 3). The run ended `hard_fail`
+(`NoProgressStall`, 60 consecutive read-only turns) with no edit and no
+status flip. The architect implemented the phase directly.
+
+### Update — 2026-12-06 (review: takeover, done)
+
+- **`run_config` is `async`.** The `src/main.rs` arm gains `.await`;
+  that is the only `main.rs` change, and the file is still 795 lines.
+- **`config get KEY`:**
+  - Reads the effective config through `effective_config_or_exit`,
+    which is now shared with `show`.
+  - A leaf with one line prints its value alone.
+  - An unset leaf prints `KEY: not set` to stderr and exits 1.
+  - A table, which `explain` reports by its non-empty `keys`, exits 1
+    naming `config show KEY`.
+- **`config set KEY VALUE` / `config unset KEY`** go through
+  `run_config_edit`:
+  1. `plan_edit`, where `Invalid` or `Refused` exits 1 and leaves the
+     file unchanged;
+  2. `nothing changed` on an empty diff;
+  3. the masked diff, the warnings and the `takes effect:` line;
+  4. `write_config_atomically`;
+  5. `reload_running_daemon`. It uses `daemon_liveness` only to choose
+     the not-running message; otherwise it sends `Request::Reload`.
+  - `reload_message` is the pure renderer of the three outcomes.
+- **Evidence:**
+  1. `cargo test --lib -- config_cmd::` gave `test result: ok. 7 passed; 0 failed`,
+     including the 3 new reload-outcome tests.
+  2. `cargo test --test config_cli` gave `test result: ok. 16 passed; 0 failed`,
+     with the five new set/unset/get tests covering every criterion-2
+     case.
+  3. The real-HOME `find -newer` marker check printed nothing.
+  4. The preservation diff-stat (Cargo, allowlists, README.md,
+     CLAUDE.md, `src/config`) printed nothing. The `src/main.rs` diff
+     is the one `.await` line, and `wc -l` gives 795.
+  5. Gates:
+     - `cargo fmt --all -- --check` is clean;
+     - clippy with `-D warnings` is clean;
+     - `cargo test` exits 0, with 16 `test result: ok` and no `FAILED`.
+  6. `pgrep -af '^/home/matt/src/daemoneye/target'` printed nothing.

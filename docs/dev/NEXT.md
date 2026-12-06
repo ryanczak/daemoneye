@@ -10,10 +10,7 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 08b2, config-cli-edit
-([`phase-08b2-config-cli-edit.md`](milestones/M46-config/phase-08b2-config-cli-edit.md)),
-todo: `daemoneye config get/set/unset` over the 08b1 edit core, then
-a reload of a running daemon.
+**Active phase:** 08c, config-ai-tools, not yet drafted.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -21,6 +18,10 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+Phase 08b2, config-cli-edit, is done (hard_fail on a read-only stall
+with no edit, architect takeover): `daemoneye config get/set/unset`
+over the edit core, then a reload of a running daemon (or a note that
+none is running).
 Phase 08b1, config-edit-core, is done (bounced on a dotted-name secret
 bug and five smaller items, and the architect took the bounce over):
 `config::edit::{plan_edit, write_config_atomically}` — the `toml_edit`
