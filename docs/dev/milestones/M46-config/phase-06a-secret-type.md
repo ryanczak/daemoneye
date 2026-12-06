@@ -1,7 +1,7 @@
 # Phase 06a — secret-type: `Secret` for `models.<n>.api_key` and `webhook.secret`
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-05
 **Depends on:** 05b (done)
 **Estimated diff:** about +400 / −60 lines
@@ -290,3 +290,139 @@ Work has begun. Numbered task list:
 (new integration test driving the real `check_file`). Both are on the
 compiler's named-list for the type change; the last is the E2E harness.
 
+### Update — 2026-12-06 00:15 (complete, server-authored)
+
+**Summary:** Phase 06a is complete and committed (`feat: add Secret config value type…`, 14 files, +680/−40). `src/config/secret.rs` adds the `Secret` enum — literal, `{ env = "NAME" }` (read at use), `{ file = "PATH" }` (read at load, `~/`-expanded, trailing whitespace trimmed) — with a hand-written visitor that rejects empty/unknown/ambiguous tables, `expose()` as the only value outlet, a value-free `Debug` (`Secret(literal)`/`Secret(env NAME)`/`Secret(file PATH)`), and round-tripping `Serialize` for `env`/`file` while literals serialize as a 16-hex-digit per-process-keyed digest. Both keys moved to `Option<Secret>` via an `empty_literal_is_absent` deserializer (`api_key = ""` still means absent); every reader (reload webhook rules, webhook server auth/bind validation, startup no-auth log, doctor, tests) now works on the exposed value. `Config::check_file` emits one `Warning` per literal secret when the file's mode has group/other bits, with the walk in `secret.rs`.
+
+**Notes for review**
+
+- **End-to-end verification passed with positive controls** (transcript quoted in the phase's `(evidence)` entry): a real-daemon reload applies `api_key = { file = "~/key.txt" }` live, refuses an unknown key, and greps zero secret values from the daemon log; `tests/secret_file_warning.rs` drives production `Config::check_file` on a real config.toml — warns at `0o644`, silent at `0o600`. All four gates green; `cargo test --lib -- config_secret_` = 7 passed; both pinned greps empty; no allowlist/manifest/doc changes.
+- **Observation, not a deviation:** `main()`'s pre-existing `ensure_dirs()` lockdown re-chmods `config.toml` to `0o600` before any CLI command's `check_file`, so the new warning is only observable through `check_file` itself (the pinned surface) in production — noted in the evidence entry in case the PE wants lockdown ordering revisited in a later phase.
+- Files outside the closed list, all compiler-named for the type change: `src/cost.rs` and `tests/isolation.rs` test fixtures, plus the new `tests/secret_file_warning.rs` E2E harness.
+- Phase doc and milestone README status remain `in-progress`; no `(complete)` entry was written — the server owns the completion tail.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+test echo_round_trips_text ... ok
+test a_tool_error_is_is_error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.04s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-2fc6d99e43d026cd)
+kill: (3238766): No such process
+kill: (-3239455): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-f7df448ec5be2dc6)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae3420df32c2dad7)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-1a60ca35ee33184d)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-f77ef73801891215)
+     Running tests/integration.rs (target/debug/deps/integration-9bb7c5d8ae49972a)
+     Running tests/isolation.rs (target/debug/deps/isolation-5ef9c537eec359c4)
+     Running tests/layering.rs (target/debug/deps/layering-068b7d52ff61a0f5)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-704910859f040052)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-7db9902b11d0b9cc)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-0abb39406599f01e)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-936c335a43eb17b7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-171bee54eb17062c)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-129cdb9bec37cb5d)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M46-config/README.md` — +1 -1
+- `docs/dev/milestones/M46-config/phase-06a-secret-type.md` — +67 -1
+- `src/config/handle.rs` — +9 -5
+- `src/config/load.rs` — +35 -1
+- `src/config/mod.rs` — +2 -0
+- `src/config/models.rs` — +11 -11
+- `src/config/secret.rs` — +470 -0
+- `src/config/tests.rs` — +2 -2
+- `src/config/types.rs` — +9 -9
+- `src/cost.rs` — +1 -1
+- `src/daemon/startup_tasks.rs` — +9 -2
+- `src/daemon/webhook/server.rs` — +21 -5
+- `tests/isolation.rs` — +2 -2
+- `tests/secret_file_warning.rs` — +41 -0
+
+**Commit:** 098b6b1d9382164a282fd3345b6fee50549fd343
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
