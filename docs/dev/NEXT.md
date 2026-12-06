@@ -10,7 +10,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 07b2, config-starter-schema, not yet drafted. It
+**Active phase:** 07b2, config-starter-schema
+([`phase-07b2-config-starter-schema.md`](milestones/M46-config/phase-07b2-config-starter-schema.md)),
+todo. It
 writes `etc/config.schema.json`, puts the `#:schema` line on the starter
 config and shrinks `assets/etc/config.toml` to a `[models.default]`
 block, replacing doc_truth's `seeded_config_template_*` rules.
