@@ -10,10 +10,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 06a, secret-type
-([`phase-06a-secret-type.md`](milestones/M46-config/phase-06a-secret-type.md)),
-todo. It adds the `Secret` value type and moves `api_key` and
-`webhook.secret` onto it. 06b moves the MCP headers and bearer token.
+**Active phase:** 06b, mcp-secrets
+([`phase-06b-mcp-secrets.md`](milestones/M46-config/phase-06b-mcp-secrets.md)),
+todo. It moves the MCP http headers and bearer token onto `Secret`, and
+removes `bearer_token_env`.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -21,6 +21,10 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+Phase 06a, secret-type, is done (approved first try): `Secret` (a
+literal, `{ env }` or `{ file }`; never printed) for `api_key` and
+`webhook.secret`, with a warning for a literal in a readable file
+([`phase-06a-secret-type.md`](milestones/M46-config/phase-06a-secret-type.md)).
 Phase 05b, workspace-check, is done (GLM stalled read-only and the
 architect took it over): `check_workspace` reports dangling agent,
 runbook and prompt references and unused profiles at start, in the
