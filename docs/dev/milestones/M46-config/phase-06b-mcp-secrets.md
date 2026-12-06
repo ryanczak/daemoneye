@@ -1,7 +1,7 @@
 # Phase 06b — mcp-secrets: `Secret` for the MCP http headers and bearer token
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-05
 **Depends on:** 06a (done)
 **Estimated diff:** about +250 / −80 lines
@@ -382,3 +382,139 @@ required it because `check_config_text`/`parse_config_text` are the
 production path that produces the removal diagnostic and `tests.rs` is
 `src/config/`'s test module), plus this doc and the milestone README's
 status row.
+
+### Update — 2026-12-06 01:23 (complete, server-authored)
+
+**Summary:** Phase 06b is complete. `HttpServer.headers` is now `BTreeMap<String, Secret>` and `bearer_token: Option<Secret>` (via `empty_literal_is_absent`, `skip_serializing_if`) replaces the removed `bearer_token_env`; `Secret` gained `env()` and `env_name()`; `literal_key_paths` lists literal headers at `mcp.servers.<n>.http.headers.<H>` and a literal bearer token, sorted; the transport reads every value through `expose()` with errors naming the header or variable, never a value; the in-transport `bearer_token_env` is refused with one `Error` at its path naming `bearer_token = { env = "TOK" }`, and the entry-level `REMOVED_ENTRY_KEYS` message names the new form; doctor takes the variable from `env_name()` (one changed line; the field keeps its name). All five `mcp_secret_` tests pass, and no existing test was deleted or weakened.
+
+**End-to-end verification:** all four gates pass on the final tree (`fmt --check` clean, `build` 0 warnings, `clippy -D warnings` clean, `cargo test` green: lib 3607, `mcp_client` 29 including all four bearer tests); `cargo test --lib -- mcp_secret_` runs exactly 5 and passes; the required greps print as specified (`bearer_token_env` zero lines in the four scoped paths, no `BTreeMap<String, String>` headers, empty diff-stat on protected files, no stray daemons).
+
+**Notes for review:**
+- `mcp_shape_serializes_as_it_parses` builds its http entry with an `{ env = … }` header instead of a literal: a serialized literal is a per-process digest (`<secret:…>`) that does not re-parse equal, so the round-trip criterion can only hold for the env forms the spec explicitly names. `mcp_secret_values_never_print` covers the literal case.
+- `validate_mcp_reports_transport_exclusive_and_empty_fields` lost its `emptybearer` case (the key no longer parses; `Secret` refuses `{ env = "" }` at parse) — the remaining `env_passthrough` assertion is unchanged.
+- One file beyond the closed list: `src/config/tests.rs`, which holds the `mcp_secret_bearer_token_env_is_removed` test (it drives the production `check_config_text`/`parse_config_text` path); named in the Update Log as required.
+- Phase status and the README row are left at `in-progress`; no completion entry was written — the server authors both.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.17.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.66s
+
+
+LINT
+    Checking daemoneye v2.17.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 17.39s
+
+
+TEST
+error_not_a_failure ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.07s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.17.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.85s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-2fc6d99e43d026cd)
+kill: (3362926): No such process
+kill: (-3363650): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-f7df448ec5be2dc6)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae3420df32c2dad7)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-1a60ca35ee33184d)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-f77ef73801891215)
+     Running tests/integration.rs (target/debug/deps/integration-9bb7c5d8ae49972a)
+     Running tests/isolation.rs (target/debug/deps/isolation-5ef9c537eec359c4)
+     Running tests/layering.rs (target/debug/deps/layering-068b7d52ff61a0f5)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-704910859f040052)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-7db9902b11d0b9cc)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-0abb39406599f01e)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-936c335a43eb17b7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-171bee54eb17062c)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-129cdb9bec37cb5d)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `assets/etc/config.toml` — +1 -1
+- `docs/dev/milestones/M46-config/README.md` — +1 -1
+- `docs/dev/milestones/M46-config/phase-06b-mcp-secrets.md` — +188 -1
+- `src/cli/doctor.rs` — +8 -3
+- `src/config/key_changes.rs` — +24 -1
+- `src/config/mcp.rs` — +112 -29
+- `src/config/secret.rs` — +88 -3
+- `src/config/tests.rs` — +47 -0
+- `src/mcp/http.rs` — +69 -15
+- `tests/mcp_client.rs` — +1 -1
+
+**Commit:** 7ef02371d9a4a6bcb7f357d7ea95ff214e3923b9
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).

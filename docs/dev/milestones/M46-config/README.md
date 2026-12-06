@@ -136,7 +136,7 @@ Drafted on demand. The plan is design doc § 5.
 | 05a | agent-sandbox-reference ([phase-05a-agent-sandbox-reference.md](phase-05a-agent-sandbox-reference.md)) | done |
 | 05b | workspace-check ([phase-05b-workspace-check.md](phase-05b-workspace-check.md)) | done |
 | 06a | secret-type ([phase-06a-secret-type.md](phase-06a-secret-type.md)) | done |
-| 06b | mcp-secrets ([phase-06b-mcp-secrets.md](phase-06b-mcp-secrets.md)) | in-progress |
+| 06b | mcp-secrets ([phase-06b-mcp-secrets.md](phase-06b-mcp-secrets.md)) | review      |
 | 07a | config-schema | planned |
 | 07b | config-reference-gen | planned |
 | 08a | config-cli-read | planned |
