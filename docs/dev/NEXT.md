@@ -10,9 +10,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 07b, config-reference-gen, not yet drafted. It
-generates the config reference and `etc/config.schema.json` from the
-schema, adds the `#:schema` line and regenerates the starter config.
+**Active phase:** 07b1, config-reference-gen
+([`phase-07b1-config-reference-gen.md`](milestones/M46-config/phase-07b1-config-reference-gen.md)),
+todo. It generates `config-reference.md` from the schema and replaces
+doc_truth's hand-written reference rules with a regenerate-and-compare
+test. 07b2 then writes `etc/config.schema.json` and shrinks the starter
+config.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
