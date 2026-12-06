@@ -35,6 +35,11 @@ pub struct KeyDoc {
     /// The child keys of a section or table, in schema order; empty for a
     /// leaf.
     pub keys: Vec<String>,
+    /// The keys this key depends on, from its `x-depends-on` mark
+    /// (`<name>` for any map key).
+    pub depends_on: Vec<String>,
+    /// The keys whose `x-depends-on` names this key.
+    pub depended_on_by: Vec<String>,
 }
 
 impl fmt::Display for KeyDoc {
@@ -57,6 +62,12 @@ impl fmt::Display for KeyDoc {
             for line in self.description.lines() {
                 writeln!(f, "  {line}")?;
             }
+        }
+        if !self.depends_on.is_empty() {
+            writeln!(f, "  depends on: {}", self.depends_on.join(", "))?;
+        }
+        if !self.depended_on_by.is_empty() {
+            writeln!(f, "  depended on by: {}", self.depended_on_by.join(", "))?;
         }
         if !self.keys.is_empty() {
             writeln!(f, "  keys:")?;
@@ -81,6 +92,15 @@ enum Step {
 /// array index: `route`, `route[2]`. A name containing a dot (or quote
 /// characters) is TOML-quoted: `"web.01"`, `"x\"y"`. An empty key or an
 /// empty segment is refused.
+/// The key's segments as `(name, index)` pairs, parsed as `explain` parses
+/// them: `notifications.route[2].sink` → `route` with `Some(2)`.
+pub(crate) fn key_segments(key: &str) -> Result<Vec<(String, Option<usize>)>, String> {
+    Ok(parse_key(key.trim())?
+        .into_iter()
+        .map(|Step::Name(name, index)| (name, index))
+        .collect())
+}
+
 fn parse_key(key: &str) -> Result<Vec<Step>, String> {
     if key.is_empty() {
         return Err("no key given — name a config key, e.g. `webhook.port`".to_string());
@@ -185,7 +205,34 @@ pub fn explain(key: &str) -> Result<KeyDoc, String> {
     let steps = parse_key(trimmed)?;
     let root = config_schema();
     let mut used_types = std::collections::BTreeSet::new();
-    walk(root, root, &steps, "", trimmed, &mut used_types)
+    let mut doc = walk(root, root, &steps, "", trimmed, &mut used_types)?;
+    let names: Vec<&str> = steps
+        .iter()
+        .map(|Step::Name(name, _)| name.as_str())
+        .collect();
+    for (owner, target) in super::schema::dependency_edges() {
+        if pattern_matches(&owner, &names) {
+            doc.depends_on.push(target.clone());
+        }
+        if pattern_matches(&target, &names) {
+            doc.depended_on_by.push(owner);
+        }
+    }
+    doc.depends_on.dedup();
+    doc.depended_on_by.dedup();
+    Ok(doc)
+}
+
+/// Whether a dependency pattern (`sandbox.profile.<name>`) names the key
+/// whose segments are `names`: segment by segment, `<name>` matching any
+/// one. Indexes and quoting are already gone from `names`.
+fn pattern_matches(pattern: &str, names: &[&str]) -> bool {
+    let segments: Vec<&str> = pattern.split('.').collect();
+    segments.len() == names.len()
+        && segments
+            .iter()
+            .zip(names)
+            .all(|(seg, name)| *seg == "<name>" || seg == name)
 }
 
 /// Walk one step down. `node` is the current schema node; a step looks for
@@ -413,6 +460,8 @@ fn leaf_doc(
         secret,
         description,
         keys,
+        depends_on: Vec::new(),
+        depended_on_by: Vec::new(),
     }
 }
 
@@ -645,5 +694,61 @@ mod tests {
     fn an_index_on_a_table_is_refused() {
         let err = explain("webhook[2].port").expect_err("webhook is not an array");
         assert!(err.contains("not an array"), "{err}");
+    }
+
+    #[test]
+    fn dependency_edges_list_the_marked_keys() {
+        let owners: Vec<String> = crate::config::schema::dependency_edges()
+            .into_iter()
+            .map(|(owner, _)| owner)
+            .collect();
+        for owner in [
+            "webhook.secret",
+            "sandbox.script_profile",
+            "sandbox.profile",
+            "compaction.target_pct",
+            "notifications.route",
+        ] {
+            assert!(owners.iter().any(|o| o == owner), "{owner}: {owners:?}");
+        }
+    }
+
+    #[test]
+    fn every_dependency_edge_names_keys_explain_accepts() {
+        for (owner, target) in crate::config::schema::dependency_edges() {
+            for key in [&owner, &target] {
+                let concrete = key.replace("<name>", "x");
+                assert!(explain(&concrete).is_ok(), "{key} does not resolve");
+            }
+        }
+    }
+
+    #[test]
+    fn explain_reads_dependencies_both_ways() {
+        let secret = explain("webhook.secret").expect("secret");
+        assert!(
+            secret.depends_on.iter().any(|k| k == "webhook.bind_addr"),
+            "{secret}"
+        );
+        let bind = explain("webhook.bind_addr").expect("bind_addr");
+        assert!(
+            bind.depended_on_by.iter().any(|k| k == "webhook.secret"),
+            "{bind}"
+        );
+        assert!(
+            bind.to_string().contains("depended on by: webhook.secret"),
+            "{bind}"
+        );
+        let profile = explain("sandbox.profile.foo").expect("a profile");
+        assert!(
+            profile
+                .depended_on_by
+                .iter()
+                .any(|k| k == "sandbox.script_profile"),
+            "{profile}"
+        );
+        let port = explain("webhook.port").expect("port");
+        assert!(port.depends_on.is_empty() && port.depended_on_by.is_empty());
+        assert!(!port.to_string().contains("depend"), "{port}");
     }
 }

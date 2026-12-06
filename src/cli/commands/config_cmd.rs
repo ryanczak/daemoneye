@@ -1,8 +1,9 @@
 //! `daemoneye config` — the read-side configuration commands (M46 §3.5):
 //! `check` prints the config report plus the workspace check and exits 1 on
 //! any `Error`; `schema` prints the JSON Schema; `explain KEY` prints one
-//! key's documentation read from the schema. Read-only: nothing here writes
-//! or edits a file.
+//! key's documentation read from the schema; `show` prints the effective
+//! values, each marked `file` or `default`, secrets masked. Read-only:
+//! nothing here writes or edits a file.
 
 use std::path::PathBuf;
 use std::process;
@@ -31,6 +32,16 @@ pub enum ConfigCommands {
         /// `notifications.route[2].sink`, or a section like `models.default`
         key: String,
     },
+    /// Print the effective config values, each marked `file` or `default`;
+    /// secrets are masked. Without KEY, only what config.toml sets
+    Show {
+        /// Show only this key, or every key under this section, defaults
+        /// included
+        key: Option<String>,
+        /// Show every key, including those at their default
+        #[arg(long)]
+        defaults: bool,
+    },
 }
 
 /// `daemoneye config …` — dispatch the group's subcommands.
@@ -39,6 +50,7 @@ pub fn run_config(cmd: ConfigCommands) -> anyhow::Result<()> {
         ConfigCommands::Check { file } => run_config_check(file.as_deref()),
         ConfigCommands::Schema => run_config_schema(),
         ConfigCommands::Explain { key } => run_config_explain(&key),
+        ConfigCommands::Show { key, defaults } => run_config_show(key.as_deref(), defaults),
     }
 }
 
@@ -104,6 +116,39 @@ fn run_config_explain(key: &str) -> anyhow::Result<()> {
     match explain::explain(key) {
         Ok(doc) => {
             print!("{doc}");
+            Ok(())
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            process::exit(1);
+        }
+    }
+}
+
+fn run_config_show(key: Option<&str>, defaults: bool) -> anyhow::Result<()> {
+    let check = Config::check_file();
+    let errors: Vec<&Diagnostic> = check
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == crate::config::Severity::Error)
+        .collect();
+    let Some(cfg) = check.config.as_ref().filter(|_| errors.is_empty()) else {
+        for d in errors {
+            eprintln!("{d}");
+        }
+        eprintln!("run `daemoneye config check` for the full report");
+        process::exit(1);
+    };
+    let text = std::fs::read_to_string(crate::config::config_path()).unwrap_or_default();
+    match crate::config::show::show_lines(cfg, &text, key, defaults) {
+        Ok(lines) if lines.is_empty() && key.is_some() => {
+            println!("{}: not set", key.unwrap_or_default());
+            Ok(())
+        }
+        Ok(lines) => {
+            for line in lines {
+                println!("{line}");
+            }
             Ok(())
         }
         Err(message) => {

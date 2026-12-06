@@ -1,7 +1,7 @@
 # Phase 08a2 — config-show: `daemoneye config show` and explain's dependencies
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-06
 **Depends on:** 08a1 (done)
 **Estimated diff:** about +600 / −10 lines
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-06 — drafted (todo).
+- 2026-12-06 — todo → in-progress (executor started).
+- 2026-12-06 — in-progress → done (hard_fail: NoProgressStall after 71 turns with no edit; architect takeover).
 
 ## Goal
 
@@ -235,3 +237,59 @@ You have up to 1200 turns; use them efficiently. Read the scoping
 hints first and widen only if you must, logging why.
 
 ## Update Log
+
+### Update — 2026-12-06 (escalation)
+
+**Lever:** session takeover (assist 1 of 3). The run ended `hard_fail`
+(`NoProgressStall`, 60 consecutive read-only turns, 71 in all) with no
+source edit: only the status flips. The architect implemented the
+phase directly.
+
+### Update — 2026-12-06 (review: takeover, done)
+
+- **`x-depends-on`** on the five fields named in Required behaviour 2,
+  each with a reason clause in its doc comment. The reference was
+  re-blessed: three description cells changed.
+- **`schema::dependency_edges()`** walks the schema like
+  `walk_secrets`, reading the mark on the property node before
+  following its `$ref`. It uses `<name>` for a map key and adds no
+  segment for array items.
+- **`KeyDoc`** gains `depends_on` and `depended_on_by`.
+  - `explain()` fills them by matching the key's segments against each
+    edge, with `<name>` as a wildcard.
+  - `Display` prints a `depends on:` and a `depended on by:` line, only
+    when each is non-empty.
+- **`src/config/show.rs`:**
+  - `show_lines(cfg, file_text, key, defaults)` returns `ShowLine`s.
+  - Leaves are walked over the serialized effective config.
+  - A path counts as `file` when the file has it; only paths are
+    compared, never values.
+  - A secret path stops the walk. A string there prints `"<secret>"`;
+    a table prints inline.
+  - `KEY` is checked with `explain()`, then selects by segment; an
+    index-less array step selects every element.
+  - `explain.rs` gains `key_segments`, which parses `KEY` the way
+    `explain` does.
+- **`config show [KEY] [--defaults]`** in `config_cmd.rs`:
+  - a config with an `Error` prints the errors and the
+    `config check` hint, then exits 1;
+  - a known key with no value prints `<KEY>: not set`.
+- **Checked against the PE's real config (a copy, in a temp `HOME`):**
+  64 lines. `models.default.api_key` and `webhook.secret` print
+  `"<secret>"`, and neither literal value appears anywhere in the
+  output.
+- **Evidence:**
+  1. `cargo test --lib -- config::show:: config::explain:: config::schema:: config_cmd::`
+     gave `test result: ok. 38 passed; 0 failed`, including 7 `show`
+     tests and 3 dependency tests.
+  2. `cargo test --test config_cli` gave `test result: ok. 11 passed; 0 failed`.
+  3. `every_dependency_edge_names_keys_explain_accepts` passes.
+  4. The real-HOME `find -newer` marker check after `cargo test`
+     printed nothing.
+  5. The preservation diff-stat (Cargo, allowlists, README.md,
+     CLAUDE.md, `src/main.rs`) is empty.
+  6. Gates:
+     - `cargo fmt --all -- --check` is clean;
+     - clippy with `-D warnings` is clean;
+     - `cargo test` exits 0, with 16 `test result: ok` and no `FAILED`.
+  7. `pgrep -af '^/home/matt/src/daemoneye/target'` printed nothing.

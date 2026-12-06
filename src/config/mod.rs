@@ -20,6 +20,7 @@ pub mod schema;
 pub mod secret;
 mod seeds;
 mod shells;
+pub mod show;
 mod types;
 pub mod units;
 pub mod unknown_key;

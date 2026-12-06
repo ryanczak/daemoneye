@@ -142,7 +142,7 @@ Drafted on demand. The plan is design doc § 5.
 | 07b1 | config-reference-gen ([phase-07b1-config-reference-gen.md](phase-07b1-config-reference-gen.md)) | done |
 | 07b2 | config-starter-schema ([phase-07b2-config-starter-schema.md](phase-07b2-config-starter-schema.md)) | done |
 | 08a1 | config-cli-read ([phase-08a1-config-cli-read.md](phase-08a1-config-cli-read.md)) | done |
-| 08a2 | config-show ([phase-08a2-config-show.md](phase-08a2-config-show.md)) | todo |
+| 08a2 | config-show ([phase-08a2-config-show.md](phase-08a2-config-show.md)) | done |
 | 08b | config-cli-edit | planned |
 | 08c | config-ai-tools | planned |
 | 08d | config-ai-secrets | planned |

@@ -171,3 +171,62 @@ fn config_explain_prints_a_live_key_and_never_a_secret_value() {
     let printed = String::from_utf8_lossy(&out.stdout);
     assert!(printed.contains("live"), "{printed}");
 }
+
+/// A `HOME` whose `etc/config.toml` sets `webhook.port` and a literal api key.
+fn home_with_config() -> TestHome {
+    let home = TestHome::new();
+    let etc = home.0.path().join(".daemoneye/etc");
+    std::fs::create_dir_all(&etc).expect("etc dir");
+    std::fs::write(
+        etc.join("config.toml"),
+        "[models.default]\nprovider = \"anthropic\"\nmodel = \"claude-sonnet-4-6\"\n\
+         api_key = \"sk-test-literal-XYZ\"\n[webhook]\nport = 9500\n",
+    )
+    .expect("write config");
+    home
+}
+
+fn stdout_of(home: &TestHome, args: &[&str]) -> (bool, String) {
+    let out = home.command(args).output().expect("run");
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.success(), text)
+}
+
+#[test]
+fn config_show_prints_file_values_and_masks_secrets() {
+    let home = home_with_config();
+    let (ok, shown) = stdout_of(&home, &["config", "show"]);
+    assert!(ok, "{shown}");
+    assert!(shown.contains("webhook.port = 9500  # file"), "{shown}");
+    assert!(!shown.contains("# default"), "{shown}");
+    let (ok, all) = stdout_of(&home, &["config", "show", "--defaults"]);
+    assert!(ok, "{all}");
+    assert!(
+        all.lines()
+            .any(|l| l.starts_with("webhook.dedup_window = ") && l.ends_with("# default")),
+        "{all}"
+    );
+    for text in [&shown, &all] {
+        assert!(!text.contains("sk-test-literal-XYZ"), "{text}");
+        assert!(!text.contains("<secret:"), "{text}");
+    }
+    let (ok, key) = stdout_of(&home, &["config", "show", "models.default.api_key"]);
+    assert!(ok, "{key}");
+    assert!(key.contains("\"<secret>\""), "{key}");
+}
+
+#[test]
+fn config_show_refuses_an_unknown_key() {
+    let home = home_with_config();
+    let (ok, text) = stdout_of(&home, &["config", "show", "no.such.key"]);
+    assert!(!ok, "an unknown key exits 1: {text}");
+}
+
+#[test]
+fn config_explain_names_the_keys_that_depend_on_one() {
+    let home = TestHome::new();
+    let (ok, text) = stdout_of(&home, &["config", "explain", "webhook.bind_addr"]);
+    assert!(ok, "{text}");
+    assert!(text.contains("depended on by: webhook.secret"), "{text}");
+}

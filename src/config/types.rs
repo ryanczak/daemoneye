@@ -418,8 +418,10 @@ pub struct CompactionConfig {
     /// Build a digest and cut the working set at this %.
     #[serde(default = "default_compact_at_pct")]
     pub compact_at_pct: u32,
-    /// Post-compaction working-set target as % of the context window.
+    /// Post-compaction working-set target as % of the context window. It
+    /// must not be below `compact_at_pct`; a pair that is gets both reset.
     #[serde(default = "default_target_pct")]
+    #[schemars(extend("x-depends-on" = ["compaction.compact_at_pct"]))]
     pub target_pct: u32,
     /// Synchronous emergency compaction threshold (consumed in phase 08;
     /// parsed now so configs written today keep working).
@@ -591,8 +593,9 @@ pub struct NotificationsConfig {
     #[serde(default = "default_true")]
     pub default_routes: bool,
     /// User-configured routes, one `[[notifications.route]]` table each.
-    /// Additive to the built-in defaults.
+    /// Additive to the built-in defaults while `default_routes` is on.
     #[serde(default)]
+    #[schemars(extend("x-depends-on" = ["notifications.default_routes"]))]
     pub route: Vec<RouteConfig>,
 }
 
@@ -663,8 +666,10 @@ pub struct WebhookConfig {
     pub port: u16,
     /// Bearer token: a literal, `{ env = "NAME" }` or `{ file = "PATH" }`.
     /// Absent (or `""`) = no auth required. Live: a reload rotates it.
+    /// Needed when the listener is enabled on a non-loopback `bind_addr`.
     #[serde(default, deserialize_with = "super::secret::empty_literal_is_absent")]
     #[schemars(extend("x-reload" = "live"))]
+    #[schemars(extend("x-depends-on" = ["webhook.bind_addr", "webhook.enabled"]))]
     pub secret: Option<super::secret::Secret>,
     /// Run runbook-based AI analysis when a matching runbook is found.
     #[serde(default = "default_true")]

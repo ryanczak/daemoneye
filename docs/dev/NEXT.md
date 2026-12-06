@@ -10,10 +10,7 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 08a2, config-show
-([`phase-08a2-config-show.md`](milestones/M46-config/phase-08a2-config-show.md)),
-todo: `daemoneye config show [KEY] [--defaults]` and explain's
-`x-depends-on` dependency lines.
+**Active phase:** 08b, config-cli-edit, not yet drafted.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -21,6 +18,11 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+Phase 08a2, config-show, is done (hard_fail on a read-only stall with
+no edit, architect takeover): `daemoneye config show [KEY] [--defaults]`
+over `config::show::show_lines` (file/default marks, secrets masked),
+and `config explain`'s `depends on` / `depended on by` lines from the
+schema's `x-depends-on` marks (`schema::dependency_edges`).
 Phase 08a1, config-cli-read, is done (bounced on two `explain` walk
 bugs, and the architect took the bounce over): `daemoneye config check
 [--file F]` (the report plus the workspace check, exit 1 on an

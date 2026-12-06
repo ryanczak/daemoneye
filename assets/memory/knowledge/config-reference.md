@@ -102,7 +102,7 @@ is parsed now but consumed in phase 08 (async emergency compaction).
 | `compaction.emergency_pct` | integer ≥ 0 | `85` | reload | Synchronous emergency compaction threshold (consumed in phase 08; parsed now so configs written today keep working). |
 | `compaction.extract_memories` | boolean | `false` | reload | When true, each (interactive, async) epoch build asks the digest model to propose 0–3 durable facts, written to persistent memory (category "knowledge", source "compaction"). Off by default — one small-model call per epoch, and it writes to shared memory. |
 | `compaction.rollup_after` | integer ≥ 0 | `10` | reload | Number of uncovered epochs that triggers a chapter rollup. When the count of uncovered epochs exceeds this value, the oldest ROLLUP_FOLD (5) uncovered epochs are folded into one chapter record. Default: 10. |
-| `compaction.target_pct` | integer ≥ 0 | `40` | reload | Post-compaction working-set target as % of the context window. |
+| `compaction.target_pct` | integer ≥ 0 | `40` | reload | Post-compaction working-set target as % of the context window. It must not be below `compact_at_pct`; a pair that is gets both reset. |
 
 ## `[context]`
 
@@ -334,7 +334,7 @@ a refused set refuses the sandbox.
 | `sandbox.profile.<name>.secrets[].host` | array of string | `[]` | reload | A custom secret's bound hosts. Present iff the secret is custom. |
 | `sandbox.profile.<name>.secrets[].service` | string | none | reload | A service secret's name (`github`, `anthropic`, …). Present iff the secret is a service secret. |
 | `sandbox.profile.<name>.secrets[].source` | `SecretSource` | none | reload | Where the value comes from — exactly one of the three forms: `source = { from_env = "GH_TOKEN" }`, `source = { command = "/usr/bin/pass …" }` or `source = { ref = "op://…" }`. |
-| `sandbox.script_profile` | string | none | reload | The `[sandbox.profile.<name>]` a scheduled script job's sandbox is created from. Unset: the default (local, mountless) profile. A profile with a `cloud = { … }` table runs scheduled scripts in a cloud sandbox. Live: applies to the next sandbox created. |
+| `sandbox.script_profile` | string | none | reload | The `[sandbox.profile.<name>]` a scheduled script job's sandbox is created from. Unset: the default (local, mountless) profile. A profile with a `cloud = { … }` table runs scheduled scripts in a cloud sandbox. Live: applies to the next sandbox created. Used only while `enabled` is on. |
 
 ## `[sessions]`
 
@@ -379,7 +379,7 @@ Alertmanager, Grafana, or any generic JSON alerting tool.
 | `webhook.dedup_window` | `ConfigDuration` | `5m` | restart | Suppress duplicate alerts by fingerprint for this duration. Default: `"5m"`. |
 | `webhook.enabled` | boolean | `false` | restart | Whether the webhook endpoint is active. Disabled by default. |
 | `webhook.port` | integer 0–65535 | `9393` | restart | TCP port to listen on. Default 9393. |
-| `webhook.secret` | `Secret` | none | reload | Bearer token: a literal, `{ env = "NAME" }` or `{ file = "PATH" }`. Absent (or `""`) = no auth required. Live: a reload rotates it. |
+| `webhook.secret` | `Secret` | none | reload | Bearer token: a literal, `{ env = "NAME" }` or `{ file = "PATH" }`. Absent (or `""`) = no auth required. Live: a reload rotates it. Needed when the listener is enabled on a non-loopback `bind_addr`. |
 
 ## Value types
 

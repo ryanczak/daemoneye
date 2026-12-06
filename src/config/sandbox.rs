@@ -465,14 +465,18 @@ pub struct SandboxConfig {
     #[serde(default)]
     /// Profile definitions (`[sandbox.profile.<name>]`). Live: each applies
     /// to the next sandbox created; a running sandbox keeps its profile.
+    /// Used only while `enabled` is on.
     #[schemars(extend("x-reload" = "live"))]
+    #[schemars(extend("x-depends-on" = ["sandbox.enabled"]))]
     pub profile: std::collections::HashMap<String, SandboxProfile>,
     /// The `[sandbox.profile.<name>]` a scheduled script job's sandbox is
     /// created from. Unset: the default (local, mountless) profile. A
     /// profile with a `cloud = { … }` table runs scheduled scripts in a cloud
-    /// sandbox. Live: applies to the next sandbox created.
+    /// sandbox. Live: applies to the next sandbox created. Used only while
+    /// `enabled` is on.
     #[serde(default)]
     #[schemars(extend("x-reload" = "live"))]
+    #[schemars(extend("x-depends-on" = ["sandbox.profile.<name>", "sandbox.enabled"]))]
     pub script_profile: Option<String>,
 }
 

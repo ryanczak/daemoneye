@@ -351,6 +351,49 @@ fn walk_secrets(root: &Value, node: &Value, prefix: &str, out: &mut Vec<String>)
     }
 }
 
+/// Every `(owner, target)` pair the schema's `x-depends-on` marks declare:
+/// the owner is the marked key's dotted path and the target one of the
+/// keys it names, both with `<name>` for a map key and no array index;
+/// sorted and deduplicated. `config explain` reads it both ways (08a2).
+pub fn dependency_edges() -> Vec<(String, String)> {
+    let root = config_schema();
+    let mut out = Vec::new();
+    walk_dependencies(root, root, "", &mut out);
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn walk_dependencies(root: &Value, node: &Value, prefix: &str, out: &mut Vec<(String, String)>) {
+    // The mark sits on the property node, before any `$ref` is followed.
+    if let Some(targets) = node.get("x-depends-on").and_then(Value::as_array) {
+        for target in targets.iter().filter_map(Value::as_str) {
+            out.push((prefix.to_string(), target.to_string()));
+        }
+    }
+    let node = deref_schema(root, node);
+    if let Some(props) = node.get("properties").and_then(Value::as_object) {
+        for (key, child) in props {
+            walk_dependencies(root, child, &join_path(prefix, key), out);
+        }
+    }
+    if let Some(ap) = node.get("additionalProperties")
+        && ap.is_object()
+    {
+        walk_dependencies(root, ap, &join_path(prefix, "<name>"), out);
+    }
+    for combinator in ["anyOf", "oneOf", "allOf"] {
+        if let Some(branches) = node.get(combinator).and_then(Value::as_array) {
+            for branch in branches {
+                walk_dependencies(root, branch, prefix, out);
+            }
+        }
+    }
+    if let Some(items) = node.get("items") {
+        walk_dependencies(root, items, prefix, out);
+    }
+}
+
 fn join_path(prefix: &str, key: &str) -> String {
     if prefix.is_empty() {
         key.to_string()
