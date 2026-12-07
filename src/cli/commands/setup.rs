@@ -131,11 +131,11 @@ fn report_seeded_memories_and_agents(dir: &Path, overwrite_memory: bool) {
         }
     }
     println!();
-    println!("  To activate the example agents, uncomment the matching [models.*] stanzas");
-    println!(
-        "  in {}/etc/config.toml and fill in your API keys.",
-        dir.display()
-    );
+    println!("  The seeded agents name models that have no [models.*] entry yet; each of");
+    println!("  them runs on the default model until you add one. `daemoneye config check`");
+    println!("  names the agents concerned. Ask DaemonEye in `daemoneye chat` to add a");
+    println!("  model (it sets the key and reloads), or run");
+    println!("  `daemoneye config set models.<name>.provider …` yourself.");
     println!();
 }
 

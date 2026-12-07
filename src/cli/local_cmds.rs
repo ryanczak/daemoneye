@@ -51,7 +51,8 @@ pub fn run_prompts() -> Result<()> {
     }
     println!();
     println!(
-        "  Use \x1b[1m/prompt <name>\x1b[0m in chat to switch, or set \x1b[1mprompt = \"<name>\"\x1b[0m in config.toml."
+        "  Use \x1b[1m/prompt <name>\x1b[0m in chat to switch, or ask DaemonEye to set \
+         ai.prompt for you."
     );
     Ok(())
 }

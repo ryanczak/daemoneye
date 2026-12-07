@@ -43,7 +43,13 @@ pub(super) fn config_check(inputs: &DoctorInputs) -> Check {
         return Check::fail(
             "config",
             detail,
-            Some("fix config.toml in ~/.daemoneye/etc/".to_string()),
+            Some(
+                "each diagnostic above names the file it is in; ask DaemonEye in \
+                 `daemoneye chat` to fix it (config keys can also be set with \
+                 `daemoneye config set`), and `daemoneye config check` shows \
+                 each one with its file and line"
+                    .to_string(),
+            ),
         );
     }
     if !inputs.config_warnings.is_empty() {
@@ -56,7 +62,10 @@ pub(super) fn config_check(inputs: &DoctorInputs) -> Check {
                 if n == 1 { "" } else { "s" },
                 inputs.config_warnings.join("; ")
             ),
-            "fix config.toml in ~/.daemoneye/etc/",
+            "each diagnostic above names the file it is in; ask DaemonEye in \
+             `daemoneye chat` to fix it (config keys can also be set with \
+             `daemoneye config set`), and `daemoneye config check` shows \
+             each one with its file and line",
         );
     }
     Check::ok("config", "loaded")
@@ -115,10 +124,14 @@ mod tests {
             check.detail.contains("models.big: resolves no pricing"),
             "the detail names every warning: {check:?}"
         );
-        assert_eq!(
-            check.fix.as_deref(),
-            Some("fix config.toml in ~/.daemoneye/etc/"),
-            "the fix points at config.toml: {check:?}"
+        let fix = check.fix.as_deref().unwrap_or_default();
+        assert!(
+            fix.contains("chat"),
+            "the fix says to ask DaemonEye in chat: {check:?}"
+        );
+        assert!(
+            !fix.contains("config.toml"),
+            "the fix does not name a file to edit by hand: {check:?}"
         );
     }
 
@@ -148,10 +161,14 @@ mod tests {
             check.detail.ends_with("; 1 warning"),
             "the detail ends with the warning count: {check:?}"
         );
-        assert_eq!(
-            check.fix.as_deref(),
-            Some("fix config.toml in ~/.daemoneye/etc/"),
-            "the fix points at config.toml: {check:?}"
+        let fix = check.fix.as_deref().unwrap_or_default();
+        assert!(
+            fix.contains("chat"),
+            "the fix says to ask DaemonEye in chat: {check:?}"
+        );
+        assert!(
+            !fix.contains("fix config.toml"),
+            "the fix does not name a file to edit by hand: {check:?}"
         );
     }
 

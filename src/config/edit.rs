@@ -8,7 +8,11 @@ use similar::TextDiff;
 use super::diagnostic::{Diagnostic, Severity};
 use super::explain::{explain, key_segments};
 use super::load::check_config_text;
-use super::schema::{ReloadClass, reload_class, secret_paths};
+use super::schema::{ReloadClass, reload_class};
+use super::secret_mask::{mask_secrets, refuse_new_secret_literals};
+
+pub use super::secret_mask::masked_text;
+use super::show::render_name;
 
 /// One edit: set a key to a value, or unset a key. `key` is a config key in
 /// `explain`'s syntax (`webhook.port`, `hosts."web.01".ssh`,
@@ -243,20 +247,22 @@ fn set_value(
         let Some(index) = index else {
             return set_leaf(table, name, value, key_display);
         };
-        // `route[1] = …`: replace one element of an inline array.
-        let Some(array) = table
-            .get_mut(name)
-            .and_then(toml_edit::Item::as_value_mut)
-            .and_then(toml_edit::Value::as_array_mut)
-        else {
-            return Err(not_an_array_error(key_display));
+        // `route[N] = { … }`: replace one element, or append at the end.
+        let Some(item) = table.get_mut(name) else {
+            return create_indexed_value(table, name, index, value, key_display);
         };
-        let length = array.len();
-        let Some(element) = array.get_mut(index) else {
-            return Err(index_error(key_display, index, length));
-        };
-        replace_inline_value(element, value);
-        return Ok(());
+        match item {
+            toml_edit::Item::ArrayOfTables(array) => {
+                return whole_table_element(array, index, value, key_display);
+            }
+            toml_edit::Item::Value(v) => {
+                let Some(array) = v.as_array_mut() else {
+                    return Err(not_an_array_error(key_display));
+                };
+                return indexed_inline_element(array, index, value, key_display);
+            }
+            _ => return Err(not_an_array_error(key_display)),
+        }
     }
     let item = table.entry(name).or_insert_with(|| {
         let mut parent = toml_edit::Table::new();
@@ -264,6 +270,112 @@ fn set_value(
         toml_edit::Item::Table(parent)
     });
     step_into(item, segments, value, key_display)
+}
+
+/// `name[N]` where the file holds no `name` at all: index 0 creates the
+/// array — an array of tables for an inline-table value, an inline array
+/// otherwise. A higher index is refused.
+fn create_indexed_value(
+    table: &mut toml_edit::Table,
+    name: &str,
+    index: usize,
+    value: toml_edit::Value,
+    key_display: &str,
+) -> Result<(), EditError> {
+    if index != 0 {
+        return Err(index_error(key_display, index, 0));
+    }
+    if is_inline_table_value(&value) {
+        let mut array = toml_edit::ArrayOfTables::new();
+        array.push(inline_table_as_table(&value));
+        table.insert(name, toml_edit::Item::ArrayOfTables(array));
+    } else {
+        let mut array = toml_edit::Array::new();
+        array.push(value);
+        table.insert(name, toml_edit::value(array));
+    }
+    Ok(())
+}
+
+/// Replace element `index` of an array of tables with `value`'s keys, or
+/// append when `index` == the length. A replaced element keeps its position
+/// and the decor above its header; an appended one renders after the
+/// array's last element.
+fn whole_table_element(
+    array: &mut toml_edit::ArrayOfTables,
+    index: usize,
+    value: toml_edit::Value,
+    key_display: &str,
+) -> Result<(), EditError> {
+    let length = array.len();
+    if index > length {
+        return Err(index_error(key_display, index, length));
+    }
+    if !is_inline_table_value(&value) {
+        return Err(whole_element_not_a_table(key_display));
+    }
+    let new_table = inline_table_as_table(&value);
+    if index == length {
+        array.push(new_table);
+        return Ok(());
+    }
+    let Some(old) = array.get_mut(index) else {
+        return Err(index_error(key_display, index, length));
+    };
+    let decor = old.decor().clone();
+    let position = old.position();
+    *old = new_table;
+    *old.decor_mut() = decor;
+    if let Some(pos) = position {
+        old.set_position(Some(pos));
+    }
+    Ok(())
+}
+
+fn whole_element_not_a_table(key_display: &str) -> EditError {
+    EditError::Invalid(format!(
+        "`{key_display}` names one element of an array of tables, so its value is a \
+         table: write it inline as `{{ key = value, … }}`"
+    ))
+}
+
+/// Replace element `index` of an inline array, or append when `index` ==
+/// the length.
+fn indexed_inline_element(
+    array: &mut toml_edit::Array,
+    index: usize,
+    value: toml_edit::Value,
+    key_display: &str,
+) -> Result<(), EditError> {
+    let length = array.len();
+    if index > length {
+        return Err(index_error(key_display, index, length));
+    }
+    if index == length {
+        array.push(value);
+        return Ok(());
+    }
+    let Some(element) = array.get_mut(index) else {
+        return Err(index_error(key_display, index, length));
+    };
+    replace_inline_value(element, value);
+    Ok(())
+}
+
+/// Is `value` an inline table (`{ sink = "analyze" }`)?
+fn is_inline_table_value(value: &toml_edit::Value) -> bool {
+    matches!(value, toml_edit::Value::InlineTable(_))
+}
+
+/// An inline-table value as a standard `Table`, keeping its key values.
+fn inline_table_as_table(value: &toml_edit::Value) -> toml_edit::Table {
+    let mut table = toml_edit::Table::new();
+    if let toml_edit::Value::InlineTable(inline) = value {
+        for (key, item) in inline.iter() {
+            table.insert(key, toml_edit::Item::Value(item.clone()));
+        }
+    }
+    table
 }
 
 /// Step one level down from `item` with the rest of `segments`.
@@ -362,26 +474,44 @@ fn set_into_inline(
         return Ok(());
     }
     if let Some(index) = index {
-        let Some(array) = table.get_mut(name).and_then(|i| i.as_array_mut()) else {
-            return Err(not_an_array_error(key_display));
-        };
-        let Some(element) = array.get_mut(index) else {
-            return Err(index_error(key_display, index, array.len()));
-        };
-        let Some(element_table) = element.as_inline_table_mut() else {
-            return Err(EditError::Invalid(format!(
-                "`{key_display}[{index}]` is a value, not a table"
-            )));
-        };
-        return set_into_inline(element_table, &segments[1..], value, key_display);
+        let element = inline_element_of(table, name, index, key_display)?;
+        if let Some(element_table) = element.as_inline_table_mut() {
+            return set_into_inline(element_table, &segments[1..], value, key_display);
+        }
+        return Err(value_not_table_error(key_display, index));
     }
     let child = table.get_or_insert(name, toml_edit::InlineTable::new());
     let Some(child_table) = child.as_inline_table_mut() else {
-        return Err(EditError::Invalid(format!(
-            "`{key_display}` is a value, not a table"
-        )));
+        return Err(value_not_table_error(key_display, usize::MAX));
     };
     set_into_inline(child_table, &segments[1..], value, key_display)
+}
+
+/// `KEY` (or `KEY[i]`) names a value, not a table.
+fn value_not_table_error(key_display: &str, index: usize) -> EditError {
+    let subject = if index == usize::MAX {
+        key_display.to_string()
+    } else {
+        format!("{key_display}[{index}]")
+    };
+    EditError::Invalid(format!("`{subject}` is a value, not a table"))
+}
+
+/// Element `index` of the array at `name` of an inline table.
+fn inline_element_of<'a>(
+    table: &'a mut toml_edit::InlineTable,
+    name: &str,
+    index: usize,
+    key_display: &str,
+) -> Result<&'a mut toml_edit::Value, EditError> {
+    let Some(array) = table.get_mut(name).and_then(|i| i.as_array_mut()) else {
+        return Err(not_an_array_error(key_display));
+    };
+    let length = array.len();
+    let Some(element) = array.get_mut(index) else {
+        return Err(index_error(key_display, index, length));
+    };
+    Ok(element)
 }
 
 /// Replace a value inside an inline table's `Value` slot, keeping its
@@ -418,23 +548,27 @@ fn unset_value(
         let Some(item) = table.get_mut(name) else {
             return Err(not_set_error(key_display));
         };
-        return match item {
-            toml_edit::Item::ArrayOfTables(array) if index < array.len() => {
-                array.remove(index);
-                Ok(())
-            }
+        let length = match item {
+            toml_edit::Item::ArrayOfTables(array) => Some(array.len()),
+            toml_edit::Item::Value(toml_edit::Value::Array(array)) => Some(array.len()),
+            _ => None,
+        };
+        let Some(length) = length else {
+            return Err(not_an_array_error(key_display));
+        };
+        if index >= length {
+            return Err(index_error(key_display, index, length));
+        }
+        match item {
             toml_edit::Item::ArrayOfTables(array) => {
-                Err(index_error(key_display, index, array.len()))
-            }
-            toml_edit::Item::Value(toml_edit::Value::Array(array)) if index < array.len() => {
                 array.remove(index);
-                Ok(())
             }
             toml_edit::Item::Value(toml_edit::Value::Array(array)) => {
-                Err(index_error(key_display, index, array.len()))
+                array.remove(index);
             }
-            _ => Err(not_an_array_error(key_display)),
-        };
+            _ => {}
+        }
+        return Ok(());
     }
     let Some(item) = table.get_mut(name) else {
         return Err(not_set_error(key_display));
@@ -478,14 +612,11 @@ fn unset_into_inline(
             }
             return Ok(());
         };
-        let Some(array) = table.get_mut(name).and_then(|i| i.as_array_mut()) else {
-            return Err(not_an_array_error(key_display));
-        };
-        if index >= array.len() {
-            return Err(index_error(key_display, index, array.len()));
+        let element = inline_element_of(table, name, index, key_display)?;
+        if element.as_inline_table_mut().is_none() {
+            return Err(not_set_error(key_display));
         }
-        array.remove(index);
-        return Ok(());
+        return array_remove_at(table, name, index, key_display);
     }
     let Some(index) = index else {
         let Some(child) = table.get_mut(name) else {
@@ -496,16 +627,29 @@ fn unset_into_inline(
         };
         return unset_into_inline(child_table, &segments[1..], key_display);
     };
-    let Some(array) = table.get_mut(name).and_then(|i| i.as_array_mut()) else {
-        return Err(not_an_array_error(key_display));
-    };
-    let Some(element) = array.get_mut(index) else {
-        return Err(index_error(key_display, index, array.len()));
-    };
+    let element = inline_element_of(table, name, index, key_display)?;
     let Some(element_table) = element.as_inline_table_mut() else {
         return Err(not_set_error(key_display));
     };
     unset_into_inline(element_table, &segments[1..], key_display)
+}
+
+/// Remove element `index` of the array at `name`, in place.
+fn array_remove_at(
+    table: &mut toml_edit::InlineTable,
+    name: &str,
+    index: usize,
+    key_display: &str,
+) -> Result<(), EditError> {
+    let Some(array) = table.get_mut(name).and_then(|i| i.as_array_mut()) else {
+        return Err(not_an_array_error(key_display));
+    };
+    let length = array.len();
+    if index >= length {
+        return Err(index_error(key_display, index, length));
+    }
+    array.remove(index);
+    Ok(())
 }
 
 /// The first segment as `(name, index)`.
@@ -576,18 +720,6 @@ fn path_key_display(segments: &[(String, Option<usize>)]) -> String {
     out
 }
 
-fn render_name(name: &str) -> String {
-    let bare = !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    if bare {
-        name.to_string()
-    } else {
-        format!("{:?}", name)
-    }
-}
-
 /// The key as `schema::reload_class` reads it: the segment names only, no
 /// indexes and no quotes — the schema walk follows map keys, not elements.
 fn dotted_key(segments: &[(String, Option<usize>)]) -> String {
@@ -596,145 +728,6 @@ fn dotted_key(segments: &[(String, Option<usize>)]) -> String {
         .map(|(name, _)| name.as_str())
         .collect::<Vec<&str>>()
         .join(".")
-}
-
-/// The secret paths as segment lists, `*` matching any one segment (a map
-/// key or an array element) — the matching `show.rs` does.
-fn secret_patterns() -> Vec<Vec<String>> {
-    secret_paths()
-        .iter()
-        .map(|p| p.split('.').map(str::to_string).collect())
-        .collect()
-}
-
-/// One step of a path inside a parsed document: a table key, or an array
-/// element. Paths stay segment lists — a name may itself contain a `.`
-/// (`models."gpt-4.1"`), so they are never joined and split again.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum PathSeg {
-    Key(String),
-    Element(usize),
-}
-
-fn at_secret(path: &[PathSeg], patterns: &[Vec<String>]) -> bool {
-    patterns.iter().any(|pattern| {
-        pattern.len() == path.len()
-            && pattern.iter().zip(path).all(|(p, seg)| match seg {
-                PathSeg::Key(name) => p == "*" || p == name,
-                PathSeg::Element(_) => p == "*",
-            })
-    })
-}
-
-/// Call `f` on every string literal sitting at a secret path in `table`,
-/// with its path. Walks standard, inline and array-of-tables tables, and
-/// inline arrays.
-fn visit_secret_literals(
-    table: &mut dyn toml_edit::TableLike,
-    path: &mut Vec<PathSeg>,
-    patterns: &[Vec<String>],
-    f: &mut dyn FnMut(&[PathSeg], &mut toml_edit::Value),
-) {
-    let keys: Vec<String> = table.iter().map(|(k, _)| k.to_string()).collect();
-    for key in keys {
-        let Some(item) = table.get_mut(&key) else {
-            continue;
-        };
-        path.push(PathSeg::Key(key));
-        match item {
-            toml_edit::Item::Table(t) => visit_secret_literals(t, path, patterns, f),
-            toml_edit::Item::ArrayOfTables(array) => {
-                for (i, element) in array.iter_mut().enumerate() {
-                    path.push(PathSeg::Element(i));
-                    visit_secret_literals(element, path, patterns, f);
-                    path.pop();
-                }
-            }
-            toml_edit::Item::Value(value) => visit_value(value, path, patterns, f),
-            toml_edit::Item::None => {}
-        }
-        path.pop();
-    }
-}
-
-fn visit_value(
-    value: &mut toml_edit::Value,
-    path: &mut Vec<PathSeg>,
-    patterns: &[Vec<String>],
-    f: &mut dyn FnMut(&[PathSeg], &mut toml_edit::Value),
-) {
-    match value {
-        toml_edit::Value::String(_) if at_secret(path, patterns) => f(path, value),
-        toml_edit::Value::InlineTable(inline) => visit_secret_literals(inline, path, patterns, f),
-        toml_edit::Value::Array(array) => {
-            for (i, element) in array.iter_mut().enumerate() {
-                path.push(PathSeg::Element(i));
-                visit_value(element, path, patterns, f);
-                path.pop();
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Every secret literal in `text`, as `(path, value)`.
-fn secret_literals(text: &str, patterns: &[Vec<String>]) -> Vec<(Vec<PathSeg>, String)> {
-    let Ok(mut doc) = text.parse::<toml_edit::DocumentMut>() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    visit_secret_literals(
-        doc.as_table_mut(),
-        &mut Vec::new(),
-        patterns,
-        &mut |path, value| {
-            if let Some(text) = value.as_str() {
-                out.push((path.to_vec(), text.to_string()));
-            }
-        },
-    );
-    out
-}
-
-/// Refuse a candidate that holds a string literal at a secret path unless
-/// the current file holds the same literal at the same path. The `{ env }`
-/// and `{ file }` forms pass.
-fn refuse_new_secret_literals(current_text: &str, candidate: &str) -> Result<(), EditError> {
-    let patterns = secret_patterns();
-    let current = secret_literals(current_text, &patterns);
-    let new_literal = secret_literals(candidate, &patterns)
-        .into_iter()
-        .any(|literal| !current.contains(&literal));
-    if new_literal {
-        return Err(EditError::Invalid(
-            "a secret is never set as a literal: use `{ env = \"NAME\" }` or `{ file = \"PATH\" }`"
-                .to_string(),
-        ));
-    }
-    Ok(())
-}
-
-/// `text` as an approval panel may show it: every literal at a secret path
-/// masked as `"<secret>"`, then the masking filter over the whole text.
-pub fn masked_text(text: &str) -> String {
-    crate::ai::mask_sensitive(&mask_secrets(text))
-}
-
-/// Mask every string literal at a secret path in `text` with
-/// `"<secret>"`, by editing a parsed copy with `toml_edit`. The value's
-/// decor is kept, so a trailing comment still shows in the diff.
-fn mask_secrets(text: &str) -> String {
-    let patterns = secret_patterns();
-    let Ok(mut doc) = text.parse::<toml_edit::DocumentMut>() else {
-        return text.to_string();
-    };
-    visit_secret_literals(
-        doc.as_table_mut(),
-        &mut Vec::new(),
-        &patterns,
-        &mut |_, value| replace_inline_value(value, toml_edit::Value::from("<secret>")),
-    );
-    doc.to_string()
 }
 
 /// A unified diff of the two texts; empty when they are the same.

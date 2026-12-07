@@ -1458,7 +1458,10 @@ pub static TOOLS: &[ToolDef] = &[
                 name: "key",
                 ty: ParamTy::Str,
                 required: true,
-                description: "The dotted key, e.g. `webhook.port` or `hosts.web01.ssh`.",
+                description: "The dotted key, e.g. `webhook.port`, `hosts.web01.ssh` or \
+                      `notifications.route[2]` (the index equal to the array's length \
+                      appends one element; for a `[[table]]` array the value is an \
+                      inline table `{ key = value }`).",
             },
             ParamDef {
                 name: "value",

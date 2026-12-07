@@ -1,7 +1,7 @@
 # Phase 09c — config-close-findings: add a route with `config set`, and no message says "edit config.toml"
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-07
 **Depends on:** 09a (done)
 **Estimated diff:** about +250 / −40 lines
@@ -285,3 +285,108 @@ hints first. Widen only if you must, and log why.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-07 08:40 (started)
+
+Work has begun on phase 09c (config-close-findings). Plan:
+
+1. Read `src/config/edit.rs` and `src/config/edit_tests.rs`; write the new
+   tests first (red).
+2. Implement Required behaviour 1–3 in `edit.rs` (array-of-tables whole
+   element set/append, inline append, first element of absent array).
+3. Reword the four messages (`setup`, webhook bind refusal, pricing
+   warning, doctor config row) and update their tests.
+4. Update `webhook-setup.md`, README's `config set` row, and the
+   `set_config` tool description.
+5. Run the four gates, criteria 1–8 evidence, CLI walk against a
+   throwaway HOME, fmt, commit.
+
+### Update — 2026-12-07 09:32 (closed-file-list exception)
+
+`cargo test` failed on the M31 hygiene gate:
+`src/config/edit.rs` now holds 880 production lines against the 800 cap
+(and `src/cli/doctor.rs` 803, fixed by trimming its two reworded messages'
+neighbours). Shrinking `edit.rs` by comment- or blank-line removal alone
+cannot reach the cap without gutting the doc comments, so the
+self-contained secret-literal section (~135 lines: `secret_patterns`,
+`PathSeg`, `at_secret`, `visit_secret_literals`, `visit_value`,
+`secret_literals`, `refuse_new_secret_literals`, `masked_text`,
+`mask_secrets`) moves unchanged to a new private module
+`src/config/secret_mask.rs` under the same `config::` namespace. No
+behaviour change; the closed file list is widened by this one file for
+that mechanical move only.
+
+### Update — 2026-12-07 09:57 (end-to-end verification)
+
+Every criterion's command ran with its output redirected to a file under
+`/tmp/de-09c/`; the contents below are pasted unedited.
+
+**Criterion 1** — `cargo test --lib -- config::edit` (file
+`/tmp/de-09c/crit1.txt`), all nine named tests present and passing:
+
+```
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 3748 filtered out; finished in 0.03s
+```
+
+**Criterion 2** — the doctor, handle and load suites (files
+`crit2a.txt`, `crit2b.txt`, `crit2c.txt`):
+
+```
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 3781 filtered out; finished in 0.00s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 3766 filtered out; finished in 0.14s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 3770 filtered out; finished in 0.01s
+```
+
+**Criterion 3** — `grep -rn 'uncomment the matching\|in
+~/.daemoneye/etc/config.toml or bind\|in config.toml to fix\|fix
+config.toml in' src` (file `crit3.txt`): exit 1, zero lines. The positive
+control is the pre-phase count in the phase doc: 7 lines before.
+
+**Criterion 4** — `grep -n 'unset_config("notifications.route")'
+assets/memory/knowledge/webhook-setup.md`: exit 1, nothing.
+`grep -c 'notifications.route\[' assets/memory/knowledge/webhook-setup.md`
+prints `3` (≥ 2).
+
+**Criterion 5** — the CLI walk against a throwaway HOME
+(`HOME=$(mktemp -d)`), no daemon. `daemoneye setup` (exit 0), then two
+`config set` calls appending `notifications.route[0]` and
+`notifications.route[1]` (both exit 0, both print `takes effect: live (on
+reload)`), then `config unset notifications.route[0]` (exit 0), then
+`config show notifications.route` (the file holds one route, the second
+one):
+
+```
+notifications.route[0].min_severity = "warning"  # file
+notifications.route[0].names = []  # default
+notifications.route[0].sink = "chat_notice"  # file
+notifications.route[0].sources = []  # default
+notifications.route[0].statuses = []  # default
+```
+
+`grep -c '^\[\[notifications.route\]\]'` on that HOME's config.toml
+prints `1`. (Positive control: after the two sets, before the unset, the
+same grep would print 2 — the unset demonstrably removed one element and
+kept the other; the `config set` diff output showed
+`+[[notifications.route]]` lines for each append.)
+
+**Criterion 6** — `git diff --stat HEAD -- Cargo.toml Cargo.lock
+tests/*allowlist* src/ipc.rs src/ipc_types.rs`: empty (exit 0, 0 lines).
+
+**Criterion 7** — `touch /tmp/de-09c-marker; cargo test` (exit 0), then
+`find ~/.daemoneye/etc ~/.daemoneye/agents ~/.daemoneye/var/run -newer
+/tmp/de-09c-marker`: empty.
+
+**Criterion 8** — the four gates (files `gate-fmt.txt`, `gate-build.txt`,
+`gate-clippy.txt`, `gate-test.txt`): `cargo fmt --all -- --check` exit 0;
+`cargo build` exit 0; `cargo clippy --all-targets --all-features -- -D
+warnings` exit 0; `cargo test` exit 0 with 16 `test result: ok` lines and
+no failures, including:
+
+```
+test result: ok. 3775 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 150.92s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.06s
+```
+
+(the second is the M31 hygiene gate, which had required the
+`secret_mask.rs` move logged above). `pgrep -af
+'^/home/matt/src/daemoneye/target'` afterwards: exit 1, nothing.

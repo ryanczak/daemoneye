@@ -258,8 +258,9 @@ pub async fn bind(config: &Config) -> anyhow::Result<tokio::net::TcpListener> {
     validate_webhook_bind(&bind_ip, &secret).map_err(anyhow::Error::msg)?;
     if config.webhook.enabled && secret.trim().is_empty() {
         log::warn!(
-            "webhook listener on {bind_ip}:{port} requires NO auth — set webhook.secret \
-             in ~/.daemoneye/etc/config.toml to require a Bearer token"
+            "webhook listener on {bind_ip}:{port} requires NO auth — ask DaemonEye in \
+             `daemoneye chat` to set webhook.secret (it prompts privately), or run \
+             `daemoneye config set webhook.secret '{{ file = \"…\" }}'`"
         );
     }
     tokio::net::TcpListener::bind(std::net::SocketAddr::new(bind_ip, port))

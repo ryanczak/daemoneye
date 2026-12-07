@@ -27,7 +27,13 @@ min_severity = "info"
 names = ["HighDiskUsage"]
 ```
 
-Routes apply live: `set_config` reloads the daemon after each change. To add a route, `set_config("notifications.route", …)` with the whole list as an inline array, the existing routes included. When the file holds them as `[[notifications.route]]` tables, `unset_config("notifications.route")` first. To change one route, set its key (`notifications.route[1].min_severity`). See `config-reference` for the default routes and the filter keys.
+Routes apply live: `set_config` reloads the daemon after each change. To add
+a route, `set_config("notifications.route[N]", "{ sink = …, min_severity =
+… }")` where `N` is the number of routes already there (`explain_config_key`
+shows them; `N` equal to the number appends one). To change one route, set
+its key (`notifications.route[1].min_severity`). To remove one,
+`unset_config("notifications.route[i]")`. See `config-reference` for the
+default routes and the filter keys.
 
 ## Prometheus Alert Rule
 

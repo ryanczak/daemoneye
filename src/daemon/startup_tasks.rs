@@ -50,7 +50,9 @@ pub(super) async fn spawn_webhook_task(
         .is_empty()
     {
         log::warn!(
-            "Webhook listener enabled on port {} — no auth (set webhook.secret in config.toml to require a Bearer token)",
+            "Webhook listener enabled on port {} — no auth (ask DaemonEye in \
+             `daemoneye chat` to set webhook.secret, or run \
+             `daemoneye config set webhook.secret '{{ file = \"…\" }}'`)",
             startup_config.webhook.port
         );
     } else {

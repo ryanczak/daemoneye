@@ -69,9 +69,8 @@ impl Check {
     }
 }
 
-/// The facts every check reads, gathered once by [`gather`]. Plain data —
-/// booleans, strings, `Option`s — so `evaluate` stays pure and the tests can
-/// hand-build it.
+/// The facts every check reads, gathered once by [`gather`]. Plain data, so
+/// `evaluate` stays pure and the tests can hand-build it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DoctorInputs {
     /// Each `Error` diagnostic's `Display` text from the config report.
@@ -293,12 +292,14 @@ fn api_key_check(inputs: &DoctorInputs) -> Check {
     }
     let fix = if inputs.api_key_env_var.is_empty() {
         format!(
-            "set api_key in [models.default] in ~/.daemoneye/etc/config.toml (provider {})",
+            "ask DaemonEye in `daemoneye chat` to set models.default.api_key (it \
+             prompts privately), or run `daemoneye config set \
+             models.default.api_key '{{ file = \"…\" }}'` ({})",
             inputs.api_provider
         )
     } else {
         format!(
-            "export {}=<your-key> (or set api_key in [models.default])",
+            "export {}=<your-key> (or ask DaemonEye to set models.default.api_key)",
             inputs.api_key_env_var
         )
     };
@@ -439,9 +440,8 @@ fn hosts_check(inputs: &DoctorInputs) -> Check {
     }
 }
 
-/// One doctor row over the configured MCP servers (M44 04b). It reads the
-/// config, never the daemon, and it is never a `Fail`: a server that cannot
-/// come up says so in `daemoneye mcp list`, not here.
+/// One doctor row over the configured MCP servers (M44 04b): reads the
+/// config, never the daemon, and is never a `Fail`.
 fn mcp_check(inputs: &DoctorInputs) -> Check {
     if inputs.mcp_servers.is_empty() {
         return Check::ok("mcp", "none configured");
@@ -504,7 +504,8 @@ fn mcp_check(inputs: &DoctorInputs) -> Check {
         Check::warn(
             "mcp",
             format!("{count}; {}", warns.join("; ")),
-            "fix the [mcp.servers.*] entries in config.toml (see daemoneye mcp list)",
+            "ask DaemonEye in `daemoneye chat` to fix the [mcp.servers.*] entries \
+             (config keys can also be set with `daemoneye config set`)",
         )
     }
 }

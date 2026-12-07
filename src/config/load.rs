@@ -292,8 +292,10 @@ fn pricing_diagnostics(cfg: &Config, file: &str, text: &str) -> Vec<Diagnostic> 
             }
             let message = format!(
                 "[pricing] model '{name}' (provider='{}', model='{}') has no known pricing — \
-                 cost accounting will report $0 for this model. \
-                 Set input_cost_per_mtok / output_cost_per_mtok in config.toml to fix.",
+                 cost accounting will report $0 for this model. Set \
+                 models.{name}.input_cost_per_mtok / models.{name}.output_cost_per_mtok \
+                 to fix: ask DaemonEye in `daemoneye chat`, or run \
+                 `daemoneye config set models.{name}.input_cost_per_mtok 2.50`.",
                 entry.provider, entry.model
             );
             let mut diagnostic = Diagnostic::new(
@@ -665,10 +667,10 @@ mod check_tests {
             out.diagnostics
         );
         assert!(
-            warnings
-                .iter()
-                .any(|d| d.path.to_string() == "models.ghost"),
-            "the unknown-pricing warning names its model: {:?}",
+            warnings.iter().any(|d| d.path.to_string() == "models.ghost"
+                && d.message.contains("models.ghost.input_cost_per_mtok")
+                && d.message.contains("config set")),
+            "the unknown-pricing warning names its model and the fix: {:?}",
             warnings
         );
         assert!(

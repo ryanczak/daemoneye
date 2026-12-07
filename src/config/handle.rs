@@ -7,6 +7,8 @@ use std::sync::RwLock;
 
 /// Fail-closed guard for the webhook listener (H2). Returns `Err` when the
 /// configured bind would expose an unauthenticated webhook to the network.
+/// The message must read both at daemon start and at reload, so it names no
+/// start-specific action.
 pub(crate) fn validate_webhook_bind(
     bind_ip: &std::net::IpAddr,
     secret: &str,
@@ -14,13 +16,16 @@ pub(crate) fn validate_webhook_bind(
     // Every webhook post can launch an autonomous ghost shell that runs
     // arbitrary commands on this host. Exposing that to the network without
     // a bearer token is an unauthenticated remote-code-execution vector, so
-    // refuse to start rather than serve it.
+    // refuse rather than serve it.
     if !bind_ip.is_loopback() && secret.trim().is_empty() {
         return Err(format!(
-            "refusing to start webhook listener on {bind_ip}: exposing DaemonEye's \
+            "refusing the webhook listener on {bind_ip}: exposing DaemonEye's \
              webhook (which can launch ghost shells that run arbitrary commands) \
-             to the network without a bearer token is unsafe. Set webhook.secret \
-             in ~/.daemoneye/etc/config.toml or bind to 127.0.0.1."
+             to the network without a bearer token is unsafe. Either set \
+             webhook.secret — ask DaemonEye in `daemoneye chat` (it prompts \
+             privately), or run \
+             `daemoneye config set webhook.secret '{{ file = \"…\" }}'` — \
+             or set webhook.bind_addr to 127.0.0.1."
         ));
     }
     Ok(())

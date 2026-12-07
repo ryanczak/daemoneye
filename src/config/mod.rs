@@ -19,6 +19,7 @@ mod runtime_tree;
 mod sandbox;
 pub mod schema;
 pub mod secret;
+mod secret_mask;
 mod seeds;
 mod shells;
 pub mod show;
@@ -27,6 +28,7 @@ pub mod units;
 pub mod unknown_key;
 
 pub use diagnostic::{Diagnostic, KeyPath, Segment, Severity};
+pub use edit::masked_text;
 pub use handle::*;
 pub use kits::*;
 pub use lifecycle::*;

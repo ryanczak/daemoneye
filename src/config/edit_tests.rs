@@ -467,6 +467,226 @@ fn an_inline_array_element_is_set_and_unset_by_index() {
     assert!(reason.contains("holds 2"), "{reason}");
 }
 
+// ── Set: whole elements of an array of tables (M46 09c) ──────────────────
+
+fn routes_text() -> String {
+    format!(
+        "{BASE}# note\n[[notifications.route]]\nsink = \"history\"\n[[notifications.route]]\nsink = \"chat_notice\"\n[webhook]\nport = 9393\n"
+    )
+}
+
+#[test]
+fn an_array_of_tables_element_is_appended_after_the_last() {
+    let plan = ok(set(
+        &routes_text(),
+        "notifications.route[2]",
+        "{ sink = \"analyze\", min_severity = \"info\" }",
+    ));
+    let candidate = &plan.candidate;
+    let first = candidate
+        .find("[[notifications.route]]")
+        .unwrap_or_else(|| panic!("no route header: {candidate}"));
+    let second = candidate[first + 1..]
+        .find("[[notifications.route]]")
+        .map(|i| i + first + 1)
+        .unwrap_or_else(|| panic!("only one route header: {candidate}"));
+    let third = candidate[second + 1..]
+        .find("[[notifications.route]]")
+        .map(|i| i + second + 1)
+        .unwrap_or_else(|| panic!("only two route headers: {candidate}"));
+    let webhook = candidate
+        .find("[webhook]")
+        .expect("webhook stays after the routes");
+    assert!(
+        second < third && third < webhook,
+        "the new element comes after the last old one and before [webhook]: {candidate}"
+    );
+    assert!(
+        candidate[third..webhook].contains("sink = \"analyze\""),
+        "{candidate}"
+    );
+    assert!(
+        candidate.contains("# note\n[[notifications.route]]"),
+        "the note stays directly above the first header: {candidate}"
+    );
+    assert!(
+        candidate[second..third].contains("sink = \"chat_notice\""),
+        "the second route is untouched: {candidate}"
+    );
+    assert!(
+        matches!(plan.reload, super::ReloadClass::Live),
+        "the route's reload class is live: {:?}",
+        plan.reload
+    );
+}
+
+#[test]
+fn an_array_of_tables_element_is_replaced_in_place() {
+    let plan = ok(set(
+        &routes_text(),
+        "notifications.route[0]",
+        "{ sink = \"analyze\", min_severity = \"info\" }",
+    ));
+    let candidate = &plan.candidate;
+    let first = candidate
+        .find("[[notifications.route]]")
+        .expect("a route header stays");
+    let second = candidate[first + 1..]
+        .find("[[notifications.route]]")
+        .map(|i| i + first + 1)
+        .expect("both routes stay");
+    assert!(
+        candidate[first..second].contains("sink = \"analyze\""),
+        "the first element's keys are replaced: {candidate}"
+    );
+    assert!(
+        candidate[first..second].contains("min_severity = \"info\""),
+        "{candidate}"
+    );
+    assert!(
+        !candidate[first..second].contains("history"),
+        "the old keys are gone: {candidate}"
+    );
+    assert!(
+        candidate.contains("# note\n[[notifications.route]]"),
+        "the note stays above the replaced header: {candidate}"
+    );
+    assert!(
+        candidate[second..].contains("sink = \"chat_notice\""),
+        "the second route is unchanged: {candidate}"
+    );
+}
+
+#[test]
+fn a_whole_element_must_be_a_table() {
+    let reason = invalid(set(&routes_text(), "notifications.route[0]", "history"));
+    assert!(
+        reason.contains('{'),
+        "the reason shows the {{ key = value }} form: {reason}"
+    );
+}
+
+#[test]
+fn an_index_past_the_end_is_refused_for_a_new_element() {
+    let reason = invalid(set(
+        &routes_text(),
+        "notifications.route[3]",
+        "{ sink = \"analyze\" }",
+    ));
+    assert!(
+        reason.contains("holds 2"),
+        "the reason names the length: {reason}"
+    );
+}
+
+#[test]
+fn an_appended_route_is_checked() {
+    let reason = refused(set(
+        &routes_text(),
+        "notifications.route[2]",
+        "{ sink = \"nowhere\" }",
+    ));
+    assert!(
+        reason.contains("notifications.route[2]"),
+        "the refusal names the route's key path: {reason}"
+    );
+}
+
+#[test]
+fn an_inline_array_takes_an_appended_element() {
+    let text = format!("{BASE}[notifications]\nroute = [{{ sink = \"history\" }}]\n");
+    let plan = ok(set(
+        &text,
+        "notifications.route[1]",
+        "{ sink = \"analyze\" }",
+    ));
+    let candidate = &plan.candidate;
+    let route = candidate
+        .find("route = [")
+        .expect("the inline array stays inline");
+    let end = candidate[route..]
+        .find("]")
+        .map(|i| i + route)
+        .expect("the array closes");
+    let element = &candidate[route..=end];
+    assert!(
+        element.matches("sink").count() == 2,
+        "two elements, both inline: {candidate}"
+    );
+    assert!(element.contains("analyze"), "{candidate}");
+}
+
+#[test]
+fn the_first_route_creates_an_array_of_tables() {
+    let plan = ok(set(
+        BASE,
+        "notifications.route[0]",
+        "{ sink = \"analyze\", min_severity = \"info\" }",
+    ));
+    assert!(
+        plan.candidate.matches("[[notifications.route]]").count() == 1,
+        "one [[notifications.route]] header: {}",
+        plan.candidate
+    );
+    let reason = invalid(set(
+        BASE,
+        "notifications.route[1]",
+        "{ sink = \"analyze\" }",
+    ));
+    assert!(reason.contains("holds 0"), "{reason}");
+}
+
+#[test]
+fn an_unset_keeps_the_other_tables_and_their_comments() {
+    let text = format!(
+        "{BASE}[[notifications.route]]\nsink = \"history\"\n# keep\n[[notifications.route]]\nsink = \"chat_notice\"\n"
+    );
+    let plan = ok(unset(&text, "notifications.route[0]"));
+    let candidate = &plan.candidate;
+    assert!(
+        !candidate.contains("history"),
+        "the first route is gone: {candidate}"
+    );
+    assert!(
+        candidate.contains("# keep\n[[notifications.route]]"),
+        "the note stays directly above the kept header: {candidate}"
+    );
+    assert!(
+        candidate.contains("sink = \"chat_notice\""),
+        "the second route survives: {candidate}"
+    );
+    assert!(
+        candidate.matches("[[notifications.route]]").count() == 1,
+        "one route header remains: {candidate}"
+    );
+}
+
+#[test]
+fn an_array_of_tables_element_appends_at_depth() {
+    let text = format!(
+        "{BASE}[sandbox]\n\n[[sandbox.profile.default.secrets]]\n\
+         service = \"github\"\n\
+         source = {{ from_env = \"GH_TOKEN\" }}\n"
+    );
+    let plan = ok(set(
+        &text,
+        "sandbox.profile.default.secrets[1]",
+        "{ service = \"anthropic\", source = { from_env = \"ANTHROPIC_KEY\" } }",
+    ));
+    assert!(
+        plan.candidate
+            .matches("[[sandbox.profile.default.secrets]]")
+            .count()
+            == 2,
+        "two secrets tables: {}",
+        plan.candidate
+    );
+    assert!(
+        plan.candidate.contains("service = \"anthropic\""),
+        "{}",
+        plan.candidate
+    );
+}
 #[test]
 fn an_unreadable_file_is_not_read_as_empty() {
     use std::os::unix::fs::PermissionsExt;

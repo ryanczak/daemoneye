@@ -207,7 +207,7 @@ fn render_path(segs: &[Seg]) -> String {
     out
 }
 
-fn render_name(name: &str) -> String {
+pub(crate) fn render_name(name: &str) -> String {
     let bare = !name.is_empty()
         && name
             .chars()
