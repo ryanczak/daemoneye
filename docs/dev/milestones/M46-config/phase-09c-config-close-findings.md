@@ -1,7 +1,7 @@
 # Phase 09c — config-close-findings: add a route with `config set`, and no message says "edit config.toml"
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress (bounced 2026-12-07: [bug-09c-1](bugs/bug-09c-1.md))
 **Drafted:** 2026-12-07
 **Depends on:** 09a (done)
 **Estimated diff:** about +250 / −40 lines
@@ -14,6 +14,12 @@
   when routes exist", and the setup, webhook-bind, pricing and doctor
   messages must stop telling the user to edit config.toml. 09b (the live
   close) waits for this phase and reruns its install on the new build.
+- 2026-12-07 — bounced at review (in-progress):
+  [bug-09c-1](bugs/bug-09c-1.md). A list inside an inline table (the
+  proxy allow list) lost its unset and never got the append. Three
+  messages still say to edit config.toml. The converted tables have
+  trailing whitespace. Some out-of-list files have no logged reason.
+  Acceptance criteria 10–13 were added and criterion 5 was extended.
 
 ## Goal
 
@@ -230,9 +236,18 @@ any other file.
    `daemoneye config set` twice to append two routes
    (`notifications.route[0]`, then `notifications.route[1]`). Then do
    `daemoneye config unset notifications.route[0]` and
-   `daemoneye config get notifications.route`. The output shows one
+   `daemoneye config show notifications.route` (`config get` refuses a
+   table; corrected at review). The output shows one
    route left, the second one. `grep -c '^\[\[notifications.route\]\]'`
    on that HOME's config prints `1`. Never use the real HOME.
+   **Added at the bounce ([bug-09c-1](bugs/bug-09c-1.md)):** in the same
+   HOME, append `[sandbox.profile.web]` /
+   `network = { proxy = { allow = ["a.example", "b.example"] } }` to the
+   config, then run
+   `daemoneye config set 'sandbox.profile.web.network.proxy.allow[2]' '"c.example"'`
+   and then `daemoneye config unset 'sandbox.profile.web.network.proxy.allow[0]'`.
+   Both exit 0, and `grep allow` on that config shows
+   `["b.example", "c.example"]`. Today both exit 1.
 6. **Preservation:**
    `git diff --stat HEAD -- Cargo.toml Cargo.lock tests/*allowlist* src/ipc.rs src/ipc_types.rs`
    prints nothing.
@@ -246,6 +261,31 @@ any other file.
 9. **Mechanical evidence.** Every command above runs with its output
    redirected to a file, and you paste the file into the Update Log
    unedited, with whole `test result:` lines.
+10. **Bounce ([bug-09c-1](bugs/bug-09c-1.md)): a list inside an inline
+    table.** A new test,
+    `a_list_inside_an_inline_table_takes_an_append_and_an_unset`, passes.
+    It works on `[sandbox.profile.web]` /
+    `network = { proxy = { allow = ["a.example", "b.example"] } }`.
+    Setting `…allow[2]` to `"c.example"` is `ok`, and the candidate holds
+    the three hosts in order. Unsetting `…allow[0]` is `ok`, and the
+    candidate holds `b.example` but not `a.example`. Setting `…allow[3]`
+    is `Invalid`: the reason contains `holds 2` and does not contain
+    `[3][3]`. Today the append and the unset both fail.
+11. **Bounce: no trailing whitespace.**
+    `an_array_of_tables_element_is_appended_after_the_last` also asserts
+    `!candidate.lines().any(|l| l.ends_with(' '))`. Today it fails: the
+    converted table's last line ends in a space.
+12. **Bounce: the Goal's messages.**
+    `grep -rn 'edit this to configure\|to config\.toml"' src` prints
+    nothing. Today it prints 3 lines: `setup.rs:11`, `slash.rs:428` and
+    `session.rs:475`. Each new wording says to ask DaemonEye in chat or to
+    run `daemoneye config set`. The tool result in `session.rs` says to
+    call `set_config`. Each names the real key (`hosts.<name>.ssh`).
+13. **Bounce: out-of-list reasons.** The Update Log names each file outside
+    the closed list with its reason: `src/cli/doctor.rs` (the message
+    rewrites), `src/cli/local_cmds.rs`, `src/daemon/startup_tasks.rs`,
+    `src/daemon/webhook/server.rs`, `src/config/show.rs`,
+    `src/config/mod.rs`, and the three files from criterion 12.
 
 ## Test plan
 

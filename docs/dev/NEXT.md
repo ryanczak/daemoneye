@@ -11,7 +11,9 @@ M44 MCP client
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
 **Active phase:** 09c, config-close-findings
-(`docs/dev/milestones/M46-config/phase-09c-config-close-findings.md`), todo:
+(`docs/dev/milestones/M46-config/phase-09c-config-close-findings.md`), in-progress
+(bounced 2026-12-07,
+[bug-09c-1](milestones/M46-config/bugs/bug-09c-1.md)):
 `config set` appends or replaces one array-of-tables element (a route), and
 the setup, webhook-bind, pricing and doctor messages stop saying "edit
 config.toml". 09b (the live close) waits for it: steps 1–4 passed, and the
