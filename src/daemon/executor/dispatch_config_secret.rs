@@ -9,7 +9,7 @@
 use super::super::shell_exec::credential_round_trip;
 use super::*;
 use crate::config::secret_store::{
-    is_secret_key, read_literal, secret_file_name, typed_value, write_secret_file,
+    holds_reference, is_secret_key, read_literal, secret_file_name, store_secret_file, typed_value,
 };
 use crate::shell::PromptReply;
 use zeroize::Zeroizing;
@@ -76,28 +76,22 @@ where
         return result("cancelled — nothing was written".to_string());
     };
 
-    let dir = crate::config::secrets_dir();
-    let existed = dir.join(&name).exists();
-    let stored = match write_secret_file(&dir, &name, value.as_bytes()) {
+    let stored = match store_secret_file(&crate::config::secrets_dir(), &name, &value) {
         Ok(stored) => stored,
         Err(text) => return result(text),
     };
     drop(value);
-    let undo = || {
-        if !existed {
-            let _ = std::fs::remove_file(&stored);
-        }
-    };
-    // The file exists now: the strict check sees every other error.
+    // The file exists now: the strict check sees every other error. A
+    // refusal puts the secrets directory back as it was.
     let plan = match plan_or_refusal(&path, &current, &edit) {
         Ok(plan) => plan,
         Err(text) => {
-            undo();
+            stored.undo();
             return result(text);
         }
     };
     if !rotation && let Err(e) = write_config_atomically(&path, &current, &plan.candidate) {
-        undo();
+        stored.undo();
         return result(format!("Error: {e:#} — config.toml is unchanged."));
     }
     crate::daemon::utils::log_event(
@@ -117,30 +111,8 @@ where
 /// The literal `key` holds in `current`, or `None` when the key is unset,
 /// holds a reference, or is not a string. (The refusal for `move_literal`
 /// is decided in `set_config_secret`, before any prompt.)
-fn move_literal_value(key: &str, current: &str) -> Option<Zeroizing<String>> {
-    read_literal(current, key)
-}
-
-/// What the key holds when it is a `{ env = … }` / `{ file = … }`
-/// reference: a sentence naming the variable or path, never a value.
-fn holds_reference(text: &str, key: &str) -> Option<String> {
-    let segments = crate::config::explain::key_segments(key).ok()?;
-    let table: toml::Table = toml::from_str(text).ok()?;
-    let mut node = &table;
-    for (name, _) in &segments[..segments.len() - 1] {
-        node = node.get(name)?.as_table()?;
-    }
-    match node.get(&segments[segments.len() - 1].0)? {
-        toml::Value::Table(map) if map.len() == 1 && map.contains_key("env") => {
-            let name = map.get("env")?.as_str()?;
-            Some(format!("it holds the environment variable {name}"))
-        }
-        toml::Value::Table(map) if map.len() == 1 && map.contains_key("file") => {
-            let path = map.get("file")?.as_str()?;
-            Some(format!("it holds the file {path}"))
-        }
-        _ => None,
-    }
+fn move_literal_value(key: &str, current: &str) -> Option<Zeroizing<Vec<u8>>> {
+    read_literal(current, key).map(|v| Zeroizing::new(v.as_bytes().to_vec()))
 }
 
 /// The value typed into the hidden prompt, trailing line endings trimmed.
@@ -150,16 +122,15 @@ async fn asked_value<C>(
     key: &str,
     reference: &str,
     client: &mut C,
-) -> Option<Zeroizing<String>>
+) -> Option<Zeroizing<Vec<u8>>>
 where
     C: super::super::client::ToolClient,
 {
     let prompt = format!(
         "Enter the value for {key}. It is stored in {reference} and is never shown to the AI."
     );
-    let bytes = match credential_round_trip(id, client, prompt).await {
+    match credential_round_trip(id, client, prompt).await {
         PromptReply::Send(bytes) => typed_value(bytes),
         PromptReply::Wait | PromptReply::GiveUp(_) => None,
-    };
-    bytes.map(|b| Zeroizing::new(String::from_utf8_lossy(&b).into_owned()))
+    }
 }

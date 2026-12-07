@@ -1,7 +1,8 @@
 //! The secrets-file store shared by the daemon's `set_config_secret` and
 //! the CLI's `config set-secret` (M46 10c): the file name a key is stored
 //! under, the is-a-secret check, the trailing-line-ending trim, the atomic
-//! 0600 write, and the literal a config text holds for a key.
+//! 0600 write (and its undo), the literal a config text holds for a key,
+//! and the reference it holds instead.
 
 use crate::config::explain::key_segments;
 use crate::config::schema::secret_paths;
@@ -107,6 +108,68 @@ pub fn read_literal(text: &str, key: &str) -> Option<Zeroizing<String>> {
     node.get(last)?
         .as_str()
         .map(|v| Zeroizing::new(v.to_string()))
+}
+
+/// What `key` holds when it is a `{ env = … }` / `{ file = … }`
+/// reference: a sentence naming the variable or path, never a value.
+pub fn holds_reference(text: &str, key: &str) -> Option<String> {
+    let segments = key_segments(key).ok()?;
+    let table: toml::Table = toml::from_str(text).ok()?;
+    let mut node = &table;
+    for (name, _) in &segments[..segments.len() - 1] {
+        node = node.get(name)?.as_table()?;
+    }
+    match node.get(&segments[segments.len() - 1].0)? {
+        toml::Value::Table(map) if map.len() == 1 && map.contains_key("env") => {
+            let name = map.get("env")?.as_str()?;
+            Some(format!("it holds the environment variable {name}"))
+        }
+        toml::Value::Table(map) if map.len() == 1 && map.contains_key("file") => {
+            let path = map.get("file")?.as_str()?;
+            Some(format!("it holds the file {path}"))
+        }
+        _ => None,
+    }
+}
+
+/// A secret file just written by [`store_secret_file`], with what it held
+/// before, so a refusal after the write can put the directory back.
+pub struct StoredSecret {
+    /// The file written.
+    pub path: PathBuf,
+    previous: Option<Zeroizing<Vec<u8>>>,
+}
+
+impl StoredSecret {
+    /// Undo the write: restore the file's previous bytes, or remove a file
+    /// that did not exist before. Best effort; errors name no value.
+    pub fn undo(self) {
+        match &self.previous {
+            Some(bytes) => {
+                if let (Some(dir), Some(name)) = (self.path.parent(), self.path.file_name()) {
+                    let _ = write_secret_file(dir, &name.to_string_lossy(), bytes);
+                }
+            }
+            None => {
+                let _ = std::fs::remove_file(&self.path);
+            }
+        }
+    }
+}
+
+/// [`write_secret_file`], remembering the file's previous bytes (held
+/// zeroized) so [`StoredSecret::undo`] can restore them. A previous file
+/// that cannot be read refuses the write: overwriting it could not be
+/// undone.
+pub fn store_secret_file(dir: &Path, name: &str, value: &[u8]) -> Result<StoredSecret, String> {
+    let target = dir.join(name);
+    let previous = match std::fs::read(&target) {
+        Ok(bytes) => Some(Zeroizing::new(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("Error: reading {}: {e}", target.display())),
+    };
+    let path = write_secret_file(dir, name, value)?;
+    Ok(StoredSecret { path, previous })
 }
 
 #[cfg(test)]

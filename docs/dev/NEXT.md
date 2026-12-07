@@ -11,13 +11,8 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 10c, move-literal-secret
-(`docs/dev/milestones/M46-config/phase-10c-move-literal-secret.md`), in-progress
-(bounced 2026-12-07, [bug-10c-1](milestones/M46-config/bugs/bug-10c-1.md)). It
-is the last of three phases for patch 2.18.1 (PE, 2026-12-07), which fix 09b's
-chat findings: 10a (done), the loaded tool groups survive a restart; 10b
-(done), the running value of a key waiting for a restart; 10c, moving a literal
-secret into a file, plus `daemoneye config set-secret`.
+**Active phase:** none. Phases 10a–10c (patch 2.18.1, PE 2026-12-07) are
+done, fixing 09b's three chat findings. The 2.18.1 release is next.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -25,6 +20,7 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+- 10c move-literal-secret — done 2026-12-07 (complete; bounced on bug-10c-1: a refused CLI plan deleted an existing secret, and the reader tests missed the readers; architect takeover. `set_config_secret` `move_literal`, `daemoneye config set-secret`, the shared `config::secret_store` with an undoable store).
 - 10b running-value — done 2026-12-07 (hard_fail: NoProgressStall with no source edit; architect takeover. `Request::ConfigRunning`; `config show`/`get` and `explain_config_key` name the value the daemon runs while a restart is pending).
 - 10a loaded-tools-survive-restart — done 2026-12-07 (approved first try; `SessionMeta.loaded_tools`, written sorted at turn end and restored by `from_disk`, so a session keeps its loaded tool groups across a restart; old meta files load with an empty set).
 - 09b config-live-close — done 2026-12-07 (architect work; the PE's config and daemon on 09c's build, config check 0 errors, doctor 0 failed, a set round trip, and the PE's chat: host, model, masked API key, an appended route, two self-restarts the chat survived; three findings for the PE in the phase doc).

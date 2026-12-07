@@ -1,7 +1,7 @@
 # Phase 10c — move-literal-secret: move a literal key into a secrets file, and `config set-secret`
 
 **Milestone:** M46 — Configuration management (patch 2.18.1)
-**Status:** in-progress (bounced 2026-12-07: [bug-10c-1](bugs/bug-10c-1.md))
+**Status:** done
 **Drafted:** 2026-12-07
 **Depends on:** 10b
 **Estimated diff:** about +350 / −90 lines
@@ -14,6 +14,8 @@
   an existing secret file on a refused plan; the reader tests drive
   test-only or adjacent code; a CLI rotation skips the reload; a copied
   `holds_reference`). Acceptance criterion 11 added.
+- 2026-12-07 — in-progress → done: architect takeover of the bounce
+  (bug-10c-1 fixed), gates green.
 
 ## Goal
 
@@ -649,3 +651,143 @@ noted, but they are not part of the bounce:
   non-UTF-8 value would be changed. Before this phase, the raw bytes
   were written.
 - The echo-off `line` Vec is not zeroized on cancel.
+
+### Update — 2026-12-07 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** the bounce is a focused fix in the phase's own files, and
+on this project GLM has stalled on small bounces before. Taking it over
+costs less than a refined re-dispatch.
+
+### Update — 2026-12-07 (review: takeover, done)
+
+- **bug-10c-1 fixed**; see the bug doc's Fix section.
+  - The CLI flow moved out of `config_cmd.rs` into its child module
+    `src/cli/commands/config_set_secret.rs`, whose tests are in
+    `config_set_secret_tests.rs`. This is an out-of-list file pair,
+    added so `config_cmd.rs` stays a dispatcher, not for a line cap.
+  - `config::secret_store` gained `holds_reference`, `store_secret_file`
+    and `StoredSecret::undo`. The daemon's `set_config_secret` uses them.
+- **The spec-named tests are now in `config_set_secret_tests.rs`:**
+  `set_secret_reads_a_piped_value`, `an_empty_value_cancels`,
+  `the_echo_off_reader_handles_backspace_and_ctrl_c`.
+- **New tests:**
+  - `a_refused_plan_keeps_an_existing_secret_file`: the first plan
+    refuses, then a strict re-plan refusal after the write restores the
+    old bytes.
+  - `a_rotation_replaces_the_value_and_keeps_the_config`
+  - `a_key_that_is_no_secret_is_refused_before_anything`
+  - `move_literal_names_the_reference_a_key_holds_instead`
+  - `an_undone_store_restores_the_previous_file_or_removes_a_new_one`
+  - `a_reference_is_named_and_a_literal_is_not`
+- **Red.** Each new test calls a symbol the parent tree does not have
+  (`read_piped`, `read_line_with`, `plan_reference`, `apply`,
+  `store_secret_file`), so it fails to compile on 816d359e. The mutation
+  check in the bug doc shows each reader and undo test turns red when its
+  production line is changed.
+- **Gates** (captured by script, unedited):
+  - `cargo fmt --all -- --check`: `exit 0`
+  - `cargo build`: `exit 0`
+  - `cargo clippy --all-targets --all-features -- -D warnings`:
+    `exit 0`
+  - `cargo test`: `exit 0`, with 16
+    `test result: ok` lines. The lib line is `test result: ok. 3804 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 175.34s`.
+  - The first full run failed once in an untouched test:
+    `daemon::server::ask::helpers::off_runtime_tests::assemble_off_runtime_matches_the_inline_assembly`.
+    Its two prompt assemblies straddled a second boundary
+    (`[Current time: … 23:10:50` vs `… 23:10:49`), so it is a timing
+    flake, not this change. The rerun was green. The first run's line
+    was `test result: FAILED. 3803 passed; 1 failed; 10 ignored; 0 measured; 0 filtered out; finished in 175.40s`.
+  - The real-HOME check, `find ~/.daemoneye/etc ~/.daemoneye/agents
+    -newer marker`, printed nothing.
+  - `pgrep -af '^/home/matt/src/daemoneye/target'` printed nothing.
+- **The bug's live walk** ran in a throwaway HOME with no daemon. The
+  values are fake test strings:
+
+```
+# HOME=/tmp/claude-1000/s/772821253255/scratchpad/h10c.G5ZA
+$ /home/matt/src/daemoneye/target/debug/daemoneye setup >/dev/null; echo setup done
+setup done
+[exit 0]
+$ printf %s sk-test-0123456789abcdef | /home/matt/src/daemoneye/target/debug/daemoneye config set-secret models.default.api_key
+--- config.toml (current)
++++ config.toml (candidate)
+@@ -5,7 +5,7 @@
+ 
+ [models.default]
+ provider = "anthropic"
+-api_key  = "<secret>"                          # or the { env = "ANTHROPIC_API_KEY" } form
++api_key  = { file = "~/.daemoneye/etc/secrets/models.default.api_key" }                          # or the { env = "ANTHROPIC_API_KEY" } form
+ model    = "claude-sonnet-4-6"
+ input_cost_per_mtok       = 3.00
+ output_cost_per_mtok      = 15.00
+Stored the secret for models.default.api_key in ~/.daemoneye/etc/secrets/models.default.api_key.
+takes effect: live (on reload)
+the daemon is not running; the change applies when it starts
+[exit 0]
+$ grep -n 'api_key' /tmp/claude-1000/s/772821253255/scratchpad/h10c.G5ZA/.daemoneye/etc/config.toml
+8:api_key  = { file = "~/.daemoneye/etc/secrets/models.default.api_key" }                          # or the { env = "ANTHROPIC_API_KEY" } form
+[exit 0]
+$ printf '\n[webhook]\nbogus_key_zz = 1\n' >> /tmp/claude-1000/s/772821253255/scratchpad/h10c.G5ZA/.daemoneye/etc/config.toml; echo appended an unrelated error
+appended an unrelated error
+[exit 0]
+$ printf %s sk-test-rotated | /home/matt/src/daemoneye/target/debug/daemoneye config set-secret models.default.api_key
+/tmp/claude-1000/s/772821253255/scratchpad/h10c.G5ZA/.daemoneye/etc/config.toml:16:1: error: webhook.bogus_key_zz: unknown key `bogus_key_zz`
+  hint: valid keys: `enabled`, `port`, `secret`, `auto_analyze`, `dedup_window`, `bind_addr`
+refused: config.toml is unchanged
+[exit 1]
+$ cat /tmp/claude-1000/s/772821253255/scratchpad/h10c.G5ZA/.daemoneye/etc/secrets/models.default.api_key; echo
+sk-test-0123456789abcdef
+[exit 0]
+$ head -n -3 /tmp/claude-1000/s/772821253255/scratchpad/h10c.G5ZA/.daemoneye/etc/config.toml > /tmp/claude-1000/s/772821253255/scratchpad/h10c.G5ZA/.daemoneye/etc/config.toml.tmp && mv /tmp/claude-1000/s/772821253255/scratchpad/h10c.G5ZA/.daemoneye/etc/config.toml.tmp /tmp/claude-1000/s/772821253255/scratchpad/h10c.G5ZA/.daemoneye/etc/config.toml; echo removed the error
+removed the error
+[exit 0]
+$ printf %s sk-test-rotated2 | /home/matt/src/daemoneye/target/debug/daemoneye config set-secret models.default.api_key
+Replaced the secret for models.default.api_key in ~/.daemoneye/etc/secrets/models.default.api_key (config.toml already names it).
+takes effect: live (on reload)
+the daemon is not running; the change applies when it starts
+[exit 0]
+$ wc -c < /tmp/claude-1000/s/772821253255/scratchpad/h10c.G5ZA/.daemoneye/etc/secrets/models.default.api_key
+16
+[exit 0]
+$ printf '\n[models.lit]\nprovider = "anthropic"\nmodel = "claude"\napi_key = "sk-test-literal-abc"\n' >> /tmp/claude-1000/s/772821253255/scratchpad/h10c.G5ZA/.daemoneye/etc/config.toml; echo added a literal
+added a literal
+[exit 0]
+$ /home/matt/src/daemoneye/target/debug/daemoneye config set-secret models.lit.api_key --move-literal
+--- config.toml (current)
++++ config.toml (candidate)
+@@ -15,4 +15,4 @@
+ [models.lit]
+ provider = "anthropic"
+ model = "claude"
+-api_key = "<secret>"
++api_key = { file = "~/.daemoneye/etc/secrets/models.lit.api_key" }
+/tmp/claude-1000/s/772821253255/scratchpad/h10c.G5ZA/.daemoneye/etc/config.toml:15:9: warning: models.lit: [pricing] model 'lit' (provider='anthropic', model='claude') has no known pricing — cost accounting will report $0 for this model. Set models.lit.input_cost_per_mtok / models.lit.output_cost_per_mtok to fix: ask DaemonEye in `daemoneye chat`, or run `daemoneye config set models.lit.input_cost_per_mtok 2.50`.
+Stored the secret for models.lit.api_key in ~/.daemoneye/etc/secrets/models.lit.api_key.
+takes effect: live (on reload)
+the daemon is not running; the change applies when it starts
+[exit 0]
+$ grep -c 'sk-test-literal-abc' /tmp/claude-1000/s/772821253255/scratchpad/h10c.G5ZA/.daemoneye/etc/config.toml
+0
+[exit 1]
+$ /home/matt/src/daemoneye/target/debug/daemoneye config set-secret models.lit.api_key --move-literal
+move-literal: models.lit.api_key holds no literal (it holds the file ~/.daemoneye/etc/secrets/models.lit.api_key) — nothing to move
+[exit 1]
+$ stat -c '%a %n' /tmp/claude-1000/s/772821253255/scratchpad/h10c.G5ZA/.daemoneye/etc/secrets /tmp/claude-1000/s/772821253255/scratchpad/h10c.G5ZA/.daemoneye/etc/secrets/* | sed 's|/tmp/claude-1000/s/772821253255/scratchpad/h10c.G5ZA|$H|'
+700 $H/.daemoneye/etc/secrets
+600 $H/.daemoneye/etc/secrets/models.default.api_key
+600 $H/.daemoneye/etc/secrets/models.lit.api_key
+[exit 0]
+$ grep -rn 'fn holds_reference' /home/matt/src/daemoneye/src | wc -l
+1
+[exit 0]
+$ grep -n 'cfg(test)' -A1 /home/matt/src/daemoneye/src/cli/commands/config_cmd.rs /home/matt/src/daemoneye/src/cli/commands/config_set_secret.rs | grep -c 'fn fold_byte'
+0
+[exit 1]
+$ grep -rn "'{{ file = " /home/matt/src/daemoneye/src | wc -l
+0
+[exit 0]
+$ pgrep -af '^/home/matt/src/daemoneye/target/debug/daemoneye' || echo 'no daemon left'
+no daemon left
+[exit 0]
+```

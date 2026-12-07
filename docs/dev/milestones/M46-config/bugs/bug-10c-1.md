@@ -1,7 +1,7 @@
 # Bug 1 on phase-10c: `config set-secret` deletes an existing secret on a refused plan; the reader tests do not test the readers
 
 **Severity:** major
-**Status:** open
+**Status:** fixed
 **Filed:** 2026-12-07
 
 ## What's wrong
@@ -112,7 +112,7 @@ copied".
 
 ## Definition of done
 
-- [ ] In a throwaway HOME (`H=$(mktemp -d)`, `HOME=$H`, never the real
+- [x] In a throwaway HOME (`H=$(mktemp -d)`, `HOME=$H`, never the real
       HOME): `daemoneye setup`; then
       `printf %s sk-test-0123456789abcdef | daemoneye config set-secret models.default.api_key`;
       then append `[webhook]` `bogus_key_zz = 1` to
@@ -122,21 +122,59 @@ copied".
       `cat $H/.daemoneye/etc/secrets/models.default.api_key` prints
       `sk-test-0123456789abcdef`. (It FAILS on 816d359e: the file is
       gone.)
-- [ ] A unit test named
+- [x] A unit test named
       `a_refused_plan_keeps_an_existing_secret_file` passes. It sets up a
       secrets file with a known value and a config holding an unrelated
       `Error`, runs the set-secret flow, and asserts the file still holds
       the old value.
-- [ ] `grep -n 'cfg(test)' -A1 src/cli/commands/config_cmd.rs | grep -c 'fn fold_byte'`
+- [x] `grep -n 'cfg(test)' -A1 src/cli/commands/config_cmd.rs | grep -c 'fn fold_byte'`
       prints `0`, and `read_secret_line_echo_off`'s body calls the byte
       function `the_echo_off_reader_handles_backspace_and_ctrl_c` calls.
-- [ ] `set_secret_reads_a_piped_value` and `an_empty_value_cancels` call
+- [x] `set_secret_reads_a_piped_value` and `an_empty_value_cancels` call
       the piped reading function (fed in-memory bytes as non-terminal
       input), not `typed_value` directly.
-- [ ] Rotating through the CLI (the key already names its file) prints
+- [x] Rotating through the CLI (the key already names its file) prints
       no `nothing changed` and reaches the reload tail. In the throwaway
       HOME with no daemon, its output holds
       `the daemon is not running; the change applies when it starts`.
-- [ ] `grep -rn 'fn holds_reference' src | wc -l` prints `1`.
-- [ ] Phase criteria 1–10 still pass, including the four gates, the
+- [x] `grep -rn 'fn holds_reference' src | wc -l` prints `1`.
+- [x] Phase criteria 1–10 still pass, including the four gates, the
       real-HOME `find … -newer` check and the `pgrep` check.
+
+## Fix — 2026-12-07 (architect takeover)
+
+- **Item 1.** `config set-secret` now runs in its own child module,
+  `src/cli/commands/config_set_secret.rs`, in the daemon's order:
+  1. `plan_reference` plans first with
+     `plan_edit_with_pending_secret_file`, so a config with an error
+     refuses before any value is read or written.
+  2. `apply` stores the file through the new
+     `config::secret_store::store_secret_file`, which keeps the file's
+     previous bytes (zeroized).
+  3. It re-plans strictly and writes config.toml.
+
+  Any refusal after the write calls `StoredSecret::undo`, which restores
+  the previous value or removes a file that was new. The daemon's
+  `set_config_secret` uses the same undo. Before this fix it removed only a
+  new file, so a refused rotation there also left the overwritten value in
+  place.
+- **Items 2–3.** The production readers are the tested functions:
+  - `read_piped<R: AsyncRead>` is called with `tokio::io::stdin()`, and
+    its tests feed it in-memory bytes.
+  - `read_secret_line_echo_off` reads through
+    `read_line_with(|| stdin.read_byte())`, which folds each byte with
+    `fold_byte` (no longer `#[cfg(test)]`). The test drives
+    `read_line_with` with a byte iterator.
+
+  Backspace is 0x7f or 0x08, and Ctrl-D ends the line. The line buffer is
+  `Zeroizing` on every path.
+- **Item 4.** A rotation prints `Replaced the secret for <key> in <file>
+  (config.toml already names it).`, then goes through the reload tail.
+- **Item 5.** `holds_reference` lives once, in `config::secret_store`.
+- **Also:** `asked_value` (daemon) returns the typed bytes unchanged. The
+  `from_utf8_lossy` round trip is gone.
+- **Mutation check.** Each of these mutations turned a test red:
+  - removing the backspace `pop`;
+  - making Ctrl-C continue;
+  - skipping `typed_value` in `read_piped`;
+  - removing the `undo` after a refused strict re-plan.

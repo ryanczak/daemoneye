@@ -127,3 +127,42 @@ fn trailing_line_endings_are_trimmed_and_empty_is_none() {
     assert_eq!(typed_value(Zeroizing::new(b"\n".to_vec())), None);
     assert_eq!(typed_value(Zeroizing::new(Vec::new())), None);
 }
+
+#[test]
+fn an_undone_store_restores_the_previous_file_or_removes_a_new_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let secrets = dir.path().join("secrets");
+    write_secret_file(&secrets, "k", b"sk-test-old").expect("seed");
+    let stored = store_secret_file(&secrets, "k", b"sk-test-new").expect("store");
+    assert_eq!(
+        std::fs::read(secrets.join("k")).expect("file"),
+        b"sk-test-new"
+    );
+    stored.undo();
+    assert_eq!(
+        std::fs::read(secrets.join("k")).expect("restored"),
+        b"sk-test-old"
+    );
+    let mode = std::fs::metadata(secrets.join("k"))
+        .expect("meta")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    let stored = store_secret_file(&secrets, "fresh", b"sk-test-fresh").expect("store");
+    stored.undo();
+    assert!(
+        !secrets.join("fresh").exists(),
+        "a file that did not exist is removed"
+    );
+}
+
+#[test]
+fn a_reference_is_named_and_a_literal_is_not() {
+    let text = config_with_literal_and_reference();
+    assert_eq!(
+        holds_reference(&text, "webhook.secret").as_deref(),
+        Some("it holds the environment variable HOOK")
+    );
+    assert_eq!(holds_reference(&text, "models.default.api_key"), None);
+}
