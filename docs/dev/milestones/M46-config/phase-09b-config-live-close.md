@@ -11,6 +11,7 @@
 - 2026-12-07 — drafted (todo). The PE approved the live close on
   2026-12-07. It is architect work: it runs against the real
   `~/.daemoneye` and the real daemon, which no executor may touch.
+- 2026-12-07 — started (in-progress): architect takeover.
 
 ## Goal
 
