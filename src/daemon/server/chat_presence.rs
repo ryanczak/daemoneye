@@ -38,15 +38,39 @@ pub(crate) fn attach_brief_for(sessions: &SessionStore, session_id: &str) -> Opt
     })
 }
 
-/// Join the catch-up brief and the away digest into the one `SystemMsg` the
-/// attach parser accepts, separated by a blank line. Whichever exists is
-/// alone; when neither exists nothing is sent.
-fn join_brief_and_digest(brief: Option<String>, digest: Option<String>) -> Option<String> {
-    match (brief, digest) {
-        (Some(b), Some(d)) => Some(format!("{b}\n\n{d}")),
-        (Some(b), None) => Some(b),
-        (None, Some(d)) => Some(d),
-        (None, None) => None,
+/// Take the daemon's pending restart notice for `session_id`, if the pure
+/// rule delivers it. The take is the once-per-session guarantee: whatever it
+/// returns, the notice is gone from the state.
+fn take_restart_notice_for(
+    state: &crate::daemon::state::DaemonState,
+    session_id: &str,
+) -> Option<String> {
+    let mut guard = crate::util::UnpoisonExt::unwrap_or_log(state.restart_notice.lock());
+    let pending = guard.as_ref()?;
+    if crate::daemon::restart_notice::should_deliver(
+        &pending.notice,
+        session_id,
+        crate::daemon::away_digest::now_unix(),
+    ) {
+        guard.take().map(|p| p.text)
+    } else {
+        None
+    }
+}
+
+/// Join the catch-up brief, the away digest and any pending restart notice
+/// into the one `SystemMsg` the attach parser accepts, separated by a blank
+/// line. Whichever exist are joined; when none exists nothing is sent.
+fn join_brief_and_digest(
+    brief: Option<String>,
+    digest: Option<String>,
+    notice: Option<String>,
+) -> Option<String> {
+    let parts: Vec<String> = [brief, digest, notice].into_iter().flatten().collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n\n"))
     }
 }
 
@@ -118,15 +142,17 @@ where
         &state.presence,
         crate::daemon::away_digest::now_unix(),
     );
-    log::info!("chat presence attached for session {session_id}");
+    let restart_notice = take_restart_notice_for(&state, &session_id);
 
     // One fallible step: reply, then hold until EOF or error. Nothing after
     // `presence_register` may skip the unregister, so this runs to completion
     // (either way) before the bookkeeping below.
     let held = async {
-        if let Some(msg) =
-            join_brief_and_digest(attach_brief_for(&state.sessions, &session_id), digest)
-        {
+        if let Some(msg) = join_brief_and_digest(
+            attach_brief_for(&state.sessions, &session_id),
+            digest,
+            restart_notice,
+        ) {
             send_response_split(tx, Response::SystemMsg(msg)).await?;
         }
         send_response_split(tx, Response::Ok).await?;
@@ -1405,6 +1431,110 @@ mod tests {
             "the window is never reported twice, got {replies2:?}"
         );
         close(&mut client_w2, task2).await;
+    }
+
+    // ── M46 phase 08f2: the restart notice rides the attach message ─────────
+
+    /// Install a pending restart notice on the test state's registry.
+    fn install_pending_notice(
+        state: &crate::daemon::state::DaemonState,
+        keys: &[&str],
+        sessions: &[&str],
+    ) {
+        let notice = crate::daemon::restart_notice::RestartNotice {
+            old_pid: 111,
+            keys: keys.iter().map(|k| k.to_string()).collect(),
+            sessions: sessions.iter().map(|s| s.to_string()).collect(),
+            ts: crate::daemon::away_digest::now_unix(),
+        };
+        let pending = crate::daemon::restart_notice::build_pending(
+            Some(notice),
+            None,
+            std::process::id(),
+            crate::daemon::away_digest::now_unix(),
+        )
+        .expect("a notice with no failure record builds");
+        *crate::util::UnpoisonExt::unwrap_or_log(state.restart_notice.lock()) = Some(pending);
+    }
+
+    #[tokio::test]
+    async fn attach_delivers_the_restart_notice_once_per_session() {
+        let _home = crate::test_home_guard();
+        let dir = tempfile::tempdir().expect("tempdir");
+        unsafe { std::env::set_var("HOME", dir.path()) };
+        crate::config::Config::ensure_dirs().ok();
+
+        let sessions = SessionStore::new();
+        let state = crate::daemon::state::DaemonState::new_for_test_parts(
+            std::sync::Arc::new(crate::config::ConfigHandle::new(
+                crate::config::Config::default(),
+            )),
+            sessions.clone(),
+            std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+            std::sync::Arc::new(crate::bus::Bus::new()),
+            crate::daemon::session::global_presence().clone(),
+        );
+        install_pending_notice(&state, &["sandbox.enabled"], &["notice-sess"]);
+
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let (server_r, server_w) = tokio::io::split(server);
+        let st = state.clone();
+        let task = tokio::spawn(async move {
+            let mut rx = tokio::io::BufReader::new(server_r);
+            let mut tx = server_w;
+            handle_chat_attach(st, "notice-sess".to_string(), &mut rx, &mut tx).await
+        });
+        let (client_r, mut client_w) = tokio::io::split(client);
+        let mut rx = tokio::io::BufReader::new(client_r);
+        let replies = read_responses(&mut rx, 2).await;
+        match replies.as_slice() {
+            [Response::SystemMsg(msg), Response::Ok] => {
+                assert!(msg.contains("111"), "the old pid is in the notice: {msg}");
+                assert!(
+                    msg.contains("sandbox.enabled"),
+                    "the applied keys are named: {msg}"
+                );
+            }
+            other => panic!("expected one notice SystemMsg + Ok, got {other:?}"),
+        }
+        close(&mut client_w, task).await;
+
+        // A second attach for the same session gets no notice: it was taken.
+        let (mut rx2, mut client_w2, task2) = drive(sessions.clone(), "notice-sess").await;
+        let replies2 = read_responses(&mut rx2, 1).await;
+        assert!(
+            matches!(replies2.as_slice(), [Response::Ok]),
+            "the notice is delivered once per session, got {replies2:?}"
+        );
+        close(&mut client_w2, task2).await;
+    }
+
+    #[tokio::test]
+    async fn an_unnamed_session_gets_no_notice_when_sessions_are_named() {
+        let _home = crate::test_home_guard();
+        let dir = tempfile::tempdir().expect("tempdir");
+        unsafe { std::env::set_var("HOME", dir.path()) };
+        crate::config::Config::ensure_dirs().ok();
+
+        let sessions = SessionStore::new();
+        let state = crate::daemon::state::DaemonState::new_for_test_parts(
+            std::sync::Arc::new(crate::config::ConfigHandle::new(
+                crate::config::Config::default(),
+            )),
+            sessions.clone(),
+            std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+            std::sync::Arc::new(crate::bus::Bus::new()),
+            crate::daemon::session::global_presence().clone(),
+        );
+        install_pending_notice(&state, &[], &["other-sess"]);
+
+        let (mut rx, mut client_w, task) = drive(sessions.clone(), "notice-sess").await;
+        let replies = read_responses(&mut rx, 1).await;
+        assert!(
+            matches!(replies.as_slice(), [Response::Ok]),
+            "an unnamed session gets nothing when sessions are named, got {replies:?}"
+        );
+        close(&mut client_w, task).await;
     }
 
     #[tokio::test]

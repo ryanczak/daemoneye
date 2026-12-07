@@ -1,7 +1,7 @@
 # Phase 08f2 — restart-notice: the reconnected chat is told what the restart did
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-07
 **Depends on:** 08f1 (done)
 **Estimated diff:** about +350 lines
@@ -9,6 +9,7 @@
 ## Status history
 
 - 2026-12-07 — drafted (todo).
+- 2026-12-07 — started (in-progress).
 
 ## Goal
 
@@ -221,3 +222,145 @@ You have up to 1200 turns; use them efficiently. Read the scoping
 hints first and widen only if you must, logging why.
 
 ## Update Log
+
+<!-- entries appended below this line -->
+
+### Update — 2026-12-07 05:24 (started)
+
+Phase 08f2 is now in-progress. Task breakdown:
+
+1. **`src/daemon/restart_notice.rs`** (new, declared in `src/daemon/mod.rs`):
+   the notice type (old pid, keys, sessions, timestamp), `write` (one JSON
+   line under `var_run_dir()/restart-notice`), `take` (read + remove, never
+   fatal on a malformed file), the text builder over
+   (notice, failure-record line) — success / notice+failure / failure-only /
+   none — and the pure delivery rule `should_deliver(notice, session_id,
+   elapsed)` with the 10-minute `NOTICE_MAX_AGE` const. Unit tests under
+   `crate::test_home()` for: text content (both pids, keys, no-keys case;
+   failure reason; failure-only text is `failure_record_line()`'s), the
+   write/take round trip (file removed), take with no files, a malformed
+   file removed, and the four delivery rules.
+2. **`src/daemon/restart.rs`**: `signal_handover` gains the pending keys and
+   the live session ids and writes the notice before the event and the
+   SIGTERM (a failed write is logged, the restart goes on);
+   `after_turn_restart` passes `crate::config::pending_restart_keys()` and
+   `presence.session_ids()`.
+3. **`src/daemon/server/handlers.rs`**: `handle_restart` passes the same two
+   inputs to the new `signal_handover`.
+4. **`src/daemon/state.rs`**: a `restart_notice: Mutex<Option<String>>`
+   field on `DaemonState`, initialised `None` inside `new` and
+   `new_for_test_parts` — no constructor gains a parameter.
+5. **`src/daemon/startup.rs`**: in `run_daemon_after_lock`, before
+   `clear_failure_record()`: take the notice, read
+   `failure_record_line()`, build at most one text, then clear the record
+   and install the pending notice on the state.
+6. **`src/daemon/server/chat_presence.rs`**: at attach, take the pending
+   notice for the session (once per session, named sessions only unless
+   none are named, nothing older than the bound) and join it into the one
+   `SystemMsg` with the brief and the digest; test on a test state driving
+   the attach like the existing tests do.
+7. **`tests/isolation.rs`**: extend `restart_hands_over_to_a_new_daemon`
+   with a `ChatAttach` to the successor asserting the `SystemMsg` names
+   both pids; new test `restart_failure_record_is_delivered_to_the_next_chat`
+   seeding both files before a hand-started daemon and asserting the
+   failure-reason text and both files gone.
+8. **Gates + evidence** (criteria 5–8), then commit.
+
+### Update — 2026-12-07 06:10 (end-to-end verification)
+
+All commands run with output redirected to files and pasted unedited below.
+
+**Criterion 1 — the file exists:**
+
+```
+$ test -f src/daemon/restart_notice.rs && echo "restart_notice.rs exists"
+restart_notice.rs exists
+```
+
+**Criterion 2 — `cargo test --lib -- restart_notice` (13 tests, incl. the
+attach-delivery test):**
+
+```
+=== criterion 2: cargo test --lib -- restart_notice
+test daemon::restart_notice::tests::any_session_gets_it_when_none_are_named ... ok
+test daemon::restart_notice::tests::a_named_session_gets_it_and_an_unnamed_one_does_not ... ok
+test daemon::restart_notice::tests::nothing_after_the_bound ... ok
+test daemon::restart_notice::tests::neither_notice_nor_failure_record_gives_nothing ... ok
+test daemon::restart_notice::tests::failed_text_names_both_pids_and_the_reason ... ok
+test daemon::restart_notice::tests::notice_and_failure_record_builds_the_failed_text ... ok
+test daemon::restart_notice::tests::success_text_says_so_when_no_keys_were_waiting ... ok
+test daemon::restart_notice::tests::success_text_names_both_pids_and_each_key ... ok
+test daemon::restart_notice::tests::a_malformed_notice_file_is_removed_and_gives_no_notice ... ok
+test daemon::restart_notice::tests::a_failure_record_alone_gives_failure_record_line_s_text_for_any_session ... ok
+test daemon::restart_notice::tests::take_with_no_file_gives_no_notice ... ok
+test daemon::restart_notice::tests::write_then_take_round_trips_and_removes_the_file ... ok
+test daemon::server::chat_presence::tests::attach_delivers_the_restart_notice_once_per_session ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 3759 filtered out; finished in 0.02s
+```
+
+**Criterion 3 — `cargo test --lib -- server::chat_presence`:**
+
+```
+=== criterion 3: cargo test --lib -- server::chat_presence
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 3750 filtered out; finished in 0.09s
+```
+
+**Criterion 4 — `cargo test --test isolation -- restart`:**
+
+```
+=== criterion 4: cargo test --test isolation -- restart
+test status_shows_a_failed_restart_with_no_daemon ... ok
+test restart_failure_record_is_delivered_to_the_next_chat ... ok
+test restart_refuses_on_a_config_with_errors ... ok
+test restart_with_cancel_running_hands_over_when_nothing_is_in_flight ... ok
+test restart_hands_over_to_a_new_daemon ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 1.37s
+```
+
+Positive control: `restart_hands_over_to_a_new_daemon` seeds a real handover
+through `daemoneye restart` and asserts its attach `SystemMsg` names the
+old **and** the new pid (both read off the pid file before and after). The
+new `restart_failure_record_is_delivered_to_the_next_chat` seeds both files
+by hand and asserts the `SystemMsg` carries the seeded reason (`lock held`)
+and the seeded old pid `4242` — a number nothing else in the system could
+produce — and that both files are gone afterwards. The panic message on an
+earlier run printed the actual delivered text, proving the assertion reads
+live output.
+
+**Criterion 5 — preservation:**
+
+```
+$ git diff HEAD -- src/ipc.rs src/ipc_types.rs | head -3
+(no output)
+$ git diff --stat HEAD -- Cargo.toml Cargo.lock 'tests/*allowlist*' | head -3
+(no output)
+```
+
+**Criterion 6 — real-HOME check:**
+
+```
+$ touch /tmp/de-08f2-marker; cargo test; find ~/.daemoneye/etc ~/.daemoneye/agents ~/.daemoneye/var/run -newer /tmp/de-08f2-marker
+test_exit=0
+realhome_find_exit=0   (find printed nothing)
+full suite: passed=3939 failed=0
+```
+
+**Criterion 7 — the four gates, then `pgrep`:**
+
+```
+=== cargo fmt --all -- --check
+fmt_exit=0
+=== cargo build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.22s
+=== cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.26s
+=== cargo test (full suite, all binaries)
+16 × `test result: ok.` lines, sum: passed=3939 failed=0
+=== pgrep -af '^/home/matt/src/daemoneye/target'
+pgrep: nothing
+```
+
+**Criterion 8 — byte-sequence check:** `grep -rn 'restart-notice'
+src/daemon/restart_notice.rs` hits the path constant and the doc header;
+the isolation test writes and reads the same file name through the daemon.
+

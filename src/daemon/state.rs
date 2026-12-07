@@ -34,6 +34,9 @@ pub struct DaemonState {
     pub sandboxes: std::sync::Arc<crate::daemon::executor::ghost_sandbox::SandboxState>,
     pub mcp: Arc<crate::mcp::McpSupervisor>,
     pub started_at: Instant,
+    /// The restart notice this daemon's startup took, undelivered until a
+    /// chat attach takes it.
+    pub restart_notice: Mutex<Option<crate::daemon::restart_notice::PendingNotice>>,
 }
 
 impl DaemonState {
@@ -69,6 +72,7 @@ impl DaemonState {
             mcp,
             counters: Mutex::new(CountersTracker::default()),
             started_at,
+            restart_notice: Mutex::new(None),
         })
     }
 
@@ -122,6 +126,7 @@ impl DaemonState {
             mcp: crate::mcp::McpSupervisor::new(),
             counters: Mutex::new(CountersTracker::default()),
             started_at: Instant::now(),
+            restart_notice: Mutex::new(None),
         })
     }
 }

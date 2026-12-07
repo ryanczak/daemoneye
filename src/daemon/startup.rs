@@ -490,7 +490,22 @@ async fn run_daemon_after_lock(
     );
 
     // The successor's socket is about to bind: the failure record from any
-    // earlier successor is now stale.
+    // earlier successor is now stale. Both records are read before the
+    // failure record is cleared, or the failure is lost.
+    let notice = crate::daemon::restart_notice::take();
+    let failure_line = crate::daemon::restart::failure_record_line();
+    let pending_restart_notice = crate::daemon::restart_notice::build_pending(
+        notice,
+        failure_line,
+        std::process::id(),
+        crate::daemon::away_digest::now_unix(),
+    );
+    if let Some(pending) = &pending_restart_notice {
+        log::info!(
+            "restart notice pending for the next chat attach: {}",
+            pending.text
+        );
+    }
     crate::daemon::restart::clear_failure_record();
 
     let shells = adopt_shells_and_sandboxes(startup_config.sandbox.enabled);
@@ -533,6 +548,7 @@ async fn run_daemon_after_lock(
         crate::mcp::McpSupervisor::new(),
         started_at,
     );
+    *crate::util::UnpoisonExt::unwrap_or_log(state.restart_notice.lock()) = pending_restart_notice;
 
     state.mcp.reconcile(&state.config.current().mcp.servers);
 

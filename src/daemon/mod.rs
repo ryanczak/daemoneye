@@ -24,6 +24,7 @@ pub mod program_notices;
 pub mod prompt;
 pub mod ready;
 pub mod restart;
+pub mod restart_notice;
 pub mod run;
 pub mod scheduled;
 pub mod server;

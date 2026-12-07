@@ -98,7 +98,11 @@ where
     if let Err(e) = &replied {
         log::warn!("restart: the Restarting reply did not reach the client: {e:#}");
     }
-    crate::daemon::restart::signal_handover(pid);
+    crate::daemon::restart::signal_handover(
+        pid,
+        crate::config::pending_restart_keys(),
+        state.presence.session_ids(),
+    );
     replied?;
     Ok(())
 }
@@ -651,6 +655,7 @@ mod tests {
             mcp: state.mcp.clone(),
             counters: std::sync::Mutex::new(crate::daemon::counters::CountersTracker::default()),
             started_at: state.started_at - std::time::Duration::from_secs(5),
+            restart_notice: std::sync::Mutex::new(None),
         };
 
         let mut tx: Vec<u8> = Vec::new();

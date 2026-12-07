@@ -305,9 +305,17 @@ pub fn ghost_runs_in_flight(registry: &crate::daemon::run::RunRegistry) -> Vec<S
 }
 
 /// The last step of every handover, once the successor is running and the
-/// caller has told its client: the `daemon_restart` event, then SIGTERM to
-/// self, which shuts this daemon down through the normal signal path.
-pub fn signal_handover(pid: u32) {
+/// caller has told its client: the restart notice (what the reconnected chat
+/// shows), the `daemon_restart` event, then SIGTERM to self, which shuts
+/// this daemon down through the normal signal path. Everything before the
+/// signal is on disk before the successor's startup runs.
+pub fn signal_handover(pid: u32, keys: Vec<String>, sessions: Vec<String>) {
+    crate::daemon::restart_notice::write(&crate::daemon::restart_notice::RestartNotice {
+        old_pid: pid,
+        keys,
+        sessions,
+        ts: crate::daemon::away_digest::now_unix(),
+    });
     crate::events::log_event(
         "daemon_restart",
         serde_json::json!({ "pid": pid, "reason": "restart request" }),
@@ -353,7 +361,11 @@ pub async fn after_turn_restart(
     presence.broadcast(&format!(
         "restarting: daemon pid {pid} hands over to its successor; this chat reconnects"
     ));
-    signal_handover(pid);
+    signal_handover(
+        pid,
+        crate::config::pending_restart_keys(),
+        presence.session_ids(),
+    );
     Ok(())
 }
 

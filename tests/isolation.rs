@@ -1165,8 +1165,8 @@ async fn notices_follow_streams_a_webhook_alert() {
 /// `daemoneye restart` hands over to a successor: the CLI exits 0 printing
 /// `restarted: pid`, and `daemoneye status` afterwards succeeds against a
 /// daemon whose pid differs from the first.
-#[test]
-fn restart_hands_over_to_a_new_daemon() {
+#[tokio::test]
+async fn restart_hands_over_to_a_new_daemon() {
     if !tmux_available() {
         eprintln!("SKIP: tmux not available");
         return;
@@ -1205,6 +1205,45 @@ fn restart_hands_over_to_a_new_daemon() {
         .to_string();
     assert_ne!(old_pid, new_pid, "the successor replaced the first daemon");
 
+    // A chat attaching to the successor sees the handover in the attach
+    // reply's one SystemMsg (M46 08f2).
+    let socket = env.root().join(".daemoneye/var/run/daemoneye.sock");
+    let stream = tokio::net::UnixStream::connect(&socket)
+        .await
+        .expect("connect to the successor's socket");
+    let (rx, mut tx) = stream.into_split();
+    let mut rx = tokio::io::BufReader::new(rx);
+    daemoneye::cli::commands::send_request(
+        &mut tx,
+        daemoneye::ipc::Request::ChatAttach {
+            session_id: "de-attach-restart".to_string(),
+            protocol: daemoneye::ipc::PROTOCOL_VERSION,
+        },
+    )
+    .await
+    .expect("send ChatAttach");
+    let first = daemoneye::cli::commands::recv(&mut rx)
+        .await
+        .expect("read the attach reply");
+    let daemoneye::ipc::Response::SystemMsg(msg) = first else {
+        panic!("expected a SystemMsg with the restart notice, got {first:?}");
+    };
+    assert!(
+        msg.contains(&old_pid),
+        "the notice names the old pid ({old_pid}): {msg}"
+    );
+    assert!(
+        msg.contains(&new_pid),
+        "the notice names the new pid ({new_pid}): {msg}"
+    );
+    let ok = daemoneye::cli::commands::recv(&mut rx)
+        .await
+        .expect("read the Ok after the notice");
+    assert!(
+        matches!(ok, daemoneye::ipc::Response::Ok),
+        "one SystemMsg then Ok, got {ok:?}"
+    );
+
     // `daemoneye status` succeeds against the successor.
     let status_out = env
         .daemoneye(&["status"])
@@ -1237,6 +1276,83 @@ fn status_shows_a_failed_restart_with_no_daemon() {
     assert!(
         stderr.contains("last restart failed: lock held"),
         "status names the failed restart: {stderr}"
+    );
+}
+
+/// With a `restart-notice` and a `restart-failed` file written into
+/// `var/run` before a hand-started daemon starts, a `ChatAttach` gets a
+/// `SystemMsg` naming the failure reason, and both files are gone afterwards
+/// (M46 08f2, the failed-restart case).
+#[tokio::test]
+async fn restart_failure_record_is_delivered_to_the_next_chat() {
+    let mut env = IsolatedEnv::new();
+    let run_dir = env.root().join(".daemoneye/var/run");
+    std::fs::create_dir_all(&run_dir).expect("create var/run");
+
+    // The notice shape `signal_handover` writes: the JSON line
+    // `restart_notice::serialize` puts on disk. `HOME` is not yet pointed at
+    // this root from this process, so the file is written by hand.
+    let notice = serde_json::json!({
+        "old_pid": 4242,
+        "keys": ["sandbox.enabled"],
+        "sessions": [],
+        // `now_unix()`: fresh, inside the delivery bound.
+        "ts": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+    });
+    std::fs::write(run_dir.join("restart-notice"), format!("{notice}\n"))
+        .expect("write the restart notice");
+    std::fs::write(run_dir.join("restart-failed"), "1796500001 lock held\n")
+        .expect("write the failure record");
+
+    env.start_daemon("de-attach-failed-restart");
+
+    // A session the notice does not name, with a live chat: the failure-only
+    // delivery names no session, but this notice names none either, so any
+    // session gets it.
+    let socket = env.root().join(".daemoneye/var/run/daemoneye.sock");
+    let stream = tokio::net::UnixStream::connect(&socket)
+        .await
+        .expect("connect to the daemon socket");
+    let (rx, mut tx) = stream.into_split();
+    let mut rx = tokio::io::BufReader::new(rx);
+    daemoneye::cli::commands::send_request(
+        &mut tx,
+        daemoneye::ipc::Request::ChatAttach {
+            session_id: "de-attach-failed".to_string(),
+            protocol: daemoneye::ipc::PROTOCOL_VERSION,
+        },
+    )
+    .await
+    .expect("send ChatAttach");
+    let first = daemoneye::cli::commands::recv(&mut rx)
+        .await
+        .expect("read the attach reply");
+    let daemoneye::ipc::Response::SystemMsg(msg) = first else {
+        panic!("expected a SystemMsg naming the failure, got {first:?}");
+    };
+    assert!(msg.contains("4242"), "the notice names the old pid: {msg}");
+    assert!(
+        msg.contains("lock held"),
+        "the notice names the failure reason: {msg}"
+    );
+    let ok = daemoneye::cli::commands::recv(&mut rx)
+        .await
+        .expect("read the Ok after the notice");
+    assert!(
+        matches!(ok, daemoneye::ipc::Response::Ok),
+        "one SystemMsg then Ok, got {ok:?}"
+    );
+
+    assert!(
+        !run_dir.join("restart-notice").exists(),
+        "the notice file is gone after the daemon read it"
+    );
+    assert!(
+        !run_dir.join("restart-failed").exists(),
+        "the failure record is gone after the daemon read it"
     );
 }
 
