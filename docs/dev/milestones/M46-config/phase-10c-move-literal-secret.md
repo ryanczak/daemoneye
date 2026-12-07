@@ -1,7 +1,7 @@
 # Phase 10c — move-literal-secret: move a literal key into a secrets file, and `config set-secret`
 
 **Milestone:** M46 — Configuration management (patch 2.18.1)
-**Status:** review
+**Status:** in-progress (bounced 2026-12-07: [bug-10c-1](bugs/bug-10c-1.md))
 **Drafted:** 2026-12-07
 **Depends on:** 10b
 **Estimated diff:** about +350 / −90 lines
@@ -10,6 +10,10 @@
 
 - 2026-12-07 — drafted (todo). This is 09b's finding 3, for patch 2.18.1.
   The PE chose an AI tool plus a CLI command (2026-12-07).
+- 2026-12-07 — review → in-progress: bounced on bug-10c-1 (the CLI deletes
+  an existing secret file on a refused plan; the reader tests drive
+  test-only or adjacent code; a CLI rotation skips the reload; a copied
+  `holds_reference`). Acceptance criterion 11 added.
 
 ## Goal
 
@@ -256,6 +260,28 @@ any other file.
 10. **Mechanical evidence.** Each command above runs with its output
     redirected to a file, and you paste the file into the Update Log
     unedited, with whole `test result:` lines.
+11. **Bug-10c-1** (`bugs/bug-10c-1.md`). Each of these fails on
+    816d359e:
+    - In a throwaway HOME (`H=$(mktemp -d)`, `HOME=$H`), run `setup`,
+      then
+      `printf %s sk-test-0123456789abcdef | target/debug/daemoneye config set-secret models.default.api_key`.
+      Append `[webhook]` `bogus_key_zz = 1` to
+      `$H/.daemoneye/etc/config.toml`. Then
+      `printf %s sk-test-rotated | target/debug/daemoneye config set-secret models.default.api_key`
+      exits 1, and `cat $H/.daemoneye/etc/secrets/models.default.api_key`
+      still prints `sk-test-0123456789abcdef`.
+    - A unit test `a_refused_plan_keeps_an_existing_secret_file` passes.
+    - `grep -n 'cfg(test)' -A1 src/cli/commands/config_cmd.rs | grep -c 'fn fold_byte'`
+      prints `0`. `read_secret_line_echo_off` calls the byte function
+      that `the_echo_off_reader_handles_backspace_and_ctrl_c` drives.
+    - `set_secret_reads_a_piped_value` and `an_empty_value_cancels` call
+      the piped reading function with in-memory bytes, not
+      `typed_value` directly.
+    - In the throwaway HOME with no daemon, a CLI rotation (the key
+      already names its file) prints no `nothing changed`, and its
+      output holds
+      `the daemon is not running; the change applies when it starts`.
+    - `grep -rn 'fn holds_reference' src | wc -l` prints `1`.
 
 ## Test plan
 
@@ -584,3 +610,42 @@ kill: (-927224): No such process
 **Commit:** 816d359eed63c600a508c934dc0668962125c486
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-07 (bounced: [bug-10c-1](bugs/bug-10c-1.md))
+
+The architect's re-run of the gates, from 816d359e:
+
+```
+cargo fmt --all -- --check                                   exit 0
+cargo build                                                  exit 0
+cargo clippy --all-targets --all-features -- -D warnings     exit 0
+cargo test                                                   exit 0
+test result: ok. 3798 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 174.73s
+(every other binary ok; doc_truth, hygiene and layering included)
+find ~/.daemoneye/etc ~/.daemoneye/agents -newer <marker>    (no output)
+pgrep -af '^/home/matt/src/daemoneye/target'                 exit 1 (none)
+```
+
+These pass, re-run: criteria 1–9. Criterion 5's grep prints nothing, and
+there are 7 `config set-secret` lines. The happy path of the CLI walk
+passes: the secrets directory is 700, both files are 600, the literal
+count drops from 1 to 0, and neither output holds a test value.
+
+It bounced on what the walk and the diff showed:
+- A refused plan deletes an existing secret file. To reproduce, rotate
+  with an unrelated config `Error`: `models.default.api_key` is gone,
+  and the config still names it.
+- `fold_byte` is `#[cfg(test)]`, and the production echo-off loop never
+  calls it.
+- The piped-reader tests call `typed_value`, not the reader.
+- A CLI rotation prints `nothing changed` and skips the reload.
+- `holds_reference` is copied in two files.
+
+Criterion 11 was added. Its checks fail on 816d359e. These were also
+noted, but they are not part of the bounce:
+- CLAUDE.md's `set_config_secret` row does not mention `move_literal`
+  (the architect owns that row).
+- `asked_value` now runs the typed bytes through `from_utf8_lossy`. A
+  non-UTF-8 value would be changed. Before this phase, the raw bytes
+  were written.
+- The echo-off `line` Vec is not zeroized on cancel.

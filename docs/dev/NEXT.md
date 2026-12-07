@@ -12,7 +12,8 @@ M44 MCP client
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
 **Active phase:** 10c, move-literal-secret
-(`docs/dev/milestones/M46-config/phase-10c-move-literal-secret.md`), todo. It
+(`docs/dev/milestones/M46-config/phase-10c-move-literal-secret.md`), in-progress
+(bounced 2026-12-07, [bug-10c-1](milestones/M46-config/bugs/bug-10c-1.md)). It
 is the last of three phases for patch 2.18.1 (PE, 2026-12-07), which fix 09b's
 chat findings: 10a (done), the loaded tool groups survive a restart; 10b
 (done), the running value of a key waiting for a restart; 10c, moving a literal
