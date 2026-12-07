@@ -1,7 +1,8 @@
-**Active milestone:** M46 Configuration management
-([`README.md`](milestones/M46-config/README.md)), release 2.18.0, scoped
-2026-12-04 (design: [`m46-config.md`](../design/m46-config.md)). Knowledge
-is M47, then DaemonEye as an MCP server.
+**Active milestone:** none. M47 Knowledge is next (not yet scoped), then
+DaemonEye as an MCP server; the PE starts it.
+M46 Configuration management
+([`README.md`](milestones/M46-config/README.md)) closed 2026-12-07 as
+`2.18.0`, pushed 2026-12-07.
 M45 sbx support
 ([`README.md`](milestones/M45-sbx/README.md)) closed 2026-12-04 as
 `2.17.0`, pushed 2026-12-04.
@@ -10,11 +11,7 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 09b, config-live-close
-(`docs/dev/milestones/M46-config/phase-09b-config-live-close.md`), in
-progress: steps 1–4 passed on `876ef02d`. They rerun on 09c's build
-(install, `setup --overwrite-all`, restart the PE's daemon, check), then the
-PE's chat checks.
+**Active phase:** none.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -22,6 +19,7 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+- 09b config-live-close — done 2026-12-07 (architect work; the PE's config and daemon on 09c's build, config check 0 errors, doctor 0 failed, a set round trip, and the PE's chat: host, model, masked API key, an appended route, two self-restarts the chat survived; three findings for the PE in the phase doc).
 - 09c config-close-findings — done 2026-12-07 (bounced once on bug-09c-1, architect takeover; config set appends or replaces one array element, a route included, and unset keeps the rest; no message says to edit config.toml).
 - 09a config-docs — done 2026-12-07 (architect takeover; architecture.md § 2.7, CLAUDE.md, README, seeded webhook-setup; finding: no array-of-tables append in the edit core).
 Phase 08f2, restart-notice, is done (bounced once on bug-08f2-1,

@@ -10,8 +10,8 @@ config. **The user never has to edit a file:** DaemonEye changes its own
 settings when asked in chat, through the same validated path, behind an
 approval.
 
-**Status:** in-progress. Scoped 2026-12-04 against `2e6b19f7` (2.17.0);
-the PE approved the design the same day.
+**Status:** done. Scoped 2026-12-04 against `2e6b19f7` (2.17.0); the
+PE approved the design the same day. Closed 2026-12-07 as 2.18.0.
 
 **Release:** 2.18.0
 
@@ -153,7 +153,7 @@ Drafted on demand. The plan is design doc § 5.
 | 08f1 | restart-tool ([phase-08f1-restart-tool.md](phase-08f1-restart-tool.md)) | done |
 | 08f2 | restart-notice ([phase-08f2-restart-notice.md](phase-08f2-restart-notice.md)) | done |
 | 09a | config-docs ([phase-09a-config-docs.md](phase-09a-config-docs.md)) | done |
-| 09b | config-live-close ([phase-09b-config-live-close.md](phase-09b-config-live-close.md)) | in-progress |
+| 09b | config-live-close ([phase-09b-config-live-close.md](phase-09b-config-live-close.md)) | done |
 | 09c | config-close-findings ([phase-09c-config-close-findings.md](phase-09c-config-close-findings.md)) | done |
 
 ## Notes
@@ -165,3 +165,91 @@ Drafted on demand. The plan is design doc § 5.
   the AI reads as well as a doc, and `tests/doc_truth.rs` cross-checks
   it. Every phase that renames a key updates it, along with
   `assets/etc/config.toml`, until 07b generates the reference.
+
+## Retrospective (2026-12-07)
+
+**Exit criteria:**
+- **No typo loads.** Every config struct denies unknown keys. The
+  diagnostic names the file, line, column and key path, with a
+  did-you-mean hint (01a, 02a). Removed and renamed keys are refused at
+  their old path, naming the new one (02b).
+- **One check.** Daemon start, `reload`, `doctor`, the edit core and
+  `config check` read one report with every diagnostic in it (01b). An
+  `Error` refuses start and reload. Amended by the PE on 2026-12-05: the
+  workspace check (agents, runbooks, `[ai] prompt`) only reports. Its
+  `Error` marks a reference the run time refuses (05b).
+- **Dependencies are structural.** MCP transport, model provider,
+  sandbox network and cloud, and the sandbox secret source are nested
+  enums (03a, 04a1–04b2). Durations and sizes are typed strings (03b1,
+  03b2).
+- **References are checked.** An agent names its sandbox profile
+  explicitly (05a). Agents, runbooks, profiles' kits, `script_profile`
+  and `[ai] prompt` are checked across files (05b).
+- **Secrets.** `env`, `file` or a literal for model keys, the webhook
+  secret and MCP credentials (06a, 06b). No rendering prints a value.
+  Live: neither of the PE's key values appears in any of 8263 log,
+  session and memory files.
+- **One schema.** The JSON Schema comes from the types. Reload classes
+  come from `x-reload`. The reference is generated and held by a test,
+  and `etc/config.schema.json` is seeded and named by the starter config
+  (07a1–07b2).
+- **The CLI.** `daemoneye config check|show|explain|get|set|unset|schema`
+  (08a1–08b2). `set` and `unset` keep comments and refuse an invalid
+  result. They write atomically and reload a running daemon. Since 09c
+  they also append, replace and remove one array element, such as a
+  notification route.
+- **Self-configuration.** The `config` tool group (08c1, 08c2), the
+  masked secret prompt (08d), and `edit_file` refused on config.toml.
+  Live in the PE's chat: a host, a model switch, a key through the
+  masked prompt, and an appended route, with no file edited by hand.
+- **Self-restart.** `daemoneye restart` and `restart_daemon` (08e1–08f2).
+  - On the PE's daemon there were three restarts: one by
+    `daemoneye restart` and two by `restart_daemon`.
+  - Each time, the chat reconnected and named the applied key, the
+    chat's shell was adopted, and the scheduled jobs kept running.
+  - The refusals (a config error, or a ghost run in flight) are covered
+    by tests, not exercised live.
+- **Live close** (09b, after 09c fixed what the first live pass found).
+- **Every gate passes:** fmt, clippy, `cargo test` (lib 3776),
+  hygiene, layering and doc_truth.
+
+**Phases (33):**
+- 06a and 08c2 were approved first try.
+- 18 phases bounced, with 21 bug reports, and the architect took each
+  bounce over: 01a, 01b, 02b, 03b1, 03b2, 04a1, 04a2, 04b1, 04b2, 05a,
+  06b, 07a2, 08a1, 08b1, 08e1, 08e2, 08f2 and 09c.
+- 11 ended in an executor hard_fail, mostly no-progress stalls, and the
+  architect took them over: 02a, 03a, 05b, 07a1, 07b1, 07b2, 08a2, 08b2,
+  08c1, 08d and 08f1.
+- 09a and 09b were architect work.
+
+**Lessons:**
+- **The live close found what the tests did not.** The edit core could
+  not add a notification route (an array-of-tables element). And
+  `setup`, the webhook bind refusal, the pricing warning, doctor's fix
+  hints and the host errors still told the user to edit config.toml. A
+  principle like "the user never edits a file" needs a sweep of every
+  user- and AI-facing string, not only the new code (09c).
+- **The stall threshold.** The PE raised the read-only and no-edit
+  thresholds from 60 to 100 after 08e1. From 07a1 to 08e1, 7 of 12
+  dispatches stalled. Since then, 1 of 4 has (08f1, at 425 turns). It is
+  a small sample; keep 100.
+- **A test wrote the real config.** A 06a test overwrote the real
+  `~/.daemoneye/etc/config.toml` on every `cargo test` (fixed in
+  `26555229`). Every review since has run a `find -newer` check on the
+  real HOME.
+
+**Follow-ups (not in M46):**
+- **A restart drops the session's loaded tool groups**
+  (`SessionEntry.loaded_tools` is in memory only). Afterwards the AI
+  changed a key with `daemoneye config set` through the shell, without
+  the masked-diff panel (09b finding 1).
+- **No way to see the running value of a restart-only key.** `config
+  show` reads the file (09b finding 2).
+- **No tool moves an existing literal key into a secrets file.** The AI
+  did it with a shell script (09b finding 3).
+- **A wrong warning at every start.** With an OpenAI-compatible
+  endpoint, the daemon logs "API key for provider 'openai' should start
+  with 'sk-'" for a key that is not OpenAI's.
+- **The PE's config:** the `researcher` and `sysadmin` agents name models
+  (`gemini-pro`, `lmstudio`) that have no entry.
