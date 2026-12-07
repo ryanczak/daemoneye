@@ -1,7 +1,7 @@
 # Phase 09c — config-close-findings: add a route with `config set`, and no message says "edit config.toml"
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-07
 **Depends on:** 09a (done)
 **Estimated diff:** about +250 / −40 lines
@@ -390,3 +390,147 @@ test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 (the second is the M31 hygiene gate, which had required the
 `secret_mask.rs` move logged above). `pgrep -af
 '^/home/matt/src/daemoneye/target'` afterwards: exit 1, nothing.
+
+### Update — 2026-12-07 18:01 (complete, server-authored)
+
+**Summary:** Phase 09c is implemented and committed (`1147557a`), status left at `in-progress` for the server's completion tail.
+
+- **Edit core** (`src/config/edit.rs` + tests): `config set KEY[N]` on an array of tables now replaces element `N` in place (keeping its position and the `# comment` above its `[[…]]` header) or appends when `N` equals the length; `N >` length is refused naming `holds <n>`; a non-inline-table value is refused with the `{ key = value }` hint. Inline arrays take appends, and index 0 on an absent name creates the array (array-of-tables for an inline-table value, inline array otherwise) — at any depth (verified with `sandbox.profile.default.secrets`). Unset per-element behaviour is pinned by a comment-preservation test. All nine named tests from criterion 1 pass, plus a deeper-depth append test.
+- **Messages**: setup's "uncomment the matching stanzas" lines, the webhook-bind refusal, the pricing warning, and doctor's config row (plus the adjacent api-key/mcp/prompt messages that also named config.toml) now say to ask DaemonEye in chat or use `daemoneye config set`. The bind-refusal wording is start/reload-neutral as the gotcha required. Criterion-3 grep prints nothing.
+- **Docs**: webhook-setup.md § Routing now shows per-element `set_config`/`unset_config`; README's `config set` row documents `KEY[n]`; the `set_config` tool's `key` description shows the append form.
+
+**Notes for review**
+
+- One closed-file-list exception, logged in the phase doc's Update Log before the move: the M31 hygiene gate failed because `edit.rs` reached 880 production lines (cap 800) and `doctor.rs` 802. I trimmed doctor.rs by tightening reworded messages, but edit.rs could not reach the cap without gutting doc comments, so the self-contained secret-literal section (~154 lines) moved unchanged to new private module `src/config/secret_mask.rs` (public `masked_text` re-exported through `config::edit` as before). No behaviour change; reviewers may want the phase-doc file list updated to include it.
+- End-to-end verification (criterion 5) ran the built binary against a throwaway `mktemp -d` HOME: setup, two route appends, unset of route 0, and `config show` showing only the second route; `grep -c '^\[\[notifications.route\]\]'` prints `1`. All four gates pass; real-HOME check clean; working tree clean.
+- Minor adaptation: `toml_edit 0.25.21`'s `ArrayOfTables` has no `IndexMut`, so replacement goes through `get_mut` + `decor_mut()`/`set_position(Some(..))` — same preservation semantics.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.23s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.22s
+
+
+TEST
+.. ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.20s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.23s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-4ab4b4c5aa2586c6)
+kill: (677244): No such process
+kill: (-677918): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-439eb5711f033d71)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-84ccb87b9ac05b14)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-47a9d56af812f90b)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-7fa94fcce2edb2bb)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-c9ce674ed78e076b)
+     Running tests/integration.rs (target/debug/deps/integration-44cddda2adb57c7b)
+     Running tests/isolation.rs (target/debug/deps/isolation-eeb616dc646d5b57)
+     Running tests/layering.rs (target/debug/deps/layering-a3bd6f7af0b5d035)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-7bbe6c0d086d53ff)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-1dac4561acb4afb4)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-95b65f1ac7115311)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-d672b12bf7968c37)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-c1d984b09354e2d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b4adfc94a845eac4)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `README.md` — +1 -1
+- `assets/memory/knowledge/webhook-setup.md` — +7 -1
+- `docs/dev/milestones/M46-config/README.md` — +1 -1
+- `docs/dev/milestones/M46-config/phase-09c-config-close-findings.md` — +106 -1
+- `src/ai/tools/defs.rs` — +4 -1
+- `src/cli/commands/setup.rs` — +5 -5
+- `src/cli/doctor.rs` — +10 -9
+- `src/cli/doctor_config.rs` — +27 -10
+- `src/cli/local_cmds.rs` — +2 -1
+- `src/config/edit.rs` — +198 -205
+- `src/config/edit_tests.rs` — +220 -0
+- `src/config/handle.rs` — +9 -4
+- `src/config/load.rs` — +8 -6
+- `src/config/mod.rs` — +2 -0
+- `src/config/secret_mask.rs` — +154 -0
+- `src/config/show.rs` — +1 -1
+- `src/daemon/startup_tasks.rs` — +3 -1
+- `src/daemon/webhook/server.rs` — +3 -2
+
+**Commit:** 1147557a622dac061c336566b58bc846724782a0
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
