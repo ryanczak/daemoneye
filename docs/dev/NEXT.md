@@ -10,9 +10,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 08e2, restart-preconditions (being drafted): a
-restart waits for, or with `--cancel-running` cancels, in-flight ghost
-runs and chat turns, with a bounded wait.
+**Active phase:** 08e2, restart-preconditions
+([`phase-08e2-restart-preconditions.md`](milestones/M46-config/phase-08e2-restart-preconditions.md)),
+todo: in-flight ghost runs refuse a restart unless `--cancel-running`
+cancels them; chat turns are waited for up to 30 s, then refuse by name.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
