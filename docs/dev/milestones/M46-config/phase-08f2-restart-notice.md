@@ -1,7 +1,7 @@
 # Phase 08f2 — restart-notice: the reconnected chat is told what the restart did
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-07
 **Depends on:** 08f1 (done)
 **Estimated diff:** about +350 lines
@@ -10,6 +10,8 @@
 
 - 2026-12-07 — drafted (todo).
 - 2026-12-07 — started (in-progress).
+- 2026-12-07 — in-progress → review (executor complete, 351e4a73).
+- 2026-12-07 — review → in-progress: bounced on bugs/bug-08f2-1.md (major).
 
 ## Goal
 
@@ -186,6 +188,44 @@ any other file):
 8. **Mechanical evidence.** Every command above runs with its output
    redirected to a file, and the file is pasted into the Update Log
    unedited (whole `test result:` lines).
+
+Added at review (bug-08f2-1). Each one was run against `1cd0017d` and
+fails:
+
+9. `cargo test --test isolation -- a_failed_restart_is_reported_long_after_the_handover`
+   shows `1 passed` (today: `0 passed`). It is a new isolation test. The
+   seeded `restart-notice` has a `ts` 3600 s before the daemon starts,
+   and a `restart-failed` record is seeded with it. Its `ChatAttach`
+   gets one `SystemMsg` naming the reason, then `Ok`. The delivery
+   bound counts from this daemon's start, not from the notice's `ts`.
+10. `cargo test --lib -- restart_notice::tests::the_bound_counts_from_this_daemons_start`
+    shows `1 passed` (today: `0 passed`).
+11. `cargo test --lib -- server::chat_presence::tests::a_notice_naming_two_sessions_reaches_each_once`
+    shows `1 passed` (today: `0 passed`). On one `DaemonState`, a
+    notice naming two sessions reaches both, and a second attach of
+    either gets none. Delivery to one session does not use the notice
+    up for another. A notice naming none reaches each attaching session
+    once.
+12. **Splice red**, both on the `DaemonState` that holds the notice (not
+    `drive()`'s fresh one):
+    - with `take_restart_notice_for` changed so it never records or
+      removes a delivery, `attach_delivers_the_restart_notice_once_per_session`
+      fails;
+    - with `should_deliver`'s session check replaced by `true`,
+      `an_unnamed_session_gets_no_notice_when_sessions_are_named` fails.
+
+    Today both stay green. Restore each file afterwards, then paste both
+    red runs.
+13. `grep -c 'chat presence attached for session' src/daemon/server/chat_presence.rs`
+    prints `1` (today: `0`). The attach log line the phase deleted is
+    restored.
+14. A new `### Update — <date> (end-to-end verification, bug-08f2-1)`
+    entry has only captured output in it. Use
+    `awk '/^### Update .*end-to-end verification, bug-08f2-1/{f=1;next} /^### /{f=0} f' docs/dev/milestones/M46-config/phase-08f2-restart-notice.md`.
+    Piped to `grep -cE '\(no output\)|printed nothing|sum:|[0-9]+ ×'`,
+    it prints `0`. Piped to `grep -c '^test result: '`, it prints at
+    least `16` (today: `0`). Show an empty output with a command that
+    prints something, such as `| wc -c` printing `0`.
 
 ## Test plan
 
@@ -491,3 +531,45 @@ kill: (-430074): No such process
 **Commit:** 351e4a735cb95a3425a56fb2fc59d91e280ecb02
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-07 (bounced)
+
+- **Verdict:** bounced, with one bug: `bugs/bug-08f2-1.md` (major).
+- **Gates (reviewer re-run):**
+  - `cargo fmt --all -- --check`: exit 0.
+  - `cargo build`: exit 0.
+  - `cargo clippy --all-targets --all-features -- -D warnings`: exit 0.
+  - `cargo test`: exit 0. 3939 passed, 0 failed, 15 ignored across 16
+    `test result:` lines.
+  - The isolation `restart` tests ran 5 of 5, none skipped.
+  - The real-HOME `find -newer` check printed nothing.
+  - `pgrep` printed nothing.
+  - The preservation diffs since `0a0f8e52` are empty.
+- **What holds:**
+  - `signal_handover` writes the notice before the event and SIGTERM,
+    for both entry points. A failed write is logged and the restart goes
+    on.
+  - Startup reads the notice and the failure record before
+    `clear_failure_record()`.
+  - There is one `SystemMsg`, then `Ok`.
+  - There is no IPC change and no production `unwrap`/`expect`.
+  - Splice-red:
+    - dropping the notice write in `signal_handover` turns
+      `restart_hands_over_to_a_new_daemon` red;
+    - clearing the record before the read turns
+      `restart_failure_record_is_delivered_to_the_next_chat` red, and
+      so does skipping `take()`;
+    - removing the notice from the join turns the attach test red;
+    - the bound, the session rule and take's removal each turn their
+      unit test red.
+- **Why it bounced:**
+  - The bound counts from the handover's `ts`, so a daemon started by
+    hand 10 minutes or more after a failed restart never delivers the
+    reason. Reproduced: the seeded `ts` was moved back an hour and the
+    attach got `Ok` alone.
+  - `guard.take()` makes delivery once in total, not once per session.
+  - Two attach tests run through `drive()`'s fresh state, so they
+    assert nothing (splice green).
+  - The evidence for criteria 5–7 is summarised.
+  - The attach log line was deleted.
+- Criteria 9–14 were added. Each was run against `1cd0017d` and fails.

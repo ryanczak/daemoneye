@@ -12,7 +12,7 @@ M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
 **Active phase:** 08f2, restart-notice
 ([`phase-08f2-restart-notice.md`](milestones/M46-config/phase-08f2-restart-notice.md)),
-todo: the old daemon writes `var/run/restart-notice` at the handover;
+in-progress, bounced on bugs/bug-08f2-1.md (2026-12-07): the old daemon writes `var/run/restart-notice` at the handover;
 every start reads it and the failure record before clearing; the
 reconnected chat's attach reply names old pid → new pid and the keys
 applied, or the failed restart's reason.
