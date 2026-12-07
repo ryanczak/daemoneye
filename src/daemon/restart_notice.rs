@@ -1,14 +1,14 @@
 //! The restart notice: what the old daemon tells the chat that reconnects to
 //! its successor. Written at the handover into `var/run/restart-notice`,
-//! read and removed by the next daemon's startup, and delivered once into
-//! the attach reply's one `SystemMsg`.
+//! read and removed by the next daemon's startup, and delivered once per
+//! session into the attach reply's one `SystemMsg`.
 
 use std::io::Write;
 use std::time::Duration;
 
-/// How long after it was written a pending notice is still delivered: a chat
-/// attaching to a daemon that started hours after a restart hears nothing
-/// about it.
+/// How long after this daemon's start a pending notice is still delivered.
+/// Measured from the start, not from the handover, so a daemon started by
+/// hand long after a failed restart still tells the next chat why.
 pub const NOTICE_MAX_AGE: Duration = Duration::from_secs(10 * 60);
 
 /// The path of the notice file: `var/run/restart-notice`.
@@ -31,12 +31,30 @@ pub struct RestartNotice {
     pub ts: u64,
 }
 
-/// The pending notice a daemon holds from its startup until it is delivered.
+/// The pending notice a daemon holds from its startup, delivered once to
+/// each session the rule lets through, until [`NOTICE_MAX_AGE`] has passed.
 #[derive(Debug, Clone)]
 pub struct PendingNotice {
     pub notice: RestartNotice,
     /// The text the attach reply carries.
     pub text: String,
+    /// Unix seconds when this daemon started: the bound counts from here.
+    pub started: u64,
+    /// The sessions that already got the notice.
+    pub delivered: std::collections::HashSet<String>,
+}
+
+impl PendingNotice {
+    /// The notice text for `session_id`'s attach at `now`, when
+    /// [`should_deliver`] lets it through; the session is then recorded, so
+    /// it never gets the notice twice.
+    pub fn take_for(&mut self, session_id: &str, now: u64) -> Option<String> {
+        if !should_deliver(self, session_id, now) {
+            return None;
+        }
+        self.delivered.insert(session_id.to_string());
+        Some(self.text.clone())
+    }
 }
 
 /// Serialize the notice the way `write` puts it on disk.
@@ -50,13 +68,13 @@ fn serialize(notice: &RestartNotice) -> String {
     .to_string()
 }
 
-/// Parse one serialized notice. `Err` on anything that does not carry all
+/// Parse one serialized notice. `None` on anything that does not carry all
 /// four fields with the right types — a malformed file is removed, never
 /// delivered.
 fn parse(text: &str) -> Option<RestartNotice> {
     let v: serde_json::Value = serde_json::from_str(text.trim()).ok()?;
     Some(RestartNotice {
-        old_pid: v.get("old_pid")?.as_u64()? as u32,
+        old_pid: u32::try_from(v.get("old_pid")?.as_u64()?).ok()?,
         keys: v
             .get("keys")?
             .as_array()?
@@ -172,6 +190,8 @@ pub fn build_pending(
         (Some(notice), None) => Some(PendingNotice {
             text: success_text(&notice, new_pid),
             notice,
+            started: now,
+            delivered: Default::default(),
         }),
         (Some(notice), Some(line)) => {
             let reason = line
@@ -181,6 +201,8 @@ pub fn build_pending(
             Some(PendingNotice {
                 text: failed_text(&notice, new_pid, &reason),
                 notice,
+                started: now,
+                delivered: Default::default(),
             })
         }
         (None, Some(line)) => Some(PendingNotice {
@@ -191,6 +213,8 @@ pub fn build_pending(
                 ts: now,
             },
             text: line,
+            started: now,
+            delivered: Default::default(),
         }),
         (None, None) => None,
     }
@@ -198,15 +222,18 @@ pub fn build_pending(
 
 /// Whether `session_id`'s attach gets the pending notice at `now`:
 ///
-/// - once per session is the caller's job (it takes the pending notice);
+/// - never twice for one session;
 /// - a session the notice names gets it, and any session gets it when the
 ///   notice names none;
-/// - nothing once the notice is older than [`NOTICE_MAX_AGE`].
-pub fn should_deliver(notice: &RestartNotice, session_id: &str, now: u64) -> bool {
-    if now.saturating_sub(notice.ts) >= NOTICE_MAX_AGE.as_secs() {
+/// - nothing once [`NOTICE_MAX_AGE`] has passed since this daemon started.
+pub fn should_deliver(pending: &PendingNotice, session_id: &str, now: u64) -> bool {
+    if now.saturating_sub(pending.started) >= NOTICE_MAX_AGE.as_secs()
+        || pending.delivered.contains(session_id)
+    {
         return false;
     }
-    notice.sessions.is_empty() || notice.sessions.iter().any(|s| s == session_id)
+    let named = &pending.notice.sessions;
+    named.is_empty() || named.iter().any(|s| s == session_id)
 }
 
 #[cfg(test)]
@@ -303,7 +330,7 @@ mod tests {
             "failure-only is the failure record's text"
         );
         assert!(
-            should_deliver(&pending.notice, "any-session", 1_700_000_001),
+            should_deliver(&pending, "any-session", 1_700_000_001),
             "a failure-only notice names no session, so any session gets it"
         );
     }
@@ -327,35 +354,81 @@ mod tests {
         assert!(build_pending(None, None, 222, 10).is_none());
     }
 
+    /// A pending notice built the way startup builds it, this daemon having
+    /// started at `started`.
+    fn pending(sessions: &[&str], handover_ts: u64, started: u64) -> PendingNotice {
+        build_pending(
+            Some(notice(1, &[], sessions, handover_ts)),
+            None,
+            2,
+            started,
+        )
+        .expect("pending")
+    }
+
     #[test]
     fn a_named_session_gets_it_and_an_unnamed_one_does_not() {
-        let n = notice(1, &[], &["sess-a"], 100);
-        assert!(should_deliver(&n, "sess-a", 101), "named: gets it");
-        assert!(!should_deliver(&n, "sess-b", 101), "unnamed: gets nothing");
+        let mut p = pending(&["sess-a"], 100, 100);
+        assert_eq!(p.take_for("sess-b", 101), None, "unnamed: gets nothing");
+        assert!(p.take_for("sess-a", 101).is_some(), "named: gets it");
     }
 
     #[test]
     fn any_session_gets_it_when_none_are_named() {
-        let n = notice(1, &[], &[], 100);
-        assert!(should_deliver(&n, "sess-a", 101));
-        assert!(should_deliver(&n, "sess-b", 101));
+        let mut p = pending(&[], 100, 100);
+        assert!(p.take_for("sess-a", 101).is_some());
+        assert!(p.take_for("sess-b", 101).is_some());
+    }
+
+    #[test]
+    fn each_named_session_gets_it_once() {
+        let mut p = pending(&["sess-a", "sess-b"], 100, 100);
+        assert!(p.take_for("sess-a", 101).is_some(), "the first session");
+        assert_eq!(p.take_for("sess-a", 102), None, "never twice");
+        assert!(
+            p.take_for("sess-b", 103).is_some(),
+            "the second named session still gets it"
+        );
+        assert_eq!(p.take_for("sess-b", 104), None);
     }
 
     #[test]
     fn nothing_after_the_bound() {
-        let n = notice(1, &[], &["sess-a"], 100);
         let bound = NOTICE_MAX_AGE.as_secs();
+        let p = pending(&["sess-a"], 100, 100);
         assert!(
-            should_deliver(&n, "sess-a", 100 + bound - 1),
+            should_deliver(&p, "sess-a", 100 + bound - 1),
             "just inside the bound: delivered"
         );
         assert!(
-            !should_deliver(&n, "sess-a", 100 + bound),
+            !should_deliver(&p, "sess-a", 100 + bound),
             "at the bound: nothing"
         );
         assert!(
-            !should_deliver(&n, "sess-a", 100 + bound + 600),
+            !should_deliver(&p, "sess-a", 100 + bound + 600),
             "past the bound: nothing"
         );
+    }
+
+    #[test]
+    fn the_bound_counts_from_this_daemons_start_not_the_handover() {
+        let bound = NOTICE_MAX_AGE.as_secs();
+        // The handover was an hour before this daemon started by hand.
+        let started = 10_000;
+        let p = pending(&["sess-a"], started - 3600, started);
+        assert!(
+            should_deliver(&p, "sess-a", started + 1),
+            "a late start still tells the next chat"
+        );
+        assert!(!should_deliver(&p, "sess-a", started + bound));
+    }
+
+    #[test]
+    fn an_old_pid_past_u32_is_malformed() {
+        let text = format!(
+            r#"{{"old_pid":{},"keys":[],"sessions":[],"ts":1}}"#,
+            u64::from(u32::MAX) + 1
+        );
+        assert_eq!(parse(&text), None);
     }
 }

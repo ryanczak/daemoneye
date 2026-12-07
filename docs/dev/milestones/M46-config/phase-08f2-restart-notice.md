@@ -1,7 +1,7 @@
 # Phase 08f2 — restart-notice: the reconnected chat is told what the restart did
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-07
 **Depends on:** 08f1 (done)
 **Estimated diff:** about +350 lines
@@ -12,6 +12,7 @@
 - 2026-12-07 — started (in-progress).
 - 2026-12-07 — in-progress → review (executor complete, 351e4a73).
 - 2026-12-07 — review → in-progress: bounced on bugs/bug-08f2-1.md (major).
+- 2026-12-07 — in-progress → done: architect takeover of bug-08f2-1.
 
 ## Goal
 
@@ -573,3 +574,165 @@ kill: (-430074): No such process
   - The evidence for criteria 5–7 is summarised.
   - The attach log line was deleted.
 - Criteria 9–14 were added. Each was run against `1cd0017d` and fails.
+
+### Update — 2026-12-07 (escalation)
+
+- **Lever:** session takeover. The bounce was three source files and the
+  evidence; GLM re-dispatches of bounces have repeatedly stalled.
+- **Fixes (bug-08f2-1):**
+  - The bound counts from this daemon's start: `PendingNotice.started`
+    is set by `build_pending` (startup's `now`), and `should_deliver`
+    measures from it, never from the handover's `ts`.
+  - Delivery is once per session: `PendingNotice.delivered` records each
+    session `PendingNotice::take_for` delivered to; the pending notice
+    stays on `DaemonState` for the other sessions until the bound.
+    `take_restart_notice_for` calls `take_for`.
+  - The attach tests run on the state that holds the notice: `drive()`
+    is now `drive_on(test_state(..))`, and the notice tests use
+    `drive_on` with one state. New `a_notice_naming_two_sessions_reaches_each_once`;
+    the unnamed-session test also checks the named session on the same
+    state gets it.
+  - New `the_bound_counts_from_this_daemons_start_not_the_handover`,
+    `each_named_session_gets_it_once`, `an_old_pid_past_u32_is_malformed`
+    (`parse` uses `u32::try_from`).
+  - New isolation `a_failed_restart_is_reported_long_after_the_handover`
+    (the handover an hour before the start), sharing one body with
+    `restart_failure_record_is_delivered_to_the_next_chat`.
+  - The `chat presence attached for session` log line is restored; the
+    `restart_hands_over_to_a_new_daemon` doc comment names the attach
+    check.
+
+### Update — 2026-12-07 (end-to-end verification, bug-08f2-1)
+
+```
+$ test -f src/daemon/restart_notice.rs && echo present
+present
+[exit 0]
+$ cargo test --lib -- restart_notice 2>&1 | grep -E '^test |^test result'
+test daemon::restart_notice::tests::failed_text_names_both_pids_and_the_reason ... ok
+test daemon::restart_notice::tests::an_old_pid_past_u32_is_malformed ... ok
+test daemon::restart_notice::tests::neither_notice_nor_failure_record_gives_nothing ... ok
+test daemon::restart_notice::tests::nothing_after_the_bound ... ok
+test daemon::restart_notice::tests::a_named_session_gets_it_and_an_unnamed_one_does_not ... ok
+test daemon::restart_notice::tests::each_named_session_gets_it_once ... ok
+test daemon::restart_notice::tests::notice_and_failure_record_builds_the_failed_text ... ok
+test daemon::restart_notice::tests::any_session_gets_it_when_none_are_named ... ok
+test daemon::restart_notice::tests::success_text_says_so_when_no_keys_were_waiting ... ok
+test daemon::restart_notice::tests::success_text_names_both_pids_and_each_key ... ok
+test daemon::restart_notice::tests::the_bound_counts_from_this_daemons_start_not_the_handover ... ok
+test daemon::restart_notice::tests::a_failure_record_alone_gives_failure_record_line_s_text_for_any_session ... ok
+test daemon::restart_notice::tests::a_malformed_notice_file_is_removed_and_gives_no_notice ... ok
+test daemon::restart_notice::tests::take_with_no_file_gives_no_notice ... ok
+test daemon::restart_notice::tests::write_then_take_round_trips_and_removes_the_file ... ok
+test daemon::server::chat_presence::tests::attach_delivers_the_restart_notice_once_per_session ... ok
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 3760 filtered out; finished in 0.02s
+[exit 0]
+$ cargo test --lib -- server::chat_presence 2>&1 | grep -E 'notice|^test result'
+test daemon::server::chat_presence::tests::attach_delivers_the_restart_notice_once_per_session ... ok
+test daemon::server::chat_presence::tests::a_notice_naming_two_sessions_reaches_each_once ... ok
+test daemon::server::chat_presence::tests::an_unnamed_session_gets_no_notice_when_sessions_are_named ... ok
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 3753 filtered out; finished in 0.10s
+[exit 0]
+$ cargo test --test isolation -- restart failed_restart 2>&1 | grep -E '^test |^test result'
+test status_shows_a_failed_restart_with_no_daemon ... ok
+test restart_failure_record_is_delivered_to_the_next_chat ... ok
+test a_failed_restart_is_reported_long_after_the_handover ... ok
+test restart_refuses_on_a_config_with_errors ... ok
+test restart_with_cancel_running_hands_over_when_nothing_is_in_flight ... ok
+test restart_hands_over_to_a_new_daemon ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 1.75s
+[exit 0]
+$ git diff HEAD -- src/ipc.rs src/ipc_types.rs | wc -c
+0
+[exit 0]
+$ git diff --stat 0a0f8e52 -- src/ipc.rs src/ipc_types.rs Cargo.toml Cargo.lock tests/hygiene_allowlist.txt tests/layering_allowlist.txt | wc -c
+0
+[exit 0]
+$ cargo test --test isolation -- a_failed_restart_is_reported_long_after_the_handover 2>&1 | grep -E '^test result'
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.31s
+[exit 0]
+$ cargo test --lib -- restart_notice::tests::the_bound_counts_from_this_daemons_start 2>&1 | grep -E '^test result'
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3775 filtered out; finished in 0.00s
+[exit 0]
+$ cargo test --lib -- server::chat_presence::tests::a_notice_naming_two_sessions_reaches_each_once 2>&1 | grep -E '^test result'
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3775 filtered out; finished in 0.01s
+[exit 0]
+# splice 9: the bound counted from the handover ts again
+$ cp src/daemon/restart_notice.rs /tmp/claude-1000/s/772821253255/scratchpad/rn.bak && sed -i 's/now.saturating_sub(pending.started)/now.saturating_sub(pending.notice.ts)/' src/daemon/restart_notice.rs && grep -c 'now.saturating_sub(pending.notice.ts)' src/daemon/restart_notice.rs
+1
+[exit 0]
+$ cargo test --test isolation -- a_failed_restart_is_reported_long_after_the_handover 2>&1 | grep -E '^test |panicked|^test result'
+test a_failed_restart_is_reported_long_after_the_handover ... FAILED
+thread 'a_failed_restart_is_reported_long_after_the_handover' (462070) panicked at tests/isolation.rs:1349:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.31s
+[exit 0]
+$ cp /tmp/claude-1000/s/772821253255/scratchpad/rn.bak src/daemon/restart_notice.rs && grep -c 'now.saturating_sub(pending.started)' src/daemon/restart_notice.rs
+1
+[exit 0]
+# splice 12a: a delivery is never recorded
+$ cp src/daemon/restart_notice.rs /tmp/claude-1000/s/772821253255/scratchpad/rn.bak && sed -i 's/        self.delivered.insert(session_id.to_string());/        let _ = \&self.delivered;/' src/daemon/restart_notice.rs && grep -c 'let _ = &self.delivered;' src/daemon/restart_notice.rs
+1
+[exit 0]
+$ cargo test --lib -- attach_delivers_the_restart_notice_once_per_session 2>&1 | grep -E '^test |^test result'
+test daemon::server::chat_presence::tests::attach_delivers_the_restart_notice_once_per_session ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3775 filtered out; finished in 0.01s
+[exit 0]
+$ cp /tmp/claude-1000/s/772821253255/scratchpad/rn.bak src/daemon/restart_notice.rs && grep -c 'self.delivered.insert' src/daemon/restart_notice.rs
+1
+[exit 0]
+# splice 12b: should_deliver's session check replaced by true
+$ cp src/daemon/restart_notice.rs /tmp/claude-1000/s/772821253255/scratchpad/rn.bak && sed -i 's/    named.is_empty() || named.iter().any(|s| s == session_id)/    let _ = named; true/' src/daemon/restart_notice.rs && grep -c 'let _ = named; true' src/daemon/restart_notice.rs
+1
+[exit 0]
+$ cargo test --lib -- an_unnamed_session_gets_no_notice_when_sessions_are_named 2>&1 | grep -E '^test |^test result'
+test daemon::server::chat_presence::tests::an_unnamed_session_gets_no_notice_when_sessions_are_named ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3775 filtered out; finished in 0.01s
+[exit 0]
+$ cp /tmp/claude-1000/s/772821253255/scratchpad/rn.bak src/daemon/restart_notice.rs && grep -c 'named.iter().any' src/daemon/restart_notice.rs
+1
+[exit 0]
+$ grep -c 'chat presence attached for session' src/daemon/server/chat_presence.rs
+1
+[exit 0]
+$ cargo fmt --all -- --check
+[exit 0]
+$ cargo build 2>&1 | tail -1
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 25.89s
+[exit 0]
+$ cargo clippy --all-targets --all-features -- -D warnings 2>&1 | tail -1
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 28.99s
+[exit 0]
+$ touch /tmp/de-08f2-marker; cargo test > /tmp/claude-1000/s/772821253255/scratchpad/t3.log 2>&1; echo cargo-test-exit=$?; grep -E '^test result' /tmp/claude-1000/s/772821253255/scratchpad/t3.log; grep -E 'FAILED|panicked' /tmp/claude-1000/s/772821253255/scratchpad/t3.log | grep -v run_once_does_not_restart_a_panicked_task | wc -l
+cargo-test-exit=0
+test result: ok. 3766 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 150.26s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.99s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.16s
+test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.99s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.20s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.31s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.27s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+0
+[exit 0]
+$ find ~/.daemoneye/etc ~/.daemoneye/agents ~/.daemoneye/var/run -newer /tmp/de-08f2-marker | wc -l
+0
+[exit 0]
+$ pgrep -af '^/home/matt/src/daemoneye/target' | wc -l
+0
+[exit 0]
+```
+
+### Review — 2026-12-07 (review: takeover, done)
+
+Takeover of bug-08f2-1. The evidence above is the captured output of one
+script run, pasted unedited. Each splice restores its file from a saved
+copy (`cp`), and the following `grep -c` printing `1` shows the
+production line is back. Criteria 1–14 hold.

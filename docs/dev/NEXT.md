@@ -10,12 +10,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 08f2, restart-notice
-([`phase-08f2-restart-notice.md`](milestones/M46-config/phase-08f2-restart-notice.md)),
-in-progress, bounced on bugs/bug-08f2-1.md (2026-12-07): the old daemon writes `var/run/restart-notice` at the handover;
-every start reads it and the failure record before clearing; the
-reconnected chat's attach reply names old pid → new pid and the keys
-applied, or the failed restart's reason.
+**Active phase:** 09, config-docs-live, to be drafted: docs, the
+architecture section and the live close (converting the PE's config).
+architecture.md and the CLAUDE.md fixes need PE approval.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -23,6 +20,12 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+Phase 08f2, restart-notice, is done (bounced once on bug-08f2-1,
+architect takeover): the old daemon writes `var/run/restart-notice` at
+the handover; every start reads it and the failure record before
+clearing; each named session's reconnecting chat (or any, when none
+were named) gets old pid → new pid and the keys applied, or the failed
+restart's reason, within 10 min of the start.
 Phase 08f1, restart-tool, is done (executor hard_fail at 425 turns,
 architect takeover): the always-asked `restart_daemon` tool (config
 group, refused to ghosts) records the intent; `handle_ask` starts the

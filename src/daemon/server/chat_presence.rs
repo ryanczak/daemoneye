@@ -38,24 +38,16 @@ pub(crate) fn attach_brief_for(sessions: &SessionStore, session_id: &str) -> Opt
     })
 }
 
-/// Take the daemon's pending restart notice for `session_id`, if the pure
-/// rule delivers it. The take is the once-per-session guarantee: whatever it
-/// returns, the notice is gone from the state.
+/// The daemon's pending restart notice for `session_id`'s attach, if the
+/// rule in `daemon::restart_notice` lets it through; the session is then
+/// recorded so it never gets the notice twice.
 fn take_restart_notice_for(
     state: &crate::daemon::state::DaemonState,
     session_id: &str,
 ) -> Option<String> {
-    let mut guard = crate::util::UnpoisonExt::unwrap_or_log(state.restart_notice.lock());
-    let pending = guard.as_ref()?;
-    if crate::daemon::restart_notice::should_deliver(
-        &pending.notice,
-        session_id,
-        crate::daemon::away_digest::now_unix(),
-    ) {
-        guard.take().map(|p| p.text)
-    } else {
-        None
-    }
+    crate::util::UnpoisonExt::unwrap_or_log(state.restart_notice.lock())
+        .as_mut()?
+        .take_for(session_id, crate::daemon::away_digest::now_unix())
 }
 
 /// Join the catch-up brief, the away digest and any pending restart notice
@@ -143,6 +135,7 @@ where
         crate::daemon::away_digest::now_unix(),
     );
     let restart_notice = take_restart_notice_for(&state, &session_id);
+    log::info!("chat presence attached for session {session_id}");
 
     // One fallible step: reply, then hold until EOF or error. Nothing after
     // `presence_register` may skip the unregister, so this runs to completion
@@ -345,7 +338,12 @@ mod tests {
         sessions: SessionStore,
         session_id: &str,
     ) -> (ClientRx, ClientTx, tokio::task::JoinHandle<Result<()>>) {
-        let state = crate::daemon::state::DaemonState::new_for_test_parts(
+        drive_on(test_state(sessions), session_id).await
+    }
+
+    /// A test daemon state over `sessions` and the tests' shared presence.
+    fn test_state(sessions: SessionStore) -> std::sync::Arc<crate::daemon::state::DaemonState> {
+        crate::daemon::state::DaemonState::new_for_test_parts(
             std::sync::Arc::new(crate::config::ConfigHandle::new(
                 crate::config::Config::default(),
             )),
@@ -353,7 +351,14 @@ mod tests {
             std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
             std::sync::Arc::new(crate::bus::Bus::new()),
             crate::daemon::session::global_presence().clone(),
-        );
+        )
+    }
+
+    /// Attach `session_id` to `state` over an in-memory duplex.
+    async fn drive_on(
+        state: std::sync::Arc<crate::daemon::state::DaemonState>,
+        session_id: &str,
+    ) -> (ClientRx, ClientTx, tokio::task::JoinHandle<Result<()>>) {
         let (client, server) = tokio::io::duplex(1 << 16);
         let (server_r, server_w) = tokio::io::split(server);
         let sid = session_id.to_string();
@@ -1464,30 +1469,12 @@ mod tests {
         unsafe { std::env::set_var("HOME", dir.path()) };
         crate::config::Config::ensure_dirs().ok();
 
-        let sessions = SessionStore::new();
-        let state = crate::daemon::state::DaemonState::new_for_test_parts(
-            std::sync::Arc::new(crate::config::ConfigHandle::new(
-                crate::config::Config::default(),
-            )),
-            sessions.clone(),
-            std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
-            std::sync::Arc::new(crate::bus::Bus::new()),
-            crate::daemon::session::global_presence().clone(),
-        );
-        install_pending_notice(&state, &["sandbox.enabled"], &["notice-sess"]);
+        // One state for every attach below: the notice lives on it.
+        let state = test_state(SessionStore::new());
+        install_pending_notice(&state, &["sandbox.enabled"], &["notice-a", "notice-b"]);
 
-        let (client, server) = tokio::io::duplex(1 << 16);
-        let (server_r, server_w) = tokio::io::split(server);
-        let st = state.clone();
-        let task = tokio::spawn(async move {
-            let mut rx = tokio::io::BufReader::new(server_r);
-            let mut tx = server_w;
-            handle_chat_attach(st, "notice-sess".to_string(), &mut rx, &mut tx).await
-        });
-        let (client_r, mut client_w) = tokio::io::split(client);
-        let mut rx = tokio::io::BufReader::new(client_r);
-        let replies = read_responses(&mut rx, 2).await;
-        match replies.as_slice() {
+        let (mut rx, mut client_w, task) = drive_on(state.clone(), "notice-a").await;
+        match read_responses(&mut rx, 2).await.as_slice() {
             [Response::SystemMsg(msg), Response::Ok] => {
                 assert!(msg.contains("111"), "the old pid is in the notice: {msg}");
                 assert!(
@@ -1499,14 +1486,78 @@ mod tests {
         }
         close(&mut client_w, task).await;
 
-        // A second attach for the same session gets no notice: it was taken.
-        let (mut rx2, mut client_w2, task2) = drive(sessions.clone(), "notice-sess").await;
-        let replies2 = read_responses(&mut rx2, 1).await;
+        // The same session again, on the same state: no notice.
+        let (mut rx, mut client_w, task) = drive_on(state.clone(), "notice-a").await;
+        let replies = read_responses(&mut rx, 1).await;
         assert!(
-            matches!(replies2.as_slice(), [Response::Ok]),
-            "the notice is delivered once per session, got {replies2:?}"
+            matches!(replies.as_slice(), [Response::Ok]),
+            "the notice is delivered once per session, got {replies:?}"
         );
-        close(&mut client_w2, task2).await;
+        close(&mut client_w, task).await;
+    }
+
+    /// Attach `session_id` to `state` and return the attach reply: the
+    /// frames up to and including `Ok`.
+    async fn attach_reply(
+        state: &std::sync::Arc<crate::daemon::state::DaemonState>,
+        session_id: &str,
+    ) -> Vec<Response> {
+        let (mut rx, mut client_w, task) = drive_on(state.clone(), session_id).await;
+        let mut replies = read_responses(&mut rx, 1).await;
+        if matches!(replies.as_slice(), [Response::SystemMsg(_)]) {
+            replies.extend(read_responses(&mut rx, 1).await);
+        }
+        close(&mut client_w, task).await;
+        replies
+    }
+
+    fn has_notice(replies: &[Response]) -> bool {
+        matches!(replies, [Response::SystemMsg(m), Response::Ok] if m.contains("111"))
+    }
+
+    #[tokio::test]
+    async fn a_notice_naming_two_sessions_reaches_each_once() {
+        let _home = crate::test_home_guard();
+        let dir = tempfile::tempdir().expect("tempdir");
+        unsafe { std::env::set_var("HOME", dir.path()) };
+        crate::config::Config::ensure_dirs().ok();
+
+        // Two named sessions, one state: delivery to one does not use the
+        // notice up for the other.
+        let state = test_state(SessionStore::new());
+        install_pending_notice(&state, &[], &["two-a", "two-b"]);
+        assert!(
+            has_notice(&attach_reply(&state, "two-a").await),
+            "two-a gets it"
+        );
+        assert!(
+            has_notice(&attach_reply(&state, "two-b").await),
+            "two-b gets it"
+        );
+        assert!(
+            !has_notice(&attach_reply(&state, "two-a").await),
+            "two-a, not twice"
+        );
+        assert!(
+            !has_notice(&attach_reply(&state, "two-b").await),
+            "two-b, not twice"
+        );
+
+        // A notice naming none reaches each attaching session once.
+        let state = test_state(SessionStore::new());
+        install_pending_notice(&state, &[], &[]);
+        assert!(
+            has_notice(&attach_reply(&state, "any-a").await),
+            "any-a gets it"
+        );
+        assert!(
+            has_notice(&attach_reply(&state, "any-b").await),
+            "any-b gets it"
+        );
+        assert!(
+            !has_notice(&attach_reply(&state, "any-a").await),
+            "any-a, not twice"
+        );
     }
 
     #[tokio::test]
@@ -1516,23 +1567,22 @@ mod tests {
         unsafe { std::env::set_var("HOME", dir.path()) };
         crate::config::Config::ensure_dirs().ok();
 
-        let sessions = SessionStore::new();
-        let state = crate::daemon::state::DaemonState::new_for_test_parts(
-            std::sync::Arc::new(crate::config::ConfigHandle::new(
-                crate::config::Config::default(),
-            )),
-            sessions.clone(),
-            std::sync::Arc::new(crate::scheduler::ScheduleStore::new_empty()),
-            std::sync::Arc::new(crate::bus::Bus::new()),
-            crate::daemon::session::global_presence().clone(),
-        );
+        let state = test_state(SessionStore::new());
         install_pending_notice(&state, &[], &["other-sess"]);
 
-        let (mut rx, mut client_w, task) = drive(sessions.clone(), "notice-sess").await;
+        let (mut rx, mut client_w, task) = drive_on(state.clone(), "notice-sess").await;
         let replies = read_responses(&mut rx, 1).await;
         assert!(
             matches!(replies.as_slice(), [Response::Ok]),
             "an unnamed session gets nothing when sessions are named, got {replies:?}"
+        );
+        close(&mut client_w, task).await;
+
+        let (mut rx, mut client_w, task) = drive_on(state.clone(), "other-sess").await;
+        let replies = read_responses(&mut rx, 2).await;
+        assert!(
+            matches!(replies.as_slice(), [Response::SystemMsg(_), Response::Ok]),
+            "the named session on the same state does get it, got {replies:?}"
         );
         close(&mut client_w, task).await;
     }

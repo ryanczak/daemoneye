@@ -1163,8 +1163,9 @@ async fn notices_follow_streams_a_webhook_alert() {
 }
 
 /// `daemoneye restart` hands over to a successor: the CLI exits 0 printing
-/// `restarted: pid`, and `daemoneye status` afterwards succeeds against a
-/// daemon whose pid differs from the first.
+/// `restarted: pid`, `daemoneye status` afterwards succeeds against a
+/// daemon whose pid differs from the first, and a chat attaching to the
+/// successor gets the restart notice naming both pids (M46 08f2).
 #[tokio::test]
 async fn restart_hands_over_to_a_new_daemon() {
     if !tmux_available() {
@@ -1285,6 +1286,20 @@ fn status_shows_a_failed_restart_with_no_daemon() {
 /// (M46 08f2, the failed-restart case).
 #[tokio::test]
 async fn restart_failure_record_is_delivered_to_the_next_chat() {
+    failed_restart_reaches_the_next_chat(0, "de-attach-failed-restart").await;
+}
+
+/// The same, with the handover an hour before the daemon is started by hand:
+/// the delivery bound counts from this daemon's start, not from the notice's
+/// `ts` (bug-08f2-1).
+#[tokio::test]
+async fn a_failed_restart_is_reported_long_after_the_handover() {
+    failed_restart_reaches_the_next_chat(3600, "de-attach-late-start").await;
+}
+
+/// Seed a notice written `handover_age_secs` ago plus a failure record,
+/// start a daemon, attach a chat, and check the reply names the failure.
+async fn failed_restart_reaches_the_next_chat(handover_age_secs: u64, daemon: &str) {
     let mut env = IsolatedEnv::new();
     let run_dir = env.root().join(".daemoneye/var/run");
     std::fs::create_dir_all(&run_dir).expect("create var/run");
@@ -1296,18 +1311,18 @@ async fn restart_failure_record_is_delivered_to_the_next_chat() {
         "old_pid": 4242,
         "keys": ["sandbox.enabled"],
         "sessions": [],
-        // `now_unix()`: fresh, inside the delivery bound.
         "ts": std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
-            .unwrap_or(0),
+            .unwrap_or(0)
+            .saturating_sub(handover_age_secs),
     });
     std::fs::write(run_dir.join("restart-notice"), format!("{notice}\n"))
         .expect("write the restart notice");
     std::fs::write(run_dir.join("restart-failed"), "1796500001 lock held\n")
         .expect("write the failure record");
 
-    env.start_daemon("de-attach-failed-restart");
+    env.start_daemon(daemon);
 
     // A session the notice does not name, with a live chat: the failure-only
     // delivery names no session, but this notice names none either, so any
