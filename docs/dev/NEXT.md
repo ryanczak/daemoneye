@@ -10,11 +10,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 09b, config-live-close, to be drafted: install the
-build, start the daemon on the PE's config, `config check` and `doctor`,
-a `set` through a reload, and the live chat checks (a host added, a model
-switched, an API key through the masked prompt, a self-restart the chat
-survives). Approved by the PE on 2026-12-07.
+**Active phase:** 09b, config-live-close
+([phase-09b-config-live-close.md](milestones/M46-config/phase-09b-config-live-close.md)),
+in progress: architect work on pinky, with the PE at the keyboard for the
+chat checks.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
