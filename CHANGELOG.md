@@ -8,6 +8,75 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
 
 ## [Unreleased]
 
+## [2.18.0] — 2026-12-07 — M46 Configuration management
+
+DaemonEye's configuration says what it means, and you no longer edit it
+by hand. Ask DaemonEye in chat, or run `daemoneye config`; both go
+through one validated edit path. **The config format breaks:** run
+`daemoneye config check` after upgrading and fix what it reports. The
+retrospective is in `docs/dev/milestones/M46-config/README.md`.
+
+### Changed (breaking)
+- **Strict config.** An unknown key is an error. The error names the
+  file, line, column and key path, with a did-you-mean hint. Every
+  problem is reported, not just the first.
+- **Removed and renamed keys are refused** at their old path, and the
+  error names the new spelling. Nothing is migrated automatically.
+  `[execution]` is gone: commands always run in the daemon's PTY shells.
+- **Typed values.** Durations and sizes are strings with a unit
+  (`"10m"`, `"16MiB"`), not `_secs` or `_bytes` integers. Every choice
+  is an enum.
+- **Structural dependencies.** A key that only applies under another one
+  is nested inside it: a model's `provider`, an MCP server's `stdio` or
+  `http`, a sandbox profile's network and `cloud`, and a sandbox secret's
+  source.
+- **An agent names its sandbox profile explicitly.**
+
+### Added
+- **`daemoneye config`**: `check`, `show`, `explain`, `get`, `set`,
+  `unset` and `schema`.
+  - `set` and `unset` keep comments and order.
+  - They refuse a result with an error and leave the file unchanged.
+  - They write atomically, and a running daemon reloads.
+  - `KEY[N]` replaces an array element, `N` = length appends one (a
+    notification route, say), and `unset KEY[i]` removes one.
+- **One check everywhere.** Daemon start, `reload`, `doctor`, the edit
+  path and `config check` read one report. An error refuses start, and
+  refuses a reload whole.
+  - The workspace check covers agents (model, sandbox profile), runbook
+    frontmatter (agent, hosts) and `[ai] prompt`. It reports, and never
+    refuses.
+- **Secrets.** A model's `api_key`, `webhook.secret` and MCP credentials
+  take `{ env = "NAME" }`, `{ file = "…" }` or a literal. No rendering
+  prints a value.
+- **One schema.** The JSON Schema comes from the config types.
+  - It carries each key's reload class (`x-reload`) and whether the key
+    is a secret.
+  - The configuration reference is generated from it.
+  - Setup seeds `etc/config.schema.json`, so an editor completes and
+    checks keys.
+- **The agent configures itself.** The deferred `config` tool group:
+  - `find_config_keys` and `explain_config_key`;
+  - `set_config` and `unset_config`, which always ask, with the masked
+    diff and whether the change applies now or after a restart;
+  - `set_config_secret`: the value goes through a masked prompt into a
+    0600 file and never reaches the model;
+  - `restart_daemon`.
+
+  Ghosts are refused all of them.
+- **Self-restart.** `daemoneye restart` and the always-asked
+  `restart_daemon` tool start a successor daemon and hand over. Shells,
+  sandboxes, schedules and sessions survive. The chat reconnects and
+  says which keys the restart applied. It refuses while the config has
+  an error, or while a ghost run is in flight (unless you choose to
+  cancel the runs).
+
+### Changed
+- `edit_file` no longer writes `config.toml`. `read_file` reads it with
+  secrets masked, and refuses `etc/secrets/`.
+- **No message tells you to edit config.toml.** Each names the key, and
+  says to ask DaemonEye in chat or to run `daemoneye config set`.
+
 ## [2.17.0] — 2026-12-04 — M45 sbx support
 
 `[sandbox] enabled = true` works again with the sbx CLI that ships

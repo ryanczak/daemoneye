@@ -763,12 +763,10 @@ retrospective.
 | 2.15.0 | 2026-12-01 | M43 Architecture & debt |
 | 2.16.0 | 2026-12-02 | M44 MCP client |
 | 2.17.0 | 2026-12-04 | M45 sbx support |
+| 2.18.0 | 2026-12-07 | M46 Configuration management |
 
 M34 (function caps) was withdrawn by the PE on 2026-10-31.
 
 **Next:**
-- **Configuration management (M46).** Strict, structural config
-  with one diagnostics report, a generated schema and a `daemoneye config`
-  command (`docs/design/m46-config.md`; PE, 2026-12-04).
 - **Knowledge (M47).**
 - **DaemonEye as an MCP server** is a later milestone (M44 decision 2).
