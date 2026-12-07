@@ -23,6 +23,11 @@ enum Commands {
         /// Ignored (deprecated): the daemon no longer observes tmux
         #[arg(long, value_name = "NAME")]
         session: Option<String>,
+        /// Internal: this daemon is the successor of a restart. It waits,
+        /// with a bound, for the old daemon's instance lock before starting,
+        /// and records any start failure where `daemoneye status` shows it.
+        #[arg(long, hide = true)]
+        successor: bool,
     },
     /// Tail the daemon log
     Logs {
@@ -227,6 +232,10 @@ enum Commands {
     /// runtime (a restart-only section keeps its running values). Exits
     /// non-zero when the daemon refuses an invalid file.
     Reload,
+    /// Restart the daemon: it spawns its own successor, which picks up the
+    /// installed binary and the config file on disk. Refuses when the config
+    /// file has errors.
+    Restart,
     /// Rebuild the memory search index from the memory files on disk.
     ///
     /// The index at ~/.daemoneye/var/index/memory.db is a derived cache; this
@@ -438,6 +447,7 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
             log_file,
             console,
             session,
+            successor,
         } => {
             let log_file = if console {
                 None
@@ -449,7 +459,12 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
                     "daemoneye: --session is ignored (deprecated): the daemon no longer observes tmux"
                 );
             }
-            if let Err(e) = daemon::run_daemon(log_file).await {
+            let result = if successor {
+                daemon::run_successor_daemon(log_file).await
+            } else {
+                daemon::run_daemon(log_file).await
+            };
+            if let Err(e) = result {
                 daemon::ready::report_failure(&e.to_string());
                 return Err(e);
             }
@@ -460,6 +475,7 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
         Commands::Chat { resume } => cli::run_chat(resume).await?,
         Commands::Ask { query, raw } => cli::run_ask(query, raw).await?,
         Commands::Reload => cli::run_reload().await?,
+        Commands::Restart => cli::run_restart().await?,
         Commands::Ping => cli::run_ping().await?,
         Commands::ShellHost {
             id,

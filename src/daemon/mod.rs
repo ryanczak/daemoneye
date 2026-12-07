@@ -23,6 +23,7 @@ pub mod policy;
 pub mod program_notices;
 pub mod prompt;
 pub mod ready;
+pub mod restart;
 pub mod run;
 pub mod scheduled;
 pub mod server;
@@ -37,6 +38,7 @@ pub mod utils;
 pub mod webhook;
 pub mod workspace_check;
 pub use startup::run_daemon;
+pub use startup::run_successor_daemon;
 pub use state::DaemonState;
 
 /// True when `session_id` names a Ghost Shell session. Ghost session ids are

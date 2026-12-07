@@ -169,7 +169,7 @@ pub static POLICY_TABLE: &[LifecycleEntry] = &[
         intent: LifecycleIntent::ClearAtStartup,
         config_key: None,
         implemented: ImplementationStatus::Implemented,
-        note: "sockets, PID files — ephemeral runtime state",
+        note: "sockets, PID files, the restart-failure record — ephemeral runtime state",
         lazy: false,
     },
     // ── Saved sessions ────────────────────────────────────────────────────────

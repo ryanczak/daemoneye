@@ -22,6 +22,7 @@ use tasks::{
     spawn_session_counters_task, spawn_webhook_task,
 };
 
+/// How long the successor waits for the old daemon's instance `flock`: the
 /// The startup host warnings (M37 phase-06): each entry whose `ssh` names the
 /// daemon's own machine — that entry's `host:` is refused by the host gate.
 /// The other host and MCP problems are in the startup config report.
@@ -392,6 +393,7 @@ async fn bind_and_serve_ipc(state: Arc<DaemonState>, shutdown: Arc<AtomicBool>) 
     Ok(())
 }
 
+/// The normal daemon start: acquire the instance lock, then run.
 pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
     let started_at = std::time::Instant::now();
     init_logging_and_stdio(&log_file)?;
@@ -417,6 +419,64 @@ pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
             .unwrap_or_else(|| "<stdout>".to_string()),
     );
 
+    run_daemon_after_lock(started_at, log_file).await
+}
+
+/// How long the successor waits for the old daemon's instance `flock`: the
+/// old daemon's shutdown includes the MCP supervisor's 15 s stop.
+pub const SUCCESSOR_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The start path for a restart's successor (M46 08e1): wait, with a bound,
+/// for the old daemon's instance `flock`, record any start failure where
+/// `daemoneye status` shows it, and clear the record once the socket is bound.
+pub async fn run_successor_daemon(log_file: Option<PathBuf>) -> Result<()> {
+    let started_at = std::time::Instant::now();
+    init_logging_and_stdio(&log_file)?;
+
+    let _instance = match instance::InstanceLock::acquire_waiting(
+        &crate::config::default_pid_path(),
+        SUCCESSOR_LOCK_WAIT,
+    ) {
+        Ok(lock) => lock,
+        Err(e) => {
+            let reason = format!(
+                "the instance lock stayed held for {}s: {e}",
+                SUCCESSOR_LOCK_WAIT.as_secs()
+            );
+            log::error!("{reason}");
+            crate::daemon::restart::record_failure(&reason);
+            anyhow::bail!("{reason}");
+        }
+    };
+
+    log::info!(
+        "daemoneye {} starting — successor of a restart, PID {}, exe {}, log {}",
+        env!("CARGO_PKG_VERSION"),
+        std::process::id(),
+        std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "<unknown>".to_string()),
+        log_file
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "<stdout>".to_string()),
+    );
+
+    let result = run_daemon_after_lock(started_at, log_file).await;
+    if let Err(e) = &result {
+        // The socket was never bound, so no one cleared the record: write
+        // why, where `daemoneye status` shows it.
+        crate::daemon::restart::record_failure(&format!("{e:#}"));
+    }
+    result
+}
+
+/// Everything `run_daemon` does once the instance lock is held, shared by the
+/// normal start and the successor.
+async fn run_daemon_after_lock(
+    started_at: std::time::Instant,
+    log_file: Option<PathBuf>,
+) -> Result<()> {
     let startup_config = load_startup_config()?;
     let config_handle = Arc::new(crate::config::ConfigHandle::new(startup_config.clone()));
     crate::config::install(Arc::clone(&config_handle));
@@ -430,6 +490,10 @@ pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
             "socket":  default_socket_path().display().to_string(),
         }),
     );
+
+    // The successor's socket is about to bind: the failure record from any
+    // earlier successor is now stale.
+    crate::daemon::restart::clear_failure_record();
 
     let shells = adopt_shells_and_sandboxes(startup_config.sandbox.enabled);
 

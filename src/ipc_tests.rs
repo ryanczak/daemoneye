@@ -45,6 +45,19 @@ fn request_shutdown_roundtrip() {
 }
 
 #[test]
+fn request_restart_roundtrip() {
+    assert!(matches!(roundtrip_req(&Request::Restart), Request::Restart));
+}
+
+#[test]
+fn response_restarting_roundtrip() {
+    match roundtrip_resp(&Response::Restarting { pid: 4242 }) {
+        Response::Restarting { pid } => assert_eq!(pid, 4242, "the old pid survives the wire"),
+        other => panic!("wrong variant: {other:?}"),
+    }
+}
+
+#[test]
 fn request_refresh_roundtrip() {
     assert!(matches!(roundtrip_req(&Request::Refresh), Request::Refresh));
 }

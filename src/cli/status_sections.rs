@@ -53,6 +53,9 @@ fn render_header_and_core_sections(tw: usize, s: &DaemonStatusReport) {
         "model",
         format!("{}{}{}", c_dim(&s.provider), c_dim(" / "), c_val(&s.model)),
     );
+    if let Some(line) = crate::daemon::restart::failure_record_line() {
+        runtime.kv("restart", c_err(&line));
+    }
     let (version_text, mismatch) = version_line(s.protocol, &s.version);
     let version_value = if mismatch {
         c_warn(&version_text)

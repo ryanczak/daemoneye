@@ -1161,3 +1161,112 @@ async fn notices_follow_streams_a_webhook_alert() {
         "the streamed notice is the posted alert"
     );
 }
+
+/// `daemoneye restart` hands over to a successor: the CLI exits 0 printing
+/// `restarted: pid`, and `daemoneye status` afterwards succeeds against a
+/// daemon whose pid differs from the first.
+#[test]
+fn restart_hands_over_to_a_new_daemon() {
+    if !tmux_available() {
+        eprintln!("SKIP: tmux not available");
+        return;
+    }
+
+    let mut env = IsolatedEnv::new();
+    env.start_daemon("de-test-restart");
+    let pid_file = env.root().join(".daemoneye/var/run/daemoneye.pid");
+    let old_pid = std::fs::read_to_string(&pid_file)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    assert!(!old_pid.is_empty(), "the pid file names the first daemon");
+
+    let out = env
+        .daemoneye(&["restart"])
+        .output()
+        .expect("run daemoneye restart");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "restart failed (exit {}): stdout: {stdout} stderr: {} log: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr),
+        env.daemon_log()
+    );
+    assert!(
+        stdout.contains("restarted: pid"),
+        "the success line names the handover: {stdout}"
+    );
+
+    // The successor's pid differs from the first daemon's.
+    let new_pid = std::fs::read_to_string(&pid_file)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    assert_ne!(old_pid, new_pid, "the successor replaced the first daemon");
+
+    // `daemoneye status` succeeds against the successor.
+    let status_out = env
+        .daemoneye(&["status"])
+        .output()
+        .expect("run daemoneye status");
+    assert!(
+        status_out.status.success(),
+        "status failed after the restart: {}",
+        String::from_utf8_lossy(&status_out.stderr)
+    );
+}
+
+/// A config file with an `Error` refuses the restart: the CLI exits 1
+/// printing `restart refused`, and the original pid still answers.
+#[test]
+fn restart_refuses_on_a_config_with_errors() {
+    if !tmux_available() {
+        eprintln!("SKIP: tmux not available");
+        return;
+    }
+
+    let mut env = IsolatedEnv::new();
+    env.start_daemon("de-test-restart-refuse");
+    let pid_file = env.root().join(".daemoneye/var/run/daemoneye.pid");
+    let old_pid = std::fs::read_to_string(&pid_file)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+
+    // Write a config with an unknown key (an `Error` diagnostic).
+    let config_path = env.root().join(".daemoneye/etc/config.toml");
+    let config = std::fs::read_to_string(&config_path).expect("read config.toml");
+    std::fs::write(&config_path, format!("{config}\nbogus_key = 1\n")).expect("append error key");
+
+    let out = env
+        .daemoneye(&["restart"])
+        .output()
+        .expect("run daemoneye restart");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "the restart must fail closed: stdout {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(
+        stderr.contains("restart refused"),
+        "the refusal names itself: {stderr}"
+    );
+
+    // The original pid still answers.
+    let pid_now = std::fs::read_to_string(&pid_file)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    assert_eq!(old_pid, pid_now, "the daemon kept running");
+    let ping_out = env
+        .daemoneye(&["ping"])
+        .output()
+        .expect("run daemoneye ping");
+    assert!(
+        ping_out.status.success(),
+        "the refused daemon still answers: {}",
+        String::from_utf8_lossy(&ping_out.stderr)
+    );
+}

@@ -126,6 +126,11 @@ pub static INVENTORY: &[InventoryEntry] = &[
         source: "config::ssh_dir()",
     },
     InventoryEntry {
+        path: "var/run/restart-failed",
+        status: PathStatus::Current,
+        source: "daemon::restart::failure_record_path()",
+    },
+    InventoryEntry {
         path: "var/index",
         status: PathStatus::Current,
         source: "config::var_index_dir()",

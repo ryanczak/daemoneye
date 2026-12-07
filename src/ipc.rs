@@ -92,6 +92,11 @@ pub enum Request {
     },
     /// Ask the daemon to shut down cleanly.
     Shutdown,
+    /// Ask the daemon to restart itself: spawn `daemoneye daemon --successor`
+    /// detached, then shut down through the normal SIGTERM path. The daemon
+    /// answers `Response::Restarting { pid }`, or `Response::Error` when it
+    /// refuses (a config file with an `Error`, or a failed successor spawn).
+    Restart,
     /// Ask the daemon a question, continuing an existing conversation when
     /// `session_id` is set.
     Ask {
@@ -649,6 +654,14 @@ pub enum Response {
     },
     /// All saved sessions (response to `ListSavedSessions`).
     SavedSessionList { sessions: Vec<SessionSummary> },
+
+    /// The restart is going ahead (response to `Request::Restart`): `pid` is
+    /// the old daemon's PID, and it shuts down through its normal SIGTERM
+    /// path after the successor is spawned.
+    Restarting {
+        /// The restarting (old) daemon's PID.
+        pid: u32,
+    },
 
     /// The reload report (response to `Request::Reload`). Both lists name
     /// dotted config keys, sorted, never values.

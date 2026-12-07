@@ -441,6 +441,7 @@ impl Response {
             Response::SessionSaved { .. } => "SessionSaved",
             Response::SessionLoaded { .. } => "SessionLoaded",
             Response::SavedSessionList { .. } => "SavedSessionList",
+            Response::Restarting { .. } => "Restarting",
             Response::Reloaded { .. } => "Reloaded",
             Response::LimitsInfo { .. } => "LimitsInfo",
             Response::Notice { .. } => "Notice",

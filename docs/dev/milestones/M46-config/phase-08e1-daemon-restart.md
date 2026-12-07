@@ -1,7 +1,7 @@
 # Phase 08e1 — daemon-restart: `daemoneye restart` and the successor handover
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-06
 **Depends on:** 08d (done)
 **Estimated diff:** about +550 lines
@@ -247,3 +247,83 @@ You have up to 1200 turns; use them efficiently. Read the scoping
 hints first and widen only if you must, logging why.
 
 ## Update Log
+
+### Update — 2026-12-07 00:57 (started)
+
+Work has begun on Required behaviour 1–5 in the phase's edit order.
+
+**Task breakdown:**
+1. `InstanceLock::acquire_waiting(path, timeout)` + unit tests (succeeds after
+   the holder drops; `Held` past the timeout).
+2. `src/daemon/restart.rs`: the pure restart decision over a `ConfigCheck`,
+   the `current_exe()` `" (deleted)"` strip, the successor spawn, and the
+   `var/run/restart-failed` record — each with unit tests.
+3. IPC: `Request::Restart` and `Response::Restarting { pid }` (no protocol
+   bump), the daemon handler, and `Request::Restart` dispatch.
+4. `--successor` (hidden) through `main.rs` → `run_daemon(successor)`, with
+   `acquire_waiting(SUCCESSOR_LOCK_WAIT)` and the failure record
+   write/remove.
+5. `daemoneye restart` (`src/cli/commands/restart.rs`) and the
+   `last restart failed:` line in `daemoneye status`.
+6. The two `tests/isolation.rs` end-to-end tests, then path-audit /
+   lifecycle rows and the four gates.
+
+### Update — 2026-12-07 01:20 (end-to-end verification)
+
+All evidence gathered in one session against the real binary.
+
+**Criterion 1 — `cargo test --lib -- instance`:**
+```
+test instance::tests::acquire_waiting_succeeds_once_the_holder_drops ... ok
+test instance::tests::acquire_waiting_gives_up_with_held_past_the_timeout ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 3717 filtered out
+```
+
+**Criterion 2 — `cargo test --lib -- daemon::restart`:**
+```
+test daemon::restart::tests::an_error_refuses_and_names_the_error ... ok
+test daemon::restart::tests::a_warning_only_config_goes ... ok
+test daemon::restart::tests::a_clean_config_goes ... ok
+test daemon::restart::tests::deleted_suffix_is_stripped_when_present ... ok
+test daemon::restart::tests::deleted_suffix_is_left_alone_when_absent ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured
+```
+
+**Criterion 3 — `cargo test --test isolation`** (real binary, harness HOME):
+```
+test restart_hands_over_to_a_new_daemon ... ok
+test restart_refuses_on_a_config_with_errors ... ok
+test result: ok. 16 passed; 0 failed; 1 ignored; 0 measured
+```
+`restart_hands_over_to_a_new_daemon` is the positive control for itself: it
+reads the first daemon's pid from the pid file, asserts the CLI printed
+`restarted: pid`, then asserts the pid file's pid *differs* and `status`
+succeeds against the successor. `restart_refuses_on_a_config_with_errors`
+appends `bogus_key = 1` to the env's config.toml and asserts exit 1,
+`restart refused` on stderr, the pid file unchanged, and `ping` still
+answering from the original daemon.
+
+**Criterion 4 — preservation:**
+```
+$ git diff HEAD -- src/ipc.rs | grep PROTOCOL_VERSION   → no output (exit 1)
+$ git diff --stat HEAD -- Cargo.toml Cargo.lock 'tests/*allowlist*'  → no output
+```
+
+**Criterion 5 — real-HOME check:**
+```
+$ touch /tmp/de-08e1-marker; cargo test; find ~/.daemoneye/etc \
+    ~/.daemoneye/agents ~/.daemoneye/var/run -newer /tmp/de-08e1-marker
+```
+`find` printed nothing; the full suite passed (3890 passed, 0 failed across
+all targets).
+
+**Criterion 6 — the four gates:**
+```
+$ cargo fmt --all -- --check          → ok
+$ cargo build                         → Finished `dev` profile, no warnings
+$ cargo clippy --all-targets --all-features -- -D warnings
+                                      → Finished, no warnings
+$ cargo test                          → 3890 passed, 0 failed
+$ pgrep -af '^/home/matt/src/daemoneye/target'  → no output (exit 1)
+```
+No `daemon_webhook_returns_200` timing flake was observed in any run.

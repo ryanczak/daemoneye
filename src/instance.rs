@@ -61,28 +61,10 @@ impl std::error::Error for AcquireError {
 impl InstanceLock {
     /// Acquire an exclusive lock on `path`, writing this process's PID into it.
     pub fn acquire(path: &Path) -> Result<Self, AcquireError> {
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(path)
-            .map_err(AcquireError::Io)?;
+        let file = open_lock_file(path)?;
 
         match file.try_lock() {
-            Ok(()) => {
-                use std::io::{Seek, Write};
-                let mut locked = file;
-                locked.set_len(0).map_err(AcquireError::Io)?;
-                locked.rewind().map_err(AcquireError::Io)?;
-                writeln!(&mut locked, "{}", std::process::id()).map_err(AcquireError::Io)?;
-                locked.flush().map_err(AcquireError::Io)?;
-
-                Ok(InstanceLock {
-                    _guard: locked,
-                    pid_path: path.to_path_buf(),
-                })
-            }
+            Ok(()) => Ok(Self::locked(file, path)),
             Err(std::fs::TryLockError::WouldBlock) => {
                 let pid = read_pid_from_file(&file);
                 Err(AcquireError::Held { pid })
@@ -91,10 +73,57 @@ impl InstanceLock {
         }
     }
 
+    /// Poll [`InstanceLock::acquire`] every 100 ms until it succeeds or
+    /// `timeout` passes. A restart's successor uses this: the old daemon
+    /// still holds the lock while it shuts down. The error on give-up is the
+    /// last [`AcquireError::Held`] seen.
+    pub fn acquire_waiting(
+        path: &Path,
+        timeout: std::time::Duration,
+    ) -> Result<Self, AcquireError> {
+        let poll = std::time::Duration::from_millis(100);
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            match InstanceLock::acquire(path) {
+                Ok(lock) => return Ok(lock),
+                Err(e @ AcquireError::Io(_)) => return Err(e),
+                Err(e @ AcquireError::Held { .. }) => {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(e);
+                    }
+                    std::thread::sleep(poll);
+                }
+            }
+        }
+    }
+
+    /// Stamp the PID payload into an already-locked file and wrap it.
+    fn locked(mut file: File, pid_path: &Path) -> Self {
+        use std::io::{Seek, Write};
+        file.set_len(0).expect("truncate the locked PID file");
+        file.rewind().expect("rewind the locked PID file");
+        writeln!(&mut file, "{}", std::process::id()).expect("write the PID file");
+        file.flush().expect("flush the PID file");
+        InstanceLock {
+            _guard: file,
+            pid_path: pid_path.to_path_buf(),
+        }
+    }
+
     /// Path to the PID / lock file.
     pub fn pid_path(&self) -> &Path {
         &self.pid_path
     }
+}
+
+fn open_lock_file(path: &Path) -> Result<File, AcquireError> {
+    OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(AcquireError::Io)
 }
 
 /// Reads the PID payload without taking the lock. Returns `None` if the file is
@@ -209,5 +238,40 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("nonexistent.pid");
         assert!(read_pid(&path).is_none());
+    }
+
+    #[test]
+    fn acquire_waiting_succeeds_once_the_holder_drops() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("test.pid");
+        let holder = InstanceLock::acquire(&path).unwrap();
+        let waiter = std::thread::spawn({
+            let path = path.clone();
+            move || InstanceLock::acquire_waiting(&path, std::time::Duration::from_secs(10)).is_ok()
+        });
+        drop(holder);
+        assert!(
+            waiter.join().unwrap(),
+            "acquire_waiting takes the lock once the holder drops it"
+        );
+    }
+
+    #[test]
+    fn acquire_waiting_gives_up_with_held_past_the_timeout() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("test.pid");
+        let _holder = InstanceLock::acquire(&path).unwrap();
+        let started = std::time::Instant::now();
+        let err = InstanceLock::acquire_waiting(&path, std::time::Duration::from_millis(250))
+            .expect_err("the lock stays held");
+        assert!(
+            matches!(err, AcquireError::Held { .. }),
+            "give-up is the last Held, got {err:?}"
+        );
+        assert!(
+            started.elapsed() >= std::time::Duration::from_millis(250),
+            "the wait respects the timeout, took {:?}",
+            started.elapsed()
+        );
     }
 }

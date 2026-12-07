@@ -50,6 +50,53 @@ where
     Ok(())
 }
 
+/// `Request::Restart` — the fail-closed handover (M46 08e1).
+///
+/// The config file on disk is checked first: any `Error` diagnostic refuses
+/// with the reason and the daemon keeps running. Otherwise the reply goes
+/// out naming this daemon's PID, the successor is spawned detached, and the
+/// old daemon shuts itself down through the normal SIGTERM path. A failed
+/// spawn refuses without shutting down.
+pub(super) async fn handle_restart<W>(tx: &mut W) -> Result<()>
+where
+    W: tokio::io::AsyncWriteExt + Unpin,
+{
+    let errors = tokio::task::spawn_blocking(|| {
+        crate::daemon::restart::restart_errors(&crate::config::Config::check_file().diagnostics)
+    })
+    .await
+    .unwrap_or_else(|e| vec![format!("config check failed: {e}")]);
+
+    match crate::daemon::restart::decide(&errors) {
+        crate::daemon::restart::RestartDecision::Refuse(reason) => {
+            log::info!("{reason}");
+            send_response_split(tx, Response::Error(reason)).await?;
+        }
+        crate::daemon::restart::RestartDecision::Go => {
+            let pid = std::process::id();
+            if let Err(e) = crate::daemon::restart::spawn_successor() {
+                let reason = format!("restart refused: could not start the successor: {e}");
+                log::error!("{reason}");
+                send_response_split(tx, Response::Error(reason)).await?;
+                return Ok(());
+            }
+            log::info!("restart: handing over from PID {pid} to the successor");
+            send_response_split(tx, Response::Restarting { pid }).await?;
+            log_event(
+                "daemon_restart",
+                serde_json::json!({ "pid": pid, "reason": "restart request" }),
+            );
+            // SAFETY: Graceful self-signal to trigger the tokio signal handler.
+            // No safe wrapper exists in the Rust stdlib for sending a signal to
+            // self.
+            unsafe {
+                libc::kill(libc::getpid(), libc::SIGTERM);
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn handle_refresh<W>(tx: &mut W) -> Result<()>
 where
     W: tokio::io::AsyncWriteExt + Unpin,
