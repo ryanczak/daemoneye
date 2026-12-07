@@ -26,6 +26,7 @@ DaemonEye 1.x drove your tmux panes. 2.0 runs its own shells, reaches remote hos
 
 **Upgrading from 1.x.**
 - `[execution]` was removed in 2.18.0. Commands always run in the daemon's PTY shells; delete the table.
+- 2.18.0 made the config strict. An unknown key is an error, durations and sizes are strings with a unit (`first_token_timeout = "10m"`), and a key that depends on another is nested inside it. A config that uses an old key is refused, and the error names the new spelling. Nothing is migrated automatically: run `daemoneye config check` and fix what it reports.
 - A scheduled job with the retired `Command` action is refused with a logged reason. Recreate it as a script job.
 
 ---
@@ -41,8 +42,11 @@ cargo build --release
 #    systemd user service
 ./target/release/daemoneye setup
 
-# 3. Add your API key
-$EDITOR ~/.daemoneye/etc/config.toml     # set [models.default] api_key
+# 3. Add your API key: it goes in its own 0600 file, and config.toml names
+#    the file (or use { env = "ANTHROPIC_API_KEY" } instead)
+mkdir -p -m 700 ~/.daemoneye/etc/secrets
+(umask 077; cat > ~/.daemoneye/etc/secrets/models.default.api_key)   # paste the key, then Ctrl-D
+daemoneye config set models.default.api_key '{ file = "~/.daemoneye/etc/secrets/models.default.api_key" }'
 
 # 4. Start the daemon, and check the host is ready
 daemoneye daemon
@@ -516,8 +520,15 @@ Built-in rates cover Anthropic (Sonnet, Opus, Haiku), OpenAI (GPT-4o, o1, o3-min
 | `daemoneye install-sudoers <script>` | Copy `~/.daemoneye/scripts/<script>` to a root-owned `/usr/local/libexec/daemoneye/<uid>/<script>` and write a NOPASSWD sudoers drop-in for that copy. Re-run it after every edit to the script |
 | `daemoneye reindex` | Rebuild the memory search index from the memory files on disk; reports rows before and after |
 | `daemoneye reload` | Ask the running daemon to re-read `config.toml`; prints the keys that changed and the keys that wait for a restart, and exits non-zero when the file is refused |
+| `daemoneye restart` | Restart the daemon to apply the keys that wait for a restart. The new daemon takes over, so shells, sandboxes, schedules and sessions survive, and a connected chat reconnects. Refused, with the daemon left running, while `config.toml` has an error or a ghost run is in flight; `--cancel-running` cancels the ghost runs first |
+| `daemoneye config check [--file F]` | Check a config file and print every problem with its key, line and column, plus the workspace check (agents, runbooks, the prompt); exit 1 on any error (no daemon required) |
+| `daemoneye config show [KEY] [--defaults]` | The effective values, each marked `file` or `default`; secrets are masked |
+| `daemoneye config explain KEY` | One key's documentation: type, default, whether a change applies on reload or waits for a restart, and the keys it depends on |
+| `daemoneye config get KEY` | One effective value; a secret prints its source, never its value |
+| `daemoneye config set KEY VALUE` / `config unset KEY` | Change `config.toml`, keeping its comments and order. The new file is checked first, and an error leaves it unchanged; then a running daemon reloads and its report is printed. A secret is set as `{ env = "NAME" }` or `{ file = "PATH" }`, never as a literal |
+| `daemoneye config schema` | Print the JSON Schema every key is checked against |
 | `daemoneye audit-prompts` | Audit installed prompt and knowledge memory files for stale path references; exits non-zero on findings, never writes |
-| `daemoneye doctor` | One line per readiness check (config, api key, shell, daemon, sandbox, hosts, mcp, tmux, sudo scripts); exit 1 only on a FAIL; tmux is optional and never fails it; the mcp row warns on invalid entries, an enabled stdio command not on PATH or an http `bearer_token_env` unset in the shell; the sudo-scripts row WARNs on an installed copy that is stale, orphaned or unreadable |
+| `daemoneye doctor` | One line per readiness check (config, api key, shell, daemon, sandbox, hosts, mcp, tmux, sudo scripts); exit 1 only on a FAIL; tmux is optional and never fails it; the mcp row warns on invalid entries, an enabled stdio command not on PATH or an http `bearer_token = { env = "NAME" }` whose variable is unset in the shell; the sudo-scripts row WARNs on an installed copy that is stale, orphaned or unreadable |
 
 Both `reindex` and `audit-prompts` run without a daemon. `reindex` is safe to run while one is up: the rebuild is a single transaction, so a concurrent search sees the old index or the new one, never a half-empty one.
 
@@ -763,7 +774,16 @@ View logs with `daemoneye logs` (tails `~/.daemoneye/var/log/daemon.log`) or thr
 
 ## Configuration
 
-DaemonEye stores its configuration in `~/.daemoneye/etc/config.toml`. The file is created automatically on first launch with default values. Every key below also appears — commented, with its default — in the seeded template (`assets/etc/config.toml`); a test gate keeps that template in sync with the config structs, so the file on disk is always a complete reference. A hand edit to the file takes effect when the daemon next reloads it (`daemoneye reload`) or restarts — not at the next request; a few sections (`[daemon]`, `[sandbox]`) always wait for a restart, as does `[webhook]` except `webhook.secret`, which a reload rotates.
+DaemonEye stores its configuration in `~/.daemoneye/etc/config.toml`, but you do not have to edit it.
+
+- **Ask in chat.** "Use opus for ghosts", "add web01 as a host", "stop alerting me on info notices". DaemonEye finds the keys, explains the change and whether it applies now, and shows you the diff before it writes anything. Every config change is asked, and a session approval never covers one. When a setting needs a secret, such as an API key, DaemonEye asks for the value with echo off. The value goes to the daemon, never to the model, and is stored in `~/.daemoneye/etc/secrets/` (mode `0600`).
+- **Or use `daemoneye config`** — `set`, `unset`, `get`, `show`, `explain` and `check` (see [CLI subcommands](#cli-subcommands)). The CLI and the AI share one edit path, so both check the new file before writing it and keep its comments and order.
+- **How a change lands.** Most keys apply at once: the daemon reloads after every change, and `daemoneye reload` picks up a hand edit. A few wait for a restart: the webhook listener (`webhook.*` except `webhook.secret`, which a reload rotates) and the sandbox's `enabled` and `limits`. DaemonEye applies those with a self-restart you approve (`daemoneye restart`, or the AI's `restart_daemon`). The chat reconnects and says which keys were applied.
+- **Every problem at once.** `daemoneye config check` lists every error and warning with its key, line and column. An error refuses daemon start and refuses a reload, which keeps the running config. A warning is logged and shown.
+- **Secrets** (`models.<name>.api_key`, `webhook.secret`, an MCP server's `http.headers` and `http.bearer_token`) take `{ env = "NAME" }` (the daemon's environment), `{ file = "~/.daemoneye/etc/secrets/<name>" }` (read at load) or a literal, which is a warning when the file is readable by others. No command or log prints a secret's value.
+- **The full reference.** Every key, its type, default and reload class is in [`assets/memory/knowledge/config-reference.md`](assets/memory/knowledge/config-reference.md), generated from the config types (the AI reads it too), and `daemoneye config explain KEY` prints one entry. The starter config's first line points at `~/.daemoneye/etc/config.schema.json`, so an editor with a TOML schema extension (Taplo: VS Code's Even Better TOML, Helix, Neovim) completes and checks keys as you type.
+
+The sections below describe each table.
 
 ### Full example
 
@@ -1206,13 +1226,13 @@ timeout = "30m"          # continue_phase can block this long
 # A remote server over Streamable HTTP
 [mcp.servers.remote]
 http            = { url = "https://mcp.example.com/mcp",
-                    bearer_token_env = "MCP_REMOTE_TOKEN" }
+                    bearer_token = { env = "MCP_REMOTE_TOKEN" } }
 ```
 
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `stdio` | table | *(none — exactly one of `stdio` / `http`)* | A local server run as a child process: `command` (required; a bare name is looked up on `PATH`), `args` (`[]`), `env` (`{}`), `env_passthrough` (`[]`), `cwd` (absolute; default the daemon's). A stdio server starts with a cleared environment: `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL` and `TMPDIR`, then `env_passthrough`, then `env`. The daemon's API keys never reach a server unless you pass them. |
-| `http` | table | *(none — exactly one of `stdio` / `http`)* | A remote server over Streamable HTTP: `url` (required, `http(s)://`), `headers` (`{}`; static, non-secret — `Authorization` and the protocol's own headers are refused by name), `bearer_token_env` (none; the variable holding a bearer token, read from the daemon's environment at connect time — no secret is stored in `config.toml`). |
+| `http` | table | *(none — exactly one of `stdio` / `http`)* | A remote server over Streamable HTTP: `url` (required, `http(s)://`), `headers` (`{}`; static, non-secret — `Authorization` and the protocol's own headers are refused by name), `bearer_token` (none; a secret — `{ env = "NAME" }`, `{ file = "PATH" }` or a literal, sent as `Authorization: Bearer …`). A header value is a secret too, in the same three forms. |
 | `roots` | list of absolute paths | `[]` | The directories the server is told it may work in, answered through `roots/list`. |
 | `enabled` | bool | `true` | `false` keeps the entry configured but never started. |
 | `always_load` | bool | `false` | `true` sends the server's tools on every request instead of waiting for `load_tools`. |
@@ -1264,6 +1284,8 @@ Artifacts (runbooks, scripts, memories) created during a named session are tagge
 | `OPENAI_API_KEY` | API key for the `openai` provider (used if `api_key` is not set in config). |
 | `GEMINI_API_KEY` | API key for the `gemini` provider (used if `api_key` is not set in config). |
 | `OPENAI_API_BASE` | Override the base URL for the `openai` provider (fallback; prefer `provider = { openai = { base_url = "…" } }` in config). |
+
+Any secret key can also name a variable of your own, as `{ env = "NAME" }`. The daemon reads its own environment, not the chat client's, and a self-restart keeps it.
 
 ---
 
@@ -1428,14 +1450,14 @@ captures the error log for post-incident review.
 
 ### Step 4 — Enable the webhook and configure Alertmanager
 
-In `~/.daemoneye/etc/config.toml`:
+Ask DaemonEye in chat to enable the webhook ("enable the webhook on 127.0.0.1:9393 with auto-analysis, and set its secret"), or set the keys yourself. Either way, `config.toml` ends up with:
 
 ```toml
 [webhook]
 enabled = true
 port = 9393
 bind_addr = "127.0.0.1"
-secret = "change-me"          # set a Bearer token; leave empty to disable auth
+secret = { file = "~/.daemoneye/etc/secrets/webhook.secret" }   # the Bearer token; absent = no auth on a loopback bind
 auto_analyze = true
 dedup_window = "5m"
 ```
@@ -1459,10 +1481,10 @@ route:
   repeat_interval: 1h
 ```
 
-Restart the DaemonEye daemon to pick up the config change:
+The listener keys wait for a restart. In chat, DaemonEye offers the restart and asks before it does it. From a shell:
 
 ```bash
-daemoneye stop && daemoneye daemon
+daemoneye restart
 ```
 
 ### Step 5 — Test end-to-end

@@ -1,7 +1,7 @@
 # Phase 09a — config-docs: the docs say how configuration works now
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-07
 **Depends on:** 08f2 (done)
 **Estimated diff:** about +250 / −80 lines, docs only
@@ -11,6 +11,8 @@
 - 2026-12-07 — drafted (todo). The PE approved phase 09 on 2026-12-07:
   the architecture.md section, the CLAUDE.md fixes and the live close.
   09 is split: 09a is the docs, and 09b is the live close on pinky.
+- 2026-12-07 — started (in-progress): architect takeover, docs only.
+- 2026-12-07 — in-progress → done: architect takeover, gates green.
 
 ## Goal
 
@@ -150,3 +152,87 @@ generated reference keeps its own test.
   the source of truth.
 
 ## Update Log
+
+### Update — 2026-12-07 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** a docs-only phase whose main edits (architecture.md, CLAUDE.md)
+are contract docs under the PE's 2026-12-07 approval. The executor would
+need the same facts pre-injected that writing them takes.
+
+### Update — 2026-12-07 (review: takeover, done)
+
+- **architecture.md:**
+  - § 1.4 names `config/`.
+  - § 2.5's MCP auth is the `Secret` header and bearer token, and the
+    per-call bound is `timeout`.
+  - The GC paragraph uses `exited_retention`, `log_retention`,
+    `detach_close` and `idle_reap`.
+  - The new § 2.7 Configuration covers strict types, one report and the
+    workspace check, secrets, the schema and what it generates, the edit
+    core, the `config` tool group and self-restart.
+- **design m46-config.md § 3.2:** the workspace check reports and never
+  refuses (PE, 2026-12-05). Kits are left to doctor's kits row, as 05b
+  built it.
+- **CLAUDE.md:**
+  - The `src/config/` row names M46's modules, and the dispatch row names
+    `dispatch_config.rs`.
+  - New rows cover the config tool group, the self-restart (`restart.rs`,
+    `restart_notice.rs`), the workspace check, and the CLI's `config`,
+    `restart` and doctor config row. `stream_prompts_restart.rs` joins the
+    chat-prompt row.
+  - The `config::current()` invariant reads the restart sections from the
+    schema, names the live keys inside them, and names the `flock` as the
+    successor's authority.
+  - The `src/mcp/` and doctor rows name `bearer_token` as a `Secret`.
+- **README.md:**
+  - Quickstart step 3 writes the key to `etc/secrets/models.default.api_key`
+    (0600) and `config set`s the reference, with no editor.
+  - A 2.18.0 upgrade note: strict config, no migration, `config check`.
+  - CLI rows for `restart` and the six `config` subcommands.
+  - The Configuration intro: ask in chat or use `daemoneye config`, how a
+    change lands, the report, secrets, the generated reference and the
+    schema.
+  - The MCP `http` example and row, and an env-secret note.
+  - The ghost walkthrough's webhook step uses a file secret and
+    `daemoneye restart`.
+- **security.md / design-reference.md:** `webhook.dedup_window`. The mode
+  list names `etc/secrets/` and drops the `.bak`, which nothing writes.
+- **webhook-setup.md** (seeded knowledge):
+  - "Enabling" uses `explain_config_key`, `set_config`,
+    `set_config_secret` and `restart_daemon`.
+  - A route is added with `set_config` on the whole list.
+  - The test step expects a chat notice, not a tmux overlay.
+- **Finding (not fixed here; for the PE):** the edit core cannot append an
+  element to an array of tables. With `[[notifications.route]]` tables in
+  the file, `config set 'notifications.route[1]' …` is refused (checked
+  against a throwaway HOME). Adding a route therefore means unsetting the
+  list and setting it whole as an inline array, which drops the tables'
+  comments. webhook-setup.md documents that path.
+- **Evidence** (captured by script, unedited):
+
+```
+$ grep -nE 'exited_retention_secs|log_retention_days|detach_close_secs|idle_reap_secs|dedup_window_secs|bearer_token_env' docs/architecture.md docs/security.md docs/design-reference.md README.md CLAUDE.md assets/memory/knowledge/*.md
+[exit 1]
+$ grep -n '^### 2.7 Configuration' docs/architecture.md; grep -c 'config.rs' docs/architecture.md
+361:### 2.7 Configuration
+0
+[exit 1]
+$ grep -c 'dispatch_config.rs\|daemon/restart.rs\|restart_notice.rs\|workspace_check.rs\|config_cmd.rs' CLAUDE.md
+5
+[exit 0]
+$ grep -n 'EDITOR ~/.daemoneye/etc/config.toml' README.md; grep -c '^| `daemoneye config \|^| `daemoneye restart' README.md
+7
+[exit 0]
+$ grep -n 'Add to `~/.daemoneye/etc/config.toml`' assets/memory/knowledge/webhook-setup.md
+[exit 1]
+$ git diff --stat HEAD -- src tests Cargo.toml Cargo.lock
+[exit 0]
+```
+
+  Gates:
+  - `cargo fmt --all -- --check` is clean.
+  - `cargo clippy --all-targets --all-features -- -D warnings` is clean.
+  - `cargo test` exited 0 with 16 `test result: ok` lines.
+  - The real-HOME `find -newer` marker check printed nothing.
+  - `pgrep -af '^/home/matt/src/daemoneye/target'` printed nothing.

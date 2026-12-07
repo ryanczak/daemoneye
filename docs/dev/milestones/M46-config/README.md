@@ -152,7 +152,7 @@ Drafted on demand. The plan is design doc § 5.
 | 08e2 | restart-preconditions ([phase-08e2-restart-preconditions.md](phase-08e2-restart-preconditions.md)) | done |
 | 08f1 | restart-tool ([phase-08f1-restart-tool.md](phase-08f1-restart-tool.md)) | done |
 | 08f2 | restart-notice ([phase-08f2-restart-notice.md](phase-08f2-restart-notice.md)) | done |
-| 09a | config-docs ([phase-09a-config-docs.md](phase-09a-config-docs.md)) | todo |
+| 09a | config-docs ([phase-09a-config-docs.md](phase-09a-config-docs.md)) | done |
 | 09b | config-live-close | planned |
 
 ## Notes

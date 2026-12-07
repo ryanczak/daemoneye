@@ -10,10 +10,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 09a, config-docs
-([phase-09a-config-docs.md](milestones/M46-config/phase-09a-config-docs.md)),
-todo. The PE approved phase 09 (architecture.md, CLAUDE.md and the live
-close) on 2026-12-07; 09b, the live close on pinky, follows.
+**Active phase:** 09b, config-live-close, to be drafted: install the
+build, start the daemon on the PE's config, `config check` and `doctor`,
+a `set` through a reload, and the live chat checks (a host added, a model
+switched, an API key through the masked prompt, a self-restart the chat
+survives). Approved by the PE on 2026-12-07.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -21,6 +22,7 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+- 09a config-docs — done 2026-12-07 (architect takeover; architecture.md § 2.7, CLAUDE.md, README, seeded webhook-setup; finding: no array-of-tables append in the edit core).
 Phase 08f2, restart-notice, is done (bounced once on bug-08f2-1,
 architect takeover): the old daemon writes `var/run/restart-notice` at
 the handover; every start reads it and the failure record before

@@ -2,27 +2,19 @@
 
 ## Endpoint
 
-- Default port: 9393 (configure via `webhook.port` in config.toml)
+- Default port: 9393 (`webhook.port`)
 - Endpoint: `http://<daemon-host>:9393/webhook`
 - Health check: `http://<daemon-host>:9393/health`
-- Authentication: set `webhook.secret` in `~/.daemoneye/etc/config.toml`; send as `Authorization: Bearer <secret>`
+- Authentication: `webhook.secret`, sent as `Authorization: Bearer <secret>`. It is required when `webhook.bind_addr` is not loopback.
 
 ## Enabling
 
-Add to `~/.daemoneye/etc/config.toml` and restart the daemon:
+Change the settings with the `config` tool group (`load_tools(groups=["config"])`), never by editing `config.toml`:
 
-```toml
-[webhook]
-enabled = true
-port = 9393
-secret = ""
-```
-
-Check current state:
-
-```
-grep -A5 '\[webhook\]' ~/.daemoneye/etc/config.toml || echo 'not configured'
-```
+1. See the current state: `explain_config_key("webhook.enabled")`, and the same for `webhook.port`, `webhook.bind_addr` and `webhook.auto_analyze`. Each shows its current value.
+2. `set_config` each key that needs changing, for example `webhook.enabled` = `true`. The user approves each change.
+3. Set the secret with `set_config_secret("webhook.secret")`. The user types it into a hidden prompt, and it never passes through the chat. Do not ask the user to paste it into the conversation.
+4. The listener keys (`enabled`, `port`, `bind_addr`, `auto_analyze`, `dedup_window`) wait for a restart: each `set_config` result names them under "waiting for a restart". Offer `restart_daemon`. The user approves it, the daemon restarts after your answer, and the chat reconnects. `webhook.secret` applies at once.
 
 ## Routing
 
@@ -35,7 +27,7 @@ min_severity = "info"
 names = ["HighDiskUsage"]
 ```
 
-Routes take effect on `daemoneye reload`. See `config-reference` for the default routes and the filter keys.
+Routes apply live: `set_config` reloads the daemon after each change. To add a route, `set_config("notifications.route", …)` with the whole list as an inline array, the existing routes included. When the file holds them as `[[notifications.route]]` tables, `unset_config("notifications.route")` first. To change one route, set its key (`notifications.route[1].min_severity`). See `config-reference` for the default routes and the filter keys.
 
 ## Prometheus Alert Rule
 
@@ -114,7 +106,7 @@ curl -s -X POST http://<daemon-host>:9393/webhook \
   -d '{"alerts":[{"status":"firing","labels":{"alertname":"TestAlert","severity":"warning"},"annotations":{"summary":"Integration test","description":"Verify DaemonEye webhook is working"},"fingerprint":"test-001"}]}'
 ```
 
-Expected: `200` response, tmux overlay in chat pane, `webhook_alert` in `~/.daemoneye/var/log/events/events-<date>.jsonl`.
+Expected: `200` response, a one-line notice in each connected chat, `webhook_alert` in `~/.daemoneye/var/log/events/events-<date>.jsonl`.
 
 Check recent events: `search_repository("webhook_alert", kind:"events")`
 

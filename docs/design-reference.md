@@ -394,14 +394,14 @@ The webhook server (`webhook.rs`) is an optional axum HTTP server spawned as a d
 3. **Generic fallback** — tries `alertname`/`name`/`title` for the name, `severity`/`level`/`priority` for severity, `summary`/`message` for summary. If nothing matches, the full JSON body is used as the description.
 
 **Processing pipeline** (runs asynchronously; handler returns `200 OK` immediately):
-1. **Deduplication** — alert fingerprint checked against `WebhookState.dedup` (a `Mutex<HashMap<fingerprint, last_seen_secs>>`). Suppressed if seen within `dedup_window_secs`. Fingerprint comes from the Alertmanager payload or is computed from sorted `key=value` label pairs.
+1. **Deduplication** — alert fingerprint checked against `WebhookState.dedup` (a `Mutex<HashMap<fingerprint, last_seen_secs>>`). Suppressed if seen within `webhook.dedup_window`. Fingerprint comes from the Alertmanager payload or is computed from sorted `key=value` label pairs.
 2. **Masking** — `mask_sensitive()` applied to `summary` and `description` before any further use.
 3. **Formatting** — human-readable single or multi-line message assembled from status, name, summary, description, and source.
 4. **Event log** — `log_event("webhook_alert", {...})` appends a record to `events.jsonl`.
 5. **Publish** — the alert becomes one `webhook` notice (`kind` = `alert`) on the notice bus. `Bus::publish` masks it, journals it as an `event: "notice"` record, then delivers it to the sinks its routes match. With the default routes, an alert at `warning` or above is appended to every session's history (`inject_into_sessions()`) and shown as a chat notice (`notify_chat_panes()`). Every alert, at every severity, also reaches the active-alert registry.
 6. **Analyze gate** — `notice_sinks::analyze_routed()` decides whether the alert is analysed: it must be a webhook alert that an `analyze` route matches (by default, firing or resolved at `warning` or above). The `ghost_trigger` queued bus consumer (`webhook::trigger`) applies the same gate and, with `auto_analyze = true`, runs the runbook analysis. `[webhook] severity_threshold` was removed in 2.10.0.
 
-**Runbook auto-analysis** (rate-limited per alert name within `dedup_window_secs`):
+**Runbook auto-analysis** (rate-limited per alert name within `webhook.dedup_window`):
 - `find_runbook_for_alert()` tries kebab-case, lower-case, and exact-case variants of the alert name (e.g. `"HighDiskUsage"` → `"high-disk-usage"`, `"highdiskusage"`, `"HighDiskUsage"`).
 - If a runbook is found, `watchdog_system_prompt()` builds the watchdog prompt and the configured LLM analyses the formatted alert message.
 - The AI response is published as a `webhook` analysis notice (`kind` = `analysis`, status `event`), delivered where the routes say (by default, history and chat notice at `warning` or above), and logged to `events.jsonl` as `"webhook_analysis"`. An analysis notice never matches the analyze gate, so an analysis cannot trigger another.

@@ -132,10 +132,15 @@ first, with the `Config` when there is no error.
 files that name config entities:
 - `agents/*/config.toml`: its model and its sandbox profile;
 - runbook frontmatter: its agent and its hosts;
-- the kits a profile names;
+- the kits a profile names — left to `doctor`'s kits row as built (05b):
+  a bare kit name may be an sbx built-in, which only sbx can check;
 - the prompt `[ai] prompt` names.
 
-A dangling reference is an `Error`. An agent names its profile
+The workspace check reports and never refuses daemon start or reload
+(PE, 2026-12-05). A dangling reference the run time refuses, such as an
+agent's sandbox profile or a runbook host, is an `Error`. One it falls
+back from, such as an agent's model, a runbook's agent or the prompt, is
+a `Warning` that names the fallback. An agent names its profile
 explicitly (`sandbox = "researcher"`); without one it gets the default
 profile, `network = "none"`. A profile no agent and no `script_profile`
 names is a `Warning`.

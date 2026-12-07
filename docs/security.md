@@ -50,7 +50,9 @@ bit via `0o100`) by `lockdown_permissions()` in `src/config/seeds.rs`
 (`Config::ensure_dirs()`). The whole `~/.daemoneye/` tree is private to the
 owner:
 
-- `etc/config.toml` (+ `.bak`) — API keys — `0600`
+- `etc/config.toml` — settings, and any secret written in as a literal — `0600`
+- `etc/secrets/` — the secret files `config.toml` names (`{ file = … }`;
+  `set_config_secret` writes them) — directory `0700`, files `0600`
 - `var/log/sessions/*.jsonl` — full transcripts (masked data is stored here:
   masking applies to what is *sent to the model*, the transcripts retain raw
   text) — `0600`
@@ -89,7 +91,7 @@ dropped with a single `webhook_discarded` event (`reason: "too_many_alerts"`,
 count in `dropped`), the POST still answers `200`, and the kept alerts are
 processed **one at a time** in a single spawned task — not one task per
 alert. The per-alert-name analysis rate-limit map (`WebhookState.rate_limit`)
-evicts: before each insert, entries at least `dedup_window_secs` old are
+evicts: before each insert, entries at least `webhook.dedup_window` old are
 removed, so a name that can no longer suppress an analysis cannot accumulate
 for ever. Finally, alert text is attacker-controlled data, so wherever it
 enters a model prompt it is wrapped in an untrusted-data block

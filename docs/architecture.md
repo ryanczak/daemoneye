@@ -162,8 +162,8 @@ runtime via `/model`.
 - **Persistence** — `scheduler.rs` (`ScheduleStore`, atomic JSON),
   `scripts.rs` (script CRUD, chmod 700, sudoers install), `runbook.rs` (TOML
   runbooks), `session_store.rs` (named-session persistence), `memory/` (CRUD + a SQLite
-  FTS5 index at `var/index/memory.db`), `config.rs` (`~/.daemoneye/config.toml`),
-  `header.rs` (artifact frontmatter / comment-header injection).
+  FTS5 index at `var/index/memory.db`), `config/` (`~/.daemoneye/etc/config.toml`;
+  § 2.7), `header.rs` (artifact frontmatter / comment-header injection).
 - **`agents/`** — named agents: config CRUD, `ToolPolicy` (allow/deny tool
   lists), and the mailbox for agent-to-agent delegation.
 - **`daemon/webhook/`** (`server.rs`, `process.rs`; `crate::webhook` is an
@@ -274,9 +274,10 @@ its own trust design for unattended callers.
   JSON-RPC itself.
   - A stdio child starts with a cleared environment, plus a fixed base
     and what the entry passes.
-  - HTTP auth is static headers plus a bearer token read from the
-    daemon's environment at connect time. No secret lives in
-    `config.toml`.
+  - HTTP auth is headers plus a bearer token. Each is a config
+    `Secret` (§ 2.7): a daemon environment variable or a file under
+    `etc/secrets/`, never in a log or an error. A literal is accepted,
+    and warned about when `config.toml` is readable by others.
 - **Supervision.** The `mcp` module (layer L4) holds an `McpSupervisor`
   in `DaemonState`, with one task per enabled server.
   - A task connects, lists the server's tools, and reconnects with
@@ -303,7 +304,7 @@ its own trust design for unattended callers.
   - **A ghost never prompts.** It sees and calls only the MCP tools its
     agent's `ToolPolicy` explicitly allows by name.
   - The agent tool policy judges an MCP call by its `mcp__…` name.
-- **Bounds.** Each call has the entry's `timeout_secs`. A call past it,
+- **Bounds.** Each call has the entry's `timeout`. A call past it,
   or one whose run is cancelled, is cancelled on the server
   (`notifications/cancelled`).
   - A result is masked and cut to 256 KiB.
@@ -356,6 +357,96 @@ commands and MCP servers are not sandboxed.
   startup the daemon adopts sandbox shells that are still alive and
   sweeps the `de-*` sandboxes, and the secret scopes, that no live
   record owns.
+
+### 2.7 Configuration
+
+`~/.daemoneye/etc/config.toml` is where the settings are stored, not
+how the user changes them. A setting changes when the user asks
+DaemonEye in chat, or with `daemoneye config`. Both go through one
+validated edit path (`docs/design/m46-config.md`, M46).
+
+- **Strict types.** Every config struct denies unknown keys, so an
+  unknown key is an error with a did-you-mean hint.
+  - A choice is an enum, and a duration or size is a typed string
+    (`"10m"`, `"16MiB"`).
+  - A key that only means something under another one is nested inside
+    it: an MCP server's `stdio` or `http`, a model's `provider`, a
+    sandbox profile's `cloud`.
+  - A key a release removed or renamed is refused at its old path,
+    naming its replacement. Nothing migrates automatically.
+- **One check, one report.** `check_config_text` returns every problem,
+  not the first, as `Diagnostic`s with a key path, a line and column,
+  and a severity.
+  - An `Error` refuses daemon start and refuses a reload whole, which
+    keeps the running config.
+  - A `Warning` is logged at start and carried in the reload reply.
+  - Daemon start, `reload`, `doctor`, `config check` and every edit read
+    the same report.
+  - The workspace check adds the files that name config entities:
+    agents (their model and sandbox profile), runbook frontmatter (its
+    agent and hosts) and the prompt `[ai] prompt` names. It only
+    reports, and never refuses start or reload. `Error` marks a
+    reference the run time will refuse, and `Warning` one it falls back
+    from.
+- **Secrets.** A model's `api_key`, `webhook.secret` and an MCP server's
+  headers and bearer token are each a `Secret`:
+  - `{ env = "NAME" }`, read from the daemon's environment;
+  - `{ file = "~/.daemoneye/etc/secrets/<name>" }`, read at load;
+  - or a literal, warned about when the file is readable by others.
+
+  No rendering prints the value. A reload compares a digest of it.
+  sbx sandbox secrets are separate: sbx resolves them (§ 2.6).
+- **The schema.** `schemars` derives a JSON Schema from the config types.
+  Each key carries `x-reload` (`live` or `restart`) and `x-secret`.
+  Generated from it:
+  - the reload classes `ConfigHandle::reload` reads, so no section list
+    is hard-coded;
+  - `config explain`, and the AI's key search;
+  - the configuration reference
+    (`assets/memory/knowledge/config-reference.md`), which a test
+    regenerates and compares;
+  - `etc/config.schema.json`, which the starter config names on its
+    first line, so a Taplo editor completes and checks keys.
+- **One edit core.** `src/config/edit.rs` builds the candidate file with
+  `toml_edit`, keeping comments and order, then checks it. An `Error`
+  refuses, and the file is left unchanged. It renders the diff with
+  secrets masked, writes atomically, and returns the reload report.
+  `daemoneye config set` / `unset` and the AI's tools are thin wrappers,
+  so the two cannot drift.
+- **The agent configures itself.** The deferred `config` tool group
+  finds keys by what they do, explains them, and sets or unsets them.
+  - A change is checked before anyone is asked. Then it is always
+    asked, with the masked diff and its reload class: a session
+    approval never covers it.
+  - A ghost is refused.
+  - `set_config_secret` asks for the value with `CredentialPrompt`
+    (echo off; the reply goes to the daemon, never the model). It
+    writes the value to `etc/secrets/<key>` (`0600`) and sets the key
+    to that file.
+  - `edit_file` refuses all of `~/.daemoneye/`. `read_file` reads
+    config.toml masked, and never reads `etc/secrets/`.
+- **Self-restart.** The few `restart` keys (the webhook listener, and
+  sandbox enablement and limits) are applied by an approval-gated
+  restart, so the user never leaves the chat. `daemoneye restart` and
+  the `restart_daemon` tool share its checks.
+  - **It fails closed.** It refuses, and the daemon keeps running,
+    while the config on disk has an `Error`, or while a ghost run is in
+    flight. An explicit `cancel_running` cancels the runs first.
+  - **It runs after the turn.** A restart the AI asks for begins only
+    after the asking turn has sent its final answer.
+  - **The handover.** The daemon spawns `daemoneye daemon --successor`,
+    detached, from the installed binary, so a restart also picks up an
+    upgrade. The successor waits, bounded, for the instance `flock`,
+    which stays the only authority over who is the daemon. The old
+    daemon then shuts down through its normal SIGTERM path.
+  - **What survives.** The PTY shell hosts, the sandboxes a live shell
+    owns, schedules and sessions survive the restart. MCP servers
+    reconnect.
+  - **Afterwards.** The chat reconnects by itself. Each session the old
+    daemon named is told, once, that the daemon restarted (old pid →
+    new pid) and which keys it applied. A successor that fails to start
+    records why, and `daemoneye status` and the next daemon's first
+    chats show the reason.
 
 ## 3. The Ghost Shell subsystem
 
@@ -628,15 +719,15 @@ the only substrate since 2.0):
   `/proc`.
 - **GC.** On its 60th cleanup tick the daemon runs `reap_exited` — dead hosts'
   records are stamped when first seen dead and reaped after
-  `[shells] exited_retention_secs` (0 = on the first pass after stamping; a
+  `[shells] exited_retention` (`"0s"` = on the first pass after stamping; a
   host that later reads alive is unstamped) — then `sweep_shell_logs`, which
   deletes `.cast` + `.meta.json` files older than
-  `[shells] log_retention_days` (0 = never) **except** those whose shell is
+  `[shells] log_retention` (`"0s"` = never) **except** those whose shell is
   still registered. A chat session's own non-dedicated shells are also closed
-  `[shells] detach_close_secs` after its last presence detach, unless the
-  session re-attaches within that window (0 = never close on detach). The
+  `[shells] detach_close` after its last presence detach, unless the
+  session re-attaches within that window (`"0s"` = never close on detach). The
   same hourly pass closes a shell whose recording has been silent
-  `[shells] idle_reap_secs` (0 = never reap) while it sits at its prompt —
+  `[shells] idle_reap` (`"0s"` = never reap) while it sits at its prompt —
   never a `/shell` shell, never one with a command in flight, never a shell
   whose chat session is still present, and never one a foreground probe
   reads as running a program; these are independent lifecycles on different
