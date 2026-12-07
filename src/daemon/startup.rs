@@ -177,7 +177,8 @@ fn validate_and_init_config(startup_config: &Config) -> Result<()> {
         let env_var = default_model.api_key_env_var();
         anyhow::bail!(
             "No API key found for provider '{provider}'.\n\
-             Set 'api_key' in [models.default] in ~/.daemoneye/etc/config.toml  or  export {env_var}=<your-key>",
+             Export {env_var}=<your-key>, or save the key in a file (mode 0600) and run\n  \
+             daemoneye config set models.default.api_key '{{ file = \"<that file>\" }}'",
             provider = default_model.provider,
             env_var = env_var,
         );

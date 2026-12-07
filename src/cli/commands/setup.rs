@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 fn print_directory_layout(dir: &Path) {
     println!("Initialised ~/.daemoneye/ layout:");
     println!(
-        "  {}/etc/config.toml       ← edit this to configure the daemon",
+        "  {}/etc/config.toml       ← the settings: ask DaemonEye in chat, or `daemoneye config`",
         dir.display()
     );
     println!(

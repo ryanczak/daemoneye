@@ -1,7 +1,7 @@
 # Bug 1 on phase-09c: a list inside an inline table lost its unset and never got the append; three messages still say to edit config.toml
 
 **Severity:** major
-**Status:** open
+**Status:** fixed
 **Filed:** 2026-12-07
 
 ## What's wrong

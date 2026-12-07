@@ -1,7 +1,7 @@
 # Phase 09c — config-close-findings: add a route with `config set`, and no message says "edit config.toml"
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress (bounced 2026-12-07: [bug-09c-1](bugs/bug-09c-1.md))
+**Status:** done
 **Drafted:** 2026-12-07
 **Depends on:** 09a (done)
 **Estimated diff:** about +250 / −40 lines
@@ -20,6 +20,8 @@
   messages still say to edit config.toml. The converted tables have
   trailing whitespace. Some out-of-list files have no logged reason.
   Acceptance criteria 10–13 were added and criterion 5 was extended.
+- 2026-12-07 — in-progress → done: architect takeover of bug-09c-1,
+  gates green.
 
 ## Goal
 
@@ -574,3 +576,170 @@ kill: (-677918): No such process
 **Commit:** 1147557a622dac061c336566b58bc846724782a0
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-07 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** bug-09c-1 is small and its causes are known: two walkers in
+`edit.rs`, three message strings, a decor copy, and the log. A re-dispatch
+would need those facts pre-injected, which is most of the fix.
+
+### Update — 2026-12-07 (review: takeover, done)
+
+- **bug-09c-1, items 1–2 (`src/config/edit.rs`):**
+  - `unset_into_inline` removes any element again. The bounce's
+    inline-table type check is gone.
+  - `set_into_inline`'s indexed leaf goes through
+    `indexed_inline_element`, so a list inside an inline table takes the
+    append (`N` == length) as well as the replace.
+  - `index_error` names the key once ("`…allow[5]`: index 5 is past the
+    end — the array holds 2"). `value_not_table_error` lost its
+    `usize::MAX` sentinel, and `inline_element` shares it.
+- **Item 4:** `inline_table_as_table` clears each value's inline decor, so
+  no converted line ends in a space. Also, removing element 0 of an
+  inline array gives the new first element the removed one's leading
+  whitespace (`remove_element`). `["a", "b"]` becomes `["b"]`, not
+  `[ "b"]`, which the CLI walk showed.
+- **Item 3 and a wider sweep.** Every message that told the user or the
+  AI to edit config.toml by hand:
+  - `setup.rs`: the layout line for `config.toml` says "the settings: ask
+    DaemonEye in chat, or `daemoneye config`".
+  - `slash.rs` (`/hosts`): "ask DaemonEye to add one, or run
+    `daemoneye config set hosts.<name>.ssh user@host`".
+  - `shell/session.rs`, the tool results the AI reads: "add one with
+    `set_config` on `hosts.<name>.ssh`". There are two "ssh destination
+    is empty" results (`host_entry`, `host_entry_or_bare`), which now say
+    to set `hosts.<name>.ssh` with `set_config`.
+  - `daemon/startup.rs`: the no-API-key start refusal. With no key there
+    is no daemon to chat with, so it says to export the variable, or to
+    save the key in a 0600 file and `daemoneye config set
+    models.default.api_key '{ file = "…" }'`.
+  - Left as they are: `mcp list`'s "no MCP servers configured
+    ([mcp.servers.<name>] in config.toml)", which says where they live
+    and does not tell anyone to edit the file; and `models.rs`'s
+    empty-ssh diagnostic, which names the key.
+- **Item 5, the out-of-list files and their reasons.** All of them follow
+  the Goal or the hygiene cap:
+  - `src/cli/doctor.rs`: the api-key and mcp rows' fixes said to edit
+    config.toml (Goal). Two doc comments were shortened to keep the file
+    under the 800-line cap.
+  - `src/cli/local_cmds.rs`: the prompt list's hint said to set `prompt`
+    in config.toml. It now says to ask DaemonEye to set `ai.prompt`
+    (Goal).
+  - `src/daemon/startup_tasks.rs`, `src/daemon/webhook/server.rs`: the
+    "no auth" warnings said to set `webhook.secret` in config.toml
+    (Goal). The bind refusal itself changed only in `handle.rs`, where it
+    lost "to start" because it also runs at reload (Gotcha).
+  - `src/config/secret_mask.rs` (new) and `src/config/mod.rs`: the
+    hygiene move, logged at 09:32.
+  - `src/config/show.rs`: `render_name` made `pub(crate)`, so the
+    moved code shares it instead of keeping a copy.
+  - The takeover added `src/cli/commands/slash.rs`, `src/shell/session.rs`
+    and `src/daemon/startup.rs` (item 3), and `slash.rs`'s test, which
+    now pins `hosts.<name>.ssh` and no `config.toml`.
+- **Tests.** `a_list_inside_an_inline_table_takes_an_append_and_an_unset`
+  is new, and `an_array_of_tables_element_is_appended_after_the_last`
+  gained the no-trailing-space assert. Splice red: with the bounced
+  `edit.rs` copied back over the fix, both fail (`36 passed; 2 failed`).
+  With the fix restored, `38 passed`.
+- **Evidence** (captured by script, unedited):
+
+```
+$ cargo test --lib -- config::edit 2>&1 | grep '^test result'
+test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 3748 filtered out; finished in 0.05s
+[exit 0]
+$ cargo test --lib -- doctor_config 2>&1 | grep '^test result'
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 3782 filtered out; finished in 0.00s
+[exit 0]
+$ cargo test --lib -- config::handle 2>&1 | grep '^test result'
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 3767 filtered out; finished in 0.13s
+[exit 0]
+$ cargo test --lib -- config::load 2>&1 | grep '^test result'
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 3771 filtered out; finished in 0.01s
+[exit 0]
+$ cargo test --lib -- cli::commands::slash 2>&1 | grep '^test result'
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 3771 filtered out; finished in 0.00s
+[exit 0]
+$ cargo test --lib -- shell::session 2>&1 | grep '^test result'
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 3753 filtered out; finished in 0.69s
+[exit 0]
+$ grep -rn 'uncomment the matching\|in ~/.daemoneye/etc/config.toml or bind\|in config.toml to fix\|fix config.toml in' src
+[exit 1]
+$ grep -n 'unset_config("notifications.route")' assets/memory/knowledge/webhook-setup.md
+[exit 1]
+$ grep -c 'notifications.route\[' assets/memory/knowledge/webhook-setup.md
+3
+[exit 0]
+$ grep -rn 'edit this to configure\|to config\.toml"' src
+[exit 1]
+$ grep -rn "Set 'api_key' in\|set ssh = .* in \[hosts" src
+[exit 1]
+$ git diff --stat 753cb7d6 -- Cargo.toml Cargo.lock tests/*allowlist* src/ipc.rs src/ipc_types.rs
+[exit 0]
+```
+
+  The CLI walk against a throwaway HOME (criteria 5 and the bounce's
+  additions). It used `target/debug/daemoneye`, and no daemon ran in that
+  HOME:
+
+```
+HOME=<throwaway>
+setup exit 0
+$ /home/matt/src/daemoneye/target/debug/daemoneye config set 'notifications.route[0]' '{ sink = "history", min_severity = "info" }' | tail -2
+takes effect: live (on reload)
+the daemon is not running; the change applies when it starts
+[exit 0]
+$ /home/matt/src/daemoneye/target/debug/daemoneye config set 'notifications.route[1]' '{ sink = "chat_notice", min_severity = "warning" }' | tail -2
+takes effect: live (on reload)
+the daemon is not running; the change applies when it starts
+[exit 0]
+$ grep -c '^\[\[notifications.route\]\]' /tmp/claude-1000/s/772821253255/scratchpad/tmp.hVY9tE3hZ6/.daemoneye/etc/config.toml
+2
+[exit 0]
+$ /home/matt/src/daemoneye/target/debug/daemoneye config unset 'notifications.route[0]' | tail -2
+takes effect: live (on reload)
+the daemon is not running; the change applies when it starts
+[exit 0]
+$ /home/matt/src/daemoneye/target/debug/daemoneye config show notifications.route
+notifications.route[0].min_severity = "warning"  # file
+notifications.route[0].names = []  # default
+notifications.route[0].sink = "chat_notice"  # file
+notifications.route[0].sources = []  # default
+notifications.route[0].statuses = []  # default
+[exit 0]
+$ grep -c '^\[\[notifications.route\]\]' /tmp/claude-1000/s/772821253255/scratchpad/tmp.hVY9tE3hZ6/.daemoneye/etc/config.toml
+1
+[exit 0]
+$ grep -c ' $' /tmp/claude-1000/s/772821253255/scratchpad/tmp.hVY9tE3hZ6/.daemoneye/etc/config.toml
+0
+[exit 1]
+$ /home/matt/src/daemoneye/target/debug/daemoneye config set 'sandbox.profile.web.network.proxy.allow[2]' '"c.example"' | tail -2
+takes effect: live (on reload)
+the daemon is not running; the change applies when it starts
+[exit 0]
+$ /home/matt/src/daemoneye/target/debug/daemoneye config unset 'sandbox.profile.web.network.proxy.allow[0]' | tail -2
+takes effect: live (on reload)
+the daemon is not running; the change applies when it starts
+[exit 0]
+$ grep allow /tmp/claude-1000/s/772821253255/scratchpad/tmp.hVY9tE3hZ6/.daemoneye/etc/config.toml
+network = { proxy = { allow = ["b.example", "c.example"] } }
+[exit 0]
+$ /home/matt/src/daemoneye/target/debug/daemoneye config set 'sandbox.profile.web.network.proxy.allow[5]' '"x"'
+`sandbox.profile.web.network.proxy.allow[5]`: index 5 is past the end — the array holds 2
+[exit 1]
+$ /home/matt/src/daemoneye/target/debug/daemoneye config set 'notifications.route[0]' '"history"'
+`notifications.route[0]` names one element of an array of tables, so its value is a table: write it inline as `{ key = value, … }`
+[exit 1]
+```
+
+  Gates:
+  - `cargo fmt --all -- --check` is clean.
+  - `cargo clippy --all-targets --all-features -- -D warnings` is clean.
+  - `cargo build` passes.
+  - `cargo test` exited 0 with 16 `test result: ok` lines.
+  - Real-HOME check: `find ~/.daemoneye/etc ~/.daemoneye/agents -newer
+    marker` printed nothing. Under `var/run`, only `schedules.json` and the
+    `shells/s1`/`s2` files changed, all stamped 10:15:00 or 10:20:00. That
+    is the PE's running daemon's five-minute `deadman-watchdog` job (a
+    scheduler-owned shell), not a test.
+  - `pgrep -af '^/home/matt/src/daemoneye/target'` printed nothing.

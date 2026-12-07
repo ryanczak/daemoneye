@@ -372,7 +372,9 @@ fn inline_table_as_table(value: &toml_edit::Value) -> toml_edit::Table {
     let mut table = toml_edit::Table::new();
     if let toml_edit::Value::InlineTable(inline) = value {
         for (key, item) in inline.iter() {
-            table.insert(key, toml_edit::Item::Value(item.clone()));
+            let mut value = item.clone();
+            value.decor_mut().clear();
+            table.insert(key, toml_edit::Item::Value(value));
         }
     }
     table
@@ -467,34 +469,27 @@ fn set_into_inline(
         let Some(array) = table.get_mut(name).and_then(|i| i.as_array_mut()) else {
             return Err(not_an_array_error(key_display));
         };
-        let Some(element) = array.get_mut(index) else {
-            return Err(index_error(key_display, index, array.len()));
-        };
-        replace_inline_value(element, value);
-        return Ok(());
+        return indexed_inline_element(array, index, value, key_display);
     }
     if let Some(index) = index {
         let element = inline_element_of(table, name, index, key_display)?;
         if let Some(element_table) = element.as_inline_table_mut() {
             return set_into_inline(element_table, &segments[1..], value, key_display);
         }
-        return Err(value_not_table_error(key_display, index));
+        return Err(value_not_table_error(key_display));
     }
     let child = table.get_or_insert(name, toml_edit::InlineTable::new());
     let Some(child_table) = child.as_inline_table_mut() else {
-        return Err(value_not_table_error(key_display, usize::MAX));
+        return Err(value_not_table_error(key_display));
     };
     set_into_inline(child_table, &segments[1..], value, key_display)
 }
 
-/// `KEY` (or `KEY[i]`) names a value, not a table.
-fn value_not_table_error(key_display: &str, index: usize) -> EditError {
-    let subject = if index == usize::MAX {
-        key_display.to_string()
-    } else {
-        format!("{key_display}[{index}]")
-    };
-    EditError::Invalid(format!("`{subject}` is a value, not a table"))
+/// A step of `KEY` names a value, not a table.
+fn value_not_table_error(key_display: &str) -> EditError {
+    EditError::Invalid(format!(
+        "`{key_display}` steps through a value, not a table"
+    ))
 }
 
 /// Element `index` of the array at `name` of an inline table.
@@ -564,7 +559,7 @@ fn unset_value(
                 array.remove(index);
             }
             toml_edit::Item::Value(toml_edit::Value::Array(array)) => {
-                array.remove(index);
+                remove_element(array, index);
             }
             _ => {}
         }
@@ -612,10 +607,6 @@ fn unset_into_inline(
             }
             return Ok(());
         };
-        let element = inline_element_of(table, name, index, key_display)?;
-        if element.as_inline_table_mut().is_none() {
-            return Err(not_set_error(key_display));
-        }
         return array_remove_at(table, name, index, key_display);
     }
     let Some(index) = index else {
@@ -648,8 +639,21 @@ fn array_remove_at(
     if index >= length {
         return Err(index_error(key_display, index, length));
     }
-    array.remove(index);
+    remove_element(array, index);
     Ok(())
+}
+
+/// Remove element `index` of an inline array. A new first element takes
+/// the removed one's leading whitespace, so `["a", "b"]` becomes `["b"]`,
+/// not `[ "b"]`.
+fn remove_element(array: &mut toml_edit::Array, index: usize) {
+    let removed = array.remove(index);
+    if index != 0 {
+        return;
+    }
+    if let (Some(prefix), Some(first)) = (removed.decor().prefix().cloned(), array.get_mut(0)) {
+        first.decor_mut().set_prefix(prefix);
+    }
 }
 
 /// The first segment as `(name, index)`.
@@ -670,9 +674,9 @@ fn inline_element<'a>(
     let length = array.len();
     match array.get_mut(index) {
         None => Err(index_error(key_display, index, length)),
-        Some(element) => element.as_inline_table_mut().ok_or_else(|| {
-            EditError::Invalid(format!("`{key_display}[{index}]` is a value, not a table"))
-        }),
+        Some(element) => element
+            .as_inline_table_mut()
+            .ok_or_else(|| value_not_table_error(key_display)),
     }
 }
 
@@ -700,7 +704,7 @@ fn not_set_error(key_display: &str) -> EditError {
 
 fn index_error(key_display: &str, index: usize, length: usize) -> EditError {
     EditError::Invalid(format!(
-        "`{key_display}[{index}]` is past the end — the array holds {length}"
+        "`{key_display}`: index {index} is past the end — the array holds {length}"
     ))
 }
 

@@ -10,14 +10,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 09c, config-close-findings
-(`docs/dev/milestones/M46-config/phase-09c-config-close-findings.md`), in-progress
-(bounced 2026-12-07,
-[bug-09c-1](milestones/M46-config/bugs/bug-09c-1.md)):
-`config set` appends or replaces one array-of-tables element (a route), and
-the setup, webhook-bind, pricing and doctor messages stop saying "edit
-config.toml". 09b (the live close) waits for it: steps 1–4 passed, and the
-install and start rerun on 09c's build before the PE's chat checks.
+**Active phase:** 09b, config-live-close
+(`docs/dev/milestones/M46-config/phase-09b-config-live-close.md`), in
+progress: steps 1–4 passed on `876ef02d`. They rerun on 09c's build
+(install, `setup --overwrite-all`, restart the PE's daemon, check), then the
+PE's chat checks.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -25,6 +22,7 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+- 09c config-close-findings — done 2026-12-07 (bounced once on bug-09c-1, architect takeover; config set appends or replaces one array element, a route included, and unset keeps the rest; no message says to edit config.toml).
 - 09a config-docs — done 2026-12-07 (architect takeover; architecture.md § 2.7, CLAUDE.md, README, seeded webhook-setup; finding: no array-of-tables append in the edit core).
 Phase 08f2, restart-notice, is done (bounced once on bug-08f2-1,
 architect takeover): the old daemon writes `var/run/restart-notice` at

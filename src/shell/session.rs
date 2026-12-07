@@ -465,14 +465,14 @@ pub fn host_entry(name: &str) -> anyhow::Result<crate::config::HostEntry> {
         Some(entry) if !entry.ssh.trim().is_empty() => Ok(entry.clone()),
         Some(_) => Err(anyhow::anyhow!(
             "host {name} is configured but its ssh destination is empty — \
-             set ssh = \"user@hostname\" in [hosts.{name}]"
+             set `hosts.{name}.ssh` to \"user@hostname\" with `set_config`"
         )),
         None => {
             let mut known: Vec<&str> = cfg.hosts.keys().map(|s| s.as_str()).collect();
             known.sort();
             let listed = if known.is_empty() {
-                "no hosts are configured — add a [hosts.<name>] section \
-                 with an ssh = \"user@hostname\" entry to config.toml"
+                "no hosts are configured — add one with `set_config` on \
+                 `hosts.<name>.ssh` = \"user@hostname\" (the `config` tool group)"
                     .to_string()
             } else {
                 format!("configured hosts: {}", known.join(", "))
@@ -510,7 +510,7 @@ pub fn host_entry_or_bare(name: &str) -> anyhow::Result<crate::config::HostEntry
         Some(entry) if !entry.ssh.trim().is_empty() => Ok(entry.clone()),
         Some(_) => Err(anyhow::anyhow!(
             "host {name} is configured but its ssh destination is empty — \
-             set ssh = \"user@hostname\" in [hosts.{name}]"
+             set `hosts.{name}.ssh` to \"user@hostname\" with `set_config`"
         )),
         None => Ok(crate::config::HostEntry {
             ssh: name.to_string(),

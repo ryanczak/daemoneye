@@ -425,7 +425,7 @@ fn render_host_list(hosts: &[HostView], shells: Option<&[crate::ipc::ShellInfo]>
     }
     if hosts.is_empty() {
         body.push(
-            "no remote hosts configured — add [hosts.<name>] with ssh = \"user@host\" to config.toml"
+            "no remote hosts configured — ask DaemonEye to add one, or run `daemoneye config set hosts.<name>.ssh user@host`"
                 .to_string(),
         );
     }
@@ -697,7 +697,8 @@ mod tests {
         let rows = render_host_list(&[], Some(&[]));
         assert_eq!(rows.len(), 2, "{rows:?}");
         assert!(rows[0].contains("shells:0"), "{}", rows[0]);
-        assert!(rows[1].contains("[hosts."), "{}", rows[1]);
+        assert!(rows[1].contains("hosts.<name>.ssh"), "{}", rows[1]);
+        assert!(!rows[1].contains("config.toml"), "{}", rows[1]);
     }
 
     #[test]

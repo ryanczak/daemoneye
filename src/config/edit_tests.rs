@@ -518,6 +518,10 @@ fn an_array_of_tables_element_is_appended_after_the_last() {
         "the route's reload class is live: {:?}",
         plan.reload
     );
+    assert!(
+        !candidate.lines().any(|l| l.ends_with(' ')),
+        "no line ends in a space: {candidate}"
+    );
 }
 
 #[test]
@@ -752,4 +756,39 @@ fn a_pending_secret_file_is_allowed_and_only_that_one() {
     let refusal = super::plan_edit_with_pending_secret_file(path, BASE, &edit(other), pending)
         .expect_err("another missing file is still refused");
     assert!(matches!(refusal, EditError::Refused(_)), "{refusal}");
+}
+
+#[test]
+fn a_list_inside_an_inline_table_takes_an_append_and_an_unset() {
+    let text = format!(
+        "{BASE}[sandbox.profile.web]\nnetwork = {{ proxy = {{ allow = [\"a.example\", \"b.example\"] }} }}\n"
+    );
+    let key = "sandbox.profile.web.network.proxy.allow";
+    let plan = ok(set(&text, &format!("{key}[2]"), "\"c.example\""));
+    let candidate = &plan.candidate;
+    let a = candidate.find("a.example").expect("a.example stays");
+    let b = candidate.find("b.example").expect("b.example stays");
+    let c = candidate
+        .find("c.example")
+        .unwrap_or_else(|| panic!("c.example appended: {candidate}"));
+    assert!(a < b && b < c, "the three hosts in order: {candidate}");
+
+    let plan = ok(unset(&text, &format!("{key}[0]")));
+    assert!(
+        plan.candidate.contains("b.example") && !plan.candidate.contains("a.example"),
+        "element 0 removed, element 1 kept: {}",
+        plan.candidate
+    );
+    assert!(
+        plan.candidate.contains("allow = [\"b.example\"]"),
+        "the new first element takes the old one's spacing: {}",
+        plan.candidate
+    );
+
+    let reason = invalid(set(&text, &format!("{key}[3]"), "\"d.example\""));
+    assert!(reason.contains("holds 2"), "{reason}");
+    assert!(
+        !reason.contains("[3][3]"),
+        "the index is named once: {reason}"
+    );
 }
