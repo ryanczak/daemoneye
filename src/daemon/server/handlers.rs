@@ -2,8 +2,8 @@ use crate::agents::merge_runbook_ghost_config;
 use crate::config::Config;
 use crate::config::default_socket_path;
 use crate::daemon::ghost::spawn;
+use crate::daemon::run::RunId;
 use crate::daemon::run::resume_plan;
-use crate::daemon::run::{CancelReason, RunId};
 use crate::daemon::session::*;
 use crate::daemon::utils::*;
 use crate::ipc::{DaemonStatusReport, Response};
@@ -86,35 +86,16 @@ where
         crate::daemon::restart::RestartDecision::Go => {}
     }
 
-    let in_flight = state.runs.in_flight();
-    match crate::daemon::restart::decide_in_flight(&in_flight, cancel_running) {
-        crate::daemon::restart::InFlightDecision::Refuse(reason) => {
-            log::info!("{reason}");
-            send_response_split(tx, Response::Error(reason)).await?;
-            return Ok(());
-        }
-        crate::daemon::restart::InFlightDecision::CancelAndWaitThenGo(waiting) => {
-            for run in waiting.iter().filter(|r| {
-                r.session
-                    .as_deref()
-                    .is_some_and(crate::daemon::is_ghost_session_id)
-            }) {
-                state.runs.cancel_run(&run.run_id, CancelReason::UserStop);
-            }
-            let still = crate::daemon::restart::wait_for_runs(
-                &state.runs,
-                waiting,
-                crate::daemon::restart::RUN_WAIT,
-            )
-            .await;
-            if !still.is_empty() {
-                let reason = crate::daemon::restart::still_running_message(&still);
-                log::info!("{reason}");
-                send_response_split(tx, Response::Error(reason)).await?;
-                return Ok(());
-            }
-        }
-        crate::daemon::restart::InFlightDecision::Go => {}
+    if let Err(reason) = crate::daemon::restart::check_in_flight(
+        &state.runs,
+        cancel_running,
+        crate::daemon::restart::RUN_WAIT,
+    )
+    .await
+    {
+        log::info!("{reason}");
+        send_response_split(tx, Response::Error(reason)).await?;
+        return Ok(());
     }
 
     let pid = std::process::id();

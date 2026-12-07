@@ -1,7 +1,7 @@
 # Phase 08e2 — restart-preconditions: in-flight ghost runs and chat turns
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-06
 **Depends on:** 08e1 (done)
 **Estimated diff:** about +350 lines
@@ -11,6 +11,7 @@
 
 - 2026-12-06 — drafted (todo).
 - 2026-12-06 — review → in-progress: bounced on bugs/bug-08e2-1.md (major).
+- 2026-12-06 — in-progress → done: architect takeover of bug-08e2-1.
 
 ## Goal
 
@@ -572,3 +573,101 @@ kill: (-237134): No such process
     `Options:` line that grep cannot print. Criteria 7 and 8 are prose.
 - Criteria 10–14 were added. Each was run against `109a293c` and fails.
 
+### Update — 2026-12-06 (escalation)
+
+- **Lever:** session takeover. The bounce was two source files and the
+  evidence; a GLM bounce re-dispatch has repeatedly stalled on read-only
+  exploration.
+- **Fix:** `daemon::restart::check_in_flight(registry, cancel_running,
+  bound)` is now the in-flight precondition end to end: snapshot,
+  `decide_in_flight`, cancel each ghost run with `CancelReason::UserStop`
+  (logged), wait, refuse by name. `handle_restart` calls it with
+  `state.runs` and `RUN_WAIT`, and holds no copy of the ghost predicate
+  or the cancel. The predicate is one private `is_ghost_run`.
+  `decide_in_flight` no longer logs, so it is pure.
+- **Tests:** `cancel_running_cancels_ghost_runs_and_waits_for_their_guards`
+  calls `check_in_flight`; a spawned task stands in for the ghost run,
+  awaiting its `RunCancelSignal` and then dropping its guards, and the
+  test asserts the reason it saw is `UserStop`. New
+  `check_in_flight_refuses_a_ghost_run_without_cancel_running` asserts
+  the refusal names the run and `--cancel-running` and cancels nothing.
+- The isolation test's comment names the unit test that covers the
+  cancellation instead of claiming a coverage that did not exist.
+
+### Review — 2026-12-06 (review: takeover, done)
+
+Captured evidence, unedited (a `grep -c` printing `0` exits 1; the splice
+red is the production `cancel_run` line commented out, the file then
+copied back from a saved copy; the full-suite lines read the `cargo test`
+log of this tree before a formatting-only `cargo fmt`):
+
+```
+$ cargo fmt --all -- --check; cargo clippy --all-targets --all-features -- -D warnings 2>&1 | tail -1
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 18.51s
+[exit 0]
+
+$ target/debug/daemoneye restart --help 2>&1 | grep -- '--cancel-running'
+Restart the daemon: it spawns its own successor, which picks up the installed binary and the config file on disk. Refuses when the config file has errors, when a ghost run is in flight (unless `--cancel-running`), or when a chat turn is still running after the 30 s wait
+      --cancel-running  cancel in-flight ghost runs first
+[exit 0]
+
+$ cargo test --lib -- daemon::run 2>&1 | grep 'test result:'
+test result: ok. 113 passed; 0 failed; 0 ignored; 0 measured; 3626 filtered out; finished in 0.14s
+[exit 0]
+
+$ cargo test --lib -- daemon::restart 2>&1 | grep 'test result:'
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 3725 filtered out; finished in 0.01s
+[exit 0]
+
+$ cargo test --lib -- ipc 2>&1 | grep 'test result:'
+test result: ok. 125 passed; 0 failed; 0 ignored; 0 measured; 3614 filtered out; finished in 0.20s
+[exit 0]
+
+$ cargo test --test isolation -- restart 2>&1 | grep -E '^test |test result:'
+test status_shows_a_failed_restart_with_no_daemon ... ok
+test restart_refuses_on_a_config_with_errors ... ok
+test restart_with_cancel_running_hands_over_when_nothing_is_in_flight ... ok
+test restart_hands_over_to_a_new_daemon ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 1.49s
+[exit 0]
+
+$ cargo test --test hygiene 2>&1 | grep 'test result:'
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.04s
+[exit 0]
+
+$ git diff 88fabb0a -- src/ipc.rs | grep -c PROTOCOL_VERSION; git diff --stat 88fabb0a -- Cargo.toml Cargo.lock tests/hygiene_allowlist.txt tests/layering_allowlist.txt | wc -l
+0
+0
+[exit 0]
+
+$ grep -cE 'cancel_run\(|is_ghost_session_id' src/daemon/server/handlers.rs
+0
+[exit 1]
+
+$ awk '/^mod tests/,0' src/daemon/restart.rs | grep -cE 'cancel_run\(|is_ghost_session_id'
+0
+[exit 1]
+
+$ grep -c 'covered by the unit tests' tests/isolation.rs
+0
+[exit 1]
+
+$ grep -E '^test .*FAILED|^test result:' /tmp/claude-1000/s/772821253255/scratchpad/splice-red.log
+test daemon::restart::tests::cancel_running_cancels_ghost_runs_and_waits_for_their_guards ... FAILED
+test result: FAILED. 13 passed; 1 failed; 0 ignored; 0 measured; 3725 filtered out; finished in 0.01s
+[exit 0]
+
+$ grep -c '^test result: ok' /tmp/claude-1000/s/772821253255/scratchpad/t.log; grep -E 'FAILED|panicked' /tmp/claude-1000/s/772821253255/scratchpad/t.log | grep -vc run_once_does_not_restart_a_panicked_task
+16
+0
+[exit 1]
+
+$ find ~/.daemoneye/etc ~/.daemoneye/agents ~/.daemoneye/var/run -newer /tmp/claude-1000/s/772821253255/scratchpad/home-marker | wc -l; pgrep -af '^/home/matt/src/daemoneye/target' | wc -l
+0
+0
+[exit 0]
+```
+
+- Criteria 1–14 hold. Criterion 1 prints the two lines grep matches: the
+  long description and the options line.
+- Verdict: done.

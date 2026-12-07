@@ -149,7 +149,7 @@ Drafted on demand. The plan is design doc § 5.
 | 08c2 | config-ai-prompt ([phase-08c2-config-ai-prompt.md](phase-08c2-config-ai-prompt.md)) | done |
 | 08d | config-ai-secrets ([phase-08d-config-ai-secrets.md](phase-08d-config-ai-secrets.md)) | done |
 | 08e1 | daemon-restart ([phase-08e1-daemon-restart.md](phase-08e1-daemon-restart.md)) | done |
-| 08e2 | restart-preconditions ([phase-08e2-restart-preconditions.md](phase-08e2-restart-preconditions.md)) | in-progress |
+| 08e2 | restart-preconditions ([phase-08e2-restart-preconditions.md](phase-08e2-restart-preconditions.md)) | done |
 | 08f | restart-tool | planned |
 | 09 | config-docs-live | planned |
 

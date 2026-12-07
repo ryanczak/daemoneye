@@ -1296,8 +1296,10 @@ fn restart_refuses_on_a_config_with_errors() {
 
 /// `daemoneye restart --cancel-running` hands over to a successor when
 /// nothing is in flight: exit 0, prints `restarted: pid`, and the daemon
-/// is stopped afterwards. (An in-flight ghost run needs a model, so the
-/// flag's cancellation path is covered by the unit tests.)
+/// is stopped afterwards. An in-flight ghost run needs a model, so the
+/// cancellation itself is tested in-process against `check_in_flight`, the
+/// function `handle_restart` calls:
+/// `daemon::restart::tests::cancel_running_cancels_ghost_runs_and_waits_for_their_guards`.
 #[test]
 fn restart_with_cancel_running_hands_over_when_nothing_is_in_flight() {
     if !tmux_available() {

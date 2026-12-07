@@ -59,12 +59,7 @@ pub enum InFlightDecision {
 /// caller supplies the runs — one snapshot, so a run that started after it
 /// is never waited for.
 pub fn decide_in_flight(in_flight: &[InFlightRun], cancel_running: bool) -> InFlightDecision {
-    let (ghosts, _turns): (Vec<&InFlightRun>, Vec<&InFlightRun>) =
-        in_flight.iter().partition(|r| {
-            r.session
-                .as_deref()
-                .is_some_and(crate::daemon::is_ghost_session_id)
-        });
+    let ghosts: Vec<&InFlightRun> = in_flight.iter().filter(|r| is_ghost_run(r)).collect();
     if !ghosts.is_empty() && !cancel_running {
         return InFlightDecision::Refuse(format!(
             "restart refused: ghost runs in flight: {} — run \
@@ -75,16 +70,47 @@ pub fn decide_in_flight(in_flight: &[InFlightRun], cancel_running: bool) -> InFl
     if in_flight.is_empty() {
         return InFlightDecision::Go;
     }
-    if !ghosts.is_empty() {
-        for run in &ghosts {
-            log::info!(
-                "restart: cancelling ghost run {} ({}) before the handover",
-                run.run_id,
-                describe_session(run)
-            );
+    InFlightDecision::CancelAndWaitThenGo(in_flight.to_vec())
+}
+
+/// A ghost run is one whose session is a ghost session (`ghost-…`); every
+/// other run, a session-less one included, is a chat turn.
+fn is_ghost_run(run: &InFlightRun) -> bool {
+    run.session
+        .as_deref()
+        .is_some_and(crate::daemon::is_ghost_session_id)
+}
+
+/// The in-flight-run preconditions of a restart, end to end: snapshot
+/// `registry`, decide, cancel every ghost run with `CancelReason::UserStop`
+/// when the decision says so, then wait up to `bound` for the snapshot's
+/// runs to end. `Err` is the user-facing refusal; the daemon keeps running.
+/// `handle_restart` calls this with the daemon's registry and [`RUN_WAIT`].
+pub async fn check_in_flight(
+    registry: &crate::daemon::run::RunRegistry,
+    cancel_running: bool,
+    bound: Duration,
+) -> Result<(), String> {
+    match decide_in_flight(&registry.in_flight(), cancel_running) {
+        InFlightDecision::Go => Ok(()),
+        InFlightDecision::Refuse(reason) => Err(reason),
+        InFlightDecision::CancelAndWaitThenGo(waiting) => {
+            for run in waiting.iter().filter(|r| is_ghost_run(r)) {
+                log::info!(
+                    "restart: cancelling ghost run {} ({}) before the handover",
+                    run.run_id,
+                    describe_session(run)
+                );
+                registry.cancel_run(&run.run_id, crate::daemon::run::CancelReason::UserStop);
+            }
+            let still = wait_for_runs(registry, waiting, bound).await;
+            if still.is_empty() {
+                Ok(())
+            } else {
+                Err(still_running_message(&still))
+            }
         }
     }
-    InFlightDecision::CancelAndWaitThenGo(in_flight.to_vec())
 }
 
 /// `<run_id> (<session or "no session">)`, comma-joined, in the given order.
@@ -358,40 +384,48 @@ mod tests {
         let _home = HomeGuard::new();
         let runs = RunRegistry::default();
         let ghost = fresh_run_id();
-        let (_cancel_guard, signal, _active_guard) = {
-            let cancel = runs.register_run(&ghost);
-            let active = runs.register_active(&format!("ghost-{ghost}"), &ghost);
-            (cancel.0, cancel.1, active)
-        };
+        let (cancel_guard, mut signal) = runs.register_run(&ghost);
+        let active_guard = runs.register_active(&format!("ghost-{ghost}"), &ghost);
 
-        let in_flight = runs.in_flight();
-        match decide_in_flight(&in_flight, true) {
-            InFlightDecision::CancelAndWaitThenGo(waiting) => {
-                for run in waiting.iter().filter(|r| {
-                    r.session
-                        .as_deref()
-                        .is_some_and(crate::daemon::is_ghost_session_id)
-                }) {
-                    assert!(
-                        runs.cancel_run(&run.run_id, CancelReason::UserStop),
-                        "the ghost run must be cancelable"
-                    );
-                }
-                assert_eq!(
-                    signal.reason(),
-                    Some(CancelReason::UserStop),
-                    "the ghost run's signal must carry UserStop"
-                );
-                drop(_cancel_guard);
-                drop(_active_guard);
-                let still = wait_for_runs(&runs, waiting, Duration::from_secs(1)).await;
-                assert!(
-                    still.is_empty(),
-                    "once the guards drop, the wait must return empty"
-                );
-            }
-            other => panic!("expected CancelAndWaitThenGo, got {other:?}"),
-        }
+        // The ghost run ends the way a real one does: it sees the cancel,
+        // then drops its guards.
+        let run = tokio::spawn(async move {
+            let reason = signal.cancelled().await;
+            drop(cancel_guard);
+            drop(active_guard);
+            reason
+        });
+
+        let outcome = check_in_flight(&runs, true, Duration::from_secs(5)).await;
+        assert_eq!(outcome, Ok(()), "the cancelled ghost run ended, so go");
+        assert_eq!(
+            run.await.expect("the ghost run task"),
+            CancelReason::UserStop,
+            "the restart cancels the ghost run with UserStop"
+        );
+        assert!(runs.in_flight().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn check_in_flight_refuses_a_ghost_run_without_cancel_running() {
+        let _home = HomeGuard::new();
+        let runs = RunRegistry::default();
+        let ghost = fresh_run_id();
+        let (_cancel_guard, signal) = runs.register_run(&ghost);
+        let _active_guard = runs.register_active(&format!("ghost-{ghost}"), &ghost);
+
+        let reason = check_in_flight(&runs, false, Duration::from_secs(5))
+            .await
+            .expect_err("a ghost run in flight refuses");
+        assert!(
+            reason.contains(&ghost.to_string()),
+            "names the run: {reason}"
+        );
+        assert!(
+            reason.contains("--cancel-running"),
+            "names the flag: {reason}"
+        );
+        assert_eq!(signal.reason(), None, "a refusal cancels nothing");
     }
 
     #[tokio::test(start_paused = true)]
