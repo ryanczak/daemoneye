@@ -736,7 +736,7 @@ impl std::error::Error for RefusedBeforeWrite {}
 mod auth;
 // The glob brings in `run_sudo_command`, `index_command_output`, and, for the tests, `drive_connect`.
 use auth::*;
-pub(super) use auth::{ensure_connected, index_command_output};
+pub(super) use auth::{credential_round_trip, ensure_connected, index_command_output};
 // `auth` reaches this as `super::USER_PROMPT_TIMEOUT`, through this import.
 use super::USER_PROMPT_TIMEOUT;
 

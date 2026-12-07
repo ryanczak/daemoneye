@@ -616,7 +616,7 @@ you typed into it.
 
 ## AI tools
 
-The model has **51 tools**. The 31 **core** tools are sent with every request; the 20 **deferred** tools are omitted by default and pulled in on demand with a single `load_tools` call — a context-budget optimisation independent of the policy gates that restrict tools at execution time.
+The model has **52 tools**. The 31 **core** tools are sent with every request; the 21 **deferred** tools are omitted by default and pulled in on demand with a single `load_tools` call — a context-budget optimisation independent of the policy gates that restrict tools at execution time.
 
 Tools marked **⚠** require explicit user approval before they execute.
 
@@ -661,7 +661,7 @@ Tools marked **⚠** require explicit user approval before they execute.
 | Group | Tools |
 |---|---|
 | `agents` | `create_agent` **⚠**, `read_agent`, `list_agents`, `delete_agent` **⚠** |
-| `config` | `find_config_keys`, `explain_config_key`, `set_config` **⚠**, `unset_config` **⚠** |
+| `config` | `find_config_keys`, `explain_config_key`, `set_config` **⚠**, `set_config_secret` **⚠**, `unset_config` **⚠** |
 | `runbooks` | `read_runbook`, `list_runbooks` |
 | `kits` | `read_kit`, `list_kits` |
 | `scripts` | `read_script`, `list_scripts` |

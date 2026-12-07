@@ -44,6 +44,11 @@ pub static INVENTORY: &[InventoryEntry] = &[
         source: "config::prompts_dir()",
     },
     InventoryEntry {
+        path: "etc/secrets",
+        status: PathStatus::Current,
+        source: "config::secrets_dir() (written by set_config_secret)",
+    },
+    InventoryEntry {
         path: "etc/config.toml",
         status: PathStatus::Current,
         source: "config::seeds (seeded from assets/etc/config.toml)",
@@ -643,6 +648,7 @@ mod tests {
             crate::config::events_path,
             crate::config::events_dir,
             crate::config::prompts_dir,
+            crate::config::secrets_dir,
             crate::config::sessions_dir,
             crate::config::scripts_dir,
             crate::config::runbooks_dir,

@@ -90,6 +90,14 @@ pub fn config_schema_path() -> PathBuf {
     etc_dir().join("config.schema.json")
 }
 
+/// `~/.daemoneye/etc/secrets/` — secret values `set_config_secret` stores,
+/// one file per key (mode `0600`, the directory `0700`), each named by a
+/// `{ file = "~/.daemoneye/etc/secrets/<name>" }` reference in
+/// `config.toml`. Created on the first write.
+pub fn secrets_dir() -> PathBuf {
+    etc_dir().join("secrets")
+}
+
 /// `~/.daemoneye/etc/prompts/` — user prompt TOML files.
 pub fn prompts_dir() -> PathBuf {
     etc_dir().join("prompts")

@@ -436,8 +436,13 @@ context — by substring `query`, by turn range (epoch summaries in \
   workaround: `find_config_keys` the key, `explain_config_key` it, tell the \
   user what it does, then `set_config` it after they approve — and say \
   whether it applies on reload or waits for the next daemon start. Every \
-  change is asked, an invalid one is refused with the reason, and a secret \
-  is set as `{ env = "NAME" }`, never as its value.
+  change is asked, and an invalid one is refused with the reason.
+- A secret (an API key, a token, a webhook secret) is set with \
+  `set_config_secret(key)`: the user types the value into a hidden prompt, \
+  the daemon stores it under `etc/secrets/` and points the key at that file, \
+  and you see only the reference. Never ask the user to paste a secret into \
+  the chat. `set_config` with `{ env = "NAME" }` stays an option when the \
+  value is already in the daemon's environment.
 - `write_kit` / `delete_kit` (core) change a kit: sbx validates a write \
   first, so a refusal names sbx's reason; fix the kit.yaml and retry. Every \
   kit write is asked on its own. `daemoneye` is the daemon's own mixin and \

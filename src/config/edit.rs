@@ -90,6 +90,28 @@ pub fn plan_edit(
     current_text: &str,
     edit: &Edit,
 ) -> Result<EditPlan, EditError> {
+    plan_edit_allowing(path, current_text, edit, None)
+}
+
+/// [`plan_edit`] for a `{ file = PATH }` reference whose file is about to
+/// be written (`set_config_secret`): the one error that `PATH` cannot be
+/// read is not a refusal. The caller re-plans strictly once the file
+/// exists, before writing the config.
+pub fn plan_edit_with_pending_secret_file(
+    path: &std::path::Path,
+    current_text: &str,
+    edit: &Edit,
+    pending_file: &str,
+) -> Result<EditPlan, EditError> {
+    plan_edit_allowing(path, current_text, edit, Some(pending_file))
+}
+
+fn plan_edit_allowing(
+    path: &std::path::Path,
+    current_text: &str,
+    edit: &Edit,
+    pending_file: Option<&str>,
+) -> Result<EditPlan, EditError> {
     let (key, value) = match edit {
         Edit::Set { key, value } => (key, Some(value.as_str())),
         Edit::Unset { key } => (key, None),
@@ -116,6 +138,12 @@ pub fn plan_edit(
         .diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Error)
+        .filter(|d| {
+            pending_file.is_none_or(|file| {
+                !d.to_string()
+                    .contains(&format!("cannot read secret file `{file}`"))
+            })
+        })
         .cloned()
         .collect();
     if !errors.is_empty() {

@@ -1319,3 +1319,26 @@ fn read_text_capped_takes_exactly_the_cap() {
 fn reg() -> crate::shell::ShellRegistry {
     crate::shell::registry().clone()
 }
+
+/// M46 08d: every file under `etc/secrets/` is refused, directly and
+/// through a symlink, and the refusal never carries the content.
+#[tokio::test]
+async fn read_file_refuses_the_secrets_directory() {
+    let (_guard, dir) = crate::test_home();
+    let secrets = dir.path().join(".daemoneye/etc/secrets");
+    std::fs::create_dir_all(&secrets).unwrap();
+    let file = secrets.join("models.default.api_key");
+    std::fs::write(&file, "sk-stored-secret-08d").unwrap();
+    let link = dir.path().join("innocent.txt");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    for path in [&file, &link] {
+        let result = super::run_read_file(&reg(), path.to_str().unwrap(), None, None, None, None)
+            .await
+            .unwrap();
+        let ToolCallOutcome::Result(s) = result else {
+            panic!("expected a Result")
+        };
+        assert!(s.contains("etc/secrets/"), "{s}");
+        assert!(!s.contains("sk-stored-secret-08d"), "the refusal leaks");
+    }
+}

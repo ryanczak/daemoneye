@@ -513,3 +513,23 @@ fn a_secret_literal_in_an_inline_table_set_at_a_model_is_refused() {
         plan.candidate
     );
 }
+
+/// M46 08d: the pending-file allowance forgives only the named file's
+/// read error; any other missing secret file is still a refusal.
+#[test]
+fn a_pending_secret_file_is_allowed_and_only_that_one() {
+    let edit = |file: &str| Edit::Set {
+        key: "models.default.api_key".to_string(),
+        value: format!("{{ file = \"{file}\" }}"),
+    };
+    let pending = "/nonexistent-08d/secrets/models.default.api_key";
+    let path = Path::new("config.toml");
+    refused(plan(BASE, &edit(pending)));
+    let plan = super::plan_edit_with_pending_secret_file(path, BASE, &edit(pending), pending)
+        .expect("the pending file's own error is allowed");
+    assert!(plan.candidate.contains(pending), "{}", plan.candidate);
+    let other = "/nonexistent-08d/secrets/other";
+    let refusal = super::plan_edit_with_pending_secret_file(path, BASE, &edit(other), pending)
+        .expect_err("another missing file is still refused");
+    assert!(matches!(refusal, EditError::Refused(_)), "{refusal}");
+}

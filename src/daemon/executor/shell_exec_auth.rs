@@ -35,7 +35,7 @@ fn ssh_credential_prompt(kind: PromptKind) -> String {
 /// two cannot diverge on the wire shape, the timeout, the zeroizing or the
 /// attempt count. `id` is the prompt id the client echoes back; `prompt` is
 /// the human-facing wording.
-pub(super) async fn credential_round_trip<C>(
+pub(in crate::daemon::executor) async fn credential_round_trip<C>(
     id: &str,
     client: &mut C,
     prompt: String,

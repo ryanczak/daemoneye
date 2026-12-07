@@ -218,6 +218,9 @@ pub enum ConfigCall {
     SetConfig { key: String, value: String },
     /// Remove `key` through the edit core.
     UnsetConfig { key: String },
+    /// Ask the user for a secret's value (`CredentialPrompt`), store it in
+    /// `etc/secrets/`, and point `key` at that file.
+    SetConfigSecret { key: String },
 }
 
 /// The script, runbook and agent tools: `write_script`, `list_scripts`,
@@ -488,6 +491,7 @@ impl PendingCall {
             CallKind::Config(ConfigCall::ExplainConfigKey { .. }) => "explain_config_key",
             CallKind::Config(ConfigCall::SetConfig { .. }) => "set_config",
             CallKind::Config(ConfigCall::UnsetConfig { .. }) => "unset_config",
+            CallKind::Config(ConfigCall::SetConfigSecret { .. }) => "set_config_secret",
             CallKind::InvalidArgs { name, .. } => name,
         }
     }

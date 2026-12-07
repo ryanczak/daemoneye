@@ -210,3 +210,179 @@ async fn unset_removes_a_key_and_a_no_op_set_says_nothing_changed() {
             .contains("port = 9500")
     );
 }
+
+// ── M46 08d: set_config_secret ──
+
+const TYPED: &str = "sk-typed-into-the-hidden-prompt-08d";
+
+fn credential(id: &str, value: &str) -> Vec<u8> {
+    let line = serde_json::to_string(&Request::CredentialResponse {
+        id: id.to_string(),
+        credential: value.into(),
+    })
+    .expect("credential serialises");
+    format!("{line}\n").into_bytes()
+}
+
+fn secret(key: &str) -> ConfigCall {
+    ConfigCall::SetConfigSecret {
+        key: key.to_string(),
+    }
+}
+
+fn mode(path: &std::path::Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::metadata(path)
+        .expect("metadata")
+        .permissions()
+        .mode()
+        & 0o777
+}
+
+/// No frame, the result and no file on disk carries the typed value
+/// (asserted by absence, never printed).
+fn assert_value_absent(text: &str, frames: &[Response]) {
+    assert!(!text.contains(TYPED), "the result leaks the value");
+    let wire = serde_json::to_string(frames).expect("frames serialise");
+    assert!(!wire.contains(TYPED), "a frame leaks the value");
+}
+
+#[tokio::test]
+async fn set_config_secret_asks_the_edit_then_the_value_and_stores_it() {
+    let (_g, dir, path) = home_with_config();
+    let mut reply_lines = reply("c1", true);
+    reply_lines.extend(credential("c1", TYPED));
+    let (text, frames) = run(secret("models.default.api_key"), false, reply_lines).await;
+    assert_value_absent(&text, &frames);
+    assert_eq!(frames.len(), 2, "one edit panel, one credential prompt");
+    assert!(matches!(
+        frames[0],
+        Response::EditFilePrompt {
+            always_asked: true,
+            ..
+        }
+    ));
+    let Response::CredentialPrompt { prompt, .. } = &frames[1] else {
+        panic!("expected a CredentialPrompt second");
+    };
+    assert!(prompt.contains("models.default.api_key"), "{prompt}");
+    assert!(prompt.contains("never shown to the AI"), "{prompt}");
+    let secrets = dir.path().join(".daemoneye/etc/secrets");
+    let stored = secrets.join("models.default.api_key");
+    assert!(
+        std::fs::read(&stored).expect("secret file") == TYPED.as_bytes(),
+        "the file holds exactly the typed value"
+    );
+    assert_eq!(mode(&stored), 0o600);
+    assert_eq!(mode(&secrets), 0o700);
+    let file = std::fs::read_to_string(&path).expect("config");
+    assert!(
+        file.contains("file = \"~/.daemoneye/etc/secrets/models.default.api_key\""),
+        "{file}"
+    );
+    assert!(!file.contains(LITERAL), "the old literal is replaced");
+    assert!(
+        text.starts_with(
+            "Stored the secret for models.default.api_key in \
+             ~/.daemoneye/etc/secrets/models.default.api_key."
+        ),
+        "{text}"
+    );
+    assert!(text.contains("takes effect:"), "{text}");
+}
+
+#[tokio::test]
+async fn set_config_secret_refuses_a_key_that_is_no_secret_and_a_ghost() {
+    let (_g, dir, path) = home_with_config();
+    let before = std::fs::read(&path).expect("config");
+    let (text, frames) = run(secret("webhook.port"), false, Vec::new()).await;
+    assert!(frames.is_empty(), "{frames:?}");
+    assert_eq!(
+        text,
+        "Error: webhook.port is not a secret — use set_config."
+    );
+    let (text, frames) = run(secret("models.default.api_key"), true, Vec::new()).await;
+    assert!(frames.is_empty(), "{frames:?}");
+    assert!(text.contains("Ghost Shell cannot change"), "{text}");
+    assert_eq!(std::fs::read(&path).expect("config"), before);
+    assert!(!dir.path().join(".daemoneye/etc/secrets").exists());
+}
+
+#[tokio::test]
+async fn a_denied_secret_edit_asks_for_no_value_and_writes_nothing() {
+    let (_g, dir, path) = home_with_config();
+    let before = std::fs::read(&path).expect("config");
+    let (text, frames) = run(secret("models.default.api_key"), false, reply("c1", false)).await;
+    assert_eq!(frames.len(), 1, "only the edit panel: {frames:?}");
+    assert!(text.contains("denied"), "{text}");
+    assert_eq!(std::fs::read(&path).expect("config"), before);
+    assert!(!dir.path().join(".daemoneye/etc/secrets").exists());
+}
+
+#[tokio::test]
+async fn an_empty_value_cancels_and_writes_nothing() {
+    let (_g, dir, path) = home_with_config();
+    let before = std::fs::read(&path).expect("config");
+    let mut reply_lines = reply("c1", true);
+    reply_lines.extend(credential("c1", ""));
+    let (text, frames) = run(secret("models.default.api_key"), false, reply_lines).await;
+    assert_eq!(frames.len(), 2, "{frames:?}");
+    assert_eq!(text, "cancelled — nothing was written");
+    assert_eq!(std::fs::read(&path).expect("config"), before);
+    assert!(
+        !dir.path()
+            .join(".daemoneye/etc/secrets/models.default.api_key")
+            .exists()
+    );
+}
+
+#[tokio::test]
+async fn a_key_already_naming_its_file_rotates_without_an_edit_panel() {
+    let (_g, dir, path) = home_with_config();
+    let secrets = dir.path().join(".daemoneye/etc/secrets");
+    std::fs::create_dir_all(&secrets).unwrap();
+    std::fs::write(secrets.join("models.default.api_key"), "old-value").unwrap();
+    std::fs::write(
+        &path,
+        "[models.default]\nprovider = \"anthropic\"\nmodel = \"claude\"\n\
+         api_key = { file = \"~/.daemoneye/etc/secrets/models.default.api_key\" }\n",
+    )
+    .unwrap();
+    let before = std::fs::read(&path).expect("config");
+    let (text, frames) = run(
+        secret("models.default.api_key"),
+        false,
+        credential("c1", TYPED),
+    )
+    .await;
+    assert_value_absent(&text, &frames);
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert!(matches!(frames[0], Response::CredentialPrompt { .. }));
+    assert!(
+        std::fs::read(secrets.join("models.default.api_key")).unwrap() == TYPED.as_bytes(),
+        "the file holds the new value"
+    );
+    assert_eq!(std::fs::read(&path).expect("config"), before);
+}
+
+#[test]
+fn a_secret_file_name_never_leaves_the_directory() {
+    use super::secret::secret_file_name;
+    assert_eq!(
+        secret_file_name("mcp.servers.gh.http.headers.Authorization").as_deref(),
+        Some("mcp.servers.gh.http.headers.Authorization")
+    );
+    for key in [
+        "mcp.servers.gh.http.headers.\"../../x\"",
+        "mcp.servers.gh.http.headers.\"a/b\"",
+        "/etc/passwd",
+    ] {
+        let name = secret_file_name(key).expect("a name");
+        assert!(!name.contains('/'), "{name}");
+        let joined = std::path::Path::new("/s").join(&name);
+        assert_eq!(joined.parent(), Some(std::path::Path::new("/s")), "{name}");
+    }
+    assert_eq!(secret_file_name(""), None);
+    assert_eq!(secret_file_name(".."), None);
+    assert_eq!(secret_file_name("."), None);
+}

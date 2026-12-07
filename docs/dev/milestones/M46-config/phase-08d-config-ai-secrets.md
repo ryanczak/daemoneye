@@ -1,7 +1,7 @@
 # Phase 08d — config-ai-secrets: a secret set from chat never passes through the model
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-06
 **Depends on:** 08c2 (done)
 **Estimated diff:** about +600 lines
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-06 — drafted (todo).
+- 2026-12-06 — todo → in-progress (dispatched).
+- 2026-12-06 — in-progress → done (hard_fail: NoProgressStall after 71 turns with no source edit; architect takeover).
 
 ## Goal
 
@@ -243,3 +245,116 @@ You have up to 1200 turns; use them efficiently. Read the scoping
 hints first and widen only if you must, logging why.
 
 ## Update Log
+
+### Update — 2026-12-06 16:36 (started)
+
+Work on phase 08d has begun: status flipped to in-progress, README phase-table row updated.
+
+**Task breakdown:**
+
+1. Read the referenced code: `dispatch_config.rs` (change_config flow),
+   `credential_round_trip` in `shell_exec_auth.rs`,
+   `is_blocked_secret_path` in `file_ops/mod.rs`, `secret_paths()` in
+   `config/schema.rs`, `plan_edit` / `write_config_atomically`,
+   pending/wire/summary plumbing from 08c1.
+2. Plumbing: `ConfigCall::SetConfigSecret { key }` in
+   `src/ai/types/pending.rs` (and wire/summary), args parsing in
+   `src/ai/tools/args.rs`, dispatch arm in `src/ai/tools/dispatch.rs`,
+   so the crate builds.
+3. `secrets_dir()` in `src/config/load.rs` beside `config_dir()` /
+   `prompts_dir()`; the file-name sanitisation rule
+   (`[A-Za-z0-9._-]` else `_`, refuse empty/`.`/`..`), with unit tests;
+   add whatever `path_audit`/`lifecycle` gate asks for.
+4. Widen `credential_round_trip` visibility within `daemon::executor`
+   (or move it beside `await_edit_file_response`).
+5. The flow in `dispatch_config.rs` (or a new
+   `dispatch_config_secret.rs`): ghost refusal → secret-path check →
+   `plan_edit` → EditFilePrompt (masked, always_asked, takes_effect) if
+   diff non-empty → credential round trip → atomic secret write
+   (0600 file, 0700 dir) → `write_config_atomically` (removing a newly
+   written secret file on failure) → `config_secret_set` event →
+   result line. Rotation path skips the edit prompt.
+6. `read_file` block: refuse every path under
+   `~/.daemoneye/etc/secrets/` (resolved), naming the directory; test
+   in `read_tests.rs`.
+7. Tool defs, `APPROVAL_GATED_TOOLS`, `dispatch_tests.rs` pinned
+   numbers, `sre.toml` config paragraph, CLAUDE.md rows/counts
+   (`52 tools: 31 core + 21 deferred`), README row and prose numbers,
+   until `doc_truth` passes.
+8. DoD: fmt/build/clippy/test gates, acceptance criteria 1–7 with
+   evidence pasted here.
+
+### Update — 2026-12-06 (escalation)
+
+**Lever:** session takeover (assist 1 of 3). The run ended `hard_fail`
+(`NoProgressStall`, 60 consecutive read-only turns, 71 turns). It
+wrote only the task breakdown and the status flip. The architect
+implemented the phase directly.
+
+### Update — 2026-12-06 (review: takeover, done)
+
+- **`ConfigCall::SetConfigSecret { key }`** is plumbed like 08c1's
+  tools. `set_config_secret` is a Write tool in group `config` and in
+  `APPROVAL_GATED_TOOLS`.
+- **`src/daemon/executor/dispatch_config_secret.rs`** is a child of
+  `dispatch_config.rs`. `change_config` was split into shared helpers
+  (`read_current`, `plan_or_refusal`, `refusal_text`, `ask_edit`,
+  `applied_text`, `GHOST_REFUSAL`), which both flows use. The flow
+  runs in this order:
+  1. a ghost is refused;
+  2. a key that matches no `secret_paths()` pattern is refused;
+  3. `secret_file_name` maps every character outside `[A-Za-z0-9._-]`
+     to `_` and refuses an empty name, `.` or `..`;
+  4. the plan;
+  5. `ask_edit`, unless the diff is empty, which means a rotation;
+  6. `credential_round_trip`; a `GiveUp` or an empty value cancels;
+  7. the `0600` file in a `0700` directory, written atomically through
+     a temp file and a rename;
+  8. a **strict** re-plan, then `write_config_atomically`, removing a
+     newly written file on either failure;
+  9. the `config_secret_set` event (`session`, `key`);
+  10. `applied_text`.
+- **Deviation (logged): a pending-file allowance in the edit core.**
+  `Secret::from_file` reads the file when the config is checked, so a
+  plan of `{ file = "<not yet written>" }` is refused by its own
+  missing file. The spec's ordering (the panel before the value) cannot
+  check that plan. `config::edit::plan_edit_with_pending_secret_file`
+  forgives only the error `cannot read secret file \`<that path>\``.
+  Once the file exists, the flow re-plans strictly with `plan_edit`, so
+  no other error can pass. A new `edit_tests.rs` test pins that the
+  allowance covers only the named file.
+- **`read_file` refuses everything under `etc/secrets/`.** The check
+  runs on the resolved path, so a symlink is refused too, and the
+  refusal names the directory.
+- **Files outside the closed list:**
+  - `src/config/edit.rs` and `edit_tests.rs`, for the allowance above;
+  - `src/daemon/executor/shell_exec.rs`, which re-exports
+    `credential_round_trip`;
+  - `src/config/path_audit.rs`, where the inventory and the constructor
+    list gain `etc/secrets` / `secrets_dir`. The path-audit gate asked
+    for it because `sre.toml` names `etc/secrets/`.
+- **A flake, not a regression.** The first full `cargo test` failed
+  `tests/isolation.rs::daemon_webhook_returns_200`: the harness
+  released its ephemeral webhook port and something else bound it
+  first ("failed to bind the webhook listener"). The file then passed
+  3 runs in a row, and the full rerun was clean.
+- **Evidence:**
+  1. `cargo test --lib -- dispatch_config` gave
+     `test result: ok. 16 passed; 0 failed`: 6 new tests for the
+     approved flow, a non-secret key and a ghost, a denied edit, an
+     empty value, a rotation, and the file-name rule.
+  2. `cargo test --lib -- file_ops` gave
+     `test result: ok. 94 passed; 0 failed; 4 ignored`, including
+     `read_file_refuses_the_secrets_directory`.
+  3. `cargo test --test doc_truth` gave 14 passed, and
+     `cargo test --lib -- ai::tools` gave 61 passed.
+     `grep -c '52 tools: 31 core + 21 deferred' CLAUDE.md` printed `1`.
+  4. `grep -c set_config_secret assets/prompts/sre.toml` printed `1`.
+  5. The preservation diff-stat printed nothing.
+  6. The real-HOME `find -newer /tmp/de-08d-marker` printed nothing, and
+     `ls ~/.daemoneye/etc/secrets` gave "No such file or directory".
+  7. Gates:
+     - `cargo fmt --all -- --check` is clean;
+     - clippy with `-D warnings` is clean;
+     - `cargo test` exits 0, with 16 `test result: ok` and no `FAILED`;
+     - `pgrep` printed nothing.

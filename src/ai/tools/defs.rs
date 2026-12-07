@@ -38,6 +38,7 @@ pub static APPROVAL_GATED_TOOLS: &[&str] = &[
     "schedule_command",
     "send_input",
     "set_config",
+    "set_config_secret",
     "spawn_ghost_shell",
     "unset_config",
     "write_kit",
@@ -1467,6 +1468,26 @@ pub static TOOLS: &[ToolDef] = &[
                               (`sre`, `1h`).",
             },
         ],
+    },
+    ToolDef {
+        name: "set_config_secret",
+        deferred_group: Some("config"),
+        category: Category::Write,
+        description: "Set a secret config key (a model's api_key, webhook.secret, an MCP \
+                      server's bearer_token or header) without the value passing through you: \
+                      the user approves the config change as a diff, then types the value into \
+                      a hidden prompt. The daemon stores it in \
+                      ~/.daemoneye/etc/secrets/<key> (mode 0600) and sets the key to \
+                      `{ file = \"…\" }`; you see only that reference. Calling it again for \
+                      the same key replaces the value. A key that is not a secret is refused — \
+                      use set_config. Ghosts cannot call it.",
+        params: &[ParamDef {
+            name: "key",
+            ty: ParamTy::Str,
+            required: true,
+            description: "The secret's dotted key, e.g. `models.default.api_key` or \
+                          `webhook.secret`.",
+        }],
     },
     ToolDef {
         name: "unset_config",

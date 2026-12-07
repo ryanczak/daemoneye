@@ -42,6 +42,7 @@ impl PendingCall {
             CallKind::Config(ConfigCall::FindConfigKeys { query }) => query.clone(),
             CallKind::Config(ConfigCall::ExplainConfigKey { key })
             | CallKind::Config(ConfigCall::UnsetConfig { key })
+            | CallKind::Config(ConfigCall::SetConfigSecret { key })
             | CallKind::Config(ConfigCall::SetConfig { key, .. }) => key.clone(),
             CallKind::Artifact(ArtifactCall::ReadKit { name, .. }) => name.clone(),
             CallKind::Memory(MemoryCall::AddMemory { key, category, .. })

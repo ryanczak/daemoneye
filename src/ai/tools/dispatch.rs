@@ -81,6 +81,7 @@ pub fn dispatch_tool_event(
         "explain_config_key" => dispatch::<ExplainConfigKeyArgs>(id, args, ts),
         "set_config" => dispatch::<SetConfigArgs>(id, args, ts),
         "unset_config" => dispatch::<UnsetConfigArgs>(id, args, ts),
+        "set_config_secret" => dispatch::<SetConfigSecretArgs>(id, args, ts),
         "list_kits" => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),
             thought_signature: ts,

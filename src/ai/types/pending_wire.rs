@@ -71,7 +71,8 @@ impl PendingCall {
             CallKind::LoadTools { groups, .. } => json!({ "groups": groups }),
             CallKind::Config(ConfigCall::FindConfigKeys { query }) => json!({ "query": query }),
             CallKind::Config(ConfigCall::ExplainConfigKey { key })
-            | CallKind::Config(ConfigCall::UnsetConfig { key }) => json!({ "key": key }),
+            | CallKind::Config(ConfigCall::UnsetConfig { key })
+            | CallKind::Config(ConfigCall::SetConfigSecret { key }) => json!({ "key": key }),
             CallKind::Config(ConfigCall::SetConfig { key, value }) => {
                 json!({ "key": key, "value": value })
             }

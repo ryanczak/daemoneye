@@ -3,12 +3,16 @@
 //! `unset_config` change `config.toml` through the edit core — the
 //! candidate is checked before any prompt, the prompt is always asked with
 //! secrets masked, a ghost is refused, and the result carries the reload.
+//! `set_config_secret` (08d) is the same flow with the value asked through
+//! `CredentialPrompt` — see `dispatch_config_secret.rs`.
 //! A child module of `src/daemon/executor/mod.rs`.
 
 use super::ToolCallOutcome;
 use super::file_ops::await_edit_file_response;
 use crate::ai::ConfigCall;
-use crate::config::edit::{Edit, EditError, masked_text, plan_edit, write_config_atomically};
+use crate::config::edit::{
+    Edit, EditError, EditPlan, masked_text, plan_edit, write_config_atomically,
+};
 use crate::config::schema::ReloadClass;
 use crate::ipc::Response;
 
@@ -42,6 +46,9 @@ where
         ConfigCall::UnsetConfig { key } => {
             let edit = Edit::Unset { key: key.clone() };
             change_config(id, edit, key, is_ghost, session_id, client).await
+        }
+        ConfigCall::SetConfigSecret { key } => {
+            secret::set_config_secret(id, key, is_ghost, session_id, client).await
         }
     }
 }
@@ -127,6 +134,88 @@ pub(super) fn explain_config_key(key: &str) -> String {
     format!("{doc}\n\ncurrent value:\n{current}")
 }
 
+const GHOST_REFUSAL: &str =
+    "Error: a Ghost Shell cannot change the daemon's config (requires user approval).";
+
+/// `config.toml`'s path and text (missing reads as empty), or the error
+/// result.
+fn read_current() -> Result<(std::path::PathBuf, String), String> {
+    let path = crate::config::config_path();
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok((path, text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((path, String::new())),
+        Err(e) => Err(format!("Error: reading {}: {e}", path.display())),
+    }
+}
+
+/// The edit core's plan, or the refusal as the tool's result text.
+fn plan_or_refusal(path: &std::path::Path, current: &str, edit: &Edit) -> Result<EditPlan, String> {
+    plan_edit(path, current, edit).map_err(refusal_text)
+}
+
+/// An edit-core refusal as the tool's result text.
+fn refusal_text(e: EditError) -> String {
+    match e {
+        EditError::Invalid(reason) => format!("Error: {reason} — config.toml is unchanged."),
+        EditError::Refused(errors) => {
+            let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
+            format!("Error: {} — config.toml is unchanged.", lines.join("\n"))
+        }
+    }
+}
+
+/// The always-asked, masked panel for `plan`. `Some(outcome)` when the
+/// user denied it or redirected: the caller returns that.
+async fn ask_edit<C>(
+    id: &str,
+    path: &std::path::Path,
+    current: &str,
+    plan: &EditPlan,
+    client: &mut C,
+) -> anyhow::Result<Option<ToolCallOutcome>>
+where
+    C: super::client::ToolClient,
+{
+    client
+        .send(Response::EditFilePrompt {
+            id: id.to_string(),
+            path: path.display().to_string(),
+            operation: "edit".to_string(),
+            existing_content: Some(masked_text(current)),
+            new_content: Some(masked_text(&plan.candidate)),
+            dest_path: None,
+            sudo: false,
+            always_asked: true,
+            takes_effect: Some(
+                match plan.reload {
+                    ReloadClass::Live => "live",
+                    ReloadClass::Restart => "restart",
+                }
+                .to_string(),
+            ),
+        })
+        .await?;
+    Ok(await_edit_file_response(id, client).await?.err())
+}
+
+/// The result after a write: `head`, the `takes effect:` line, the plan's
+/// warnings, then the reload report.
+fn applied_text(head: &str, plan: &EditPlan) -> String {
+    let mut text = format!(
+        "{head}\ntakes effect: {}",
+        match plan.reload {
+            ReloadClass::Live => "live (on reload)",
+            ReloadClass::Restart => "restart (at the next daemon start)",
+        }
+    );
+    for warning in &plan.warnings {
+        text.push('\n');
+        text.push_str(&warning.to_string());
+    }
+    text.push_str(&format_edit_reload_report());
+    text
+}
+
 /// `set_config` / `unset_config`: refuse a ghost; plan through the edit
 /// core (a refusal or an empty diff returns with no prompt); ask, always,
 /// with secrets masked; write; reload.
@@ -143,61 +232,26 @@ where
 {
     let result = |text: String| Ok(ToolCallOutcome::Result(text));
     if is_ghost {
-        return result(
-            "Error: a Ghost Shell cannot change the daemon's config (requires user approval)."
-                .to_string(),
-        );
+        return result(GHOST_REFUSAL.to_string());
     }
     let (op, done) = match edit {
         Edit::Set { .. } => ("set", "Set"),
         Edit::Unset { .. } => ("unset", "Unset"),
     };
-    let path = crate::config::config_path();
-    let current = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return result(format!("Error: reading {}: {e}", path.display())),
+    let (path, current) = match read_current() {
+        Ok(read) => read,
+        Err(text) => return result(text),
     };
-    let plan = match plan_edit(&path, &current, &edit) {
+    let plan = match plan_or_refusal(&path, &current, &edit) {
         Ok(plan) => plan,
-        Err(EditError::Invalid(reason)) => {
-            return result(format!("Error: {reason} — config.toml is unchanged."));
-        }
-        Err(EditError::Refused(errors)) => {
-            let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
-            return result(format!(
-                "Error: {} — config.toml is unchanged.",
-                lines.join("\n")
-            ));
-        }
+        Err(text) => return result(text),
     };
     if plan.diff.is_empty() {
         return result("nothing changed".to_string());
     }
-
-    client
-        .send(Response::EditFilePrompt {
-            id: id.to_string(),
-            path: path.display().to_string(),
-            operation: "edit".to_string(),
-            existing_content: Some(masked_text(&current)),
-            new_content: Some(masked_text(&plan.candidate)),
-            dest_path: None,
-            sudo: false,
-            always_asked: true,
-            takes_effect: Some(
-                match plan.reload {
-                    ReloadClass::Live => "live",
-                    ReloadClass::Restart => "restart",
-                }
-                .to_string(),
-            ),
-        })
-        .await?;
-    if let Err(outcome) = await_edit_file_response(id, client).await? {
+    if let Some(outcome) = ask_edit(id, &path, &current, &plan, client).await? {
         return Ok(outcome);
     }
-
     if let Err(e) = write_config_atomically(&path, &current, &plan.candidate) {
         return result(format!("Error: {e:#} — config.toml is unchanged."));
     }
@@ -205,19 +259,7 @@ where
         "config_edit",
         serde_json::json!({ "session": session_id.unwrap_or("-"), "key": key, "op": op }),
     );
-    let mut text = format!(
-        "{done} {key}.\ntakes effect: {}",
-        match plan.reload {
-            ReloadClass::Live => "live (on reload)",
-            ReloadClass::Restart => "restart (at the next daemon start)",
-        }
-    );
-    for warning in &plan.warnings {
-        text.push('\n');
-        text.push_str(&warning.to_string());
-    }
-    text.push_str(&format_edit_reload_report());
-    result(text)
+    result(applied_text(&format!("{done} {key}."), &plan))
 }
 
 /// Run the phase-19 reload and render its outcome the way `daemoneye
@@ -240,6 +282,9 @@ pub(in crate::daemon::executor) fn format_edit_reload_report() -> String {
         ),
     }
 }
+
+#[path = "dispatch_config_secret.rs"]
+mod secret;
 
 #[cfg(test)]
 #[path = "dispatch_config_tests.rs"]

@@ -198,6 +198,17 @@ fn validate_read_file_request(path: &str, pattern: Option<&str>) -> Option<Strin
         );
     }
     let candidate = super::resolve_path_for_guard(path);
+    if super::guard_roots()
+        .iter()
+        .any(|root| candidate.starts_with(root.join("etc").join("secrets")))
+    {
+        return Some(
+            "Error: read_file cannot access ~/.daemoneye/etc/secrets/ — it holds the secret \
+             values set_config_secret stores, which are never shown to the AI. config.toml \
+             names each one by its file reference."
+                .to_string(),
+        );
+    }
     let blocked = super::guard_roots()
         .into_iter()
         .flat_map(|root| [root.join("etc").join("prompts").join("sre.toml")]);
