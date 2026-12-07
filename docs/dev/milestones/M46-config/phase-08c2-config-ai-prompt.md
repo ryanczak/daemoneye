@@ -1,7 +1,7 @@
 # Phase 08c2 — config-ai-prompt: one way in, the panel's reload class, and the prompt
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-06
 **Depends on:** 08c1 (done)
 **Estimated diff:** about +350 / −600 lines
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-06 — drafted (todo).
+- 2026-12-07 — reviewed and approved first try (done).
 
 ## Goal
 
@@ -483,3 +484,45 @@ kill: (-4168745): No such process
 **Commit:** 4572f094af2f19aa83f66ff83d116b2fb2fb1cd2
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-07
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none. `src/cli/program_status_emit_tests.rs`,
+  `ipc_tests.rs`, `ops_copy.rs`, `ops_delete.rs` and `kit_writes.rs` are
+  `EditFilePrompt` constructors, which the closed list admits.
+- **Reviewer re-run:** `cargo fmt --all -- --check`, `cargo build` and
+  `cargo clippy --all-targets --all-features -- -D warnings` are clean.
+  `cargo test` exits 0 with 16 `test result: ok` lines and no `FAILED`.
+  The real-HOME `find -newer` printed nothing, and so did `pgrep` after
+  the tests. Criteria 1 and 3–10 were re-run and hold:
+  - `dispatch_config` 10 passed;
+  - `file_ops` 93 passed, with the five refusal tests;
+  - `config::reference::` 5 passed;
+  - `doc_truth` 14 passed;
+  - the greps print nothing / `1` / `2`;
+  - `PROTOCOL_VERSION`, `Cargo.*`, the allowlists and `main.rs` are
+    untouched.
+- **Deleted tests checked:** the masked-placeholder, unparseable-result
+  and refusal-names-every-error tests were `edit_file`-on-config
+  subjects, now moot because the refusal precedes any operation.
+  Masking and always-asked are still pinned by
+  `an_approved_set_prompts_once_always_asked_then_writes`. The
+  reload-report test only exercised `format_reload` plus an inline copy
+  of the error string; `format_reload` stays covered in
+  `cli/commands/reload.rs`. Both `edit_file_still_refuses_other_daemoneye_paths`
+  and the ordinary-edit-not-masked test were kept.
+- **Calibration:**
+  - Criterion 2's filter `cargo test --lib -- stream_prompts` matches
+    **no** test (0 run). `stream.rs` mounts `stream_prompts.rs` as
+    `stream::prompts` via `#[path]`. The four `takes_effect_tests` exist
+    and pass under `-- takes_effect`. This is a drafting defect: pick
+    filters from the module path, not the file name, and run them at
+    drafting. The executor swapped the filter without logging the
+    deviation.
+  - The refusal tests' "sends no frame" goes through `NoClient`, which
+    discards frames. It holds only because the outcome must equal the
+    validator's early-return text exactly. A frame-capturing client
+    would pin it directly.

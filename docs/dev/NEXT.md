@@ -10,10 +10,7 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 08c2, config-ai-prompt
-([`phase-08c2-config-ai-prompt.md`](milestones/M46-config/phase-08c2-config-ai-prompt.md)),
-todo: `edit_file` loses its config.toml exception, the approval panel
-shows the reload class, and `sre.toml` teaches find → explain → set.
+**Active phase:** 08d, config-ai-secrets, not yet drafted.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -21,6 +18,7 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+Phase 08c2, config-ai-prompt, is done (approved first try): `edit_file` refuses config.toml naming `set_config`, the panel shows the reload class, and `sre.toml` teaches find → explain → set.
 Phase 08c1, config-ai-tools, is done (hard_fail on a read-only stall,
 architect takeover): the deferred `config` group — `find_config_keys`,
 `explain_config_key`, and the always-asked, ghost-refused `set_config` /
