@@ -267,6 +267,12 @@ pub async fn run_status() -> Result<()> {
             let liveness = daemon_liveness().await;
             let pid = read_pid(&default_pid_path());
             eprintln!("{}", c_err(&liveness_line(liveness, pid)));
+            // A restart whose successor never came up leaves its reason
+            // here; the record exists only while no daemon runs (every
+            // start clears it before binding).
+            if let Some(line) = crate::daemon::restart::failure_record_line() {
+                eprintln!("{}", c_err(&line));
+            }
             std::process::exit(1);
         }
         Ok(stream) => {

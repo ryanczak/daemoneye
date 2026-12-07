@@ -10,11 +10,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 08e1, daemon-restart
-([`phase-08e1-daemon-restart.md`](milestones/M46-config/phase-08e1-daemon-restart.md)),
-todo: `Request::Restart` (fail closed on a config Error), the detached
-`daemon --successor` waiting for the flock, `daemoneye restart`. 08e is
-split: the in-flight preconditions are 08e2.
+**Active phase:** 08e2, restart-preconditions (being drafted): a
+restart waits for, or with `--cancel-running` cancels, in-flight ghost
+runs and chat turns, with a bounded wait.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -22,6 +20,11 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+Phase 08e1, daemon-restart, is done (bounced once, architect takeover of
+the bounce): `daemoneye restart` / `Request::Restart` fail closed on a
+config Error, a detached `daemon --successor` waits up to 60 s for the
+flock, a failed successor's reason shows in `status`; the instance lock
+is held until process exit so the old webhook port is free first.
 Phase 08d, config-ai-secrets, is done (hard_fail on a read-only stall,
 architect takeover): `set_config_secret` — the value through
 `CredentialPrompt` into `etc/secrets/<key>` (0600), the key pointed at

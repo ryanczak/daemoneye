@@ -81,7 +81,13 @@ where
                 return Ok(());
             }
             log::info!("restart: handing over from PID {pid} to the successor");
-            send_response_split(tx, Response::Restarting { pid }).await?;
+            // The successor is running and waits for this daemon's lock, so
+            // the shutdown below must happen even when the client has hung
+            // up: a failed reply is logged and returned after the signal.
+            let replied = send_response_split(tx, Response::Restarting { pid }).await;
+            if let Err(e) = &replied {
+                log::warn!("restart: the Restarting reply did not reach the client: {e:#}");
+            }
             log_event(
                 "daemon_restart",
                 serde_json::json!({ "pid": pid, "reason": "restart request" }),
@@ -92,6 +98,7 @@ where
             unsafe {
                 libc::kill(libc::getpid(), libc::SIGTERM);
             }
+            replied?;
         }
     }
     Ok(())

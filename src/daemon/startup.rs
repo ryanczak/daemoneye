@@ -22,7 +22,6 @@ use tasks::{
     spawn_session_counters_task, spawn_webhook_task,
 };
 
-/// How long the successor waits for the old daemon's instance `flock`: the
 /// The startup host warnings (M37 phase-06): each entry whose `ssh` names the
 /// daemon's own machine — that entry's `host:` is refused by the host gate.
 /// The other host and MCP problems are in the startup config report.
@@ -398,7 +397,7 @@ pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
     let started_at = std::time::Instant::now();
     init_logging_and_stdio(&log_file)?;
 
-    let _instance = match instance::InstanceLock::acquire(&crate::config::default_pid_path()) {
+    let instance = match instance::InstanceLock::acquire(&crate::config::default_pid_path()) {
         Ok(lock) => lock,
         Err(e) => {
             log::error!("{e}");
@@ -419,12 +418,10 @@ pub async fn run_daemon(log_file: Option<PathBuf>) -> Result<()> {
             .unwrap_or_else(|| "<stdout>".to_string()),
     );
 
-    run_daemon_after_lock(started_at, log_file).await
+    let result = run_daemon_after_lock(started_at, log_file).await;
+    instance.hold_until_exit();
+    result
 }
-
-/// How long the successor waits for the old daemon's instance `flock`: the
-/// old daemon's shutdown includes the MCP supervisor's 15 s stop.
-pub const SUCCESSOR_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The start path for a restart's successor (M46 08e1): wait, with a bound,
 /// for the old daemon's instance `flock`, record any start failure where
@@ -433,15 +430,15 @@ pub async fn run_successor_daemon(log_file: Option<PathBuf>) -> Result<()> {
     let started_at = std::time::Instant::now();
     init_logging_and_stdio(&log_file)?;
 
-    let _instance = match instance::InstanceLock::acquire_waiting(
+    let instance = match instance::InstanceLock::acquire_waiting(
         &crate::config::default_pid_path(),
-        SUCCESSOR_LOCK_WAIT,
+        crate::daemon::restart::SUCCESSOR_LOCK_WAIT,
     ) {
         Ok(lock) => lock,
         Err(e) => {
             let reason = format!(
                 "the instance lock stayed held for {}s: {e}",
-                SUCCESSOR_LOCK_WAIT.as_secs()
+                crate::daemon::restart::SUCCESSOR_LOCK_WAIT.as_secs()
             );
             log::error!("{reason}");
             crate::daemon::restart::record_failure(&reason);
@@ -463,6 +460,7 @@ pub async fn run_successor_daemon(log_file: Option<PathBuf>) -> Result<()> {
     );
 
     let result = run_daemon_after_lock(started_at, log_file).await;
+    instance.hold_until_exit();
     if let Err(e) = &result {
         // The socket was never bound, so no one cleared the record: write
         // why, where `daemoneye status` shows it.

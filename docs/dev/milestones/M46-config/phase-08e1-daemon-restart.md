@@ -1,7 +1,7 @@
 # Phase 08e1 — daemon-restart: `daemoneye restart` and the successor handover
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress (bounced on bugs/bug-08e1-1.md)
+**Status:** done
 **Drafted:** 2026-12-06
 **Depends on:** 08d (done)
 **Estimated diff:** about +550 lines
@@ -11,6 +11,7 @@
 
 - 2026-12-06 — drafted (todo).
 - 2026-12-06 — review → in-progress: bounced on bugs/bug-08e1-1.md (major).
+- 2026-12-06 — in-progress → done: architect takeover of bug-08e1-1.
 
 ## Goal
 
@@ -533,3 +534,96 @@ kill: (-151102): No such process
     criteria 1/2 `test result:` lines in the evidence were cut off.
 - Criteria 7–13 were added to Acceptance criteria. Each was run against
   `c4f6f0cf` and fails.
+
+### Update — 2026-12-06 (escalation)
+
+- **Lever:** session takeover. The bounce was seven small, fully specified
+  items in five files; a GLM bounce re-dispatch has repeatedly stalled
+  on read-only exploration, so the architect fixed them directly.
+- **Added beyond the bug (logged):** the old daemon's webhook listener
+  lives in a task that closes only when the tokio runtime drops, after
+  `run_daemon` returns and dropped the instance lock. A successor taking
+  the lock in that window would fail its eager, fatal webhook bind with
+  `EADDRINUSE`, leaving no daemon. `InstanceLock::hold_until_exit`
+  (`std::mem::forget`, the kernel releases the flock at process exit)
+  now ends both `run_daemon` and `run_successor_daemon`, so the lock
+  outlives every socket the runtime still owns. This was the reviewer's
+  "unproven risk", confirmed by reading `spawn_webhook_task`.
+- **Fixes, by bug item:**
+  1. `run_status`'s no-daemon branch prints `last restart failed: <reason>`
+     after the liveness line; the dead line in the running-daemon RUNTIME
+     section is removed. New isolation test
+     `status_shows_a_failed_restart_with_no_daemon`: green with the fix,
+     red with the branch spliced out (`FAILED. 0 passed; 1 failed`,
+     stderr `Daemon is not running.` only).
+  2. `InstanceLock::locked` returns `Result<Self, AcquireError>`; each
+     stamping step maps to `AcquireError::Io`.
+  3. One `SUCCESSOR_LOCK_WAIT`, in `daemon::restart`; the successor reads it.
+  4. The orphaned doc line above `warn_host_problems` is gone.
+  5. `answering_pid` sends `Request::Status` and takes
+     `DaemonStatusReport.pid`; the CLI no longer reads the PID file.
+  6. `handle_restart` keeps the reply's result, logs a failed write,
+     sends SIGTERM, then returns the error.
+  7. The evidence below is captured to a file and pasted unedited.
+
+### Review — 2026-12-06 (review: takeover, done)
+
+Captured evidence (criteria 7–11, 1–3, and 5–6; the full-suite lines read
+the `cargo test` log of the same tree; a `grep -c` printing `0` exits 1):
+
+```
+$ T=$(mktemp -d); mkdir -p $T/.daemoneye/var/run; echo "1796500000 lock held" > $T/.daemoneye/var/run/restart-failed; HOME=$T target/debug/daemoneye status 2>&1 | grep -c "last restart failed: lock held"; rm -rf $T
+1
+[exit 0]
+
+$ awk '/^#\[cfg\(test\)\]/{exit} {print}' src/instance.rs | grep -nE '\.(expect|unwrap)\(' | wc -l
+0
+[exit 0]
+
+$ grep -rh 'pub const SUCCESSOR_LOCK_WAIT' src | wc -l
+1
+[exit 0]
+
+$ awk '/^\/\/\/ The startup host warnings/{print prev} {prev=$0}' src/daemon/startup.rs | grep -c '^///'
+0
+[exit 1]
+
+$ grep -nE 'read_pid|default_pid_path' src/cli/commands/restart.rs | wc -l
+0
+[exit 0]
+
+$ cargo test --test isolation -- restart status_shows 2>&1 | grep -E '^test |test result:'
+test status_shows_a_failed_restart_with_no_daemon ... ok
+test restart_refuses_on_a_config_with_errors ... ok
+test restart_hands_over_to_a_new_daemon ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 1.27s
+[exit 0]
+
+$ cargo test --lib -- instance 2>&1 | grep 'test result:'
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 3717 filtered out; finished in 0.30s
+[exit 0]
+
+$ cargo test --lib -- daemon::restart 2>&1 | grep 'test result:'
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 3721 filtered out; finished in 0.00s
+[exit 0]
+
+$ grep -c '^test result: ok' /tmp/claude-1000/s/772821253255/scratchpad/t.log; grep -E 'FAILED|panicked' /tmp/claude-1000/s/772821253255/scratchpad/t.log | grep -vc run_once_does_not_restart_a_panicked_task
+16
+0
+[exit 1]
+
+$ find ~/.daemoneye/etc ~/.daemoneye/agents ~/.daemoneye/var/run -newer /tmp/claude-1000/s/772821253255/scratchpad/home-marker | wc -l; pgrep -af '^/home/matt/src/daemoneye/target' | wc -l
+0
+0
+[exit 0]
+```
+
+- Gates on the final tree: `cargo fmt --all -- --check` exit 0;
+  `cargo clippy --all-targets --all-features -- -D warnings` exit 0;
+  `cargo test` exit 0, 16 `test result: ok` lines, no `FAILED`, no
+  `panicked` outside the test name `run_once_does_not_restart_a_panicked_task`.
+- Criterion 12 (read): after a successful `spawn_successor`,
+  `handle_restart` signals itself whether or not the `Restarting` write
+  succeeded.
+- Criterion 4: no `PROTOCOL_VERSION`, `Cargo.*` or allowlist change.
+- Verdict: done.

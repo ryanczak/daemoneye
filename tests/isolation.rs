@@ -1217,6 +1217,29 @@ fn restart_hands_over_to_a_new_daemon() {
     );
 }
 
+/// A restart whose successor failed leaves `var/run/restart-failed`, and no
+/// daemon runs: `daemoneye status` names the recorded reason after the
+/// not-running line.
+#[test]
+fn status_shows_a_failed_restart_with_no_daemon() {
+    let env = IsolatedEnv::new();
+    let run_dir = env.root().join(".daemoneye/var/run");
+    std::fs::create_dir_all(&run_dir).expect("create var/run");
+    std::fs::write(run_dir.join("restart-failed"), "1796500000 lock held\n")
+        .expect("write the failure record");
+
+    let out = env
+        .daemoneye(&["status"])
+        .output()
+        .expect("run daemoneye status");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "no daemon runs: {stderr}");
+    assert!(
+        stderr.contains("last restart failed: lock held"),
+        "status names the failed restart: {stderr}"
+    );
+}
+
 /// A config file with an `Error` refuses the restart: the CLI exits 1
 /// printing `restart refused`, and the original pid still answers.
 #[test]

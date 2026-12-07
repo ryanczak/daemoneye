@@ -64,7 +64,7 @@ impl InstanceLock {
         let file = open_lock_file(path)?;
 
         match file.try_lock() {
-            Ok(()) => Ok(Self::locked(file, path)),
+            Ok(()) => Self::locked(file, path),
             Err(std::fs::TryLockError::WouldBlock) => {
                 let pid = read_pid_from_file(&file);
                 Err(AcquireError::Held { pid })
@@ -97,17 +97,29 @@ impl InstanceLock {
         }
     }
 
-    /// Stamp the PID payload into an already-locked file and wrap it.
-    fn locked(mut file: File, pid_path: &Path) -> Self {
+    /// Stamp the PID payload into an already-locked file and wrap it. A
+    /// failure to stamp it is an [`AcquireError::Io`].
+    fn locked(mut file: File, pid_path: &Path) -> Result<Self, AcquireError> {
         use std::io::{Seek, Write};
-        file.set_len(0).expect("truncate the locked PID file");
-        file.rewind().expect("rewind the locked PID file");
-        writeln!(&mut file, "{}", std::process::id()).expect("write the PID file");
-        file.flush().expect("flush the PID file");
-        InstanceLock {
+        file.set_len(0).map_err(AcquireError::Io)?;
+        file.rewind().map_err(AcquireError::Io)?;
+        writeln!(&mut file, "{}", std::process::id()).map_err(AcquireError::Io)?;
+        file.flush().map_err(AcquireError::Io)?;
+        Ok(InstanceLock {
             _guard: file,
             pid_path: pid_path.to_path_buf(),
-        }
+        })
+    }
+
+    /// Keep the lock until the process exits, when the kernel releases it.
+    ///
+    /// A daemon's webhook listener and other sockets live in tasks that close
+    /// only when the tokio runtime drops, after `run_daemon` returns. Dropping
+    /// the lock at the end of `run_daemon` would let a restart's successor take
+    /// it while the old webhook port is still bound, and fail its eager,
+    /// fatal webhook bind with `EADDRINUSE`.
+    pub fn hold_until_exit(self) {
+        std::mem::forget(self);
     }
 
     /// Path to the PID / lock file.

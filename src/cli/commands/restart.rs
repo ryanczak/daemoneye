@@ -13,16 +13,16 @@ use super::ipc_client::{connect, recv, send_request};
 const WAIT: Duration = Duration::from_secs(75);
 const POLL: Duration = Duration::from_millis(250);
 
-/// The pid a fresh daemon connection reports, or `None` when nothing answers.
+/// The pid the answering daemon reports in its `Status` reply, or `None`
+/// when nothing answers. The PID file is never read: its payload is
+/// diagnostic only.
 async fn answering_pid() -> Option<u32> {
     let stream = connect().await.ok()?;
     let (rx, mut tx) = stream.into_split();
     let mut rx = tokio::io::BufReader::new(rx);
-    send_request(&mut tx, Request::Ping).await.ok()?;
+    send_request(&mut tx, Request::Status).await.ok()?;
     match recv(&mut rx).await {
-        Ok(Response::Ok) => Some(crate::daemon::instance::read_pid(
-            &crate::config::default_pid_path(),
-        )?),
+        Ok(Response::DaemonStatus(report)) => Some(report.pid),
         _ => None,
     }
 }
