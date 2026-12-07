@@ -1,7 +1,7 @@
 # Phase 08e2 — restart-preconditions: in-flight ghost runs and chat turns
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-06
 **Depends on:** 08e1 (done)
 **Estimated diff:** about +350 lines
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-06 — drafted (todo).
+- 2026-12-06 — review → in-progress: bounced on bugs/bug-08e2-1.md (major).
 
 ## Goal
 
@@ -145,7 +146,9 @@ any other file):
 ## Acceptance criteria
 
 1. `target/debug/daemoneye restart --help 2>&1 | grep -c -- '--cancel-running'`
-   prints `1` (today: `0`).
+   prints `2` (today: `0`): the long description and the options line,
+   which reads `cancel in-flight ghost runs first`. (Re-pinned at
+   review: the draft's `1` was the architect's miscount.)
 2. `cargo test --lib -- daemon::run` passes, including a test of
    `in_flight()`. That test registers a chat run with a session, a
    chat run without one, and a ghost run on its own registry. It sees
@@ -183,6 +186,31 @@ any other file):
 9. **Mechanical evidence.** Every command above is run with its output
    redirected to a file, and the file is pasted into the Update Log
    unedited (whole `test result:` lines).
+
+Added at review (bug-08e2-1). Each one was run against `109a293c` and
+fails:
+
+10. `grep -cE 'cancel_run\(|is_ghost_session_id' src/daemon/server/handlers.rs`
+    prints `0` (today: `2`). `handle_restart` does not carry its own
+    copy of the ghost predicate or of the cancel.
+11. `awk '/^mod tests/,0' src/daemon/restart.rs | grep -cE 'cancel_run\(|is_ghost_session_id'`
+    prints `0` (today: `2`). The `--cancel-running` test reaches the
+    cancel through the production function that `handle_restart` calls,
+    and asserts `CancelReason::UserStop` on each ghost run's signal.
+12. **Splice red:** with the production
+    `cancel_run(…, CancelReason::UserStop)` call commented out,
+    `cargo test --lib -- daemon::restart` fails and names the cancel
+    test (today: it passes, 13 of 13). The file is then restored. The
+    captured red output goes in the Update Log.
+13. `grep -c 'covered by the unit tests' tests/isolation.rs` prints `0`,
+    or the sentence names the unit test that covers the path (today:
+    `1`, and the claim is false).
+14. A new `### Update — <date> (end-to-end verification)` entry pastes
+    criteria 1–13 from captured files. The criterion-1 fence shows
+    exactly the two lines grep prints: the long-description line and
+    the options line. No fence has `→` or a parenthesised prose
+    stand-in where output should be. Today's criterion-1 fence shows an
+    `Options:` line that grep cannot print.
 
 ## Test plan
 
@@ -496,3 +524,51 @@ kill: (-237134): No such process
 **Commit:** a0237d6814e3d102b89038db95574fa8393a3f8c
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-06 (bounced)
+
+- **Verdict:** bounced, with one bug: `bugs/bug-08e2-1.md` (major).
+- **Gates (reviewer re-run):**
+  - `cargo fmt --all -- --check`: exit 0.
+  - `cargo build`: exit 0.
+  - `cargo clippy --all-targets --all-features -- -D warnings`: exit 0.
+  - `cargo test`: exit 0. 3904 passed, 0 failed, 15 ignored across 16
+    `test result:` lines. No `FAILED`. The only `panicked` is in a test
+    name.
+  - The four isolation restart tests ran and were not skipped.
+  - `cargo test --test hygiene`: 16 passed.
+  - The real-HOME `find -newer` check printed nothing.
+  - `pgrep -af '^/home/matt/src/daemoneye/target'` printed nothing.
+  - The diffs of the allowlists, `Cargo.*` and `PROTOCOL_VERSION` since
+    `88fabb0a` are empty.
+- **What holds:**
+  - The ghost/chat split uses `is_ghost_session_id`, and a run with no
+    session counts as a chat turn.
+  - The wait polls only the run ids from the snapshot, so a later run is
+    never waited for. It holds no lock across the wait: `in_flight()`
+    takes `cancels` and `active` one at a time, and each connection is
+    its own spawned task.
+  - Every refusal returns `Response::Error` and the daemon keeps
+    running.
+  - The 08e1 guarantees still hold: SIGTERM is sent after a successful
+    spawn even when the reply write fails, the CLI does not read the
+    PID file, and the lock is untouched.
+  - Every unit test uses its own `RunRegistry::default()`, and the
+    timed tests use paused time.
+  - Splice check: disabling the ghost refusal turns
+    `a_ghost_run_without_cancel_running_refuses_naming_the_run` red. The
+    file was restored and `git diff` on it is empty.
+  - The executor's files in `/tmp/de-08e2-evidence/` are genuine.
+  - Criterion 1 is judged on intent: the flag exists and `--help`
+    describes it. It was re-pinned to `2`.
+- **Why it bounced:**
+  - The production cancel step has no test. I commented out the
+    `cancel_run` in `handle_restart`, and `daemon::restart` (13/13) and
+    isolation `restart` (4/4) stayed green. The `--cancel-running` unit
+    test re-implements the handler's ghost filter and `cancel_run`
+    itself. That fails STANDARDS §1, "every new test calls the function
+    production calls".
+  - The criterion-1 evidence fence was retyped, and it shows an
+    `Options:` line that grep cannot print. Criteria 7 and 8 are prose.
+- Criteria 10–14 were added. Each was run against `109a293c` and fails.
+
