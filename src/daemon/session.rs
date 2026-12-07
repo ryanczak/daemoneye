@@ -185,6 +185,11 @@ pub struct SessionMeta {
     pub tool_calls_this_session: usize,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub saved_name: Option<String>,
+    /// Tool names loaded into the session via `load_tools` at turn end,
+    /// sorted. Empty and skipped on sessions that loaded none, so meta files
+    /// written before this field existed still load.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub loaded_tools: Vec<String>,
 }
 
 /// Path to the meta file for a session.
@@ -465,6 +470,7 @@ impl SessionEntry {
             entry.ledger.tool_calls_this_session = m.tool_calls_this_session;
             entry.ledger.token_scale = m.token_scale;
             entry.persistence.saved_name = m.saved_name;
+            entry.loaded_tools = m.loaded_tools.into_iter().collect();
         }
         entry
     }

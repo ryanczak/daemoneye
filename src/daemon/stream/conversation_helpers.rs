@@ -215,6 +215,11 @@ fn persist_final_turn_history(ctx: &ConversationLoopCtx<'_>, id: &str, usage: &T
                     token_scale: entry.ledger.token_scale,
                     tool_calls_this_session: entry.ledger.tool_calls_this_session,
                     saved_name: entry.persistence.saved_name.clone(),
+                    loaded_tools: {
+                        let mut tools: Vec<String> = entry.loaded_tools.iter().cloned().collect();
+                        tools.sort();
+                        tools
+                    },
                 })
         });
         if let Some(meta) = meta {

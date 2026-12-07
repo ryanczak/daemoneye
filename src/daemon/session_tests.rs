@@ -364,6 +364,7 @@ fn meta_roundtrip() {
         token_scale: 1.8,
         tool_calls_this_session: 3,
         saved_name: Some("my-session".to_string()),
+        loaded_tools: Vec::new(),
     };
     write_session_meta(id, &meta);
 
@@ -410,6 +411,7 @@ fn entry_recreation_seeds_from_meta() {
         token_scale: 2.0,
         tool_calls_this_session: 10,
         saved_name: Some("seeded".to_string()),
+        loaded_tools: Vec::new(),
     };
     write_session_meta(id, &meta);
 
@@ -430,6 +432,102 @@ fn entry_recreation_seeds_from_meta() {
     assert_eq!(entry.persistence.saved_name, Some("seeded".to_string()));
     assert!(!entry.history.compaction_in_flight);
     assert!(entry.history.pending_compaction_notice.is_none());
+}
+
+#[test]
+fn loaded_tools_survive_a_meta_round_trip() {
+    let _lock = crate::test_home_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    unsafe { std::env::set_var("HOME", tmp.path()) };
+    crate::config::Config::ensure_dirs().ok();
+
+    let id = "meta-loaded-tools";
+    let meta = SessionMeta {
+        started_at: chrono::Utc::now(),
+        turn_count: 2,
+        last_prompt_tokens: 50,
+        token_scale: 1.5,
+        tool_calls_this_session: 1,
+        saved_name: None,
+        loaded_tools: vec![
+            "find_config_keys".to_string(),
+            "mcp__rexy__executor_health".to_string(),
+            "set_config".to_string(),
+        ],
+    };
+    write_session_meta(id, &meta);
+
+    let entry = SessionEntry::from_disk(id);
+    let mut expected: Vec<String> = entry.loaded_tools.iter().cloned().collect();
+    expected.sort();
+    assert_eq!(
+        expected,
+        vec![
+            "find_config_keys".to_string(),
+            "mcp__rexy__executor_health".to_string(),
+            "set_config".to_string(),
+        ],
+        "from_disk should restore exactly the three loaded tool names"
+    );
+}
+
+#[test]
+fn a_meta_file_without_loaded_tools_still_loads() {
+    let _lock = crate::test_home_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    unsafe { std::env::set_var("HOME", tmp.path()) };
+    crate::config::Config::ensure_dirs().ok();
+
+    let id = "meta-pre-10a";
+    let path = meta_file(id);
+    std::fs::write(
+        &path,
+        r#"{
+  "started_at": "2026-12-07T12:00:00Z",
+  "turn_count": 9,
+  "last_prompt_tokens": 4321,
+  "token_scale": 1.25,
+  "tool_calls_this_session": 7
+}
+"#,
+    )
+    .unwrap();
+
+    let entry = SessionEntry::from_disk(id);
+    assert_eq!(
+        entry.history.turn_count, 9,
+        "the pre-10a meta's turn_count must still load"
+    );
+    assert!(
+        entry.loaded_tools.is_empty(),
+        "a meta without loaded tools starts with an empty set"
+    );
+}
+
+#[test]
+fn an_empty_loaded_tools_set_is_not_written() {
+    let _lock = crate::test_home_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    unsafe { std::env::set_var("HOME", tmp.path()) };
+    crate::config::Config::ensure_dirs().ok();
+
+    let id = "meta-no-loaded-tools";
+    let meta = SessionMeta {
+        started_at: chrono::Utc::now(),
+        turn_count: 1,
+        last_prompt_tokens: 10,
+        token_scale: 1.5,
+        tool_calls_this_session: 0,
+        saved_name: None,
+        loaded_tools: Vec::new(),
+    };
+    write_session_meta(id, &meta);
+
+    let text = std::fs::read_to_string(meta_file(id)).unwrap();
+    assert!(
+        !text.contains("loaded_tools"),
+        "an empty loaded-tools set must be skipped in the meta file"
+    );
 }
 
 #[test]

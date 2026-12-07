@@ -1293,6 +1293,7 @@ mod tests {
                 token_scale: 1.25,
                 tool_calls_this_session: 3,
                 saved_name: Some("deploy hunt".to_string()),
+                loaded_tools: Vec::new(),
             },
         );
 
