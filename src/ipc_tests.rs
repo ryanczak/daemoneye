@@ -46,7 +46,41 @@ fn request_shutdown_roundtrip() {
 
 #[test]
 fn request_restart_roundtrip() {
-    assert!(matches!(roundtrip_req(&Request::Restart), Request::Restart));
+    match roundtrip_req(&Request::Restart {
+        cancel_running: false,
+    }) {
+        Request::Restart { cancel_running } => {
+            assert!(!cancel_running, "the flag survives the wire");
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+}
+
+/// An old client's frame: `{"Restart":{}}` — the restart predates the
+/// `cancel_running` field. The `#[serde(default)]` is what keeps it
+/// deserialising, as `false`.
+#[test]
+fn request_restart_without_the_field_defaults_to_false() {
+    let parsed: Request =
+        serde_json::from_str(r#"{"Restart":{}}"#).expect("the fieldless Restart parses");
+    match parsed {
+        Request::Restart { cancel_running } => {
+            assert!(!cancel_running, "a missing field reads as false");
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+}
+
+#[test]
+fn request_restart_with_cancel_running_roundtrips() {
+    match roundtrip_req(&Request::Restart {
+        cancel_running: true,
+    }) {
+        Request::Restart { cancel_running } => {
+            assert!(cancel_running, "the flag survives the wire");
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
 }
 
 #[test]

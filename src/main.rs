@@ -234,8 +234,15 @@ enum Commands {
     Reload,
     /// Restart the daemon: it spawns its own successor, which picks up the
     /// installed binary and the config file on disk. Refuses when the config
-    /// file has errors.
-    Restart,
+    /// file has errors, when a ghost run is in flight (unless
+    /// `--cancel-running`), or when a chat turn is still running after the
+    /// 30 s wait.
+    Restart {
+        /// Cancel in-flight ghost runs first, each recorded `Cancelled`,
+        /// before the handover.
+        #[arg(long, help = "cancel in-flight ghost runs first")]
+        cancel_running: bool,
+    },
     /// Rebuild the memory search index from the memory files on disk.
     ///
     /// The index at ~/.daemoneye/var/index/memory.db is a derived cache; this
@@ -475,7 +482,7 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
         Commands::Chat { resume } => cli::run_chat(resume).await?,
         Commands::Ask { query, raw } => cli::run_ask(query, raw).await?,
         Commands::Reload => cli::run_reload().await?,
-        Commands::Restart => cli::run_restart().await?,
+        Commands::Restart { cancel_running } => cli::run_restart(cancel_running).await?,
         Commands::Ping => cli::run_ping().await?,
         Commands::ShellHost {
             id,

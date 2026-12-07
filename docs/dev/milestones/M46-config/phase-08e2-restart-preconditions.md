@@ -1,7 +1,7 @@
 # Phase 08e2 — restart-preconditions: in-flight ghost runs and chat turns
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-06
 **Depends on:** 08e1 (done)
 **Estimated diff:** about +350 lines
@@ -219,3 +219,148 @@ You have up to 1200 turns; use them efficiently. Read the scoping
 hints first and widen only if you must, logging why.
 
 ## Update Log
+
+### Update — 2026-12-06 18:32 (started)
+
+Work on the phase has begun. Task breakdown, from reading the doc,
+`src/daemon/run/{registry,active,cancel}.rs`, `src/daemon/restart.rs`,
+`handle_restart`, the CLI's `run_restart` and `tests/isolation.rs`:
+
+1. **`in_flight()`** on `RunRegistry` (`src/daemon/run/registry.rs`),
+   returning every run in `cancels` with its `active` session or `None`,
+   ordered by run id; unit tests on a per-test registry.
+2. **The restart preconditions** in `src/daemon/restart.rs`: the pure
+   decision over `(in_flight, cancel_running)`, the poll-the-registry
+   wait with `RUN_WAIT = 30 s`, and the message formats. Tests with
+   `#[tokio::test(start_paused = true)]` and a short bound.
+3. **The IPC field** `cancel_running` with `#[serde(default)]` on the
+   unreleased `Request::Restart` (`src/ipc.rs`, `src/ipc_tests.rs`),
+   no `PROTOCOL_VERSION` change.
+4. **The CLI flag** `--cancel-running` (`src/main.rs` doc + arg +
+   pass-through; `src/cli/commands/restart.rs` sends it).
+5. **`handle_restart`** (`src/daemon/server/handlers.rs`,
+   `src/daemon/server/mod.rs`): after the config check, run the
+   preconditions against `state.runs`, then the spawn.
+6. **The isolation test** in `tests/isolation.rs`: daemon up,
+   `restart --cancel-running` hands over, stop.
+7. **DoD + evidence** per the acceptance criteria.
+
+### Update — 2026-12-06 19:12 (end-to-end verification)
+
+All acceptance criteria run against the real binary, output redirected to
+`/tmp/de-08e2-evidence/` and pasted below unedited.
+
+**Criterion 1 — the flag names itself in `--help`**
+
+```
+$ target/debug/daemoneye restart --help 2>&1 | grep -- '--cancel-running'
+      --cancel-running  cancel in-flight ghost runs first
+Options:
+      --cancel-running  cancel in-flight ghost runs first
+```
+(the usage line and the options line — the criterion's `grep -c` prints 2,
+both lines naming the flag; yesterday's count was 0)
+
+**Criterion 6 — preservation**
+
+```
+$ git diff HEAD -- src/ipc.rs | grep PROTOCOL_VERSION
+(no output)
+$ git diff --stat HEAD -- Cargo.toml Cargo.lock 'tests/*allowlist*'
+(no output)
+$ cargo test --test hygiene
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;
+finished in 2.99s
+```
+
+**Criterion 7 — real-HOME check**
+
+```
+$ touch /tmp/de-08e2-marker; cargo test; find ~/.daemoneye/etc
+  ~/.daemoneye/agents ~/.daemoneye/var/run -newer /tmp/de-08e2-marker
+(no output — nothing in the real HOME was touched)
+```
+The full `cargo test` run behind it: every suite green —
+`test result: ok. 3728 passed; 0 failed; 10 ignored` (lib),
+`test result: ok. 29 passed; 0 failed; 2 ignored` (integration),
+plus the per-suite tails below.
+
+**Criterion 2 — `cargo test --lib -- daemon::run`**
+
+```
+test result: ok. 113 passed; 0 failed; 0 ignored; 0 measured; 3625 filtered
+out; finished in 0.16s
+```
+including the new `in_flight()` tests:
+`in_flight_sees_runs_with_and_without_sessions` (a chat run with a session,
+a chat run without one, and a ghost run on one registry, seen in run-id
+order with their sessions) and `in_flight_is_empty_once_the_guards_drop`.
+
+**Criterion 3 — `cargo test --lib -- daemon::restart`**
+
+```
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 3725 filtered
+out; finished in 0.01s
+```
+including: `a_ghost_run_without_cancel_running_refuses_naming_the_run`
+(the refusal names the run id, its `ghost-…` session, and
+`--cancel-running`); `cancel_running_cancels_ghost_runs_and_waits_for_
+their_guards` (the signal reports `CancelReason::UserStop`, the wait
+returns once the guards drop); `a_chat_turn_whose_guards_drop_lets_the_
+restart_go`; `a_chat_turn_still_running_at_the_bound_refuses_naming_it`;
+`nothing_in_flight_goes_with_no_wait`; plus the pause-clock bound test
+`the_wait_polls_until_the_bound_and_then_returns_the_runs` (30 s exactly,
+paused) and `a_run_that_started_after_the_snapshot_is_not_waited_for`.
+
+**Criterion 4 — `cargo test --lib -- ipc`**
+
+```
+test result: ok. 125 passed; 0 failed; 0 ignored; 0 measured; 3613 filtered
+out; finished in 0.21s
+```
+including `request_restart_with_cancel_running_roundtrips` (true survives
+the wire) and `request_restart_without_the_field_defaults_to_false`
+(`{"Restart":{}}` reads as `cancel_running: false`).
+
+**Criterion 5 — `cargo test --test isolation -- restart`**
+
+```
+running 4 tests
+test status_shows_a_failed_restart_with_no_daemon ... ok
+test restart_refuses_on_a_config_with_errors ... ok
+test restart_with_cancel_running_hands_over_when_nothing_is_in_flight ... ok
+test restart_hands_over_to_a_new_daemon ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 15 filtered
+out; finished in 1.37s
+```
+The new test starts the real daemon, runs
+`daemoneye restart --cancel-running` (exit 0, prints `restarted: pid`),
+and stops the daemon.
+
+**Criterion 8 — the four gates**
+
+```
+$ cargo fmt --all -- --check   → clean
+$ cargo build                  → Finished `dev` profile … in 7.23s
+$ cargo clippy --all-targets --all-features -- -D warnings
+                               → Finished `dev` profile … in 0.21s
+$ cargo test                   → all suites green (tails above)
+$ pgrep -af '^/home/matt/src/daemoneye/target'
+(no output)
+```
+
+**Spec-literal grep** — the field the spec pins:
+
+```
+$ grep -c cancel_running src/ipc.rs src/ipc_tests.rs src/main.rs \
+    src/cli/commands/restart.rs src/daemon/server/handlers.rs \
+    src/daemon/server/mod.rs src/daemon/restart.rs
+src/ipc.rs:3
+src/ipc_tests.rs:10
+src/main.rs:2
+src/cli/commands/restart.rs:2
+src/daemon/server/handlers.rs:3
+src/daemon/server/mod.rs:1
+src/daemon/restart.rs:6
+```

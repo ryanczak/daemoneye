@@ -2,8 +2,8 @@ use crate::agents::merge_runbook_ghost_config;
 use crate::config::Config;
 use crate::config::default_socket_path;
 use crate::daemon::ghost::spawn;
-use crate::daemon::run::RunId;
 use crate::daemon::run::resume_plan;
+use crate::daemon::run::{CancelReason, RunId};
 use crate::daemon::session::*;
 use crate::daemon::utils::*;
 use crate::ipc::{DaemonStatusReport, Response};
@@ -50,14 +50,24 @@ where
     Ok(())
 }
 
-/// `Request::Restart` — the fail-closed handover (M46 08e1).
+/// `Request::Restart` — the fail-closed handover (M46 08e1, in-flight
+/// preconditions 08e2).
 ///
 /// The config file on disk is checked first: any `Error` diagnostic refuses
-/// with the reason and the daemon keeps running. Otherwise the reply goes
-/// out naming this daemon's PID, the successor is spawned detached, and the
-/// old daemon shuts itself down through the normal SIGTERM path. A failed
-/// spawn refuses without shutting down.
-pub(super) async fn handle_restart<W>(tx: &mut W) -> Result<()>
+/// with the reason and the daemon keeps running. Then the in-flight run
+/// preconditions run against `state.runs`: a ghost run refuses unless
+/// `cancel_running` was set, in which case each ghost run is cancelled
+/// (`CancelReason::UserStop`) and waited for; every other run — a chat
+/// turn, with or without a session — is waited for up to
+/// `RUN_WAIT`, and a run still going at the bound refuses by name.
+/// Otherwise the reply goes out naming this daemon's PID, the successor is
+/// spawned detached, and the old daemon shuts itself down through the
+/// normal SIGTERM path. A failed spawn refuses without shutting down.
+pub(super) async fn handle_restart<W>(
+    tx: &mut W,
+    state: &crate::daemon::DaemonState,
+    cancel_running: bool,
+) -> Result<()>
 where
     W: tokio::io::AsyncWriteExt + Unpin,
 {
@@ -71,36 +81,67 @@ where
         crate::daemon::restart::RestartDecision::Refuse(reason) => {
             log::info!("{reason}");
             send_response_split(tx, Response::Error(reason)).await?;
+            return Ok(());
         }
-        crate::daemon::restart::RestartDecision::Go => {
-            let pid = std::process::id();
-            if let Err(e) = crate::daemon::restart::spawn_successor() {
-                let reason = format!("restart refused: could not start the successor: {e}");
-                log::error!("{reason}");
+        crate::daemon::restart::RestartDecision::Go => {}
+    }
+
+    let in_flight = state.runs.in_flight();
+    match crate::daemon::restart::decide_in_flight(&in_flight, cancel_running) {
+        crate::daemon::restart::InFlightDecision::Refuse(reason) => {
+            log::info!("{reason}");
+            send_response_split(tx, Response::Error(reason)).await?;
+            return Ok(());
+        }
+        crate::daemon::restart::InFlightDecision::CancelAndWaitThenGo(waiting) => {
+            for run in waiting.iter().filter(|r| {
+                r.session
+                    .as_deref()
+                    .is_some_and(crate::daemon::is_ghost_session_id)
+            }) {
+                state.runs.cancel_run(&run.run_id, CancelReason::UserStop);
+            }
+            let still = crate::daemon::restart::wait_for_runs(
+                &state.runs,
+                waiting,
+                crate::daemon::restart::RUN_WAIT,
+            )
+            .await;
+            if !still.is_empty() {
+                let reason = crate::daemon::restart::still_running_message(&still);
+                log::info!("{reason}");
                 send_response_split(tx, Response::Error(reason)).await?;
                 return Ok(());
             }
-            log::info!("restart: handing over from PID {pid} to the successor");
-            // The successor is running and waits for this daemon's lock, so
-            // the shutdown below must happen even when the client has hung
-            // up: a failed reply is logged and returned after the signal.
-            let replied = send_response_split(tx, Response::Restarting { pid }).await;
-            if let Err(e) = &replied {
-                log::warn!("restart: the Restarting reply did not reach the client: {e:#}");
-            }
-            log_event(
-                "daemon_restart",
-                serde_json::json!({ "pid": pid, "reason": "restart request" }),
-            );
-            // SAFETY: Graceful self-signal to trigger the tokio signal handler.
-            // No safe wrapper exists in the Rust stdlib for sending a signal to
-            // self.
-            unsafe {
-                libc::kill(libc::getpid(), libc::SIGTERM);
-            }
-            replied?;
         }
+        crate::daemon::restart::InFlightDecision::Go => {}
     }
+
+    let pid = std::process::id();
+    if let Err(e) = crate::daemon::restart::spawn_successor() {
+        let reason = format!("restart refused: could not start the successor: {e}");
+        log::error!("{reason}");
+        send_response_split(tx, Response::Error(reason)).await?;
+        return Ok(());
+    }
+    log::info!("restart: handing over from PID {pid} to the successor");
+    // The successor is running and waits for this daemon's lock, so the
+    // shutdown below must happen even when the client has hung up: a failed
+    // reply is logged and returned after the signal.
+    let replied = send_response_split(tx, Response::Restarting { pid }).await;
+    if let Err(e) = &replied {
+        log::warn!("restart: the Restarting reply did not reach the client: {e:#}");
+    }
+    log_event(
+        "daemon_restart",
+        serde_json::json!({ "pid": pid, "reason": "restart request" }),
+    );
+    // SAFETY: Graceful self-signal to trigger the tokio signal handler. No
+    // safe wrapper exists in the Rust stdlib for sending a signal to self.
+    unsafe {
+        libc::kill(libc::getpid(), libc::SIGTERM);
+    }
+    replied?;
     Ok(())
 }
 

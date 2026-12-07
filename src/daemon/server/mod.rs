@@ -142,7 +142,7 @@ where
         Request::Ping => handle_ping(tx).await?,
         Request::AlertList => handle_alert_list(tx, state).await?,
         Request::Shutdown => handle_shutdown(tx).await?,
-        Request::Restart => handle_restart(tx).await?,
+        Request::Restart { cancel_running } => handle_restart(tx, state, *cancel_running).await?,
         Request::Refresh => handle_refresh(tx).await?,
         Request::Reload => match crate::config::daemon_reload() {
             Ok(outcome) => {

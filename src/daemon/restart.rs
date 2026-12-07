@@ -1,7 +1,18 @@
-//! The restart handover: the fail-closed decision, the successor exe path,
-//! the spawn, and the `var/run/restart-failed` record.
+//! The restart handover: the fail-closed decision, the in-flight run
+//! preconditions, the successor exe path, the spawn, and the
+//! `var/run/restart-failed` record.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::daemon::run::InFlightRun;
+
+/// How long a restart waits for in-flight chat turns and cancelled ghost
+/// runs to end, before refusing by name.
+pub const RUN_WAIT: Duration = Duration::from_secs(30);
+
+/// How often the in-flight wait polls the run registry.
+const RUN_POLL: Duration = Duration::from_millis(100);
 
 /// How long the successor waits for the old daemon's instance `flock`: the
 /// old daemon's shutdown includes the MCP supervisor's 15 s stop.
@@ -26,6 +37,106 @@ pub fn decide(errors: &[String]) -> RestartDecision {
             "restart refused: config.toml has errors — {}",
             errors.join("\n")
         ))
+    }
+}
+
+/// What the in-flight-run preconditions decide for one restart: refuse with
+/// a reason, or go once the runs named in `wait_for` have ended (a ghost
+/// run named there has already been cancelled).
+#[derive(Debug, PartialEq, Eq)]
+pub enum InFlightDecision {
+    /// Nothing stands in the way; the restart goes on at once.
+    Go,
+    /// Cancel the named ghost runs (with `CancelReason::UserStop`), then
+    /// wait for these runs to end before the restart proceeds.
+    CancelAndWaitThenGo(Vec<InFlightRun>),
+    /// Refuse and keep running; the string is the user-facing reason.
+    Refuse(String),
+}
+
+/// The pure part of the in-flight-run preconditions: map the runs seen in
+/// flight and `cancel_running` to refuse / cancel-and-wait / go. The
+/// caller supplies the runs — one snapshot, so a run that started after it
+/// is never waited for.
+pub fn decide_in_flight(in_flight: &[InFlightRun], cancel_running: bool) -> InFlightDecision {
+    let (ghosts, _turns): (Vec<&InFlightRun>, Vec<&InFlightRun>) =
+        in_flight.iter().partition(|r| {
+            r.session
+                .as_deref()
+                .is_some_and(crate::daemon::is_ghost_session_id)
+        });
+    if !ghosts.is_empty() && !cancel_running {
+        return InFlightDecision::Refuse(format!(
+            "restart refused: ghost runs in flight: {} — run \
+             \"daemoneye restart --cancel-running\" to cancel them first",
+            describe(ghosts)
+        ));
+    }
+    if in_flight.is_empty() {
+        return InFlightDecision::Go;
+    }
+    if !ghosts.is_empty() {
+        for run in &ghosts {
+            log::info!(
+                "restart: cancelling ghost run {} ({}) before the handover",
+                run.run_id,
+                describe_session(run)
+            );
+        }
+    }
+    InFlightDecision::CancelAndWaitThenGo(in_flight.to_vec())
+}
+
+/// `<run_id> (<session or "no session">)`, comma-joined, in the given order.
+fn describe(runs: Vec<&InFlightRun>) -> String {
+    runs.iter()
+        .map(|r| format!("{} ({})", r.run_id, describe_session(r)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The run's session, or `no session` when it has none.
+fn describe_session(run: &InFlightRun) -> String {
+    run.session.as_deref().unwrap_or("no session").to_string()
+}
+
+/// The refusal naming the runs still in flight after the wait gave up.
+pub fn still_running_message(runs: &[InFlightRun]) -> String {
+    format!(
+        "restart refused: still running after {} s: {}",
+        RUN_WAIT.as_secs(),
+        describe(runs.iter().collect())
+    )
+}
+
+/// Wait until every run in `waiting` has left the registry, polling every
+/// [`RUN_POLL`], for up to `bound`. Returns the runs still in flight at the
+/// bound — empty when the restart may go on. A run not in `waiting` is
+/// ignored, so a run that started after the snapshot never delays or
+/// refuses the restart.
+///
+/// `registry` and `bound` are parameters, so a test drives this without a
+/// daemon and with paused time.
+pub async fn wait_for_runs(
+    registry: &crate::daemon::run::RunRegistry,
+    waiting: Vec<InFlightRun>,
+    bound: Duration,
+) -> Vec<InFlightRun> {
+    let waiting_ids: Vec<String> = waiting.iter().map(|r| r.run_id.to_string()).collect();
+    let deadline = tokio::time::Instant::now() + bound;
+    loop {
+        let still: Vec<InFlightRun> = registry
+            .in_flight()
+            .into_iter()
+            .filter(|r| waiting_ids.contains(&r.run_id.to_string()))
+            .collect();
+        if still.is_empty() {
+            return Vec::new();
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return still;
+        }
+        tokio::time::sleep(RUN_POLL).await;
     }
 }
 
@@ -179,6 +290,232 @@ mod tests {
         assert_eq!(
             strip_deleted_suffix(Path::new("/usr/local/bin/daemoneye (moved)")),
             PathBuf::from("/usr/local/bin/daemoneye (moved)")
+        );
+    }
+
+    // ── In-flight run preconditions (08e2) ────────────────────────────────
+
+    use crate::daemon::run::cancel::test_support::{HomeGuard, fresh_run_id};
+    use crate::daemon::run::{CancelReason, RunId, RunRegistry};
+
+    /// A ghost run in flight, registered the way `register_ghost_run` does:
+    /// cancel handle plus an active session starting `ghost-`. Returns the
+    /// guards — dropping them deregisters the run.
+    fn ghost_in_flight(
+        runs: &RunRegistry,
+        run_id: &RunId,
+    ) -> (
+        crate::daemon::run::RunCancelGuard,
+        crate::daemon::run::ActiveRunGuard,
+    ) {
+        let (cancel_guard, _signal) = runs.register_run(run_id);
+        let active_guard = runs.register_active(&format!("ghost-{run_id}"), run_id);
+        (cancel_guard, active_guard)
+    }
+
+    #[test]
+    fn a_ghost_run_without_cancel_running_refuses_naming_the_run() {
+        let _home = HomeGuard::new();
+        let runs = RunRegistry::default();
+        let ghost = fresh_run_id();
+        let (_cancel_guard, _active_guard) = ghost_in_flight(&runs, &ghost);
+
+        let in_flight = runs.in_flight();
+        assert_eq!(
+            decide_in_flight(&in_flight, false),
+            InFlightDecision::Refuse(format!(
+                "restart refused: ghost runs in flight: {ghost} (ghost-{ghost}) — run \
+                 \"daemoneye restart --cancel-running\" to cancel them first"
+            )),
+            "the refusal must name the run id, its session, and the escape hatch"
+        );
+        assert!(
+            runs.in_flight().len() == 1,
+            "the refusal must not have cancelled anything"
+        );
+    }
+
+    #[test]
+    fn a_sessionless_run_is_a_chat_turn_not_a_ghost() {
+        let _home = HomeGuard::new();
+        let runs = RunRegistry::default();
+        let run_id = fresh_run_id();
+        let _guard = runs.register_run(&run_id);
+
+        let in_flight = runs.in_flight();
+        assert_eq!(
+            decide_in_flight(&in_flight, false),
+            InFlightDecision::CancelAndWaitThenGo(vec![InFlightRun {
+                run_id: run_id.clone(),
+                session: None,
+            }]),
+            "a run with no session is waited for, never cancelled"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancel_running_cancels_ghost_runs_and_waits_for_their_guards() {
+        let _home = HomeGuard::new();
+        let runs = RunRegistry::default();
+        let ghost = fresh_run_id();
+        let (_cancel_guard, signal, _active_guard) = {
+            let cancel = runs.register_run(&ghost);
+            let active = runs.register_active(&format!("ghost-{ghost}"), &ghost);
+            (cancel.0, cancel.1, active)
+        };
+
+        let in_flight = runs.in_flight();
+        match decide_in_flight(&in_flight, true) {
+            InFlightDecision::CancelAndWaitThenGo(waiting) => {
+                for run in waiting.iter().filter(|r| {
+                    r.session
+                        .as_deref()
+                        .is_some_and(crate::daemon::is_ghost_session_id)
+                }) {
+                    assert!(
+                        runs.cancel_run(&run.run_id, CancelReason::UserStop),
+                        "the ghost run must be cancelable"
+                    );
+                }
+                assert_eq!(
+                    signal.reason(),
+                    Some(CancelReason::UserStop),
+                    "the ghost run's signal must carry UserStop"
+                );
+                drop(_cancel_guard);
+                drop(_active_guard);
+                let still = wait_for_runs(&runs, waiting, Duration::from_secs(1)).await;
+                assert!(
+                    still.is_empty(),
+                    "once the guards drop, the wait must return empty"
+                );
+            }
+            other => panic!("expected CancelAndWaitThenGo, got {other:?}"),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_chat_turn_whose_guards_drop_lets_the_restart_go() {
+        let _home = HomeGuard::new();
+        let runs = RunRegistry::default();
+        let run_id = fresh_run_id();
+        let (cancel_guard, _signal) = runs.register_run(&run_id);
+        let active_guard = runs.register_active("chat-turn-goes-session", &run_id);
+
+        let waiting = match decide_in_flight(&runs.in_flight(), false) {
+            InFlightDecision::CancelAndWaitThenGo(w) => w,
+            other => panic!("expected CancelAndWaitThenGo, got {other:?}"),
+        };
+        let waiter = tokio::spawn({
+            let runs = runs.clone();
+            async move { wait_for_runs(&runs, waiting, Duration::from_secs(5)).await }
+        });
+        tokio::time::advance(Duration::from_millis(100)).await;
+        assert!(
+            !waiter.is_finished(),
+            "the wait must still be running while the turn holds its guards"
+        );
+        drop(cancel_guard);
+        drop(active_guard);
+        tokio::time::advance(Duration::from_millis(100)).await;
+        let still = waiter.await.expect("the waiter task joins");
+        assert!(still.is_empty(), "a dropped turn must end the wait");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_chat_turn_still_running_at_the_bound_refuses_naming_it() {
+        let _home = HomeGuard::new();
+        let runs = RunRegistry::default();
+        let run_id = fresh_run_id();
+        let (_cancel_guard, _signal) = runs.register_run(&run_id);
+        let _active_guard = runs.register_active("chat-turn-bound-session", &run_id);
+
+        let waiting = match decide_in_flight(&runs.in_flight(), false) {
+            InFlightDecision::CancelAndWaitThenGo(w) => w,
+            other => panic!("expected CancelAndWaitThenGo, got {other:?}"),
+        };
+        let still = wait_for_runs(&runs, waiting, Duration::from_millis(500)).await;
+        assert_eq!(
+            still,
+            vec![InFlightRun {
+                run_id: run_id.clone(),
+                session: Some("chat-turn-bound-session".to_string()),
+            }],
+            "the wait must return the run still going at the bound"
+        );
+        let message = still_running_message(&still);
+        assert!(
+            message.contains(&run_id.to_string()),
+            "the refusal must name the run id: {message}"
+        );
+        assert!(
+            message.contains("still running after 30 s"),
+            "the refusal must name the bound: {message}"
+        );
+        assert!(
+            message.contains("chat-turn-bound-session"),
+            "the refusal must name the session: {message}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_run_that_started_after_the_snapshot_is_not_waited_for() {
+        let _home = HomeGuard::new();
+        let runs = RunRegistry::default();
+        let waiting_run = fresh_run_id();
+        let (_cancel_guard, _signal) = runs.register_run(&waiting_run);
+        let _active_guard = runs.register_active("snapshot-session", &waiting_run);
+
+        let waiting = match decide_in_flight(&runs.in_flight(), false) {
+            InFlightDecision::CancelAndWaitThenGo(w) => w,
+            other => panic!("expected CancelAndWaitThenGo, got {other:?}"),
+        };
+        // The snapshot's run ends; a different run starts after it.
+        drop(_cancel_guard);
+        drop(_active_guard);
+        let late = fresh_run_id();
+        let (_late_cancel, _late_signal) = runs.register_run(&late);
+
+        let still = wait_for_runs(&runs, waiting, Duration::from_millis(500)).await;
+        assert!(
+            still.is_empty(),
+            "a run that started after the snapshot must not delay or refuse the restart"
+        );
+    }
+
+    #[test]
+    fn nothing_in_flight_goes_with_no_wait() {
+        let _home = HomeGuard::new();
+        let runs = RunRegistry::default();
+        assert_eq!(
+            decide_in_flight(&runs.in_flight(), false),
+            InFlightDecision::Go,
+            "an empty registry must go at once"
+        );
+        assert_eq!(
+            decide_in_flight(&runs.in_flight(), true),
+            InFlightDecision::Go,
+            "cancel_running with nothing in flight must also go at once"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_wait_polls_until_the_bound_and_then_returns_the_runs() {
+        let _home = HomeGuard::new();
+        let runs = RunRegistry::default();
+        let run_id = fresh_run_id();
+        let (_cancel_guard, _signal) = runs.register_run(&run_id);
+        let waiting = vec![InFlightRun {
+            run_id: run_id.clone(),
+            session: None,
+        }];
+        let started = tokio::time::Instant::now();
+        let still = wait_for_runs(&runs, waiting, Duration::from_secs(30)).await;
+        assert_eq!(still.len(), 1, "the run never ended, so it is still there");
+        assert_eq!(
+            tokio::time::Instant::now().duration_since(started),
+            Duration::from_secs(30),
+            "with paused time, the bound must be reached exactly"
         );
     }
 }

@@ -95,8 +95,16 @@ pub enum Request {
     /// Ask the daemon to restart itself: spawn `daemoneye daemon --successor`
     /// detached, then shut down through the normal SIGTERM path. The daemon
     /// answers `Response::Restarting { pid }`, or `Response::Error` when it
-    /// refuses (a config file with an `Error`, or a failed successor spawn).
-    Restart,
+    /// refuses (a config file with an `Error`, an in-flight ghost run with
+    /// `cancel_running` unset, a chat turn still running at the bound, or a
+    /// failed successor spawn). With `cancel_running`, in-flight ghost runs
+    /// are cancelled first, each recorded `Cancelled`.
+    Restart {
+        /// Cancel in-flight ghost runs first. Defaulted so an old frame
+        /// still decodes as "do not cancel".
+        #[serde(default)]
+        cancel_running: bool,
+    },
     /// Ask the daemon a question, continuing an existing conversation when
     /// `session_id` is set.
     Ask {

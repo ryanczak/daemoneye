@@ -1293,3 +1293,37 @@ fn restart_refuses_on_a_config_with_errors() {
         String::from_utf8_lossy(&ping_out.stderr)
     );
 }
+
+/// `daemoneye restart --cancel-running` hands over to a successor when
+/// nothing is in flight: exit 0, prints `restarted: pid`, and the daemon
+/// is stopped afterwards. (An in-flight ghost run needs a model, so the
+/// flag's cancellation path is covered by the unit tests.)
+#[test]
+fn restart_with_cancel_running_hands_over_when_nothing_is_in_flight() {
+    if !tmux_available() {
+        eprintln!("SKIP: tmux not available");
+        return;
+    }
+
+    let mut env = IsolatedEnv::new();
+    env.start_daemon("de-test-restart-cancel");
+
+    let out = env
+        .daemoneye(&["restart", "--cancel-running"])
+        .output()
+        .expect("run daemoneye restart --cancel-running");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "restart --cancel-running failed (exit {}): stdout: {stdout} stderr: {} log: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr),
+        env.daemon_log()
+    );
+    assert!(
+        stdout.contains("restarted: pid"),
+        "the success line names the handover: {stdout}"
+    );
+
+    env.stop_daemon();
+}

@@ -30,7 +30,7 @@ async fn answering_pid() -> Option<u32> {
 /// Send `Request::Restart`, then poll for a daemon answering with a different
 /// pid. Prints `restarted: pid <old> → pid <new>`, the recorded failure, or
 /// the timeout, and exits non-zero on anything but success.
-pub async fn run_restart() -> anyhow::Result<()> {
+pub async fn run_restart(cancel_running: bool) -> anyhow::Result<()> {
     let stream = match connect().await {
         Ok(s) => s,
         Err(_) => {
@@ -40,7 +40,7 @@ pub async fn run_restart() -> anyhow::Result<()> {
     };
     let (rx, mut tx) = stream.into_split();
     let mut rx = tokio::io::BufReader::new(rx);
-    if let Err(e) = send_request(&mut tx, Request::Restart).await {
+    if let Err(e) = send_request(&mut tx, Request::Restart { cancel_running }).await {
         eprintln!("daemoneye restart: {e:#}");
         process::exit(1);
     }
