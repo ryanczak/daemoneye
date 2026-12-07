@@ -1,7 +1,7 @@
 # Phase 08c2 — config-ai-prompt: one way in, the panel's reload class, and the prompt
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-06
 **Depends on:** 08c1 (done)
 **Estimated diff:** about +350 / −600 lines
@@ -341,6 +341,145 @@ landed).
    `test result: ok` (3698 lib tests, 0 failed); `pgrep -af
    '^/home/matt/src/daemoneye/target'` → no output (rc=1).
 
+### Update — 2026-12-07 00:28 (complete, server-authored)
+
+**Summary:** **Summary + Notes for review**
+
+Phase 08c2 is complete and committed (`4572f094`, 21 files, +438/−499; tree clean). `edit_file` now refuses `~/.daemoneye/etc/config.toml` like any other `~/.daemoneye/` path — every operation, host and sudo included, naming `set_config` / `unset_config` in the refusal, with no frame sent and the file byte-identical (five new refusal tests replace the exception's tests in `ops_config_tests.rs`). `EditFilePrompt` gained the `#[serde(default, skip_serializing_if)]` `takes_effect` field (no protocol bump), `set_config`/`unset_config` send `Some("live")`/`Some("restart")` from `plan.reload`, and the client's edit-file panel prints the ⟳ line via a pure `takes_effect_line` function unit-tested for live/restart/None/unknown. The `is_config` branch in `ops.rs` is gone, `format_edit_reload_report` moved into `dispatch_config.rs` (its only caller) with the `file_ops` re-export dropped, and `sre.toml`, the reference preamble (re-blessed) and the CLAUDE.md/README tool rows all teach the single-path pattern.
+
+All ten acceptance criteria verified end-to-end in one session with evidence pasted into the phase's Update Log: `dispatch_config` 10 passed, `takes_effect` 4 passed, `file_ops` 93 passed, `doc_truth` 14 passed, `config::reference::` 5 passed, all four gates clean, `cargo test` 16 suites all `ok` (3698 lib tests, 0 failed), no writes to the real `~/.daemoneye`, and no stray target processes.
+
+**Notes for review:** one deviation to flag — the seeded-template round-trip test was **re-pointed at `set_config`** (in `ops_config_tests.rs`, driving `dispatch_config::dispatch`) rather than deleted, because `dispatch_config_tests.rs` did not already cover its properties (seeded template edit, `#:schema` pointer survival, post-edit parse); it now exercises the same properties through the new path. The `edit_file_config_reports_the_reload_after_the_write` test was deleted as exception-subject; its property (reload report wording) is still pinned by the blessed reference and the `set_config` result assertions. The "no frame" assertion in the refusal tests uses `NoClient`, whose `send` is a no-op — the guarantee there is the byte-identical read-back plus the exact refusal text (positive control: the seeded-template test proves a non-refused call through the same seam mutates the file).
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
 
 
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
 
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.22s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.16s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-4ab4b4c5aa2586c6)
+kill: (4168002): No such process
+kill: (-4168745): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-439eb5711f033d71)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-84ccb87b9ac05b14)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-47a9d56af812f90b)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-7fa94fcce2edb2bb)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-c9ce674ed78e076b)
+     Running tests/integration.rs (target/debug/deps/integration-44cddda2adb57c7b)
+     Running tests/isolation.rs (target/debug/deps/isolation-eeb616dc646d5b57)
+     Running tests/layering.rs (target/debug/deps/layering-a3bd6f7af0b5d035)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-7bbe6c0d086d53ff)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-1dac4561acb4afb4)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-95b65f1ac7115311)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-d672b12bf7968c37)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-c1d984b09354e2d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b4adfc94a845eac4)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +2 -2
+- `README.md` — +1 -1
+- `assets/memory/knowledge/config-reference.md` — +8 -7
+- `assets/prompts/sre.toml` — +18 -16
+- `docs/dev/milestones/M46-config/README.md` — +1 -1
+- `docs/dev/milestones/M46-config/phase-08c2-config-ai-prompt.md` — +126 -1
+- `src/cli/commands/stream_ask.rs` — +2 -0
+- `src/cli/commands/stream_prompts.rs` — +47 -0
+- `src/cli/program_status_emit_tests.rs` — +1 -0
+- `src/config/reference.rs` — +8 -7
+- `src/daemon/executor/dispatch_config.rs` — +29 -1
+- `src/daemon/executor/dispatch_config_tests.rs` — +6 -0
+- `src/daemon/executor/file_ops/mod.rs` — +0 -2
+- `src/daemon/executor/file_ops/ops.rs` — +9 -55
+- `src/daemon/executor/file_ops/ops_config_tests.rs` — +175 -398
+- `src/daemon/executor/file_ops/ops_copy.rs` — +2 -0
+- `src/daemon/executor/file_ops/ops_delete.rs` — +2 -0
+- `src/daemon/executor/file_ops/write.rs` — +6 -23
+- `src/daemon/executor/knowledge/kit_writes.rs` — +2 -0
+- `src/ipc.rs` — +6 -0
+- `src/ipc_tests.rs` — +2 -0
+
+**Commit:** 4572f094af2f19aa83f66ff83d116b2fb2fb1cd2
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
