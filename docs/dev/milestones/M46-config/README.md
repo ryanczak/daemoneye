@@ -157,7 +157,7 @@ Drafted on demand. The plan is design doc § 5.
 | 09a | config-docs ([phase-09a-config-docs.md](phase-09a-config-docs.md)) | done |
 | 09b | config-live-close ([phase-09b-config-live-close.md](phase-09b-config-live-close.md)) | done |
 | 09c | config-close-findings ([phase-09c-config-close-findings.md](phase-09c-config-close-findings.md)) | done |
-| 10a | loaded-tools-survive-restart ([phase-10a-loaded-tools-survive-restart.md](phase-10a-loaded-tools-survive-restart.md)) | in-progress |
+| 10a | loaded-tools-survive-restart ([phase-10a-loaded-tools-survive-restart.md](phase-10a-loaded-tools-survive-restart.md)) | review      |
 | 10b | running-value ([phase-10b-running-value.md](phase-10b-running-value.md)) | todo |
 | 10c | move-literal-secret ([phase-10c-move-literal-secret.md](phase-10c-move-literal-secret.md)) | todo |
 

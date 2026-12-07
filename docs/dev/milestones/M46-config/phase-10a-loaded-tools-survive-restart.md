@@ -1,7 +1,7 @@
 # Phase 10a — loaded-tools-survive-restart: a session keeps its loaded tool groups across a daemon restart
 
 **Milestone:** M46 — Configuration management (patch 2.18.1)
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-07
 **Depends on:** 09b (done)
 **Estimated diff:** about +80 / −5 lines
@@ -258,3 +258,130 @@ After the gates, `pgrep -af '^/home/matt/src/daemoneye/target'`
 (`/tmp/de-10a/pgrep.txt`) printed only its own `exit=1` line — no
 daemon or test process left running.
 
+### Update — 2026-12-07 21:11 (complete, server-authored)
+
+**Summary:** Phase 10a is complete and committed as 869809b0 on master.
+
+What was built: SessionMeta gained a loaded_tools string-vector field with a serde default that is skipped when empty, the turn-end meta write in conversation_helpers.rs persists the entry's loaded tools in sorted order, and SessionEntry::from_disk restores them into entry.loaded_tools. A session therefore keeps its loaded tool groups across a daemon restart, and old meta files without the field still load with an empty set. Three new tests cover the round trip, the pre-10a JSON shape, and the empty-set omission; the chat-presence test literal was updated for the new field.
+
+Verification: the daemon::session filter ran 39 tests all green including the three new ones, the chat_presence filter ran 31 tests all green, and the full cargo test run was green across all 16 suites with zero failures. The four gates (fmt check, build, clippy with deny warnings, test) all exited zero. The preservation diff over Cargo.toml, Cargo.lock, allowlist tests, and the ipc files printed nothing, and the real-HOME find after a full test run printed nothing. No target-dir processes were left running afterward.
+
+Notes for the reviewer: mid-run the verifier flagged one missing-field initializer in conversation_helpers.rs, which was fixed together with the two other SessionMeta literal sites the compiler found, all inside the closed file list. Evidence for every acceptance criterion is pasted unedited into the phase doc's Update Log. The phase status remains in-progress with no completion entry written, since the server authors that tail.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.23s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.22s
+
+
+TEST
+.. ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.16s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.22s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-07b66f561337ddbd)
+kill: (818330): No such process
+kill: (-819068): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-4a892f9eb9b76f45)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-8ee56742e69076b4)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-12bfecf8aeeec4a2)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-13602272d3fdcc3a)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-7e2ca8f07f2677b3)
+     Running tests/integration.rs (target/debug/deps/integration-f2be357c022ad43e)
+     Running tests/isolation.rs (target/debug/deps/isolation-1a9f06cf2f8ede0a)
+     Running tests/layering.rs (target/debug/deps/layering-bc6b292a001cce8a)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-3580424270478287)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-e65c81ba21b4750c)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-08725af8af365896)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7ef50070f863f74e)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-867b5a4193137ea1)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-8f806d1b853ed847)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M46-config/README.md` — +1 -1
+- `docs/dev/milestones/M46-config/phase-10a-loaded-tools-survive-restart.md` — +111 -1
+- `src/daemon/server/chat_presence.rs` — +1 -0
+- `src/daemon/session.rs` — +6 -0
+- `src/daemon/session_tests.rs` — +98 -0
+- `src/daemon/stream/conversation_helpers.rs` — +5 -0
+
+**Commit:** 869809b0d4257f8f32b7fdcee5a0c96c0a4c9126
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
