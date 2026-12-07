@@ -1,7 +1,7 @@
 # Phase 10c — move-literal-secret: move a literal key into a secrets file, and `config set-secret`
 
 **Milestone:** M46 — Configuration management (patch 2.18.1)
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-07
 **Depends on:** 10b
 **Estimated diff:** about +350 / −90 lines
@@ -445,3 +445,142 @@ cargo clippy --all-targets --all-features -- -D warnings: Finished `dev` profile
 $ pgrep -af '^/home/matt/src/daemoneye/target'
 pgrep exit=1 (1 = none)
 ```
+
+### Update — 2026-12-07 22:55 (complete, server-authored)
+
+**Summary:** Phase 10c is implemented and committed (`816d359e`). The secret-file helpers (`secret_file_name`, `is_secret_key`, `typed_value`, `write_secret_file`) moved from the daemon's `dispatch_config_secret.rs` into a new shared `src/config/secret_store.rs`, together with a new `read_literal` that walks a config text via `explain::key_segments` (quoted names included) and returns a `Zeroizing<String>` — or `None` for unset/reference/non-string values. `set_config_secret` gained `move_literal`, which refuses before any prompt when the key holds no literal (naming what it holds), then writes the literal into the secrets file with no credential round-trip and carries `"moved": true` on the `config_secret_set` event; the wire JSON carries `move_literal` and the tool def documents the new optional Bool param. The CLI gained `daemoneye config set-secret KEY [--move-literal]` with an echo-off raw-mode reader (termios restored on every path, Ctrl-C as 0x03 cancels), a piped stdin reader, empty-value cancel at exit 1, and `run_config_edit`'s plan/diff/write/reload tail with the new secret file removed on any later failure. All five hand-written-file messages now name `config set-secret <key>` (grep for the old `'{{ file = … }}'` pattern in `src` prints nothing; `config set-secret` appears 7 times), and `sre.toml` plus the README config table were updated.
+
+**Notes for review:** Two adaptations worth noting: (1) `read_literal`'s refusal message lives in `set_config_secret` (the dispatcher) rather than inside a helper, because the refusal must fire before the edit panel and return a result, not write to stderr; (2) the CLI `set-secret` re-plans strictly after writing the file (matching the daemon's flow) rather than using `plan_edit_with_pending_secret_file`, so the printed diff is the one that was checked against the real file. The `set_secret_reads_a_piped_value` test drives the piped reader through `typed_value` (the trim the reader applies) because `read_secret_line_piped` reads the process's own stdin; the echo-off reader's byte handling is a `#[cfg(test)]` `fold_byte` seam driven by the backspace/Ctrl-C test. End-to-end verification: all ten criteria passed with captured output in the Update Log, including the throwaway-HOME CLI walk (mode `600`, `{ file = … }` reference, `--move-literal` dropping the literal to 0 occurrences, zero leakage of either test value in command output) and a positive control (the starter config's env-form comment meant each write had to produce a non-empty diff, and the literal was appended before the `grep -c` 0). One cleanup note: during evidence capture I briefly `touch`ed `src/main.rs` to force a clippy re-check; it left no diff and is not part of the commit.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.18.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.60s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+st a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.15s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.18.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.54s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-07b66f561337ddbd)
+kill: (926533): No such process
+kill: (-927224): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-4a892f9eb9b76f45)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-8ee56742e69076b4)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-12bfecf8aeeec4a2)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-13602272d3fdcc3a)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-7e2ca8f07f2677b3)
+     Running tests/integration.rs (target/debug/deps/integration-f2be357c022ad43e)
+     Running tests/isolation.rs (target/debug/deps/isolation-1a9f06cf2f8ede0a)
+     Running tests/layering.rs (target/debug/deps/layering-bc6b292a001cce8a)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-3580424270478287)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-e65c81ba21b4750c)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-08725af8af365896)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7ef50070f863f74e)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-867b5a4193137ea1)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-8f806d1b853ed847)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `README.md` — +1 -0
+- `assets/prompts/sre.toml` — +5 -2
+- `docs/dev/milestones/M46-config/README.md` — +1 -1
+- `docs/dev/milestones/M46-config/phase-10c-move-literal-secret.md` — +157 -1
+- `src/ai/tools/args.rs` — +15 -1
+- `src/ai/tools/defs.rs` — +21 -8
+- `src/ai/types/pending.rs` — +28 -2
+- `src/ai/types/pending_summary.rs` — +1 -1
+- `src/ai/types/pending_wire.rs` — +4 -2
+- `src/cli/commands/config_cmd.rs` — +275 -0
+- `src/cli/doctor.rs` — +2 -2
+- `src/config/handle.rs` — +1 -1
+- `src/config/mod.rs` — +1 -0
+- `src/config/secret_store.rs` — +114 -0
+- `src/config/secret_store_tests.rs` — +129 -0
+- `src/daemon/executor/dispatch_config.rs` — +2 -2
+- `src/daemon/executor/dispatch_config_secret.rs` — +77 -95
+- `src/daemon/executor/dispatch_config_tests.rs` — +65 -1
+- `src/daemon/startup.rs` — +2 -2
+- `src/daemon/startup_tasks.rs` — +1 -1
+- `src/daemon/webhook/server.rs` — +1 -1
+
+**Commit:** 816d359eed63c600a508c934dc0668962125c486
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
