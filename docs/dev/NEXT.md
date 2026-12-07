@@ -10,9 +10,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 08f, restart-tool (being drafted): the approval-gated
-`restart_daemon` AI tool, waiting for the asking turn to end, and the
-post-restart notice in chat.
+**Active phase:** 08f1, restart-tool
+([`phase-08f1-restart-tool.md`](milestones/M46-config/phase-08f1-restart-tool.md)),
+todo: the always-asked `restart_daemon` tool (config group), refused to
+ghosts; the restart begins after the asking turn's final answer. 08f is
+split: the post-restart chat notice is 08f2.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
