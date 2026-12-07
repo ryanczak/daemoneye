@@ -541,10 +541,8 @@ fn a_root_edit_error_keeps_each_branch_meaning() {
     );
 }
 
-// ── M36 phase-20a: the daemon's own config.toml is the admitted edit ──
-
-/// A test `HOME` with the config holding a secret, so the masked-prompt
-/// test drives a real file.
+/// A test `HOME` with the daemon config in place, so the refusal tests
+/// drive the real `~/.daemoneye/etc/config.toml` path.
 fn config_edit_test_home() -> (crate::TestHomeGuard, tempfile::TempDir) {
     let (guard, dir) = crate::test_home();
     std::fs::write(
@@ -554,141 +552,6 @@ fn config_edit_test_home() -> (crate::TestHomeGuard, tempfile::TempDir) {
     )
     .unwrap();
     (guard, dir)
-}
-
-#[tokio::test]
-async fn edit_file_config_refuses_create_delete_copy_host_and_sudo() {
-    let (_home, dir) = config_edit_test_home();
-    let cfg = dir.path().join(".daemoneye/etc/config.toml");
-    let elsewhere = dir.path().join("elsewhere.toml");
-    let refused = |args, out: &'static str| async move {
-        let outcome = super::super::run_edit_file(
-            crate::shell::registry(),
-            args,
-            Some("sess-20a"),
-            super::super::super::GhostCtx {
-                policy: None,
-                is_ghost: false,
-            },
-            &mut NoClient,
-        )
-        .await
-        .unwrap_or_else(|e| panic!("{out} must resolve: {e}"));
-        let ToolCallOutcome::Result(s) = outcome else {
-            panic!("expected a Result outcome for {out}")
-        };
-        s
-    };
-
-    let create = refused(
-        super::super::EditArgs {
-            id: "t20a-c",
-            path: cfg.to_str().unwrap(),
-            operation: "create",
-            old_string: None,
-            new_string: None,
-            content: Some("nope\n"),
-            dest_path: None,
-            host: None,
-            sudo: false,
-        },
-        "the config create",
-    )
-    .await;
-    assert!(
-        create.contains("only operation=\"edit\""),
-        "the config create is refused: {create:?}"
-    );
-
-    let delete = refused(
-        super::super::EditArgs {
-            id: "t20a-d",
-            path: cfg.to_str().unwrap(),
-            operation: "delete",
-            old_string: None,
-            new_string: None,
-            content: None,
-            dest_path: None,
-            host: None,
-            sudo: false,
-        },
-        "the config delete",
-    )
-    .await;
-    assert!(
-        delete.contains("only operation=\"edit\""),
-        "the config delete is refused: {delete:?}"
-    );
-
-    let copy = refused(
-        super::super::EditArgs {
-            id: "t20a-p",
-            path: cfg.to_str().unwrap(),
-            operation: "copy",
-            old_string: None,
-            new_string: None,
-            content: None,
-            dest_path: Some(elsewhere.to_str().unwrap()),
-            host: None,
-            sudo: false,
-        },
-        "the config copy",
-    )
-    .await;
-    assert!(
-        copy.contains("only operation=\"edit\""),
-        "the config copy is refused: {copy:?}"
-    );
-
-    let host = refused(
-        super::super::EditArgs {
-            id: "t20a-h",
-            path: cfg.to_str().unwrap(),
-            operation: "edit",
-            old_string: Some("total_tool_calls_per_turn = 0"),
-            new_string: Some("total_tool_calls_per_turn = 50"),
-            content: None,
-            dest_path: None,
-            host: Some("de-test-unreachable.invalid"),
-            sudo: false,
-        },
-        "the config edit with host",
-    )
-    .await;
-    assert!(
-        host.contains("daemon host's file"),
-        "a config edit naming a host is refused: {host:?}"
-    );
-    assert!(
-        !host.contains("EditFile"),
-        "nothing is offered for approval: {host:?}"
-    );
-
-    let sudo_edit = refused(
-        super::super::EditArgs {
-            id: "t20a-s",
-            path: cfg.to_str().unwrap(),
-            operation: "edit",
-            old_string: Some("total_tool_calls_per_turn = 0"),
-            new_string: Some("total_tool_calls_per_turn = 50"),
-            content: None,
-            dest_path: None,
-            host: None,
-            sudo: true,
-        },
-        "the config sudo edit",
-    )
-    .await;
-    assert!(
-        sudo_edit.contains("sudo is not supported"),
-        "a config edit as root is refused: {sudo_edit:?}"
-    );
-
-    let after = std::fs::read_to_string(&cfg).unwrap();
-    assert!(
-        after.contains("total_tool_calls_per_turn = 0"),
-        "the file is unchanged: {after:?}"
-    );
 }
 
 #[tokio::test]
@@ -728,151 +591,6 @@ async fn edit_file_still_refuses_other_daemoneye_paths() {
             "{name} stays refused: {s:?}"
         );
     }
-}
-
-#[tokio::test]
-async fn edit_file_config_refuses_an_unparseable_result_and_leaves_the_file() {
-    let (_home, dir) = config_edit_test_home();
-    let cfg = dir.path().join(".daemoneye/etc/config.toml");
-    let before = std::fs::read_to_string(&cfg).unwrap();
-    let outcome = super::super::run_edit_file(
-        crate::shell::registry(),
-        super::super::EditArgs {
-            id: "t20a-bad",
-            path: cfg.to_str().unwrap(),
-            operation: "edit",
-            old_string: Some("total_tool_calls_per_turn = 0"),
-            new_string: Some("limits = total [ [ [ broken"),
-            content: None,
-            dest_path: None,
-            host: None,
-            sudo: false,
-        },
-        Some("sess-20a"),
-        super::super::super::GhostCtx {
-            policy: None,
-            is_ghost: false,
-        },
-        &mut NoClient,
-    )
-    .await
-    .unwrap_or_else(|e| panic!("the refusal resolves: {e}"));
-    let ToolCallOutcome::Result(s) = outcome else {
-        panic!("expected a Result outcome")
-    };
-    assert!(
-        s.contains("invalid"),
-        "the refusal names the TOML failure: {s:?}"
-    );
-    assert!(
-        s.contains("the file is unchanged"),
-        "the refusal says the file is unchanged: {s:?}"
-    );
-    assert!(
-        !s.contains("EditFile"),
-        "nothing is offered for approval: {s:?}"
-    );
-    assert_eq!(
-        std::fs::read_to_string(&cfg).unwrap(),
-        before,
-        "the file is byte-for-byte unchanged"
-    );
-}
-
-#[tokio::test]
-async fn edit_file_config_masked_placeholder_never_matches() {
-    let (_home, dir) = config_edit_test_home();
-    let cfg = dir.path().join(".daemoneye/etc/config.toml");
-    let before = std::fs::read_to_string(&cfg).unwrap();
-    let outcome = super::super::run_edit_file(
-        crate::shell::registry(),
-        super::super::EditArgs {
-            id: "t20a-mask",
-            path: cfg.to_str().unwrap(),
-            operation: "edit",
-            old_string: Some("api_key = \"<REDACTED>\"\n"),
-            new_string: Some("api_key = \"<REDACTED>-edited\"\n"),
-            content: None,
-            dest_path: None,
-            host: None,
-            sudo: false,
-        },
-        Some("sess-20a"),
-        super::super::super::GhostCtx {
-            policy: None,
-            is_ghost: false,
-        },
-        &mut NoClient,
-    )
-    .await
-    .unwrap_or_else(|e| panic!("the refusal resolves: {e}"));
-    let ToolCallOutcome::Result(s) = outcome else {
-        panic!("expected a Result outcome")
-    };
-    assert!(
-        s.contains("old_string not found"),
-        "a masked placeholder does not match the real contents: {s:?}"
-    );
-    assert_eq!(
-        std::fs::read_to_string(&cfg).unwrap(),
-        before,
-        "nothing was written"
-    );
-}
-
-#[tokio::test]
-async fn edit_file_config_prompt_is_masked_and_always_asked() {
-    let (_home, dir) = config_edit_test_home();
-    let cfg = dir.path().join(".daemoneye/etc/config.toml");
-    let (mut tx, mut rx, prompts) = auto_approve_channel().await.unwrap();
-    let outcome = run_edit_with_spawn(
-        crate::shell::registry(),
-        RunEditArgs {
-            id: "t20a-prompt",
-            path: cfg.to_str().unwrap(),
-            old_string: "total_tool_calls_per_turn = 0",
-            new_string: "total_tool_calls_per_turn = 50",
-            host: &crate::host::HostId::Local,
-            sudo: false,
-        },
-        Some("sess-20a"),
-        &mut StreamClient::new(&mut tx, &mut rx),
-        Box::new(|_id| Box::pin(async { Ok(()) })),
-    )
-    .await
-    .unwrap_or_else(|e| panic!("the approved write resolves: {e}"));
-    let got = prompts.lock().unwrap().clone();
-    assert_eq!(got.len(), 1, "exactly one EditFilePrompt fires: {got:?}");
-    assert!(
-        got[0].contains("always_asked=true"),
-        "the prompt is never auto-approved on the wire: {got:?}"
-    );
-    assert!(
-        !got[0].contains("sk-ant-secret-value-0001"),
-        "the prompt never carries the secret value: {got:?}"
-    );
-    assert!(
-        got[0].contains("REDACTED"),
-        "the prompt's contents are masked: {got:?}"
-    );
-    let written = std::fs::read_to_string(&cfg).unwrap();
-    assert!(
-        written.contains("total_tool_calls_per_turn = 50"),
-        "the write used the unmasked strings and landed: {written:?}"
-    );
-    let ToolCallOutcome::Result(s) = outcome else {
-        panic!("expected a Result outcome")
-    };
-    assert!(s.contains("Edited"), "the write reports success: {s:?}");
-    assert!(
-        s.contains("The write succeeded, but the reload refused it"),
-        "with no installed handle the result names the reload's error \
-         without failing the write: {s:?}"
-    );
-    assert!(
-        s.contains("no config handle is installed"),
-        "the reload's own error comes back: {s:?}"
-    );
 }
 
 #[tokio::test]
@@ -926,46 +644,11 @@ async fn edit_file_ordinary_edit_prompt_is_not_masked() {
     assert!(s.contains("Edited"), "the write reports success: {s:?}");
 }
 
-#[test]
-fn edit_file_config_reports_the_reload_after_the_write() {
-    assert_eq!(
-        format!(
-            "\n\nReload: {}",
-            crate::cli::commands::format_reload(
-                &["limits.total_tool_calls_per_turn".to_string()],
-                &[],
-                &[],
-            )
-        ),
-        "\n\nReload: applied (1 key):\n  limits.total_tool_calls_per_turn\n\
-         waiting for a restart: (none)",
-        "the applied keys render through the formatter daemoneye reload uses"
-    );
-    assert_eq!(
-        format!(
-            "\n\nReload: {}",
-            crate::cli::commands::format_reload(&[], &[], &[])
-        ),
-        "\n\nReload: nothing changed",
-        "a no-change reload reads as `nothing changed`"
-    );
-    let e = anyhow::Error::msg("no config handle is installed — reload is a daemon-side op");
-    let s = format!(
-        "\n\nThe write succeeded, but the reload refused it: {e:#}. \
-         Restart the daemon (or run `daemoneye reload`) to pick it up."
-    );
-    assert!(
-        s.contains("The write succeeded"),
-        "a refused reload never undoes the write: {s:?}"
-    );
-    assert!(
-        s.contains("no config handle is installed"),
-        "the reload's error is named: {s:?}"
-    );
-}
-
+/// The seeded template still round-trips a config change, now through
+/// `set_config`: the schema pointer survives the atomic write and the
+/// running config would parse the new value.
 #[tokio::test(start_paused = true)]
-async fn the_seeded_template_round_trips_through_a_config_edit() {
+async fn the_seeded_template_round_trips_through_set_config() {
     let (_home, dir) = crate::test_home();
     let cfg = dir.path().join(".daemoneye/etc/config.toml");
     std::fs::copy("assets/etc/config.toml", &cfg).unwrap();
@@ -993,35 +676,24 @@ async fn the_seeded_template_round_trips_through_a_config_edit() {
     );
 
     let (mut sink_tx, mut sink_rx, _prompts) = auto_approve_channel().await.unwrap();
-
-    let outcome = super::super::run_edit_file(
-        crate::shell::registry(),
-        super::super::EditArgs {
-            id: "t20a-template",
-            path: cfg.to_str().unwrap(),
-            operation: "edit",
-            old_string: Some("model    = \"claude-sonnet-4-6\""),
-            new_string: Some("model    = \"claude-opus-4-6\""),
-            content: None,
-            dest_path: None,
-            host: None,
-            sudo: false,
+    let outcome = super::super::super::dispatch_config::dispatch(
+        &crate::ai::ConfigCall::SetConfig {
+            key: "models.default.model".to_string(),
+            value: "\"claude-opus-4-6\"".to_string(),
         },
-        Some("sess-20a"),
-        super::super::super::GhostCtx {
-            policy: None,
-            is_ghost: false,
-        },
+        "t20a-template",
         &mut StreamClient::new(&mut sink_tx, &mut sink_rx),
+        false,
+        Some("sess-20a"),
     )
     .await
-    .unwrap_or_else(|e| panic!("the template edit resolves: {e}"));
+    .unwrap_or_else(|e| panic!("the set resolves: {e}"));
     let ToolCallOutcome::Result(s) = outcome else {
         panic!("expected a Result outcome")
     };
     assert!(
-        s.contains("Edited"),
-        "the template edit is a normal approved edit: {s:?}"
+        s.contains("Set models.default.model."),
+        "the set reports success: {s:?}"
     );
     let after = std::fs::read_to_string(&cfg).unwrap();
     assert!(
@@ -1030,7 +702,7 @@ async fn the_seeded_template_round_trips_through_a_config_edit() {
         after.lines().next()
     );
     assert!(
-        after.contains("model    = \"claude-opus-4-6\""),
+        after.contains("claude-opus-4-6"),
         "the model key landed edited: {}",
         after
             .lines()
@@ -1050,29 +722,24 @@ async fn the_seeded_template_round_trips_through_a_config_edit() {
     );
 }
 
-#[tokio::test]
-async fn edit_file_config_refusal_names_every_error() {
-    let (_home, dir) = config_edit_test_home();
-    let cfg = dir.path().join(".daemoneye/etc/config.toml");
-    let before = std::fs::read_to_string(&cfg).unwrap();
+// ── 08c2: `edit_file` refuses the daemon's config.toml like any other
+// `~/.daemoneye/` path. The config group is the only way in.
+
+const CONFIG_REFUSAL: &str = "Error: edit_file cannot change the daemon's config — use \
+     set_config / unset_config (load_tools(groups=[\"config\"])).";
+
+/// Drive `run_edit_file` on `~/.daemoneye/etc/config.toml` and assert the
+/// refusal: the exact text, no frame sent, and the file byte-identical.
+async fn config_refusal(
+    id: &str,
+    args: super::super::EditArgs<'_>,
+    before: &[u8],
+    cfg: &std::path::Path,
+) {
     let outcome = super::super::run_edit_file(
         crate::shell::registry(),
-        super::super::EditArgs {
-            id: "t20b-two-bad-routes",
-            path: cfg.to_str().unwrap(),
-            operation: "edit",
-            old_string: Some("total_tool_calls_per_turn = 0"),
-            new_string: Some(
-                "total_tool_calls_per_turn = 0\n\
-                 [[notifications.route]]\nsink = \"command\"\n\
-                 [[notifications.route]]\nsink = \"history\"\ncommand = \"echo hi\"",
-            ),
-            content: None,
-            dest_path: None,
-            host: None,
-            sudo: false,
-        },
-        Some("sess-20b"),
+        args,
+        Some("sess-08c2"),
         super::super::super::GhostCtx {
             policy: None,
             is_ghost: false,
@@ -1080,27 +747,137 @@ async fn edit_file_config_refusal_names_every_error() {
         &mut NoClient,
     )
     .await
-    .unwrap_or_else(|e| panic!("the refusal resolves: {e}"));
+    .unwrap_or_else(|e| panic!("{id} must resolve: {e}"));
     let ToolCallOutcome::Result(s) = outcome else {
-        panic!("expected a Result outcome")
+        panic!("{id}: expected a Result outcome");
     };
-    assert!(
-        s.contains("invalid"),
-        "the refusal says invalid, not unparseable: {s:?}"
-    );
-    assert!(s.contains("#1"), "the refusal names route #1: {s:?}");
-    assert!(s.contains("#2"), "the refusal names route #2: {s:?}");
-    assert!(
-        s.contains("the file is unchanged"),
-        "the refusal says the file is unchanged: {s:?}"
-    );
-    assert!(
-        !s.contains("EditFile"),
-        "nothing is offered for approval: {s:?}"
+    assert_eq!(
+        s, CONFIG_REFUSAL,
+        "the refusal names the config tools: {s:?}"
     );
     assert_eq!(
-        std::fs::read_to_string(&cfg).unwrap(),
+        std::fs::read(cfg).unwrap(),
         before,
-        "the file is byte-for-byte unchanged"
+        "{id}: the file is byte-identical"
     );
+}
+
+#[tokio::test]
+async fn edit_file_refuses_a_config_edit_without_prompting() {
+    let (_home, dir) = config_edit_test_home();
+    let cfg = dir.path().join(".daemoneye/etc/config.toml");
+    let before = std::fs::read(&cfg).unwrap();
+    config_refusal(
+        "edit",
+        super::super::EditArgs {
+            id: "t08c2-edit",
+            path: cfg.to_str().unwrap(),
+            operation: "edit",
+            old_string: Some("model = \"claude\""),
+            new_string: Some("model = \"opus\""),
+            content: None,
+            dest_path: None,
+            host: None,
+            sudo: false,
+        },
+        &before,
+        &cfg,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn edit_file_refuses_a_config_create() {
+    let (_home, dir) = config_edit_test_home();
+    let cfg = dir.path().join(".daemoneye/etc/config.toml");
+    let before = std::fs::read(&cfg).unwrap();
+    config_refusal(
+        "create",
+        super::super::EditArgs {
+            id: "t08c2-create",
+            path: cfg.to_str().unwrap(),
+            operation: "create",
+            old_string: None,
+            new_string: None,
+            content: Some("[replaced]\n"),
+            dest_path: None,
+            host: None,
+            sudo: false,
+        },
+        &before,
+        &cfg,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn edit_file_refuses_a_config_delete() {
+    let (_home, dir) = config_edit_test_home();
+    let cfg = dir.path().join(".daemoneye/etc/config.toml");
+    let before = std::fs::read(&cfg).unwrap();
+    config_refusal(
+        "delete",
+        super::super::EditArgs {
+            id: "t08c2-delete",
+            path: cfg.to_str().unwrap(),
+            operation: "delete",
+            old_string: None,
+            new_string: None,
+            content: None,
+            dest_path: None,
+            host: None,
+            sudo: false,
+        },
+        &before,
+        &cfg,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn edit_file_refuses_a_config_copy() {
+    let (_home, dir) = config_edit_test_home();
+    let cfg = dir.path().join(".daemoneye/etc/config.toml");
+    let before = std::fs::read(&cfg).unwrap();
+    config_refusal(
+        "copy",
+        super::super::EditArgs {
+            id: "t08c2-copy",
+            path: cfg.to_str().unwrap(),
+            operation: "copy",
+            old_string: None,
+            new_string: None,
+            content: None,
+            dest_path: Some("/tmp/de-08c2-copy-dest.toml"),
+            host: None,
+            sudo: false,
+        },
+        &before,
+        &cfg,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn edit_file_refuses_a_config_edit_with_a_host_and_sudo() {
+    let (_home, dir) = config_edit_test_home();
+    let cfg = dir.path().join(".daemoneye/etc/config.toml");
+    let before = std::fs::read(&cfg).unwrap();
+    config_refusal(
+        "host+sudo",
+        super::super::EditArgs {
+            id: "t08c2-host",
+            path: cfg.to_str().unwrap(),
+            operation: "edit",
+            old_string: Some("model = \"claude\""),
+            new_string: Some("model = \"opus\""),
+            content: None,
+            dest_path: None,
+            host: Some("pinky"),
+            sudo: true,
+        },
+        &before,
+        &cfg,
+    )
+    .await;
 }

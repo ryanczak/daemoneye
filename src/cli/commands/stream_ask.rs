@@ -360,6 +360,7 @@ async fn handle_runbook_or_file_prompt(
             dest_path,
             sudo,
             always_asked,
+            takes_effect,
         } => {
             let (approved, user_message) = prompt_edit_file_ratatui(
                 renderer,
@@ -373,6 +374,7 @@ async fn handle_runbook_or_file_prompt(
                 dest_path.as_deref(),
                 sudo,
                 always_asked,
+                takes_effect.as_deref(),
             )
             .await;
             send_request(

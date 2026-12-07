@@ -95,6 +95,7 @@ where
             dest_path: None,
             sudo: false,
             always_asked: true,
+            takes_effect: None,
         })
         .await?;
     if let Err(outcome) = await_edit_file_response(id, client).await? {
@@ -158,6 +159,7 @@ where
             dest_path: None,
             sudo: false,
             always_asked: true,
+            takes_effect: None,
         })
         .await?;
     if let Err(outcome) = await_edit_file_response(id, client).await? {

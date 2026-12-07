@@ -416,6 +416,7 @@ fn program_status_emit_frame_mapping() {
                 dest_path: None,
                 sudo: false,
                 always_asked: false,
+                takes_effect: None,
             },
             Kind::Permission,
         ),

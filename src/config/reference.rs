@@ -35,13 +35,14 @@ This file is generated from the config schema by `config_reference()` in
 `src/config/reference.rs` — do not edit it by hand. Edit the schema's source
 (the doc comments on the `Config` structs) and the test regenerates it.
 
-**How a change lands.** Asked to edit the config, the model uses `edit_file`
-with `operation=\"edit\"` on `~/.daemoneye/etc/config.toml`: the replacement is
-parsed as the daemon's `Config` before anything is prompted — a result that
-does not parse is refused and the file is unchanged — the prompt is always
-asked (never session-approved) with secrets masked, and after the approval the
-daemon reloads the config, reporting the keys that changed and the keys that
-wait for a restart. A hand edit of the file lands at `daemoneye reload` (or a
+**How a change lands.** Config changes go through the `config` group's
+`set_config` / `unset_config` tools: the change is planned and validated
+first — an invalid one is refused with the reason and the file is unchanged —
+then always asked (never session-approved) with secrets masked, and after the
+approval the value is written atomically and the daemon reloads the config,
+reporting the keys that changed and the keys that wait for a restart. From the
+command line, `daemoneye config set` / `daemoneye config unset` do the same
+without the prompt. A hand edit of the file lands at `daemoneye reload` (or a
 restart). Secrets — `models.<name>.api_key`, `webhook.secret` — show masked in
 every read; they are never echoed back.
 

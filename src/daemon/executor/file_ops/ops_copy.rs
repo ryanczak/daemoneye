@@ -123,6 +123,7 @@ where
             dest_path: Some(dest.to_string()),
             sudo: false,
             always_asked: false,
+            takes_effect: None,
         })
         .await?;
 
@@ -164,6 +165,7 @@ where
             dest_path: Some(format!("{} (remote via host {})", dest, name)),
             sudo: false,
             always_asked: false,
+            takes_effect: None,
         })
         .await?;
 

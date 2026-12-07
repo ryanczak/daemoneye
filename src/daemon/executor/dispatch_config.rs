@@ -6,7 +6,7 @@
 //! A child module of `src/daemon/executor/mod.rs`.
 
 use super::ToolCallOutcome;
-use super::file_ops::{await_edit_file_response, format_edit_reload_report};
+use super::file_ops::await_edit_file_response;
 use crate::ai::ConfigCall;
 use crate::config::edit::{Edit, EditError, masked_text, plan_edit, write_config_atomically};
 use crate::config::schema::ReloadClass;
@@ -185,6 +185,13 @@ where
             dest_path: None,
             sudo: false,
             always_asked: true,
+            takes_effect: Some(
+                match plan.reload {
+                    ReloadClass::Live => "live",
+                    ReloadClass::Restart => "restart",
+                }
+                .to_string(),
+            ),
         })
         .await?;
     if let Err(outcome) = await_edit_file_response(id, client).await? {
@@ -211,6 +218,27 @@ where
     }
     text.push_str(&format_edit_reload_report());
     result(text)
+}
+
+/// Run the phase-19 reload and render its outcome the way `daemoneye
+/// reload` does. The formatting seam takes the error only: the applied /
+/// restart-required lists come out of [`crate::config::format_reload`]
+/// directly, so the wording stays in one place.
+pub(in crate::daemon::executor) fn format_edit_reload_report() -> String {
+    match crate::config::daemon_reload() {
+        Ok(outcome) => format!(
+            "\n\nReload: {}",
+            crate::config::format_reload(
+                &outcome.applied,
+                &outcome.restart_required,
+                &outcome.warnings
+            )
+        ),
+        Err(e) => format!(
+            "\n\nThe write succeeded, but the reload refused it: {e:#}. \
+             Restart the daemon (or run `daemoneye reload`) to pick it up."
+        ),
+    }
 }
 
 #[cfg(test)]

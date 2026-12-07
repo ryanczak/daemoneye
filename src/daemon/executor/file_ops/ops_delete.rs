@@ -50,6 +50,7 @@ where
                     dest_path: None,
                     sudo: false,
                     always_asked: false,
+                    takes_effect: None,
                 })
                 .await?;
 
@@ -116,6 +117,7 @@ where
             dest_path: None,
             sudo: false,
             always_asked: false,
+            takes_effect: None,
         })
         .await?;
 

@@ -146,7 +146,7 @@ Drafted on demand. The plan is design doc § 5.
 | 08b1 | config-edit-core ([phase-08b1-config-edit-core.md](phase-08b1-config-edit-core.md)) | done |
 | 08b2 | config-cli-edit ([phase-08b2-config-cli-edit.md](phase-08b2-config-cli-edit.md)) | done |
 | 08c1 | config-ai-tools ([phase-08c1-config-ai-tools.md](phase-08c1-config-ai-tools.md)) | done |
-| 08c2 | config-ai-prompt ([phase-08c2-config-ai-prompt.md](phase-08c2-config-ai-prompt.md)) | todo |
+| 08c2 | config-ai-prompt ([phase-08c2-config-ai-prompt.md](phase-08c2-config-ai-prompt.md)) | in-progress |
 | 08d | config-ai-secrets | planned |
 | 08e | daemon-restart | planned |
 | 08f | restart-tool | planned |

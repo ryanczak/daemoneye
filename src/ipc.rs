@@ -600,6 +600,12 @@ pub enum Response {
         /// old frame still decodes.
         #[serde(default)]
         always_asked: bool,
+        /// Set only by the config tools: `"live"` when the change applies on
+        /// reload, `"restart"` when it needs the next daemon start. The
+        /// panel prints the corresponding line. Defaulted so an old frame
+        /// still decodes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        takes_effect: Option<String>,
     },
 
     /// Sent after each AI turn completes, carrying the prompt token count from

@@ -695,6 +695,18 @@ pub(super) fn edit_file_grants_session(
     is_session && !all_approved && !sudo && !always_asked
 }
 
+/// The panel's reload-class line for a config change: `"live"` prints the
+/// on-reload line, `"restart"` the next-daemon-start line, and anything
+/// else — including `None`, which every non-config sender uses — prints
+/// nothing.
+pub(super) fn takes_effect_line(takes_effect: Option<&str>) -> Option<String> {
+    match takes_effect {
+        Some("live") => Some("  ⟳ takes effect on reload\n".to_string()),
+        Some("restart") => Some("  ⟳ takes effect at the next daemon start\n".to_string()),
+        _ => None,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn prompt_edit_file_ratatui(
     renderer: &mut crate::cli::render_ratatui::RatatuiRendererStdout,
@@ -708,6 +720,7 @@ pub(super) async fn prompt_edit_file_ratatui(
     dest_path: Option<&str>,
     sudo: bool,
     always_asked: bool,
+    takes_effect: Option<&str>,
 ) -> (bool, Option<String>) {
     let op_label = match operation {
         "create" => "create file",
@@ -718,6 +731,9 @@ pub(super) async fn prompt_edit_file_ratatui(
     let _ = renderer.commit(&format!("\n  ⚙ AI wants to {}: {}\n", op_label, path));
     if sudo {
         let _ = renderer.commit("  ⚠ runs as root (sudo) on the host\n");
+    }
+    if let Some(line) = takes_effect_line(takes_effect) {
+        let _ = renderer.commit(&line);
     }
     if always_asked {
         let _ =
@@ -769,5 +785,36 @@ pub(super) async fn prompt_edit_file_ratatui(
         (true, None)
     } else {
         (false, commit_declined(renderer, user_msg))
+    }
+}
+
+#[cfg(test)]
+mod takes_effect_tests {
+    use super::takes_effect_line;
+
+    #[test]
+    fn a_live_change_prints_the_reload_line() {
+        assert_eq!(
+            takes_effect_line(Some("live")).as_deref(),
+            Some("  ⟳ takes effect on reload\n")
+        );
+    }
+
+    #[test]
+    fn a_restart_change_prints_the_next_daemon_start_line() {
+        assert_eq!(
+            takes_effect_line(Some("restart")).as_deref(),
+            Some("  ⟳ takes effect at the next daemon start\n")
+        );
+    }
+
+    #[test]
+    fn no_reload_class_prints_nothing() {
+        assert_eq!(takes_effect_line(None), None);
+    }
+
+    #[test]
+    fn an_unknown_value_prints_nothing() {
+        assert_eq!(takes_effect_line(Some("whenever")), None);
     }
 }

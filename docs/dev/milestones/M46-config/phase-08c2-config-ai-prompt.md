@@ -1,7 +1,7 @@
 # Phase 08c2 — config-ai-prompt: one way in, the panel's reload class, and the prompt
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-06
 **Depends on:** 08c1 (done)
 **Estimated diff:** about +350 / −600 lines
@@ -219,3 +219,128 @@ You have up to 1200 turns; use them efficiently. Read the scoping
 hints first and widen only if you must, logging why.
 
 ## Update Log
+
+### Update — 2026-12-06 23:55 (started)
+
+Work begun: status flipped to in-progress, README row updated, task
+breakdown below.
+
+**Task breakdown:**
+1. Add `takes_effect: Option<String>` to `EditFilePrompt` in
+   `src/ipc.rs` (`#[serde(default, skip_serializing_if = "Option::is_none")]`);
+   build and add `takes_effect: None` at every constructor the compiler names.
+2. Client: pure line-choice function in `stream_prompts.rs` (unit-tested for
+   `live`, `restart`, `None`, unknown); call it in the edit-file prompt;
+   touch `stream_ask.rs` / `ask.rs` destructures if needed.
+3. `dispatch_config.rs`: `set_config`/`unset_config` send `Some("live")` or
+   `Some("restart")` from `plan.reload`; extend the test asserting
+   `takes_effect == Some("restart")` for `webhook.port`.
+4. `edit_file` refusal: `file_ops/write.rs` refuses
+   `~/.daemoneye/etc/config.toml` naming `set_config`/`unset_config`;
+   delete the `is_config` branch in `ops.rs`; move
+   `format_edit_reload_report` into `dispatch_config.rs` and drop the
+   `file_ops` re-export; rewrite `ops_config_tests.rs` (delete config-edit
+   tests from `config_edit_test_home` on, add refusal tests for
+   edit/create/delete/copy, keep the unrelated and non-exception tests,
+   re-point or delete the template round-trip test).
+5. `assets/prompts/sre.toml`: rewrite the "both admit" block and the
+   filesystem-map bullet; add the pattern to the `config` group paragraph.
+6. `src/config/reference.rs` preamble rewrite; re-bless
+   `assets/memory/knowledge/config-reference.md` with
+   `DAEMONEYE_BLESS_REFERENCE=1 cargo test --lib -- config::reference::`.
+7. Doc rows: CLAUDE.md `edit_file`/`read_file` rows, README `edit_file` row.
+8. Gates + acceptance criteria 1–10, evidence into this log.
+
+### Update — 2026-12-07 00:20 (progress)
+
+Tasks 1–3 done: `takes_effect` field added (no protocol bump),
+`takes_effect_line` pure function unit-tested (4 cases), `set_config`
+sends the class from `plan.reload`, `webhook.port` test asserts
+`Some("restart")`. Starting task 4 (the `edit_file` refusal and test
+rewrite).
+
+
+### Update — 2026-12-07 00:45 (progress)
+
+Task 4 done: the `edit_file` config exception is gone —
+`validate_edit_file_request` refuses `~/.daemoneye/etc/config.toml`
+before any operation runs (all four operations, host and sudo
+included); the `is_config` branch in `ops.rs` is deleted;
+`format_edit_reload_report` moved into `dispatch_config.rs` (its only
+caller) and the `file_ops` re-export went. `ops_config_tests.rs` from
+`config_edit_test_home` on: the exception's tests deleted, five
+refusal tests added (edit/create/delete/copy/host+sudo), the two
+unrelated tests kept, and the template round-trip test re-pointed at
+`set_config` (it kept the seeded-template, schema-pointer and
+parse properties `dispatch_config_tests.rs` had not covered).
+Starting task 5 (sre.toml, preamble, doc rows).
+
+### Update — 2026-12-07 01:00 (progress)
+
+Tasks 5–7 done. `sre.toml`: the "both admit" block and the filesystem-map
+bullet now say `read_file` reads it masked and changes go through the
+`config` group; the `config` group paragraph carries the pattern (look
+for a setting before suggesting a workaround, explain it, set it after
+approval, say whether it applies now). The reference preamble's "How a
+change lands" describes `set_config` / `unset_config` and
+`daemoneye config set`; re-blessed with
+`DAEMONEYE_BLESS_REFERENCE=1 cargo test --lib -- config::reference::`.
+CLAUDE.md's `edit_file`/`read_file` rows and README's `edit_file` row
+updated. `cargo test --test doc_truth` passes (14). Starting the gates.
+
+### Update — 2026-12-07 01:20 (end-to-end verification)
+
+All acceptance criteria run against the real artifacts; outputs captured
+mechanically in one session (positive control: the refusal tests drive
+the real `~/.daemoneye/etc/config.toml` under a temp HOME and assert the
+file is byte-identical — a no-op run would leave the read-back equal to
+a mutated file, and the seeded-template test asserts the write actually
+landed).
+
+1. `cargo test --lib -- dispatch_config`
+   → `test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured;
+   3698 filtered out; finished in 0.11s`
+   (`an_approved_set_prompts_once_always_asked_then_writes` asserts
+   `takes_effect == Some("restart")` for `set_config webhook.port`).
+2. `cargo test --lib -- takes_effect`
+   → `test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured;
+   3704 filtered out; finished in 0.00s` (live, restart, None, unknown).
+3. `cargo test --lib -- file_ops`
+   → `test result: ok. 93 passed; 0 failed; 4 ignored; 0 measured;
+   3611 filtered out; finished in 7.32s`. The five new refusal tests
+   (`edit_file_refuses_a_config_{edit,create,delete,copy,
+   edit_with_a_host_and_sudo}`) each assert the exact refusal text
+   naming `set_config` / `unset_config`, one call resolving with no
+   frame (a `NoClient` send would panic the test on a frame), and the
+   file byte-identical to the pre-call read.
+4. `grep -n "is_config" src/daemon/executor/file_ops/ops.rs` → no
+   output (rc=1);
+   `grep -rn "format_edit_reload_report" src --include=*.rs | grep -v
+   dispatch_config` → no output (rc=1).
+5. `grep -n "the model uses \`edit_file\`"
+   assets/memory/knowledge/config-reference.md` → no output;
+   `grep -c "set_config" assets/memory/knowledge/config-reference.md`
+   → `1`; `cargo test --lib -- config::reference::` → `test result: ok.
+   5 passed; ...`. The `approvals.file_edits` and
+   `limits.per_tool_batch` rows that mention `edit_file` are intact.
+6. `grep -n "both admit\|editable with \`edit_file\`"
+   assets/prompts/sre.toml` → no output;
+   `grep -c "find_config_keys" assets/prompts/sre.toml` → `2`.
+7. `cargo test --test doc_truth` → `test result: ok. 14 passed; 0
+   failed; ...`.
+8. Preservation: `git diff HEAD -- src/ipc.rs | grep PROTOCOL_VERSION`
+   → no output; `git diff --stat HEAD -- Cargo.toml Cargo.lock
+   tests/*allowlist* src/main.rs` → no output.
+9. Real-HOME check: `touch /tmp/de-08c2-marker; cargo test; find
+   ~/.daemoneye/etc ~/.daemoneye/agents -newer /tmp/de-08c2-marker`
+   → no output.
+10. Gates: `cargo fmt --all -- --check` clean; `cargo build` →
+   `Finished \`dev\` profile`; `cargo clippy --all-targets
+   --all-features -- -D warnings` → `Finished \`dev\` profile`;
+   `cargo test` → 16 suites, all
+   `test result: ok` (3698 lib tests, 0 failed); `pgrep -af
+   '^/home/matt/src/daemoneye/target'` → no output (rc=1).
+
+
+
+

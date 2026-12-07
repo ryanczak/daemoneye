@@ -68,7 +68,12 @@ fn validate_edit_file_request(
     if !std::path::Path::new(path).is_absolute() {
         return Err("Error: path must be absolute.".to_string());
     }
-    if super::in_daemoneye_dir(path) && !super::is_daemoneye_config(path) {
+    if super::is_daemoneye_config(path) {
+        return Err("Error: edit_file cannot change the daemon's config — use \
+             set_config / unset_config (load_tools(groups=[\"config\"]))."
+            .to_string());
+    }
+    if super::in_daemoneye_dir(path) {
         return Err(
             "Error: edit_file cannot access the daemoneye configuration \
              directory. Use the dedicated tools (write_script, write_runbook, \
@@ -91,28 +96,6 @@ fn validate_edit_file_request(
              directory."
                 .to_string(),
         );
-    }
-    if super::is_daemoneye_config(path) {
-        if operation != "edit" {
-            return Err(format!(
-                "Error: edit_file operation=\"{operation}\" cannot touch the \
-                 daemoneye config — only operation=\"edit\" opens etc/config.toml."
-            ));
-        }
-        if sudo {
-            return Err(
-                "Error: a config edit runs as the daemon user — sudo is not \
-                 supported for etc/config.toml."
-                    .to_string(),
-            );
-        }
-        if host_id != crate::host::HostId::Local {
-            return Err(
-                "Error: the daemoneye config is the daemon host's file — omit \
-                 host (or pass \"local\") to edit it."
-                    .to_string(),
-            );
-        }
     }
 
     if sudo {

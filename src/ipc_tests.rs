@@ -1432,6 +1432,7 @@ fn edit_file_prompt_root_flag_defaults_to_false() {
         dest_path: None,
         sudo: true,
         always_asked: true,
+        takes_effect: None,
     };
     match roundtrip_resp(&resp) {
         Response::EditFilePrompt { sudo, .. } => assert!(
@@ -1465,6 +1466,7 @@ fn edit_file_prompt_without_the_flag_decodes() {
         dest_path: None,
         sudo: false,
         always_asked: true,
+        takes_effect: None,
     };
     match roundtrip_resp(&resp) {
         Response::EditFilePrompt { always_asked, .. } => assert!(

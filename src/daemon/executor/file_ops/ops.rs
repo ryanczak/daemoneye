@@ -204,6 +204,7 @@ where
             dest_path: None,
             sudo,
             always_asked: false,
+            takes_effect: None,
         })
         .await?;
 
@@ -341,41 +342,17 @@ where
 
     let updated = original.replacen(old_string, new_string, 1);
 
-    let is_config = super::is_daemoneye_config(path);
-    if is_config {
-        let check = crate::config::check_config_text(&std_path, &updated);
-        let errors: Vec<String> = check
-            .diagnostics
-            .iter()
-            .filter(|d| d.severity == crate::config::Severity::Error)
-            .map(|d| d.to_string())
-            .collect();
-        if !errors.is_empty() {
-            return Ok(ToolCallOutcome::Result(format!(
-                "Error: the edit would leave {} invalid — the file is unchanged. {}",
-                path,
-                errors.join("\n")
-            )));
-        }
-    }
-
-    let mask = |s: &str| {
-        if is_config {
-            crate::ai::mask_sensitive(s)
-        } else {
-            s.to_string()
-        }
-    };
     client
         .send(Response::EditFilePrompt {
             id: id.to_string(),
             path: path.to_string(),
             operation: "edit".to_string(),
-            existing_content: Some(mask(&original)),
-            new_content: Some(mask(&updated)),
+            existing_content: Some(original.clone()),
+            new_content: Some(updated.clone()),
             dest_path: None,
             sudo: false,
-            always_asked: is_config,
+            always_asked: false,
+            takes_effect: None,
         })
         .await?;
 
@@ -397,14 +374,10 @@ where
 
     let old_lines = old_string.lines().count();
     let new_lines = new_string.lines().count();
-    let mut result = format!(
+    Ok(ToolCallOutcome::Result(format!(
         "Edited {}: replaced {} line(s) with {} line(s).",
         path, old_lines, new_lines
-    );
-    if is_config {
-        result.push_str(&format_edit_reload_report());
-    }
-    Ok(ToolCallOutcome::Result(result))
+    )))
 }
 
 fn commit_local_edit_atomic(
@@ -446,27 +419,6 @@ fn commit_local_edit_atomic(
         return fail(format!("Error committing edit: {}", e), &tmp_path);
     }
     Ok(())
-}
-
-/// Run the phase-19 reload and render its outcome the way `daemoneye
-/// reload` does. The formatting seam takes the error only: the applied /
-/// restart-required lists come out of [`crate::config::format_reload`]
-/// directly, so the wording stays in one place.
-pub(in crate::daemon::executor) fn format_edit_reload_report() -> String {
-    match crate::config::daemon_reload() {
-        Ok(outcome) => format!(
-            "\n\nReload: {}",
-            crate::config::format_reload(
-                &outcome.applied,
-                &outcome.restart_required,
-                &outcome.warnings
-            )
-        ),
-        Err(e) => format!(
-            "\n\nThe write succeeded, but the reload refused it: {e:#}. \
-             Restart the daemon (or run `daemoneye reload`) to pick it up."
-        ),
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -589,6 +541,7 @@ where
                     dest_path: None,
                     sudo: false,
                     always_asked: false,
+                    takes_effect: None,
                 })
                 .await?;
 
@@ -640,6 +593,7 @@ where
             dest_path: None,
             sudo: false,
             always_asked: false,
+            takes_effect: None,
         })
         .await?;
 

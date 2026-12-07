@@ -101,12 +101,18 @@ async fn an_approved_set_prompts_once_always_asked_then_writes() {
         always_asked,
         existing_content,
         new_content,
+        takes_effect,
         ..
     } = &frames[0]
     else {
         panic!("expected an EditFilePrompt, got {:?}", frames[0]);
     };
     assert!(*always_asked);
+    assert_eq!(
+        takes_effect.as_deref(),
+        Some("restart"),
+        "webhook.port is a restart-class key"
+    );
     for content in [existing_content, new_content] {
         let content = content.as_deref().expect("content");
         assert!(!content.contains(LITERAL), "the panel leaks: {content}");
