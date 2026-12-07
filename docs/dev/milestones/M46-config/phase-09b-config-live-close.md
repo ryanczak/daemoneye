@@ -12,6 +12,9 @@
   2026-12-07. It is architect work: it runs against the real
   `~/.daemoneye` and the real daemon, which no executor may touch.
 - 2026-12-07 — started (in-progress): architect takeover.
+- 2026-12-07 — waiting on 09c. Steps 1–4 passed on `876ef02d`'s build.
+  The PE asked for the live close's findings to be fixed first (09c).
+  Steps 2–3 rerun on 09c's build before the chat checks.
 
 ## Goal
 

@@ -154,6 +154,7 @@ Drafted on demand. The plan is design doc § 5.
 | 08f2 | restart-notice ([phase-08f2-restart-notice.md](phase-08f2-restart-notice.md)) | done |
 | 09a | config-docs ([phase-09a-config-docs.md](phase-09a-config-docs.md)) | done |
 | 09b | config-live-close ([phase-09b-config-live-close.md](phase-09b-config-live-close.md)) | in-progress |
+| 09c | config-close-findings ([phase-09c-config-close-findings.md](phase-09c-config-close-findings.md)) | todo |
 
 ## Notes
 

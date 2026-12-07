@@ -10,10 +10,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 09b, config-live-close
-([phase-09b-config-live-close.md](milestones/M46-config/phase-09b-config-live-close.md)),
-in progress: architect work on pinky, with the PE at the keyboard for the
-chat checks.
+**Active phase:** 09c, config-close-findings
+(`docs/dev/milestones/M46-config/phase-09c-config-close-findings.md`), todo:
+`config set` appends or replaces one array-of-tables element (a route), and
+the setup, webhook-bind, pricing and doctor messages stop saying "edit
+config.toml". 09b (the live close) waits for it: steps 1–4 passed, and the
+install and start rerun on 09c's build before the PE's chat checks.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
