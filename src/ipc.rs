@@ -170,6 +170,13 @@ pub enum Request {
         #[serde(default)]
         user_message: Option<String>,
     },
+    /// Approve or deny a daemon restart requested through the
+    /// `restart_daemon` tool (M46 08f1). There is no session approval: the
+    /// user is asked every time.
+    RestartResponse {
+        id: String,
+        approved: bool,
+    },
     /// Approve or deny a runbook write proposed by the AI.
     RunbookWriteResponse {
         id: String,
@@ -537,6 +544,16 @@ pub enum Response {
         #[serde(default)]
         host: Option<String>,
         message: String,
+    },
+    /// The AI asks to restart the daemon to apply the keys
+    /// `restart_required` names (M46 08f1); the client MUST prompt the user
+    /// — yes or no only, never a session approval — then return
+    /// `Request::RestartResponse`. `cancel_runs` names the ghost runs
+    /// `cancel_running: true` would cancel.
+    RestartPrompt {
+        id: String,
+        restart_required: Vec<String>,
+        cancel_runs: Vec<String>,
     },
     /// The AI wants to call an MCP server's tool (M44); the client MUST
     /// prompt the user, then return `Request::McpCallResponse`. `arguments` is

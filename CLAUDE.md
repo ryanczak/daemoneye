@@ -167,7 +167,7 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It fo
 
 ### Current AI tools
 
-**52 tools: 31 core + 21 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
+**53 tools: 31 core + 22 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
 `src/ai/tools/defs.rs` — `core` means `None` (rendered on every request); a group
 name means the tool is omitted until `load_tools` pulls the group in. **Note the
 asymmetry**: for scripts, runbooks and memory the *write* side is core while the
@@ -221,6 +221,7 @@ asymmetry**: for scripts, runbooks and memory the *write* side is core while the
 | `set_config` | **config** | Set one key in `config.toml` through the M46 edit core (comments and order kept): a candidate with an `Error`, an unknown key or a literal secret is refused with no prompt; otherwise the file-edit panel with the masked diff and `always_asked`, the atomic write, then the reload, whose report the result carries. Refused to ghosts |
 | `set_config_secret` | **config** | Set a secret key (`secret_paths()`: a model's `api_key`, `webhook.secret`, an MCP server's `bearer_token` / header) without the value reaching the model: a non-secret key or a ghost is refused; the `{ file = "~/.daemoneye/etc/secrets/<key>" }` reference is planned through the edit core (its not-yet-written file allowed), the file-edit panel is always asked unless the key already names that file (a rotation), then the value is asked with `CredentialPrompt` (empty = cancelled), written `0600` (directory `0700`), the config re-planned strictly and written, and reloaded. The value is never in a result, frame, log or event |
 | `unset_config` | **config** | Remove one key, table or array element from `config.toml` the same way as `set_config`. Refused to ghosts |
+| `restart_daemon` | **config** | Restart the daemon to apply the keys `set_config` reported as waiting for a restart. The user is always asked (yes/no, never session-approved); the panel names the waiting keys and any ghost runs `cancel_running: true` would cancel. On approval the intent is recorded and the restart begins after this answer — the chat reconnects by itself. A config error or a ghost run in flight (without `cancel_running`) is refused before the prompt. Refused to ghosts |
 | `create_agent` | **agents** | Create/update `~/.daemoneye/agents/<name>/config.toml`; approval-gated |
 | `read_agent` | **agents** | Read a named agent's full config |
 | `list_agents` | **agents** | List agents with descriptions and models |

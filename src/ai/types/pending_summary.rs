@@ -38,6 +38,13 @@ impl PendingCall {
                 }
                 s
             }
+            CallKind::Config(ConfigCall::RestartDaemon { cancel_running }) => {
+                if *cancel_running {
+                    "cancel_running=true".to_string()
+                } else {
+                    String::new()
+                }
+            }
             CallKind::Artifact(ArtifactCall::ReadRunbook { name, .. }) => name.clone(),
             CallKind::Config(ConfigCall::FindConfigKeys { query }) => query.clone(),
             CallKind::Config(ConfigCall::ExplainConfigKey { key })

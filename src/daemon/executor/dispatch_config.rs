@@ -25,6 +25,8 @@ pub(super) async fn dispatch<C>(
     client: &mut C,
     is_ghost: bool,
     session_id: Option<&str>,
+    runs: &crate::daemon::run::RunRegistry,
+    sessions: &crate::daemon::session::SessionStore,
 ) -> anyhow::Result<ToolCallOutcome>
 where
     C: super::client::ToolClient,
@@ -49,6 +51,18 @@ where
         }
         ConfigCall::SetConfigSecret { key } => {
             secret::set_config_secret(id, key, is_ghost, session_id, client).await
+        }
+        ConfigCall::RestartDaemon { cancel_running } => {
+            restart::restart_daemon(
+                id,
+                *cancel_running,
+                is_ghost,
+                session_id,
+                runs,
+                sessions,
+                client,
+            )
+            .await
         }
     }
 }
@@ -285,6 +299,9 @@ pub(in crate::daemon::executor) fn format_edit_reload_report() -> String {
 
 #[path = "dispatch_config_secret.rs"]
 mod secret;
+
+#[path = "dispatch_config_restart.rs"]
+mod restart;
 
 #[cfg(test)]
 #[path = "dispatch_config_tests.rs"]

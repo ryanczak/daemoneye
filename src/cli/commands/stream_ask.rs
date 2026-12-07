@@ -547,6 +547,11 @@ async fn handle_stream_frame(
             handle_mcp_call_prompt(msg, tx, renderer, stdin, sb, approval, status).await?;
             Ok(false)
         }
+        Response::RestartPrompt { .. } => {
+            super::prompts_restart::handle_restart_prompt(msg, tx, renderer, stdin, sb, status)
+                .await?;
+            Ok(false)
+        }
         Response::RunbookWritePrompt { .. }
         | Response::RunbookDeletePrompt { .. }
         | Response::EditFilePrompt { .. } => {

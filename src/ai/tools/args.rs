@@ -317,6 +317,12 @@ pub(super) struct SetConfigSecretArgs {
 }
 
 #[derive(Deserialize)]
+pub(super) struct RestartDaemonArgs {
+    #[serde(default)]
+    cancel_running: bool,
+}
+
+#[derive(Deserialize)]
 pub(super) struct DeleteKitArgs {
     name: String,
 }
@@ -674,6 +680,7 @@ impl_tool_args!(ExplainConfigKeyArgs => Config(ConfigCall::ExplainConfigKey) { k
 impl_tool_args!(SetConfigArgs => Config(ConfigCall::SetConfig) { key, value });
 impl_tool_args!(UnsetConfigArgs => Config(ConfigCall::UnsetConfig) { key });
 impl_tool_args!(SetConfigSecretArgs => Config(ConfigCall::SetConfigSecret) { key });
+impl_tool_args!(RestartDaemonArgs => Config(ConfigCall::RestartDaemon) { cancel_running });
 impl_tool_args!(RunLogTailArgs => RunLog(RunLogCall::RunLogTail) { run_id, limit });
 impl_tool_args!(RunLogSearchArgs => RunLog(RunLogCall::RunLogSearch) { run_id, query, limit });
 impl_tool_args!(GetTurnArgs => RunLog(RunLogCall::GetTurn) { run_id, turn });

@@ -497,6 +497,7 @@ where
                 &ctx.state.bus,
                 &ctx.state.sandboxes,
                 &ctx.state.mcp,
+                &ctx.state.runs,
             )
             .with_cancel(cancel),
             &ctx.state.schedules,

@@ -71,22 +71,7 @@ pub(super) async fn handle_restart<W>(
 where
     W: tokio::io::AsyncWriteExt + Unpin,
 {
-    let errors = tokio::task::spawn_blocking(|| {
-        crate::daemon::restart::restart_errors(&crate::config::Config::check_file().diagnostics)
-    })
-    .await
-    .unwrap_or_else(|e| vec![format!("config check failed: {e}")]);
-
-    match crate::daemon::restart::decide(&errors) {
-        crate::daemon::restart::RestartDecision::Refuse(reason) => {
-            log::info!("{reason}");
-            send_response_split(tx, Response::Error(reason)).await?;
-            return Ok(());
-        }
-        crate::daemon::restart::RestartDecision::Go => {}
-    }
-
-    if let Err(reason) = crate::daemon::restart::check_in_flight(
+    if let Err(reason) = crate::daemon::restart::preflight(
         &state.runs,
         cancel_running,
         crate::daemon::restart::RUN_WAIT,
@@ -113,15 +98,7 @@ where
     if let Err(e) = &replied {
         log::warn!("restart: the Restarting reply did not reach the client: {e:#}");
     }
-    log_event(
-        "daemon_restart",
-        serde_json::json!({ "pid": pid, "reason": "restart request" }),
-    );
-    // SAFETY: Graceful self-signal to trigger the tokio signal handler. No
-    // safe wrapper exists in the Rust stdlib for sending a signal to self.
-    unsafe {
-        libc::kill(libc::getpid(), libc::SIGTERM);
-    }
+    crate::daemon::restart::signal_handover(pid);
     replied?;
     Ok(())
 }

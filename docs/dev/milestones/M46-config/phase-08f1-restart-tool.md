@@ -1,7 +1,7 @@
 # Phase 08f1 — restart-tool: the approval-gated `restart_daemon` AI tool
 
 **Milestone:** M46 — Configuration management
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-06
 **Depends on:** 08e2 (done)
 **Estimated diff:** about +600 lines
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-06 — drafted (todo).
+- 2026-12-07 — in-progress (executor started).
+- 2026-12-07 — hard_fail (NoProgressStall at 425 turns) → done: architect takeover.
 
 ## Goal
 
@@ -269,3 +271,173 @@ You have up to 1200 turns; use them efficiently. Read the scoping
 hints first and widen only if you must, logging why.
 
 ## Update Log
+
+### Update — 2026-12-07 03:40 (started)
+
+Work on 08f1 has begun. Task breakdown:
+
+1. `ConfigHandle::pending_restart_keys()` in `src/config/handle.rs`, sharing
+   `reload`'s restart-section diff helper, plus its tests (a changed
+   restart-only key is named, a live key is not, the running config is
+   untouched).
+2. A shared checks-and-handover function in `src/daemon/restart.rs`;
+   `handle_restart` switches to it (08e1/08e2 tests stay green).
+3. Tool plumbing: `ConfigCall::RestartDaemon` in `pending.rs` /
+   `pending_wire.rs` / `pending_summary.rs`, args + defs (deferred `config`
+   group, `Write`, `APPROVAL_GATED_TOOLS`) + dispatch arm, `SessionCtx`
+   gains the run registry, IPC `Response::RestartPrompt` /
+   `Request::RestartResponse` with round-trip tests and `kind()` names.
+4. `dispatch_config_restart.rs` and its tests (ghost refusal, error
+   refusal, in-flight refusal, prompt naming `cancel_runs`, denial records
+   nothing, approval records the intent and names the keys).
+5. `stream_prompts_restart.rs` (pure body lines + test), wired into
+   `stream_ask.rs` (and `ask.rs`'s raw-mode auto-deny).
+6. The after-turn trigger in `handle_ask`, refusal branch covered by a
+   test with a presence registry and a config with an `Error`.
+7. `assets/prompts/sre.toml`, CLAUDE.md (row + counts), README (config
+   row + counts), then the gates and mechanical evidence.
+
+### Update — 2026-12-07 (escalation)
+
+- **Executor result:** hard_fail, NoProgressStall (100 consecutive
+  read-only calls) after 425 turns. Edit-order steps 1, 3 and 4 and the
+  docs were in the tree; the client panel (5) and the after-turn trigger
+  (6) were missing. The executor was stuck on the approval test, which
+  needed waiting keys while no `ConfigHandle` is installed in unit tests.
+- **Lever:** session takeover. GLM re-dispatches on a partial tree have
+  stalled repeatedly in M46.
+- **Fixes to the executor's work:**
+  - The shared checks and handover were in `server/handlers.rs`, and the
+    tool reached into `daemon::server` for them. They are now in
+    `src/daemon/restart.rs` as specified: `config_check`, `preflight`
+    (config, then `check_in_flight`), `ghost_runs_in_flight`,
+    `signal_handover` (the `daemon_restart` event + SIGTERM) and
+    `after_turn_restart`. `handle_restart` calls `preflight` and
+    `signal_handover`; the server re-exports are gone.
+  - The prompt id was the literal `"restart"`, and a reply of any id
+    approved. It is now the call id, and a reply for another prompt is a
+    denial (`a_reply_for_another_prompt_is_a_denial`).
+  - The tool's ghost-run filter duplicated the predicate; it uses
+    `ghost_runs_in_flight`.
+  - `config::installed_handle()` became `config::pending_restart_keys()`
+    (empty when no handle is installed). The panel-and-record step is
+    `ask_and_record`, which the approval test drives with a waiting key.
+  - `restart_section_diff` takes `&Config`, not `&mut`.
+- **New:** `stream_prompts_restart.rs` (the yes/no panel, a pure
+  `restart_prompt_lines`, `a` is a no); the after-turn trigger in
+  `handle_ask` (`restart_after_turn` + `take_restart_intent`, a
+  helper so `handle_ask` stays within the 150-line function cap);
+  `after_turn_restart`'s refusal-branch test on a test presence
+  registry.
+- **Outside the closed list, with reason:** `src/cli/commands/stream.rs`
+  (the module declaration of the new panel file);
+  `src/cli/commands/ask.rs` (raw `ask` auto-denies every prompt and
+  would otherwise leave a `RestartPrompt` unanswered until timeout, plus
+  its test); `src/cli/program_status_emit.rs` (a `RestartPrompt` is a
+  blocked/permission state like every other prompt frame).
+- **Criterion 5's filter:** the panel's tests live at
+  `cli::commands::stream::prompts_restart`, so the filter is
+  `prompts_restart`; `stream_prompts_restart` matches nothing (architect
+  error in the criterion).
+
+### Review — 2026-12-07 (review: takeover, done)
+
+Captured evidence, unedited, except one line. The first capture of
+criterion 1's `APPROVAL_GATED_TOOLS` check used `pub const` in the sed
+range, but the item is a `pub static`, so it matched nothing. That command and its output were
+replaced by the corrected command's own captured run. A `grep` that
+prints nothing exits 1; `pgrep` with no match exits 1. Splice reds,
+each file then copied back from a saved copy:
+`presence.broadcast(&reason)` removed from `after_turn_restart` and the
+ghost-run refusal condition forced false in `restart_daemon`; both
+`after_turn_restart_broadcasts_a_refusal_and_does_not_hand_over` and
+`a_ghost_run_in_flight_is_refused_and_names_it` FAILED (`0 passed; 2
+failed`), then `2 passed` restored.
+
+```
+$ grep -c '"restart_daemon"' src/ai/tools/defs.rs
+2
+[exit 0]
+$ sed -n '/pub static APPROVAL_GATED_TOOLS/,/];/p' src/ai/tools/defs.rs | grep -c '"restart_daemon"'
+1
+[exit 0]
+$ cargo test --lib -- config::handle 2>&1 | grep '^test result'
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 3739 filtered out; finished in 0.13s
+[exit 0]
+$ cargo test --lib -- config::handle::tests::pending_restart_keys 2>&1 | grep -E '^test |^test result'
+test config::handle::tests::pending_restart_keys_is_empty_when_the_file_fails_to_load ... ok
+test config::handle::tests::pending_restart_keys_is_empty_when_nothing_changed ... ok
+test config::handle::tests::pending_restart_keys_names_a_changed_restart_only_key_and_keeps_the_running_config ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 3755 filtered out; finished in 0.02s
+[exit 0]
+$ cargo test --lib -- dispatch_config 2>&1 | grep '^test result'
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 3734 filtered out; finished in 0.19s
+[exit 0]
+$ cargo test --lib -- dispatch_config::tests::a_ 2>&1 | grep -E '^test .*(ghost|error|denial|approval|another_prompt|nothing_waiting)|^test result'
+test daemon::executor::dispatch_config::tests::a_denial_records_no_intent ... ok
+test daemon::executor::dispatch_config::tests::a_config_with_an_error_is_refused_and_names_it ... ok
+test daemon::executor::dispatch_config::tests::a_ghost_is_refused_with_no_restart_prompt ... ok
+test daemon::executor::dispatch_config::tests::a_ghost_is_refused_before_any_prompt ... ok
+test daemon::executor::dispatch_config::tests::a_ghost_run_in_flight_is_refused_and_names_it ... ok
+test daemon::executor::dispatch_config::tests::a_reply_for_another_prompt_is_a_denial ... ok
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 3747 filtered out; finished in 0.10s
+[exit 0]
+$ cargo test --lib -- dispatch_config::tests::cancel_running_names 2>&1 | grep -E '^test |^test result'
+test daemon::executor::dispatch_config::tests::cancel_running_names_the_ghost_run_in_cancel_runs ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3757 filtered out; finished in 0.01s
+[exit 0]
+$ cargo test --lib -- daemon::restart 2>&1 | grep -E 'after_turn|^test result'
+test daemon::restart::tests::after_turn_restart_broadcasts_a_refusal_and_does_not_hand_over ... ok
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 3743 filtered out; finished in 0.06s
+[exit 0]
+$ cargo test --lib -- prompts_restart 2>&1 | grep -E '^test |^test result'
+test cli::commands::stream::prompts_restart::tests::the_panel_offers_no_session_approval ... ok
+test cli::commands::stream::prompts_restart::tests::the_panel_names_each_waiting_key_and_each_run_to_cancel ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 3756 filtered out; finished in 0.00s
+[exit 0]
+$ cargo test --lib -- server::ask::tests raw_mode_denies_a_restart_prompt 2>&1 | grep -E '^test |^test result'
+test cli::commands::ask::tests::raw_mode_denies_a_restart_prompt ... ok
+test daemon::server::ask::tests::the_restart_intent_is_taken_once ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 3756 filtered out; finished in 0.00s
+[exit 0]
+$ cargo test --lib -- ipc 2>&1 | grep -E 'restart_|^test result'
+test ipc::tests::ipc_restart_prompt_round_trips ... ok
+test ipc::tests::ipc_restart_response_round_trips ... ok
+test ipc::tests::request_restart_roundtrip ... ok
+test ipc::tests::request_restart_with_cancel_running_roundtrips ... ok
+test ipc::tests::request_restart_without_the_field_defaults_to_false ... ok
+test ipc::tests::restart_prompt_and_response_carry_kind_names ... ok
+test result: ok. 128 passed; 0 failed; 0 ignored; 0 measured; 3630 filtered out; finished in 0.20s
+[exit 0]
+$ cargo test --test doc_truth 2>&1 | grep '^test result'
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+[exit 0]
+$ cargo test --test isolation -- restart 2>&1 | grep -E '^test |^test result'
+test status_shows_a_failed_restart_with_no_daemon ... ok
+test restart_refuses_on_a_config_with_errors ... ok
+test restart_with_cancel_running_hands_over_when_nothing_is_in_flight ... ok
+test restart_hands_over_to_a_new_daemon ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 1.49s
+[exit 0]
+$ git diff HEAD -- src/ipc.rs | grep PROTOCOL_VERSION
+[exit 1]
+$ git diff --stat HEAD -- Cargo.toml Cargo.lock tests/*allowlist*
+[exit 0]
+$ cargo fmt --all -- --check
+[exit 0]
+$ cargo build 2>&1 | tail -1
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 22.40s
+[exit 0]
+$ cargo clippy --all-targets --all-features -- -D warnings 2>&1 | tail -1
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 17.87s
+[exit 0]
+$ touch /tmp/de-08f1-marker; cargo test > /tmp/claude-1000/s/772821253255/scratchpad/t2.log 2>&1; echo cargo-test-exit=$?; grep -c '^test result: ok' /tmp/claude-1000/s/772821253255/scratchpad/t2.log; grep -E 'FAILED|panicked' /tmp/claude-1000/s/772821253255/scratchpad/t2.log | grep -vc run_once_does_not_restart_a_panicked_task
+cargo-test-exit=0
+16
+0
+[exit 1]
+$ find ~/.daemoneye/etc ~/.daemoneye/agents ~/.daemoneye/var/run -newer /tmp/de-08f1-marker
+[exit 0]
+$ pgrep -af '^/home/matt/src/daemoneye/target'
+[exit 1]
+```

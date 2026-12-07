@@ -685,6 +685,8 @@ async fn the_seeded_template_round_trips_through_set_config() {
         &mut StreamClient::new(&mut sink_tx, &mut sink_rx),
         false,
         Some("sess-20a"),
+        &crate::daemon::run::RunRegistry::default(),
+        &crate::daemon::session::SessionStore::new(),
     )
     .await
     .unwrap_or_else(|e| panic!("the set resolves: {e}"));

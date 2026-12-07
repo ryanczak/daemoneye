@@ -43,7 +43,9 @@ async fn run(call: ConfigCall, is_ghost: bool, reply_line: Vec<u8>) -> (String, 
     let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(reply_line));
     let mut out = Vec::new();
     let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
-    let outcome = dispatch(&call, "c1", &mut client, is_ghost, None)
+    let runs = crate::daemon::run::RunRegistry::default();
+    let sessions = crate::daemon::session::SessionStore::new();
+    let outcome = dispatch(&call, "c1", &mut client, is_ghost, None, &runs, &sessions)
         .await
         .expect("dispatch returns Ok");
     let ToolCallOutcome::Result(text) = outcome else {
@@ -385,4 +387,231 @@ fn a_secret_file_name_never_leaves_the_directory() {
     assert_eq!(secret_file_name(""), None);
     assert_eq!(secret_file_name(".."), None);
     assert_eq!(secret_file_name("."), None);
+}
+
+// ── restart_daemon (08f1) ────────────────────────────────────────────────────
+
+fn restart_reply(id: &str, approved: bool) -> Vec<u8> {
+    let line = serde_json::to_string(&Request::RestartResponse {
+        id: id.to_string(),
+        approved,
+    })
+    .expect("reply serialises");
+    format!("{line}\n").into_bytes()
+}
+
+/// One `restart_daemon` call (call id `c1`) through `dispatch`, against the
+/// caller's registry and session store, for session `sess-08f1`.
+async fn run_restart(
+    cancel_running: bool,
+    is_ghost: bool,
+    reply_line: Vec<u8>,
+    runs: &crate::daemon::run::RunRegistry,
+    sessions: &crate::daemon::session::SessionStore,
+) -> (String, Vec<Response>) {
+    let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(reply_line));
+    let mut out = Vec::new();
+    let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
+    let outcome = dispatch(
+        &ConfigCall::RestartDaemon { cancel_running },
+        "c1",
+        &mut client,
+        is_ghost,
+        Some("sess-08f1"),
+        runs,
+        sessions,
+    )
+    .await
+    .expect("dispatch returns Ok");
+    let ToolCallOutcome::Result(text) = outcome else {
+        panic!("expected a Result, got {outcome:?}");
+    };
+    (text, frames(&out))
+}
+
+/// A session store holding the interactive session `sess-08f1`.
+fn store_with_session() -> crate::daemon::session::SessionStore {
+    let sessions = crate::daemon::session::SessionStore::new();
+    crate::daemon::session::with_sessions(&sessions, |store| {
+        store.insert(
+            "sess-08f1".to_string(),
+            crate::daemon::session::SessionEntry::new_interactive(),
+        );
+    });
+    sessions
+}
+
+fn intent(sessions: &crate::daemon::session::SessionStore) -> Option<bool> {
+    crate::daemon::session::with_sessions(sessions, |store| {
+        store.get("sess-08f1").and_then(|e| e.pending_restart)
+    })
+}
+
+/// A ghost run in flight on `runs`; dropping the guards ends it.
+fn ghost_run_in_flight(
+    runs: &crate::daemon::run::RunRegistry,
+) -> (
+    String,
+    crate::daemon::run::RunCancelGuard,
+    crate::daemon::run::ActiveRunGuard,
+) {
+    let run_id = crate::daemon::run::cancel::test_support::fresh_run_id();
+    let (cancel_guard, _signal) = runs.register_run(&run_id);
+    let active_guard = runs.register_active(&format!("ghost-{run_id}"), &run_id);
+    (run_id.to_string(), cancel_guard, active_guard)
+}
+
+#[tokio::test]
+async fn a_ghost_is_refused_with_no_restart_prompt() {
+    let (_g, _home) = crate::test_home();
+    let runs = crate::daemon::run::RunRegistry::default();
+    let sessions = store_with_session();
+    let (text, frames) =
+        run_restart(false, true, restart_reply("c1", true), &runs, &sessions).await;
+    assert!(frames.is_empty(), "no prompt frame is sent: {frames:?}");
+    assert_eq!(text, GHOST_REFUSAL);
+    assert_eq!(intent(&sessions), None);
+}
+
+#[tokio::test]
+async fn a_config_with_an_error_is_refused_and_names_it() {
+    let (_g, _home) = crate::test_home();
+    std::fs::write(
+        crate::config::etc_dir().join("config.toml"),
+        "bogus_key_08f1 = 1\n",
+    )
+    .expect("write config.toml");
+    let runs = crate::daemon::run::RunRegistry::default();
+    let sessions = store_with_session();
+    let (text, frames) =
+        run_restart(false, false, restart_reply("c1", true), &runs, &sessions).await;
+    assert!(frames.is_empty(), "no prompt frame is sent: {frames:?}");
+    assert!(
+        text.contains("restart refused") && text.contains("bogus_key_08f1"),
+        "the refusal names the error: {text}"
+    );
+    assert_eq!(intent(&sessions), None);
+}
+
+#[tokio::test]
+async fn a_ghost_run_in_flight_is_refused_and_names_it() {
+    let (_g, _home) = crate::test_home();
+    let runs = crate::daemon::run::RunRegistry::default();
+    let sessions = store_with_session();
+    let (run_id, _cancel, _active) = ghost_run_in_flight(&runs);
+    let (text, frames) =
+        run_restart(false, false, restart_reply("c1", true), &runs, &sessions).await;
+    assert!(frames.is_empty(), "no prompt frame is sent: {frames:?}");
+    assert!(
+        text.contains(&run_id) && text.contains("cancel_running: true"),
+        "the refusal names the run and the way out: {text}"
+    );
+    assert_eq!(runs.in_flight().len(), 1, "the refusal cancels nothing");
+    assert_eq!(intent(&sessions), None);
+}
+
+#[tokio::test]
+async fn cancel_running_names_the_ghost_run_in_cancel_runs() {
+    let (_g, _home) = crate::test_home();
+    let runs = crate::daemon::run::RunRegistry::default();
+    let sessions = store_with_session();
+    let (run_id, _cancel, _active) = ghost_run_in_flight(&runs);
+    let (_text, frames) =
+        run_restart(true, false, restart_reply("c1", false), &runs, &sessions).await;
+    let [
+        Response::RestartPrompt {
+            id, cancel_runs, ..
+        },
+    ] = frames.as_slice()
+    else {
+        panic!("expected one RestartPrompt, got {frames:?}");
+    };
+    assert_eq!(id, "c1", "the prompt carries the call id");
+    assert_eq!(cancel_runs.len(), 1, "{cancel_runs:?}");
+    assert!(
+        cancel_runs[0].contains(&run_id),
+        "cancel_runs names the ghost run: {cancel_runs:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_denial_records_no_intent() {
+    let (_g, _home) = crate::test_home();
+    let runs = crate::daemon::run::RunRegistry::default();
+    let sessions = store_with_session();
+    let (text, frames) =
+        run_restart(false, false, restart_reply("c1", false), &runs, &sessions).await;
+    assert!(
+        matches!(frames.as_slice(), [Response::RestartPrompt { .. }]),
+        "the user is asked: {frames:?}"
+    );
+    assert!(text.contains("not restarted"), "{text}");
+    assert_eq!(intent(&sessions), None, "a denial records no intent");
+}
+
+#[tokio::test]
+async fn a_reply_for_another_prompt_is_a_denial() {
+    let (_g, _home) = crate::test_home();
+    let runs = crate::daemon::run::RunRegistry::default();
+    let sessions = store_with_session();
+    let (text, _frames) =
+        run_restart(false, false, restart_reply("other", true), &runs, &sessions).await;
+    assert!(text.contains("not restarted"), "{text}");
+    assert_eq!(intent(&sessions), None);
+}
+
+#[tokio::test]
+async fn an_approval_records_the_intent_and_names_the_waiting_keys() {
+    let (_g, _home) = crate::test_home();
+    let sessions = store_with_session();
+    let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(restart_reply("c1", true)));
+    let mut out = Vec::new();
+    let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
+    let outcome = super::restart::ask_and_record(
+        "c1",
+        vec!["sandbox.enabled".to_string()],
+        Vec::new(),
+        true,
+        Some("sess-08f1"),
+        &sessions,
+        &mut client,
+    )
+    .await
+    .expect("ask_and_record returns Ok");
+    let ToolCallOutcome::Result(text) = outcome else {
+        panic!("expected a Result, got {outcome:?}");
+    };
+    let frames = frames(&out);
+    let [
+        Response::RestartPrompt {
+            restart_required, ..
+        },
+    ] = frames.as_slice()
+    else {
+        panic!("expected one RestartPrompt, got {frames:?}");
+    };
+    assert_eq!(restart_required, &vec!["sandbox.enabled".to_string()]);
+    assert!(
+        text.contains("sandbox.enabled") && text.contains("after this answer"),
+        "the result names the waiting key and when the restart begins: {text}"
+    );
+    assert_eq!(
+        intent(&sessions),
+        Some(true),
+        "the approval records the intent with its cancel_running"
+    );
+}
+
+#[tokio::test]
+async fn an_approval_through_dispatch_with_nothing_waiting_says_so() {
+    let (_g, _home) = crate::test_home();
+    let runs = crate::daemon::run::RunRegistry::default();
+    let sessions = store_with_session();
+    let (text, _frames) =
+        run_restart(false, false, restart_reply("c1", true), &runs, &sessions).await;
+    assert!(
+        text.contains("no config keys are waiting"),
+        "uninstalled, no keys wait: {text}"
+    );
+    assert_eq!(intent(&sessions), Some(false));
 }

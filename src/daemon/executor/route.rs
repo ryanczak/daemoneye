@@ -13,6 +13,7 @@ impl<'a> SessionCtx<'a> {
         bus: &'a Arc<crate::bus::Bus>,
         sandboxes: &'a ghost_sandbox::SandboxState,
         mcp: &'a crate::mcp::McpSupervisor,
+        runs: &'a crate::daemon::run::RunRegistry,
     ) -> Self {
         Self {
             session_id,
@@ -22,6 +23,7 @@ impl<'a> SessionCtx<'a> {
             sandboxes,
             mcp,
             cancel: None,
+            runs,
         }
     }
 
@@ -119,7 +121,10 @@ where
             dispatch_background::dispatch(call, client, ctx, &snap.ghost_policy, is_ghost).await
         }
         CallKind::Config(c) => {
-            dispatch_config::dispatch(c, &call.id, client, is_ghost, session_id).await
+            dispatch_config::dispatch(
+                c, &call.id, client, is_ghost, session_id, ctx.runs, sessions,
+            )
+            .await
         }
         CallKind::Schedule(c) => {
             dispatch_schedule::dispatch(c, call, client, session_id, is_ghost, schedule_store).await

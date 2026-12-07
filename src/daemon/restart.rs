@@ -263,9 +263,146 @@ pub fn spawn_successor() -> std::io::Result<()> {
     Ok(())
 }
 
+/// The config check every restart runs first: an `Error` diagnostic in
+/// `config.toml` refuses with the errors named; `Warning`s and a clean file
+/// go. `Err` is the user-facing refusal.
+pub async fn config_check() -> Result<(), String> {
+    let errors = tokio::task::spawn_blocking(|| {
+        restart_errors(&crate::config::Config::check_file().diagnostics)
+    })
+    .await
+    .unwrap_or_else(|e| vec![format!("config check failed: {e}")]);
+    match decide(&errors) {
+        RestartDecision::Refuse(reason) => Err(reason),
+        RestartDecision::Go => Ok(()),
+    }
+}
+
+/// Every check a restart runs before the handover, in order: the config
+/// check, then the in-flight-run preconditions up to `bound`. Both
+/// `handle_restart` and the `restart_daemon` tool's after-turn path call
+/// this with [`RUN_WAIT`]. `Err` is the user-facing refusal; the daemon
+/// keeps running.
+pub async fn preflight(
+    registry: &crate::daemon::run::RunRegistry,
+    cancel_running: bool,
+    bound: Duration,
+) -> Result<(), String> {
+    config_check().await?;
+    check_in_flight(registry, cancel_running, bound).await
+}
+
+/// The ghost runs in flight on `registry`, each as `<run_id> (<session>)`:
+/// what the `restart_daemon` tool refuses on, or names as the runs
+/// `cancel_running` would cancel.
+pub fn ghost_runs_in_flight(registry: &crate::daemon::run::RunRegistry) -> Vec<String> {
+    registry
+        .in_flight()
+        .iter()
+        .filter(|r| is_ghost_run(r))
+        .map(|r| format!("{} ({})", r.run_id, describe_session(r)))
+        .collect()
+}
+
+/// The last step of every handover, once the successor is running and the
+/// caller has told its client: the `daemon_restart` event, then SIGTERM to
+/// self, which shuts this daemon down through the normal signal path.
+pub fn signal_handover(pid: u32) {
+    crate::events::log_event(
+        "daemon_restart",
+        serde_json::json!({ "pid": pid, "reason": "restart request" }),
+    );
+    // SAFETY: Graceful self-signal to trigger the tokio signal handler. No
+    // safe wrapper exists in the Rust stdlib for sending a signal to self.
+    unsafe {
+        libc::kill(libc::getpid(), libc::SIGTERM);
+    }
+}
+
+/// The `restart_daemon` tool's restart, run once the asking turn has ended
+/// (`handle_ask` spawns it): [`preflight`], [`spawn_successor`], then the
+/// chats are told and [`signal_handover`] shuts this daemon down. A refusal
+/// or a failed spawn is logged, written as a `daemon_restart_refused` event
+/// and broadcast to every chat; the daemon keeps running and the reason is
+/// returned.
+pub async fn after_turn_restart(
+    registry: &crate::daemon::run::RunRegistry,
+    presence: &crate::daemon::session::PresenceRegistry,
+    cancel_running: bool,
+    bound: Duration,
+) -> Result<(), String> {
+    let refuse = |reason: String| {
+        log::info!("{reason}");
+        crate::events::log_event(
+            "daemon_restart_refused",
+            serde_json::json!({ "reason": reason }),
+        );
+        presence.broadcast(&reason);
+        Err(reason)
+    };
+    if let Err(reason) = preflight(registry, cancel_running, bound).await {
+        return refuse(reason);
+    }
+    if let Err(e) = spawn_successor() {
+        return refuse(format!(
+            "restart refused: could not start the successor: {e}"
+        ));
+    }
+    let pid = std::process::id();
+    log::info!("restart: handing over from PID {pid} to the successor");
+    presence.broadcast(&format!(
+        "restarting: daemon pid {pid} hands over to its successor; this chat reconnects"
+    ));
+    signal_handover(pid);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The after-turn path's refusal branch, end to end: a config with an
+    /// `Error` refuses before any successor is spawned, the reason reaches
+    /// every chat presence connection and the `daemon_restart_refused`
+    /// event, and nothing hands over. Only a refusal is ever driven here:
+    /// the go branch signals the process.
+    #[tokio::test]
+    async fn after_turn_restart_broadcasts_a_refusal_and_does_not_hand_over() {
+        let (_g, _home) = crate::test_home();
+        std::fs::write(
+            crate::config::etc_dir().join("config.toml"),
+            "bogus_key_08f1 = 1\n",
+        )
+        .expect("write config.toml");
+        let runs = crate::daemon::run::RunRegistry::default();
+        let presence = crate::daemon::session::PresenceRegistry::new();
+        let (push, mut rx) = tokio::sync::mpsc::channel::<String>(8);
+        presence.register(
+            "sess-a",
+            crate::daemon::session::PresenceConnection { push },
+        );
+
+        let result = after_turn_restart(&runs, &presence, false, Duration::from_millis(50)).await;
+
+        let reason = result.expect_err("a config with an Error refuses");
+        assert!(reason.contains("bogus_key_08f1"), "{reason}");
+        let frame = rx.try_recv().expect("the chat is told");
+        assert!(
+            frame.contains("restart refused") && frame.contains("bogus_key_08f1"),
+            "the broadcast carries the reason: {frame}"
+        );
+        assert!(rx.try_recv().is_err(), "no restarting notice follows");
+        let events =
+            std::fs::read_to_string(crate::paths::current_event_segment_path()).unwrap_or_default();
+        assert!(
+            events.contains("daemon_restart_refused"),
+            "the refusal is an event: {events}"
+        );
+        assert!(
+            !events.contains("\"event\":\"daemon_restart\""),
+            "no handover event: {events}"
+        );
+    }
     use crate::config::{Diagnostic, KeyPath, Severity};
 
     fn diag(severity: Severity, message: &str) -> Diagnostic {

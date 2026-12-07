@@ -10,11 +10,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** 08f1, restart-tool
-([`phase-08f1-restart-tool.md`](milestones/M46-config/phase-08f1-restart-tool.md)),
-todo: the always-asked `restart_daemon` tool (config group), refused to
-ghosts; the restart begins after the asking turn's final answer. 08f is
-split: the post-restart chat notice is 08f2.
+**Active phase:** 08f2, restart-notice, to be drafted: the reconnected
+chat shows the restart (old pid → new pid, the keys applied), and a
+failed restart's reason shows in the next chat.
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
@@ -22,6 +20,11 @@ phase 09 updates that text. The severity split stands: `Error` where
 the run time refuses the reference, `Warning` where it falls back.
 
 M46 history:
+Phase 08f1, restart-tool, is done (executor hard_fail at 425 turns,
+architect takeover): the always-asked `restart_daemon` tool (config
+group, refused to ghosts) records the intent; `handle_ask` starts the
+restart after the turn through `daemon::restart::after_turn_restart`,
+which shares `preflight` and `signal_handover` with `handle_restart`.
 Phase 08e2, restart-preconditions, is done (bounced once, architect
 takeover of the bounce): a restart refuses on in-flight ghost runs
 unless `--cancel-running` cancels them (`UserStop`); chat turns are

@@ -46,6 +46,18 @@ impl ConfigHandle {
         self.running.read().unwrap_or_log().clone()
     }
 
+    /// The dotted config keys that changed in a restart-only section and
+    /// are still held at their running values until the daemon restarts —
+    /// the diff `reload` would report, computed without swapping anything.
+    /// The daemon-side answer to "what is waiting for a restart".
+    pub fn pending_restart_keys(&self) -> Vec<String> {
+        let old = self.current();
+        match Config::check_file().into_config(&etc_dir().join("config.toml")) {
+            Err(_) => Vec::new(),
+            Ok(fresh) => restart_section_diff(&old, &fresh),
+        }
+    }
+
     /// Re-read `config.toml` the way `Config::load` does and swap what is
     /// safe to swap. Returns the reload report; the running config is only
     /// touched when the new file parses and deserializes.
@@ -93,18 +105,7 @@ impl ConfigHandle {
                 // unless the key itself is classed live (`webhook.secret`,
                 // `sandbox.profile`, `sandbox.script_profile`), which the
                 // swap below applies back.
-                let mut restart_required = Vec::new();
-                for name in crate::config::schema::restart_sections() {
-                    let (old_v, new_v) = (section_json(&old, name), section_json(&fresh, name));
-                    if old_v != new_v {
-                        restart_required.extend(dotted_diff(
-                            name,
-                            old_v.as_ref().unwrap_or(&serde_json::Value::Null),
-                            new_v.as_ref().unwrap_or(&serde_json::Value::Null),
-                        ));
-                    }
-                }
-                restart_required.retain(|key| reload_class(key) == ReloadClass::Restart);
+                let restart_required = restart_section_diff(&old, &fresh);
                 let overrides = live_overrides();
                 // Snapshot before holding: the overrides come out of the
                 // freshly parsed config, not the running one.
@@ -187,6 +188,18 @@ pub fn current() -> std::sync::Arc<Config> {
         return h.current();
     }
     std::sync::Arc::new(Config::load().unwrap_or_default())
+}
+
+/// The keys waiting for a restart in the running daemon
+/// ([`ConfigHandle::pending_restart_keys`]). Uninstalled (CLI processes,
+/// unit tests) nothing is running to compare against, so the list is empty.
+pub fn pending_restart_keys() -> Vec<String> {
+    HANDLE
+        .read()
+        .unwrap_or_log()
+        .clone()
+        .map(|h| h.pending_restart_keys())
+        .unwrap_or_default()
 }
 
 /// The daemon-side reload: re-read the file, swap what is safe, re-init
@@ -292,6 +305,30 @@ fn hold_section(name: &str, fresh: &mut Config, old: &Config) -> bool {
         _ => return false,
     }
     true
+}
+
+/// The dotted keys that changed in a restart-only section and stay classed
+/// `ReloadClass::Restart` — the `restart_required` list a reload reports.
+/// Shared by `reload` (which then holds those sections) and
+/// `pending_restart_keys` (which only reports), so the two cannot disagree.
+fn restart_section_diff(old: &Config, fresh: &Config) -> Vec<String> {
+    let mut changed = Vec::new();
+    for name in restart_sections() {
+        let (old_v, new_v) = (section_json(old, name), section_json(fresh, name));
+        if old_v != new_v {
+            changed.extend(dotted_diff(
+                name,
+                old_v.as_ref().unwrap_or(&serde_json::Value::Null),
+                new_v.as_ref().unwrap_or(&serde_json::Value::Null),
+            ));
+        }
+    }
+    sorted(
+        changed
+            .into_iter()
+            .filter(|key| reload_class(key) == ReloadClass::Restart)
+            .collect(),
+    )
 }
 
 /// Copy one live override from the fresh config into the held config, so a
@@ -458,6 +495,54 @@ mod tests {
             42,
             "the value followed the swap"
         );
+    }
+
+    #[test]
+    fn pending_restart_keys_names_a_changed_restart_only_key_and_keeps_the_running_config() {
+        let (_guard, _home) = crate::test_home();
+        write_config("[sandbox]\nenabled = false\n[limits]\nmax_turns = 10\n");
+        let handle = std::sync::Arc::new(ConfigHandle::new(Config::load().expect("start")));
+
+        // A restart-only key changed, a live key changed.
+        write_config("[sandbox]\nenabled = true\n[limits]\nmax_turns = 42\n");
+        let keys = handle.pending_restart_keys();
+
+        assert_eq!(
+            keys,
+            vec!["sandbox.enabled".to_string()],
+            "the restart-only key is named; the live key is not: {keys:?}"
+        );
+        assert!(
+            !handle.current().sandbox.enabled,
+            "pending_restart_keys swaps nothing: the running sandbox stays off"
+        );
+        assert_eq!(
+            handle.current().limits.max_turns,
+            10,
+            "the running live key is untouched too"
+        );
+    }
+
+    #[test]
+    fn pending_restart_keys_is_empty_when_the_file_fails_to_load() {
+        let (_guard, _home) = crate::test_home();
+        write_config("[limits]\nmax_turns = 10\n");
+        let handle = std::sync::Arc::new(ConfigHandle::new(Config::load().expect("start")));
+
+        write_config("bogus_key = 1\n");
+        assert!(
+            handle.pending_restart_keys().is_empty(),
+            "a file that does not parse reports nothing pending"
+        );
+    }
+
+    #[test]
+    fn pending_restart_keys_is_empty_when_nothing_changed() {
+        let (_guard, _home) = crate::test_home();
+        write_config("[sandbox]\nenabled = false\n");
+        let handle = std::sync::Arc::new(ConfigHandle::new(Config::load().expect("start")));
+
+        assert!(handle.pending_restart_keys().is_empty());
     }
 
     #[test]

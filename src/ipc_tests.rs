@@ -1772,3 +1772,81 @@ fn daemon_status_without_mcp_field_reads_empty() {
         other => panic!("wrong variant: {other:?}"),
     }
 }
+
+// ── Restart prompt (M46 08f1) ────────────────────────────────────────────
+
+#[test]
+fn ipc_restart_prompt_round_trips() {
+    let prompt = Response::RestartPrompt {
+        id: "rs_1".to_string(),
+        restart_required: vec!["sandbox.enabled".to_string()],
+        cancel_runs: vec!["run-1 (ghost-run-1)".to_string()],
+    };
+    match roundtrip_resp(&prompt) {
+        Response::RestartPrompt {
+            id,
+            restart_required,
+            cancel_runs,
+        } => {
+            assert_eq!(id, "rs_1");
+            assert_eq!(restart_required, vec!["sandbox.enabled".to_string()]);
+            assert_eq!(cancel_runs, vec!["run-1 (ghost-run-1)".to_string()]);
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+    let empty = Response::RestartPrompt {
+        id: "rs_2".to_string(),
+        restart_required: Vec::new(),
+        cancel_runs: Vec::new(),
+    };
+    match roundtrip_resp(&empty) {
+        Response::RestartPrompt {
+            restart_required,
+            cancel_runs,
+            ..
+        } => {
+            assert!(restart_required.is_empty());
+            assert!(cancel_runs.is_empty());
+        }
+        _ => panic!("wrong variant"),
+    }
+}
+
+#[test]
+fn ipc_restart_response_round_trips() {
+    let reply = Request::RestartResponse {
+        id: "rs_1".to_string(),
+        approved: true,
+    };
+    match roundtrip_req(&reply) {
+        Request::RestartResponse { id, approved } => {
+            assert_eq!(id, "rs_1");
+            assert!(approved);
+        }
+        _ => panic!("wrong variant"),
+    }
+    let denial = Request::RestartResponse {
+        id: "rs_2".to_string(),
+        approved: false,
+    };
+    match roundtrip_req(&denial) {
+        Request::RestartResponse { id, approved } => {
+            assert_eq!(id, "rs_2");
+            assert!(!approved);
+        }
+        _ => panic!("wrong variant"),
+    }
+}
+
+#[test]
+fn restart_prompt_and_response_carry_kind_names() {
+    assert_eq!(
+        Response::RestartPrompt {
+            id: "rs_1".to_string(),
+            restart_required: Vec::new(),
+            cancel_runs: Vec::new(),
+        }
+        .kind(),
+        "RestartPrompt"
+    );
+}

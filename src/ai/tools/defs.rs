@@ -39,6 +39,7 @@ pub static APPROVAL_GATED_TOOLS: &[&str] = &[
     "send_input",
     "set_config",
     "set_config_secret",
+    "restart_daemon",
     "spawn_ghost_shell",
     "unset_config",
     "write_kit",
@@ -1502,6 +1503,23 @@ pub static TOOLS: &[ToolDef] = &[
             ty: ParamTy::Str,
             required: true,
             description: "The dotted key, e.g. `webhook.port` or `notifications.route[1]`.",
+        }],
+    },
+    ToolDef {
+        name: "restart_daemon",
+        deferred_group: Some("config"),
+        category: Category::Write,
+        description: "Restart the daemon to apply the config keys set_config reported as waiting \
+                      for a restart (named in the approval panel). The user is always asked — yes \
+                      or no, never approved for the session. On approval the restart begins after \
+                      this answer finishes, and the chat reconnects by itself. Ghost runs in \
+                      flight refuse the restart unless cancel_running is true. Refused to ghosts.",
+        params: &[ParamDef {
+            name: "cancel_running",
+            ty: ParamTy::Bool,
+            required: false,
+            description: "Cancel in-flight ghost runs so the restart can proceed. Default false: \
+                          a ghost run in flight refuses the restart and names the runs.",
         }],
     },
     ToolDef {

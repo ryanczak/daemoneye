@@ -330,6 +330,9 @@ use prompts::*;
 mod prompts_mcp;
 pub(super) use prompts_mcp::prompt_mcp_call_ratatui;
 
+#[path = "stream_prompts_restart.rs"]
+mod prompts_restart;
+
 /// Text typed while a turn streams, kept for the turn's end (M32 #18).
 ///
 /// `select_stream` feeds every key here before `key_outcome` and the

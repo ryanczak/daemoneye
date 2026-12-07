@@ -57,6 +57,9 @@ pub struct SessionCtx<'a> {
     pub sandboxes: &'a super::executor::ghost_sandbox::SandboxState,
     pub mcp: &'a crate::mcp::McpSupervisor,
     pub cancel: Option<&'a crate::daemon::run::RunCancelSignal>,
+    /// The daemon's run registry, for the config tools that refuse or name
+    /// in-flight ghost runs (`restart_daemon`).
+    pub runs: &'a crate::daemon::run::RunRegistry,
 }
 
 /// Ghost shell policy context.
@@ -1195,6 +1198,7 @@ mod tests {
                 sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
+                runs: &crate::daemon::run::RunRegistry::default(),
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )
@@ -1257,6 +1261,7 @@ mod tests {
                 sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
+                runs: &crate::daemon::run::RunRegistry::default(),
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )

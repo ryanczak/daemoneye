@@ -111,6 +111,10 @@ fn auto_deny_raw_prompt(msg: &Response) -> Option<Request> {
             id: id.clone(),
             approved: false,
         }),
+        Response::RestartPrompt { id, .. } => Some(Request::RestartResponse {
+            id: id.clone(),
+            approved: false,
+        }),
         _ => None,
     }
 }
@@ -172,6 +176,19 @@ async fn run_ask_raw(query: String) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_mode_denies_a_restart_prompt() {
+        let reply = auto_deny_raw_prompt(&Response::RestartPrompt {
+            id: "c9".to_string(),
+            restart_required: vec!["sandbox.enabled".to_string()],
+            cancel_runs: Vec::new(),
+        });
+        assert!(
+            matches!(reply, Some(Request::RestartResponse { ref id, approved: false }) if id == "c9"),
+            "raw mode denies a restart prompt: {reply:?}"
+        );
+    }
 
     #[test]
     fn raw_mode_denies_an_mcp_call_prompt() {

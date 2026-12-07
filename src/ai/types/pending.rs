@@ -221,6 +221,11 @@ pub enum ConfigCall {
     /// Ask the user for a secret's value (`CredentialPrompt`), store it in
     /// `etc/secrets/`, and point `key` at that file.
     SetConfigSecret { key: String },
+    /// Apply the keys `set_config` reported as waiting for a restart by
+    /// restarting the daemon. Always asked, never session-approved; the
+    /// restart begins after the asking turn has sent its final answer.
+    /// `cancel_running` cancels in-flight ghost runs first (default false).
+    RestartDaemon { cancel_running: bool },
 }
 
 /// The script, runbook and agent tools: `write_script`, `list_scripts`,
@@ -492,6 +497,7 @@ impl PendingCall {
             CallKind::Config(ConfigCall::SetConfig { .. }) => "set_config",
             CallKind::Config(ConfigCall::UnsetConfig { .. }) => "unset_config",
             CallKind::Config(ConfigCall::SetConfigSecret { .. }) => "set_config_secret",
+            CallKind::Config(ConfigCall::RestartDaemon { .. }) => "restart_daemon",
             CallKind::InvalidArgs { name, .. } => name,
         }
     }

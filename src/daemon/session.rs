@@ -136,6 +136,10 @@ pub struct SessionEntry {
     pub loaded_tools: HashSet<String>,
     /// Mode-specific state: interactive chat vs. autonomous Ghost Shell.
     pub mode: SessionMode,
+    /// The `restart_daemon` approval's recorded intent for this session:
+    /// `Some(cancel_running)` once approved, taken by the after-turn path in
+    /// `handle_ask`. `None` when no restart was approved. Not persisted.
+    pub pending_restart: Option<bool>,
 }
 
 /// Shared registry of live sessions.
@@ -382,6 +386,7 @@ impl SessionEntry {
             active_model: None,
             loaded_tools: HashSet::new(),
             mode: SessionMode::Interactive(InteractiveSession::default()),
+            pending_restart: None,
         }
     }
 

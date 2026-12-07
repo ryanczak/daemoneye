@@ -427,6 +427,7 @@ impl Response {
             Response::ScheduleWritePrompt { .. } => "ScheduleWritePrompt",
             Response::ScheduleRemovePrompt { .. } => "ScheduleRemovePrompt",
             Response::GhostSpawnPrompt { .. } => "GhostSpawnPrompt",
+            Response::RestartPrompt { .. } => "RestartPrompt",
             Response::McpCallPrompt { .. } => "McpCallPrompt",
             Response::RunbookWritePrompt { .. } => "RunbookWritePrompt",
             Response::RunbookDeletePrompt { .. } => "RunbookDeletePrompt",

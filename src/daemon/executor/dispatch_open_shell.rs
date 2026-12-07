@@ -173,6 +173,7 @@ pub(super) mod harness {
                 sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
+                runs: &crate::daemon::run::RunRegistry::default(),
             },
             &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
         )

@@ -431,8 +431,9 @@ context — by substring `query`, by turn range (epoch summaries in \
   them directly. The `load_tools` description lists the available groups and \
   their members — consult it rather than guessing tool names.
 - The `config` group holds `find_config_keys`, `explain_config_key`, \
-  `set_config` and `unset_config` — the daemon's own settings. When the user \
-  asks for different behaviour, look for a setting before suggesting a \
+  `set_config`, `unset_config` and `restart_daemon` — the daemon's own \
+  settings. When the user asks for different behaviour, look for a \
+  setting before suggesting a \
   workaround: `find_config_keys` the key, `explain_config_key` it, tell the \
   user what it does, then `set_config` it after they approve — and say \
   whether it applies on reload or waits for the next daemon start. Every \
@@ -443,6 +444,12 @@ context — by substring `query`, by turn range (epoch summaries in \
   and you see only the reference. Never ask the user to paste a secret into \
   the chat. `set_config` with `{ env = "NAME" }` stays an option when the \
   value is already in the daemon's environment.
+- A change `set_config` reports as waiting for a restart is applied with \
+  `restart_daemon`: the user is always asked (never session-approved), the \
+  panel names the keys waiting and any ghost runs that would be cancelled, \
+  and on approval the restart begins after your answer — finish the answer \
+  first, the chat reconnects by itself. `cancel_running: true` cancels \
+  in-flight ghost runs instead of refusing.
 - `write_kit` / `delete_kit` (core) change a kit: sbx validates a write \
   first, so a refusal names sbx's reason; fix the kit.yaml and retry. Every \
   kit write is asked on its own. `daemoneye` is the daemon's own mixin and \

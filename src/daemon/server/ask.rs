@@ -148,6 +148,7 @@ where
     )
     .await?;
 
+    let restart_session = req.session_id.clone();
     let ctx = stream::ConversationLoopCtx {
         session_id: req.session_id,
         messages,
@@ -162,5 +163,62 @@ where
         state: state.clone(),
         cost_attribution,
     };
-    stream::run_conversation_loop(ctx, tx, rx).await
+    let result = stream::run_conversation_loop(ctx, tx, rx).await;
+    // Only now, with the loop returned and its run guards gone: started
+    // inside the turn, the restart would wait on the asking turn and refuse.
+    restart_after_turn(state, restart_session.as_deref());
+    result
+}
+
+/// Start the restart `restart_daemon` recorded for this session, if any,
+/// in its own task (`daemon::restart::after_turn_restart`).
+fn restart_after_turn(
+    state: &std::sync::Arc<crate::daemon::state::DaemonState>,
+    session_id: Option<&str>,
+) {
+    let Some(cancel_running) = take_restart_intent(&state.sessions, session_id) else {
+        return;
+    };
+    let state = state.clone();
+    tokio::spawn(async move {
+        let _ = crate::daemon::restart::after_turn_restart(
+            &state.runs,
+            &state.presence,
+            cancel_running,
+            crate::daemon::restart::RUN_WAIT,
+        )
+        .await;
+    });
+}
+
+/// Take the restart intent `restart_daemon` recorded for `session_id`,
+/// leaving none behind, so one approval restarts at most once.
+fn take_restart_intent(sessions: &SessionStore, session_id: Option<&str>) -> Option<bool> {
+    let sid = session_id?;
+    with_sessions(sessions, |store| {
+        store.get_mut(sid).and_then(|e| e.pending_restart.take())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_restart_intent_is_taken_once() {
+        let sessions = SessionStore::new();
+        with_sessions(&sessions, |store| {
+            let mut entry = SessionEntry::new_interactive();
+            entry.pending_restart = Some(true);
+            store.insert("s1".to_string(), entry);
+        });
+        assert_eq!(take_restart_intent(&sessions, None), None);
+        assert_eq!(take_restart_intent(&sessions, Some("other")), None);
+        assert_eq!(take_restart_intent(&sessions, Some("s1")), Some(true));
+        assert_eq!(
+            take_restart_intent(&sessions, Some("s1")),
+            None,
+            "the intent is gone once taken"
+        );
+    }
 }

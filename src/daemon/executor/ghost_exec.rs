@@ -314,6 +314,7 @@ mod tests {
                 sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
                 mcp: &crate::mcp::McpSupervisor::new(),
                 cancel: None,
+                runs: &crate::daemon::run::RunRegistry::default(),
             },
             GhostCtx {
                 policy: ghost_policy,
@@ -439,6 +440,7 @@ mod refusal_gate_tests {
             sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState::default(),
             mcp: &crate::mcp::McpSupervisor::new(),
             cancel: None,
+            runs: &crate::daemon::run::RunRegistry::default(),
         };
         let ghost_ctx = GhostCtx {
             policy: Some(policy),
