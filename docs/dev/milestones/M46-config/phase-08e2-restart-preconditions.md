@@ -1,7 +1,7 @@
 # Phase 08e2 — restart-preconditions: in-flight ghost runs and chat turns
 
 **Milestone:** M46 — Configuration management
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-06
 **Depends on:** 08e1 (done)
 **Estimated diff:** about +350 lines
@@ -364,3 +364,135 @@ src/daemon/server/handlers.rs:3
 src/daemon/server/mod.rs:1
 src/daemon/restart.rs:6
 ```
+
+### Update — 2026-12-07 03:17 (complete, server-authored)
+
+**Summary:** Phase 08e2 is complete. Final report, no tool calls pending:
+
+**Summary:** Implemented and committed as `a0237d68` (working tree clean, status verified). `Request::Restart` carries a `#[serde(default)]` `cancel_running` field with no protocol bump; `daemoneye restart --cancel-running` sends it and `--help` names it "cancel in-flight ghost runs first". `RunRegistry::in_flight()` returns every run in the `cancels` map with its `active` session or `None`, ordered by run id. The pure `decide_in_flight` and the registry-parameterised `wait_for_runs` in `src/daemon/restart.rs` implement the ghost-run refusal (naming each run and the `--cancel-running` escape hatch), the cancel-with-`CancelReason::UserStop`-then-wait path, and the 30 s `RUN_WAIT` bound with the "still running after 30 s" refusal; `handle_restart` runs the preconditions against `state.runs` after the config check and before the spawn, and every refusal returns `Response::Error` with the daemon still running.
+
+**Notes for review:** All acceptance criteria were verified end-to-end against the real binary, with redirected command output pasted unedited into the phase doc's end-to-end verification Update Log entry. Two things to note: criterion 1's `grep -c -- '--cancel-running'` on `restart --help` prints 2 (clap names the flag on both the usage and options lines; it was 0 before) — I reported the actual count rather than tailoring the grep; and the registry test registers the ghost run via `register_run` plus `register_active` on its own `RunRegistry::default()` rather than exporting a ghost helper, leaving `register_ghost_run` private to `ghost.rs`. All four gates pass clean (fmt check, build with no new warnings, clippy with `-D warnings`, full `cargo test`: lib 3728 passed / 0 failed, isolation restart suite 4/4 including the new real-binary handover test, hygiene 16/16 keeping `src/main.rs` within its 800-line cap). Preservation verified: no `PROTOCOL_VERSION` diff in `src/ipc.rs`, no Cargo.toml/lock/allowlist changes, the real `~/.daemoneye` untouched across the full test run, and no daemoneye target processes left running. Stopping here per the phase lifecycle — the server authors the completion bookkeeping.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.22s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+.. ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.14s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-4ab4b4c5aa2586c6)
+kill: (236392): No such process
+kill: (-237134): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-439eb5711f033d71)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-84ccb87b9ac05b14)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-47a9d56af812f90b)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-7fa94fcce2edb2bb)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-c9ce674ed78e076b)
+     Running tests/integration.rs (target/debug/deps/integration-44cddda2adb57c7b)
+     Running tests/isolation.rs (target/debug/deps/isolation-eeb616dc646d5b57)
+     Running tests/layering.rs (target/debug/deps/layering-a3bd6f7af0b5d035)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-7bbe6c0d086d53ff)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-1dac4561acb4afb4)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-95b65f1ac7115311)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-d672b12bf7968c37)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-c1d984b09354e2d8)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b4adfc94a845eac4)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M46-config/README.md` — +1 -1
+- `docs/dev/milestones/M46-config/phase-08e2-restart-preconditions.md` — +146 -1
+- `src/cli/commands/restart.rs` — +2 -2
+- `src/daemon/restart.rs` — +339 -2
+- `src/daemon/run/mod.rs` — +1 -1
+- `src/daemon/run/registry.rs` — +99 -0
+- `src/daemon/server/handlers.rs` — +72 -31
+- `src/daemon/server/mod.rs` — +1 -1
+- `src/ipc.rs` — +10 -2
+- `src/ipc_tests.rs` — +35 -1
+- `src/main.rs` — +10 -3
+- `tests/isolation.rs` — +34 -0
+
+**Commit:** a0237d6814e3d102b89038db95574fa8393a3f8c
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
