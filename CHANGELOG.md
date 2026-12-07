@@ -8,6 +8,36 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
 
 ## [Unreleased]
 
+## [2.18.1] — 2026-12-07
+
+A patch for the three findings from M46's live chat check (phases
+10a–10c in `docs/dev/milestones/M46-config/`).
+
+### Fixed
+- **Loaded tool groups survive a restart.** The groups a chat session
+  pulled in with `load_tools` are saved with the session. They come back
+  after `restart_daemon` or `daemoneye restart`, so the AI no longer
+  loses a group in the middle of a task.
+- **The value the daemon runs is visible while a restart is pending.**
+  - `daemoneye config show` and `config get` mark a key that is waiting
+    for a restart, and name the value the daemon is running now.
+  - `explain_config_key` shows the running value, and config.toml's value
+    too.
+  - The new IPC request `ConfigRunning` carries the running values. It is
+    an added variant, so the protocol version is unchanged.
+
+### Added
+- **`set_config_secret` `move_literal: true`** moves a secret already
+  written as a literal in config.toml into `etc/secrets/<key>` (mode
+  `0600`) and points the key at the file. Nothing is typed and the value
+  never reaches the model. The edit is still always asked.
+- **`daemoneye config set-secret KEY [--move-literal]`** stores a secret
+  without a running daemon. The value is read from stdin, with echo off
+  on a terminal, and never from the command line. It plans first, so a
+  config that would be refused writes nothing. A refusal after the file
+  is written restores the previous value.
+- The five messages that told you to write a secret file by hand now
+  name `daemoneye config set-secret <key>`.
 ## [2.18.0] — 2026-12-07 — M46 Configuration management
 
 DaemonEye's configuration says what it means, and you no longer edit it
