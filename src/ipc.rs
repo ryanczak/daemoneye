@@ -290,6 +290,8 @@ pub enum Request {
     /// `Response::Reloaded`, or `Response::Error` when the file is invalid —
     /// an invalid file is refused and the running config stays.
     Reload,
+    /// The running values of the keys waiting for a restart (`Response::ConfigRunning`).
+    ConfigRunning,
     /// Subscribe this connection to the notice bus.
     Subscribe {
         filter: crate::bus::Filter,
@@ -702,6 +704,8 @@ pub enum Response {
         #[serde(default)]
         warnings: Vec<String>,
     },
+    /// The answer to `Request::ConfigRunning`: one entry per waiting leaf, sorted.
+    ConfigRunning { values: Vec<RunningValue> },
 
     /// Effective limits config + live session counters (response to `QueryLimits`).
     LimitsInfo {

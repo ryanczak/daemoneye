@@ -87,11 +87,47 @@ fn explain_an_unknown_key_returns_explains_error() {
 fn explain_masks_a_literal_secret_and_shows_the_value() {
     let (_g, _d, _p) = home_with_config();
     let text = explain_config_key("models.default.api_key");
-    assert!(text.contains("current value:"), "{text}");
+    assert!(text.contains("running value"), "{text}");
     assert!(text.contains("\"<secret>\""), "{text}");
     assert!(!text.contains(LITERAL), "{text}");
     let port = explain_config_key("webhook.port");
     assert!(port.contains("webhook.port = 9500  # file"), "{port}");
+}
+
+#[test]
+fn explain_names_the_file_value_of_a_key_waiting_for_a_restart() {
+    let base = "[models.default]\nprovider = \"anthropic\"\nmodel = \"claude-sonnet-4-6\"\n";
+    let config = |text: &str| {
+        crate::config::check_config_text(std::path::Path::new("config.toml"), text)
+            .config
+            .expect("the fixture config has no error")
+    };
+    let running = config(&format!("{base}[webhook]\ndedup_window = \"10m\"\n"));
+    let file_text = format!("{base}[webhook]\ndedup_window = \"60s\"\n");
+    let file = config(&file_text);
+    let pending = vec!["webhook.dedup_window".to_string()];
+
+    let text = value_text(
+        "webhook.dedup_window",
+        &running,
+        Some(&file),
+        &file_text,
+        &pending,
+    );
+    let (running_part, file_part) = text
+        .split_once("in config.toml")
+        .unwrap_or_else(|| panic!("no config.toml section: {text}"));
+    assert!(running_part.contains("10m"), "{text}");
+    assert!(
+        file_part.contains("1m") || file_part.contains("60s"),
+        "{text}"
+    );
+    assert!(text.contains("restart_daemon"), "{text}");
+
+    let settled = value_text("webhook.dedup_window", &running, None, &file_text, &[]);
+    assert!(settled.contains("10m"), "{settled}");
+    assert!(!settled.contains("waiting"), "{settled}");
+    assert!(!settled.contains("restart_daemon"), "{settled}");
 }
 
 #[tokio::test]

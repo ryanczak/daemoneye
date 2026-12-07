@@ -107,6 +107,27 @@ where
     Ok(())
 }
 
+/// `Request::ConfigRunning`: the running config's values for the keys
+/// waiting for a restart, so a CLI reading config.toml can say what is in
+/// force. Read off the runtime: `pending_restart_keys` loads the file.
+pub(super) async fn handle_config_running<W>(tx: &mut W) -> Result<()>
+where
+    W: tokio::io::AsyncWriteExt + Unpin,
+{
+    let values = tokio::task::spawn_blocking(|| {
+        let text = std::fs::read_to_string(crate::config::config_path()).unwrap_or_default();
+        let pending = crate::config::pending_restart_keys();
+        crate::config::show::running_values(&crate::config::current(), &text, &pending)
+            .into_iter()
+            .map(|(path, value)| crate::ipc::RunningValue { path, value })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    send_response_split(tx, Response::ConfigRunning { values }).await?;
+    Ok(())
+}
+
 pub(super) async fn handle_refresh<W>(tx: &mut W) -> Result<()>
 where
     W: tokio::io::AsyncWriteExt + Unpin,

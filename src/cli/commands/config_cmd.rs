@@ -71,7 +71,7 @@ pub enum ConfigCommands {
 /// `daemoneye config …` — dispatch the group's subcommands.
 pub async fn run_config(cmd: ConfigCommands) -> anyhow::Result<()> {
     match cmd {
-        ConfigCommands::Get { key } => run_config_get(&key),
+        ConfigCommands::Get { key } => run_config_get(&key).await,
         ConfigCommands::Set { key, value } => {
             run_config_edit(crate::config::edit::Edit::Set { key, value }).await
         }
@@ -81,7 +81,7 @@ pub async fn run_config(cmd: ConfigCommands) -> anyhow::Result<()> {
         ConfigCommands::Check { file } => run_config_check(file.as_deref()),
         ConfigCommands::Schema => run_config_schema(),
         ConfigCommands::Explain { key } => run_config_explain(&key),
-        ConfigCommands::Show { key, defaults } => run_config_show(key.as_deref(), defaults),
+        ConfigCommands::Show { key, defaults } => run_config_show(key.as_deref(), defaults).await,
     }
 }
 
@@ -176,7 +176,44 @@ fn effective_config_or_exit() -> (Config, String) {
     (cfg.clone(), text)
 }
 
-fn run_config_show(key: Option<&str>, defaults: bool) -> anyhow::Result<()> {
+/// What a running daemon holds for the keys waiting for a restart. Empty
+/// when no daemon runs, or it cannot answer (one older than 2.18.1): the
+/// file's values are then all there is to show.
+async fn daemon_running_values() -> Vec<crate::ipc::RunningValue> {
+    use crate::ipc::{Request, Response};
+    if matches!(
+        crate::daemon::daemon_liveness().await,
+        crate::daemon::DaemonLiveness::NotRunning
+    ) {
+        return Vec::new();
+    }
+    match super::ipc_client::request_once(Request::ConfigRunning).await {
+        Ok(Response::ConfigRunning { values }) => values,
+        _ => Vec::new(),
+    }
+}
+
+/// The running value as printed: inline TOML, or that the daemon has none.
+fn running_text(value: &crate::ipc::RunningValue) -> &str {
+    value.value.as_deref().unwrap_or("no value (unset)")
+}
+
+/// One `config show` line: as ever, plus a mark when the daemon runs
+/// another value for it until a restart.
+fn render_show_line(
+    line: &crate::config::show::ShowLine,
+    running: &[crate::ipc::RunningValue],
+) -> String {
+    match running.iter().find(|r| r.path == line.path) {
+        Some(r) => format!(
+            "{line} — waiting for a restart; the daemon runs {}",
+            running_text(r)
+        ),
+        None => line.to_string(),
+    }
+}
+
+async fn run_config_show(key: Option<&str>, defaults: bool) -> anyhow::Result<()> {
     let (cfg, text) = effective_config_or_exit();
     match crate::config::show::show_lines(&cfg, &text, key, defaults) {
         Ok(lines) if lines.is_empty() && key.is_some() => {
@@ -184,8 +221,22 @@ fn run_config_show(key: Option<&str>, defaults: bool) -> anyhow::Result<()> {
             Ok(())
         }
         Ok(lines) => {
-            for line in lines {
-                println!("{line}");
+            let running = daemon_running_values().await;
+            for line in &lines {
+                println!("{}", render_show_line(line, &running));
+            }
+            // A waiting key the file no longer sets has no line above.
+            if key.is_none() {
+                for r in running
+                    .iter()
+                    .filter(|r| !lines.iter().any(|l| l.path == r.path))
+                {
+                    println!(
+                        "# {}: config.toml no longer sets it — waiting for a restart; the daemon runs {}",
+                        r.path,
+                        running_text(r)
+                    );
+                }
             }
             Ok(())
         }
@@ -196,7 +247,7 @@ fn run_config_show(key: Option<&str>, defaults: bool) -> anyhow::Result<()> {
     }
 }
 
-fn run_config_get(key: &str) -> anyhow::Result<()> {
+async fn run_config_get(key: &str) -> anyhow::Result<()> {
     let (cfg, text) = effective_config_or_exit();
     let lines = match crate::config::show::show_lines(&cfg, &text, Some(key), false) {
         Ok(lines) => lines,
@@ -213,6 +264,14 @@ fn run_config_get(key: &str) -> anyhow::Result<()> {
         }
         [line] if is_leaf => {
             println!("{}", line.value);
+            let running = daemon_running_values().await;
+            if let Some(r) = running.iter().find(|r| r.path == line.path) {
+                eprintln!(
+                    "{} is waiting for a restart: the daemon runs {}",
+                    line.path,
+                    running_text(r)
+                );
+            }
             Ok(())
         }
         _ => {
@@ -342,6 +401,42 @@ pub fn reload_message(outcome: &ReloadOutcome) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn dedup_line() -> crate::config::show::ShowLine {
+        crate::config::show::ShowLine {
+            path: "webhook.dedup_window".to_string(),
+            value: "\"1m\"".to_string(),
+            from_file: true,
+        }
+    }
+
+    #[test]
+    fn a_waiting_line_names_the_running_value() {
+        let running = vec![crate::ipc::RunningValue {
+            path: "webhook.dedup_window".to_string(),
+            value: Some("\"10m\"".to_string()),
+        }];
+        let text = render_show_line(&dedup_line(), &running);
+        assert!(text.starts_with(&dedup_line().to_string()), "{text}");
+        assert!(text.contains("waiting for a restart"), "{text}");
+        assert!(text.contains("10m"), "{text}");
+    }
+
+    #[test]
+    fn a_line_not_waiting_is_unchanged() {
+        let other = vec![crate::ipc::RunningValue {
+            path: "sandbox.enabled".to_string(),
+            value: Some("true".to_string()),
+        }];
+        assert_eq!(
+            render_show_line(&dedup_line(), &other),
+            dedup_line().to_string()
+        );
+        assert_eq!(
+            render_show_line(&dedup_line(), &[]),
+            dedup_line().to_string()
+        );
+    }
 
     fn error(message: &str) -> Diagnostic {
         use crate::config::KeyPath;

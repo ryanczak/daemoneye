@@ -80,6 +80,31 @@ pub fn show_lines(
         .collect())
 }
 
+/// What `running` holds for each key waiting for a restart
+/// (`config::pending_restart_keys`): every leaf at or under the key as
+/// `(path, Some(value))`, the path in `ShowLine` form and a secret masked;
+/// a key `running` does not set is `(key, None)`. `running` is the daemon's
+/// config, never one re-read from `file_text`.
+pub fn running_values(
+    running: &Config,
+    file_text: &str,
+    pending: &[String],
+) -> Vec<(String, Option<String>)> {
+    let mut out: Vec<(String, Option<String>)> = Vec::new();
+    for key in pending {
+        match show_lines(running, file_text, Some(key), false) {
+            Ok(lines) if lines.is_empty() => out.push((key.clone(), None)),
+            Ok(lines) => out.extend(lines.into_iter().map(|l| (l.path, Some(l.value)))),
+            // A key the schema cannot address is left out rather than
+            // reported as unset.
+            Err(_) => {}
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// Walk `value` to its leaves. A table steps into each key; an array of
 /// tables into each element; a secret path stops the walk (its table is a
 /// source, printed whole) and masks a literal.
@@ -250,6 +275,24 @@ mod tests {
         let file_only = lines(&text, None, false);
         assert!(file_only.iter().all(|l| l.from_file), "{file_only:?}");
         assert!(file_only.iter().any(|l| l.path == "webhook.port"));
+    }
+
+    #[test]
+    fn running_values_name_what_the_daemon_runs_for_each_pending_key() {
+        let running_text = format!("{BASE}[webhook]\ndedup_window = \"10m\"\n");
+        let check = check_config_text(std::path::Path::new("config.toml"), &running_text);
+        let running = check.config.expect("the running fixture has no error");
+        let file_text = format!("{BASE}[webhook]\ndedup_window = \"60s\"\n");
+        let pending = vec!["webhook.dedup_window".to_string()];
+        let values = running_values(&running, &file_text, &pending);
+        assert_eq!(values.len(), 1, "{values:?}");
+        assert_eq!(values[0].0, "webhook.dedup_window");
+        let value = values[0].1.as_deref().expect("the running config sets it");
+        assert!(
+            value.contains("10m"),
+            "the running value, not the file's: {value}"
+        );
+        assert!(running_values(&running, &file_text, &[]).is_empty());
     }
 
     #[test]

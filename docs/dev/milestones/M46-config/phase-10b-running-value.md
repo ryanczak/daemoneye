@@ -1,7 +1,7 @@
 # Phase 10b — running-value: show what the daemon runs when a restart is pending
 
 **Milestone:** M46 — Configuration management (patch 2.18.1)
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-07
 **Depends on:** 10a
 **Estimated diff:** about +220 / −15 lines
@@ -10,6 +10,9 @@
 
 - 2026-12-07 — drafted (todo). This is 09b's finding 2, for patch
   2.18.1.
+- 2026-12-07 — dispatched; hard_fail (NoProgressStall: 100
+  consecutive read-only turns, no source edit).
+- 2026-12-07 — in-progress → done: architect takeover, gates green.
 
 ## Goal
 
@@ -212,3 +215,168 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-07 13:21 (started)
+
+Work has begun: status flipped to `in-progress` here and in the milestone
+README's phase table.
+
+#### Task breakdown
+
+1. Read `src/config/show.rs`, `src/cli/commands/config_cmd.rs`,
+   `explain_config_key` in `src/daemon/executor/dispatch_config.rs`,
+   `src/ipc.rs` / `src/ipc_types.rs` / `src/ipc_tests.rs`,
+   `src/daemon/server/mod.rs` / `handlers.rs`.
+2. `show.rs`: behaviour-2 pure helper `running_values` + tests (red first).
+3. `ipc.rs` / `ipc_types.rs`: `Request::ConfigRunning`, response payload
+   struct in `ipc_types.rs`, `kind()`, round-trip test in `ipc_tests.rs`.
+4. Server handler in `daemon/server/mod.rs` / `handlers.rs` calling the
+   helper with `config::current()`, file text, `pending_restart_keys()`.
+5. `config_cmd.rs`: pure mark function + tests, then wire into
+   `config show` and `config get` (stderr note).
+6. `dispatch_config.rs`: behaviour-5 helper + tests; rewire
+   `explain_config_key`.
+7. `assets/prompts/sre.toml`: one sentence in the `config` group bullet.
+8. Gates (fmt, build, clippy, test) and acceptance criteria 1–8, with
+   mechanical evidence captured to files and pasted here.
+
+### Update — 2026-12-07 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** the run stalled at 100 consecutive read-only turns with no
+source edit, the M46 read-paralysis pattern. The task breakdown above is
+sound, and the work is small enough to do directly.
+
+### Update — 2026-12-07 (review: takeover, done)
+
+- **Behaviour 1–2.** The new `Request::ConfigRunning` is answered with
+  `Response::ConfigRunning { values: Vec<RunningValue> }`.
+  `RunningValue { path, value: Option<String> }` is in `ipc_types.rs`,
+  and `kind()` names the variant. `ipc.rs` is at 793 lines, under the
+  800-line cap, and `PROTOCOL_VERSION` is unchanged.
+  - `config::show::running_values(running, file_text, pending)` renders
+    each pending key from the running config through `show_lines`, so
+    every path is already in `ShowLine` form. A key the running config
+    does not set is `(key, None)`. A key the schema cannot address is
+    left out, not reported as unset.
+  - `handle_config_running` (`daemon/server/handlers.rs`) calls it with
+    `config::current()`, inside `spawn_blocking`, because
+    `pending_restart_keys` loads the file.
+- **Behaviour 3–4.** `config show` and `config get`
+  (`cli/commands/config_cmd.rs`) ask a running daemon through
+  `daemon_running_values`. No daemon, an error or another reply gives an
+  empty list, and the output is exactly as before.
+  - `render_show_line` appends
+    `— waiting for a restart; the daemon runs <value>` after the usual
+    mark.
+  - `config show` with no key also lists a waiting key that the file no
+    longer sets.
+  - `config get` keeps stdout to the file's value and puts the note on
+    stderr.
+- **Behaviour 5.** `explain_config_key` now heads its value section
+  "running value (what the daemon uses now)", and marks a waiting line.
+  When a key is pending, it adds config.toml's lines under "in
+  config.toml, waiting for a restart (`restart_daemon` applies it)". The
+  text is built by `value_text(key, running, file, file_text, pending)`.
+  The existing `explain_masks_a_literal_secret_and_shows_the_value` test
+  now asserts the new heading.
+- **Behaviour 6.** `sre.toml`'s `restart_daemon` bullet says to check
+  whether a change is in force with `explain_config_key`, not a shell. It
+  shows the value the daemon runs, and config.toml's while a restart is
+  pending.
+- **Red.** Every new test calls a function or variant that does not
+  exist on the parent (`running_values`, `ConfigRunning`,
+  `render_show_line`, `value_text`), so each fails to compile there.
+- **Evidence** (captured by script, unedited). Criteria 1–6:
+
+```
+$ cargo test --lib -- config::show
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 3786 filtered out; finished in 0.00s
+[exit 0]
+$ cargo test --lib -- ipc::tests::config_running
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3793 filtered out; finished in 0.00s
+[exit 0]
+$ cargo test --lib -- config_cmd
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 3785 filtered out; finished in 0.00s
+[exit 0]
+$ cargo test --lib -- dispatch_config
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 3769 filtered out; finished in 0.18s
+[exit 0]
+$ grep -c 'value the daemon runs' assets/prompts/sre.toml
+1
+$ git diff HEAD -- src/ipc.rs | grep PROTOCOL_VERSION
+$ git diff --stat HEAD -- Cargo.toml Cargo.lock tests/*allowlist*
+[end]
+```
+
+  Gates (criteria 7–8):
+  - `cargo fmt --all -- --check`, after one `cargo fmt --all`:
+    `[exit 0]`
+  - `cargo build`: `[exit 0]`
+  - `cargo clippy --all-targets --all-features -- -D warnings`:
+    `[exit 0]`
+  - `cargo test`: `[exit 0]`, with
+    16 `test result: ok` lines. The lib line is
+    `test result: ok. 3784 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 175.56s`.
+  - The real-HOME check, `find ~/.daemoneye/etc ~/.daemoneye/agents -newer
+    marker`, printed nothing.
+  - `pgrep -af '^/home/matt/src/daemoneye/target'` printed nothing.
+
+  **The live check (Test plan)** ran in a throwaway HOME with its own
+  `target/debug` daemon, never the PE's. The second `set` was made while
+  the daemon ran 10m. Then `show` and `get` marked the key, the restart
+  cleared the mark, and the daemon was stopped:
+
+```
+# HOME=/tmp/claude-1000/s/772821253255/scratchpad/h10b.DPwk
+$ /home/matt/src/daemoneye/target/debug/daemoneye setup >/dev/null; echo setup done
+setup done
+[exit 0]
+$ /home/matt/src/daemoneye/target/debug/daemoneye config set webhook.dedup_window '"10m"' | tail -3
++dedup_window = "10m"
+takes effect: restart (at the next daemon start)
+the daemon is not running; the change applies when it starts
+[exit 0]
+$ /home/matt/src/daemoneye/target/debug/daemoneye daemon
+daemoneye daemon started (PID 859797)
+[exit 0]
+$ /home/matt/src/daemoneye/target/debug/daemoneye config set webhook.dedup_window '"60s"' | tail -4
+warnings (3):
+  /tmp/claude-1000/s/772821253255/scratchpad/h10b.DPwk/.daemoneye/agents/architect/config.toml: warning: model: agent architect names model opus, which has no [models.opus]; its runs use the default model
+  /tmp/claude-1000/s/772821253255/scratchpad/h10b.DPwk/.daemoneye/agents/researcher/config.toml: warning: model: agent researcher names model gemini-pro, which has no [models.gemini-pro]; its runs use the default model
+  /tmp/claude-1000/s/772821253255/scratchpad/h10b.DPwk/.daemoneye/agents/sysadmin/config.toml: warning: model: agent sysadmin names model lmstudio, which has no [models.lmstudio]; its runs use the default model
+[exit 0]
+$ /home/matt/src/daemoneye/target/debug/daemoneye config show webhook
+webhook.auto_analyze = true  # default
+webhook.bind_addr = "127.0.0.1"  # default
+webhook.dedup_window = "1m"  # file — waiting for a restart; the daemon runs "10m"
+webhook.enabled = false  # default
+webhook.port = 9393  # default
+[exit 0]
+$ /home/matt/src/daemoneye/target/debug/daemoneye config get webhook.dedup_window
+"1m"
+webhook.dedup_window is waiting for a restart: the daemon runs "10m"
+[exit 0]
+$ /home/matt/src/daemoneye/target/debug/daemoneye config show --defaults | grep dedup_window
+webhook.dedup_window = "1m"  # file — waiting for a restart; the daemon runs "10m"
+[exit 0]
+$ /home/matt/src/daemoneye/target/debug/daemoneye restart
+restarted: pid 859797 → pid 859906
+[exit 0]
+$ /home/matt/src/daemoneye/target/debug/daemoneye config show webhook
+webhook.auto_analyze = true  # default
+webhook.bind_addr = "127.0.0.1"  # default
+webhook.dedup_window = "1m"  # file
+webhook.enabled = false  # default
+webhook.port = 9393  # default
+[exit 0]
+$ /home/matt/src/daemoneye/target/debug/daemoneye config get webhook.dedup_window
+"1m"
+[exit 0]
+$ /home/matt/src/daemoneye/target/debug/daemoneye stop
+Daemon stopped.
+[exit 0]
+$ pgrep -af '^/home/matt/src/daemoneye/target/debug/daemoneye' || echo 'no daemon left'
+no daemon left
+[exit 0]
+```

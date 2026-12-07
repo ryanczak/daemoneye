@@ -170,6 +170,7 @@ where
                 send_response_split(tx, Response::Error(format!("{e:#}"))).await?;
             }
         },
+        Request::ConfigRunning => handle_config_running(tx).await?,
         Request::Status => {
             handle_status(tx, state, config).await?;
         }

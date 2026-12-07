@@ -1577,6 +1577,28 @@ fn ipc_reload_round_trip() {
     }
 }
 
+#[test]
+fn config_running_round_trips() {
+    let req = roundtrip_req(&Request::ConfigRunning);
+    assert!(matches!(req, Request::ConfigRunning), "{req:?}");
+    let values = vec![
+        RunningValue {
+            path: "webhook.dedup_window".to_string(),
+            value: Some("\"10m\"".to_string()),
+        },
+        RunningValue {
+            path: "sandbox.enabled".to_string(),
+            value: None,
+        },
+    ];
+    match roundtrip_resp(&Response::ConfigRunning {
+        values: values.clone(),
+    }) {
+        Response::ConfigRunning { values: back } => assert_eq!(back, values),
+        other => panic!("expected ConfigRunning, got {}", other.kind()),
+    }
+}
+
 /// A reply from an older daemon has no `warnings` key; the
 /// `#[serde(default)]` field parses as empty so the client never breaks.
 #[test]

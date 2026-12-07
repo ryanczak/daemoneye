@@ -6,6 +6,16 @@ use super::*;
 /// One sbx sandbox this daemon owns, as `daemoneye status` lists it. The
 /// type kept its docker-era name; the fields are filled by
 /// `sbx_lifecycle::sandbox_rows` from `sbx ls --json`.
+/// A key waiting for a restart, as the running daemon holds it
+/// (`Response::ConfigRunning`): `path` in `config show`'s form, `value` the
+/// running value as inline TOML with a secret masked, `None` when the
+/// running config does not set it.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct RunningValue {
+    pub path: String,
+    pub value: Option<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct ContainerInfo {
     /// The sandbox name: `de-ghost-<id>` or `de-chat-<id>`.
@@ -444,6 +454,7 @@ impl Response {
             Response::SavedSessionList { .. } => "SavedSessionList",
             Response::Restarting { .. } => "Restarting",
             Response::Reloaded { .. } => "Reloaded",
+            Response::ConfigRunning { .. } => "ConfigRunning",
             Response::LimitsInfo { .. } => "LimitsInfo",
             Response::Notice { .. } => "Notice",
         }

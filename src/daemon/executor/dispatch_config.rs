@@ -127,25 +127,74 @@ fn first_sentence(text: &str) -> &str {
     }
 }
 
-/// A key's documentation, then its current effective value (secrets
-/// masked), or `not set`.
+/// A key's documentation, then the value the daemon runs (secrets masked),
+/// or `not set`; for a key waiting for a restart, config.toml's value too.
 pub(super) fn explain_config_key(key: &str) -> String {
     let doc = match crate::config::explain::explain(key) {
         Ok(doc) => doc,
         Err(e) => return format!("Error: {e}"),
     };
     let text = std::fs::read_to_string(crate::config::config_path()).unwrap_or_default();
-    let cfg = crate::config::current();
-    let current = match crate::config::show::show_lines(&cfg, &text, Some(key), false) {
-        Ok(lines) if lines.is_empty() => "not set".to_string(),
-        Ok(lines) => lines
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n"),
-        Err(e) => format!("unavailable: {e}"),
+    let pending = crate::config::pending_restart_keys();
+    let file_cfg = if pending.is_empty() {
+        None
+    } else {
+        crate::config::Config::check_file()
+            .into_config(&crate::config::config_path())
+            .ok()
     };
-    format!("{doc}\n\ncurrent value:\n{current}")
+    let values = value_text(
+        key,
+        &crate::config::current(),
+        file_cfg.as_ref(),
+        &text,
+        &pending,
+    );
+    format!("{doc}\n\n{values}")
+}
+
+/// `explain_config_key`'s value part: `running` is the daemon's config,
+/// `file` the one config.toml loads to (`None` when nothing is pending),
+/// `pending` the keys waiting for a restart.
+pub(super) fn value_text(
+    key: &str,
+    running: &crate::config::Config,
+    file: Option<&crate::config::Config>,
+    file_text: &str,
+    pending: &[String],
+) -> String {
+    use crate::config::show::{running_values, show_lines};
+    let waiting: Vec<String> = running_values(running, file_text, pending)
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+    let mut text = String::from("running value (what the daemon uses now):\n");
+    match show_lines(running, file_text, Some(key), false) {
+        Ok(lines) if lines.is_empty() => text.push_str("not set"),
+        Ok(lines) => {
+            let rendered: Vec<String> = lines
+                .iter()
+                .map(|l| match waiting.contains(&l.path) {
+                    true => format!("{} = {}  # waiting for a restart", l.path, l.value),
+                    false => l.to_string(),
+                })
+                .collect();
+            text.push_str(&rendered.join("\n"));
+        }
+        Err(e) => text.push_str(&format!("unavailable: {e}")),
+    }
+    let in_file: Vec<String> = file
+        .and_then(|cfg| show_lines(cfg, file_text, Some(key), false).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|l| waiting.contains(&l.path))
+        .map(|l| l.to_string())
+        .collect();
+    if !in_file.is_empty() {
+        text.push_str("\n\nin config.toml, waiting for a restart (`restart_daemon` applies it):\n");
+        text.push_str(&in_file.join("\n"));
+    }
+    text
 }
 
 const GHOST_REFUSAL: &str =

@@ -449,7 +449,10 @@ context — by substring `query`, by turn range (epoch summaries in \
   panel names the keys waiting and any ghost runs that would be cancelled, \
   and on approval the restart begins after your answer — finish the answer \
   first, the chat reconnects by itself. `cancel_running: true` cancels \
-  in-flight ghost runs instead of refusing.
+  in-flight ghost runs instead of refusing. To check whether a change is in \
+  force, use `explain_config_key`, not a shell: it shows \
+  the value the daemon runs, and while a restart is pending it shows \
+  config.toml's value too.
 - `write_kit` / `delete_kit` (core) change a kit: sbx validates a write \
   first, so a refusal names sbx's reason; fix the kit.yaml and retry. Every \
   kit write is asked on its own. `daemoneye` is the daemon's own mixin and \
