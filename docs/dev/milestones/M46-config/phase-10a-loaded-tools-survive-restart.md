@@ -1,7 +1,7 @@
 # Phase 10a — loaded-tools-survive-restart: a session keeps its loaded tool groups across a daemon restart
 
 **Milestone:** M46 — Configuration management (patch 2.18.1)
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-07
 **Depends on:** 09b (done)
 **Estimated diff:** about +80 / −5 lines
@@ -10,6 +10,7 @@
 
 - 2026-12-07 — drafted (todo). The PE asked for the three 09b chat
   findings to be fixed as patch 2.18.1. This is finding 1.
+- 2026-12-07 — reviewed and approved first try (done).
 
 ## Goal
 
@@ -385,3 +386,38 @@ kill: (-819068): No such process
 **Commit:** 869809b0d4257f8f32b7fdcee5a0c96c0a4c9126
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-07
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none. The diff touches only the closed file list
+  (`session.rs`, `session_tests.rs`, `conversation_helpers.rs`, the
+  `chat_presence.rs` test literal) plus this doc and the README row.
+- **Reviewer re-run:** `cargo fmt --all -- --check`, `cargo build` and
+  `cargo clippy --all-targets --all-features -- -D warnings` are clean.
+  `cargo test` exits 0 with 16 `test result: ok` lines and no `FAILED`
+  (lib: `3779 passed; 0 failed; 10 ignored`). The real-HOME
+  `find ~/.daemoneye/etc ~/.daemoneye/agents -newer <marker>` printed
+  nothing, and so did `pgrep -af '^/home/matt/src/daemoneye/target'`
+  after the gates. Criterion 1: `daemon::session` 39 passed, the three
+  new tests among them; criterion 2: `chat_presence` 31 passed;
+  criterion 3: the preservation diff prints nothing.
+- **Red checked by the reviewer** (the Update Log carried no red
+  evidence): the parent's `session.rs` spliced under the new tests fails
+  to compile (6 × `E0560 … no field named loaded_tools`). Three mutations
+  of `session.rs`, each restored after: dropping the `from_disk` restore
+  fails `loaded_tools_survive_a_meta_round_trip`; dropping
+  `skip_serializing_if` fails `an_empty_loaded_tools_set_is_not_written`;
+  dropping `default` fails `a_meta_file_without_loaded_tools_still_loads`
+  (and the two older meta tests).
+- **Observations (no bounce):** the turn-end write and its sort
+  (`conversation_helpers.rs:218`) have no direct test, which the criteria
+  did not ask for; in `loaded_tools_survive_a_meta_round_trip` the
+  variable `expected` (`session_tests.rs:461`) holds the actual value.
+  The new tests' `unsafe { set_var("HOME") }` is the existing test setup
+  the Gotchas told the executor to copy.
+- **Calibration:** no red evidence in the Update Log despite criterion 6;
+  future specs should name the red run (the splice) as its own evidence
+  item.
