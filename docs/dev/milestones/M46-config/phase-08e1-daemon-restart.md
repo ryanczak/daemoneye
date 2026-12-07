@@ -1,7 +1,7 @@
 # Phase 08e1 — daemon-restart: `daemoneye restart` and the successor handover
 
 **Milestone:** M46 — Configuration management
-**Status:** review
+**Status:** in-progress (bounced on bugs/bug-08e1-1.md)
 **Drafted:** 2026-12-06
 **Depends on:** 08d (done)
 **Estimated diff:** about +550 lines
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-06 — drafted (todo).
+- 2026-12-06 — review → in-progress: bounced on bugs/bug-08e1-1.md (major).
 
 ## Goal
 
@@ -211,6 +212,37 @@ any other file):
    `cargo clippy --all-targets --all-features -- -D warnings` and
    `cargo test`. After them,
    `pgrep -af '^/home/matt/src/daemoneye/target'` prints nothing.
+
+**Added on the bounce (bugs/bug-08e1-1.md).** Each of these failed
+against `c4f6f0cf` (run 2026-12-06):
+
+7. **`status` shows the record with no daemon running.**
+   `T=$(mktemp -d); mkdir -p $T/.daemoneye/var/run; echo "1796500000 lock held" > $T/.daemoneye/var/run/restart-failed; HOME=$T target/debug/daemoneye status 2>&1 | grep -c 'last restart failed: lock held'`
+   prints `1` (today: `0`).
+   - A test in `cargo test` covers this path and fails against
+     `c4f6f0cf`.
+8. **No `expect`/`unwrap` in `InstanceLock`'s production code.**
+   `awk '/^#\[cfg\(test\)\]/{exit} {print}' src/instance.rs | grep -nE '\.(expect|unwrap)\('`
+   prints nothing (today: 4 lines, in `locked`). A failure while
+   stamping the PID file is an `AcquireError::Io` again.
+9. **One lock-wait constant.**
+   `grep -rh 'pub const SUCCESSOR_LOCK_WAIT' src | wc -l` prints `1`
+   (today: `2`). The successor and the CLI guard test read the same
+   constant.
+10. **No orphaned doc line.**
+    `awk '/^\/\/\/ The startup host warnings/{print prev} {prev=$0}' src/daemon/startup.rs | grep -c '^///'`
+    prints `0` (today: `1`).
+11. **The CLI never branches on the PID file.**
+    `grep -nE 'read_pid|default_pid_path' src/cli/commands/restart.rs`
+    prints nothing (today: lines 23–24). The new pid comes from the
+    answering daemon's `Status` reply.
+12. **A hung-up client cannot strand the successor.** Once
+    `spawn_successor` has succeeded, `handle_restart` sends SIGTERM to
+    self even if writing the `Restarting` reply fails. The reviewer
+    checks this by reading the code.
+13. **Mechanical evidence.** The new `(end-to-end verification)` entry
+    pastes the commands for criteria 7–11 and 1–6 with their output
+    captured to a file, unedited (whole `test result:` lines).
 
 ## Test plan
 
@@ -466,3 +498,38 @@ kill: (-151102): No such process
 **Commit:** c4f6f0cf014bea56f4dcd7edeb19d52109af89ff
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-06 (bounced)
+
+- **Verdict:** bounced, with one bug: `bugs/bug-08e1-1.md` (major).
+- **Gates (reviewer re-run):**
+  - `cargo fmt --all -- --check`: exit 0.
+  - `cargo build`: exit 0.
+  - `cargo clippy --all-targets --all-features -- -D warnings`: exit 0.
+  - `cargo test`: exit 0, 3890 passed, 0 failed, 15 ignored across 16
+    `test result:` lines. No `FAILED`, and no `panicked` outside a test
+    name.
+  - Both isolation restart tests ran; they were not skipped.
+  - Real-HOME `find -newer`: printed nothing.
+  - `pgrep -af '^/home/matt/src/daemoneye/target'`: printed nothing.
+  - Allowlist, `Cargo.*` and `PROTOCOL_VERSION` diffs since `d3e3537c`:
+    empty.
+- **What holds:**
+  - The old daemon replies `Restarting` before it signals itself.
+  - The successor waits, with a bound, through `acquire_waiting`, not
+    `try_lock`.
+  - Nothing unlinks the socket without holding the lock.
+  - The protocol is unchanged: two variants were added, with no bump.
+  - Criteria 1–6 reproduce.
+- **Why it bounced:**
+  - Required behaviour 5 does not work. `status` prints the record only
+    while a daemon is answering, and every daemon clears the record
+    before it binds.
+  - `InstanceLock::locked` has four production `expect`s. This is a
+    regression from `AcquireError::Io`.
+  - Smaller gaps: `SUCCESSOR_LOCK_WAIT` is defined twice; an orphaned doc
+    line sits above `warn_host_problems`; the CLI branches on the PID
+    file; a failed reply write strands the spawned successor; the
+    criteria 1/2 `test result:` lines in the evidence were cut off.
+- Criteria 7–13 were added to Acceptance criteria. Each was run against
+  `c4f6f0cf` and fails.
