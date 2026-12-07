@@ -49,8 +49,8 @@ where
             let edit = Edit::Unset { key: key.clone() };
             change_config(id, edit, key, is_ghost, session_id, client).await
         }
-        ConfigCall::SetConfigSecret { key } => {
-            secret::set_config_secret(id, key, is_ghost, session_id, client).await
+        ConfigCall::SetConfigSecret { key, move_literal } => {
+            secret::set_config_secret(id, key, *move_literal, is_ghost, session_id, client).await
         }
         ConfigCall::RestartDaemon { cancel_running } => {
             restart::restart_daemon(

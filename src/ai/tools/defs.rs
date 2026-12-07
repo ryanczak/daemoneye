@@ -1483,15 +1483,28 @@ pub static TOOLS: &[ToolDef] = &[
                       a hidden prompt. The daemon stores it in \
                       ~/.daemoneye/etc/secrets/<key> (mode 0600) and sets the key to \
                       `{ file = \"…\" }`; you see only that reference. Calling it again for \
-                      the same key replaces the value. A key that is not a secret is refused — \
-                      use set_config. Ghosts cannot call it.",
-        params: &[ParamDef {
-            name: "key",
-            ty: ParamTy::Str,
-            required: true,
-            description: "The secret's dotted key, e.g. `models.default.api_key` or \
+                      the same key replaces the value. When the key already holds a literal, \
+                      pass move_literal to move that value into the file — the user approves \
+                      the diff and nothing is typed or asked; you never see the value. \
+                      A key that is not a secret, or move_literal on a key with no literal, \
+                      is refused — use set_config otherwise. Ghosts cannot call it.",
+        params: &[
+            ParamDef {
+                name: "key",
+                ty: ParamTy::Str,
+                required: true,
+                description: "The secret's dotted key, e.g. `models.default.api_key` or \
                           `webhook.secret`.",
-        }],
+            },
+            ParamDef {
+                name: "move_literal",
+                ty: ParamTy::Bool,
+                required: false,
+                description: "Move the literal value the key already holds in config.toml into \
+                          the secrets file, instead of asking for a value. Refused when \
+                          the key holds no literal. Default false.",
+            },
+        ],
     },
     ToolDef {
         name: "unset_config",

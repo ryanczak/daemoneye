@@ -314,6 +314,8 @@ pub(super) struct UnsetConfigArgs {
 #[derive(Deserialize)]
 pub(super) struct SetConfigSecretArgs {
     key: String,
+    #[serde(default, deserialize_with = "lenient_bool")]
+    move_literal: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -679,7 +681,19 @@ impl_tool_args!(FindConfigKeysArgs => Config(ConfigCall::FindConfigKeys) { query
 impl_tool_args!(ExplainConfigKeyArgs => Config(ConfigCall::ExplainConfigKey) { key });
 impl_tool_args!(SetConfigArgs => Config(ConfigCall::SetConfig) { key, value });
 impl_tool_args!(UnsetConfigArgs => Config(ConfigCall::UnsetConfig) { key });
-impl_tool_args!(SetConfigSecretArgs => Config(ConfigCall::SetConfigSecret) { key });
+impl ToolArgs for SetConfigSecretArgs {
+    fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
+        AiEvent::Tool(PendingCall {
+            id: id.to_string(),
+            thought_signature: ts,
+            kind: CallKind::Config(ConfigCall::SetConfigSecret {
+                key: self.key,
+                move_literal: self.move_literal.unwrap_or(false),
+            }),
+        })
+    }
+}
+
 impl_tool_args!(RestartDaemonArgs => Config(ConfigCall::RestartDaemon) { cancel_running });
 impl_tool_args!(RunLogTailArgs => RunLog(RunLogCall::RunLogTail) { run_id, limit });
 impl_tool_args!(RunLogSearchArgs => RunLog(RunLogCall::RunLogSearch) { run_id, query, limit });

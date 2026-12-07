@@ -260,7 +260,7 @@ pub async fn bind(config: &Config) -> anyhow::Result<tokio::net::TcpListener> {
         log::warn!(
             "webhook listener on {bind_ip}:{port} requires NO auth — ask DaemonEye in \
              `daemoneye chat` to set webhook.secret (it prompts privately), or run \
-             `daemoneye config set webhook.secret '{{ file = \"…\" }}'`"
+             `daemoneye config set-secret webhook.secret`"
         );
     }
     tokio::net::TcpListener::bind(std::net::SocketAddr::new(bind_ip, port))

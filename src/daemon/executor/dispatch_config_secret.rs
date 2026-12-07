@@ -2,104 +2,27 @@
 //! through the model. The value is asked with `CredentialPrompt` (echo off,
 //! the reply goes to the daemon), written to `etc/secrets/<name>` (`0600`,
 //! the directory `0700`), and the key is pointed at that file through the
-//! edit core. The model sees only the reference. A child module of
-//! `dispatch_config.rs`.
+//! edit core. The model sees only the reference. With `move_literal: true`
+//! the value comes from the literal the config already holds, so nothing
+//! is asked or typed. A child module of `dispatch_config.rs`.
 
 use super::super::shell_exec::credential_round_trip;
 use super::*;
+use crate::config::secret_store::{
+    is_secret_key, read_literal, secret_file_name, typed_value, write_secret_file,
+};
 use crate::shell::PromptReply;
-use std::io::Write as _;
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
-use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
-
-/// The file name a key's secret is stored under: the key with every
-/// character outside `[A-Za-z0-9._-]` replaced by `_`. `None` for a name
-/// that would not be a plain file in the directory (empty, `.`, `..`).
-pub(super) fn secret_file_name(key: &str) -> Option<String> {
-    let name: String = key
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    (!name.is_empty() && name != "." && name != "..").then_some(name)
-}
-
-/// Whether `key` names a secret: it matches a `secret_paths()` pattern,
-/// `*` matching any one segment.
-fn is_secret_key(key: &str) -> bool {
-    let Ok(segments) = crate::config::explain::key_segments(key) else {
-        return false;
-    };
-    if segments.iter().any(|(_, index)| index.is_some()) {
-        return false;
-    }
-    crate::config::schema::secret_paths().iter().any(|pattern| {
-        let parts: Vec<&str> = pattern.split('.').collect();
-        parts.len() == segments.len()
-            && parts
-                .iter()
-                .zip(&segments)
-                .all(|(p, (name, _))| *p == "*" || p == name)
-    })
-}
-
-/// The value with any trailing line ending removed; `None` when nothing
-/// is left (the user pressed Enter).
-fn typed_value(bytes: Zeroizing<Vec<u8>>) -> Option<Zeroizing<Vec<u8>>> {
-    let mut end = bytes.len();
-    while end > 0 && matches!(bytes[end - 1], b'\n' | b'\r') {
-        end -= 1;
-    }
-    (end > 0).then(|| Zeroizing::new(bytes[..end].to_vec()))
-}
-
-/// Write `value` to `dir/name` atomically: the directory `0700`, a temp
-/// file `0600`, synced, then renamed. Errors name the path, never the value.
-fn write_secret_file(dir: &Path, name: &str, value: &[u8]) -> Result<PathBuf, String> {
-    let fail = |what: &str, path: &Path, e: std::io::Error| {
-        format!("Error: {what} {}: {e}", path.display())
-    };
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .map_err(|e| fail("creating", dir, e))?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-        .map_err(|e| fail("securing", dir, e))?;
-    let target = dir.join(name);
-    let tmp = dir.join(format!(".{name}.de_tmp"));
-    let written = (|| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        file.write_all(value)?;
-        file.sync_all()?;
-        std::fs::rename(&tmp, &target)
-    })();
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(fail("writing", &target, e));
-    }
-    Ok(target)
-}
 
 /// `set_config_secret`: refuse a ghost and a key that is no secret; plan
 /// the `{ file = … }` reference (a refusal asks nothing); ask for the edit
-/// unless the key already names the file (a rotation); ask for the value;
-/// write the file, then the config; reload.
+/// unless the key already names the file (a rotation); then take the value
+/// — asked through `CredentialPrompt`, or moved from the config's own
+/// literal with `move_literal` — write the file, then the config; reload.
 pub(super) async fn set_config_secret<C>(
     id: &str,
     key: &str,
+    move_literal: bool,
     is_ghost: bool,
     session_id: Option<&str>,
     client: &mut C,
@@ -132,17 +55,22 @@ where
         Ok(plan) => plan,
         Err(e) => return result(refusal_text(e)),
     };
+    if move_literal && let None = read_literal(&current, key) {
+        let holds = holds_reference(&current, key)
+            .unwrap_or_else(|| "it is not set, or is not a string".to_string());
+        return result(format!(
+            "move_literal: {key} holds no literal ({holds}) — nothing to move"
+        ));
+    }
     let rotation = plan.diff.is_empty();
     if !rotation && let Some(outcome) = ask_edit(id, &path, &current, &plan, client).await? {
         return Ok(outcome);
     }
 
-    let prompt = format!(
-        "Enter the value for {key}. It is stored in {reference} and is never shown to the AI."
-    );
-    let value = match credential_round_trip(id, client, prompt).await {
-        PromptReply::Send(bytes) => typed_value(bytes),
-        PromptReply::Wait | PromptReply::GiveUp(_) => None,
+    let value = if move_literal {
+        move_literal_value(key, &current)
+    } else {
+        asked_value(id, key, &reference, client).await
     };
     let Some(value) = value else {
         return result("cancelled — nothing was written".to_string());
@@ -150,7 +78,7 @@ where
 
     let dir = crate::config::secrets_dir();
     let existed = dir.join(&name).exists();
-    let stored = match write_secret_file(&dir, &name, &value) {
+    let stored = match write_secret_file(&dir, &name, value.as_bytes()) {
         Ok(stored) => stored,
         Err(text) => return result(text),
     };
@@ -174,10 +102,64 @@ where
     }
     crate::daemon::utils::log_event(
         "config_secret_set",
-        serde_json::json!({ "session": session_id.unwrap_or("-"), "key": key }),
+        serde_json::json!({
+            "session": session_id.unwrap_or("-"),
+            "key": key,
+            "moved": move_literal,
+        }),
     );
     result(applied_text(
         &format!("Stored the secret for {key} in {reference}."),
         &plan,
     ))
+}
+
+/// The literal `key` holds in `current`, or `None` when the key is unset,
+/// holds a reference, or is not a string. (The refusal for `move_literal`
+/// is decided in `set_config_secret`, before any prompt.)
+fn move_literal_value(key: &str, current: &str) -> Option<Zeroizing<String>> {
+    read_literal(current, key)
+}
+
+/// What the key holds when it is a `{ env = … }` / `{ file = … }`
+/// reference: a sentence naming the variable or path, never a value.
+fn holds_reference(text: &str, key: &str) -> Option<String> {
+    let segments = crate::config::explain::key_segments(key).ok()?;
+    let table: toml::Table = toml::from_str(text).ok()?;
+    let mut node = &table;
+    for (name, _) in &segments[..segments.len() - 1] {
+        node = node.get(name)?.as_table()?;
+    }
+    match node.get(&segments[segments.len() - 1].0)? {
+        toml::Value::Table(map) if map.len() == 1 && map.contains_key("env") => {
+            let name = map.get("env")?.as_str()?;
+            Some(format!("it holds the environment variable {name}"))
+        }
+        toml::Value::Table(map) if map.len() == 1 && map.contains_key("file") => {
+            let path = map.get("file")?.as_str()?;
+            Some(format!("it holds the file {path}"))
+        }
+        _ => None,
+    }
+}
+
+/// The value typed into the hidden prompt, trailing line endings trimmed.
+/// `None` when the user cancelled or sent nothing.
+async fn asked_value<C>(
+    id: &str,
+    key: &str,
+    reference: &str,
+    client: &mut C,
+) -> Option<Zeroizing<String>>
+where
+    C: super::super::client::ToolClient,
+{
+    let prompt = format!(
+        "Enter the value for {key}. It is stored in {reference} and is never shown to the AI."
+    );
+    let bytes = match credential_round_trip(id, client, prompt).await {
+        PromptReply::Send(bytes) => typed_value(bytes),
+        PromptReply::Wait | PromptReply::GiveUp(_) => None,
+    };
+    bytes.map(|b| Zeroizing::new(String::from_utf8_lossy(&b).into_owned()))
 }

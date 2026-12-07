@@ -293,8 +293,8 @@ fn api_key_check(inputs: &DoctorInputs) -> Check {
     let fix = if inputs.api_key_env_var.is_empty() {
         format!(
             "ask DaemonEye in `daemoneye chat` to set models.default.api_key (it \
-             prompts privately), or run `daemoneye config set \
-             models.default.api_key '{{ file = \"…\" }}'` ({})",
+             prompts privately), or run `daemoneye config set-secret \
+             models.default.api_key` ({})",
             inputs.api_provider
         )
     } else {

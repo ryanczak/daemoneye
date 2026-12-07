@@ -219,8 +219,10 @@ pub enum ConfigCall {
     /// Remove `key` through the edit core.
     UnsetConfig { key: String },
     /// Ask the user for a secret's value (`CredentialPrompt`), store it in
-    /// `etc/secrets/`, and point `key` at that file.
-    SetConfigSecret { key: String },
+    /// `etc/secrets/`, and point `key` at that file. With `move_literal`,
+    /// the value instead comes from the literal `key` already holds in
+    /// config.toml — nothing is asked or typed.
+    SetConfigSecret { key: String, move_literal: bool },
     /// Apply the keys `set_config` reported as waiting for a restart by
     /// restarting the daemon. Always asked, never session-approved; the
     /// restart begins after the asking turn has sent its final answer.
@@ -1081,6 +1083,30 @@ mod tests {
         };
         let args = parsed_args(&mk());
         assert!(!args.as_object().unwrap().contains_key("credential"));
+    }
+
+    #[test]
+    fn to_tool_call_carries_move_literal_into_the_arguments() {
+        let moved = PendingCall {
+            id: "x".to_string(),
+            thought_signature: None,
+            kind: CallKind::Config(ConfigCall::SetConfigSecret {
+                key: "models.default.api_key".to_string(),
+                move_literal: true,
+            }),
+        };
+        let args = parsed_args(&moved);
+        assert_eq!(args["move_literal"], true);
+        assert_eq!(args["key"], "models.default.api_key");
+        let asked = PendingCall {
+            id: "x".to_string(),
+            thought_signature: None,
+            kind: CallKind::Config(ConfigCall::SetConfigSecret {
+                key: "models.default.api_key".to_string(),
+                move_literal: false,
+            }),
+        };
+        assert_eq!(parsed_args(&asked)["move_literal"], false);
     }
 
     #[test]

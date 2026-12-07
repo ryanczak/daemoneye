@@ -74,8 +74,10 @@ impl PendingCall {
                 json!({ "cancel_running": cancel_running })
             }
             CallKind::Config(ConfigCall::ExplainConfigKey { key })
-            | CallKind::Config(ConfigCall::UnsetConfig { key })
-            | CallKind::Config(ConfigCall::SetConfigSecret { key }) => json!({ "key": key }),
+            | CallKind::Config(ConfigCall::UnsetConfig { key }) => json!({ "key": key }),
+            CallKind::Config(ConfigCall::SetConfigSecret { key, move_literal }) => {
+                json!({ "key": key, "move_literal": move_literal })
+            }
             CallKind::Config(ConfigCall::SetConfig { key, value }) => {
                 json!({ "key": key, "value": value })
             }

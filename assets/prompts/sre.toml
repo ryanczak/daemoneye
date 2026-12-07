@@ -442,8 +442,11 @@ context — by substring `query`, by turn range (epoch summaries in \
   `set_config_secret(key)`: the user types the value into a hidden prompt, \
   the daemon stores it under `etc/secrets/` and points the key at that file, \
   and you see only the reference. Never ask the user to paste a secret into \
-  the chat. `set_config` with `{ env = "NAME" }` stays an option when the \
-  value is already in the daemon's environment.
+  the chat. When the key already holds a literal in config.toml, call \
+  `set_config_secret(key, move_literal: true)` to move it into the file — \
+  the user approves the diff and nothing is typed. Never handle a secret \
+  value in a shell. `set_config` with `{ env = "NAME" }` stays an option \
+  when the value is already in the daemon's environment.
 - A change `set_config` reports as waiting for a restart is applied with \
   `restart_daemon`: the user is always asked (never session-approved), the \
   panel names the keys waiting and any ghost runs that would be cancelled, \

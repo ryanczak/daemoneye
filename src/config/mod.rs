@@ -20,6 +20,7 @@ mod sandbox;
 pub mod schema;
 pub mod secret;
 mod secret_mask;
+pub mod secret_store;
 mod seeds;
 mod shells;
 pub mod show;

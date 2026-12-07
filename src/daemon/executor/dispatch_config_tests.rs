@@ -265,6 +265,7 @@ fn credential(id: &str, value: &str) -> Vec<u8> {
 fn secret(key: &str) -> ConfigCall {
     ConfigCall::SetConfigSecret {
         key: key.to_string(),
+        move_literal: false,
     }
 }
 
@@ -405,7 +406,7 @@ async fn a_key_already_naming_its_file_rotates_without_an_edit_panel() {
 
 #[test]
 fn a_secret_file_name_never_leaves_the_directory() {
-    use super::secret::secret_file_name;
+    use crate::config::secret_store::secret_file_name;
     assert_eq!(
         secret_file_name("mcp.servers.gh.http.headers.Authorization").as_deref(),
         Some("mcp.servers.gh.http.headers.Authorization")
@@ -423,6 +424,69 @@ fn a_secret_file_name_never_leaves_the_directory() {
     assert_eq!(secret_file_name(""), None);
     assert_eq!(secret_file_name(".."), None);
     assert_eq!(secret_file_name("."), None);
+}
+
+#[tokio::test]
+async fn move_literal_moves_the_value_without_a_prompt() {
+    let (_g, dir, path) = home_with_config();
+    let mut call = secret("models.default.api_key");
+    let ConfigCall::SetConfigSecret { move_literal, .. } = &mut call else {
+        unreachable!()
+    };
+    *move_literal = true;
+    let (text, frames) = run(call, false, reply("c1", true)).await;
+    assert!(
+        !text.contains(LITERAL),
+        "the result leaks the value: {text}"
+    );
+    let wire = serde_json::to_string(&frames).expect("frames serialise");
+    assert!(!wire.contains(LITERAL), "a frame leaks the value");
+    assert_eq!(frames.len(), 1, "one edit panel, no credential prompt");
+    assert!(matches!(
+        frames[0],
+        Response::EditFilePrompt {
+            always_asked: true,
+            ..
+        }
+    ));
+    let secrets = dir.path().join(".daemoneye/etc/secrets");
+    let stored = secrets.join("models.default.api_key");
+    assert_eq!(
+        std::fs::read(&stored).expect("secret file"),
+        LITERAL.as_bytes(),
+        "the file holds exactly the literal"
+    );
+    let file = std::fs::read_to_string(&path).expect("config");
+    assert!(
+        file.contains("file = \"~/.daemoneye/etc/secrets/models.default.api_key\""),
+        "{file}"
+    );
+    assert!(
+        !file.contains(LITERAL),
+        "the literal is gone from the config"
+    );
+}
+
+#[tokio::test]
+async fn move_literal_refuses_a_key_with_no_literal() {
+    let (_g, _dir, path) = home_with_config();
+    std::fs::write(
+        &path,
+        "[models.default]\nprovider = \"anthropic\"\nmodel = \"claude\"\n\
+         api_key = { env = \"MY_KEY\" }\n",
+    )
+    .expect("write config");
+    let before = std::fs::read(&path).expect("config");
+    let mut call = secret("models.default.api_key");
+    let ConfigCall::SetConfigSecret { move_literal, .. } = &mut call else {
+        unreachable!()
+    };
+    *move_literal = true;
+    let (text, frames) = run(call, false, Vec::new()).await;
+    assert!(frames.is_empty(), "no prompt is sent: {frames:?}");
+    assert!(text.contains("no literal"), "{text}");
+    assert!(text.contains("MY_KEY"), "{text}");
+    assert_eq!(std::fs::read(&path).expect("config"), before);
 }
 
 // ── restart_daemon (08f1) ────────────────────────────────────────────────────

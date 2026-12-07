@@ -52,7 +52,7 @@ pub(super) async fn spawn_webhook_task(
         log::warn!(
             "Webhook listener enabled on port {} — no auth (ask DaemonEye in \
              `daemoneye chat` to set webhook.secret, or run \
-             `daemoneye config set webhook.secret '{{ file = \"…\" }}'`)",
+             `daemoneye config set-secret webhook.secret`)",
             startup_config.webhook.port
         );
     } else {

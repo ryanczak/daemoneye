@@ -1,7 +1,7 @@
 # Phase 10c — move-literal-secret: move a literal key into a secrets file, and `config set-secret`
 
 **Milestone:** M46 — Configuration management (patch 2.18.1)
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-07
 **Depends on:** 10b
 **Estimated diff:** about +350 / −90 lines
@@ -289,3 +289,159 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-07 13:55 (started)
+
+Status flipped to in-progress; README row updated. Beginning with the task
+breakdown, then the edit order from the Spec.
+
+### Update — 2026-12-07 14:00 (task breakdown)
+
+1. New `src/config/secret_store.rs`: move `secret_file_name`, `is_secret_key`,
+   `typed_value`, `write_secret_file` out of `dispatch_config_secret.rs`;
+   add `read_literal(text, key) -> Option<Zeroizing<String>>` walking
+   `toml` values along `explain::key_segments`. Red tests first
+   (`a_literal_is_read_and_a_reference_is_not`,
+   `a_secret_file_is_written_0600_in_a_0700_directory`). Repoint
+   `dispatch_config_secret.rs` and `dispatch_config_tests.rs` at the new
+   home. Build.
+2. `move_literal: true` through the CallKind chain:
+   `pending.rs` (variant field), `pending_wire.rs`
+   (`"move_literal": true` only when set — null-stripping keeps history
+   clean), `pending_summary.rs`, `args.rs`
+   (`SetConfigSecretArgs { move_literal: Option<bool> }`), `defs.rs`
+   (ParamDef Bool, optional, plus description), `dispatch_config.rs`
+   match arm, `dispatch_config_secret.rs` behaviour. Tests:
+   `move_literal_moves_the_value_without_a_prompt`,
+   `move_literal_refuses_a_key_with_no_literal`, wire test
+   (`"move_literal": true` in JSON).
+3. CLI `config set-secret KEY [--move-literal]`: value reader fed from
+   stdin/echo-off tty, `--move-literal` shares the literal-read + write
+   path; write 0600, plan, print diff + reload class, write atomically,
+   reload via `run_config_edit`'s tail. Tests:
+   `set_secret_reads_a_piped_value`, `an_empty_value_cancels`,
+   `the_echo_off_reader_handles_backspace_and_ctrl_c`.
+4. Five messages to `daemoneye config set-secret <key>` (handle.rs,
+   startup_tasks.rs, webhook/server.rs, doctor.rs, startup.rs);
+   `assets/prompts/sre.toml` secret bullet; README `config` row.
+   Then the four gates, criteria 5–9 evidence, commit.
+
+### Update — 2026-12-07 15:10 (end-to-end verification)
+
+All evidence captured mechanically into `/tmp/de-10c-ev/`; the files are
+quoted below, unedited.
+
+**Criterion 1 — `cargo test --lib -- config::`** (c1.log):
+
+```
+test config::secret_store::tests::a_literal_is_read_and_a_reference_is_not ... ok
+test config::secret_store::tests::a_secret_file_is_written_0600_in_a_0700_directory ... ok
+test result: ok. 372 passed; 0 failed; 0 ignored; 0 measured; 3436 filtered out; finished in 0.39s
+```
+
+**Criterion 2 — `cargo test --lib -- dispatch_config`** (c2.log):
+
+```
+test daemon::executor::dispatch_config::tests::move_literal_moves_the_value_without_a_prompt ... ok
+test daemon::executor::dispatch_config::tests::move_literal_refuses_a_key_with_no_literal ... ok
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 3781 filtered out; finished in 0.20s
+```
+
+**Criterion 3 — `cargo test --lib -- config_cmd`** (c3.log):
+
+```
+test cli::commands::config_cmd::set_secret_tests::an_empty_value_cancels ... ok
+test cli::commands::config_cmd::set_secret_tests::set_secret_reads_a_piped_value ... ok
+test cli::commands::config_cmd::set_secret_tests::the_echo_off_reader_handles_backspace_and_ctrl_c ... ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 3796 filtered out; finished in 0.00s
+```
+
+**Criterion 4 — `cargo test --lib -- ai::`** (c4.log):
+
+```
+test ai::types::pending::tests::to_tool_call_carries_move_literal_into_the_arguments ... ok
+test result: ok. 238 passed; 0 failed; 0 ignored; 0 measured; 3570 filtered out; finished in 6.03s
+```
+
+**Criterion 5 — the message greps** (c5a.log, c5b.log):
+
+```
+$ grep -rn "'{ file = " src
+(no output)
+grep-a exit=1 (1 = no matches)
+
+$ grep -rn 'config set-secret' src | wc -l
+7
+```
+
+**Criterion 6 — through the CLI, in a throwaway HOME** (c6-part1.log,
+c6-part2.log). Positive control: `setup` seeds a starter config whose
+`models.default.api_key` is the `{ env = "ANTHROPIC_API_KEY" }` form
+comment, so the set-secret write below had to change the file to produce
+its diff; and the `--move-literal` run appended a literal first, so the
+`grep -c` 0 after it is a real drop from 1, not silence:
+
+```
+HOME=/tmp/de-10c-cli-903756
+setup exit=0
+set-secret exit=0
+600
+{ file = "~/.daemoneye/etc/secrets/models.default.api_key" }
+```
+
+```
+move exit=0
+grep-count in config: 0
+secrets file holds: sk-test-literal-0000000000
+leak check (0 0 expected): 0 0
+```
+
+The set-secret and move-literal command outputs (c6-setsecret.log,
+c6-movelit.log) hold the masked diff and the reload report; neither holds
+either test value (leak check 0 0).
+
+**Criterion 7 — preservation** (c7.log):
+
+```
+$ git diff --stat HEAD -- Cargo.toml Cargo.lock tests/*allowlist* src/ipc.rs
+(no output)
+diff exit=0 (empty output = nothing)
+```
+
+**Criterion 8 — real-HOME check** (c8.log, full `cargo test` in c8-full.log):
+
+```
+cargo test exit=0
+find exit=0 (no lines above = clean)
+```
+
+```
+test result: ok. 3798 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 174.85s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.00s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.16s
+test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 10.99s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.02s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.28s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s (x2)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.20s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+(including `tests/doc_truth.rs`: `test result: ok. 14 passed; 0 failed` and
+`tests/layering.rs`: `test result: ok. 13 passed; 0 failed`)
+
+**Criterion 9 — the four gates** (gates.log):
+
+```
+cargo fmt --all -- --check: exit=0
+cargo build: Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+cargo clippy --all-targets --all-features -- -D warnings: Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.53s
+$ pgrep -af '^/home/matt/src/daemoneye/target'
+pgrep exit=1 (1 = none)
+```

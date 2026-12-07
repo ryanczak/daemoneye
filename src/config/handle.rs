@@ -24,7 +24,7 @@ pub(crate) fn validate_webhook_bind(
              to the network without a bearer token is unsafe. Either set \
              webhook.secret — ask DaemonEye in `daemoneye chat` (it prompts \
              privately), or run \
-             `daemoneye config set webhook.secret '{{ file = \"…\" }}'` — \
+             `daemoneye config set-secret webhook.secret` — \
              or set webhook.bind_addr to 127.0.0.1."
         ));
     }
