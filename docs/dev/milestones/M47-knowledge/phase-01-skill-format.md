@@ -1,7 +1,7 @@
 # Phase 01 — skill-format: parse and validate `SKILL.md`, read the harness extensions, check readiness
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-07
 **Depends on:** none (the design, `docs/design/m47-skills.md`, approved 2026-12-07)
 **Estimated diff:** about +750 / −25 lines (most of it tests)
@@ -13,6 +13,8 @@
 - 2026-12-07 — todo → in-progress (executor started; task breakdown in the Update Log).
 - 2026-12-07 — in-progress → review (executor complete, `9400aa55`).
 - 2026-12-07 — review → in-progress (bounced: [bug-01-1](bugs/bug-01-1.md): no `Skill`, no parse entry point, no readout, no tests (`skills::` runs 0), `split` panics on `---` and `---\n---` and keeps a `-` with a CRLF closing fence, evidence not pasted).
+- 2026-12-07 — in-progress → review (re-dispatch complete, `90b776a5`).
+- 2026-12-07 — review → done (approved_after_1).
 
 ## Goal
 
@@ -848,3 +850,18 @@ kill: (-1133650): No such process
 **Commit:** 41233046a390b790b254df600402fa76cdb4fab7
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-07
+
+- **Verdict:** approved_after_1
+- **Bounces:** 1 ([bug-01-1](bugs/bug-01-1.md), blocker — closed)
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none (closed file list held; preserved paths show no diff over `9400aa55~1..HEAD`)
+- **Calibration:** the re-dispatch note's CRLF example (`name: x\r\n`) contradicted its own binding rule; the executor followed the binding rule (CRLF reads the same as LF, no fence fragment) and said so. Judged against Required behaviour 2 + bug-01-1: `split` now strips the line terminator before the closing fence for LF and CRLF alike, so both give `name: x`.
+
+Reviewer re-run: `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` all exit 0; `cargo test` exits 0 (lib `3841 passed; 0 failed; 10 ignored`); `cargo test --lib -- skills::` `37 passed`; criterion 1's name loop prints nothing; criteria 1a, 4, 5 hold; real-HOME `find` and `pgrep` print nothing. No `unwrap`/`expect`/`panic!`/`unsafe`/`#[allow]` in `src/skills/` production files.
+
+Not bounced (minor, for a later phase or nit):
+- `name_rules_flag_every_bad_name` pairs `-pdf` / `pdf-` with directory `pdf`, so the directory-mismatch rule masks the leading/trailing-hyphen rule: deleting that rule keeps the test green. `each_bad_name_gets_its_own_reason` pins the length, charset, `--` and mismatch rules, but not the hyphen-edge rule.
+- At `Install`, a lenient YAML repair returns no skill, while other `Install` violations return the skill with `Error`s. That fits design § 4 (an `Error` refuses the install), but the two `Install` paths are shaped differently.
+- `description_or_skip` takes an unused `_strictness`; `maybe_quote` also quotes `- key: a: b` list-item lines (spec says top-level only); `RealHost::os` maps `darwin`, which `consts::OS` never returns.
