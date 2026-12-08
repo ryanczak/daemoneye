@@ -1,5 +1,8 @@
-**Active milestone:** none. M47 Knowledge is next (not yet scoped), then
-DaemonEye as an MCP server; the PE starts it.
+**Active milestone:** M47 Knowledge: Agent Skills
+([`README.md`](milestones/M47-knowledge/README.md), release `2.19.0`),
+scoped 2026-12-07; the design
+([`m47-skills.md`](../design/m47-skills.md)) was approved by the PE the
+same day. DaemonEye as an MCP server follows.
 M46 Configuration management
 ([`README.md`](milestones/M46-config/README.md)) closed 2026-12-07 as
 `2.18.0`, pushed 2026-12-07.

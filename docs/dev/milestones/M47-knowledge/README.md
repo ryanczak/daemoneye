@@ -1,0 +1,83 @@
+# M47 — Knowledge: Agent Skills
+
+**Goal:** DaemonEye uses Agent Skills written for Claude Code, Hermes,
+OpenClaw and other harnesses. A user (or the agent, on request) installs
+a skill from a git repository, a local directory or an archive URL,
+behind an always-asked approval and a static audit; the model sees a
+catalog of installed skills and activates one when a task fits it; the
+agent can write its own skills in the same portable format.
+
+**Status:** in-progress. Scoped 2026-12-07 against `d6afe996` (2.18.1).
+Design: [`docs/design/m47-skills.md`](../../../design/m47-skills.md),
+approved by the PE 2026-12-07.
+
+**Release:** 2.19.0
+
+**Depends on:** M46 (released as 2.18.0; patch 2.18.1).
+
+**Sources:** the PE (2026-12-07): "The goal of this "Knowledge"
+milestone is to enable daemoneye to use Skills designed for use with
+Claude Code, Hermes, OpenClaw, and other agentic harnesses. As a
+Daemoneye user I need to be able to download and install Skills that add
+new capabilities or enhance existing capabilities."
+
+## Decisions (PE, 2026-12-07)
+
+1. **Sources:** git (GitHub shorthand or any git URL, pinned to a
+   commit), local directory, archive URL (`.skill`/`.zip`/`.tar.gz`),
+   direct `SKILL.md` URL. Registries and reading other harnesses'
+   directories in place are out.
+2. **Trust:** a static audit at install; `dangerous` refuses with no
+   override; installs always-asked; skill scripts run only through the
+   normal command approval; no skill field grants anything.
+3. **Authoring:** `write_skill`, always-asked, validated.
+4. **Ghosts:** only the skills a runbook or agent names.
+5. **Not in M47** (recorded for a later milestone): the original
+   Knowledge items — shell logs as a corpus, postmortems (PE: opt-in
+   only, keep the agent briefing), proposed runbooks, fleet fan-out,
+   `requires_review`.
+
+## Exit criteria
+
+- A skill from `anthropics/skills` (e.g. `pdf`), a Hermes-format skill
+  and an OpenClaw-format skill each install from their real source,
+  appear in the catalog with the right readiness, and activate in chat
+  with their files resolved against the skill directory.
+- A fixture built on the ClawHavoc pattern (a base64 "prerequisite"
+  piped to a shell) is refused at install, from the CLI and from chat,
+  with nothing left under `skills/` or the quarantine.
+- No skill content executes anything by itself: `` !`cmd` `` is never
+  run, `install[]` is never run, `allowed-tools` grants nothing, and
+  every script run goes through the command approval.
+- A ghost whose runbook names a skill can activate it (sandboxed or
+  not) and is refused any other.
+- The agent writes a skill that `skills-ref`'s rules accept.
+- All four gates pass; `doc_truth` holds the new tools.
+
+## Phases
+
+| #  | Phase | Status |
+|----|-------|--------|
+| 01 | skill-format — `src/skills/`: `SKILL.md` parse (YAML dependency), validation at load and install strictness, the harness-extension readout, readiness | todo |
+| 02 | skill-store — `skills_dir()`, the scan, `.lock.json`, content hash, `daemoneye skill list / info / check` (read-only), the layering unit | todo |
+| 03 | catalog-activate — the `## Available Skills` block, `activate_skill` (substitutions, `!` neutralised), active skills kept across compaction and restart, `[skills]` config | todo |
+| 04 | install-local-git — the install pipeline (quarantine, discover, validate, plan, commit), local and git sources; `daemoneye skill install / update / remove` | todo |
+| 05 | install-archive — archive and `SKILL.md` URL sources, extraction hardening | todo |
+| 06 | audit — the rules, `dangerous` refuses, findings in the plan and in `skill check` | todo |
+| 07 | skills-tools — the `skills` group: `list_skills`, `install_skill`, `update_skill`, `remove_skill`, always-asked panel | todo |
+| 08 | write-skill — agent authoring | todo |
+| 09 | chat-slash — `/skills`, `/skill <name> [args]` | todo |
+| 10 | ghost-skills — runbook/agent `skills`, workspace check, spawn narrowing, sandbox staging | todo |
+| 11 | index-doctor — `kind = "skill"` in the artifact corpus, the doctor row | todo |
+| 12 | skills-docs — architecture §, CLAUDE.md, README, `sre.toml` | todo |
+| 13 | skills-live-close — real installs and chat on pinky | todo |
+
+Phases may split at drafting (as M46's did); the table is the plan, not
+a commitment to thirteen.
+
+## Notes
+
+- Research for the design (agentskills.io spec and integration guide,
+  Claude Code skills and plugin marketplaces, anthropics/skills, Hermes,
+  OpenClaw/ClawHub, vercel-labs `skills`) was fetched 2026-12-07; the
+  excerpts the executor will need are in the design doc, § 2 and § 4.1.
