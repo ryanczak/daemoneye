@@ -21,6 +21,7 @@ use crate::skills::store::content_hash;
 use crate::skills::{LockError, parse_skill};
 
 mod discover;
+mod download;
 mod extract;
 mod fetch;
 mod git;
@@ -236,23 +237,54 @@ pub fn prepare_install(
         false,
         skills_dir,
         quarantine_root,
-        FileTransport::Never,
+        &SourceOptions::from_config(),
     )
 }
 
 /// The pipeline over a parsed source. `replaces` is set by `update` only:
 /// the installed skill of the same name is what the plan replaces, so the
 /// name check lets it pass (the update's commit re-checks inside the
-/// lock). `transport` is the file-transport seam: the only value that
-/// allows the file protocol exists under `#[cfg(test)]`, so production
-/// always passes [`FileTransport::Never`].
+/// lock). The options bundle the test seams (`transport`, the URL policy)
+/// and the live download cap: production builds it from
+/// `config::current().skills`; the only permissive values live under
+/// `#[cfg(test)]`.
+pub(crate) struct SourceOptions {
+    pub transport: FileTransport,
+    pub url_policy: download::UrlPolicy,
+    pub max_download_bytes: u64,
+}
+
+impl SourceOptions {
+    /// Production: the file protocol off, `https`-only downloads, the cap
+    /// from the running config's `[skills]` section.
+    pub fn from_config() -> Self {
+        let skills = &crate::config::current().skills;
+        SourceOptions {
+            transport: FileTransport::Never,
+            url_policy: download::UrlPolicy::HttpsOnly,
+            max_download_bytes: skills.max_download_bytes.get(),
+        }
+    }
+
+    /// The test value: the only file-allowing transport and the only
+    /// loopback-allowing URL policy, and both exist under `#[cfg(test)]`.
+    #[cfg(test)]
+    pub fn test() -> Self {
+        SourceOptions {
+            transport: FileTransport::Allow,
+            url_policy: download::UrlPolicy::LoopbackHttpAllowed,
+            max_download_bytes: crate::config::ByteSize::from_bytes(1024 * 1024).get(),
+        }
+    }
+}
+
 pub(crate) fn prepare_source(
     source: &Source,
     requested_name: Option<&str>,
     replaces: bool,
     skills_dir: &Path,
     quarantine_root: &Path,
-    transport: FileTransport,
+    options: &SourceOptions,
 ) -> Outcome<Prepared> {
     let quarantine = QuarantineDir::take(quarantine_root).map_err(|e| {
         Refusal(format!(
@@ -265,7 +297,7 @@ pub(crate) fn prepare_source(
     // source kind, spec and commit come out of the fetch and land in the
     // plan and the lock together.
     let fetched;
-    let source_kind: &'static str;
+    let mut source_kind: &'static str = "";
     let source_spec: String;
     let mut commit: Option<String> = None;
     let mut sha256: Option<String> = None;
@@ -284,7 +316,7 @@ pub(crate) fn prepare_source(
                     quarantine_root.display()
                 ))
             })?;
-            let git_fetched = fetch_git(source, &clone.path, &quarantine.path, transport)?;
+            let git_fetched = fetch_git(source, &clone.path, &quarantine.path, options.transport)?;
             fetched = git_fetched.outcome;
             commit = Some(git_fetched.commit);
             source_kind = "git";
@@ -295,6 +327,18 @@ pub(crate) fn prepare_source(
             fetched = extract_archive(path, *kind, &quarantine.path, Caps::DEFAULT)?;
             source_kind = "archive";
             source_spec = spec.clone();
+        }
+        Source::Download { spec, url, file } => {
+            let (held, downloaded) = download::download(
+                url,
+                quarantine_root,
+                options.url_policy,
+                options.max_download_bytes,
+            )?;
+            sha256 = Some(downloaded.sha256.clone());
+            fetched = place_download(file, &downloaded.path, &quarantine.path, &mut source_kind)?;
+            source_spec = spec.clone();
+            drop(held);
         }
     };
 
@@ -368,6 +412,41 @@ pub(crate) fn prepare_source(
         kind: source.kind(),
         commit,
     })
+}
+
+/// Put a downloaded file where the discovery tree expects it: an archive
+/// is extracted in place; a `SKILL.md` is copied into a fresh
+/// subdirectory. Sets `*kind` to `"archive"` or `"url"`.
+fn place_download(
+    file: &source::DownloadFile,
+    downloaded: &Path,
+    quarantine: &Path,
+    kind: &mut &'static str,
+) -> Outcome<FetchOutcome> {
+    match file {
+        source::DownloadFile::Archive(archive_kind) => {
+            *kind = "archive";
+            extract_archive(downloaded, *archive_kind, quarantine, Caps::DEFAULT)
+        }
+        source::DownloadFile::SkillMd => {
+            let used = fs::read_dir(quarantine).map(|d| d.count()).unwrap_or(0);
+            let sub = quarantine.join(if used > 1 {
+                format!("skill-{used}")
+            } else {
+                "skill".to_string()
+            });
+            fs::create_dir_all(&sub).map_err(|e| {
+                Refusal(format!(
+                    "the download's skill directory could not be created: {e}"
+                ))
+            })?;
+            fs::copy(downloaded, sub.join("SKILL.md")).map_err(|e| {
+                Refusal(format!("the downloaded SKILL.md could not be written: {e}"))
+            })?;
+            *kind = "url";
+            Ok(FetchOutcome::default())
+        }
+    }
 }
 
 /// The sha256 of a file's bytes, lowercase hex.

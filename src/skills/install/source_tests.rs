@@ -197,8 +197,9 @@ fn a_bare_shorthand_now_parses_git() {
         src.0.contains("does not name a source"),
         "a bare word is refused: {src}"
     );
-    let Refusal(message) = Source::parse("https://example.com/skill.zip").expect_err("zip");
-    assert!(message.contains("archive"), "{message}");
+    // An archive URL is a download (phase 05b), not a git URL.
+    let src = Source::parse("https://example.com/skill.zip").expect("zip");
+    assert!(matches!(src, Source::Download { .. }), "{src:?}");
 }
 
 #[test]

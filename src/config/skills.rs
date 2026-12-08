@@ -19,6 +19,11 @@ pub struct SkillsConfig {
     /// with a `(+N more not listed)` line. Default: `"4KiB"`.
     #[serde(default = "default_catalog_bytes")]
     pub catalog_bytes: ByteSize,
+    /// The largest download `skill install` from an archive or `SKILL.md`
+    /// URL takes: the streamed body is refused as soon as it passes this,
+    /// whatever a `Content-Length` header claims. Default: `"10MiB"`.
+    #[serde(default = "default_max_download_bytes")]
+    pub max_download_bytes: ByteSize,
 }
 
 fn default_skills_enabled() -> bool {
@@ -29,11 +34,16 @@ fn default_catalog_bytes() -> ByteSize {
     ByteSize::from_bytes(4 * 1024)
 }
 
+fn default_max_download_bytes() -> ByteSize {
+    ByteSize::from_bytes(10 * 1024 * 1024)
+}
+
 impl Default for SkillsConfig {
     fn default() -> Self {
         Self {
             enabled: default_skills_enabled(),
             catalog_bytes: default_catalog_bytes(),
+            max_download_bytes: default_max_download_bytes(),
         }
     }
 }

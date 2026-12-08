@@ -7,7 +7,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::super::Refusal;
-use super::super::git::FileTransport;
 use super::{UpdateOutcome, commit_update, prepare_update_with_transport, render_update_plan};
 use crate::skills::lock::{
     LockEntry, LockFile, LockSource, LockSourceKind, Origin, lock_update, read_lock,
@@ -137,9 +136,11 @@ fn seed_entry(skills: &Path, name: &str, entry: LockEntry) {
     .expect("seed lock");
 }
 
-/// The test transport: the only file-allowing value, and it lives under
-/// `#[cfg(test)]` in the git module.
-const TEST_TRANSPORT: FileTransport = FileTransport::Allow;
+/// The test options: the only file-allowing transport and the only
+/// loopback-allowing URL policy, and both live under `#[cfg(test)]`.
+fn test_options() -> crate::skills::install::SourceOptions {
+    crate::skills::install::SourceOptions::test()
+}
 
 /// Prepare an update that must succeed; panic with the refusal otherwise.
 fn update_ok(roots: &Roots, name: &str, new_ref: Option<&str>, force: bool) -> UpdateOutcome {
@@ -149,7 +150,7 @@ fn update_ok(roots: &Roots, name: &str, new_ref: Option<&str>, force: bool) -> U
         force,
         &roots.skills,
         &roots.quarantine,
-        TEST_TRANSPORT,
+        &test_options(),
     ) {
         Ok(outcome) => outcome,
         Err(r) => panic!("update should succeed, refused: {r:?}"),
@@ -163,7 +164,7 @@ fn update_refused(roots: &Roots, name: &str, new_ref: Option<&str>, force: bool)
         force,
         &roots.skills,
         &roots.quarantine,
-        TEST_TRANSPORT,
+        &test_options(),
     ) {
         Ok(_) => panic!("update should have been refused"),
         Err(Refusal(m)) => m,
@@ -354,7 +355,7 @@ fn update_brings_a_git_skill_to_the_new_commit() {
         false,
         &roots.skills,
         &roots.quarantine,
-        TEST_TRANSPORT,
+        &test_options(),
     )
     .expect("prepare");
     assert_eq!(prepared.plan.name, "probe");

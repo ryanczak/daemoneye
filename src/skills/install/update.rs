@@ -136,7 +136,7 @@ pub fn prepare_update(
         force,
         skills_dir,
         quarantine_root,
-        super::FileTransport::Never,
+        &super::SourceOptions::from_config(),
     )
 }
 
@@ -148,7 +148,7 @@ pub(crate) fn prepare_update_with_transport(
     force: bool,
     skills_dir: &Path,
     quarantine_root: &Path,
-    transport: super::FileTransport,
+    options: &super::SourceOptions,
 ) -> Result<UpdateOutcome, Refusal> {
     check_update_name(name)?;
     let (lock, _) = read_lock(skills_dir);
@@ -204,7 +204,7 @@ pub(crate) fn prepare_update_with_transport(
         true,
         skills_dir,
         quarantine_root,
-        transport,
+        options,
     )?;
     // The selected skill's frontmatter name must equal the installed
     // name: update replaces a directory, it does not rename.

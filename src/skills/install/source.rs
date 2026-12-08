@@ -44,6 +44,26 @@ pub enum Source {
         /// The format its suffix names.
         kind: ArchiveKind,
     },
+    /// An `https://` URL naming an archive or a `SKILL.md`, downloaded
+    /// over `https` only. Phase 05b.
+    Download {
+        /// The URL as the user gave it — what the lock records.
+        spec: String,
+        /// The URL to fetch.
+        url: String,
+        /// What the URL's path names: an archive of this kind, or a
+        /// bare `SKILL.md`.
+        file: DownloadFile,
+    },
+}
+
+/// What a download URL's path names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadFile {
+    /// An archive of the kind its suffix names.
+    Archive(ArchiveKind),
+    /// A direct `SKILL.md`.
+    SkillMd,
 }
 
 impl Source {
@@ -110,6 +130,9 @@ impl Source {
                 parse_git(trimmed)
             }
             LockSourceKind::Archive => {
+                if starts_with_scheme(trimmed) {
+                    return parse_url(trimmed);
+                }
                 let path = PathBuf::from(trimmed);
                 let kind = ArchiveKind::from_name(trimmed).ok_or_else(|| {
                     super::Refusal(format!(
@@ -127,9 +150,7 @@ impl Source {
                     kind,
                 })
             }
-            LockSourceKind::Url => Err(super::Refusal(format!(
-                "the source kind {kind:?} is not supported yet; it arrives in a later phase"
-            ))),
+            LockSourceKind::Url => parse_url(trimmed),
             LockSourceKind::Authored => Err(super::Refusal(
                 "an authored skill has no source to update from".to_string(),
             )),
@@ -142,6 +163,10 @@ impl Source {
             Source::Local { .. } => LockSourceKind::Local,
             Source::Git { .. } => LockSourceKind::Git,
             Source::Archive { .. } => LockSourceKind::Archive,
+            Source::Download { file, .. } => match file {
+                DownloadFile::Archive(_) => LockSourceKind::Archive,
+                DownloadFile::SkillMd => LockSourceKind::Url,
+            },
         }
     }
 
@@ -151,15 +176,17 @@ impl Source {
             Source::Local { spec, .. } => spec,
             Source::Git { spec, .. } => spec,
             Source::Archive { spec, .. } => spec,
+            Source::Download { spec, .. } => spec,
         }
     }
 
     /// The path to fetch from, for a local directory or archive file;
-    /// `None` for git, whose fetch resolves its own clone directory.
+    /// `None` for git and download, whose fetches resolve their own
+    /// locations.
     pub fn spec_path(&self) -> Option<&Path> {
         match self {
             Source::Local { path, .. } | Source::Archive { path, .. } => Some(path),
-            Source::Git { .. } => None,
+            Source::Git { .. } | Source::Download { .. } => None,
         }
     }
 }
@@ -299,13 +326,34 @@ fn parse_url(spec: &str) -> Outcome<Source> {
             "{spec:?} names a URL starting '-'; a source may not look like a git option"
         )));
     }
-    if url.starts_with("https://")
-        && [".zip", ".tar.gz", ".tgz", ".skill", "skill.md"]
-            .iter()
-            .any(|suffix| url.to_lowercase().ends_with(suffix))
-    {
+    if url_holds_credentials(&url) && is_download_url(&url) {
         return Err(super::Refusal(format!(
-            "{spec:?} looks like an archive or file URL; archive and file URLs arrive in a later phase"
+            "{spec:?} holds credentials in the URL; DaemonEye downloads without embedding them"
+        )));
+    }
+    if url.starts_with("https://") && is_download_url(&url) {
+        let file = download_file_of(&url).expect("checked by is_download_url");
+        return Ok(Source::Download {
+            spec: spec.to_string(),
+            url,
+            file,
+        });
+    }
+    if is_download_url(&url) {
+        // A loopback `http` URL parses only in the tests, whose fixtures
+        // are served from a loopback server the download policy lets
+        // through; production refuses every `http` download.
+        #[cfg(test)]
+        if is_loopback_http(&url) {
+            let file = download_file_of(&url).expect("checked by is_download_url");
+            return Ok(Source::Download {
+                spec: spec.to_string(),
+                url,
+                file,
+            });
+        }
+        return Err(super::Refusal(format!(
+            "{spec:?} is an http:// download; DaemonEye downloads over https only"
         )));
     }
     Ok(Source::Git {
@@ -314,6 +362,48 @@ fn parse_url(spec: &str) -> Outcome<Source> {
         subpath: None,
         r#ref,
     })
+}
+
+/// The URL's path — the part before any `?` or `#` — names a download
+/// when it ends (ignoring case) in an archive suffix or its last segment
+/// is `SKILL.md`.
+fn is_download_url(url: &str) -> bool {
+    download_file_of(url).is_some()
+}
+
+/// What the URL's path names: an archive of the kind its suffix names, or
+/// a bare `SKILL.md`. The path is the part before any `?` or `#`; suffix
+/// and segment checks ignore case.
+fn download_file_of(url: &str) -> Option<DownloadFile> {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let lower = path.to_ascii_lowercase();
+    if let Some(kind) = ArchiveKind::from_name(&lower) {
+        return Some(DownloadFile::Archive(kind));
+    }
+    let last = lower.rsplit('/').next().unwrap_or(&lower);
+    if last == "skill.md" {
+        return Some(DownloadFile::SkillMd);
+    }
+    None
+}
+
+#[cfg(test)]
+fn is_loopback_http(url: &str) -> bool {
+    url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:")
+}
+
+/// A URL holds credentials when a `user@` (or `user:pass@`) sits before
+/// the host: text between `://` and the first `/` holding an `@`.
+fn url_holds_credentials(url: &str) -> bool {
+    let Some((_, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or(rest);
+    let host_side = authority
+        .rsplit_once('@')
+        .map(|(_, h)| h)
+        .unwrap_or(authority);
+    host_side != authority
 }
 
 /// Split a trailing `@ref` off the URL's last `/`-segment:

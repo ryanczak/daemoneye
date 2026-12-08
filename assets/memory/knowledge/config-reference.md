@@ -377,6 +377,7 @@ How the model sees and loads the installed agent skills: the
 |---|---|---|---|---|
 | `skills.catalog_bytes` | `ByteSize` | `4KiB` | reload | The byte budget the `## Available Skills` block in the chat prompt must fit: descriptions are shortened first, then skills are dropped with a `(+N more not listed)` line. Default: `"4KiB"`. |
 | `skills.enabled` | boolean | `true` | reload | Whether `activate_skill` may load an installed skill into a chat. Default: true. |
+| `skills.max_download_bytes` | `ByteSize` | `10MiB` | reload | The largest download `skill install` from an archive or `SKILL.md` URL takes: the streamed body is refused as soon as it passes this, whatever a `Content-Length` header claims. Default: `"10MiB"`. |
 
 ## `[webhook]`
 

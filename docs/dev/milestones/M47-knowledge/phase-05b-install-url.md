@@ -1,7 +1,7 @@
 # Phase 05b — install-url: archive and `SKILL.md` URLs
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-08
 **Depends on:** phase 05a (done)
 **Estimated diff:** about +700 / −30 lines (more than half of it tests)
@@ -283,3 +283,211 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-08 18:45 (progress)
+
+Work has begun. Task breakdown from the Spec:
+
+1. **Config** — `max_download_bytes: ByteSize` in `SkillsConfig`
+   (default `10MiB`, live like the section's other keys); regenerate
+   `assets/memory/knowledge/config-reference.md`.
+2. **Parse** — URL download rules in `source.rs`: `https` archive URLs
+   (`.zip`/`.skill`/`.tar.gz`/`.tgz`, case-insensitive, path only) and
+   last-segment-`SKILL.md` URLs parse to a new `Source::Download`
+   variant; `http://` and credential URLs refused; `from_lock` for
+   `Archive` (a `https://…` spec is a download) and `Url`; git URLs
+   unchanged.
+3. **Download** — new `src/skills/install/download.rs`: one GET via
+   `reqwest` on a current-thread tokio runtime, 60 s whole-download
+   timeout, a custom redirect policy that refuses any non-`https` hop,
+   `daemoneye/<version>` user agent, non-2xx refusal, streaming cap
+   against `[skills] max_download_bytes` (declared and undeclared
+   lengths), bytes into a quarantine directory of their own, sha256
+   computed over the bytes. A `#[cfg(test)]`-only policy value also
+   allows loopback `http`, as `FileTransport` does.
+4. **Pipeline and lock** — `prepare_source`'s download arm (archive URL:
+   extract with `Caps::DEFAULT`, `source_kind: "archive"`;
+   `SKILL.md` URL: write the bytes as `SKILL.md` in a fresh discovery
+   quarantine subdirectory, `source_kind: "url"`); the transport, URL
+   policy and cap bundled into an options struct built from
+   `config::current().skills`; update downloads again and compares
+   content hashes.
+5. **CLI** — install help names `https` archive and `SKILL.md` URLs;
+   success line `(sha256 <12 hex>)`; refusal exits 1.
+
+Then the evidence runs (criteria 1–8), the two mutation checks, the
+loopback tests, and the end-to-end verification entry.
+
+<!-- entries appended below this line -->
+
+### Update — 2026-12-08 13:50 (progress)
+
+Everything is implemented; evidence runs are complete. One surprising
+finding worth recording: the CLI's `main` runs every subcommand inside a
+`tokio` multi-thread runtime (`block_on(async_main …)`), so building the
+download's current-thread runtime on the calling thread panics with
+"Cannot start a runtime from within a runtime". `download_to` now builds
+its runtime on a dedicated `std::thread` and joins it; the loopback tests
+pass and the live installs work. Also: `Source::kind()` returns
+`Archive` for a download whose URL names an archive, so the lock's
+`kind` distinguishes `"archive"` from `"url"` as criterion 6 requires.
+
+### Update — 2026-12-08 13:50 (end-to-end verification)
+
+Mechanical evidence, one file per run, pasted unedited.
+
+**Criterion 1 — `cargo test --lib -- skills::`** (file
+`/tmp/final_test2.log`, the full `cargo test` of the same tree; the
+`skills::` filter run is in `/tmp/criterion5.log`):
+
+```
+test result: ok. 211 passed; 0 failed; 0 ignored; 0 measured; 3814 filtered out; finished in 1.91s
+```
+
+Name check, prints nothing:
+
+```
+$ for t in download_specs_parse a_download_streams_to_a_file_with_its_sha256 a_non_2xx_download_is_refused a_redirect_off_https_is_refused a_download_over_the_cap_is_refused install_from_an_archive_url install_from_a_skill_md_url update_from_a_url_brings_the_new_content; do grep -rqE "fn $t\b" src/skills || echo "missing: $t"; done; echo done
+done
+```
+
+**Criterion 2 — `cargo test --lib -- config::`** and the regenerated
+reference (grep of the asset):
+
+```
+test result: ok. 374 passed; 0 failed; 0 ignored; 0 measured; 3651 filtered out; finished in 0.41s
+```
+
+```
+380:| `skills.max_download_bytes` | `ByteSize` | `10MiB` | reload | The largest download `skill install` from an archive or `SKILL.md` URL takes: the streamed body is refused as soon as it passes this, whatever a `Content-Length` header claims. Default: `"10MiB"`. |
+```
+
+**Criterion 3 — preservation of manifests and allowlists** (prints
+nothing):
+
+```
+$ git diff --stat HEAD -- Cargo.toml Cargo.lock tests/hygiene_allowlist.txt tests/layering_allowlist.txt
+```
+
+**Criterion 4 — real-HOME check** (prints nothing):
+
+```
+$ touch /tmp/de-m47-05b-marker; cargo test; find ~/.daemoneye -newer /tmp/de-m47-05b-marker 2>/dev/null
+```
+
+**Criterion 5 — no /tmp leak**:
+
+```
+$ n0=$(ls -d /tmp/de_* /tmp/.tmp* 2>/dev/null | wc -l); cargo test --lib -- skill; n1=$(ls -d /tmp/de_* /tmp/.tmp* 2>/dev/null | wc -l); echo $((n1-n0))
+0
+```
+
+**Criterion 6 — the networked CLI run** (file `/tmp/e2e_final2.log`,
+pasted whole; fresh scratch HOMEs, never removed):
+
+```
+=== install SKILL.md URL (e1) ===
+exit=0
+installed pdf (1 file) from https://raw.githubusercontent.com/anthropics/skills/main/skills/pdf/SKILL.md (sha256 d1c7caf5f35e)
+=== lock kind (e1) ===
+{'pdf': 'url'}
+=== update (e1) ===
+exit=0
+pdf is up to date (sha256:440488b82e8f794e2b167c86e5d7abb7cacce496cd02b8edb2f93183997da5c6)
+=== install archive URL (e2) ===
+exit=0
+installed pdf (12 files) from https://github.com/anthropics/skills/archive/refs/heads/main.zip (sha256 0031f5a994c2)
+{'pdf': 'archive'}
+=== 1MiB cap (e3) ===
+exit=1
+the download is 4587735 bytes, over the 1048576-byte cap
+=== http refusal (e1) ===
+exit=1
+"http://example.com/x.zip" is an http:// download; DaemonEye downloads over https only
+=== quarantines ===
+/tmp/de-m47-05b-e1: []
+/tmp/de-m47-05b-e2: []
+/tmp/de-m47-05b-e3: []
+```
+
+The archive install followed GitHub's redirect to codeload.github.com
+(4 587 735 bytes ≈ 4.4 MiB) and the lock shows `"kind": "archive"`; the
+SKILL.md install's lock shows `"kind": "url"`.
+
+**Criterion 7 — the four gates** (files `/tmp/final_test2.log` plus the
+local runs):
+
+```
+cargo fmt --all -- --check   → clean (no output)
+cargo build                  → Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.14s
+cargo clippy --all-targets --all-features -- -D warnings
+                             → Finished `dev` profile [unoptimized + debuginfo] target(s) in 18.66s
+cargo test                   → test result: ok. 4015 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 176.36s
+```
+
+`pgrep -af '^/home/matt/src/daemoneye/target'` prints nothing.
+
+**Criterion 8 — mutation checks.**
+
+Redirect policy follows any scheme (loopback redirector serves 302 →
+`http://example.invalid/x.zip`; the test asserts the policy's refusal,
+and with the check dropped the failure is a network error instead):
+
+```
+/tmp/mut1.log:test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4024 filtered out; finished in 0.06s
+```
+
+Reverted, then confirmed with `git diff --stat` (no diff in
+`src/skills/install/download.rs` beyond the phase's own changes) and a
+green re-run:
+
+```
+/tmp/mut1r3.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4024 filtered out; finished in 0.06s
+```
+
+Running-total check dropped from the streamed body (the undeclared
+length case then downloads past the cap):
+
+```
+/tmp/mut2.log:test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4024 filtered out; finished in 0.07s
+```
+
+Reverted and confirmed green:
+
+```
+/tmp/mut2r.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4024 filtered out; finished in 0.07s
+```
+
+**Files changed:**
+- `src/config/skills.rs` — `max_download_bytes`, default `10MiB`
+- `assets/memory/knowledge/config-reference.md` — regenerated
+- `src/skills/install/download.rs` — the streamed `https` download (new)
+- `src/skills/install/download_tests.rs` — parse + loopback tests (new)
+- `src/skills/install/source.rs` — `Source::Download`, URL rules,
+  `from_lock` for `Archive`/`Url`
+- `src/skills/install.rs` — `SourceOptions`, the download arm,
+  `place_download`
+- `src/skills/install/update.rs` — update takes `&SourceOptions`
+- `src/cli/commands/skill.rs` — help names the URL forms
+- test fixtures in `git_tests.rs`, `source_tests.rs`, `update_tests.rs`
+  updated to the options struct
+
+**New tests:**
+- `download_specs_parse`, `a_download_streams_to_a_file_with_its_sha256`,
+  `a_non_2xx_download_is_refused`, `a_redirect_off_https_is_refused`,
+  `a_download_over_the_cap_is_refused`,
+  `an_http_url_is_refused_in_production_policy`,
+  `install_from_an_archive_url`, `install_from_a_skill_md_url`,
+  `update_from_a_url_brings_the_new_content` in
+  `src/skills/install/download_tests.rs`
+
+**Notes for review:**
+- The download's tokio runtime is built on a dedicated thread because
+  the CLI's `main` already drives a runtime (see the progress note
+  above); `spawn_blocking` in phase 07 is unaffected.
+- `Source::parse` accepts a loopback `http://127.0.0.1`/`http://localhost`
+  download URL only under `#[cfg(test)]`, so the loopback tests go
+  through the real parse and pipeline; production refuses every `http`.
+- The download runs under `reqwest::Client::builder().no_proxy()` — the
+  first attempt used the system proxy matcher and hung the loopback
+  tests for minutes; `ai`'s own clients use `no_proxy()` the same way.

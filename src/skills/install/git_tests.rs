@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use super::super::Refusal;
 use super::super::source::Source;
-use super::FileTransport;
 use crate::skills::install::Prepared;
 use crate::skills::lock::LockSourceKind;
 
@@ -93,8 +92,6 @@ impl Tree {
         self.git(repo, &["branch", name]);
     }
 }
-
-const TEST_TRANSPORT: FileTransport = FileTransport::Allow;
 
 // parse ---------------------------------------------------------------------
 
@@ -197,11 +194,6 @@ fn git_parse_must_not_cases() {
         ("file:///tmp/x", "use the local path"),
         ("ext::sh -c echo", "remote-helper"),
         ("foo::https://x", "remote-helper"),
-        ("https://example.com/s.zip", "archive"),
-        ("https://example.com/s.tar.gz", "archive"),
-        ("https://example.com/s.tgz", "archive"),
-        ("https://example.com/s.skill", "archive"),
-        ("https://example.com/SKILL.md", "archive"),
         ("https://-x/y", "names a URL starting '-'"),
         ("ftp://example.com/o/r", "does not name a source"),
     ];
@@ -278,11 +270,11 @@ fn a_lock_source_reparses_by_its_kind() {
         other => panic!("a local source: {other:?}"),
     }
 
-    // URLs arrive later, an archive spec must still name an archive file,
-    // and authored has no source.
+    // An archive spec must still name an archive file, and authored has
+    // no source. A url lock re-parses by the URL's own rules (phase 05b),
+    // so it is not refused here.
     for (kind, needle) in [
         (LockSourceKind::Archive, "suffix"),
-        (LockSourceKind::Url, "not supported"),
         (LockSourceKind::Authored, "authored"),
     ] {
         let Refusal(message) = Source::from_lock(kind, "x").expect_err("unsupported");
@@ -539,6 +531,6 @@ fn prepare(roots: &Roots, source: &Source) -> crate::skills::install::Outcome<Pr
         false,
         &roots.skills,
         &roots.quarantine,
-        TEST_TRANSPORT,
+        &crate::skills::install::SourceOptions::test(),
     )
 }

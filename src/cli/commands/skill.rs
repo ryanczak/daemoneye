@@ -26,11 +26,13 @@ pub enum SkillCommands {
     /// count. Exits 1 when any diagnostic is an error.
     Check,
     /// Install a skill from a local directory, a .zip / .skill / .tar.gz /
-    /// .tgz file, or a git repository (owner/repo[/path…][@ref], or any
-    /// git URL) into ~/.daemoneye/skills/.
+    /// .tgz file, an https archive or SKILL.md URL, or a git repository
+    /// (owner/repo[/path…][@ref], or any git URL) into
+    /// ~/.daemoneye/skills/.
     Install {
         /// The source: a local directory, a .zip / .skill / .tar.gz / .tgz
-        /// file, the GitHub shorthand
+        /// file, an https archive URL (.zip/.skill/.tar.gz/.tgz) or a
+        /// direct SKILL.md URL, the GitHub shorthand
         /// owner/repo[/path…][@ref], or a git URL (https/ssh/git, or the
         /// scp form user@host:path)
         source: String,
