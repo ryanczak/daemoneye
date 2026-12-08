@@ -14,8 +14,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M47 phase 03b, catalog — to be drafted.
-Next: draft phase 03b.
+**Active phase:** M47 phase 03b, catalog
+([`phase-03b-catalog.md`](milestones/M47-knowledge/phase-03b-catalog.md)),
+drafted 2026-12-08: the `## Available Skills` block within
+`[skills] catalog_bytes`, activated skills named and cleared at
+compaction, never elided, and kept in `SessionMeta` across a restart.
+Next: `/rexymcp:dispatch 03b`.
 
 M47 history:
 - 03a activate-skill — done 2026-12-08 (escalated: bug-03a-1, the

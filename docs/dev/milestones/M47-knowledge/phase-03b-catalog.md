@@ -1,0 +1,283 @@
+# Phase 03b — catalog: the `## Available Skills` block, and active skills kept across compaction and restart
+
+**Milestone:** M47 — Knowledge: Agent Skills
+**Status:** todo
+**Drafted:** 2026-12-08
+**Depends on:** phase 03a (done)
+**Estimated diff:** about +600 / −10 lines (about half of it tests)
+**Tags:** language=rust, kind=feature, size=m
+
+## Status history
+
+- 2026-12-08 — drafted (todo).
+
+## Goal
+
+The model sees which skills are installed and can activate one when a
+task fits. A chat's first-turn context carries an `## Available Skills`
+block, one line per skill the model may activate, held within a byte
+budget set by a new `[skills] catalog_bytes` key. After compaction the
+regenerated context still carries the catalog and names the skills the
+session had activated, so the model can activate them again. A large
+`activate_skill` result is never elided. A session's active skills
+survive a daemon restart. Ghost prompts are unchanged; ghost skills
+come in phase 10.
+
+## Architecture references
+
+- `docs/design/m47-skills.md` § 2.1 (progressive disclosure; hide
+  `disable-model-invocation` skills from the catalog; exempt activated
+  skill content from pruning), § 2.3 (`when_to_use` is appended to the
+  description in the catalog), § 5 (catalog, active skills across
+  compaction and restart), § 8 (`[skills]` keys).
+- Phase 02's store: `crate::skills::store::scan(&crate::config::skills_dir())`
+  returns `Scan.entries` sorted by directory name. `Entry::is_valid()`,
+  `Entry.skill: Option<Skill>`, and `Skill.description`,
+  `Skill.when_to_use`, `Skill.model_invocable`, and
+  `Skill.requirements.missing(&crate::skills::readiness::RealHost)`.
+- Phase 03a: `SessionEntry.active_skills: BTreeSet<String>` (in memory,
+  keyed by directory name), written by
+  `src/daemon/executor/dispatch_skills.rs`.
+- Analogues:
+  - `format_available_agents` in `src/daemon/prompt.rs` is an
+    `## Available …` block that is empty when there is nothing to list;
+  - `SessionMeta.loaded_tools` in `src/daemon/session.rs` is a sorted
+    `Vec<String>` with `skip_serializing_if = "Vec::is_empty"` and
+    `default`. It is written in
+    `src/daemon/stream/conversation_helpers.rs` and restored in
+    `SessionEntry::from_disk`. `active_skills` follows it exactly;
+  - `[logging] log_max_size` in `src/config/types.rs` is a `ByteSize`
+    key with a default function.
+
+## Required behaviour
+
+1. **`[skills] catalog_bytes`.** A `ByteSize` in `SkillsConfig`
+   (`src/config/skills.rs`), default 4 KiB, live-reloadable like
+   `enabled`. Its doc comment says what it bounds: the
+   `## Available Skills` block, in bytes. Also fix the struct's doc
+   comment, which today runs the section line and the `enabled` sentence
+   together in the generated reference: make it one sentence about the
+   section. Regenerate
+   `assets/memory/knowledge/config-reference.md` with
+   `DAEMONEYE_BLESS_REFERENCE=1 cargo test --lib -- config::reference::`.
+
+2. **The catalog** (pure; a new `src/skills/catalog.rs`). From the scan's
+   entries and a readiness probe, render:
+
+   ```
+   ## Available Skills
+   Activate one with activate_skill when a task fits it.
+   - <name> — <description>[ When to use: <when_to_use>][ (needs: a, b)]
+   ```
+
+   - One line per entry that is valid **and** `model_invocable`, in the
+     scan's order (sorted by directory name). `<name>` is the directory
+     name, the name `activate_skill` looks up first.
+   - An invalid entry, and an entry whose skill sets
+     `disable-model-invocation: true`, is left out.
+   - A description or `when_to_use` that spans lines is collapsed to one
+     line: every run of whitespace becomes one space. A line in the
+     block never contains a newline.
+   - `(needs: …)` lists `requirements.missing(...)`, comma-separated,
+     only when something is missing. It is never shortened.
+   - The block ends with a blank line, as `format_available_agents`
+     does. With no entry to list, the block is the empty string, with no
+     header.
+   - **Budget.** The whole block, header and any overflow line
+     included, is at most `catalog_bytes` bytes:
+     1. If the full block fits, use it.
+     2. Otherwise shorten the descriptions first. Cut every description
+        (with its `When to use:` part) longer than a common cap C
+        characters to C characters, then append `…`. Choose C as the
+        largest value that fits, but never below 60. Cut on a char
+        boundary.
+     3. If the block does not fit even at C = 60, keep C = 60 and drop
+        lines from the end. Add a last line `(+N more not listed)`,
+        where N is the number dropped, until the block fits.
+     4. If not even the header plus that line fits, the block is the
+        empty string.
+     Phase 07 will change the overflow line to name `list_skills`. That
+     tool does not exist yet, so do not name it.
+   - `catalog_block(&SkillsConfig) -> String` scans `skills_dir()` with
+     `RealHost` and renders. It returns the empty string when
+     `enabled = false`.
+   - `compaction_block(&SkillsConfig, active: &[String]) -> String` is
+     the catalog block followed, when `active` is non-empty, by the
+     line:
+
+     ```
+     Skills activated earlier in this session (their instructions may have been compacted away — call activate_skill again to reload one): a, b
+     ```
+
+     It returns the empty string when `enabled = false`.
+
+3. **The first-turn prompt.** `build_first_turn_prompt_in`
+   (`src/daemon/prompt.rs`) puts `catalog_block(&ctx.config.skills)`
+   right after `{manifest_block}`. The ghost prompt
+   (`src/daemon/ghost/prompt.rs`) is unchanged.
+
+4. **Compaction.**
+   - `compact_with_epochs` (`src/daemon/context/epochs.rs`) takes one
+     more argument, `skills_block: &str`. When it is non-empty, slot 0
+     carries it after the rendered context and before the
+     `recall_context` sentence. When it is empty, slot 0 is
+     byte-identical to today's.
+   - The three callers:
+     - the emergency path, `run_emergency_compaction`
+       (`src/daemon/server/ask_helpers.rs`): read the session's
+       `active_skills`, pass `compaction_block(&config.skills, &names)`,
+       and clear the set when it installs the compacted history;
+     - the background path (`src/daemon/context/background.rs`): carry
+       the names in `CompactionSnapshot`, render the block before
+       compacting, and clear the set **only inside the swap closure,
+       when the staleness check passes**. A discarded swap leaves the
+       set alone;
+     - `src/daemon/context/ghost_ws.rs`: pass `""`. Ghosts have no
+       active skills until phase 10.
+   - Clearing is the point. After compaction the instructions may be
+     gone, so a second `activate_skill` must return the full body again,
+     not the already-active note.
+
+5. **No pruning of activated skill content.** `elide_old_tool_results`
+   (`src/daemon/digest.rs`) leaves a tool result whose `tool_name` is
+   `activate_skill` untouched, however long and however old, in both
+   the soft and the aggressive mode. Other tools' results are elided as
+   today.
+
+6. **Restart.**
+   - `SessionMeta` gains `active_skills: Vec<String>`: sorted,
+     `#[serde(skip_serializing_if = "Vec::is_empty", default)]`, with a
+     doc comment like `loaded_tools`'s.
+   - The meta write in `conversation_helpers.rs` fills it from the
+     entry's set, and `SessionEntry::from_disk` restores it.
+   - A meta file without the key still loads, with an empty set.
+   - The `SessionMeta { … }` literal in a `chat_presence.rs` test needs
+     the new field.
+
+## Scope
+
+**Closed file list.** Log a reason in the Update Log before touching any
+other file.
+- `src/config/skills.rs`, `assets/memory/knowledge/config-reference.md`
+  (regenerated only)
+- `src/skills/catalog.rs` (new), its `src/skills/catalog_tests.rs`
+  (new), `src/skills/mod.rs`
+- `src/daemon/prompt.rs`
+- `src/daemon/context/epochs.rs`, `src/daemon/context/background.rs`,
+  `src/daemon/context/ghost_ws.rs`, `src/daemon/server/ask_helpers.rs`
+- `src/daemon/digest.rs`
+- `src/daemon/session.rs`, `src/daemon/stream/conversation_helpers.rs`,
+  `src/daemon/server/chat_presence.rs` (the test literal only)
+- Existing tests that call `compact_with_epochs` and must pass the new
+  argument
+- `assets/prompts/sre.toml`: at most one sentence in the
+  `activate_skill` paragraph saying the `## Available Skills` block
+  lists the skills
+- This phase doc and the milestone README's row
+
+**Edit order.** Required behaviour 1, then 2 with its tests (pure; get
+them green first), then 3, 4, 5 and 6. Make your first file edit by
+turn 25: `src/config/skills.rs` is the smallest first edit.
+
+**Gotchas.**
+- `crate::test_home_guard()` is **not re-entrant**. Take it, or
+  `crate::test_home()`, **once per test**; drop the first before taking
+  a second. A test that runs past 60 s is a **deadlock**, not a slow
+  test. Never strace it; look for a second guard taken while one is
+  held.
+- `test_home_guard()` does not move `HOME`; `crate::test_home()` does.
+  A test that reads `skills_dir()`, such as `catalog_block` or the
+  first-turn prompt, must use `crate::test_home()`. The real
+  `~/.daemoneye` must never be touched.
+- Keep the pure renderer free of the filesystem, so its budget tests
+  need no HOME. Pass the readiness through
+  `crate::skills::readiness::HostProbe`, or pass the missing lists in
+  directly.
+- The post-write `clippy --fix` hook deletes imports that only tests
+  use. Put test-only imports inside `#[cfg(test)]` items.
+- Byte budget means `str::len()`, not chars. `…` is 3 bytes.
+- Do not use `sed -i`; the executor refuses it.
+
+## Acceptance criteria
+
+1. `cargo test --lib -- skills::catalog` passes. These names exist, and
+   this loop prints nothing:
+   `for t in catalog_lists_model_invocable_skills_by_name catalog_leaves_out_model_disabled_and_invalid_skills catalog_appends_when_to_use_and_needs catalog_collapses_multi_line_descriptions catalog_shortens_descriptions_before_dropping_skills catalog_drops_skills_past_the_budget_with_a_count catalog_never_exceeds_the_budget catalog_is_empty_with_no_skills catalog_block_is_empty_when_skills_are_disabled compaction_block_names_the_active_skills; do grep -rqE "fn $t\\b" src/skills || echo "missing: $t"; done`
+   - `catalog_never_exceeds_the_budget`: for every budget from 0 to the
+     full block's length, over at least five skills with descriptions
+     of over 200 characters, the block's `len()` is ≤ the budget. Every
+     non-empty block starts with `## Available Skills`.
+   - `catalog_shortens_descriptions_before_dropping_skills`: with a
+     budget between the full length and the C = 60 length, every skill
+     is still listed, and at least one line ends in `…`.
+2. `cargo test --lib -- daemon::` passes. These names exist, and this
+   loop prints nothing:
+   `for t in first_turn_prompt_carries_the_skill_catalog compaction_slot0_carries_the_skills_block background_compaction_names_and_clears_the_active_skills elision_keeps_activate_skill_results session_meta_round_trips_active_skills; do grep -rqE "fn $t\\b" src/daemon || echo "missing: $t"; done`
+   - `background_compaction_names_and_clears_the_active_skills`: after
+     an applied background swap, slot 0 contains the active skill's name
+     and the entry's `active_skills` is empty.
+   - `session_meta_round_trips_active_skills`: a meta written with
+     `active_skills` is restored by `from_disk`, and a meta JSON without
+     the key loads with an empty set.
+3. `cargo test --lib -- config::reference:: config::schema` passes, and
+   `grep -c 'skills.catalog_bytes' assets/memory/knowledge/config-reference.md`
+   prints at least 1.
+4. **Preservation:** `git diff --stat HEAD -- Cargo.toml Cargo.lock tests/hygiene_allowlist.txt tests/layering_allowlist.txt`
+   prints nothing: no new dependency and no allowlist growth.
+5. **Preservation:** `cargo test --test doc_truth` passes. This phase
+   adds no tool.
+6. **Preservation — real-HOME check:**
+   `touch /tmp/de-m47-03b-marker; cargo test; find ~/.daemoneye/etc ~/.daemoneye/agents ~/.daemoneye/skills ~/.daemoneye/var/sessions -newer /tmp/de-m47-03b-marker 2>/dev/null`
+   prints nothing.
+7. **Preservation:** the four gates pass: `cargo fmt --all -- --check`,
+   `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings`
+   and `cargo test`. After them,
+   `pgrep -af '^/home/matt/src/daemoneye/target'` prints nothing.
+8. **Mechanical evidence.** Run each command above once, with its
+   output redirected to a file. Paste each file into the Update Log
+   unedited, with whole `test result:` lines. Mutation-check
+   `catalog_never_exceeds_the_budget`: break the budget check, paste
+   the red `test result:` line, then revert.
+
+## Test plan
+
+- Pure catalog tests in `src/skills/catalog_tests.rs`, with a fake
+  readiness probe and no HOME (criterion 1). Only
+  `catalog_block_is_empty_when_skills_are_disabled` may need
+  `crate::test_home()`.
+- Daemon tests next to the code they test: the prompt test in
+  `src/daemon/prompt.rs`'s tests, with `crate::test_home()` and one
+  skill under `skills_dir()`; the slot-0 test in `epochs.rs`; the
+  background test after `background_swap_applies_when_unchanged`; the
+  elision test in `digest.rs`; the meta test in `session.rs` or its
+  tests (criterion 2).
+
+## Authorizations
+
+- No new dependency.
+- Changing `compact_with_epochs`'s signature and its callers, tests
+  included.
+
+## Out of scope
+
+- Ghost catalogs and ghost skills (phase 10).
+- `list_skills` (phase 07). The overflow line does not name it yet.
+- `/skills` and `/skill` (phase 09).
+- `max_download_bytes` (phase 05).
+- CLAUDE.md and README prose about the catalog (phase 12).
+
+## Spec
+
+1. **Break down** — read the scoping hints and the files named in
+   Architecture references. Record a task list in the Update Log.
+2. **Implement** — Required behaviours 1–6 in the edit order above.
+3. **Definition of done** — the four gates pass, and acceptance
+   criteria 1–7 hold.
+4. **Evidence** — criterion 8: paste the outputs and the mutation check
+   into the Update Log, then set Status to `review` here and in the
+   milestone README.
+
+You have up to 1200 turns, so use them efficiently. Read the scoping
+hints first. Widen only if you must, and log why.
+
+## Update Log
