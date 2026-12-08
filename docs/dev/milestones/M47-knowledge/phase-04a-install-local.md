@@ -1,7 +1,7 @@
 # Phase 04a — install-local: the install pipeline, the local source, `skill install` and `skill remove`
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-08
 **Depends on:** phase 03b (done)
 **Estimated diff:** about +1300 / −20 lines (about half of it tests)
@@ -483,3 +483,148 @@ phase and is untouched by it; the failure surfaced here because the new
 fix is the guard itself (`src/daemon/policy_tests.rs`, one line), added
 so the gate is green. Re-run: full `cargo test`, 16 suites, all
 `test result: ok` (lib: 3965 passed; 0 failed; 10 ignored).
+
+### Update — 2026-12-08 12:01 (complete, server-authored)
+
+**Summary:** Phase 04a (install-local) is implemented and committed. The install pipeline lives in `src/skills/install.rs` (+ `install/{discover,fetch,source}.rs`, each with tests): `Source::parse` accepts only local directories (absolute, `./`/`../`/`~/`-prefixed, or existing-directory names) and refuses everything else with the local-only note; `fetch_local` copies (never links) into a mode-0700 quarantine subdirectory taken under `skills_quarantine_dir()`, skipping `.git`, refusing symlinks/hard links/special files (recorded as offenders relative to the quarantine root), dropping setuid/setgid/sticky, and enforcing the 50 MiB / 10,000-file caps; discovery walks to depth 4, honours `.claude-plugin/marketplace.json`, and also checks the quarantine root itself so a source that *is* a skill directory works; validation runs `parse_skill` at install strictness with the frontmatter name; `Prepared` carries the plan plus the quarantine (dropped = discarded, committed = consumed); commit renames into `skills/<name>` inside one `lock_update` and rolls the rename back when the lock write fails; `remove` moves the directory into a fresh quarantine subdir inside the lock, then deletes it. `skill install`/`skill remove` subcommands with `[y/N]` confirm, `--yes`, and the off-terminal refusal are wired into the CLI. Phase 02 carry-forwards are in: the golden content-hash vector, temp-file removal on a failed atomic lock write, and the post-rename `skills/` fsync. The quarantine is registered in all four path tables and the shipped layout asset.
+
+**Verification:** all four gates pass; full `cargo test` is green across all 16 suites (lib: 3965 passed, 0 failed, 10 ignored); criteria 1–9 verified against real artifacts with outputs pasted into the phase doc's Update Log, including the E2E scratch-HOME run (install → `list` shows `probe` tracked → remove → `list` prints "no skills installed" → quarantine `ls` empty) and the mutation check on the symlink-inside refusal (red, then reverted to green). `git diff` shows no dependency or allowlist growth, and the real-HOME `find` check prints nothing.
+
+**Notes for review:**
+- **Deviation 1 — root-level discovery:** the phase doc's discovery rule ("every directory in the quarantine holding SKILL.md") as written missed the case where the source directory *is* the skill — the walk only checks subdirectories, so the criterion-7 E2E initially refused with "no skill found". `discover` now also checks the quarantine root at depth 0; `dir_name` is the source's last path component and the installed name remains the frontmatter `name`. Pinned by `a_source_that_is_itself_a_skill_directory_installs`.
+- **Deviation 2 — offender path space:** `fetch_local` records not-copied entries relative to the quarantine root (the recursion carries the root) so its list lines up with the discovery scan's; `validate_inside_skill` filters the combined list under the selected directory's prefix.
+- **Adjacent fix (logged, minimal):** `daemon::policy_tests::resolve_command_without_sudo_still_uses_scripts_dir` flakes because both sides of its assert read the ambient `HOME` unguarded; it failed once mid-phase once my `test_home()`-holding tests joined the binary. Fixed with the guard itself (one line), noted in the Update Log as pre-existing and out of scope.
+- One mid-phase `isolation` suite failure was host disk pressure (`Disk quota exceeded` on the instance lock), not a code defect; three subsequent full runs were green.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.22s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.22s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-a9269f52b02217f5)
+kill: (1869140): No such process
+kill: (-1869891): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-1bb8aa10414576e6)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-f8d1441a5f6daebf)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-79226bee93d2e084)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f5869de5a946ecd7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-8d049e53f942d374)
+     Running tests/integration.rs (target/debug/deps/integration-362a0e2b64e0c47c)
+     Running tests/isolation.rs (target/debug/deps/isolation-fd922fdf1580db38)
+     Running tests/layering.rs (target/debug/deps/layering-aab4b56bd8b8bae9)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-542382a3c927d66a)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-da122d7558deb7aa)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-bea3da642f473763)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-9c9765125cba6e6e)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-7c71708987e1aaa7)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-425eb6c19bee78ce)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `assets/memory/knowledge/agent-runtime-layout.md` — +2 -0
+- `docs/dev/milestones/M47-knowledge/README.md` — +1 -1
+- `docs/dev/milestones/M47-knowledge/phase-04a-install-local.md` — +159 -1
+- `src/cli/commands/skill.rs` — +140 -2
+- `src/cli/commands/skill_tests.rs` — +14 -0
+- `src/config/lifecycle.rs` — +10 -0
+- `src/config/load.rs` — +13 -0
+- `src/config/path_audit.rs` — +5 -0
+- `src/config/runtime_tree.rs` — +6 -0
+- `src/daemon/policy_tests.rs` — +4 -0
+- `src/main.rs` — +1 -1
+- `src/skills/install/discover.rs` — +273 -0
+- `src/skills/install/fetch.rs` — +182 -0
+- `src/skills/install/source.rs` — +118 -0
+- `src/skills/install/source_tests.rs` — +96 -0
+- `src/skills/install.rs` — +585 -0
+- `src/skills/install_tests.rs` — +817 -0
+- `src/skills/lock.rs` — +32 -9
+- `src/skills/lock_tests.rs` — +27 -0
+- `src/skills/mod.rs` — +2 -1
+- `src/skills/store_tests.rs` — +32 -0
+
+**Commit:** 779ff17acd8709ab927ea01770d6bc75eceb737e
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
