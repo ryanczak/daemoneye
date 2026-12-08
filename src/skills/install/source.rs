@@ -309,7 +309,17 @@ fn parse_url(spec: &str) -> Outcome<Source> {
             "{spec:?} starts with '-'; a source may not look like a git option"
         )));
     }
+    // An http(s) URL naming a download is fetched exactly as written: its
+    // `@` (a signed query, say) is never a git ref.
+    if let Some(file) = http_download_file_of(spec) {
+        return parse_download(spec, file);
+    }
     let (url, ref_part) = split_last_segment_ref(spec);
+    if http_download_file_of(&url).is_some() {
+        return Err(super::Refusal(format!(
+            "{spec:?} names a download with an '@' after its file name; a download URL takes no @ref"
+        )));
+    }
     let r#ref = match ref_part {
         Some(r) => {
             validate_ref(&r)?;
@@ -326,36 +336,6 @@ fn parse_url(spec: &str) -> Outcome<Source> {
             "{spec:?} names a URL starting '-'; a source may not look like a git option"
         )));
     }
-    if url_holds_credentials(&url) && is_download_url(&url) {
-        return Err(super::Refusal(format!(
-            "{spec:?} holds credentials in the URL; DaemonEye downloads without embedding them"
-        )));
-    }
-    if url.starts_with("https://") && is_download_url(&url) {
-        let file = download_file_of(&url).expect("checked by is_download_url");
-        return Ok(Source::Download {
-            spec: spec.to_string(),
-            url,
-            file,
-        });
-    }
-    if is_download_url(&url) {
-        // A loopback `http` URL parses only in the tests, whose fixtures
-        // are served from a loopback server the download policy lets
-        // through; production refuses every `http` download.
-        #[cfg(test)]
-        if is_loopback_http(&url) {
-            let file = download_file_of(&url).expect("checked by is_download_url");
-            return Ok(Source::Download {
-                spec: spec.to_string(),
-                url,
-                file,
-            });
-        }
-        return Err(super::Refusal(format!(
-            "{spec:?} is an http:// download; DaemonEye downloads over https only"
-        )));
-    }
     Ok(Source::Git {
         spec: spec.to_string(),
         url,
@@ -364,11 +344,43 @@ fn parse_url(spec: &str) -> Outcome<Source> {
     })
 }
 
-/// The URL's path — the part before any `?` or `#` — names a download
-/// when it ends (ignoring case) in an archive suffix or its last segment
-/// is `SKILL.md`.
-fn is_download_url(url: &str) -> bool {
-    download_file_of(url).is_some()
+/// What an `http://` or `https://` URL downloads, if it names a download;
+/// `None` for any other scheme (an `ssh://…/x.zip` is git).
+fn http_download_file_of(url: &str) -> Option<DownloadFile> {
+    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        download_file_of(url)
+    } else {
+        None
+    }
+}
+
+/// A download spec, already known to name `file`: refused when it holds
+/// credentials or, outside the tests' loopback fixtures, is not `https`.
+fn parse_download(spec: &str, file: DownloadFile) -> Outcome<Source> {
+    if url_holds_credentials(spec) {
+        return Err(super::Refusal(format!(
+            "{spec:?} holds credentials in the URL; DaemonEye downloads without embedding them"
+        )));
+    }
+    let https = spec
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"));
+    // A loopback `http` URL parses only in the tests, whose fixtures are
+    // served from a loopback server the download policy lets through;
+    // production refuses every `http` download.
+    #[cfg(test)]
+    let https = https || is_loopback_http(spec);
+    if !https {
+        return Err(super::Refusal(format!(
+            "{spec:?} is an http:// download; DaemonEye downloads over https only"
+        )));
+    }
+    Ok(Source::Download {
+        spec: spec.to_string(),
+        url: spec.to_string(),
+        file,
+    })
 }
 
 /// What the URL's path names: an archive of the kind its suffix names, or

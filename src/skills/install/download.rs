@@ -78,10 +78,18 @@ impl UrlPolicy {
     }
 
     /// Build the `reqwest` client this policy implies: the redirect
-    /// policy, the 60 s whole-download timeout, and the user agent.
+    /// policy, the 60 s whole-download timeout, and the user agent. A
+    /// production download honours the system proxy (`HTTPS_PROXY`,
+    /// `NO_PROXY`) as `ai::http()` does; only the test policy, whose
+    /// fixtures are on loopback, bypasses it.
     fn client(self) -> Outcome<reqwest::Client> {
-        reqwest::Client::builder()
-            .no_proxy()
+        let builder = reqwest::Client::builder();
+        #[cfg(test)]
+        let builder = match self {
+            UrlPolicy::LoopbackHttpAllowed => builder.no_proxy(),
+            UrlPolicy::HttpsOnly => builder,
+        };
+        builder
             .redirect(self.redirect_policy())
             .timeout(DOWNLOAD_TIMEOUT)
             .user_agent(format!("daemoneye/{}", env!("CARGO_PKG_VERSION")))
@@ -109,11 +117,6 @@ pub(crate) fn download(
     policy: UrlPolicy,
     max_bytes: u64,
 ) -> Outcome<(super::QuarantineDir, Downloaded)> {
-    reqwest::Url::parse(url).map_err(|e| {
-        Refusal(format!(
-            "{url:?} is not a URL the downloader understands: {e}"
-        ))
-    })?;
     let parsed = reqwest::Url::parse(url).map_err(|e| {
         Refusal(format!(
             "{url:?} is not a URL the downloader understands: {e}"
@@ -218,8 +221,9 @@ fn download_to(path: &Path, url: &str, policy: UrlPolicy, max_bytes: u64) -> Out
 }
 
 /// The reqwest error's message with its source chain — a redirect
-/// refusal's reason lives there — but without its URL, which can hold a
-/// credential or a token, and the refusal text is user-visible.
+/// refusal's reason lives there. reqwest's own text names the URL; the
+/// refusal names the requested URL anyway, and the caller masks the
+/// result, so a credential or token in a redirect hop is not shown.
 fn scrub(error: &reqwest::Error) -> String {
     let mut text = error.to_string();
     let mut source = std::error::Error::source(error);

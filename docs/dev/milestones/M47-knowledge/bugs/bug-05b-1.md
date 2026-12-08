@@ -1,7 +1,7 @@
 # Bug 1 on phase-05b: the download ignores the system proxy; a download URL's `@…` text is cut off as a git ref
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-08)
 **Filed:** 2026-12-08
 
 ## What's wrong
@@ -96,24 +96,24 @@ Nits (fix or decline with a reason):
 
 ## Definition of done
 
-- [ ] With a dead proxy, a production download fails. From one
+- [x] With a dead proxy, a production download fails. From one
       `bash -c`, in a fresh scratch HOME:
       `HTTPS_PROXY=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HOME=$H ./target/debug/daemoneye skill install https://raw.githubusercontent.com/anthropics/skills/main/skills/pdf/SKILL.md --yes; echo $?`
       prints `1`. At the bounce it printed `0`. The same command
       without the proxy variables still prints `0` (criterion 6).
-- [ ] The loopback download tests pass without touching the network,
+- [x] The loopback download tests pass without touching the network,
       with no proxy variable set.
-- [ ] A test named `a_download_url_is_fetched_as_written` exists and
+- [x] A test named `a_download_url_is_fetched_as_written` exists and
       passes. For `https://example.invalid/x.zip@v1` and
       `https://example.invalid/x.zip?sig=a@b`, `Source::parse` either
       refuses, or returns a `Download` whose `url` equals the spec. It
       must not return a `Download` whose `url` is shorter than the
       spec.
-- [ ] `grep -c '\.expect(' src/skills/install/source.rs` prints `0`.
-- [ ] `update_from_a_url_brings_the_new_content` asserts that the
+- [x] `grep -c '\.expect(' src/skills/install/source.rs` prints `0`.
+- [x] `update_from_a_url_brings_the_new_content` asserts that the
       lock's `sha256` equals the second body's sha256. Under the
       mutation above (`sha256: None` at `update.rs:313`) it goes red.
       Paste the red `test result:` line, then revert and confirm with
       `git diff`.
-- [ ] The four gates pass. `src/skills/install.rs` is at 799 of its
+- [x] The four gates pass. `src/skills/install.rs` is at 799 of its
       800 production lines; do not grow it, and add no allowlist line.

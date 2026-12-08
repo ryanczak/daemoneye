@@ -1,7 +1,7 @@
 # Phase 05b — install-url: archive and `SKILL.md` URLs
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress (bounced: [bug-05b-1](bugs/bug-05b-1.md))
+**Status:** done
 **Drafted:** 2026-12-08
 **Depends on:** phase 05a (done)
 **Estimated diff:** about +700 / −30 lines (more than half of it tests)
@@ -12,6 +12,7 @@
 - 2026-12-08 — drafted (todo).
 - 2026-12-08 — executor finished (review).
 - 2026-12-08 — review bounced: [bug-05b-1](bugs/bug-05b-1.md) (in-progress).
+- 2026-12-08 — bug-05b-1 fixed by architect takeover (done).
 
 ## Goal
 
@@ -695,3 +696,67 @@ Checked and fine:
   bytes land at `<own quarantine>/download`, and the `SKILL.md` at
   `<quarantine>/skill/SKILL.md`. No path comes from the URL.
   Credentials in the URL are refused.
+
+### Update — 2026-12-08 (takeover: bug-05b-1 fixed)
+
+The bounce was small, so the architect fixed it directly (assist 1 of 3).
+
+- **Proxy:** `UrlPolicy::client` calls `no_proxy()` only for the
+  `#[cfg(test)]` `LoopbackHttpAllowed` policy. `HttpsOnly` keeps
+  reqwest's default and honours `HTTPS_PROXY` / `NO_PROXY`, as
+  `ai::http()` does.
+- **The `@` split:** `parse_url` now classifies an `http(s)` download
+  on the whole spec before it splits off any ref (the new
+  `http_download_file_of` and `parse_download`).
+  - A download URL is fetched exactly as written, so
+    `x.zip?sig=a@b` keeps its query.
+  - A spec whose download file name is followed by `@…` is refused:
+    "a download URL takes no @ref".
+  - Another scheme ending `.zip` (`ssh://…`) is git, not "an http://
+    download".
+  - The `.expect()` calls are gone.
+- **The update test** asserts that the lock's `sha256` equals the
+  second body's digest, and that the install recorded the first.
+- **Nits:**
+  - The redundant first `Url::parse` in `download` is removed.
+  - The `scrub` doc comment now says what it does: reqwest's text names
+    the URL, and the caller masks it.
+
+Evidence:
+
+- `cargo test --lib -- skills::` gives
+  `test result: ok. 190 passed; 0 failed; 0 ignored; 0 measured; 3836 filtered out`.
+  The new test `a_download_url_is_fetched_as_written` passes.
+- **Mutation:** `sha256: None` in `commit_update`'s lock entry turns
+  `update_from_a_url_brings_the_new_content` red with
+  `test result: FAILED. 0 passed; 1 failed`, failing at "the lock's
+  sha256 is the second body's digest". The mutation was reverted;
+  `git diff` of `update.rs` is clean.
+- `grep -c '\.expect(' src/skills/install/source.rs` prints `0`.
+- The gates:
+  - `cargo fmt --all -- --check` is clean;
+  - build and clippy (`-D warnings`) are ok;
+  - `cargo test` exits 0, and the lib gives
+    `test result: ok. 4016 passed; 0 failed; 10 ignored`.
+- `find ~/.daemoneye -newer <marker>` printed nothing, `pgrep` printed
+  nothing, and the `skill` `/tmp` leak count is `0`.
+- `src/skills/install.rs` is still at 799 lines; the allowlists are
+  unchanged.
+- **Network e2e**, with fresh scratch HOMEs:
+  - With `HTTPS_PROXY=http://127.0.0.1:9`, the `SKILL.md` install exited
+    `1` with "tunnel error: … Connection refused".
+  - With no proxy, it exited `0`:
+    `installed pdf (1 file) from https://raw.githubusercontent.com/anthropics/skills/main/skills/pdf/SKILL.md (sha256 d1c7caf5f35e)`.
+  - `…/SKILL.md@v1` exited `1`: "names a download with an '@' after its
+    file name; a download URL takes no @ref".
+  - The GitHub archive zip installed through the `codeload` redirect,
+    exiting `0`.
+  - Every quarantine was empty.
+
+### Review — 2026-12-08 (done, escalated)
+
+Verdict: escalated. The executor completed the phase on its first
+dispatch with no stall. The review bounced it once (bug-05b-1): a
+production proxy bypass, the `@` split, a production `.expect()`, and a
+vacuous assertion. The architect fixed that bounce by takeover.
+Executor: GLM-5.3-Flash, then Claude.

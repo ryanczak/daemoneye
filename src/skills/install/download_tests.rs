@@ -479,11 +479,43 @@ fn update_from_a_url_brings_the_new_content() {
     let source = entry.source.as_ref().expect("lock source");
     assert_eq!(source.kind, LockSourceKind::Url);
     assert_eq!(source.spec, server.get("SKILL.md"));
-    assert_ne!(
-        entry.sha256.as_deref(),
-        Some(first_sha256.as_str()),
-        "the lock's sha256 changed"
+    assert_ne!(sha256_hex(&first), sha256_hex(&second));
+    assert_eq!(
+        first_sha256,
+        sha256_hex(&first),
+        "the install recorded the first digest"
     );
+    assert_eq!(
+        entry.sha256.as_deref(),
+        Some(sha256_hex(&second).as_str()),
+        "the lock's sha256 is the second body's digest"
+    );
+}
+
+#[test]
+fn a_download_url_is_fetched_as_written() {
+    // An `@` in a query is part of the URL, never a git ref.
+    let spec = "https://example.invalid/x.zip?sig=a@b";
+    match Source::parse(spec).expect("a signed archive url parses") {
+        Source::Download { spec: s, url, .. } => {
+            assert_eq!(s, spec);
+            assert_eq!(url, spec, "the URL fetched is the spec as written");
+        }
+        other => panic!("expected a download, got {other:?}"),
+    }
+    // An `@ref` after a download's file name is refused, not cut off.
+    for spec in [
+        "https://example.invalid/x.zip@v1",
+        "https://example.invalid/skills/pdf/SKILL.md@v1",
+    ] {
+        let reason = Source::parse(spec).expect_err(spec).0;
+        assert!(reason.contains("@ref"), "{spec}: {reason}");
+    }
+    // Another scheme ending `.zip` is git, not an http download.
+    assert!(matches!(
+        Source::parse("ssh://example.invalid/o/r.zip").expect("ssh url"),
+        Source::Git { .. }
+    ));
 }
 
 /// 64 lowercase hex characters over `bytes` — what the pipeline itself
