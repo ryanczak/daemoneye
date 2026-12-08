@@ -1,7 +1,7 @@
 # Phase 03b — catalog: the `## Available Skills` block, and active skills kept across compaction and restart
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-08
 **Depends on:** phase 03a (done)
 **Estimated diff:** about +600 / −10 lines (about half of it tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-08 — drafted (todo).
+- 2026-12-08 — review → done (approved_first_try).
 
 ## Goal
 
@@ -501,3 +502,70 @@ kill: (-1671038): No such process
 **Commit:** 43ec0b0a3c261c8d8fbfb711cad5622bb38da057
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-08
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** `src/daemon/session_tests.rs` holds the meta test
+  (the phase doc allowed "`session.rs` or its tests"); otherwise the closed
+  file list held.
+- **Calibration:** the budget spec said "the largest C that fits" without
+  noting that the byte length is not monotone in C: a 61-char ASCII text cut
+  to 59 chars + `…` is 62 bytes, longer than the uncut text. A spec that asks
+  for a maximising search should say whether the measure is monotone, or ask
+  for a linear scan downward.
+
+Reviewer re-run: `cargo fmt --all -- --check`, `cargo build`, `cargo clippy
+--all-targets --all-features -- -D warnings` exit 0. `cargo test` (under
+`timeout 1200`) exits 0, with lib `3926 passed; 0 failed; 10 ignored` and every
+suite `ok`. `pgrep -af '^/home/matt/src/daemoneye/target'` prints nothing.
+Criterion 1's and 2's name loops print nothing. `skills::catalog` gives `10
+passed`. `grep -c 'skills.catalog_bytes'` gives `1`. `git diff 47e972dd --
+Cargo.toml Cargo.lock tests/hygiene_allowlist.txt tests/layering_allowlist.txt`
+is empty. `src/daemon/ghost/prompt.rs` is unchanged. Real HOME: `find
+~/.daemoneye -newer /tmp/de-m47-03b-marker` lists only
+`var/log/sessions/resident-1.archive.jsonl`, the known pre-existing leak, and
+nothing under `etc/`, `agents/`, `skills/` or `var/sessions/`. Mutation:
+setting `MIN_DESCRIPTION_CAP` to 10 makes
+`catalog_drops_skills_past_the_budget_with_a_count` fail (`test result: FAILED.
+9 passed; 1 failed`); after reverting, the tree is clean. A reviewer probe
+(temporary, reverted) used multi-byte descriptions (`é`, `😀`, a multi-line
+`when_to_use`) and swept every budget from 0 to the full length. Nothing went
+over budget, no cut left fewer than 59 chars before the `…`, and no line
+broke.
+
+Not bounced (minor, or a nit; for a later phase):
+- (minor) `render_block`'s cap search (`src/skills/catalog.rs:113`) is a
+  binary search over a byte length that is not monotone in C. The probe used
+  4 × 61-char skills plus one 300-char skill, with a budget of 430. At C = 61
+  all five fit in exactly 430 B, but the renderer dropped one skill:
+  `(+1 more not listed)`, 383 B. It never exceeds the budget. Fold this into
+  phase 07, which touches the overflow line.
+- (minor) `try_snapshot` (`src/daemon/context/background.rs:85`) renders
+  `compaction_block` inside the `with_sessions` closure. That means a
+  `skills_dir()` scan, `SKILL.md` parses, the readiness probe and
+  `config::current()`, all while the global `SessionStore` lock is held. The
+  spec said to carry the names and render before compacting. It happens once
+  per background compaction.
+- (minor) The emergency path's naming and clearing
+  (`src/daemon/server/ask_helpers.rs:140`, `:206`) has no test. The spec
+  did not ask for one.
+- (nit) `shorten` (`src/skills/catalog.rs:38`) keeps C − 1 chars and adds
+  `…`, so the result is C chars in total. The spec says "C characters, then
+  append `…`".
+- (nit) `src/skills/catalog.rs:166` adds a production `expect`. STANDARDS
+  § 2.1 allows it, because the filter one line above proves the invariant,
+  but a `filter_map` would remove it.
+- (nit) The order assertion at `src/daemon/prompt.rs:427` is vacuous: the
+  test HOME seeds no knowledge, so `None < Some(_)` holds.
+- (nit) In `catalog_tests.rs:122`, `render_block(&entries, 1)` returns `""`,
+  not the C = 60 block, so the "mid-point" budget is just full / 2. That
+  still lands above the C = 60 length.
+- (nit) The catalog block ends in a single `\n`, so the next prompt section
+  follows with no blank line. That matches `format_available_agents`
+  literally.
+- (nit) Some of the end-to-end entry is prose: "16 suites all ok", and the
+  loops "print nothing". The key `test result:` lines and the mutation's red
+  line are pasted.
