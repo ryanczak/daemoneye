@@ -1,7 +1,7 @@
 # Bug 2 on phase-04a: every `skill install` / `skill remove` refusal exits 0; the `./` half of the relative-path test never runs
 
 **Severity:** major
-**Status:** open
+**Status:** closed (fixed: architect takeover, 2026-12-08)
 **Filed:** 2026-12-08
 
 ## What's wrong

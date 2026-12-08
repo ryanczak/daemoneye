@@ -352,7 +352,9 @@ fn install_refuses_an_offender_inside_a_root_level_skill() {
         "---\nname: hardprobe\ndescription: A test skill.\n---\nbody\n",
     )
     .expect("SKILL.md");
-    let target = std::env::temp_dir().join(format!("de_hard_target_{}", std::process::id()));
+    // The target lives in a temp dir held to the end of the test.
+    let target_dir = tempfile::tempdir().expect("target dir");
+    let target = target_dir.path().join("hard_target");
     fs::write(&target, "shared").expect("target");
     fs::hard_link(&target, src2.join("hard")).expect("hard link");
     // The target stays: removing it would leave the remaining link with

@@ -1,7 +1,7 @@
 # Phase 04a — install-local: the install pipeline, the local source, `skill install` and `skill remove`
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress (bounced: [bug-04a-2](bugs/bug-04a-2.md))
+**Status:** done
 **Drafted:** 2026-12-08
 **Depends on:** phase 03b (done)
 **Estimated diff:** about +1300 / −20 lines (about half of it tests)
@@ -15,6 +15,7 @@
 - 2026-12-08 — review bounced: [bug-04a-1](bugs/bug-04a-1.md) (in-progress).
 - 2026-12-08 — executor finished the bug-04a-1 fix (review).
 - 2026-12-08 — review bounced: [bug-04a-2](bugs/bug-04a-2.md) (in-progress).
+- 2026-12-08 — architect takeover fixed bug-04a-2 (done, escalated).
 
 ## Goal
 
@@ -946,3 +947,54 @@ Checked and fine:
 - No dependency or allowlist growth since `017c0945`.
 - Real HOME: `find ~/.daemoneye -newer` both markers prints nothing.
 
+### Update — 2026-12-08 (takeover, bug-04a-2)
+
+The architect took the second bounce over; it was small.
+
+- `run_skill` exits with the code `run_install` / `run_remove` return,
+  after they return, so the `Prepared` quarantine has dropped first
+  (`src/cli/commands/skill.rs`).
+- The success line names the canonical spec (`plan.source_spec`), not
+  the user's text — the bug-04a-2 nit.
+- The `./` half of `a_relative_dot_path_parses` always runs: its
+  directory is a `tempfile` dir under the cwd's `target/` (cargo runs
+  lib tests from the package root), removed on drop, with an assert
+  that the path does not start with `..`. No `set_current_dir`.
+- The hard-link target lives in a `tempfile` dir held to the end of the
+  test (`install_tests.rs`), not `/tmp/de_hard_target_<pid>`.
+
+Evidence:
+
+- Mutation (refuse every `./` spec at the top of `Source::parse`):
+  `cargo test --lib -- a_relative_dot_path_parses` →
+  `test result: FAILED. 0 passed; 1 failed`. Reverted.
+- Scratch HOME `/tmp/claude-1000/s/487693940265/scratchpad/dod2.hzKUAl`:
+  missing source `1`, root-level symlink `1` (names `link`), install off
+  a terminal `1` with the quarantine empty, remove off a terminal `1`,
+  unknown remove `1`, first install `0`, duplicate install `1`. The
+  criterion-7 flow (with a `./src-skill` install) exits 0 at each step,
+  the second list prints `no skills installed in …`, and the quarantine
+  is empty.
+- `/tmp` delta over `cargo test --lib -- skills::` for
+  `de_install_test_*`, `de_source_test_*`, `de_hard_target_*`: `0`; no
+  `target/de_dot_test_*` left. `set_current_dir` grep prints nothing.
+- Gates: fmt, build, clippy clean; `cargo test` all suites ok, lib
+  `3969 passed; 0 failed; 10 ignored`. `pgrep` finds nothing left.
+- Real HOME: `find ~/.daemoneye -newer <marker>` over the full
+  `cargo test` prints nothing.
+
+### Review — 2026-12-08 (done, escalated)
+
+Verdict: escalated — two bounces (bug-04a-1 by re-dispatch, bug-04a-2
+by architect takeover). Executor: GLM-5.3-Flash, then Claude.
+
+Scope deviation: `src/daemon/policy_tests.rs` (a HOME guard for a test
+the new HOME-moving tests made flaky) — justified, logged above.
+
+Calibration: the executor's fixes landed but each round regressed or
+skipped something its own evidence never showed — an exit code dropped
+in the second round, a test branch that never ran. For CLI refusals,
+criteria should print `echo $?` per case; for tests with a conditional
+branch, require a mutation that only the branch can catch.
+
+Carried nits: none.

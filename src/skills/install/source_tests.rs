@@ -72,18 +72,37 @@ fn a_relative_dot_path_parses() {
     fs::create_dir_all(&dir).expect("dir");
 
     let cwd = std::env::current_dir().expect("cwd");
-    let rel_dot = pathdiff_relative(&cwd, &dir);
-    // The join from the cwd may need leading `..`s, which a `./` spec
-    // cannot carry; assert only when the dir is under the cwd.
-    if !rel_dot.starts_with("..") {
-        let dot_spec = format!("./{rel_dot}");
-        let src = Source::parse(&dot_spec).expect("./ spec resolves against the cwd");
-        assert_eq!(
-            src.spec_path(),
-            dir.canonicalize().expect("canonical"),
-            "./ spec: {dot_spec}"
-        );
-    }
+    // A `./` spec names a directory under the cwd, so this half needs one
+    // there: a temp dir under the cwd's `target/` (cargo runs the tests
+    // from the package root), removed when it drops.
+    let under_cwd_root = cwd.join("target");
+    fs::create_dir_all(&under_cwd_root).expect("target dir");
+    let under_cwd = tempfile::Builder::new()
+        .prefix("de_dot_test_")
+        .tempdir_in(&under_cwd_root)
+        .expect("temp dir under the cwd");
+    let rel_dot = pathdiff_relative(&cwd, under_cwd.path());
+    assert!(
+        !rel_dot.starts_with(".."),
+        "the temp dir is under the cwd: {rel_dot}"
+    );
+    let dot_spec = format!("./{rel_dot}");
+    let src = Source::parse(&dot_spec).expect("./ spec resolves against the cwd");
+    assert_eq!(
+        src.spec_path(),
+        under_cwd.path().canonicalize().expect("canonical"),
+        "./ spec: {dot_spec}"
+    );
+    assert_eq!(
+        src.spec(),
+        under_cwd
+            .path()
+            .canonicalize()
+            .expect("canonical")
+            .to_string_lossy()
+            .as_ref(),
+        "the ./ spec is recorded canonicalised"
+    );
 
     let parent = cwd
         .parent()

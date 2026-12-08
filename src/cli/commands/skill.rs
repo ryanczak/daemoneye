@@ -52,11 +52,19 @@ pub enum SkillCommands {
 /// and `skills_quarantine_dir()` itself.
 pub fn run_skill(cmd: SkillCommands) -> anyhow::Result<()> {
     match cmd {
+        // The pipeline has returned (and its quarantine dropped) before
+        // the exit: a refusal exits 1.
         SkillCommands::Install { source, name, yes } => {
-            run_install(&source, name.as_deref(), yes)?;
+            let code = run_install(&source, name.as_deref(), yes)?;
+            if code != 0 {
+                process::exit(code);
+            }
         }
         SkillCommands::Remove { name, yes } => {
-            run_remove(&name, yes)?;
+            let code = run_remove(&name, yes)?;
+            if code != 0 {
+                process::exit(code);
+            }
         }
         _ => {
             let root = skills_dir();
@@ -133,6 +141,7 @@ fn run_install(source: &str, name: Option<&str>, yes: bool) -> anyhow::Result<i3
     };
     print!("{}", prepared.render_plan());
     let selected = prepared.plan.name.clone();
+    let spec = prepared.plan.source_spec.clone();
     let file_count = prepared.plan.files.len();
     if let Some(skill_md) = read_selected_skill_md(prepared.quarantine_path(), &prepared.selected) {
         print!("{skill_md}");
@@ -149,7 +158,7 @@ fn run_install(source: &str, name: Option<&str>, yes: bool) -> anyhow::Result<i3
     match crate::skills::install::commit_install(prepared, &skills_dir) {
         Ok(()) => {
             let plural = if file_count == 1 { "file" } else { "files" };
-            println!("installed {selected} ({file_count} {plural}) from {source}");
+            println!("installed {selected} ({file_count} {plural}) from {spec}");
         }
         Err(refusal) => {
             eprintln!("{refusal}");

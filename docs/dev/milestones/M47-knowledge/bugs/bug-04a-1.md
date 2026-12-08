@@ -1,7 +1,7 @@
 # Bug 1 on phase-04a: relative sources refused, root-level offenders installed, a refused install deletes another skill
 
 **Severity:** major
-**Status:** open
+**Status:** closed (fixed: 722dcca0 and the bug-04a-2 takeover, 2026-12-08)
 **Filed:** 2026-12-08
 
 ## What's wrong

@@ -14,22 +14,18 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M47 phase 04a, install-local
-([`phase-04a-install-local.md`](milestones/M47-knowledge/phase-04a-install-local.md)),
-drafted 2026-12-08: the install pipeline and the local source,
-`daemoneye skill install / remove`. Phase 04 was split: 04b is the git
-source and `skill update`. In progress: bounced at review 2026-12-08
-with [bug-04a-1](milestones/M47-knowledge/bugs/bug-04a-1.md) (`./`
-sources refused, raw spec in the lock, root-level offenders installed,
-a refused concurrent install deletes the other skill, two fake tests,
-`/tmp` leaks). Bounced again 2026-12-08 with
-[bug-04a-2](milestones/M47-knowledge/bugs/bug-04a-2.md): every
-`skill install / remove` refusal exits 0 (the exit code is dropped),
-the `./` half of `a_relative_dot_path_parses` never runs, and a
-`/tmp/de_hard_target_*` file leaks on each run.
-Next: `/rexymcp:dispatch 04a`.
+**Active phase:** none drafted. Next: draft M47 phase 04b, install-git
+(the git source: shallow clone, hooks off, pinned commit, subpath;
+`skill update`).
 
 M47 history:
+- 04a install-local — done 2026-12-08 (escalated: bug-04a-1 by
+  re-dispatch — `./` sources refused, raw spec in the lock, root-level
+  offenders installed, a refused concurrent install deleting the other
+  skill, two fake tests, `/tmp` leaks; bug-04a-2 by architect takeover —
+  refusals exiting 0, a test branch that never ran). The quarantine,
+  discover/validate/plan/commit, `skill install / remove`, phase 02's
+  lock carry-forwards.
 - 03b catalog — done 2026-12-08 (approved first try). The
   `## Available Skills` block within `[skills] catalog_bytes`; active
   skills named and cleared at compaction, never elided, kept in
