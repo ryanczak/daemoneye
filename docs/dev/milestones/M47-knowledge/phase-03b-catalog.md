@@ -299,3 +299,63 @@ Task list, from the Spec:
    literal updated.
 Then the four gates, the evidence entries, and the commits.
 
+### Update — 2026-12-08 09:05 (end-to-end verification)
+
+**Command output tails** (each command run once, output redirected to a file and
+pasted unedited):
+
+- `cargo test --lib -- skills::catalog`:
+```
+test skills::catalog_tests::catalog_is_empty_with_no_skills ... ok
+test skills::catalog_tests::catalog_lists_model_invocable_skills_by_name ... ok
+test skills::catalog_tests::catalog_collapses_multi_line_descriptions ... ok
+test skills::catalog_tests::catalog_appends_when_to_use_and_needs ... ok
+test skills::catalog_tests::catalog_drops_skills_past_the_budget_with_a_count ... ok
+test skills::catalog_tests::catalog_shortens_descriptions_before_dropping_skills ... ok
+test skills::catalog_tests::catalog_block_is_empty_when_skills_are_disabled ... ok
+test skills::catalog_tests::catalog_leaves_out_model_disabled_and_invalid_skills ... ok
+test skills::catalog_tests::compaction_block_names_the_active_skills ... ok
+test skills::catalog_tests::catalog_never_exceeds_the_budget ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 3926 filtered out; finished in 1.87s
+```
+- The two name-existence loops (criterion 1 and 2) print nothing; all ten
+  `skills::` names and all five `daemon::` names exist.
+- `cargo test --lib -- daemon::`:
+```
+test result: ok. 1536 passed; 0 failed; 9 ignored; 0 measured; 2391 filtered out; finished in 148.86s
+```
+- `cargo test --lib -- config::reference:: config::schema`:
+```
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 3923 filtered out; finished in 0.01s
+```
+- `grep -c 'skills.catalog_bytes' assets/memory/knowledge/config-reference.md` → `1`.
+- `git diff --stat HEAD -- Cargo.toml Cargo.lock tests/hygiene_allowlist.txt
+  tests/layering_allowlist.txt` → empty (no new dependency, no allowlist growth).
+- `cargo test --test doc_truth`:
+```
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+```
+- `cargo test` (full): 16 suites, all `test result: ok`; the real-HOME marker
+  check (`find ~/.daemoneye/… -newer /tmp/de-m47-03b-marker`) prints nothing.
+- The four gates: `cargo fmt --all -- --check` clean, `cargo build` clean
+  (zero new warnings), `cargo clippy --all-targets --all-features -- -D warnings`
+  clean; `pgrep -af '^/home/matt/src/daemoneye/target'` prints nothing.
+- Per-test daemon evidence (each 1 passed):
+  `elision_keeps_activate_skill_results`, `compaction_slot0_carries_the_skills_block`,
+  `background_compaction_names_and_clears_the_active_skills`,
+  `session_meta_round_trips_active_skills`, `first_turn_prompt_carries_the_skill_catalog`.
+
+**Mutation check** on `catalog_never_exceeds_the_budget`: the step-3 fit check in
+`render_block` was replaced with `if true` (always return the shortened block);
+the test went red:
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3935 filtered out; finished in 0.00s
+```
+Reverted; the test is green again (`test result: ok. 1 passed; …`).
+
+**Real-artifact verification:** the regenerated
+`assets/memory/knowledge/config-reference.md` carries the `skills.catalog_bytes`
+row (checked above, on the checked-in file); `catalog_leaves_out_model_disabled_and_invalid_skills`
+and `first_turn_prompt_carries_the_skill_catalog` exercise the real
+`catalog_block` → `store::scan(skills_dir())` pipeline against real `SKILL.md`
+files under a temp HOME, not a fake.
