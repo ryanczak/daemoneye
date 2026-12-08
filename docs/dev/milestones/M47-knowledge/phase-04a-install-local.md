@@ -1,7 +1,7 @@
 # Phase 04a — install-local: the install pipeline, the local source, `skill install` and `skill remove`
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** review
+**Status:** in-progress (bounced: [bug-04a-2](bugs/bug-04a-2.md))
 **Drafted:** 2026-12-08
 **Depends on:** phase 03b (done)
 **Estimated diff:** about +1300 / −20 lines (about half of it tests)
@@ -13,6 +13,8 @@
 - 2026-12-08 — in-progress (executor started).
 - 2026-12-08 — executor finished (review).
 - 2026-12-08 — review bounced: [bug-04a-1](bugs/bug-04a-1.md) (in-progress).
+- 2026-12-08 — executor finished the bug-04a-1 fix (review).
+- 2026-12-08 — review bounced: [bug-04a-2](bugs/bug-04a-2.md) (in-progress).
 
 ## Goal
 
@@ -309,6 +311,20 @@ file is better than a long one.
     - `cargo test --lib -- skills::` leaves no new `/tmp/de_install_test_*`
       or `/tmp/de_source_test_*` directory.
 
+11. **Bug-04a-2** ([bugs/bug-04a-2.md](bugs/bug-04a-2.md)) is fixed:
+    every item of its Definition of done holds.
+    - Every `skill install` / `skill remove` refusal exits 1, the
+      off-terminal one included, and leaves no quarantine
+      subdirectory. In the scratch HOME,
+      `HOME=$H ./target/debug/daemoneye skill install $H/nope --yes; echo $?`
+      prints `1`. It printed `0` at the bounce, and so did every other
+      refusal the bug lists.
+    - `a_relative_dot_path_parses` checks a `./` spec on every run.
+      Refusing `./` specs at the top of `Source::parse` turns it red.
+      Paste the red `test result:` line.
+    - `cargo test --lib -- skills::` leaves no new
+      `/tmp/de_hard_target_*` file. The delta was `1` at the bounce.
+
 ## Test plan
 
 - Pipeline tests in `src/skills/`, on temp directories passed as
@@ -339,7 +355,7 @@ file is better than a long one.
    Architecture references. Record a task list in the Update Log.
 2. **Implement** — Required behaviours 1–10 in the edit order above.
 3. **Definition of done** — the four gates pass, and acceptance
-   criteria 1–8 and 10 hold.
+   criteria 1–8, 10 and 11 hold.
 4. **Evidence** — criterion 9: paste the outputs and the mutation check
    into the Update Log, then set Status to `review` here and in the
    milestone README.
@@ -878,3 +894,55 @@ kill: (-2028133): No such process
 **Commit:** 722dcca0ffee40d91981ae2fa556d2a043e4a36a
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-08 (bounced, second round)
+
+Bounced with [bug-04a-2](bugs/bug-04a-2.md) (major). Problems found:
+
+- Every `skill install` / `skill remove` refusal now exits 0.
+  `run_install` and `run_remove` return the exit code as `Ok(1)`, and
+  `run_skill` drops it (`src/cli/commands/skill.rs:56`, `:59`). Bug-04a-1's
+  DoD step "`$H/sym` exits 1 and names `link`" fails: the command
+  names `link` and exits 0.
+- The `./` half of `a_relative_dot_path_parses` is skipped on every
+  `cargo test` run (`source_tests.rs:78`). With `./` specs refused, the
+  `skills::` suite stays green.
+- `/tmp/de_hard_target_<pid>` leaks one file per run
+  (`install_tests.rs:355`).
+
+Criterion 11 holds the fix.
+
+Checked and fine:
+- The four gates pass on the reviewer's re-run (lib `3969 passed; 0
+  failed; 10 ignored`; all 16 suites ok). `pgrep` finds no leftover
+  process.
+- The four new tests exist and run 1 each, green. None calls
+  `set_current_dir`. No new test takes the HOME guard twice.
+- Mutations, each reverted and `git status` clean afterwards:
+  - `marketplace_candidates` replaced by an empty `Vec`:
+    `discover_honours_a_marketplace_json` red.
+  - Temp-file removal deleted from `write_atomically`:
+    `a_failed_lock_write_leaves_no_temp_file` red.
+  - Root-level offender filter returning `false`:
+    `install_refuses_an_offender_inside_a_root_level_skill` red.
+  - Rollback condition forced true:
+    `a_refused_concurrent_install_keeps_the_other_skill` red on "the
+    winner's skill directory survives".
+- The golden vector is a literal (`grep -c` prints `1`). It matches an
+  independent `sha256sum` of `SKILL.md\0body\n\0refs/a.md\0a\0`.
+- Scratch HOME
+  (`/tmp/claude-1000/s/487693940265/scratchpad/e2e.9LBgJc`):
+  - Criterion 7 passes.
+  - `./src-skill`, `../src-skill`, `~/src-skill` and the bare name each
+    install and lock the canonical absolute path.
+  - The root-level symlink and the root-level hard link are refused by
+    name, but exit 0.
+  - The off-terminal refusal leaves the quarantine empty, but exits 0.
+- The `de_install_test_*` / `de_source_test_*` delta over a `skills::`
+  run is 0.
+- All five bug-04a-1 nits are fixed: `set_mtime` without `unsafe`, the
+  dead bindings and the guard, `0700` only on create, `.git` outside
+  the caps, `1 file`.
+- No dependency or allowlist growth since `017c0945`.
+- Real HOME: `find ~/.daemoneye -newer` both markers prints nothing.
+

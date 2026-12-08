@@ -22,7 +22,11 @@ source and `skill update`. In progress: bounced at review 2026-12-08
 with [bug-04a-1](milestones/M47-knowledge/bugs/bug-04a-1.md) (`./`
 sources refused, raw spec in the lock, root-level offenders installed,
 a refused concurrent install deletes the other skill, two fake tests,
-`/tmp` leaks).
+`/tmp` leaks). Bounced again 2026-12-08 with
+[bug-04a-2](milestones/M47-knowledge/bugs/bug-04a-2.md): every
+`skill install / remove` refusal exits 0 (the exit code is dropped),
+the `./` half of `a_relative_dot_path_parses` never runs, and a
+`/tmp/de_hard_target_*` file leaks on each run.
 Next: `/rexymcp:dispatch 04a`.
 
 M47 history:
