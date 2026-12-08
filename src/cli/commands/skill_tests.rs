@@ -2,7 +2,9 @@
 //! The scans themselves run against temp-dir roots through the store tests;
 //! here the render functions are driven with scans built in a temp HOME.
 
-use super::{SkillCommands, render_check, render_info, render_list, render_unknown};
+use super::{
+    SkillCommands, check_exit_code, render_check, render_info, render_list, render_unknown,
+};
 use crate::config::diagnostic::Severity;
 use crate::skills::lock::{LockEntry, LockFile, LockSource, LockSourceKind, Origin, lock_update};
 use crate::skills::store::{Scan, scan};
@@ -299,38 +301,39 @@ fn render_check_includes_lock_diagnostics() {
 }
 
 #[test]
-fn skill_check_exits_1_on_an_error_and_0_on_warnings_only() {
-    // The exit code is the run path's job; the render's contract is that a
-    // scan holding an Error is distinguishable from warnings-only. Pin the
-    // predicate the run function uses.
+fn check_exit_code_is_1_on_an_error_and_0_on_warnings_only() {
+    // A skill Error: a SKILL.md with no description.
     let root = Root::new();
     write_skill(&root.skills(), "empty", "name: empty");
-    let scan = scan(&root.skills());
-    let has_error = scan
-        .entries
-        .iter()
-        .flat_map(|e| e.diagnostics.iter())
-        .chain(scan.lock_diagnostics.iter())
-        .any(|d| d.severity == Severity::Error);
-    assert!(has_error, "a missing SKILL.md is an Error");
+    assert_eq!(check_exit_code(&scan(&root.skills())), 1, "a skill Error");
     // The test-HOME guard is not re-entrant: release it before taking it again.
     drop(root);
 
+    // A lock-file Error: an unparseable .lock.json.
+    let root = Root::new();
+    write_skill(&root.skills(), "pdf", PDF);
+    std::fs::write(root.skills().join(".lock.json"), "{not json").expect("bad lock");
+    assert_eq!(
+        check_exit_code(&scan(&root.skills())),
+        1,
+        "a lock-file Error"
+    );
+    drop(root);
+
+    // Warnings only: a duplicate frontmatter name.
     let root = Root::new();
     write_skill(&root.skills(), "aaa", "name: pdf\ndescription: one");
     write_skill(&root.skills(), "zzz", "name: pdf\ndescription: two");
-    let scan = crate::skills::store::scan(&root.skills());
-    let has_error = scan
-        .entries
-        .iter()
-        .flat_map(|e| e.diagnostics.iter())
-        .chain(scan.lock_diagnostics.iter())
-        .any(|d| d.severity == Severity::Error);
+    let warned = scan(&root.skills());
     assert!(
-        !has_error,
-        "a duplicate name is a Warning, never an Error: {:?}",
-        scan.entries[1].diagnostics
+        warned
+            .entries
+            .iter()
+            .flat_map(|e| e.diagnostics.iter())
+            .any(|d| d.severity == Severity::Warning),
+        "the duplicate name is a Warning"
     );
+    assert_eq!(check_exit_code(&warned), 0, "warnings only");
 }
 
 #[test]

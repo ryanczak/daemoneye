@@ -135,94 +135,28 @@ fn path_is_symlink(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Scan one named subdirectory of `skills_dir`.
+/// Scan one named subdirectory of `skills_dir`. Whatever the state of its
+/// `SKILL.md`, the entry's status and lock entry come from the lock: a locked
+/// skill whose file cannot be read stays tracked (or modified), never
+/// untracked.
 fn scan_entry(skills_dir: &Path, name: &str, lock: &BTreeMap<String, LockEntry>) -> Option<Entry> {
     let path = skills_dir.join(name);
-    let file = if path.join("SKILL.md").is_file() {
-        path.join("SKILL.md")
-    } else if path.join("skill.md").is_file() {
-        path.join("skill.md")
-    } else {
-        // A directory with no SKILL.md: listed as invalid with an Error.
-        return Some(Entry {
-            name: name.to_string(),
-            path,
-            skill: None,
-            diagnostics: vec![Diagnostic::new(
+    let (skill, diagnostics) = match read_skill_file(&path) {
+        Ok(text) => parse_skill(name, &text, Strictness::Load),
+        Err(message) => (
+            None,
+            vec![Diagnostic::new(
                 crate::config::diagnostic::Severity::Error,
                 crate::config::diagnostic::KeyPath::new(),
                 &format!("{name}/SKILL.md"),
-                "the directory holds no SKILL.md (or skill.md)".to_string(),
+                message,
             )],
-            status: LockStatus::Untracked,
-            lock_entry: None,
-        });
+        ),
     };
 
-    let mut diagnostics = Vec::new();
-    let metadata = match fs::metadata(&file) {
-        Ok(m) => m,
-        Err(e) => {
-            return Some(Entry {
-                name: name.to_string(),
-                path,
-                skill: None,
-                diagnostics: vec![Diagnostic::new(
-                    crate::config::diagnostic::Severity::Error,
-                    crate::config::diagnostic::KeyPath::new(),
-                    &format!("{name}/SKILL.md"),
-                    format!("the skill file could not be read: {e}"),
-                )],
-                status: LockStatus::Untracked,
-                lock_entry: None,
-            });
-        }
-    };
-    if metadata.len() > MAX_SKILL_MD_BYTES {
-        return Some(Entry {
-            name: name.to_string(),
-            path,
-            skill: None,
-            diagnostics: vec![Diagnostic::new(
-                crate::config::diagnostic::Severity::Error,
-                crate::config::diagnostic::KeyPath::new(),
-                &format!("{name}/SKILL.md"),
-                format!(
-                    "SKILL.md is {} bytes; over the 1 MiB cap it is not read",
-                    metadata.len()
-                ),
-            )],
-            status: LockStatus::Untracked,
-            lock_entry: None,
-        });
-    }
-
-    let text = match fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(e) => {
-            return Some(Entry {
-                name: name.to_string(),
-                path,
-                skill: None,
-                diagnostics: vec![Diagnostic::new(
-                    crate::config::diagnostic::Severity::Error,
-                    crate::config::diagnostic::KeyPath::new(),
-                    &format!("{name}/SKILL.md"),
-                    format!("SKILL.md is not valid UTF-8: {e}"),
-                )],
-                status: LockStatus::Untracked,
-                lock_entry: None,
-            });
-        }
-    };
-
-    let (skill, parse_diagnostics) = parse_skill(name, &text, Strictness::Load);
-    diagnostics.extend(parse_diagnostics);
-
-    let hash = content_hash(&path);
     let (status, lock_entry) = match lock.get(name) {
         Some(entry) => {
-            let status = if entry.content_hash == hash {
+            let status = if entry.content_hash == content_hash(&path) {
                 LockStatus::Tracked
             } else {
                 LockStatus::Modified
@@ -240,6 +174,28 @@ fn scan_entry(skills_dir: &Path, name: &str, lock: &BTreeMap<String, LockEntry>)
         status,
         lock_entry,
     })
+}
+
+/// Read a skill directory's `SKILL.md` (or `skill.md` when `SKILL.md` is
+/// absent). A missing file, an unreadable one, one over the 1 MiB cap and
+/// one that is not UTF-8 each return the message of the caller's `Error`.
+fn read_skill_file(dir: &Path) -> Result<String, String> {
+    let file = if dir.join("SKILL.md").is_file() {
+        dir.join("SKILL.md")
+    } else if dir.join("skill.md").is_file() {
+        dir.join("skill.md")
+    } else {
+        return Err("the directory holds no SKILL.md (or skill.md)".to_string());
+    };
+    let metadata =
+        fs::metadata(&file).map_err(|e| format!("the skill file could not be read: {e}"))?;
+    if metadata.len() > MAX_SKILL_MD_BYTES {
+        return Err(format!(
+            "SKILL.md is {} bytes; over the 1 MiB cap it is not read",
+            metadata.len()
+        ));
+    }
+    fs::read_to_string(&file).map_err(|e| format!("SKILL.md is not valid UTF-8: {e}"))
 }
 
 /// Two valid skills with the same frontmatter `name`: the later directory (in

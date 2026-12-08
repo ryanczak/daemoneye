@@ -237,10 +237,8 @@ impl LockGuard {
         E: From<LockError>,
     {
         let (mut file, diagnostics) = read_lock(&self.dir);
-        if !diagnostics.is_empty() {
-            let mut first = diagnostics.into_iter();
-            let d = first.next().unwrap_or_else(|| unreachable!());
-            return Err(LockUpdateError::Unreadable(LockError(d.message)));
+        if let Some(d) = diagnostics.first() {
+            return Err(LockUpdateError::Unreadable(LockError(d.message.clone())));
         }
         let result = match change(&mut file) {
             Ok(result) => result,

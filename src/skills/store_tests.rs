@@ -445,3 +445,36 @@ fn unreadable_files_use_strict_permissions_in_temp_dirs() {
         .mode();
     assert_ne!(mode & 0o777, 0o000, "the temp dir is usable: {mode:o}");
 }
+
+#[test]
+fn scan_keeps_the_lock_entry_of_an_unreadable_skill() {
+    // Bug 02-1: a locked skill whose SKILL.md is gone or over the cap is
+    // still the installed skill the lock names — never `Untracked`.
+    let root = Root::new();
+    let skills = root.skills();
+    std::fs::create_dir_all(skills.join("gone")).expect("gone dir");
+    std::fs::write(skills.join("gone/notes.txt"), "x").expect("notes");
+    std::fs::create_dir_all(skills.join("big")).expect("big dir");
+    std::fs::write(skills.join("big/SKILL.md"), vec![b'a'; 1_100_000]).expect("big SKILL.md");
+    let ((), _d) = lock_update(&skills, |file: &mut LockFile| {
+        file.skills
+            .insert("gone".to_string(), entry("sha256:stale"));
+        file.skills.insert("big".to_string(), entry("sha256:stale"));
+        Ok::<(), super::lock::LockError>(())
+    })
+    .expect("seed lock");
+
+    let scan = scan(&skills);
+    for name in ["gone", "big"] {
+        let e = scan.entry(name).expect("the entry is listed");
+        assert!(e.skill.is_none(), "{name}: unreadable, so no skill");
+        assert!(
+            e.diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{name}: the unreadable file is an Error"
+        );
+        assert_ne!(e.status, LockStatus::Untracked, "{name}: still locked");
+        assert_eq!(e.status, LockStatus::Modified, "{name}: the hash differs");
+        assert!(e.lock_entry.is_some(), "{name}: the lock entry is kept");
+    }
+    assert!(scan.missing.is_empty(), "both directories exist");
+}

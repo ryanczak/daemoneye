@@ -45,18 +45,25 @@ pub fn run_skill(cmd: SkillCommands) -> anyhow::Result<()> {
         },
         SkillCommands::Check => {
             print!("{}", render_check(&scan));
-            if scan
-                .entries
-                .iter()
-                .flat_map(|e| e.diagnostics.iter())
-                .chain(scan.lock_diagnostics.iter())
-                .any(|d| d.severity == crate::config::diagnostic::Severity::Error)
-            {
-                process::exit(1);
+            let code = check_exit_code(&scan);
+            if code != 0 {
+                process::exit(code);
             }
         }
     }
     Ok(())
+}
+
+/// `skill check`'s exit code: 1 when any diagnostic of any skill or of the
+/// lock file is an `Error`, otherwise 0.
+pub(crate) fn check_exit_code(scan: &Scan) -> i32 {
+    let has_error = scan
+        .entries
+        .iter()
+        .flat_map(|e| e.diagnostics.iter())
+        .chain(scan.lock_diagnostics.iter())
+        .any(|d| d.severity == crate::config::diagnostic::Severity::Error);
+    i32::from(has_error)
 }
 
 /// `skill list` — one line per entry, or `no skills installed in <path>`.
