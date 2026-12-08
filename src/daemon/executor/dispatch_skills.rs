@@ -62,13 +62,12 @@ where
         let already = with_sessions(sessions, |store| {
             store
                 .get(sid)
-                .is_some_and(|entry| entry.active_skills.contains(name))
+                .is_some_and(|session| session.active_skills.contains(&entry.name))
         });
         if already {
             let text = format!(
                 "Skill {name:?} is already active in this session — its instructions are \
-                 already in the conversation; activate it again only to refresh the \
-                 arguments."
+                 already in the conversation."
             );
             return send_result(client, id, &text).await;
         }
@@ -116,9 +115,10 @@ where
     let text = crate::ai::mask_sensitive(&parts.join("\n"));
     if let Some(sid) = session_id {
         with_sessions(sessions, |store| {
-            if let Some(entry) = store.get_mut(sid) {
-                entry.active_skills.insert(name.to_string());
-                entry.persistence.dirty = true;
+            // Keyed by directory name, whichever name the call used.
+            if let Some(session) = store.get_mut(sid) {
+                session.active_skills.insert(entry.name.clone());
+                session.persistence.dirty = true;
             }
         });
     }

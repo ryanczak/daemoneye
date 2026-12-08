@@ -14,16 +14,14 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M47 phase 03a, activate-skill
-([`phase-03a-activate-skill.md`](milestones/M47-knowledge/phase-03a-activate-skill.md)),
-drafted 2026-12-07: `[skills] enabled` and the `activate_skill`
-core tool. Phase 03 was split: 03b is the catalog and active-skill
-persistence. In progress: bounced at review 2026-12-08 with
-[bug-03a-1](milestones/M47-knowledge/bugs/bug-03a-1.md) (session id
-swallows the arguments, indented `!` fence, `active_skills` key).
-Next: `/rexymcp:dispatch 03a`.
+**Active phase:** M47 phase 03b, catalog — to be drafted.
+Next: draft phase 03b.
 
 M47 history:
+- 03a activate-skill — done 2026-12-08 (escalated: bug-03a-1, the
+  session id swallowing the arguments, an indented `!` fence never
+  closing, and `active_skills` keyed by the requested name, taken over).
+  `[skills] enabled` and the `activate_skill` core tool (54 tools).
 - 02 skill-store — done 2026-12-07 (escalated: the first run stalled on
   a `test_home_guard()` double-take deadlock, resumed; bug-02-1, an
   unreadable locked skill read `untracked`, taken over). The scan, the

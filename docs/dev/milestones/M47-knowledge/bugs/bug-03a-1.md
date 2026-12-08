@@ -1,7 +1,7 @@
 # Bug 1 on phase-03a: `${CLAUDE_SESSION_ID}` swallows the arguments, an indented `!` fence swallows the rest of the body, and `active_skills` is keyed by the requested name
 
 **Severity:** major
-**Status:** open
+**Status:** closed (architect takeover, 2026-12-08)
 **Filed:** 2026-12-08
 
 The four gates pass, the 13 + 7 named tests exist and pass, and the
@@ -88,19 +88,19 @@ this set, so the wrong key would be persisted too.
 
 ## Definition of done
 
-- [ ] A test `the_session_id_does_not_consume_the_arguments` in
+- [x] A test `the_session_id_does_not_consume_the_arguments` in
       `src/skills/`: `${CLAUDE_SESSION_ID}` with arguments `alpha` and a
       session id gives the session id **and** an `ARGUMENTS: alpha`
       line.
-- [ ] A test `an_indented_bang_fence_closes_at_its_indented_fence` in
+- [x] A test `an_indented_bang_fence_closes_at_its_indented_fence` in
       `src/skills/`: the body `"  ```!\n  uname\n  ```\nafter $0\n"`
       with arguments `z` gives `"[not run: uname]\nafter z\n"`.
-- [ ] A test `activate_skill_by_frontmatter_name_records_the_directory_name`
+- [x] A test `activate_skill_by_frontmatter_name_records_the_directory_name`
       in `src/daemon/executor/`: activating a skill by its frontmatter
       name, then by its directory name, in one session, returns the
       already-active note the second time.
-- [ ] `for t in the_session_id_does_not_consume_the_arguments an_indented_bang_fence_closes_at_its_indented_fence; do grep -rqE "fn $t\\b" src/skills || echo "missing: $t"; done; grep -rqE "fn activate_skill_by_frontmatter_name_records_the_directory_name\\b" src/daemon/executor || echo "missing: activate_skill_by_frontmatter_name_records_the_directory_name"`
+- [x] `for t in the_session_id_does_not_consume_the_arguments an_indented_bang_fence_closes_at_its_indented_fence; do grep -rqE "fn $t\\b" src/skills || echo "missing: $t"; done; grep -rqE "fn activate_skill_by_frontmatter_name_records_the_directory_name\\b" src/daemon/executor || echo "missing: activate_skill_by_frontmatter_name_records_the_directory_name"`
       prints nothing (it prints three `missing:` lines on the tree
       this bug was filed against).
-- [ ] `cargo test --lib -- skills:: dispatch_skills` passes, and the four
+- [x] `cargo test --lib -- skills:: dispatch_skills` passes, and the four
       gates pass.

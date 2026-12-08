@@ -169,3 +169,31 @@ async fn activate_skill_resolves_a_frontmatter_name() {
     let (text, _) = run("front-name", Some("x"), Some("s1"), &sessions, false).await;
     assert!(text.contains("Body x."), "{text}");
 }
+
+#[tokio::test]
+async fn activate_skill_by_frontmatter_name_records_the_directory_name() {
+    let (_guard, _dir) = crate::test_home();
+    let skill = crate::config::skills_dir().join("dir-name");
+    std::fs::create_dir_all(&skill).expect("skill dir");
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: front-name\ndescription: Named differently.\n---\n\nBody $ARGUMENTS.\n",
+    )
+    .expect("SKILL.md");
+    let sessions = store_with("s1");
+    let (first, _) = run("front-name", Some("x"), Some("s1"), &sessions, false).await;
+    assert!(first.contains("<skill_content"), "{first}");
+    let recorded = with_sessions(&sessions, |store| {
+        store
+            .get("s1")
+            .map(|s| s.active_skills.clone())
+            .unwrap_or_default()
+    });
+    assert_eq!(
+        recorded.into_iter().collect::<Vec<_>>(),
+        vec!["dir-name".to_string()]
+    );
+    let (second, _) = run("dir-name", Some("x"), Some("s1"), &sessions, false).await;
+    assert!(second.contains("already active"), "{second}");
+    assert!(!second.contains("<skill_content"), "{second}");
+}

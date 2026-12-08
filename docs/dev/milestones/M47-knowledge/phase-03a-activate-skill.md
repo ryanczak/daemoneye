@@ -1,7 +1,7 @@
 # Phase 03a — activate-skill: the `[skills]` section and the `activate_skill` core tool
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress (bounced — see [bug-03a-1](bugs/bug-03a-1.md))
+**Status:** done
 **Drafted:** 2026-12-07
 **Depends on:** phase 02 (done)
 **Estimated diff:** about +900 / −10 lines (about half of it tests)
@@ -13,6 +13,7 @@
 - 2026-12-08 — executor started (in-progress).
 - 2026-12-08 — executor finished (review).
 - 2026-12-08 — review bounced: [bug-03a-1](bugs/bug-03a-1.md) (in-progress).
+- 2026-12-08 — bug-03a-1 taken over by the architect; done (escalated).
 
 ## Goal
 
@@ -599,3 +600,59 @@ executor's full `cargo test`, with no daemon running). It holds 67
 which takes no HOME guard (`src/daemon/webhook/process.rs:833`). The
 reviewer's own full `cargo test` wrote nothing under `~/.daemoneye`.
 
+### Update — 2026-12-08 (takeover: bug-03a-1)
+
+The architect fixed bug-03a-1 directly. The three defects were small
+and local, so a re-dispatch round-trip cost more than the fix.
+
+- `src/skills/activate.rs`: `${CLAUDE_SESSION_ID}` no longer sets the
+  took-an-argument flag. A ```` ```! ```` block now closes at a line
+  whose only non-whitespace content is ```` ``` ````, so it closes when
+  indented too, the same way its opening fence is recognised.
+- `src/daemon/executor/dispatch_skills.rs`: `active_skills` is checked
+  and recorded under `entry.name`, the directory name. The already-active
+  note no longer offers a refresh it cannot give.
+- Tests: `the_session_id_does_not_consume_the_arguments`,
+  `an_indented_bang_fence_closes_at_its_indented_fence` and
+  `activate_skill_by_frontmatter_name_records_the_directory_name`.
+
+Red against the original code: all three fail with the pre-fix
+production files spliced back in and the new tests kept.
+
+```
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 3918 filtered out; finished in 0.04s
+```
+
+Green, the four gates: `cargo fmt --all -- --check` exits 0; build and
+clippy finish clean; `cargo test`:
+
+```
+test result: ok. 3911 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 176.11s
+```
+
+Every integration binary is also ok. Acceptance criterion 9 prints
+nothing. `find ~/.daemoneye -newer /tmp/de-m47-03a-tk-marker` and
+`pgrep -af '^/home/matt/src/daemoneye/target'` both print nothing.
+
+### Review verdict — 2026-12-08
+
+- **Verdict:** escalated
+- **Bounces:** 1 ([bug-03a-1](bugs/bug-03a-1.md), major — closed)
+- **Executor:** GLM-5.3-Flash (implementation, first try complete),
+  then Claude (direct) for bug-03a-1
+- **Assists:** the bug-03a-1 takeover.
+- **Scope deviations:** `src/ai/tools/args.rs`, outside the closed list,
+  holds the args struct; it is the natural place for it (reviewer-noted,
+  accepted).
+- **Calibration:** the spec named the session-id placeholder and the
+  fenced form but gave no negative case for either. The two substitution
+  defects sat exactly where the spec had no must-not example. Specs for
+  text-rewriting code need one must-not case per rule.
+
+Carried forward (nits, not fixed): a backslash is dropped before any `$`
+or `{`, not only before a placeholder (`grep 'foo\$'` loses it); the
+`[skills]` struct doc comment reads oddly in the generated reference.
+The pre-existing real-HOME leak in
+`inject_into_sessions_updates_resident_history`
+(`src/daemon/webhook/process.rs`) needs its own fix; it is raised in
+the loop report.

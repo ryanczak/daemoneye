@@ -114,6 +114,26 @@ fn session_id_placeholder_is_empty_without_a_session() {
 }
 
 #[test]
+fn the_session_id_does_not_consume_the_arguments() {
+    let result = substitute(
+        "sid=${CLAUDE_SESSION_ID}\n",
+        dir(),
+        "alpha",
+        &[],
+        Some("sess-1"),
+    );
+    assert_eq!(result.body, "sid=sess-1\nARGUMENTS: alpha\n");
+}
+
+#[test]
+fn an_indented_bang_fence_closes_at_its_indented_fence() {
+    let body = "  ```!\n  uname\n  ```\nafter $0\n";
+    let result = substitute(body, dir(), "z", &[], Some("sess-1"));
+    assert_eq!(result.body, "[not run: uname]\nafter z\n");
+    assert!(result.commands_neutralised);
+}
+
+#[test]
 fn inline_bang_commands_are_not_run() {
     let result = substitute("Run !`date` now\n", dir(), "", &[], None);
     assert_eq!(result.body, "Run [not run: date] now\n");

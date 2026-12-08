@@ -28,7 +28,7 @@ pub fn substitute(
     let mut fenced: Option<Vec<String>> = None;
     for line in body.split_inclusive('\n') {
         if let Some(cmd_lines) = &mut fenced {
-            if line.trim_end() == "```" {
+            if line.trim() == "```" {
                 let cmd = cmd_lines.join("; ");
                 out.push_str(&format!("[not run: {cmd}]\n"));
                 commands_neutralised = true;
@@ -177,10 +177,9 @@ fn placeholder(
         let consumed = 1 + 1 + end + 1;
         return match &braced[..end] {
             "CLAUDE_SKILL_DIR" => Some((Some(skill_dir.display().to_string()), consumed, false)),
+            // Not an argument placeholder: it never takes the arguments.
             "CLAUDE_SESSION_ID" => {
-                let id = session_id.unwrap_or("").to_string();
-                let took = !id.is_empty();
-                Some((Some(id), consumed, took))
+                Some((Some(session_id.unwrap_or("").to_string()), consumed, false))
             }
             _ => None,
         };
