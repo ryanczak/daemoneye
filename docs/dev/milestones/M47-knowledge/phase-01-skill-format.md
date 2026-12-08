@@ -336,6 +336,90 @@ hints first. Widen only if you must, and log why.
 
 ## Update Log
 
+### Notes for executor — 2026-12-07 (re-dispatch after bug-01-1)
+
+**Green gates and a clean tree are EXPECTED on this re-dispatch and are
+NOT evidence the phase is done.** Commit `9400aa55` passes all four gates
+because it has no tests: `cargo test --lib -- skills::` reports
+`0 passed`. Read `bugs/bug-01-1.md` first.
+
+**Already done — keep it, do not redo it:**
+- the `serde-saphyr` dependency;
+- `pub mod skills;`;
+- the layering entries;
+- the `on_path` move;
+- `Strictness`, `parse_yaml` and its retry;
+- the `validate.rs` helpers;
+- `readiness.rs` (`Missing`, `HostProbe`, `RealHost`, `Requirements`).
+
+**Exactly five pieces of work remain:**
+
+1. **Fix `split`** in `parse.rs` so it is total. Compute the slice
+   offsets from the line it actually matched (its length, including
+   `\r\n` or `\n` or no newline at all), never from the constants
+   `opener.len() + 1` and `offset - 3 - 1`. The texts `---`, `---\n---`
+   and `---\r\nname: x\r\n---\r\nbody` must give `Err`, `Ok` with empty
+   frontmatter, and `Ok` with frontmatter `name: x\r\n` respectively,
+   with no panic.
+2. **Write the `Skill` struct and its readout** in a new
+   `src/skills/readout.rs`. Required behaviour 4 lists every field.
+   This shape is a guide, not dictated code:
+   `pub struct Skill { name, description, when_to_use: Option<String>,
+   license, compatibility, version, homepage (all Option<String>),
+   body: String, model_invocable: bool, user_invocable: bool,
+   argument_hint: Option<String>, tags: Vec<String>,
+   ignored: Vec<String>, requirements: Requirements }`, filled from
+   the parsed `serde_json::Value`. `Requirements.any_bins` is already a
+   `Vec<Vec<String>>`: each `anyBins` list is one group.
+3. **Write the one entry point**, e.g. `pub fn parse_skill(dir: &str,
+   text: &str, strictness: Strictness) -> (Option<Skill>,
+   Vec<Diagnostic>)`, in a new `src/skills/load.rs` or in `mod.rs`. Wire
+   in, in this order:
+   - `split` (an `Err` gives an `Error` and no skill);
+   - `parse_yaml` (if the first parse failed but the retry passed: a
+     `Warning` at `Load`, an `Error` at `Install`; if both failed: an
+     `Error` and no skill);
+   - a mapping check (not a mapping: an `Error` and no skill);
+   - the description rule (missing, empty or not a string: an `Error`
+     and no skill);
+   - the name rules, using the directory name when `name` is missing;
+   - the length checks and `wrong_type`;
+   - the readout.
+   `parse_yaml` currently does not say whether the retry was needed, so
+   change its return type to say so. Every diagnostic's `file` is
+   `<dir>/SKILL.md`.
+4. **Write the 23 tests named in criterion 1**, in sibling files:
+   `src/skills/parse_tests.rs`, `readout_tests.rs`, `readiness_tests.rs`
+   (each wired with `#[cfg(test)] #[path = "…"] mod tests;`). Use the four
+   real frontmatters under "Real frontmatter to test against" verbatim.
+5. **Paste the evidence** (criterion 8).
+
+**Order and deadline.** Make your first edit by turn 20, and write
+`readout.rs` before any test.
+- Last run, a `write_file` on `mod.rs` dropped the `readout` module and
+  nothing re-created it. After every `mod.rs` write, re-read `mod.rs`
+  and check it still declares every module.
+- Do not mark "Implement" done until criterion 1's loop prints nothing.
+
+**Finish condition (falsifiable):**
+- `cargo test --lib -- skills::` reports **at least 23 passed**, not 0.
+- The full lib suite's `test result:` line rises from **3804** to **at
+  least 3827** passed.
+- `grep -rnE 'pub struct Skill\b' src/skills` prints one line.
+
+**Mutation-check before reporting.** Break `split` back to the
+fixed-offset form, or delete one name rule. Confirm the matching test
+goes red. Revert. Paste the red `test result:` line into the Update Log.
+
+### Update — 2026-12-07 (escalation)
+
+**Chosen lever:** refined re-dispatch (bounce on bug-01-1, assist 1 of 3).
+**Rationale:** the gates were green and the tree clean, so a plain
+re-dispatch would report complete with an empty diff. The four-part
+treatment gives a header, the enumerated remaining work, worked shapes,
+and a falsifiable count.
+
+
 ### Update — 2026-12-08 01:29 (progress)
 
 Work has begun. Task breakdown for this phase, per Spec item 1:
