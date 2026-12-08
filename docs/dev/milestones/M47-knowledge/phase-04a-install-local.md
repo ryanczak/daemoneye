@@ -470,3 +470,16 @@ Notes for review:
   `Disk quota exceeded (os error 122)` from the instance lock — host disk
   pressure, not a code defect; the suite passed cleanly on the next three
   runs after stale temp dirs were cleared.
+
+### Update — 2026-12-08 05:05 (progress)
+
+One `cargo test` run failed `daemon::policy::tests::
+resolve_command_without_sudo_still_uses_scripts_dir`: both sides of its
+assert read the ambient `HOME` through `scripts_dir()` with no guard, so
+a parallel test's `HOME` move landed between the two evaluations (left
+`/home/matt/.daemoneye/…`, right a temp HOME). The test predates this
+phase and is untouched by it; the failure surfaced here because the new
+`install/source_tests` hold the HOME guard. Logged as a scope note: the
+fix is the guard itself (`src/daemon/policy_tests.rs`, one line), added
+so the gate is green. Re-run: full `cargo test`, 16 suites, all
+`test result: ok` (lib: 3965 passed; 0 failed; 10 ignored).

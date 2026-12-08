@@ -99,6 +99,10 @@ fn resolve_command_sudo_resolves_to_root_path_and_passes_is_safe() {
 
 #[test]
 fn resolve_command_without_sudo_still_uses_scripts_dir() {
+    // The expected side reads the ambient HOME through `scripts_dir`; hold
+    // the HOME guard so a parallel test cannot move HOME between the two
+    // evaluations.
+    let _guard = crate::test_home_guard();
     let p = policy(&["fix.sh"]);
     assert_eq!(
         p.resolve_command("fix.sh"),
