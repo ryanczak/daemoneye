@@ -14,13 +14,17 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M47 phase 02, skill-store
-([`phase-02-skill-store.md`](milestones/M47-knowledge/phase-02-skill-store.md)),
-drafted 2026-12-07 (todo): `skills_dir()`, the scan, `.lock.json`, the
-content hash, and `daemoneye skill list / info / check`. Next:
-`/rexymcp:dispatch 02`.
+**Active phase:** M47 phase 03a, activate-skill
+([`phase-03a-activate-skill.md`](milestones/M47-knowledge/phase-03a-activate-skill.md)),
+drafted 2026-12-07 (todo): `[skills] enabled` and the `activate_skill`
+core tool. Phase 03 was split: 03b is the catalog and active-skill
+persistence. Next: `/rexymcp:dispatch 03a`.
 
 M47 history:
+- 02 skill-store — done 2026-12-07 (escalated: the first run stalled on
+  a `test_home_guard()` double-take deadlock, resumed; bug-02-1, an
+  unreadable locked skill read `untracked`, taken over). The scan, the
+  lock, the content hash, `daemoneye skill list / info / check`; `sha2`.
 - 01 skill-format — done 2026-12-07 (approved_after_1; bounced on
   bug-01-1: false completion with no `Skill`, readout or tests, and a
   panicking `split`). `src/skills/`: `parse_skill`, the harness readout,
