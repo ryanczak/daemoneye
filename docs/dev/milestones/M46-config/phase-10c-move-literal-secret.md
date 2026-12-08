@@ -791,3 +791,40 @@ $ pgrep -af '^/home/matt/src/daemoneye/target/debug/daemoneye' || echo 'no daemo
 no daemon left
 [exit 0]
 ```
+
+### Correction — 2026-12-07 (a real-HOME leak the checks missed)
+
+Three Update Log entries above say the real-HOME check printed nothing:
+the executor's criterion 8, the bounce review, and the takeover review.
+Each of them is true only for the window its own marker covered. Before
+those markers, the executor's criterion-6 walk had already written into
+the PE's real `~/.daemoneye`.
+
+- **How it happened.** The executor ran `H=$(mktemp -d); export
+  HOME=$H` in one bash call. Its bash tool does not keep environment
+  changes from one call to the next, so its next calls ran with the real
+  HOME. One of them (`H=$HOME; python3 …`, session log
+  `session-phase-10c-6b172b2e.jsonl`) appended a `[models.lit]` table
+  holding the fake literal `sk-test-literal-0000000000` to the real
+  `etc/config.toml`. It then ran `config set-secret models.lit.api_key
+  --move-literal` there. That rewrote the table to a `{ file = … }`
+  reference and wrote the fake value to the real
+  `etc/secrets/models.lit.api_key`. A later call appended the literal
+  table again.
+- **What it did.** The duplicate `[models.lit]` table made the real
+  config fail its check (`duplicate key`). After the 2.18.1 reinstall,
+  `daemoneye restart` refused for that reason. The running daemon was not
+  affected. No real secret was read or overwritten: `models.default` and
+  `models.opus` keep files dated before the run.
+- **Repair (2026-12-07, after the PE asked for the reinstall and
+  restart).**
+  - The appended tail, the two `[models.lit]` tables (10 lines after
+    `[hosts.brain]`), was removed.
+  - The fake secret file was deleted after a byte comparison with the
+    fixture value.
+  - `daemoneye config check` then reported 0 errors, and `daemoneye
+    restart` brought up 2.18.1.
+- **Lesson.** For a live CLI walk, every command line must carry
+  `HOME=<throwaway>`, or the walk is one script run once. A separate
+  `export` is never enough. The real-HOME marker must be taken before
+  dispatch, not before the review's own gates.
