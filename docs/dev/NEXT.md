@@ -16,9 +16,12 @@ M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
 **Active phase:** M47 phase 03a, activate-skill
 ([`phase-03a-activate-skill.md`](milestones/M47-knowledge/phase-03a-activate-skill.md)),
-drafted 2026-12-07 (todo): `[skills] enabled` and the `activate_skill`
+drafted 2026-12-07: `[skills] enabled` and the `activate_skill`
 core tool. Phase 03 was split: 03b is the catalog and active-skill
-persistence. Next: `/rexymcp:dispatch 03a`.
+persistence. In progress: bounced at review 2026-12-08 with
+[bug-03a-1](milestones/M47-knowledge/bugs/bug-03a-1.md) (session id
+swallows the arguments, indented `!` fence, `active_skills` key).
+Next: `/rexymcp:dispatch 03a`.
 
 M47 history:
 - 02 skill-store — done 2026-12-07 (escalated: the first run stalled on

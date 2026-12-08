@@ -1,7 +1,7 @@
 # Phase 03a — activate-skill: the `[skills]` section and the `activate_skill` core tool
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** review
+**Status:** in-progress (bounced — see [bug-03a-1](bugs/bug-03a-1.md))
 **Drafted:** 2026-12-07
 **Depends on:** phase 02 (done)
 **Estimated diff:** about +900 / −10 lines (about half of it tests)
@@ -11,6 +11,8 @@
 
 - 2026-12-07 — drafted (todo).
 - 2026-12-08 — executor started (in-progress).
+- 2026-12-08 — executor finished (review).
+- 2026-12-08 — review bounced: [bug-03a-1](bugs/bug-03a-1.md) (in-progress).
 
 ## Goal
 
@@ -225,6 +227,25 @@ pure: write its tests first and get them green before wiring the tool.
    substitution test: break the line it covers, paste the red
    `test result:` line, then revert.
 
+9. **Bug-03a-1** ([bugs/bug-03a-1.md](bugs/bug-03a-1.md)) is fixed.
+   This loop prints nothing (it printed three `missing:` lines at the
+   bounce):
+   `for t in the_session_id_does_not_consume_the_arguments an_indented_bang_fence_closes_at_its_indented_fence; do grep -rqE "fn $t\\b" src/skills || echo "missing: $t"; done; grep -rqE "fn activate_skill_by_frontmatter_name_records_the_directory_name\\b" src/daemon/executor || echo "missing: activate_skill_by_frontmatter_name_records_the_directory_name"`
+   - `the_session_id_does_not_consume_the_arguments`:
+     `${CLAUDE_SESSION_ID}` with arguments `alpha` and a session id gives
+     the session id **and** an `ARGUMENTS: alpha` line. Only argument
+     placeholders (`$ARGUMENTS`, an in-range `$ARGUMENTS[N]` / `$N`, a
+     matched named argument) take the arguments.
+   - `an_indented_bang_fence_closes_at_its_indented_fence`: the body
+     `"  ```!\n  uname\n  ```\nafter $0\n"` with arguments `z` gives
+     `"[not run: uname]\nafter z\n"`.
+   - `activate_skill_by_frontmatter_name_records_the_directory_name`:
+     activating a skill by its frontmatter name, then by its directory
+     name, in one session, returns the already-active note the second
+     time. `SessionEntry.active_skills` holds the directory name.
+   - `cargo test --lib -- skills:: dispatch_skills` passes, and
+     criteria 5–7 still hold.
+
 ## Test plan
 
 - Pure substitution tests in `src/skills/` (criterion 1).
@@ -253,7 +274,7 @@ pure: write its tests first and get them green before wiring the tool.
    Architecture references. Record a task list in the Update Log.
 2. **Implement** — Required behaviours 1–4 in the edit order above.
 3. **Definition of done** — the four gates pass, and acceptance
-   criteria 1–7 hold.
+   criteria 1–7 and 9 hold.
 4. **Evidence** — criterion 8: paste the outputs and the mutation check
    into the Update Log, then set Status to `review` here and in the
    milestone README.
@@ -554,3 +575,27 @@ kill: (-1525321): No such process
 **Commit:** ed8a70c89528e6ca255bb53942d672cc7602da6f
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-08 (bounced)
+
+Bounced with [bug-03a-1](bugs/bug-03a-1.md) (major): `${CLAUDE_SESSION_ID}`
+marks the arguments as taken, so a body that uses it and no argument
+placeholder drops the arguments (`src/skills/activate.rs:182`); an
+indented ```` ```! ```` fence never closes and swallows the rest of the
+body (`src/skills/activate.rs:31` vs `:44`); `active_skills` is keyed by
+the requested name, not the directory name
+(`src/daemon/executor/dispatch_skills.rs:65`, `:120`). Acceptance
+criterion 9 holds the fix. Everything else checked out: the four gates
+pass on the reviewer's re-run, the 20 named tests exist, the reviewer's
+mutation (out-of-range `$N` → empty) turned
+`an_out_of_range_index_stays_literal` red, no dependency or allowlist
+growth, and the counts read 54 / 32 / 22.
+
+Pre-existing, not this phase's: `find ~/.daemoneye -newer /tmp/de-m47-03a-marker`
+showed `var/log/sessions/resident-1.archive.jsonl` (23:56, during the
+executor's full `cargo test`, with no daemon running). It holds 67
+`[Webhook Alert] disk usage at 95%` lines written by
+`daemon::webhook::process::tests::inject_into_sessions_updates_resident_history`,
+which takes no HOME guard (`src/daemon/webhook/process.rs:833`). The
+reviewer's own full `cargo test` wrote nothing under `~/.daemoneye`.
+
