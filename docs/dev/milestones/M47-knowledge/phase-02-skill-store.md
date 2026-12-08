@@ -526,3 +526,46 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3890 filtered out; f
 One earlier full `cargo test` run during this phase failed on
 `config::runtime_tree::tests::every_policy_path_appears_in_tree` before
 the tree/asset rows were added; every run after that fix has been green.
+
+### Update — 2026-12-08 05:50 (re-verification after a flaky pre-existing test)
+
+The gate re-run after the commit failed once on
+`daemon::server::ask::helpers::off_runtime_tests::
+assemble_off_runtime_matches_the_inline_assembly`, a pre-existing test
+outside this phase's scope: it calls `format_current_time_line()`
+(`Local::now()`, second resolution) in the inline path and again in the
+off-runtime path, and a second boundary between the two calls produced
+`...05:43:58 UTC...` vs `...05:43:57 UTC...` — a one-second clock skew,
+not a behaviour change. Re-run alone, it passes:
+
+```
+$ cargo test --lib -- daemon::server::ask::helpers::off_runtime_tests
+running 1 test
+test daemon::server::ask::helpers::off_runtime_tests::assemble_off_runtime_matches_the_inline_assembly ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3890 filtered out; finished in 0.09s
+```
+
+A subsequent full `cargo test` (all 16 suites) is green:
+
+```
+test result: ok. 3881 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 175.27s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.34s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.16s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.16s
+test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 11.23s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.04s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+The time dependency in that test is a review concern for the phase that
+owns `ask_helpers.rs` (its clock is not injected), noted here as an
+adjacent observation only — not touched in this phase.
