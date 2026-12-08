@@ -14,9 +14,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted. Next: draft M47 phase 04b, install-git
-(the git source: shallow clone, hooks off, pinned commit, subpath;
-`skill update`).
+**Active phase:** M47 phase 04b, install-git
+([`phase-04b-install-git.md`](milestones/M47-knowledge/phase-04b-install-git.md)),
+drafted 2026-12-08: the git source (`owner/repo[/path][@ref]` and git
+URLs, the `git` CLI with hooks off and the file protocol off, the
+commit in the lock) and `daemoneye skill update`.
+Next: `/rexymcp:dispatch 04b`.
 
 M47 history:
 - 04a install-local — done 2026-12-08 (escalated: bug-04a-1 by
