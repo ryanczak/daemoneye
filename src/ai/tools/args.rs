@@ -121,6 +121,12 @@ pub(super) struct LoadToolsArgs {
 }
 
 #[derive(Deserialize)]
+pub(super) struct ActivateSkillArgs {
+    name: String,
+    arguments: Option<String>,
+}
+
+#[derive(Deserialize)]
 pub(super) struct CancelDeleteScheduleArgs {
     id: String,
 }
@@ -521,6 +527,27 @@ impl ToolArgs for LoadToolsArgs {
             id: id.to_string(),
             thought_signature: ts,
             kind: CallKind::LoadTools { groups },
+        })
+    }
+}
+
+impl ToolArgs for ActivateSkillArgs {
+    fn from_value(value: Value) -> Option<Self> {
+        let name = value.get("name")?.as_str()?.to_string();
+        let arguments = value
+            .get("arguments")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        Some(Self { name, arguments })
+    }
+    fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
+        AiEvent::Tool(PendingCall {
+            id: id.to_string(),
+            thought_signature: ts,
+            kind: CallKind::ActivateSkill {
+                name: self.name,
+                arguments: self.arguments,
+            },
         })
     }
 }

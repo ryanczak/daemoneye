@@ -25,6 +25,7 @@ pub fn dispatch_tool_event(
     match name {
         "run_terminal_command" => dispatch::<RunTerminalCommandArgs>(id, args, ts),
         "load_tools" => dispatch::<LoadToolsArgs>(id, args, ts),
+        "activate_skill" => dispatch::<ActivateSkillArgs>(id, args, ts),
         "schedule_command" => dispatch::<ScheduleCommandArgs>(id, args, ts),
         "list_schedules" => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),

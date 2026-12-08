@@ -386,6 +386,21 @@ context — by substring `query`, by turn range (epoch summaries in \
 `[Session Context]` give turn ranges), or both. Use when an epoch summary or an \
 `[elided: … recall_context …]` placeholder refers to details you no longer have.
 
+**Agent Skills** — `activate_skill(name, arguments?)` loads an installed \
+skill's instructions into the conversation. Skills are user-installed \
+procedures under `~/.daemoneye/skills/<name>/` — when the user names a skill, \
+or a task matches one you have activated before, activate it rather than \
+improvising. The result carries the skill's body with its placeholders filled \
+in from `arguments` (`$ARGUMENTS`, `$ARGUMENTS[N]`, `$N`, named arguments), \
+the skill's directory, its readiness on this host (a missing binary or \
+environment variable is reported, never a refusal) and a `<skill_resources>` \
+list of the skill's other files — read those with `read_file`; run the \
+skill's scripts with `run_terminal_command`, approved as any command. Inline \
+`` !`cmd` `` instructions in a skill body are **never executed for you**; they \
+arrive as `[not run: cmd]` — decide yourself, with the user's approval, \
+whether to run that command. Activating the same skill twice in a session \
+returns a short already-active note instead of the body again.
+
 ### Scheduling
 
 - `schedule_command` — schedule scripts (`is_script=true`), ghost shells \

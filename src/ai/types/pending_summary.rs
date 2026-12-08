@@ -74,6 +74,13 @@ impl PendingCall {
             CallKind::LoadTools { groups, .. } => {
                 format!("load_tools: {}", groups.join(", "))
             }
+            CallKind::ActivateSkill { name, arguments } => match arguments {
+                Some(arguments) => {
+                    let q = crate::util::truncate_chars(arguments, 60);
+                    format!("{name} \"{q}\"")
+                }
+                None => name.clone(),
+            },
             CallKind::RunLog(RunLogCall::RunLogTail { run_id, limit, .. }) => match limit {
                 Some(n) => format!("tail {run_id} limit={n}"),
                 None => format!("tail {run_id} (default limit)"),

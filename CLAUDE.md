@@ -171,7 +171,7 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It fo
 
 ### Current AI tools
 
-**53 tools: 31 core + 22 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
+**54 tools: 32 core + 22 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
 `src/ai/tools/defs.rs` — `core` means `None` (rendered on every request); a group
 name means the tool is omitted until `load_tools` pulls the group in. **Note the
 asymmetry**: for scripts, runbooks and memory the *write* side is core while the
@@ -194,6 +194,7 @@ asymmetry**: for scripts, runbooks and memory the *write* side is core while the
 | `send_input` | core | Approval-gated write of text and named keys into a live PTY shell's input — type a command at a shell's prompt, answer a program's stdin prompt, press `keys: ["Escape"]` / `["C-c"]` / `["BTab"]`, or send a multi-line `text` as one bracketed paste; the panel naming what the shell is doing (a shell at its prompt will run the text as a command). No exit code, no wait, no output: read the effect with `read_shell`, `read_shell_screen` or `watch_shell`. Every byte lands in the shell's cast log as an `"i"` event, which no read tool surfaces. A ghost shell may not use it unless the agent `ToolPolicy` **explicitly** allows it, and a ghost types only into a shell at its prompt unless its runbook sets `allow_tui_input: true` |
 | `recall_context` | core | Retrieve archived turns compacted out of live context — by BM25 query (ranked), by turn range, or both. Optional `scope: "all"` searches every session; cross-session hits are labeled. The answer to an `[elided: …]` placeholder or a too-coarse epoch summary. |
 | `load_tools` | core | Pull one or more deferred groups into the active tool set for the rest of the session. `groups` is an array of group names. |
+| `activate_skill` | core | Load an installed Agent Skill's instructions into this conversation: `<skill_content>` with the body's placeholders filled in from the optional `arguments` string ($ARGUMENTS, $ARGUMENTS[N], $N, named arguments, ${CLAUDE_SKILL_DIR}, ${CLAUDE_SESSION_ID}; inline `` !`cmd` `` and ```` ```! ```` blocks are never run — they come back as `[not run: …]` with a note that the model may run the command itself through `run_terminal_command`), then the skill's directory, its readiness on this host (`Ready.` or `Not ready on this host — missing: …` — never a refusal), the daemon-host note, and a `<skill_resources>` list of the skill's other files (paths only, no content; read them with `read_file`). Skills live in `~/.daemoneye/skills/<name>/`. `name` matches the directory name, else the first valid skill whose frontmatter name equals it. Activating the same skill twice in one session returns a short already-active note. Refusals (no side effect): skills disabled (`[skills] enabled = false`), a ghost, an unknown name (with the installed ones listed), an invalid skill (its `Error` diagnostics), and `disable-model-invocation: true` (only the user can run it). Masked |
 | `write_script` | core | Create/update a script in `~/.daemoneye/scripts/` (chmod 700); approval-gated with a diff |
 | `delete_script` | core | Delete a script; approval-gated |
 | `read_script` | **scripts** | Read a script's content |

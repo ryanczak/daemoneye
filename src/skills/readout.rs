@@ -38,6 +38,9 @@ pub struct Skill {
     /// False when `user-invocable` is `false`.
     pub user_invocable: bool,
     pub argument_hint: Option<String>,
+    /// The named arguments declared in the frontmatter `arguments` key, in
+    /// order; `$name` placeholders map to positions here.
+    pub arguments: Vec<String>,
     pub tags: Vec<String>,
     /// The sorted dotted names of the present fields DaemonEye ignores.
     pub ignored: Vec<String>,
@@ -72,6 +75,7 @@ pub fn read_out(mapping: &serde_json::Map<String, Value>, body: &str, dir: &str)
             .map(|v| v != &Value::Bool(false) && v.as_str() != Some("false"))
             .unwrap_or(true),
         argument_hint: string_of(mapping, "argument-hint"),
+        arguments: collect_arguments(mapping),
         tags: collect_tags(mapping),
         ignored,
         requirements: collect_requirements(mapping),
@@ -166,6 +170,21 @@ fn metadata_object(value: &Value) -> Option<serde_json::Map<String, Value>> {
             .ok()
             .and_then(|v| v.as_object().cloned()),
         _ => None,
+    }
+}
+
+/// The frontmatter `arguments` key: a list of names, or one space-separated
+/// string of them. Any other shape is no named arguments.
+fn collect_arguments(mapping: &serde_json::Map<String, Value>) -> Vec<String> {
+    match mapping.get("arguments") {
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        Some(Value::String(s)) => s.split_whitespace().map(str::to_string).collect(),
+        _ => Vec::new(),
     }
 }
 

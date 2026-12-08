@@ -24,6 +24,7 @@ pub mod secret_store;
 mod seeds;
 mod shells;
 pub mod show;
+mod skills;
 mod types;
 pub mod units;
 pub mod unknown_key;
@@ -43,6 +44,7 @@ pub use schema::config_schema;
 pub use secret::Secret;
 pub use seeds::*;
 pub use shells::*;
+pub use skills::*;
 pub use types::*;
 pub use units::{ByteSize, ConfigDuration};
 

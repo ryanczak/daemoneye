@@ -92,6 +92,10 @@ pub struct Config {
     #[schemars(extend("x-reload" = "live"))]
     /// The `[shells]` section: PTY shell engine settings — caps, PTY geometry and reaping.
     pub shells: ShellsConfig,
+    #[serde(default)]
+    #[schemars(extend("x-reload" = "live"))]
+    /// The `[skills]` section: agent-skills settings.
+    pub skills: SkillsConfig,
     /// Daily spend cap. Default: off (`0.0`).
     #[serde(default)]
     #[schemars(extend("x-reload" = "live"))]
@@ -126,6 +130,7 @@ impl Default for Config {
             retention: RetentionConfig::default(),
             sandbox: SandboxConfig::default(),
             shells: ShellsConfig::default(),
+            skills: SkillsConfig::default(),
             budget: BudgetConfig::default(),
             chat: ChatConfig::default(),
         }

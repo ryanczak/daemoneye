@@ -69,6 +69,10 @@ impl PendingCall {
             | CallKind::Artifact(ArtifactCall::ListAgents { .. })
             | CallKind::InvalidArgs { .. } => json!({}),
             CallKind::LoadTools { groups, .. } => json!({ "groups": groups }),
+            CallKind::ActivateSkill { name, arguments } => match arguments {
+                Some(arguments) => json!({ "name": name, "arguments": arguments }),
+                None => json!({ "name": name }),
+            },
             CallKind::Config(ConfigCall::FindConfigKeys { query }) => json!({ "query": query }),
             CallKind::Config(ConfigCall::RestartDaemon { cancel_running }) => {
                 json!({ "cancel_running": cancel_running })

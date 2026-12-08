@@ -1,7 +1,7 @@
 # Phase 03a — activate-skill: the `[skills]` section and the `activate_skill` core tool
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-07
 **Depends on:** phase 02 (done)
 **Estimated diff:** about +900 / −10 lines (about half of it tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-07 — drafted (todo).
+- 2026-12-08 — executor started (in-progress).
 
 ## Goal
 
@@ -261,3 +262,32 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-08 06:40 (progress)
+
+Work has begun (in-progress). Task breakdown:
+
+1. Break down — read the scoping hints and the named files (done: `m47-skills.md`
+   §§ 2.3, 5, 6; phase-02's store/scan/readout/readiness; `dispatch_meta.rs`,
+   `dispatch_config.rs`, `dispatch_mcp.rs`; `ShellsConfig`; `SessionEntry`).
+2. Implement Required behaviour 1 — `src/config/skills.rs` (`SkillsConfig`,
+   `enabled`, default true), on `Config` as `skills` (live reload, serde
+   default), `Config::default` updated, config-reference regenerated.
+3. Implement Required behaviour 2 — `Skill.arguments: Vec<String>` read from
+   frontmatter (list, or one space-separated string; other shapes empty).
+4. Implement Required behaviour 3 — pure substitution in `src/skills/activate.rs`
+   with its tests first: `$ARGUMENTS`, `$ARGUMENTS[N]`, `$N`, named `$name`,
+   out-of-range index stays literal, missing named arg → empty, shell-style
+   quoting split, `\` escape, unconsumed-arguments appendix, skill-dir and
+   session-id placeholders, one pass (no re-scan), `!` inline and fenced
+   commands neutralised, `!` after a character left alone.
+5. Implement Required behaviour 4 — `activate_skill` core tool: the full
+   tool-checklist set (`pending.rs`, `pending_wire.rs`, `pending_summary.rs`,
+   `defs.rs`, `dispatch.rs`, `route.rs`, executor `mod.rs`, new
+   `dispatch_skills.rs` + tests), `SessionEntry.active_skills` (in-memory only),
+   refusals (ghost, disabled, unknown, invalid, model-disabled), already-active
+   note, masked ordered result, resource list (no dot entries, no `SKILL.md`,
+   no symlinks, 200-line cap), docs in `sre.toml`/`CLAUDE.md`/`README.md`.
+6. Definition of done — the four gates; acceptance criteria 1–7.
+7. Evidence — criterion 8: redirected command outputs and the mutation check
+   pasted here.

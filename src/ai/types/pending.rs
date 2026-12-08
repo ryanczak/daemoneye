@@ -304,6 +304,11 @@ pub enum ArtifactCall {
 /// One tool's arguments: a variant per AI tool, carrying only its own fields.
 #[derive(Debug)]
 pub enum CallKind {
+    /// Load an installed skill's instructions into the chat.
+    ActivateSkill {
+        name: String,
+        arguments: Option<String>,
+    },
     Foreground {
         cmd: String,
         shell: Option<String>,
@@ -435,6 +440,7 @@ impl PendingCall {
                 | CallKind::Artifact(ArtifactCall::ListAgents { .. })
                 | CallKind::OpenShell { .. }
                 | CallKind::LoadTools { .. }
+                | CallKind::ActivateSkill { .. }
                 | CallKind::RunLog(_)
                 | CallKind::Mcp { .. }
                 | CallKind::Config(
@@ -453,6 +459,7 @@ impl PendingCall {
             CallKind::Schedule(ScheduleCall::CancelSchedule { .. }) => "cancel_schedule",
             CallKind::Schedule(ScheduleCall::DeleteSchedule { .. }) => "delete_schedule",
             CallKind::LoadTools { .. } => "load_tools",
+            CallKind::ActivateSkill { .. } => "activate_skill",
             CallKind::Artifact(ArtifactCall::WriteScript { .. }) => "write_script",
             CallKind::Artifact(ArtifactCall::ListScripts { .. }) => "list_scripts",
             CallKind::Artifact(ArtifactCall::ReadScript { .. }) => "read_script",

@@ -140,6 +140,10 @@ pub struct SessionEntry {
     /// `Some(cancel_running)` once approved, taken by the after-turn path in
     /// `handle_ask`. `None` when no restart was approved. Not persisted.
     pub pending_restart: Option<bool>,
+    /// The skills this session has activated, keyed by directory name.
+    /// In-memory only (M47 phase 03a); persisting across restart and
+    /// compaction is phase 03b.
+    pub active_skills: std::collections::BTreeSet<String>,
 }
 
 /// Shared registry of live sessions.
@@ -392,6 +396,7 @@ impl SessionEntry {
             loaded_tools: HashSet::new(),
             mode: SessionMode::Interactive(InteractiveSession::default()),
             pending_restart: None,
+            active_skills: std::collections::BTreeSet::new(),
         }
     }
 

@@ -1601,4 +1601,35 @@ pub static TOOLS: &[ToolDef] = &[
         deferred_group: None,
         category: Category::Read,
     },
+    ToolDef {
+        name: "activate_skill",
+        description: "Load an installed Agent Skill's instructions into this conversation. \
+                      Returns the skill's body with its placeholders filled in (from the \
+                      optional arguments string), the skill's directory, its readiness on \
+                      this host, and a list of the skill's other files (read them with \
+                      read_file; run its scripts with run_terminal_command, approved as \
+                      usual). Skills live in ~/.daemoneye/skills/<name>/. Activating the \
+                      same skill twice in one session returns a short note instead of the \
+                      body again.",
+        params: &[
+            ParamDef {
+                name: "name",
+                ty: ParamTy::Str,
+                required: true,
+                description: "The skill's name (its directory under ~/.daemoneye/skills/, \
+                              or the name its SKILL.md frontmatter declares).",
+            },
+            ParamDef {
+                name: "arguments",
+                ty: ParamTy::Str,
+                required: false,
+                description: "Optional argument string, as typed. Passed to the skill's \
+                              $ARGUMENTS, $ARGUMENTS[N], $N and named-argument \
+                              placeholders; indexed arguments split with shell-style \
+                              quoting.",
+            },
+        ],
+        deferred_group: None,
+        category: Category::Read,
+    },
 ];

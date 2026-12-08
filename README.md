@@ -628,7 +628,7 @@ you typed into it.
 
 ## AI tools
 
-The model has **53 tools**. The 31 **core** tools are sent with every request; the 22 **deferred** tools are omitted by default and pulled in on demand with a single `load_tools` call — a context-budget optimisation independent of the policy gates that restrict tools at execution time.
+The model has **54 tools**. The 32 **core** tools are sent with every request; the 22 **deferred** tools are omitted by default and pulled in on demand with a single `load_tools` call — a context-budget optimisation independent of the policy gates that restrict tools at execution time.
 
 Tools marked **⚠** require explicit user approval before they execute.
 
@@ -667,6 +667,7 @@ Tools marked **⚠** require explicit user approval before they execute.
 | `spawn_ghost_shell` **⚠** | Delegate a task to an autonomous background Ghost Shell; approval-gated from chat; `host?` runs the specialist on a configured host or "local", fenced by both the runbook's and your own `hosts:` lists |
 | `await_agent_result` | Wait for a spawned agent ghost shell and return its result |
 | `load_tools` | Pull a deferred tool group into the active tool set |
+| `activate_skill` | Load an installed Agent Skill's instructions into the conversation: the substituted body ($ARGUMENTS, $N, named arguments; inline and fenced `` !`cmd` `` commands are never run — they return as `[not run: …]`), the skill's directory, its readiness on this host (never a refusal), the daemon-host note, and a `<skill_resources>` list of the skill's other files. Skills live in `~/.daemoneye/skills/<name>/`. Activating the same skill twice in one session returns a short already-active note. Refusals (no side effect): skills disabled (`[skills] enabled = false`), a ghost, an unknown name (with the installed ones listed), an invalid skill, and `disable-model-invocation: true`. Masked |
 
 ### Deferred
 

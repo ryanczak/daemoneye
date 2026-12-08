@@ -367,6 +367,16 @@ via `spawn_size`), and the screen model reads `scrollback_lines`.
 | `shells.rows` | integer 0–65535 | `40` | reload | Rows of the PTY every production spawn opens. Default: 40. |
 | `shells.scrollback_lines` | integer ≥ 0 | `5000` | reload | Rows of scrollback the screen model retains per shell. Default: 5000. |
 
+## `[skills]`
+
+Agent-skills settings (`[skills]`).
+Whether the model can load installed skills with `activate_skill`. Turning
+it off leaves the installed skills on disk untouched.
+
+| Key | Type | Default | Takes effect | Description |
+|---|---|---|---|---|
+| `skills.enabled` | boolean | `true` | reload | Whether `activate_skill` may load an installed skill into a chat. Default: true. |
+
 ## `[webhook]`
 
 Webhook ingestion configuration.
