@@ -831,6 +831,8 @@ mod tests {
 
     #[test]
     fn inject_into_sessions_updates_resident_history() {
+        // The injection appends to the session's archive under HOME.
+        let (_home, _dir) = crate::test_home();
         let sessions = SessionStore::new();
         with_sessions(&sessions, |store| {
             let mut e = SessionEntry::new_interactive();
