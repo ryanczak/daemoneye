@@ -14,8 +14,14 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none. Phases 10a–10c (patch 2.18.1, PE 2026-12-07) are
-done, fixing 09b's three chat findings. The 2.18.1 release is next.
+**Active phase:** M47 phase 01, skill-format
+([`phase-01-skill-format.md`](milestones/M47-knowledge/phase-01-skill-format.md)),
+drafted 2026-12-07 (todo): the pure `src/skills/` module — `SKILL.md`
+parse and validation (`serde-saphyr`), the harness-extension readout,
+readiness. Next: `/rexymcp:dispatch 01`.
+
+M46 (2.18.1 released 2026-12-07; phases 10a–10c fixed 09b's three chat
+findings).
 
 **PE decisions (2026-12-05, from 05b):** the workspace check reports
 and never refuses daemon start or reload. This overrides design § 3.2;
