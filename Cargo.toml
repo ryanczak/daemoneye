@@ -56,6 +56,14 @@ serde-saphyr = { version = "3", default-features = false, features = ["deseriali
 # rmcp, so this adds only the direct edge.
 sha2 = "0.11"
 similar = "3.2.1"
+# Hardened archive extraction for the skills install (M47 phase 05a). The
+# entries are iterated by the extractor itself — `zip`'s `extract` and
+# `tar`'s `unpack` are never called, so traversal, special files and the
+# caps are judged on every entry. Versions clear of the known advisories
+# (zip RUSTSEC-2025-0168 < 2.3.0; tar RUSTSEC-2026-0067/0068 < 0.4.45).
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
+tar = { version = "0.4.46", default-features = false }
+flate2 = "1.1"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "signal", "time", "process"] }
 toml = "1.1.8"
 # Display-width-aware text measurement for the panel/viewer wrappers — a char

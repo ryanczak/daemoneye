@@ -278,9 +278,10 @@ fn a_lock_source_reparses_by_its_kind() {
         other => panic!("a local source: {other:?}"),
     }
 
-    // The kinds that arrive later refuse, and authored has no source.
+    // URLs arrive later, an archive spec must still name an archive file,
+    // and authored has no source.
     for (kind, needle) in [
-        (LockSourceKind::Archive, "not supported"),
+        (LockSourceKind::Archive, "suffix"),
         (LockSourceKind::Url, "not supported"),
         (LockSourceKind::Authored, "authored"),
     ] {

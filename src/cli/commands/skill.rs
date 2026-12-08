@@ -25,10 +25,12 @@ pub enum SkillCommands {
     /// Print every diagnostic of every skill and of the lock file, then a
     /// count. Exits 1 when any diagnostic is an error.
     Check,
-    /// Install a skill from a local directory or a git repository
-    /// (owner/repo[/path…][@ref], or any git URL) into ~/.daemoneye/skills/.
+    /// Install a skill from a local directory, a .zip / .skill / .tar.gz /
+    /// .tgz file, or a git repository (owner/repo[/path…][@ref], or any
+    /// git URL) into ~/.daemoneye/skills/.
     Install {
-        /// The source: a local directory, the GitHub shorthand
+        /// The source: a local directory, a .zip / .skill / .tar.gz / .tgz
+        /// file, the GitHub shorthand
         /// owner/repo[/path…][@ref], or a git URL (https/ssh/git, or the
         /// scp form user@host:path)
         source: String,
@@ -172,10 +174,13 @@ fn run_install(source: &str, name: Option<&str>, yes: bool) -> anyhow::Result<i3
     let selected = prepared.plan.name.clone();
     let spec = prepared.plan.source_spec.clone();
     let file_count = prepared.plan.files.len();
-    let short_commit = prepared
-        .commit
-        .as_deref()
-        .map(|c| c.chars().take(7).collect::<String>());
+    // The pinned identity the success line ends with: a git commit, or
+    // an archive's sha256.
+    let pinned = match (&prepared.commit, &prepared.plan.sha256) {
+        (Some(commit), _) => Some(format!(" at {}", &commit[..commit.len().min(7)])),
+        (None, Some(sha256)) => Some(format!(" (sha256 {})", &sha256[..sha256.len().min(12)])),
+        (None, None) => None,
+    };
     if let Some(skill_md) = read_selected_skill_md(prepared.quarantine_path(), &prepared.selected) {
         print!("{skill_md}");
     }
@@ -191,12 +196,8 @@ fn run_install(source: &str, name: Option<&str>, yes: bool) -> anyhow::Result<i3
     match crate::skills::install::commit_install(prepared, &skills_dir) {
         Ok(()) => {
             let plural = if file_count == 1 { "file" } else { "files" };
-            match &short_commit {
-                Some(short) => {
-                    println!("installed {selected} ({file_count} {plural}) from {spec} at {short}")
-                }
-                None => println!("installed {selected} ({file_count} {plural}) from {spec}"),
-            }
+            let pinned = pinned.unwrap_or_default();
+            println!("installed {selected} ({file_count} {plural}) from {spec}{pinned}");
         }
         Err(refusal) => {
             eprintln!("{refusal}");

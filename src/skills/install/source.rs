@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use super::Outcome;
+use super::extract::ArchiveKind;
 use crate::skills::lock::LockSourceKind;
 
 /// Where a skill comes from. The local variant carries the canonicalised
@@ -33,12 +34,23 @@ pub enum Source {
         /// The ref to fetch; `None` fetches HEAD.
         r#ref: Option<String>,
     },
+    /// A local `.zip` / `.skill` / `.tar.gz` / `.tgz` file. Phase 05b adds
+    /// the URL form.
+    Archive {
+        /// The canonicalised absolute path — what the lock records.
+        spec: String,
+        /// The canonicalised absolute path.
+        path: PathBuf,
+        /// The format its suffix names.
+        kind: ArchiveKind,
+    },
 }
 
 impl Source {
     /// Parse a source spec. Accepted, in order:
     /// - an absolute path, a path starting `./`, `../` or `~/`, or any
-    ///   other string naming an existing directory — local;
+    ///   other string naming an existing directory — local, or an archive
+    ///   when it names a `.zip` / `.skill` / `.tar.gz` / `.tgz` file;
     /// - the shorthand `owner/repo[/path…][@ref]` — GitHub;
     /// - a URL starting `https://`, `http://`, `ssh://` or `git://`, or
     ///   the scp form `user@host:path` — git.
@@ -97,7 +109,25 @@ impl Source {
                 }
                 parse_git(trimmed)
             }
-            LockSourceKind::Archive | LockSourceKind::Url => Err(super::Refusal(format!(
+            LockSourceKind::Archive => {
+                let path = PathBuf::from(trimmed);
+                let kind = ArchiveKind::from_name(trimmed).ok_or_else(|| {
+                    super::Refusal(format!(
+                        "the recorded archive {trimmed:?} has no .zip / .skill / .tar.gz / .tgz suffix"
+                    ))
+                })?;
+                if !path.is_file() {
+                    return Err(super::Refusal(format!(
+                        "the recorded archive {trimmed:?} is no longer a file"
+                    )));
+                }
+                Ok(Source::Archive {
+                    spec: trimmed.to_string(),
+                    path,
+                    kind,
+                })
+            }
+            LockSourceKind::Url => Err(super::Refusal(format!(
                 "the source kind {kind:?} is not supported yet; it arrives in a later phase"
             ))),
             LockSourceKind::Authored => Err(super::Refusal(
@@ -111,6 +141,7 @@ impl Source {
         match self {
             Source::Local { .. } => LockSourceKind::Local,
             Source::Git { .. } => LockSourceKind::Git,
+            Source::Archive { .. } => LockSourceKind::Archive,
         }
     }
 
@@ -119,22 +150,24 @@ impl Source {
         match self {
             Source::Local { spec, .. } => spec,
             Source::Git { spec, .. } => spec,
+            Source::Archive { spec, .. } => spec,
         }
     }
 
-    /// The path to fetch from, for a local source; `None` for git, whose
-    /// fetch resolves its own clone directory.
+    /// The path to fetch from, for a local directory or archive file;
+    /// `None` for git, whose fetch resolves its own clone directory.
     pub fn spec_path(&self) -> Option<&Path> {
         match self {
-            Source::Local { path, .. } => Some(path),
+            Source::Local { path, .. } | Source::Archive { path, .. } => Some(path),
             Source::Git { .. } => None,
         }
     }
 }
 
 /// A spec is local when it is absolute, starts `./`, `../` or `~/`, or
-/// names an existing directory. The existing-directory rule runs before
-/// the shorthand rule, so `owner/repo` under the cwd stays local.
+/// names an existing directory or archive file. The existing-path rule
+/// runs before the shorthand rule, so `owner/repo` under the cwd stays
+/// local.
 fn is_local_spec(spec: &str) -> bool {
     let expanded = expand_home(spec);
     let path = Path::new(&expanded);
@@ -144,7 +177,7 @@ fn is_local_spec(spec: &str) -> bool {
     if looks_like_relative_path(spec) || spec == "~" {
         return true;
     }
-    path.is_dir()
+    path.is_dir() || (path.is_file() && ArchiveKind::from_name(spec).is_some())
 }
 
 fn parse_local(spec: &str) -> Outcome<Source> {
@@ -159,14 +192,29 @@ fn parse_local(spec: &str) -> Outcome<Source> {
     } else {
         path.to_path_buf()
     };
-    if !candidate.is_dir() {
-        return Err(super::Refusal(format!(
-            "{spec:?} is not an existing directory"
-        )));
+    let not_a_source = || {
+        super::Refusal(format!(
+            "{spec:?} is not an existing directory or a .zip / .skill / .tar.gz / .tgz file"
+        ))
+    };
+    if !candidate.is_dir() && !candidate.is_file() {
+        return Err(not_a_source());
     }
     let canonical = candidate
         .canonicalize()
         .map_err(|e| super::Refusal(format!("{spec:?} could not be resolved: {e}")))?;
+    if canonical.is_file() {
+        let name = canonical
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let kind = ArchiveKind::from_name(&name).ok_or_else(not_a_source)?;
+        return Ok(Source::Archive {
+            spec: canonical.to_string_lossy().into_owned(),
+            path: canonical,
+            kind,
+        });
+    }
     Ok(Source::Local {
         spec: canonical.to_string_lossy().into_owned(),
         path: canonical,

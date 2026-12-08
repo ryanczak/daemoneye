@@ -40,6 +40,8 @@ pub struct PreparedUpdate {
     /// or the modified one a `--force` update replaces. The commit
     /// refuses if the directory changed since.
     disk_hash: String,
+    /// The lock's source kind the update was prepared from.
+    kind: LockSourceKind,
 }
 
 impl PreparedUpdate {
@@ -180,13 +182,13 @@ pub(crate) fn prepare_update_with_transport(
     }
     if new_ref.is_some() && source.kind != LockSourceKind::Git {
         return Err(Refusal(format!(
-            "--ref applies only to a git source; {name:?} was installed from a {} source",
+            "--ref applies only to a git source; {name:?} was installed from {}",
             match source.kind {
-                LockSourceKind::Local => "local",
-                LockSourceKind::Git => "git",
-                LockSourceKind::Archive => "archive",
-                LockSourceKind::Url => "url",
-                LockSourceKind::Authored => "authored",
+                LockSourceKind::Local => "a local directory",
+                LockSourceKind::Git => "a git source",
+                LockSourceKind::Archive => "an archive",
+                LockSourceKind::Url => "a URL",
+                LockSourceKind::Authored => "an authored skill",
             }
         )));
     }
@@ -243,6 +245,7 @@ pub(crate) fn prepare_update_with_transport(
         quarantine: prepared.quarantine,
         selected: prepared.selected,
         disk_hash,
+        kind: prepared.kind,
     })))
 }
 
@@ -259,6 +262,7 @@ pub fn commit_update(prepared: PreparedUpdate, skills_dir: &Path) -> Outcome<()>
         quarantine,
         selected,
         disk_hash,
+        kind: source_kind,
     } = prepared;
     let name = update.plan.name.clone();
     let dir = skills_dir.join(&name);
@@ -274,11 +278,6 @@ pub fn commit_update(prepared: PreparedUpdate, skills_dir: &Path) -> Outcome<()>
         ))
     })?;
     let old_aside = aside.path.join("old");
-    let source_kind = if update.new_commit.is_some() {
-        LockSourceKind::Git
-    } else {
-        LockSourceKind::Local
-    };
 
     let moved_old = Cell::new(false);
     let moved_new = Cell::new(false);
@@ -311,7 +310,7 @@ pub fn commit_update(prepared: PreparedUpdate, skills_dir: &Path) -> Outcome<()>
                     spec: update.plan.source_spec.clone(),
                 }),
                 commit: update.new_commit.clone(),
-                sha256: None,
+                sha256: update.plan.sha256.clone(),
                 content_hash: update.plan.content_hash.clone(),
                 installed_at: super::now_rfc3339(),
                 origin: Origin::Installed,

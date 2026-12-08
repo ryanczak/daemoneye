@@ -875,6 +875,7 @@ fn render_plan_lists_name_source_files_and_readiness() {
         source_kind: "local",
         source_spec: "/tmp/skills/pdf".to_string(),
         content_hash: "sha256:abc".to_string(),
+        sha256: None,
         files: vec!["SKILL.md".to_string(), "refs/a.md".to_string()],
         total_bytes: 42,
         ignored: vec!["allowed-tools".to_string()],
@@ -894,6 +895,22 @@ fn render_plan_lists_name_source_files_and_readiness() {
     ] {
         assert!(text.contains(needle), "the plan shows {needle}:\n{text}");
     }
+    assert!(
+        !text.contains("\nsha256: "),
+        "no archive line for a directory"
+    );
+
+    // An archive's plan names the archive's own sha256.
+    let archive = crate::skills::install::Plan {
+        source_kind: "archive",
+        sha256: Some("ab".repeat(32)),
+        ..plan
+    };
+    let text = render_plan(&archive);
+    assert!(
+        text.contains(&format!("sha256: {}", "ab".repeat(32))),
+        "{text}"
+    );
 }
 
 // quarantine guard ---------------------------------------------------------

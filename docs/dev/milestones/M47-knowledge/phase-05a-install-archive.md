@@ -1,7 +1,7 @@
 # Phase 05a — install-archive: hardened extraction and the archive file source
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-08
 **Depends on:** phase 04b (done)
 **Estimated diff:** about +900 / −40 lines (more than half of it tests)
@@ -330,3 +330,201 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-08 17:55 (progress)
+
+Work has begun. Task breakdown from the Spec:
+
+1. **Dependencies** — add `zip` 9.9 (`deflate-flate2`, no default
+   features), `tar` 0.4.46 (no default features), `flate2` 1.1 to
+   `Cargo.toml`; `cargo build`.
+2. **Extraction** — new `src/skills/install/extract.rs` +
+   `extract_tests.rs`: `extract_archive(archive, kind, to, caps)`,
+   raw-name traversal checks, encrypted refusal, duplicate/path-type
+   refusal, tar entry-type allowlist, caps enforced on bytes actually
+   written via `take(remaining + 1)`, links/devices/FIFOs recorded as
+   offenders, modes masked, `create_new` writes.
+3. **Archive file source** — `Source::Archive { spec, path, kind }`,
+   parse rules (existing regular file with an archive suffix, ignoring
+   case; a directory named `x.zip` stays local; other suffixes refused),
+   `from_lock` for `Archive`, `--ref` refusal.
+4. **Pipeline and lock** — `prepare_source` archive arm (sha256 over the
+   archive bytes, extract into the discovery quarantine), `Prepared`
+   carries the lock kind and sha256, `commit_install` /
+   `commit_update` write the prepared kind instead of inferring from the
+   commit, plan shows `sha256: <hex>`, update from an archive
+   re-extracts.
+5. **CLI** — install help names archive files; success line ends with
+   `(sha256 <first 12 hex>)`.
+
+Then the evidence runs (criteria 1–8), the mutation checks, and the
+end-to-end verification entry.
+
+### Update — 2026-12-08 (executor hard_fail)
+
+The executor run ended `hard_fail` (`NoProgressStall`, 100 read-only
+turns) at turn 141. It had added the three dependencies to `Cargo.toml`,
+then read the vendored `zip` 9.9 source without making another edit.
+
+### Update — 2026-12-08 (takeover)
+
+The architect implemented the phase from the executor's `Cargo.toml`
+edit.
+
+- **`src/skills/install/extract.rs`:** `ArchiveKind` (with `from_name`
+  by suffix), `Caps` (`Caps::DEFAULT` is the 04a caps) and
+  `extract_archive`.
+  - It judges each entry by its raw name: absolute, `\`, NUL and `..`
+    refuse the whole archive.
+  - An encrypted zip entry is refused, whether the zip reader reports
+    "Password required" or the entry's `encrypted()` flag is set.
+  - A duplicate path, or a path under a file, refuses.
+  - A tar entry type outside regular, directory, symlink, hard link,
+    char, block and FIFO refuses (PAX global headers are skipped).
+  - Links, devices and FIFOs, including a zip entry whose unix type is
+    not regular, are recorded as offenders and never written.
+  - Files are written `create_new`, with mode `& 0o777 | 0o600`;
+    directories are `0o755`.
+  - The byte cap is checked against the declared size before writing
+    and against the bytes actually written, through
+    `take(remaining + 1)`. A zip's entry count is checked against the
+    file cap before reading anything.
+- **`Source::Archive { spec, path, kind }`:** a local spec naming an
+  archive file parses as an archive. Any other file is refused, naming
+  the accepted suffixes, and a directory named `x.zip` stays local.
+  `Source::from_lock(Archive, …)` re-checks the suffix and that the
+  file still exists.
+- **The pipeline:** the archive arm hashes the file (`sha256`, hex) and
+  extracts it into the discovery quarantine.
+  - `Plan` gains `sha256`, which the plan renders as a `sha256:` line.
+  - `Prepared` carries the lock `kind`, so `commit_install` and
+    `commit_update` write the kind and `sha256` they were prepared with;
+    the commit-presence inference is gone.
+- **The CLI:** the install help names archive files, and the success
+  line ends `(sha256 <12 hex>)` (`at <7>` for git). The `--ref`
+  refusal now reads "was installed from an archive".
+- **Tests:** `extract_tests.rs` holds the extraction tests and the
+  archive pipeline tests. They build archives with `zip::ZipWriter`,
+  `tar::Builder` with raw header names, and `flate2`. The 04b re-parse
+  test now expects the archive suffix refusal, and the plan render test
+  covers the `sha256` line.
+
+**Deviation, criterion 8's second mutation.** The byte cap is enforced
+twice: against the declared size, and through the `take` limit.
+Dropping only the `take` therefore leaves the declared-size check
+catching the overrun. The mutation instead disables both comparisons
+(`if false && declared > remaining`, `if false && written > remaining`).
+
+**Criterion 1.** The name loop printed nothing.
+
+**Criterion 2.** The `Cargo.toml` diff is exactly the three `+` lines of
+behaviour 1, under a comment block. `grep -rn 'unpack\|\.extract(' src/skills`
+printed nothing (exit 1).
+
+**Criterion 3.** The `git diff --stat` of the two allowlists printed
+nothing.
+
+**Criteria 4 and 7** (marker `/tmp/de-m47-05a-marker`, then the four
+gates; `sort | uniq -c` of the output):
+
+```
+fmt ok
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.91s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 18.48s
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 4006 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 175.67s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.17s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.16s
+test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 11.69s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.10s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.39s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.24s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+`find ~/.daemoneye -newer /tmp/de-m47-05a-marker` and
+`pgrep -af '^/home/matt/src/daemoneye/target'` both printed nothing.
+
+**Criterion 5.** The `/tmp` delta was `0` over
+`cargo test --lib -- skill` (202 passed).
+
+**Criterion 6** (e2e). The update step rewrites `SKILL.md` and
+re-zips at the same path; `python3 -m zipfile -c` overwrites, so no
+`rm` was needed.
+
+```
+H=/tmp/claude-1000/s/487693940265/scratchpad/e2e05a.EEdf
+--- install zip
+installed probe (1 file) from /tmp/claude-1000/s/487693940265/scratchpad/e2e05a.EEdf/probe.zip (sha256 49559ee3d9d7)
+0
+--- up to date
+probe is up to date (sha256:3fe290b938122ca1749274f2b916b6bf133fbf538697b85b5c82247be6525bdd)
+0
+--- update
+updated probe: sha256:3fe290b938122ca1749274f2b916b6bf133fbf538697b85b5c82247be6525bdd → sha256:d3d8da563e87bc60f8f26c115ddd309a08641839c726ea8e3f7b2d73e227c2e0
+0
+1
+--- tar.gz
+a skill directory named "probe" already exists in /tmp/claude-1000/s/487693940265/scratchpad/e2e05a.EEdf/.daemoneye/skills
+1
+installed probe (1 file) from /tmp/claude-1000/s/487693940265/scratchpad/e2e05a.EEdf/t.tgz (sha256 222f2fab4997)
+0
+--- refusals
+"/tmp/claude-1000/s/487693940265/scratchpad/e2e05a.EEdf/src/probe/SKILL.md" is not an existing directory or a .zip / .skill / .tar.gz / .tgz file
+1
+--ref applies only to a git source; "probe" was installed from a archive source
+1
+--- lock
+        "kind": "archive",
+      "sha256": "73986e2ca95a6e9df1036924a4dbc8edb2eef9c60dada76c5e475626b5a222d9",
+--- quarantine
+/tmp/claude-1000/s/487693940265/scratchpad/e2e05a.EEdf/.daemoneye/var/skills-quarantine:
+
+/tmp/claude-1000/s/487693940265/scratchpad/e2e05a3.8pOD/.daemoneye/var/skills-quarantine:
+```
+
+**Criterion 8** (mutations, each reverted and confirmed by grep):
+
+- With the `..` check dropped (`".." => parts.push("..")`):
+
+  ```
+  thread 'skills::install::extract::tests::archive_traversal_entries_are_refused' (2241229) panicked at src/skills/install/extract_tests.rs:108:24:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4015 filtered out; finished in 0.00s
+  ```
+
+- With both byte-cap comparisons disabled:
+
+  ```
+  thread 'skills::install::extract::tests::archive_caps_are_enforced' (2241552) panicked at src/skills/install/extract_tests.rs:108:24:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4015 filtered out; finished in 0.00s
+  ```
+
+Both fail in the `refused` helper ("expected a refusal, extracted …"):
+the archive extracted where it should have been refused.
+
+### Review — 2026-12-08 (done, escalated)
+
+Verdict: escalated. The executor stalled at turn 141 after the
+`Cargo.toml` edit, and the architect took the phase over. Executor:
+GLM-5.3-Flash, then Claude.
+
+Scope: the closed file list, plus `src/skills/install/git_tests.rs`
+(the re-parse test's archive case, which this phase changes).
+
+Calibration: the second stall in a row, both read-only, and both on a
+phase that needed an external crate's API or a large multi-file design.
+Measured API facts in the spec (the gotchas) did not stop the read
+loop. A phase built on a new crate may suit a smaller first dispatch:
+the dependency plus the extraction module only.
+
+Carried: none new. The full-suite `/tmp` leak and 03b's findings stay
+carried, as noted in 04b.
+

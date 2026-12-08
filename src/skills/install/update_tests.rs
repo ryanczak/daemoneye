@@ -582,6 +582,7 @@ fn render_update_plan_shows_old_and_new() {
             source_kind: "git",
             source_spec: "owner/repo".to_string(),
             content_hash: "sha256:new".to_string(),
+            sha256: None,
             files: vec!["SKILL.md".to_string()],
             total_bytes: 12,
             ignored: vec![],

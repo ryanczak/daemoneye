@@ -21,6 +21,7 @@ use crate::skills::store::content_hash;
 use crate::skills::{LockError, parse_skill};
 
 mod discover;
+mod extract;
 mod fetch;
 mod git;
 mod source;
@@ -30,6 +31,7 @@ pub(crate) use git::FileTransport;
 use git::fetch_git;
 
 pub use discover::{Candidate, discover};
+pub use extract::{ArchiveKind, Caps, extract_archive};
 pub use fetch::{FetchOutcome, fetch_local};
 pub use source::Source;
 pub use update::{
@@ -64,7 +66,9 @@ pub struct Prepared {
     pub plan: Plan,
     quarantine: QuarantineDir,
     pub selected: Candidate,
-    /// The resolved commit, for a git source; `None` for a local one.
+    /// The lock's source kind for this install.
+    pub kind: LockSourceKind,
+    /// The resolved commit, for a git source; `None` otherwise.
     pub commit: Option<String>,
 }
 
@@ -99,6 +103,8 @@ pub struct Plan {
     pub source_spec: String,
     /// `sha256:…` over the selected directory.
     pub content_hash: String,
+    /// The archive's own sha256 (lowercase hex), for an archive source.
+    pub sha256: Option<String>,
     /// The selected directory's files, as sorted `/`-joined relative paths.
     pub files: Vec<String>,
     /// The total size of those files, in bytes.
@@ -120,6 +126,9 @@ pub fn render_plan(plan: &Plan) -> String {
         "source: {} {}\n",
         plan.source_kind, plan.source_spec
     ));
+    if let Some(sha256) = &plan.sha256 {
+        out.push_str(&format!("sha256: {sha256}\n"));
+    }
     out.push_str(&format!("content_hash: {}\n", plan.content_hash));
     out.push_str(&format!(
         "files: {} file{}, {} bytes\n",
@@ -259,6 +268,7 @@ pub(crate) fn prepare_source(
     let source_kind: &'static str;
     let source_spec: String;
     let mut commit: Option<String> = None;
+    let mut sha256: Option<String> = None;
     match source {
         Source::Local { path, spec } => {
             fetched = fetch_local(path, &quarantine.path)?;
@@ -279,6 +289,12 @@ pub(crate) fn prepare_source(
             commit = Some(git_fetched.commit);
             source_kind = "git";
             source_spec = source.spec().to_string();
+        }
+        Source::Archive { spec, path, kind } => {
+            sha256 = Some(file_sha256(path)?);
+            fetched = extract_archive(path, *kind, &quarantine.path, Caps::DEFAULT)?;
+            source_kind = "archive";
+            source_spec = spec.clone();
         }
     };
 
@@ -340,6 +356,7 @@ pub(crate) fn prepare_source(
             source_kind,
             source_spec,
             content_hash: content_hash(&dir),
+            sha256,
             files: files.into_iter().map(|f| f.rel).collect(),
             total_bytes,
             ignored: skill.ignored.clone(),
@@ -348,8 +365,39 @@ pub(crate) fn prepare_source(
         },
         quarantine,
         selected,
+        kind: source.kind(),
         commit,
     })
+}
+
+/// The sha256 of a file's bytes, lowercase hex.
+fn file_sha256(path: &Path) -> Outcome<String> {
+    use sha2::{Digest, Sha256};
+    let mut file = fs::File::open(path).map_err(|e| {
+        Refusal(format!(
+            "the archive {} could not be read: {e}",
+            path.display()
+        ))
+    })?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = io::Read::read(&mut file, &mut buf).map_err(|e| {
+            Refusal(format!(
+                "the archive {} could not be read: {e}",
+                path.display()
+            ))
+        })?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 /// Selection: with a name, the candidate matching it; with one candidate,
@@ -496,13 +544,9 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<PlanFile>) {
 /// `skills/` is untouched — the rollback must not touch another install's
 /// directory that the re-check found there.
 pub fn commit_install(prepared: Prepared, skills_dir: &Path) -> Outcome<()> {
-    // A git fetch always resolves a commit; a local copy never has one.
     let commit = prepared.commit.clone();
-    let source_kind = if commit.is_some() {
-        LockSourceKind::Git
-    } else {
-        LockSourceKind::Local
-    };
+    let source_kind = prepared.kind;
+    let sha256 = prepared.plan.sha256.clone();
     let name = prepared.plan.name.clone();
     let spec = prepared.plan.source_spec.clone();
     let from = prepared.quarantine.path.join(&prepared.selected.rel_dir);
@@ -550,7 +594,7 @@ pub fn commit_install(prepared: Prepared, skills_dir: &Path) -> Outcome<()> {
                 spec,
             }),
             commit: commit.clone(),
-            sha256: None,
+            sha256: sha256.clone(),
             content_hash,
             installed_at: now_rfc3339(),
             origin: Origin::Installed,
