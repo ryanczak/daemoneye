@@ -52,39 +52,39 @@ pub enum SkillCommands {
 /// and `skills_quarantine_dir()` itself.
 pub fn run_skill(cmd: SkillCommands) -> anyhow::Result<()> {
     match cmd {
-        SkillCommands::Install { source, name, yes } => run_install(&source, name.as_deref(), yes),
-        SkillCommands::Remove { name, yes } => run_remove(&name, yes),
-        SkillCommands::List | SkillCommands::Info { .. } | SkillCommands::Check => {
-            run_readonly(cmd)
+        SkillCommands::Install { source, name, yes } => {
+            run_install(&source, name.as_deref(), yes)?;
+        }
+        SkillCommands::Remove { name, yes } => {
+            run_remove(&name, yes)?;
+        }
+        _ => {
+            let root = skills_dir();
+            let scan = scan(&root);
+            match cmd {
+                SkillCommands::List => print!("{}", render_list(&scan, &root)),
+                SkillCommands::Info { name } => match render_info(&scan, &name) {
+                    Some(text) => print!("{text}"),
+                    None => {
+                        eprint!(
+                            "{render_info_unknown}",
+                            render_info_unknown = render_unknown(&scan, &name)
+                        );
+                        process::exit(1);
+                    }
+                },
+                SkillCommands::Check => {
+                    print!("{}", render_check(&scan));
+                    let code = check_exit_code(&scan);
+                    if code != 0 {
+                        process::exit(code);
+                    }
+                }
+                SkillCommands::Install { .. } | SkillCommands::Remove { .. } => {}
+            }
         }
     }
     Ok(())
-}
-
-fn run_readonly(cmd: SkillCommands) {
-    let root = skills_dir();
-    let scan = scan(&root);
-    match cmd {
-        SkillCommands::List => print!("{}", render_list(&scan, &root)),
-        SkillCommands::Info { name } => match render_info(&scan, &name) {
-            Some(text) => print!("{text}"),
-            None => {
-                eprint!(
-                    "{render_info_unknown}",
-                    render_info_unknown = render_unknown(&scan, &name)
-                );
-                process::exit(1);
-            }
-        },
-        SkillCommands::Check => {
-            print!("{}", render_check(&scan));
-            let code = check_exit_code(&scan);
-            if code != 0 {
-                process::exit(code);
-            }
-        }
-        SkillCommands::Install { .. } | SkillCommands::Remove { .. } => {}
-    }
 }
 
 /// The `y`/`N` question: reads one line from stdin. Off a terminal without
@@ -107,8 +107,16 @@ fn stdin_is_terminal() -> bool {
     std::io::stdin().is_terminal()
 }
 
+/// The off-terminal refusal: a message and the exit code the caller
+/// returns, without `process::exit` — the caller's `Ok`/`Err` return lets
+/// the `Prepared` (and the quarantine) drop normally.
+fn off_terminal_refusal(verb: &str) -> anyhow::Result<i32> {
+    eprintln!("refusing to {verb} off a terminal without --yes; pass --yes to skip the question");
+    Ok(1)
+}
+
 /// `daemoneye skill install <source> [--name n] [--yes]`.
-fn run_install(source: &str, name: Option<&str>, yes: bool) {
+fn run_install(source: &str, name: Option<&str>, yes: bool) -> anyhow::Result<i32> {
     let skills_dir = skills_dir();
     let quarantine_root = crate::config::skills_quarantine_dir();
     let prepared = match crate::skills::install::prepare_install(
@@ -120,7 +128,7 @@ fn run_install(source: &str, name: Option<&str>, yes: bool) {
         Ok(prepared) => prepared,
         Err(refusal) => {
             eprintln!("{refusal}");
-            process::exit(1);
+            return Ok(1);
         }
     };
     print!("{}", prepared.render_plan());
@@ -131,23 +139,24 @@ fn run_install(source: &str, name: Option<&str>, yes: bool) {
     }
     if !yes {
         if !stdin_is_terminal() {
-            eprintln!(
-                "refusing to install off a terminal without --yes; pass --yes to skip the question"
-            );
-            process::exit(1);
+            return off_terminal_refusal("install");
         }
         if !confirm(&format!("Install {selected}? [y/N]")) {
             println!("Cancelled.");
-            return;
+            return Ok(0);
         }
     }
     match crate::skills::install::commit_install(prepared, &skills_dir) {
-        Ok(()) => println!("installed {selected} ({file_count} files) from {source}"),
+        Ok(()) => {
+            let plural = if file_count == 1 { "file" } else { "files" };
+            println!("installed {selected} ({file_count} {plural}) from {source}");
+        }
         Err(refusal) => {
             eprintln!("{refusal}");
-            process::exit(1);
+            return Ok(1);
         }
     }
+    Ok(0)
 }
 
 /// The selected `SKILL.md`'s text, for the approval prompt.
@@ -162,17 +171,14 @@ fn read_selected_skill_md(
 }
 
 /// `daemoneye skill remove <name> [--yes]`.
-fn run_remove(name: &str, yes: bool) {
+fn run_remove(name: &str, yes: bool) -> anyhow::Result<i32> {
     if !yes {
         if !stdin_is_terminal() {
-            eprintln!(
-                "refusing to remove off a terminal without --yes; pass --yes to skip the question"
-            );
-            process::exit(1);
+            return off_terminal_refusal("remove");
         }
         if !confirm(&format!("Remove {name}? [y/N]")) {
             println!("Cancelled.");
-            return;
+            return Ok(0);
         }
     }
     let skills_dir = skills_dir();
@@ -187,9 +193,10 @@ fn run_remove(name: &str, yes: bool) {
         }
         Err(refusal) => {
             eprintln!("{refusal}");
-            process::exit(1);
+            return Ok(1);
         }
     }
+    Ok(0)
 }
 
 /// `skill check`'s exit code: 1 when any diagnostic of any skill or of the

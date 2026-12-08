@@ -78,12 +78,19 @@ fn measure_into(dir: &Path, stats: &mut SourceStats) -> io::Result<()> {
     for entry in read {
         let entry = entry?;
         let file_type = entry.file_type()?;
-        if file_type.is_symlink() {
-            stats.files += 1;
+        let name = entry.file_name();
+        if file_type.is_dir() {
+            // `.git` is never copied; it does not count toward the caps
+            // either, so a large checkout's history cannot refuse an
+            // install (phase 04b fetches git checkouts here).
+            if name == ".git" {
+                continue;
+            }
+            measure_into(&entry.path(), stats)?;
             continue;
         }
-        if file_type.is_dir() {
-            measure_into(&entry.path(), stats)?;
+        if file_type.is_symlink() {
+            stats.files += 1;
             continue;
         }
         stats.files += 1;

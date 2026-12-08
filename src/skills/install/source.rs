@@ -7,11 +7,13 @@ use std::path::{Path, PathBuf};
 use super::Outcome;
 
 /// Where a skill comes from. The local variant carries the canonicalised
-/// absolute path; the lock records the spec the user gave.
+/// absolute path; the lock records that path as the `spec`, so phase 04b's
+/// `update` re-fetches from the same place regardless of the cwd or `HOME`
+/// it runs under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     Local {
-        /// The path exactly as the user gave it (the lock's `spec`).
+        /// The canonicalised absolute path — what the lock records.
         spec: String,
         /// The canonicalised absolute path.
         path: PathBuf,
@@ -33,35 +35,27 @@ impl Source {
         }
         let expanded = expand_home(trimmed);
         let path = Path::new(&expanded);
-        let absolute = if path.is_absolute() {
+        let candidate = if path.is_absolute() {
             path.to_path_buf()
         } else if looks_like_relative_path(trimmed) {
-            return Err(super::Refusal(format!(
-                "{spec:?} is not an existing directory (only local directories are supported so far)"
-            )));
-        } else if let Ok(cwd_relative) = std::env::current_dir().map(|d| d.join(path)) {
-            if cwd_relative.is_dir() {
-                cwd_relative
-            } else {
-                return Err(super::Refusal(format!(
-                    "{spec:?} is not an existing directory (only local directories are supported so far)"
-                )));
-            }
+            std::env::current_dir()
+                .map_err(|e| {
+                    super::Refusal(format!("the current directory could not be read: {e}"))
+                })?
+                .join(path)
         } else {
+            path.to_path_buf()
+        };
+        if !candidate.is_dir() {
             return Err(super::Refusal(format!(
                 "{spec:?} is not an existing directory (only local directories are supported so far)"
-            )));
-        };
-        if !absolute.is_dir() {
-            return Err(super::Refusal(format!(
-                "{spec:?} is not a directory (only local directories are supported so far)"
             )));
         }
-        let canonical = absolute
+        let canonical = candidate
             .canonicalize()
             .map_err(|e| super::Refusal(format!("{spec:?} could not be resolved: {e}")))?;
         Ok(Source::Local {
-            spec: trimmed.to_string(),
+            spec: canonical.to_string_lossy().into_owned(),
             path: canonical,
         })
     }
@@ -73,7 +67,7 @@ impl Source {
         }
     }
 
-    /// The spec string the lock records.
+    /// The spec string the lock records — the canonicalised absolute path.
     pub fn spec(&self) -> &str {
         match self {
             Source::Local { spec, .. } => spec,
@@ -107,8 +101,8 @@ fn expand_home(spec: &str) -> String {
     spec.to_string()
 }
 
-/// A spec that names a relative path (`./x`, `../x`) rather than a
-/// shorthand to try from the current directory.
+/// A spec that names a cwd-relative path (`./x`, `../x`) rather than a
+/// bare shorthand to try from the current directory.
 fn looks_like_relative_path(spec: &str) -> bool {
     spec.starts_with("./") || spec.starts_with("../")
 }

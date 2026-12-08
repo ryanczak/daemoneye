@@ -270,15 +270,15 @@ fn the_lock_status_words_are_pinned() {
 fn a_failed_lock_write_leaves_no_temp_file() {
     let root = Root::new();
     let root_path = root.root();
-    // Make the final rename fail: `.lock.json` is a directory, so the
-    // rename of the temp file over it fails after the temp file was
-    // created.
+    // Call the atomic writer directly: `.lock.json` is a directory, so the
+    // final rename of the temp file over it fails after the temp file was
+    // created. Going through `lock_update` would fail on the read instead
+    // (EISDIR) and never reach the writer — the test would prove nothing.
     std::fs::create_dir_all(root_path.join(".lock.json")).expect("lock as dir");
+    let mut file = LockFile::new();
+    file.skills.insert("pdf".to_string(), entry("sha256:ab"));
 
-    let outcome = lock_update(&root_path, |file: &mut LockFile| {
-        file.skills.insert("pdf".to_string(), entry("sha256:ab"));
-        Ok::<(), super::lock::LockError>(())
-    });
+    let outcome = super::lock::write_atomically_for_tests(&root_path, &file);
     assert!(outcome.is_err(), "the write fails: {outcome:?}");
 
     assert!(

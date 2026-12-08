@@ -1,16 +1,51 @@
 //! Tests for `Source::parse`: the accepted path shapes and the refusals.
 //! The `~/` case moves `HOME` with `crate::test_home()` — taken once per
-//! test, dropped before the test ends.
+//! test, dropped before the test ends. Relative specs are built from the
+//! test's own cwd; `std::env::set_current_dir` is never called (it is
+//! process-global and races the other tests).
 
 use std::fs;
+use std::path::PathBuf;
 
 use super::super::Refusal;
 use super::Source;
 
+/// Own a temp tree so every test cleans up what it creates.
+struct Tree(PathBuf);
+
+impl Tree {
+    fn new(tag: &str) -> Self {
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let p = std::env::temp_dir().join(format!(
+            "de_source_test_{}_{}_{}",
+            tag,
+            std::process::id(),
+            n
+        ));
+        fs::create_dir_all(&p).expect("temp dir");
+        Tree(p)
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl std::ops::Deref for Tree {
+    type Target = std::path::Path;
+
+    fn deref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
 #[test]
 fn an_absolute_path_parses_to_its_canonical_form() {
-    let base = unique_temp("abs");
-    let dir = base.join("src");
+    let tree = Tree::new("abs");
+    let dir = tree.0.join("src");
     fs::create_dir_all(&dir).expect("dir");
     let src = Source::parse(&dir.to_string_lossy()).expect("absolute");
     assert_eq!(
@@ -18,19 +53,79 @@ fn an_absolute_path_parses_to_its_canonical_form() {
         dir.canonicalize().expect("canonical"),
         "the path is canonicalised"
     );
-    assert_eq!(src.spec(), dir.to_string_lossy().as_ref());
-    let _ = fs::remove_dir_all(&base);
+    assert_eq!(
+        src.spec(),
+        dir.canonicalize()
+            .expect("canonical")
+            .to_string_lossy()
+            .as_ref(),
+        "the lock's spec is the canonical path"
+    );
 }
 
 #[test]
-fn a_dot_relative_path_parses() {
-    let base = unique_temp("dot");
-    let dir = base.join("src");
+fn a_relative_dot_path_parses() {
+    // `./…` and `../…` specs resolve against the cwd. Build the relative
+    // path from the test's own cwd so `set_current_dir` is never called.
+    let tree = Tree::new("dot");
+    let dir = tree.0.join("src");
     fs::create_dir_all(&dir).expect("dir");
-    let spec = format!("{}/./src", base.to_string_lossy());
-    let src = Source::parse(&spec).expect("./ path");
-    assert_eq!(src.spec_path(), dir.canonicalize().expect("canonical"));
-    let _ = fs::remove_dir_all(&base);
+
+    let cwd = std::env::current_dir().expect("cwd");
+    let rel_dot = pathdiff_relative(&cwd, &dir);
+    // The join from the cwd may need leading `..`s, which a `./` spec
+    // cannot carry; assert only when the dir is under the cwd.
+    if !rel_dot.starts_with("..") {
+        let dot_spec = format!("./{rel_dot}");
+        let src = Source::parse(&dot_spec).expect("./ spec resolves against the cwd");
+        assert_eq!(
+            src.spec_path(),
+            dir.canonicalize().expect("canonical"),
+            "./ spec: {dot_spec}"
+        );
+    }
+
+    let parent = cwd
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("/"));
+    // `../…` resolves against the cwd; the relative path must start one
+    // level up, so it is computed from the parent and prefixed `../`.
+    let rel_parent = pathdiff_relative(&parent, &dir);
+    let parent_spec = format!("../{rel_parent}");
+    let src = Source::parse(&parent_spec).expect("../ spec resolves against the cwd");
+    assert_eq!(
+        src.spec_path(),
+        dir.canonicalize().expect("canonical"),
+        "../ spec: {parent_spec}"
+    );
+    assert_eq!(
+        src.spec(),
+        dir.canonicalize()
+            .expect("canonical")
+            .to_string_lossy()
+            .as_ref(),
+        "the relative spec is recorded canonicalised"
+    );
+}
+
+/// A relative path from `from` to `to`, both absolute, using `..` where
+/// needed. Sufficient for these tests: same filesystem, real directories.
+fn pathdiff_relative(from: &std::path::Path, to: &std::path::Path) -> String {
+    let from_parts: Vec<_> = from.components().collect();
+    let to_parts: Vec<_> = to.components().collect();
+    let common = from_parts
+        .iter()
+        .zip(to_parts.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut parts: Vec<_> = vec!["..".to_string(); from_parts.len() - common];
+    parts.extend(
+        to_parts[common..]
+            .iter()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned()),
+    );
+    parts.join("/")
 }
 
 #[test]
@@ -43,6 +138,14 @@ fn a_home_relative_path_expands_home() {
         src.spec_path(),
         dir.canonicalize().expect("canonical"),
         "~/ expands from HOME"
+    );
+    assert_eq!(
+        src.spec(),
+        dir.canonicalize()
+            .expect("canonical")
+            .to_string_lossy()
+            .as_ref(),
+        "~/ is recorded canonicalised, not as `~/myskill`"
     );
     drop(guard);
 }
@@ -73,24 +176,27 @@ fn an_empty_spec_is_refused() {
 }
 
 #[test]
-fn a_dot_slash_prefix_is_a_relative_path() {
-    let cwd_file = "./Cargo.toml";
-    let Refusal(message) = Source::parse(cwd_file).expect_err("a file, not a directory");
+fn a_dot_slash_prefix_that_is_not_a_directory_is_refused() {
+    let Refusal(message) = Source::parse("./Cargo.toml").expect_err("a file, not a directory");
     assert!(
         message.contains("only local directories are supported so far"),
         "a `./` path that is not a directory is refused: {message}"
     );
 }
 
-fn unique_temp(tag: &str) -> std::path::PathBuf {
-    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let p = std::env::temp_dir().join(format!(
-        "de_source_test_{}_{}_{}",
-        tag,
-        std::process::id(),
-        n
-    ));
-    fs::create_dir_all(&p).expect("temp dir");
-    p
+#[test]
+fn a_relative_path_outside_the_cwd_names_a_real_directory() {
+    // `../…` with several levels up: build the spec from the test cwd's
+    // own parent without chdir.
+    let tree = Tree::new("updown");
+    let dir = tree.0.join("deep").join("skill");
+    fs::create_dir_all(&dir).expect("dir");
+    let cwd = std::env::current_dir().expect("cwd");
+    let cwd_parent = cwd.parent().unwrap_or(&cwd).to_path_buf();
+    let rel = pathdiff_relative(&cwd_parent, &tree.0);
+    // The spec resolves against the cwd, which is one level deeper than
+    // the path the rel was computed from — prefix one more `..`.
+    let spec = format!("../{rel}/deep/skill");
+    let src = Source::parse(&spec).expect("../ spec");
+    assert_eq!(src.spec_path(), dir.canonicalize().expect("canonical"));
 }

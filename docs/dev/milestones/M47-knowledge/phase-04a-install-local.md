@@ -700,3 +700,42 @@ Real HOME: `find ~/.daemoneye -newer /tmp/de-m47-04a-marker` printed
 only the known pre-existing
 `var/log/sessions/resident-1.archive.jsonl`, written by
 `daemon::webhook::process::tests::inject_into_sessions_updates_resident_history`.
+
+### Update — 2026-12-08 12:25 (started, resume of the bounce)
+
+Re-executing against [bug-04a-1](bugs/bug-04a-1.md). Task list, from the
+bug's Definition of done, in fix order:
+
+1. `Source::parse` accepts `./`/`../` specs resolved against the cwd;
+   the lock's `spec` is the canonicalised absolute path for every spec
+   form (`source.rs`, new tests `a_relative_dot_path_parses`,
+   `the_lock_records_the_canonical_path`).
+2. Root-level skill offenders: `validate_inside_skill` handles
+   `rel_dir == ""` without building a `"/"` prefix that nothing matches
+   (`install.rs`, new test
+   `install_refuses_an_offender_inside_a_root_level_skill`).
+3. Rollback safety: `commit_install` rolls back only when *this*
+   install's rename put the directory in `skills/`; the in-lock re-check
+   refusal leaves `skills/` untouched (new test
+   `a_refused_concurrent_install_keeps_the_other_skill`).
+4. CLI: no `process::exit` while a `Prepared` is alive — the
+   off-terminal refusal drops the quarantine first (`skill.rs`).
+5. Test strength: `discover_honours_a_marketplace_json` gets a
+   marketplace whose entries differ from the walk (mutation must go
+   red); `a_failed_lock_write_leaves_no_temp_file` calls
+   `write_atomically` directly (the writer is private, so the test
+   lives in `lock_tests.rs`, per criterion 1).
+6. Temp hygiene: every test-created temp dir is removed by an owning
+   drop guard; `n1 - n0 == 0` after `cargo test --lib -- skills::`.
+7. The golden vector in `store_tests.rs` becomes a written-out
+   `sha256:…` literal.
+8. Nits: replace the `unsafe` `set_mtime` with `File::set_modified` on
+   the opened directory; drop the dead bindings in
+   `local_source_parses_paths_and_refuses_the_rest`; set `skills/`
+   0700 only when created; count `.git` toward the caps no longer (04b
+   dependency); pluralise `1 file`.
+9. Gates, mutation evidence (both red lines), scratch-HOME E2E
+   including `./src-skill`, `~/src-skill`, the root-level symlink, and
+   the off-terminal quarantine check; commit.
+
+The closed file list is unchanged; no file outside it is touched.

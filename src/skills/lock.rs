@@ -292,3 +292,11 @@ fn sync_dir(dir: &Path) {
         let _ = d.sync_all();
     }
 }
+
+#[cfg(test)]
+pub(crate) fn write_atomically_for_tests(
+    skills_dir: &Path,
+    file: &LockFile,
+) -> std::io::Result<()> {
+    write_atomically(skills_dir, file)
+}

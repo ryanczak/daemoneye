@@ -336,12 +336,21 @@ fn render_candidates(candidates: &[Candidate]) -> String {
 /// A recorded symlink, hard link or special file inside the selected
 /// skill's directory refuses the install; one elsewhere does not.
 /// `offenders` combines the fetch's and the discovery scan's lists, both
-/// relative to the quarantine root.
+/// relative to the quarantine root. A root-level skill (the source *is*
+/// the skill) has `rel_dir == ""`, so every offender is inside it.
 fn validate_inside_skill(selected: &Candidate, offenders: &[String]) -> Outcome<()> {
     let prefix = format!("{}/", selected.rel_dir);
     let inside: Vec<&String> = offenders
         .iter()
-        .filter(|rel| rel.as_str() == selected.rel_dir || rel.starts_with(&prefix))
+        .filter(|rel| {
+            if selected.rel_dir.is_empty() {
+                // The selected directory is the quarantine root: any
+                // offender anywhere in the fetched tree is inside it.
+                true
+            } else {
+                rel.as_str() == selected.rel_dir || rel.starts_with(&prefix)
+            }
+        })
         .collect();
     if inside.is_empty() {
         return Ok(());
@@ -416,8 +425,11 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<PlanFile>) {
 /// Commit a prepared install: rename the selected directory into
 /// `skills/<name>` and write the lock entry inside one `lock_update`. The
 /// `Prepared` is consumed; the quarantine goes with it. A lock write that
-/// fails after the rename moves the directory back out of `skills/`, so a
-/// skill is never installed without its lock entry.
+/// fails after *this* install's rename moves the directory back out of
+/// `skills/`, so a skill is never installed without its lock entry. A
+/// refusal from the in-lock re-check happens before the rename, so
+/// `skills/` is untouched — the rollback must not touch another install's
+/// directory that the re-check found there.
 pub fn commit_install(prepared: Prepared, skills_dir: &Path) -> Outcome<()> {
     let name = prepared.plan.name.clone();
     let spec = prepared.plan.source_spec.clone();
@@ -425,20 +437,26 @@ pub fn commit_install(prepared: Prepared, skills_dir: &Path) -> Outcome<()> {
     let to = skills_dir.join(&name);
     let quarantine_path = prepared.quarantine.path.clone();
 
+    let created = !skills_dir.symlink_metadata().is_ok();
     fs::create_dir_all(skills_dir).map_err(|e| {
         Refusal(format!(
             "{} could not be created: {e}",
             skills_dir.display()
         ))
     })?;
-    set_mode_0700(skills_dir);
+    if created {
+        set_mode_0700(skills_dir);
+    }
     check_name_free(skills_dir, &name)?;
 
     // The rename happens inside the lock closure, after the name is
     // re-checked there; the closure returns an error to roll it back.
+    // `renamed` is set only after this install's own rename lands, so a
+    // later failure rolls back only what this install put in `skills/`.
     let from_for_closure = from.clone();
     let to_for_closure = to.clone();
     let name_for_closure = name.clone();
+    let renamed = std::sync::atomic::AtomicBool::new(false);
     let result = lock_update(skills_dir, |file: &mut LockFile| -> Result<(), LockError> {
         if file.skills.contains_key(&name_for_closure) {
             return Err(LockError(format!(
@@ -452,6 +470,7 @@ pub fn commit_install(prepared: Prepared, skills_dir: &Path) -> Outcome<()> {
         }
         std::fs::rename(&from_for_closure, &to_for_closure)
             .map_err(|e| LockError(format!("the install rename failed: {e}")))?;
+        renamed.store(true, std::sync::atomic::Ordering::SeqCst);
         let content_hash = content_hash(&to_for_closure);
         let entry = LockEntry {
             source: Some(LockSource {
@@ -475,10 +494,10 @@ pub fn commit_install(prepared: Prepared, skills_dir: &Path) -> Outcome<()> {
             Ok(())
         }
         Err(e) => {
-            // The rename may have landed before a later step failed; move
-            // the directory back out of `skills/` so nothing is installed
-            // without its lock entry.
-            if to.symlink_metadata().is_ok() {
+            // Roll back only when this install's rename landed; a refusal
+            // from the re-check fired before it, and `skills/<name>` is
+            // then either absent or another install's directory.
+            if renamed.load(std::sync::atomic::Ordering::SeqCst) && to.symlink_metadata().is_ok() {
                 let rollback = quarantine_path.join(format!("rollback-{}", name));
                 let _ = std::fs::rename(&to, &rollback);
             }

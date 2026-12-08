@@ -16,14 +16,11 @@ use crate::skills::lock::LockFile;
 use crate::skills::lock::{LockSource, LockSourceKind, LockStatus, Origin, lock_update, read_lock};
 use crate::skills::store::scan;
 
-/// A unique temp pair: a skills dir and a quarantine root, both fresh.
-struct Roots {
-    skills: PathBuf,
-    quarantine: PathBuf,
-    _cleanup: Vec<PathBuf>,
-}
+/// A unique temp directory with an owning drop guard: every test cleans up
+/// what it creates.
+struct Temp(PathBuf);
 
-fn unique_temp(tag: &str) -> PathBuf {
+fn unique_temp(tag: &str) -> Temp {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let p = std::env::temp_dir().join(format!(
@@ -33,7 +30,28 @@ fn unique_temp(tag: &str) -> PathBuf {
         n
     ));
     fs::create_dir_all(&p).expect("temp dir");
-    p
+    Temp(p)
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl std::ops::Deref for Temp {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+/// A unique temp pair: a skills dir and a quarantine root, both fresh.
+struct Roots {
+    skills: PathBuf,
+    quarantine: PathBuf,
+    _base: Temp,
 }
 
 impl Roots {
@@ -46,15 +64,7 @@ impl Roots {
         Roots {
             skills,
             quarantine,
-            _cleanup: vec![base],
-        }
-    }
-}
-
-impl Drop for Roots {
-    fn drop(&mut self) {
-        for p in &self._cleanup {
-            let _ = fs::remove_dir_all(p);
+            _base: base,
         }
     }
 }
@@ -110,13 +120,14 @@ fn local_source_parses_paths_and_refuses_the_rest() {
     let src = Source::parse(&dir.to_string_lossy()).expect("absolute path");
     assert!(matches!(src, Source::Local { .. }));
     assert_eq!(src.kind(), LockSourceKind::Local);
-
-    // A `./`-relative path from the current directory.
-    let cwd = std::env::current_dir().expect("cwd");
-    let rel = "./Cargo.toml";
-    let _ = rel; // named for readability; the refusal case below covers it
-    let dot_dir = base.join("./skill-src");
-    let _ = dot_dir;
+    assert_eq!(
+        src.spec(),
+        dir.canonicalize()
+            .expect("canonical")
+            .to_string_lossy()
+            .as_ref(),
+        "an absolute spec is recorded canonicalised"
+    );
 
     // A path that names no directory is refused, with the local-only note.
     let missing = base.join("no-such-dir");
@@ -135,23 +146,13 @@ fn local_source_parses_paths_and_refuses_the_rest() {
         "git shorthand is refused with the local-only note: {err}"
     );
 
-    // `~/` expansion (moves HOME; taken once, released before other tests).
-    let guard = crate::test_home_guard();
-    let home = unique_temp("home");
-    let home_skill = home.join("homeskill");
-    fs::create_dir_all(&home_skill).expect("home skill");
-    // SAFETY-free variant is not available; test_home is the sanctioned seam.
-    drop(guard);
+    // `~/` expansion (moves HOME; taken once, released at the end).
     let (guard, tmp_home) = crate::test_home();
     let home_skill = tmp_home.path().join("homeskill");
     fs::create_dir_all(&home_skill).expect("home skill dir");
     let src = Source::parse("~/homeskill").expect("~/ path");
     assert_eq!(src.spec_path(), home_skill.canonicalize().expect("canon"));
     drop(guard);
-    let _ = home;
-
-    let _ = cwd;
-    let _ = fs::remove_dir_all(&base);
 }
 
 // fetch --------------------------------------------------------------------
@@ -209,6 +210,39 @@ fn install_local_copies_and_locks_the_skill() {
     let scanned = scan(&roots.skills);
     let entry = scanned.entry("pdf").expect("scanned");
     assert_eq!(entry.status, LockStatus::Tracked);
+}
+
+/// A `~/…` install's lock `spec` is the canonicalised absolute path, not
+/// the `~/` text: phase 04b's `update` re-reads the spec, so it must not
+/// depend on the `HOME` or cwd of whatever runs it.
+#[test]
+fn the_lock_records_the_canonical_path() {
+    let (guard, home) = crate::test_home();
+    let src_dir = home.path().join("myskill");
+    write_skill(&src_dir, "pdf", "");
+
+    let roots = Roots::new();
+    let prepared = match prepare_install("~/myskill", None, &roots.skills, &roots.quarantine) {
+        Ok(prepared) => prepared,
+        Err(e) => panic!("prepare: {e}"),
+    };
+    commit_install(prepared, &roots.skills).expect("commit");
+    let (lock, diagnostics) = read_lock(&roots.skills);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let entry = lock.skills.get("pdf").expect("lock entry");
+    let expected = src_dir.canonicalize().expect("canonical");
+    match &entry.source {
+        Some(LockSource {
+            kind: LockSourceKind::Local,
+            spec,
+        }) => assert_eq!(
+            spec,
+            expected.to_string_lossy().as_ref(),
+            "the lock's spec is the canonicalised absolute path"
+        ),
+        other => panic!("a local lock source: {other:?}"),
+    }
+    drop(guard);
 }
 
 #[test]
@@ -279,12 +313,57 @@ fn install_refuses_a_hard_linked_file() {
     let target = src.join("outside-file");
     fs::write(&target, "shared").expect("target");
     fs::hard_link(&target, dir.join("hard")).expect("hard link");
+    // The target stays so `hard` keeps `nlink == 2`.
 
     let message = install_refused(&roots, &src, NONE);
     assert!(
         message.contains("hard"),
         "the refusal names the hard-linked file: {message}"
     );
+}
+
+#[test]
+fn install_refuses_an_offender_inside_a_root_level_skill() {
+    // The source directory *is* the skill: `SKILL.md` sits at its root,
+    // its offenders are recorded relative to the quarantine root with no
+    // prefix, and the refusal must fire (the `rel_dir == ""` case).
+    let roots = Roots::new();
+    let src = unique_temp("src");
+    fs::write(
+        src.join("SKILL.md"),
+        "---\nname: symprobe\ndescription: A test skill.\n---\nbody\n",
+    )
+    .expect("SKILL.md");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/etc/hostname", src.join("link")).expect("symlink");
+
+    let message = install_refused(&roots, &src, NONE);
+    assert!(
+        message.contains("link"),
+        "the refusal names the symlink: {message}"
+    );
+    assert!(roots.skills.join("symprobe").symlink_metadata().is_err());
+
+    // The same shape with a hard-linked file.
+    let roots2 = Roots::new();
+    let src2 = unique_temp("src2");
+    fs::write(
+        src2.join("SKILL.md"),
+        "---\nname: hardprobe\ndescription: A test skill.\n---\nbody\n",
+    )
+    .expect("SKILL.md");
+    let target = std::env::temp_dir().join(format!("de_hard_target_{}", std::process::id()));
+    fs::write(&target, "shared").expect("target");
+    fs::hard_link(&target, src2.join("hard")).expect("hard link");
+    // The target stays: removing it would leave the remaining link with
+    // `nlink == 1` and the fetch would copy it as a regular file.
+
+    let message = install_refused(&roots2, &src2, NONE);
+    assert!(
+        message.contains("hard"),
+        "the refusal names the hard-linked file: {message}"
+    );
+    assert!(roots2.skills.join("hardprobe").symlink_metadata().is_err());
 }
 
 #[test]
@@ -385,8 +464,13 @@ fn discover_finds_skills_to_depth_four() {
 #[test]
 fn discover_honours_a_marketplace_json() {
     let src = unique_temp("src");
-    write_skill(&src.join("plugins").join("alpha"), "alpha", "");
-    write_skill(&src.join("plugins").join("beta"), "beta", "");
+    // write_skill(root, name) puts SKILL.md at root/name, so the skills
+    // live at plugins/alpha, plugins/beta and plugins/gamma.
+    write_skill(&src.join("plugins"), "alpha", "");
+    write_skill(&src.join("plugins"), "beta", "");
+    // A walk-only skill the marketplace does not name: it must not appear
+    // once the marketplace yields candidates.
+    write_skill(&src.join("plugins"), "gamma", "");
     // A marketplace entry that holds no SKILL.md: ignored.
     fs::create_dir_all(src.join("empty")).expect("empty dir");
     fs::create_dir_all(src.join(".claude-plugin")).expect("plugin dir");
@@ -400,11 +484,11 @@ fn discover_honours_a_marketplace_json() {
     let dirs: Vec<&str> = found.iter().map(|c| c.rel_dir.as_str()).collect();
     assert_eq!(
         dirs,
-        vec!["plugins/alpha/alpha", "plugins/beta/beta"],
-        "the marketplace entries are the candidates; abs, .., and empty are ignored: {dirs:?}"
+        vec!["plugins/alpha", "plugins/beta"],
+        "the marketplace entries are the candidates; gamma (walk-only), abs, .., and empty are absent: {dirs:?}"
     );
-    // The walk would also have found alpha and beta; with a marketplace
-    // that yields candidates, its entries are the authoritative set.
+    // The walk alone would have found gamma too; with a marketplace that
+    // yields candidates, its entries are the authoritative set.
 }
 
 #[test]
@@ -622,6 +706,84 @@ fn the_plan_reports_missing_requirements() {
     );
 }
 
+/// One thread holds `lock_update` while `commit_install` for the same name
+/// blocks on the `flock`; the holder then creates `skills/<name>` and
+/// inserts its entry. The blocked commit is refused by the in-lock
+/// re-check — before its own rename — so the winner's skill directory and
+/// lock entry both survive.
+#[test]
+fn a_refused_concurrent_install_keeps_the_other_skill() {
+    let base = unique_temp("concurrent");
+    let skills = base.join("skills");
+    fs::create_dir_all(&skills).expect("skills");
+    let quarantine = base.join("var").join("skills-quarantine");
+    fs::create_dir_all(&quarantine).expect("quarantine");
+    let src = base.join("src");
+    write_skill(&src, "pdf", "");
+
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
+    let skills_for_thread = skills.clone();
+    let holder = std::thread::spawn(move || {
+        crate::skills::lock::lock_update(&skills_for_thread, |file| {
+            let _ = locked_tx.send(());
+            // Hold the lock while the other install blocks on it, then
+            // commit the winner's directory and entry.
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let winner_src = skills_for_thread.parent().unwrap().join("winner-src");
+            fs::create_dir_all(&winner_src).expect("winner src");
+            fs::write(
+                winner_src.join("SKILL.md"),
+                "---\nname: pdf\ndescription: A test skill.\n---\nbody\n",
+            )
+            .expect("SKILL.md");
+            std::fs::rename(&winner_src, skills_for_thread.join("pdf")).expect("winner rename");
+            file.skills.insert(
+                "pdf".to_string(),
+                crate::skills::lock::LockEntry {
+                    source: None,
+                    commit: None,
+                    sha256: None,
+                    content_hash: "sha256:aa".to_string(),
+                    installed_at: "2026-01-01T00:00:00Z".to_string(),
+                    origin: crate::skills::lock::Origin::Authored,
+                    audit_warnings: Vec::new(),
+                },
+            );
+            Ok::<(), crate::skills::lock::LockError>(())
+        })
+        .expect("holder's update succeeds");
+    });
+    locked_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the holder takes the lock");
+
+    let prepared = match prepare_install(&src.to_string_lossy(), None, &skills, &quarantine) {
+        Ok(prepared) => prepared,
+        Err(e) => panic!("the loser's prepare succeeds: {e}"),
+    };
+    let result = commit_install(prepared, &skills);
+    assert!(result.is_err(), "the loser's commit is refused");
+    holder.join().expect("the holder finishes");
+
+    assert!(
+        skills.join("pdf").join("SKILL.md").is_file(),
+        "the winner's skill directory survives the loser's refusal"
+    );
+    let (lock, diagnostics) = read_lock(&skills);
+    assert!(
+        diagnostics.is_empty(),
+        "the lock reads clean: {diagnostics:?}"
+    );
+    assert!(
+        lock.skills.contains_key("pdf"),
+        "the winner's lock entry survives"
+    );
+    assert!(
+        fs::read_dir(&quarantine).expect("quarantine").count() == 0,
+        "the loser's quarantine is gone"
+    );
+}
+
 // remove -------------------------------------------------------------------
 
 #[test]
@@ -750,7 +912,7 @@ fn the_quarantine_directory_removes_itself_on_drop() {
     assert_eq!(mode & 0o777, 0o700, "the quarantine dir is 0700: {mode:o}");
     drop(q);
     assert!(!path.exists(), "the quarantine dir is removed on drop");
-    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&*root);
 }
 
 #[test]
@@ -767,32 +929,12 @@ fn a_stale_quarantine_subdirectory_is_swept() {
     let _q = QuarantineDir::take(&root).expect("take");
     assert!(!stale.exists(), "the stale subdir was swept");
     assert!(fresh.exists(), "the fresh subdir survived");
-    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&*root);
 }
 
 fn set_mtime(path: &Path, time: std::time::SystemTime) {
-    // `File::set_modified` sets the *file's* mtime; the sweep reads the
-    // directory's own mtime, so set it with `utimensat`.
-    let secs = time
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("a time after the epoch")
-        .as_secs() as libc::time_t;
-    let times = [
-        libc::timespec {
-            tv_sec: 0,
-            tv_nsec: libc::UTIME_OMIT,
-        },
-        libc::timespec {
-            tv_sec: secs,
-            tv_nsec: 0,
-        },
-    ];
-    let c_path =
-        std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).expect("path without NUL");
-    // SAFETY: `c_path` is a valid NUL-terminated string and `times` a valid
-    // two-element array for `utimensat` on an existing directory.
-    let rc = unsafe { libc::utimensat(libc::AT_FDCWD, c_path.as_ptr(), times.as_ptr(), 0) };
-    assert_eq!(rc, 0, "utimensat set the directory mtime");
+    let f = fs::File::open(path).expect("open the directory");
+    f.set_modified(time).expect("set the directory's mtime");
 }
 
 #[test]
@@ -813,5 +955,5 @@ fn the_pipeline_creates_the_skills_dir_with_mode_0700_when_absent() {
         .permissions()
         .mode();
     assert_eq!(mode & 0o777, 0o700, "skills/ is 0700: {mode:o}");
-    let _ = fs::remove_dir_all(&base);
+    let _ = fs::remove_dir_all(&*base);
 }
