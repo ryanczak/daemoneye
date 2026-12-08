@@ -45,6 +45,7 @@ const LAYERS: &[(&str, usize, &[&str])] = &[
             "shell",
             "mcp",
             "manifest",
+            "skills",
             "sys_context",
         ],
     ),
@@ -53,7 +54,7 @@ const LAYERS: &[(&str, usize, &[&str])] = &[
 ];
 
 /// The knowledge unit (D4): edges among these are never violations.
-const KNOWLEDGE_UNIT: &[&str] = &["memory", "runbook", "scripts"];
+const KNOWLEDGE_UNIT: &[&str] = &["memory", "runbook", "scripts", "skills"];
 
 /// Root files that are `#[path]` children of `src/ipc.rs`.
 const PATH_CHILDREN: &[(&str, &str)] = &[

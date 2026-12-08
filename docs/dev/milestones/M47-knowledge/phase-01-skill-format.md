@@ -1,7 +1,7 @@
 # Phase 01 — skill-format: parse and validate `SKILL.md`, read the harness extensions, check readiness
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-07
 **Depends on:** none (the design, `docs/design/m47-skills.md`, approved 2026-12-07)
 **Estimated diff:** about +750 / −25 lines (most of it tests)
@@ -319,3 +319,35 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-08 01:29 (progress)
+
+Work has begun. Task breakdown for this phase, per Spec item 1:
+
+1. **Parse** — `src/skills/parse.rs` (+ `parse_tests.rs`): fence/BOM/CRLF
+   handling, the 64 KiB cap, the `serde-saphyr` → `serde_json::Value` parse
+   with the unquoted-`:` retry, the `Load`/`Install` strictness split for
+   that retry, and the body capture.
+2. **Validate** — `src/skills/validate.rs` (+ `validate_tests.rs`): the
+   standard rules of design § 2.1 — `description` skip/violation, the `name`
+   rules (charset, length, edges, `--`, directory match), `compatibility`,
+   the not-a-string warnings for `license`/`version`/`homepage`/
+   `when_to_use`, unknown keys silent.
+3. **Harness readout** — `src/skills/readout.rs` (+ `readout_tests.rs`):
+   the `Skill` struct fields from design § 2.3 — text fields,
+   `model_invocable`/`user_invocable`, `argument_hint`, `tags`, the sorted
+   `ignored` list, `requirements` (OS, bins, anyBins, env, primaryEnv,
+   `required_environment_variables`), the legacy `clawdbot`/`clawdis` names,
+   and `metadata` as a JSON string.
+4. **Readiness** — `src/skills/readiness.rs` (+ tests): the missing-items
+   check against an injected probe; the host probe in the same file reading
+   `PATH`, the environment and `std::env::consts::OS`; doctor's `on_path`
+   moves to `src/util.rs`.
+5. **Wiring** — `Cargo.toml` (serde-saphyr), `src/lib.rs`
+   (`pub mod skills;`), `tests/layering.rs` (domain layer +
+   `KNOWLEDGE_UNIT`).
+6. **Gates and evidence** — the four gates, acceptance criteria 1–7, and
+   the mechanical evidence of criterion 8.
+
+File layout follows `src/memory/index/`: concern files with sibling
+`*_tests.rs` files, all under the closed file list.

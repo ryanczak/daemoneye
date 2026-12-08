@@ -468,7 +468,7 @@ fn mcp_check(inputs: &DoctorInputs) -> Check {
             crate::config::McpTransport::Stdio => {
                 if let Some(command) = &s.command
                     && !command.starts_with('/')
-                    && !on_path(command)
+                    && !crate::util::on_path(command)
                 {
                     warns.push(format!(
                         "{name}: command {command:?} is not on PATH — the daemon will \
@@ -508,28 +508,6 @@ fn mcp_check(inputs: &DoctorInputs) -> Check {
              (config keys can also be set with `daemoneye config set`)",
         )
     }
-}
-
-/// True when `command` resolves on `PATH` (or is executable as given).
-fn on_path(command: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-
-    let path = match std::env::var_os("PATH") {
-        Some(p) => p,
-        None => return false,
-    };
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(command))
-        .any(|candidate| {
-            #[cfg(unix)]
-            let executable = candidate
-                .metadata()
-                .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-                .unwrap_or(false);
-            #[cfg(not(unix))]
-            let executable = candidate.is_file();
-            executable
-        })
 }
 
 fn tmux_check(inputs: &DoctorInputs) -> Check {

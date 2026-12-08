@@ -286,3 +286,26 @@ pub(crate) fn json_to_readable(line: &str) -> String {
     }
     line.to_string()
 }
+
+/// True when `command` resolves on `PATH` (or is executable as given).
+/// Shared by doctor's readiness checks and the skills readiness probe.
+pub fn on_path(command: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = match std::env::var_os("PATH") {
+        Some(p) => p,
+        None => return false,
+    };
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(command))
+        .any(|candidate| {
+            #[cfg(unix)]
+            let executable = candidate
+                .metadata()
+                .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                .unwrap_or(false);
+            #[cfg(not(unix))]
+            let executable = candidate.is_file();
+            executable
+        })
+}
