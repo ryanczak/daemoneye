@@ -62,7 +62,8 @@ new capabilities or enhance existing capabilities."
 | 02 | skill-store ([phase-02-skill-store.md](phase-02-skill-store.md)) — `skills_dir()`, the scan, `.lock.json`, content hash, `daemoneye skill list / info / check` (read-only), the layering unit | done |
 | 03a | activate-skill ([phase-03a-activate-skill.md](phase-03a-activate-skill.md)) — `[skills] enabled`, the `activate_skill` core tool: substitutions, `!` neutralised, resources, refusals, already-active | done |
 | 03b | catalog ([phase-03b-catalog.md](phase-03b-catalog.md)) — the `## Available Skills` block within `[skills] catalog_bytes`; active skills kept across compaction and restart | done |
-| 04 | install-local-git — the install pipeline (quarantine, discover, validate, plan, commit), local and git sources; `daemoneye skill install / update / remove` | todo |
+| 04a | install-local ([phase-04a-install-local.md](phase-04a-install-local.md)) — the pipeline (quarantine, discover, validate, plan, commit), the local source, `daemoneye skill install / remove`; phase 02's lock carry-forwards | todo |
+| 04b | install-git — the git source (shallow clone, hooks off, pinned commit, subpath), `daemoneye skill update` | todo |
 | 05 | install-archive — archive and `SKILL.md` URL sources, extraction hardening | todo |
 | 06 | audit — the rules, `dangerous` refuses, findings in the plan and in `skill check` | todo |
 | 07 | skills-tools — the `skills` group: `list_skills`, `install_skill`, `update_skill`, `remove_skill`, always-asked panel | todo |

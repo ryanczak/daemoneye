@@ -14,12 +14,20 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted. M47 phase 03b, catalog
-([`phase-03b-catalog.md`](milestones/M47-knowledge/phase-03b-catalog.md)),
-is done (2026-12-08, approved_first_try). Next: `/rexymcp:architect next`,
-which drafts phase 04 (install-local-git).
+**Active phase:** M47 phase 04a, install-local
+([`phase-04a-install-local.md`](milestones/M47-knowledge/phase-04a-install-local.md)),
+drafted 2026-12-08: the install pipeline and the local source,
+`daemoneye skill install / remove`. Phase 04 was split: 04b is the git
+source and `skill update`.
+Next: `/rexymcp:dispatch 04a`.
 
 M47 history:
+- 03b catalog — done 2026-12-08 (approved first try). The
+  `## Available Skills` block within `[skills] catalog_bytes`; active
+  skills named and cleared at compaction, never elided, kept in
+  `SessionMeta`. Carried to phase 07: the cap search is not monotonic
+  (can drop a skill that would fit); the background snapshot renders
+  the catalog under the `SessionStore` lock.
 - 03a activate-skill — done 2026-12-08 (escalated: bug-03a-1, the
   session id swallowing the arguments, an indented `!` fence never
   closing, and `active_skills` keyed by the requested name, taken over).
