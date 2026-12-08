@@ -1,8 +1,11 @@
-//! The M47 skills module: one `SKILL.md` file's text becomes a [`Skill`]
-//! plus a list of diagnostics. Pure — nothing here reads the filesystem.
+//! The skills module: concerns and their test files.
 
+pub mod load;
 pub mod parse;
 pub mod readiness;
+pub mod readout;
 pub mod validate;
 
+pub use load::parse_skill;
 pub use parse::Strictness;
+pub use readout::Skill;

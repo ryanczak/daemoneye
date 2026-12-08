@@ -77,6 +77,17 @@ pub fn check_name(name: &str, dir: &str, file: &str, strictness: Strictness) -> 
     out
 }
 
+/// A missing `name`: the skill takes the directory name, and it is a
+/// violation (a `Warning` at `Load`, an `Error` at `Install`).
+pub fn violation_missing_name(file: &str, strictness: Strictness) -> Diagnostic {
+    violation(
+        strictness,
+        KeyPath::new().key("name"),
+        file,
+        "name is missing; the directory name is used".to_string(),
+    )
+}
+
 /// Over 1024 characters is a violation of the standard's `description` cap.
 pub fn check_description_len(
     description: &str,
@@ -141,3 +152,7 @@ fn kind_name(value: &Value) -> &'static str {
         Value::Object(_) => "a mapping",
     }
 }
+
+#[cfg(test)]
+#[path = "validate_tests.rs"]
+mod tests;

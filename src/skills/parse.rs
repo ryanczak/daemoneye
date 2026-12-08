@@ -27,6 +27,7 @@ pub struct Split<'a> {
 
 /// The reason a `SKILL.md` could not be read at all (an `Error` with no
 /// skill, at both strictnesses).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitError {
     NoFrontmatter,
     TooLarge,
@@ -38,46 +39,71 @@ pub enum SplitError {
 /// a [`SplitError::TooLarge`] and is never handed to the YAML parser.
 pub fn split(text: &str) -> Result<Split<'_>, SplitError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut lines = text.split_inclusive('\n');
-    let opener = lines.next().unwrap_or("").trim_end_matches(['\r', '\n']);
+    let Some((opener, after_opener)) = split_after_first_line(text) else {
+        return Err(SplitError::NoFrontmatter);
+    };
     if opener != "---" {
         return Err(SplitError::NoFrontmatter);
     }
-    let after_opener = &text[opener.len() + 1..];
-    let mut offset = 0usize;
+    let mut consumed = 0usize;
+    let mut fence_len = 0usize;
     let mut closed = false;
     for line in after_opener.split_inclusive('\n') {
         let bare = line.trim_end_matches(['\r', '\n']);
+        consumed += line.len();
         if bare == "---" {
-            offset += line.len();
+            fence_len = line.len();
             closed = true;
             break;
         }
-        offset += line.len();
     }
     if !closed {
         return Err(SplitError::NoFrontmatter);
     }
-    let frontmatter = &after_opener[..offset - 3 - 1];
+    // `fence_len` is the closing fence line in full (`---`, `---\r\n` or
+    // `---\n`); the frontmatter is everything before it.
+    let frontmatter = &after_opener[..consumed - fence_len];
+    let frontmatter = frontmatter.strip_suffix('\n').unwrap_or(frontmatter);
+    let frontmatter = frontmatter.strip_suffix('\r').unwrap_or(frontmatter);
     if frontmatter.len() > MAX_FRONTMATTER_BYTES {
         return Err(SplitError::TooLarge);
     }
     Ok(Split {
         frontmatter,
-        body: &after_opener[offset..],
+        body: &after_opener[consumed..],
     })
+}
+
+/// The first line of `text` without its terminator, and the rest.
+fn split_after_first_line(text: &str) -> Option<(&str, &str)> {
+    let end = text.find('\n').map(|i| i + 1).unwrap_or(text.len());
+    if text.is_empty() {
+        return None;
+    }
+    let first = &text[..end];
+    let rest = &text[end..];
+    let bare = first.trim_end_matches(['\r', '\n']);
+    if rest.is_empty() && first == bare {
+        // A final line with no newline at all: there is no next line.
+        return None;
+    }
+    Some((bare, rest))
 }
 
 /// Parse the frontmatter YAML into a `serde_json::Value`. On failure, retry
 /// once with each top-level `key: value` line whose unquoted value contains
 /// `": "` wrapped in double quotes (escaping `\` and `"`).
-pub fn parse_yaml(frontmatter: &str) -> Result<Value, String> {
-    parse_once(frontmatter).or_else(|first| {
-        let repaired = quote_ambiguous_values(frontmatter);
-        parse_once(&repaired).map_err(|second| {
-            format!("first error: {first}; after quoting ambiguous values: {second}")
+pub fn parse_yaml(frontmatter: &str) -> Result<(Value, bool), String> {
+    parse_once(frontmatter)
+        .map(|value| (value, false))
+        .or_else(|first| {
+            let repaired = quote_ambiguous_values(frontmatter);
+            parse_once(&repaired)
+                .map(|value| (value, true))
+                .map_err(|second| {
+                    format!("first error: {first}; after quoting ambiguous values: {second}")
+                })
         })
-    })
 }
 
 fn parse_once(text: &str) -> Result<Value, String> {
@@ -117,3 +143,7 @@ fn maybe_quote(line: &str) -> String {
     let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
     format!("{key}: \"{escaped}\"")
 }
+
+#[cfg(test)]
+#[path = "parse_tests.rs"]
+mod tests;
