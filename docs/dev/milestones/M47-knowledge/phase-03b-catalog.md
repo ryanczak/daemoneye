@@ -1,7 +1,7 @@
 # Phase 03b — catalog: the `## Available Skills` block, and active skills kept across compaction and restart
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-08
 **Depends on:** phase 03a (done)
 **Estimated diff:** about +600 / −10 lines (about half of it tests)
@@ -359,3 +359,145 @@ row (checked above, on the checked-in file); `catalog_leaves_out_model_disabled_
 and `first_turn_prompt_carries_the_skill_catalog` exercise the real
 `catalog_block` → `store::scan(skills_dir())` pipeline against real `SKILL.md`
 files under a temp HOME, not a fake.
+
+### Update — 2026-12-08 09:31 (complete, server-authored)
+
+**Summary:** Implemented phase 03b in full: a pure `src/skills/catalog.rs` renderer (header, one line per valid model-invocable skill in scan order, `When to use:` and `(needs: …)` appends, whitespace collapse, the four-step byte budget — shorten descriptions to a common cap ≥ 60 chars with `…`, then drop from the end with `(+N more not listed)`), wired into `build_first_turn_prompt_in` after the manifest, into `compact_with_epochs` (new `skills_block` parameter; emergency/background callers render the block and clear `active_skills` — background only inside the staleness-checked swap), into `elide_old_tool_results` (activate_skill results exempt in both modes), and into `SessionMeta.active_skills` persistence with `from_disk` restore. `[skills] catalog_bytes` (default 4 KiB, live-reload) added and the config reference regenerated. All acceptance-criteria tests exist and pass; the four gates are clean, the mutation check on `catalog_never_exceeds_the_budget` was run red then reverted, and the real-HOME marker check printed nothing. Status left at `in-progress` per the contract.
+
+**Notes for review:**
+- `render_block` returns the empty string when the entry list is empty (header only when entries exist) — this matches `format_available_agents`' "empty when nothing to list" analogue.
+- `catalog_leaves_out_model_disabled_and_invalid_skills` and `compaction_block_names_the_active_skills` are scan-backed under a temp HOME rather than pure, so the filter is pinned end-to-end; the budget tests stay HOME-free via the pure `render_block` seam.
+- The budget's step-2 cap search is a binary search over character caps bounded by the longest description; step 3 starts dropping at `extra = 1` (a block of only the overflow line) before returning empty at step 4.
+- `compact_with_epochs`' empty-block path is byte-identical to the pre-catalog shape (pinned by `compaction_slot0_carries_the_skills_block`); ghost callers pass `""`.
+- `assets/prompts/sre.toml` got one sentence in the `activate_skill` paragraph, as authorized; no files outside the closed list were touched.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.18.1 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.00s
+
+
+LINT
+    Checking daemoneye v2.18.1 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 18.20s
+
+
+TEST
+ a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.24s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.18.1 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.83s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-a9269f52b02217f5)
+kill: (1670355): No such process
+kill: (-1671038): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-1bb8aa10414576e6)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-f8d1441a5f6daebf)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-79226bee93d2e084)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f5869de5a946ecd7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-8d049e53f942d374)
+     Running tests/integration.rs (target/debug/deps/integration-362a0e2b64e0c47c)
+     Running tests/isolation.rs (target/debug/deps/isolation-fd922fdf1580db38)
+     Running tests/layering.rs (target/debug/deps/layering-aab4b56bd8b8bae9)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-542382a3c927d66a)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-da122d7558deb7aa)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-bea3da642f473763)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-9c9765125cba6e6e)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-7c71708987e1aaa7)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-425eb6c19bee78ce)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `assets/memory/knowledge/config-reference.md` — +3 -2
+- `assets/prompts/sre.toml` — +3 -1
+- `docs/dev/milestones/M47-knowledge/README.md` — +1 -1
+- `docs/dev/milestones/M47-knowledge/phase-03b-catalog.md` — +79 -1
+- `src/config/skills.rs` — +14 -2
+- `src/daemon/context/background.rs` — +90 -0
+- `src/daemon/context/epochs.rs` — +66 -4
+- `src/daemon/context/ghost_ws.rs` — +1 -0
+- `src/daemon/digest.rs` — +34 -0
+- `src/daemon/prompt.rs` — +40 -0
+- `src/daemon/server/ask_helpers.rs` — +28 -0
+- `src/daemon/server/chat_presence.rs` — +1 -0
+- `src/daemon/session.rs` — +6 -0
+- `src/daemon/session_tests.rs` — +54 -0
+- `src/daemon/stream/conversation_helpers.rs` — +5 -0
+- `src/skills/catalog.rs` — +202 -0
+- `src/skills/catalog_tests.rs` — +237 -0
+- `src/skills/mod.rs` — +5 -0
+
+**Commit:** 43ec0b0a3c261c8d8fbfb711cad5622bb38da057
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
