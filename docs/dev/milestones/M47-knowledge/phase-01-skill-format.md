@@ -1,7 +1,7 @@
 # Phase 01 — skill-format: parse and validate `SKILL.md`, read the harness extensions, check readiness
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** review
+**Status:** in-progress (bounced 2026-12-07: [bug-01-1](bugs/bug-01-1.md))
 **Drafted:** 2026-12-07
 **Depends on:** none (the design, `docs/design/m47-skills.md`, approved 2026-12-07)
 **Estimated diff:** about +750 / −25 lines (most of it tests)
@@ -10,6 +10,9 @@
 ## Status history
 
 - 2026-12-07 — drafted (todo).
+- 2026-12-07 — todo → in-progress (executor started; task breakdown in the Update Log).
+- 2026-12-07 — in-progress → review (executor complete, `9400aa55`).
+- 2026-12-07 — review → in-progress (bounced: [bug-01-1](bugs/bug-01-1.md): no `Skill`, no parse entry point, no readout, no tests (`skills::` runs 0), `split` panics on `---` and `---\n---` and keeps a `-` with a CRLF closing fence, evidence not pasted).
 
 ## Goal
 
@@ -236,8 +239,11 @@ other file.
 
 ## Acceptance criteria
 
-1. `cargo test --lib -- skills::` passes, and includes tests with these
-   names (the module path is yours):
+1. `cargo test --lib -- skills::` passes with **at least 23 passed** in
+   its `test result:` line (on `9400aa55` it reports `0 passed`), and
+   includes tests with these names (the module path is yours). This loop
+   prints nothing (on `9400aa55` it prints all 23):
+   `for t in parses_the_standard_fields folded_description_is_read_and_trimmed nested_hermes_metadata_loads inline_openclaw_metadata_loads clawdbot_metadata_is_read_when_openclaw_is_absent metadata_as_a_json_string_is_read claude_code_fields_are_listed_as_ignored unknown_keys_are_not_diagnostics unquoted_colon_loads_on_retry_with_a_warning missing_description_is_skipped unparseable_frontmatter_is_skipped missing_frontmatter_is_skipped oversized_frontmatter_is_skipped crlf_and_bom_are_accepted name_rules_flag_every_bad_name a_good_name_passes missing_name_takes_the_directory_name long_description_and_compatibility_are_violations readiness_reports_missing_os_bins_and_env any_bins_is_satisfied_by_one nothing_required_is_ready a_bare_fence_is_skipped_not_a_panic crlf_closing_fence_is_not_in_the_frontmatter; do grep -rqE "fn $t\b" src/skills || echo "missing: $t"; done`
    - `parses_the_standard_fields` (the anthropics `pdf` frontmatter)
    - `folded_description_is_read_and_trimmed`
    - `nested_hermes_metadata_loads` (tags, the ignored `metadata.hermes.*`
@@ -265,6 +271,16 @@ other file.
    - `readiness_reports_missing_os_bins_and_env`
    - `any_bins_is_satisfied_by_one`
    - `nothing_required_is_ready`
+   - `a_bare_fence_is_skipped_not_a_panic` (bug-01-1: the texts `---`
+     and `---\n---` each give an `Error` and no skill; today `split`
+     panics on both)
+   - `crlf_closing_fence_is_not_in_the_frontmatter` (bug-01-1: CRLF
+     text gives the same `name` and `description` as its LF copy, and
+     the split frontmatter does not end in `-`; today it ends in `\r\n-`)
+1a. `grep -rnE 'pub struct Skill\b' src/skills` prints one line (on
+   `9400aa55` it prints nothing). The parse entry point of Required
+   behaviour 2 returns it with the diagnostics, and Required behaviour 4's
+   readout fields are on it.
 2. **Preservation:** `cargo test --test layering` and `cargo test --test hygiene` pass.
 3. **Preservation:** `cargo test --lib -- doctor` passes.
 4. `grep -n 'serde-saphyr' Cargo.toml` prints one line, and
