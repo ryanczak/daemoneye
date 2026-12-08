@@ -1,7 +1,7 @@
 # Phase 03a — activate-skill: the `[skills]` section and the `activate_skill` core tool
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-07
 **Depends on:** phase 02 (done)
 **Estimated diff:** about +900 / −10 lines (about half of it tests)
@@ -406,3 +406,151 @@ line — it pins real behaviour.
 - The `arguments` frontmatter reads a YAML list or one space-separated
   string (design § 2.3); any other shape is an empty list, asserted by
   `arguments_frontmatter_reads_a_list_or_a_string`.
+
+### Update — 2026-12-08 07:57 (complete, server-authored)
+
+**Summary:** Phase 03a is implemented, verified and committed (`feat(skills): activate_skill…` + the evidence `docs:` commit). Required behaviours 1–4 are all in: the `[skills]` section (`SkillsConfig.enabled`, default true, live-reload, on `Config`, reference regenerated and blessed); `Skill.arguments` read from frontmatter (list or space-separated string, other shapes empty); the pure substitution core `src/skills/activate.rs` — `$ARGUMENTS`, `$ARGUMENTS[N]`, `$N`, named arguments from a shell-style quoted split, out-of-range indexes and escaped placeholders literal, missing named args empty, unconsumed arguments appended as `ARGUMENTS: …`, `${CLAUDE_SKILL_DIR}`/`{baseDir}`/`${CLAUDE_SESSION_ID}` filled, one pass (substituted text never re-scanned), and every inline `` !`cmd` `` / ```` ```! ```` block replaced by `[not run: …]` with the run-it-yourself flag, a `!` after a character left alone; and the `activate_skill` core tool — full tool-checklist wiring (`CallKind::ActivateSkill`, args, wire, summary, defs, dispatch, route, new `dispatch_skills.rs`), masked ordered result with resources (no dot entries/`SKILL.md`/symlinks, 200-line cap), all five refusals with no side effect, and the in-memory `SessionEntry.active_skills` already-active note (no `SessionMeta` change). All four gates pass; full `cargo test` is green (3908 lib + all integration binaries), `doc_truth` passes with `activate_skill` present in CLAUDE.md, README.md and sre.toml, both name-loop greps print nothing, and the dependency/allowlist and real-HOME preservation checks are clean.
+
+**Notes for review**
+
+- Mutation check performed on the `${CLAUDE_SKILL_DIR}` line: the production change turned `skill_dir_placeholders_are_the_absolute_directory` red (output pasted in the Update Log), then reverted green.
+- Environment note: an early full `cargo test` hit `Disk quota exceeded` from ~2,330 leftover `daemoneye-integ-*` temp dirs in the user-quota'd tmpfs `/tmp`; after removing them every gate ran clean. No repo change — but this can recur when `/tmp` fills.
+- Adaptations made within spec: the disabled-skill test drives the real config file (`[skills] enabled = false` written to the temp HOME) since no config-handle test seam exists; tool-count test fixtures in `dispatch_tests.rs` were bumped 53→54/31→32/Read 24→25 as the checklist's "existing test files whose counts must learn the new variant" allows.
+- `entry.active_skills` is keyed by the requested (directory) name and inserted only after a successful activation, exactly per spec; persisting it is phase 03b.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Checking daemoneye v2.18.1 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 17.89s
+
+
+TEST
+ a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.18s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.18.1 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-a9269f52b02217f5)
+kill: (1524582): No such process
+kill: (-1525321): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-1bb8aa10414576e6)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-f8d1441a5f6daebf)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-79226bee93d2e084)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f5869de5a946ecd7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-8d049e53f942d374)
+     Running tests/integration.rs (target/debug/deps/integration-362a0e2b64e0c47c)
+     Running tests/isolation.rs (target/debug/deps/isolation-fd922fdf1580db38)
+     Running tests/layering.rs (target/debug/deps/layering-aab4b56bd8b8bae9)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-542382a3c927d66a)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-da122d7558deb7aa)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-bea3da642f473763)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-9c9765125cba6e6e)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-7c71708987e1aaa7)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-425eb6c19bee78ce)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +2 -1
+- `README.md` — +2 -1
+- `assets/memory/knowledge/config-reference.md` — +10 -0
+- `assets/prompts/sre.toml` — +15 -0
+- `docs/dev/milestones/M47-knowledge/README.md` — +1 -1
+- `docs/dev/milestones/M47-knowledge/phase-03a-activate-skill.md` — +146 -1
+- `src/ai/tools/args.rs` — +27 -0
+- `src/ai/tools/defs.rs` — +31 -0
+- `src/ai/tools/dispatch.rs` — +1 -0
+- `src/ai/tools/dispatch_tests.rs` — +8 -7
+- `src/ai/types/pending.rs` — +7 -0
+- `src/ai/types/pending_summary.rs` — +7 -0
+- `src/ai/types/pending_wire.rs` — +4 -0
+- `src/config/mod.rs` — +2 -0
+- `src/config/skills.rs` — +27 -0
+- `src/config/types.rs` — +5 -0
+- `src/daemon/executor/dispatch_skills.rs` — +230 -0
+- `src/daemon/executor/dispatch_skills_tests.rs` — +171 -0
+- `src/daemon/executor/mod.rs` — +1 -0
+- `src/daemon/executor/route.rs` — +12 -0
+- `src/daemon/session.rs` — +5 -0
+- `src/skills/activate.rs` — +256 -0
+- `src/skills/activate_tests.rs` — +181 -0
+- `src/skills/mod.rs` — +5 -0
+- `src/skills/readout.rs` — +19 -0
+
+**Commit:** ed8a70c89528e6ca255bb53942d672cc7602da6f
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
