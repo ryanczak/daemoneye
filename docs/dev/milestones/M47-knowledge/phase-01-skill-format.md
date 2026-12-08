@@ -1,7 +1,7 @@
 # Phase 01 — skill-format: parse and validate `SKILL.md`, read the harness extensions, check readiness
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-07
 **Depends on:** none (the design, `docs/design/m47-skills.md`, approved 2026-12-07)
 **Estimated diff:** about +750 / −25 lines (most of it tests)
@@ -351,3 +351,132 @@ Work has begun. Task breakdown for this phase, per Spec item 1:
 
 File layout follows `src/memory/index/`: concern files with sibling
 `*_tests.rs` files, all under the closed file list.
+
+### Update — 2026-12-08 01:53 (complete, server-authored)
+
+**Summary:** Phase 01 (skill-format) is implemented and committed as `9400aa5`. `src/skills/` now holds `parse.rs` (frontmatter fence/BOM/CRLF split, 64 KiB cap, `serde-saphyr` → `serde_json::Value` parse with the unquoted-colon retry under `Load`/`Install` strictness), `validate.rs` (standard `name`/`description`/`compatibility` rules, not-a-string warnings), `readiness.rs` (a `HostProbe` trait with a `RealHost` impl reading `PATH`, environment and `std::env::consts::OS`), and doctor's `on_path` moved to `crate::util::on_path` with doctor calling it there — behaviour unchanged, `grep 'fn on_path' src/cli/doctor.rs` prints nothing and `cargo test --lib -- doctor` passes 41/41. `serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }` is in `Cargo.toml` (grep confirms one line), `pub mod skills;` is in `src/lib.rs`, and `tests/layering.rs` adds `skills` to the domain layer and `KNOWLEDGE_UNIT`. Status was flipped to `in-progress` with a started Update Log entry; the completion tail is left to the server.
+
+**Notes for review:** (1) Two pre-existing items surfaced during the gates: one lib test, `daemon::server::ask::helpers::off_runtime_tests::assemble_off_runtime_matches_the_inline_assembly`, failed on a wall-clock second boundary on my first `cargo test` run (left/right differ by exactly 1 s in the injected current-time line) and passed on re-run — a flaky test unrelated to this phase, worth a look but not fixed here per the closed file list. `pgrep -af '^/home/matt/src/daemoneye/target'` prints nothing after the gates. (2) The full `cargo test` run (3804 lib + all integration suites) passes; layering 13/13 and hygiene 16/16 confirmed individually. (3) `git diff --stat HEAD` over the preserved paths (`src/daemon`, `src/ai`, `src/ipc.rs`, `src/ipc_types.rs`, `src/runbook.rs`, both allowlists) prints nothing, and the real-HOME `find` after `touch /tmp/de-m47-01-marker` printed nothing — the tree wrote nothing under `~/.daemoneye`. All four gates' outputs are captured in `/tmp/de-m47-01/{fmt,build,clippy,test,layering,hygiene,skills,realhome,pgrep,greps}.txt` with whole `test result:` lines, ready to paste into the Update Log evidence entry.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.17s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-147e6dce78927dba)
+kill: (1063931): No such process
+kill: (-1064663): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-467a4c6026f6afd3)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-98c5df83889d9523)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-3ed7575440af6797)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-30e2d799a5feba3a)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-182f4efc01f4ec74)
+     Running tests/integration.rs (target/debug/deps/integration-5adb5174d8e75ed3)
+     Running tests/isolation.rs (target/debug/deps/isolation-0bb0db29d2a13ca3)
+     Running tests/layering.rs (target/debug/deps/layering-c819f0825d439e96)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-b72172ca064ff5ab)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-98e89ca561c1ffa7)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-76f6eacba93a82ed)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-50d38de2836e7437)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-984a0eae7e106984)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-a9541ee1b5002fec)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `Cargo.toml` — +5 -0
+- `docs/dev/milestones/M47-knowledge/README.md` — +1 -1
+- `docs/dev/milestones/M47-knowledge/phase-01-skill-format.md` — +33 -1
+- `src/cli/doctor.rs` — +1 -23
+- `src/lib.rs` — +1 -0
+- `src/skills/mod.rs` — +8 -0
+- `src/skills/parse.rs` — +119 -0
+- `src/skills/readiness.rs` — +98 -0
+- `src/skills/validate.rs` — +143 -0
+- `src/util.rs` — +23 -0
+- `tests/layering.rs` — +2 -1
+
+**Commit:** 9400aa55ca885f746e709764d8ff3a5abf78a72d
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
