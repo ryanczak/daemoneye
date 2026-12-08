@@ -1,7 +1,7 @@
 # Phase 02 — skill-store: the skills directory, the lock file, the content hash, and `daemoneye skill list / info / check`
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress (bounced — [bug-02-1](bugs/bug-02-1.md))
+**Status:** done
 **Drafted:** 2026-12-07
 **Depends on:** phase 01 (done)
 **Estimated diff:** about +700 / −10 lines (about half of it tests)
@@ -16,6 +16,8 @@
   [bug-02-1](bugs/bug-02-1.md). An unreadable locked skill drops its lock
   entry and reads `untracked`. `check`'s exit code is untested. There is
   a production `unreachable!`. Criteria 10–13 are new.
+- 2026-12-07 — in-progress (architect takeover of bug-02-1) → done
+  (escalated).
 
 ## Goal
 
@@ -650,3 +652,103 @@ file:
 - `LockUpdateError::Unreadable` also carries write failures.
 - The `Vec<Diagnostic>` that `lock_update` returns is always empty.
 - `skill info` on a `missing` name says it is unknown.
+
+### Update — 2026-12-07 (architect takeover: bug-02-1)
+
+**Executor:** Claude (direct). The bounce was three small, precise fixes
+on the second round of the phase, so the architect took it over rather
+than spend another executor run.
+
+- **§ 1.** `scan_entry` (`src/skills/store.rs`) reads the file through
+  `read_skill_file`, which returns the text or the message of the
+  `Error`, and looks up the lock and the hash on every path. A locked
+  skill whose `SKILL.md` is gone, over the cap or not UTF-8 keeps its
+  lock entry and reads `modified` (its hash no longer matches). New
+  test: `scan_keeps_the_lock_entry_of_an_unreadable_skill`.
+- **§ 2.** `check_exit_code(&Scan) -> i32` in
+  `src/cli/commands/skill.rs`; the `Check` arm of `run_skill` exits
+  with it. `check_exit_code_is_1_on_an_error_and_0_on_warnings_only`
+  replaces the predicate-copy test and covers a skill `Error`, a
+  lock-file `Error` and warnings only.
+- **§ 3.** `LockGuard::with` takes the first diagnostic with
+  `diagnostics.first()`; the `unreachable!` is gone.
+
+Criterion 5 and 10 ran against a fixed scratch HOME, not `mktemp -d`:
+Claude Code's safety check refuses the `rm -rf "$H"`.
+
+**Criterion 10:**
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3891 filtered out; finished in 0.03s
+big  modified  invalid  needs: unknown (invalid)  
+pdf  modified  invalid  needs: unknown (invalid)  
+lock: content_hash sha256:x installed_at 2026-12-07T00:00:00Z origin installed source (none)
+```
+
+**Criterion 11** (`grep -c 'check_exit_code('`, the name count, the test):
+```
+2
+1
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3891 filtered out; finished in 0.00s
+```
+
+**Criterion 11 mutation** (`Severity::Error` → `Severity::Warning` in
+`check_exit_code`, the red run, then the restored run):
+```
+65:        .any(|d| d.severity == crate::config::diagnostic::Severity::Warning);
+thread 'cli::commands::skill::tests::check_exit_code_is_1_on_an_error_and_0_on_warnings_only' (1364396) panicked at src/cli/commands/skill_tests.rs:308:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3891 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3891 filtered out; finished in 0.00s
+```
+
+**Criterion 12:** the grep prints nothing (`wc -l` = 0).
+
+**Criteria 7, 8 and 13.** Marker `/tmp/de-m47-02-marker` touched before
+the gates. The four gates:
+```
+fmt rc=0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.22s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+test result: ok. 3882 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 175.15s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.03s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 11.23s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.05s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.30s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.19s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+After them, the real-HOME `find` and `pgrep -af '^/home/matt/src/daemoneye/target'`
+print nothing. Criterion 6: the protected-path `git diff --stat` prints
+nothing; `cargo tree -d | grep -c '^sha2'` prints `0`.
+
+### Review verdict — 2026-12-07
+
+- **Verdict:** escalated
+- **Bounces:** 1 ([bug-02-1](bugs/bug-02-1.md), major — closed)
+- **Executor:** GLM-5.3-Flash (implementation, resumed once), then
+  Claude (direct) for bug-02-1
+- **Assists:** resume after the read-only stall (the architect fixed the
+  `test_home_guard()` double-take deadlock in
+  `skill_check_exits_1_on_an_error_and_0_on_warnings_only`), then the
+  bug-02-1 takeover.
+- **Scope deviations:** `src/config/runtime_tree.rs` and
+  `assets/memory/knowledge/agent-runtime-layout.md`, required by
+  `every_policy_path_appears_in_tree` and `render_matches_shipped_asset`
+  (reviewer-verified).
+- **Calibration:** the first run spent about 130 turns on a deadlocked
+  test, re-running the suite and stracing it, and the governor never
+  fired: the occasional patch reset its counters. Phase docs that add
+  tests with a `test_home_guard()` fixture now name the non-reentrancy
+  and say that a test past 60 s is a deadlock.
+
+Carried forward: the review's nits, plus for phase 04 a golden vector
+for the content-hash format, removing the temp file on a failed lock
+write, and an fsync of the directory after the rename.
