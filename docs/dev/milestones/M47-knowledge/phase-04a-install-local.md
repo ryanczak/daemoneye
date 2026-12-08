@@ -1,7 +1,7 @@
 # Phase 04a — install-local: the install pipeline, the local source, `skill install` and `skill remove`
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress (bounced — see [bug-04a-1](bugs/bug-04a-1.md))
+**Status:** review
 **Drafted:** 2026-12-08
 **Depends on:** phase 03b (done)
 **Estimated diff:** about +1300 / −20 lines (about half of it tests)
@@ -739,3 +739,142 @@ bug's Definition of done, in fix order:
    the off-terminal quarantine check; commit.
 
 The closed file list is unchanged; no file outside it is touched.
+
+### Update — 2026-12-08 13:52 (complete, server-authored)
+
+**Summary:** Phase 04a is re-executed against bug-04a-1 and committed as `722dcca0` (working tree clean). All four Definition-of-done items of the bug hold:
+
+1. **`./`/`../` sources** — `Source::parse` now resolves relative specs against the cwd (`a_relative_dot_path_parses` covers `./` and `../` without `set_current_dir`); **2. canonical lock spec** — every accepted form (absolute, `./`, `../`, `~/`, bare directory) is canonicalised and recorded (`the_lock_records_the_canonical_path` asserts a `~/` install writes the absolute path); **3. root-level offenders** — `validate_inside_skill` treats `rel_dir == ""` as containing every offender (`install_refuses_an_offender_inside_a_root_level_skill` covers symlink and hard-link at the source root); **4. rollback safety** — `commit_install` tracks its own rename with an `AtomicBool`, so a re-check refusal (proved by `a_refused_concurrent_install_keeps_the_other_skill`, one thread holding `lock_update` while the other blocks) leaves the winner's `skills/<name>` and lock entry intact; **5.** the CLI runners return exit codes instead of `process::exit`, and the scratch-HOME run confirms the off-terminal refusal leaves the quarantine empty.
+
+**Mutation evidence (both red, both reverted green):** `marketplace_candidates` → empty `Vec`: `test result: FAILED. 0 passed; 1 failed` (the test now installs a walk-only skill the marketplace does not name); temp-file `remove_file` deleted: `test result: FAILED. 0 passed; 1 failed` (the test calls `write_atomically` directly via a `#[cfg(test)]` seam). The inside-skill check made unconditional also went red on the outside-symlink test. Golden vector: `grep -c 'sha256:[0-9a-f]\{64\}'` = 1.
+
+**Gates:** `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` clean; full `cargo test` 16 suites all `test result: ok` (lib `3969 passed; 0 failed; 10 ignored`); `pgrep` clean. Real-HOME `find` prints nothing; no dependency or allowlist growth; the temp-leak delta over a `skills::` run is `0`.
+
+**Notes for review**
+- The E2E run also covered the bug's new cases: `./src-skill` installs (exit 0), `~/src-skill`'s lock `spec` greps as the absolute path, the root-level symlink source refuses naming `link`, and the off-terminal refusal leaves `ls -A` empty.
+- Two test-fixture bugs found while fixing: `write_skill(root, name)` puts `SKILL.md` at `root/name` (the old marketplace fixture put it one level too deep), and removing a hard link's target before installing drops `nlink` to 1 — both fixtures corrected, with comments.
+- Test temp dirs now go through an owning `Temp`/`Tree` drop guard (Deref to `Path`); `/tmp/de_*` count delta per `skills::` run is 0.
+- Nits fixed: `set_mtime`'s `unsafe libc::utimensat` replaced with `File::set_modified` on the opened directory; `skills/` mode 0700 set only on creation; `.git` excluded from the cap counts (04b dependency); success line pluralises (`1 file`).
+- The `#[cfg(test)] write_atomically_for_tests` seam in `lock.rs` exposes the private writer to `lock_tests` only; criterion 1's "the writer is private, so the test lives in `lock_tests.rs`" is honoured.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.27s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-a9269f52b02217f5)
+kill: (2027459): No such process
+kill: (-2028133): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-1bb8aa10414576e6)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-f8d1441a5f6daebf)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-79226bee93d2e084)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-f5869de5a946ecd7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-8d049e53f942d374)
+     Running tests/integration.rs (target/debug/deps/integration-362a0e2b64e0c47c)
+     Running tests/isolation.rs (target/debug/deps/isolation-fd922fdf1580db38)
+     Running tests/layering.rs (target/debug/deps/layering-aab4b56bd8b8bae9)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-542382a3c927d66a)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-da122d7558deb7aa)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-bea3da642f473763)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-9c9765125cba6e6e)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-7c71708987e1aaa7)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-425eb6c19bee78ce)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M47-knowledge/phase-04a-install-local.md` — +39 -0
+- `src/cli/commands/skill.rs` — +52 -45
+- `src/skills/install/fetch.rs` — +11 -4
+- `src/skills/install/source.rs` — +18 -24
+- `src/skills/install/source_tests.rs` — +132 -26
+- `src/skills/install.rs` — +28 -9
+- `src/skills/install_tests.rs` — +209 -67
+- `src/skills/lock.rs` — +8 -0
+- `src/skills/lock_tests.rs` — +7 -7
+- `src/skills/store_tests.rs` — +2 -15
+
+**Commit:** 722dcca0ffee40d91981ae2fa556d2a043e4a36a
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
