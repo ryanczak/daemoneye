@@ -1,7 +1,7 @@
 # Phase 06 — audit: the static install audit
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-08
 **Depends on:** phase 05b (done)
 **Estimated diff:** about +800 / −60 lines (more than half of it tests)
@@ -322,3 +322,47 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-08 22:20 (started)
+
+Work on phase 06 (the static install audit) has begun. Task list:
+
+1. Break down — read the references, record the plan (this entry).
+2. Move `Plan` and `render_plan` into `src/skills/install/plan.rs`,
+   re-exported; gates stay green.
+3. Add `src/skills/audit.rs` + `src/skills/audit_tests.rs`: rule by rule,
+   each rule's must-match and must-not-match tests first, then the rule
+   (dangerous a–f, warning a–h).
+4. The pipeline: `prepare_source` runs the audit after validation; a
+   dangerous finding refuses before the plan (also under `update
+   --force`); the plan carries the warnings and renders the `audit:`
+   lines.
+5. `skill check` audits every installed skill's directory, adds the
+   findings as diagnostics, and exits 1 on a dangerous one.
+6. Definition of done: the four gates, acceptance criteria 1–6.
+7. Evidence: criterion 7 — paste the outputs and the two mutation
+   checks into the Update Log.
+
+### Update — 2026-12-08 (architect: the first run hard-failed; step 2 done)
+
+The first run hard-failed with `VerifierFailurePersistent`. A
+`patch_lines` edit during the `plan.rs` move replaced the
+`QuarantineDir` `Drop` impl and duplicated `unique_suffix`, which left
+`install.rs` with an unclosed delimiter.
+
+The architect restored `install.rs` and redid the move:
+- `Plan` and `render_plan` now live in `src/skills/install/plan.rs`;
+- `install.rs` re-exports them with `pub use plan::{Plan, render_plan};`.
+
+The gates are green after the move: build and clippy pass, and
+`cargo test --lib -- skills::` gives `190 passed; 0 failed`.
+`install.rs` is at 739 lines.
+
+Notes for executor:
+- Task 2 is **done**. Do not touch the move again.
+- Start at task 3: create `src/skills/audit.rs` and
+  `src/skills/audit_tests.rs`, and register them in `src/skills/mod.rs`.
+  Your first edit is the new `audit.rs`.
+- **Edit tool:** for `install.rs` and the other existing files, use
+  `patch` with a unique `old` text. Do not use `patch_lines`: it is
+  what broke the file.
