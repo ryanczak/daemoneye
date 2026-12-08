@@ -14,9 +14,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted. Next: M47 phase 06, audit (the
-rules, `dangerous` refuses, findings in the plan and in `skill check`);
-the architect drafts it.
+**Active phase:** M47 phase 06, audit
+([`phase-06-audit.md`](milestones/M47-knowledge/phase-06-audit.md)),
+drafted 2026-12-08: the static install audit (`dangerous` refuses with
+no override, warnings in the plan, `skill check` audits).
+Next: `/rexymcp:dispatch 06`.
 
 M47 history:
 - 05b install-url — done 2026-12-08 (escalated: one bounce,
