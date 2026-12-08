@@ -1,7 +1,7 @@
 # Phase 05b — install-url: archive and `SKILL.md` URLs
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** review
+**Status:** in-progress (bounced: [bug-05b-1](bugs/bug-05b-1.md))
 **Drafted:** 2026-12-08
 **Depends on:** phase 05a (done)
 **Estimated diff:** about +700 / −30 lines (more than half of it tests)
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-08 — drafted (todo).
+- 2026-12-08 — executor finished (review).
+- 2026-12-08 — review bounced: [bug-05b-1](bugs/bug-05b-1.md) (in-progress).
 
 ## Goal
 
@@ -246,6 +248,26 @@ tests, then 4, then 5.
    - Drop the running-total check on the streamed body:
      `a_download_over_the_cap_is_refused` goes red.
 
+9. **Bug-05b-1** ([bugs/bug-05b-1.md](bugs/bug-05b-1.md)) is fixed:
+   every item of its Definition of done holds.
+   - With a dead proxy a production download fails. From one
+     `bash -c`, in a fresh scratch HOME,
+     `HTTPS_PROXY=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HOME=$H ./target/debug/daemoneye skill install https://raw.githubusercontent.com/anthropics/skills/main/skills/pdf/SKILL.md --yes; echo $?`
+     prints `1`. It printed `0` at the bounce. Without the proxy
+     variables the same install still prints `0`.
+   - This prints nothing (it printed one `missing:` line at the
+     bounce):
+     `grep -rqE "fn a_download_url_is_fetched_as_written\b" src/skills || echo "missing: a_download_url_is_fetched_as_written"`
+   - `grep -c '\.expect(' src/skills/install/source.rs` prints `0`.
+     It printed `2` at the bounce.
+   - With `commit_update`'s lock entry writing `sha256: None`
+     (`src/skills/install/update.rs:313`),
+     `update_from_a_url_brings_the_new_content` goes red. It stayed
+     green at the bounce. Paste the red `test result:` line, then
+     revert and confirm with `git diff`.
+   - The four gates pass. `src/skills/install.rs` does not grow, and
+     no allowlist line is added.
+
 ## Test plan
 
 - Parse tests, pure (criterion 1).
@@ -274,7 +296,7 @@ tests, then 4, then 5.
    Architecture references. Record a task list in the Update Log.
 2. **Implement** — Required behaviours 1–5 in the edit order above.
 3. **Definition of done** — the four gates pass, and acceptance
-   criteria 1–7 hold.
+   criteria 1–7 and 9 hold.
 4. **Evidence** — criterion 8: paste the outputs and the mutation
    checks into the Update Log, then set Status to `review` here and in
    the milestone README.
@@ -628,3 +650,48 @@ kill: (-2399713): No such process
 **Commit:** 657c7efd5988ef2b10b04fd6d274b7dc988e11b6
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-08 (bounced)
+
+Bounced with [bug-05b-1](bugs/bug-05b-1.md) (major). Problems found:
+
+- The download client is built with `.no_proxy()` for every policy
+  (`src/skills/install/download.rs:84`). A production download ignores
+  `HTTPS_PROXY`: an install through a dead proxy exited 0. The
+  justification in the log does not hold. `ai`'s `no_proxy()` calls are
+  test-only, and the loopback tests pass without the call.
+- A download URL is cut at an `@` in its last segment, which is taken as
+  a git ref and dropped (`src/skills/install/source.rs:311`). `…/SKILL.md@v1`
+  installed from `…/SKILL.md`.
+- A production `.expect()` (`source.rs:335`).
+- `update_from_a_url_brings_the_new_content` stays green when the update
+  writes no `sha256`.
+
+Criterion 9 holds the fix.
+
+Checked and fine:
+- The four gates pass on the reviewer's re-run: lib `4015 passed; 0
+  failed; 10 ignored`, all integration binaries ok.
+- Criteria 1–8 hold. `skills::` gives `189 passed`, `skill` gives
+  `211 passed`, and `config::` gives `374 passed`. The /tmp delta is
+  `0`. The real-HOME `find` prints nothing. Criterion 3 and the `pgrep`
+  print nothing.
+- Both mutation checks go red on the reviewer's re-run. The redirect
+  mutation fails with a DNS error, which shows the policy refuses
+  before any connection. Both reverted cleanly.
+- The networked run matches the log. The SKILL.md install ends
+  `(sha256 d1c7caf5f35e)` with lock `"kind": "url"`. The update prints
+  `pdf is up to date …`. The archive install gives 12 files with lock
+  `"kind": "archive"`. The 1MiB cap refusal exits 1 and names the cap.
+  The http refusal names https. All three quarantines are empty.
+- The runtime on a dedicated thread is right. `main` runs
+  `async_main` under `block_on` (`src/main.rs:450-453`), and
+  `run_install` calls `prepare_install` synchronously from it. The
+  thread is joined.
+- Production refuses every `http://` download. The loopback parse arm is
+  `#[cfg(test)]`, `SourceOptions::from_config` is always `HttpsOnly`,
+  and `download` checks the policy again.
+- The body is streamed, and the cap is checked before each write. The
+  bytes land at `<own quarantine>/download`, and the `SKILL.md` at
+  `<quarantine>/skill/SKILL.md`. No path comes from the URL.
+  Credentials in the URL are refused.
