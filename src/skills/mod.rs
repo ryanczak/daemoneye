@@ -2,6 +2,7 @@
 
 pub mod activate;
 pub mod catalog;
+pub mod install;
 pub mod load;
 pub mod lock;
 pub mod parse;
@@ -19,7 +20,7 @@ mod activate_tests;
 mod catalog_tests;
 
 pub use load::parse_skill;
-pub use lock::{LockEntry, LockFile, LockSource, LockSourceKind, LockStatus, Origin};
+pub use lock::{LockEntry, LockError, LockFile, LockSource, LockSourceKind, LockStatus, Origin};
 pub use parse::Strictness;
 pub use readout::Skill;
 

@@ -254,18 +254,41 @@ impl LockGuard {
 }
 
 /// Write `file` to `skills_dir/.lock.json` atomically: a temp file in the
-/// same directory, mode `0600`, renamed over the lock.
+/// same directory, mode `0600`, renamed over the lock. Any failure after
+/// the temp file was created removes it, so a failed write never leaves
+/// `.lock.json.tmp` behind. The `skills/` directory is fsynced after the
+/// rename, so a crash cannot lose the directory entry.
 fn write_atomically(skills_dir: &Path, file: &LockFile) -> std::io::Result<()> {
     let path = skills_dir.join(".lock.json");
     let temp = skills_dir.join(".lock.json.tmp");
     let json = serde_json::to_string_pretty(file).map_err(std::io::Error::other)?;
-    {
-        let mut f = File::create(&temp)?;
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))?;
-        f.write_all(json.as_bytes())?;
-        f.write_all(b"\n")?;
-        f.sync_all()?;
+    let write = || -> std::io::Result<()> {
+        {
+            let mut f = File::create(&temp)?;
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))?;
+            f.write_all(json.as_bytes())?;
+            f.write_all(b"\n")?;
+            f.sync_all()?;
+        }
+        std::fs::rename(&temp, &path)
+    };
+    match write() {
+        Ok(()) => {
+            sync_dir(skills_dir);
+            Ok(())
+        }
+        Err(e) => {
+            if std::fs::symlink_metadata(&temp).is_ok() {
+                let _ = std::fs::remove_file(&temp);
+            }
+            Err(e)
+        }
     }
-    std::fs::rename(&temp, &path)
+}
+
+fn sync_dir(dir: &Path) {
+    if let Ok(d) = File::open(dir) {
+        let _ = d.sync_all();
+    }
 }

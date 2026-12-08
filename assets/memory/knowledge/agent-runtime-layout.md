@@ -72,6 +72,8 @@ automation, configuration, and logs live under it.
       <name>/
         meta.toml            ← session metadata (saved_name, artifacts_created, …)
         messages.jsonl       ← full conversation history
+
+    skills-quarantine/       ← transient install holding area, emptied after each install
 ```
 
 ## Access Notes

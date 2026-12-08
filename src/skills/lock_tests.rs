@@ -263,3 +263,30 @@ fn the_lock_status_words_are_pinned() {
     assert_eq!(LockStatus::Untracked.render(), "untracked");
     assert_eq!(LockStatus::Missing.render(), "missing");
 }
+
+// failed write -------------------------------------------------------------
+
+#[test]
+fn a_failed_lock_write_leaves_no_temp_file() {
+    let root = Root::new();
+    let root_path = root.root();
+    // Make the final rename fail: `.lock.json` is a directory, so the
+    // rename of the temp file over it fails after the temp file was
+    // created.
+    std::fs::create_dir_all(root_path.join(".lock.json")).expect("lock as dir");
+
+    let outcome = lock_update(&root_path, |file: &mut LockFile| {
+        file.skills.insert("pdf".to_string(), entry("sha256:ab"));
+        Ok::<(), super::lock::LockError>(())
+    });
+    assert!(outcome.is_err(), "the write fails: {outcome:?}");
+
+    assert!(
+        !root_path.join(".lock.json.tmp").exists(),
+        "the temp file was removed: {root_path:?}"
+    );
+    assert!(
+        root_path.join(".lock.json").is_dir(),
+        "the pre-existing `.lock.json` directory is untouched"
+    );
+}

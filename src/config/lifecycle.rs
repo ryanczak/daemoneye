@@ -249,6 +249,16 @@ pub static POLICY_TABLE: &[LifecycleEntry] = &[
         lazy: false,
     },
     LifecycleEntry {
+        path: "var/skills-quarantine",
+        intent: LifecycleIntent::ClearAtStartup,
+        config_key: None,
+        implemented: ImplementationStatus::Implemented,
+        note: "transient install holding area — each install/remove takes a \
+               subdirectory and removes it on every exit; stale (>24h) leftovers \
+               from a crashed run are swept before a new one is taken",
+        lazy: true,
+    },
+    LifecycleEntry {
         path: "memory",
         intent: LifecycleIntent::KeepForever,
         config_key: None,

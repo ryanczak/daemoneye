@@ -120,7 +120,7 @@ enum Commands {
         #[command(subcommand)]
         cmd: cli::ConfigCommands,
     },
-    /// List, inspect and check installed Agent Skills (~/.daemoneye/skills/)
+    /// List, inspect, install and remove Agent Skills (~/.daemoneye/skills/)
     Skill {
         #[command(subcommand)]
         cmd: cli::SkillCommands,

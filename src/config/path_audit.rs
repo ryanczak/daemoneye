@@ -201,6 +201,11 @@ pub static INVENTORY: &[InventoryEntry] = &[
         source: "crate::skills::lock (the skills lock file)",
     },
     InventoryEntry {
+        path: "var/skills-quarantine",
+        status: PathStatus::Current,
+        source: "crate::config::skills_quarantine_dir()",
+    },
+    InventoryEntry {
         path: "kits/daemoneye",
         status: PathStatus::Current,
         source: "config::seeds (seeded from assets/kits/daemoneye/kit.yaml)",

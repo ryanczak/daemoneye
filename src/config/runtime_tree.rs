@@ -398,6 +398,12 @@ pub static RUNTIME_TREE: TreeNode = TreeNode {
                         },
                     ],
                 },
+                TreeNode {
+                    name: "skills-quarantine/",
+                    note: Some("transient install holding area, emptied after each install"),
+                    blank_before: true,
+                    children: &[],
+                },
             ],
         },
     ],

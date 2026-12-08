@@ -348,6 +348,20 @@ fn the_subcommand_enum_has_the_three_readonly_verbs() {
 }
 
 #[test]
+fn the_subcommand_enum_has_the_install_and_remove_verbs() {
+    // Phase 04a added install and remove.
+    let _install = SkillCommands::Install {
+        source: "/tmp/skills".to_string(),
+        name: Some("pdf".to_string()),
+        yes: false,
+    };
+    let _remove = SkillCommands::Remove {
+        name: "pdf".to_string(),
+        yes: true,
+    };
+}
+
+#[test]
 fn a_scan_type_is_shared_between_the_cli_and_the_store() {
     // The CLI renders over the store's Scan; nothing copies production logic.
     let root = Root::new();

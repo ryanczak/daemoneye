@@ -611,6 +611,19 @@ pub fn skills_dir() -> PathBuf {
     config_dir().join("skills")
 }
 
+/// `~/.daemoneye/var/skills-quarantine/` — transient holding area for
+/// `skill install` / `skill remove`. Each operation takes a fresh
+/// subdirectory (mode `0700`) and removes it when the operation ends,
+/// however it ends. Leftover subdirectories older than 24 hours (a crashed
+/// earlier run) are removed before a new one is taken.
+pub fn skills_quarantine_dir() -> PathBuf {
+    let var = var_log_dir()
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| config_dir().join("var"));
+    var.join("skills-quarantine")
+}
+
 /// Load a named prompt from ~/.daemoneye/prompts/<name>.toml.
 /// Falls back to the built-in SRE prompt for "sre", then to the minimal default.
 pub fn load_named_prompt(name: &str) -> PromptDef {

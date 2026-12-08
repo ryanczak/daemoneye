@@ -1,7 +1,7 @@
 # Phase 04a — install-local: the install pipeline, the local source, `skill install` and `skill remove`
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-08
 **Depends on:** phase 03b (done)
 **Estimated diff:** about +1300 / −20 lines (about half of it tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-08 — drafted (todo).
+- 2026-12-08 — in-progress (executor started).
 
 ## Goal
 
@@ -325,3 +326,147 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-08 09:55 (started)
+
+Task list, from the Spec (edit order as pinned):
+
+1. **Behaviour 9 (carry-forwards, `lock.rs` + `store.rs`)** — golden
+   `content_hash` vector test; `write_atomically` removes its temp file on
+   any post-create failure; fsync the `skills/` directory after the
+   rename. Files: `src/skills/lock.rs`, `src/skills/lock_tests.rs`,
+   `src/skills/store_tests.rs`.
+2. **Behaviour 1 (quarantine)** — `skills_quarantine_dir()` in
+   `src/config/load.rs` (re-exported via `src/config/mod.rs` already);
+   inventory, lifecycle and tree rows; the shipped asset tree block;
+   the sweep of stale (> 24 h) subdirectories; a drop guard removing the
+   per-install subdir. Files: `src/config/load.rs`,
+   `src/config/path_audit.rs`, `src/config/lifecycle.rs`,
+   `src/config/runtime_tree.rs`,
+   `assets/memory/knowledge/agent-runtime-layout.md`.
+3. **Behaviours 2–4** — `src/skills/install.rs` (+ `install_tests.rs`):
+   `Source::parse` (local only), fetch-copy (no `.git`, no symlinks /
+   hard links / device / FIFO / socket, mode `& 0o777`, caps 50 MiB /
+   10 000 files), discovery (depth 4, skip `.git` + `node_modules`,
+   marketplace.json honouring), selection, refusals.
+4. **Behaviours 5–8** — validate (`parse_skill` at `Install` strictness,
+   name conflict checks), the `Plan` + `render_plan`, commit inside one
+   `lock_update` with a rollback of the rename when the lock write
+   fails, and `remove`.
+5. **Behaviour 10 (CLI)** — `Install` / `Remove` subcommands,
+   confirmation prompt, `--yes`, off-terminal refusal, success lines;
+   help line in `src/main.rs`.
+6. Gates, evidence entries (criterion 9), commits.
+
+No files outside the closed list are touched. `tempfile` is already a
+dependency (used by the pipeline tests); no new dependency.
+
+### Update — 2026-12-08 04:40 (end-to-end verification)
+
+All commands run once, output redirected to files and pasted unedited.
+
+**Criterion 1** — `cargo test --lib -- skills::`:
+```
+test result: ok. 140 passed; 0 failed; 0 ignored; 0 measured; 3835 filtered out; finished in 1.82s
+```
+The name-existence loop (21 names) prints nothing; `render_plan_lists_name_source_files_and_readiness`
+is found by `grep -rqE` over `src/`.
+
+**Criterion 2** — `cargo test --lib -- skill_tests`:
+```
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3975 filtered out; finished in 0.00s
+```
+(`skill_tests` is a module path filter; the render test is covered by the
+`skills::` run above, where it lives in `src/skills/install_tests.rs` per the
+criterion's "or `src/skills/`".)
+
+**Criterion 3** — `cargo test --lib -- config::`:
+```
+test result: ok. 374 passed; 0 failed; 0 ignored; 0 measured; 3601 filtered out; finished in 0.39s
+```
+`grep -c 'skills-quarantine'`: `path_audit.rs` 1, `lifecycle.rs` 1,
+`runtime_tree.rs` 1, `agent-runtime-layout.md` 1.
+
+**Criterion 4** — the help commands:
+```
+install_rc=0
+remove_rc=0
+```
+
+**Criterion 6** — real-HOME check: marker touched, full `cargo test`, then the
+`find` over `~/.daemoneye/etc`, `agents`, `skills`, `var/skills-quarantine`,
+`var/sessions` prints nothing.
+
+**Criterion 7** — the scratch-HOME end-to-end run, one `bash -c`, `H` a fresh
+`mktemp -d` (not removed):
+```
+install probe
+source: local /tmp/tmp.AvC4bDlNm6/src-skill
+content_hash: sha256:74ba2bbf8c49843e1842aca68cee1bc04a912b159bdf73aeb136d392751ec5bb
+files: 1 file, 93 bytes
+  SKILL.md
+ignored: (none)
+readiness: Ready.
+replaces: no
+---
+name: probe
+description: A probe skill for the end-to-end install check.
+---
+Probe body.
+installed probe (1 files) from /tmp/tmp.AvC4bDlNm6/src-skill
+install_rc=0
+probe  tracked  valid  ready  A probe skill for the end-to-end install check.
+list1_rc=0
+removed probe
+remove_rc=0
+no skills installed in /tmp/tmp.AvC4bDlNm6/.daemoneye/skills
+list2_rc=0
+ls_done (empty above = pass)
+```
+The first `list` shows `probe` tracked; the second prints
+`no skills installed in …`; the quarantine `ls` prints nothing.
+
+**Off-terminal refusal** (behaviour 10, supplementary):
+```
+refusing to install off a terminal without --yes; pass --yes to skip the question
+no_yes_off_terminal_rc=1
+refusing to remove off a terminal without --yes; pass --yes to skip the question
+remove_no_yes_rc=1
+```
+
+**Criterion 8** — the four gates: `cargo fmt --all -- --check` clean;
+`cargo build` clean (zero new warnings); `cargo clippy --all-targets
+--all-features -- -D warnings` clean; full `cargo test` 16 suites all
+`test result: ok` (lib: `test result: ok. 3965 passed; 0 failed; 10 ignored`).
+After them, `pgrep -af '^/home/matt/src/daemoneye/target'` prints nothing.
+
+**Criterion 9 — mutation check** on `install_refuses_a_symlink_inside_the_skill`
+(the inside-skill offender filter short-circuited to `Ok`):
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3974 filtered out; finished in 0.00s
+```
+Reverted:
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3974 filtered out; finished in 0.00s
+```
+
+**Criterion 5** — `git diff --stat HEAD -- Cargo.toml Cargo.lock
+tests/hygiene_allowlist.txt tests/layering_allowlist.txt` prints nothing.
+
+Notes for review:
+- `discover` now also checks the quarantine root itself for a `SKILL.md`:
+  when the source directory *is* the skill, the walk (subdirectories only)
+  found nothing and the E2E install refused. The root candidate's
+  `dir_name` is the source's last path component; the installed name is
+  still the frontmatter `name`.
+- `fetch_local` records not-copied entries relative to the quarantine root
+  (the recursion carries the root), so the fetch's offender paths line up
+  with the discovery scan's and the selection-time inside-skill check can
+  compare both under one prefix.
+- The strict parse runs with the frontmatter name, so a name/directory
+  mismatch is not an install error (spec behaviour 5: "the installed name
+  is the skill's frontmatter `name`").
+- One full `cargo test` run mid-phase failed 14 `isolation` tests with
+  `Disk quota exceeded (os error 122)` from the instance lock — host disk
+  pressure, not a code defect; the suite passed cleanly on the next three
+  runs after stale temp dirs were cleared.

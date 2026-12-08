@@ -4,6 +4,7 @@
 
 use std::os::unix::fs::PermissionsExt;
 
+use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 use super::lock::{LockEntry, LockFile, LockSource, LockSourceKind, Origin, lock_update};
@@ -477,4 +478,35 @@ fn scan_keeps_the_lock_entry_of_an_unreadable_skill() {
         assert!(e.lock_entry.is_some(), "{name}: the lock entry is kept");
     }
     assert!(scan.missing.is_empty(), "both directories exist");
+}
+
+// golden vector ------------------------------------------------------------
+#[test]
+fn content_hash_matches_a_golden_vector() {
+    // The format pinned: `sha256:` + hex over, for each file in sorted
+    // `/`-joined relative-path order, path bytes + NUL + file bytes + NUL.
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(dir.path().join("refs")).expect("refs");
+    std::fs::write(dir.path().join("SKILL.md"), "body\n").expect("SKILL.md");
+    std::fs::write(dir.path().join("refs").join("a.md"), "a").expect("a.md");
+
+    let mut hasher = Sha256::new();
+    for (rel, bytes) in [
+        ("SKILL.md", "body\n".as_bytes()),
+        ("refs/a.md", b"a".as_slice()),
+    ] {
+        hasher.update(rel.as_bytes());
+        hasher.update([0u8]);
+        hasher.update(bytes);
+        hasher.update([0u8]);
+    }
+    let digest = hasher.finalize();
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    let expected = format!("sha256:{hex}");
+
+    assert_eq!(
+        content_hash(dir.path()),
+        expected,
+        "the golden vector pins the hash format"
+    );
 }

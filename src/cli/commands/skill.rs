@@ -25,10 +25,43 @@ pub enum SkillCommands {
     /// Print every diagnostic of every skill and of the lock file, then a
     /// count. Exits 1 when any diagnostic is an error.
     Check,
+    /// Install a skill from a local directory into ~/.daemoneye/skills/.
+    Install {
+        /// The source: a local directory (only local directories are
+        /// supported so far)
+        source: String,
+        /// Install the skill with this name from a source holding several
+        #[arg(long, value_name = "N")]
+        name: Option<String>,
+        /// Skip the confirmation question
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Remove an installed skill: its directory and its lock entry.
+    Remove {
+        /// The skill's directory name
+        name: String,
+        /// Skip the confirmation question
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
-/// `daemoneye skill <cmd>` — dispatch to the pure render after the scan.
+/// `daemoneye skill <cmd>` — dispatch. The read-only verbs render over a
+/// scan; install and remove run the pipeline, which reads `skills_dir()`
+/// and `skills_quarantine_dir()` itself.
 pub fn run_skill(cmd: SkillCommands) -> anyhow::Result<()> {
+    match cmd {
+        SkillCommands::Install { source, name, yes } => run_install(&source, name.as_deref(), yes),
+        SkillCommands::Remove { name, yes } => run_remove(&name, yes),
+        SkillCommands::List | SkillCommands::Info { .. } | SkillCommands::Check => {
+            run_readonly(cmd)
+        }
+    }
+    Ok(())
+}
+
+fn run_readonly(cmd: SkillCommands) {
     let root = skills_dir();
     let scan = scan(&root);
     match cmd {
@@ -50,8 +83,113 @@ pub fn run_skill(cmd: SkillCommands) -> anyhow::Result<()> {
                 process::exit(code);
             }
         }
+        SkillCommands::Install { .. } | SkillCommands::Remove { .. } => {}
     }
-    Ok(())
+}
+
+/// The `y`/`N` question: reads one line from stdin. Off a terminal without
+/// `--yes` the caller refuses instead of asking.
+fn confirm(question: &str) -> bool {
+    print!("{question} ");
+    use std::io::Write as _;
+    let _ = std::io::stdout().flush();
+    let mut input = String::new();
+    if std::io::stdin().read_line(&mut input).is_err() {
+        return false;
+    }
+    input.trim().eq_ignore_ascii_case("y")
+}
+
+/// The stdin terminal check: without `--yes`, install and remove refuse off
+/// a terminal rather than reading a piped answer.
+fn stdin_is_terminal() -> bool {
+    use std::io::IsTerminal as _;
+    std::io::stdin().is_terminal()
+}
+
+/// `daemoneye skill install <source> [--name n] [--yes]`.
+fn run_install(source: &str, name: Option<&str>, yes: bool) {
+    let skills_dir = skills_dir();
+    let quarantine_root = crate::config::skills_quarantine_dir();
+    let prepared = match crate::skills::install::prepare_install(
+        source,
+        name,
+        &skills_dir,
+        &quarantine_root,
+    ) {
+        Ok(prepared) => prepared,
+        Err(refusal) => {
+            eprintln!("{refusal}");
+            process::exit(1);
+        }
+    };
+    print!("{}", prepared.render_plan());
+    let selected = prepared.plan.name.clone();
+    let file_count = prepared.plan.files.len();
+    if let Some(skill_md) = read_selected_skill_md(prepared.quarantine_path(), &prepared.selected) {
+        print!("{skill_md}");
+    }
+    if !yes {
+        if !stdin_is_terminal() {
+            eprintln!(
+                "refusing to install off a terminal without --yes; pass --yes to skip the question"
+            );
+            process::exit(1);
+        }
+        if !confirm(&format!("Install {selected}? [y/N]")) {
+            println!("Cancelled.");
+            return;
+        }
+    }
+    match crate::skills::install::commit_install(prepared, &skills_dir) {
+        Ok(()) => println!("installed {selected} ({file_count} files) from {source}"),
+        Err(refusal) => {
+            eprintln!("{refusal}");
+            process::exit(1);
+        }
+    }
+}
+
+/// The selected `SKILL.md`'s text, for the approval prompt.
+fn read_selected_skill_md(
+    quarantine: &std::path::Path,
+    selected: &crate::skills::install::Candidate,
+) -> Option<String> {
+    let path = quarantine
+        .join(&selected.rel_dir)
+        .join(&selected.skill_md_name);
+    std::fs::read_to_string(path).ok()
+}
+
+/// `daemoneye skill remove <name> [--yes]`.
+fn run_remove(name: &str, yes: bool) {
+    if !yes {
+        if !stdin_is_terminal() {
+            eprintln!(
+                "refusing to remove off a terminal without --yes; pass --yes to skip the question"
+            );
+            process::exit(1);
+        }
+        if !confirm(&format!("Remove {name}? [y/N]")) {
+            println!("Cancelled.");
+            return;
+        }
+    }
+    let skills_dir = skills_dir();
+    let quarantine_root = crate::config::skills_quarantine_dir();
+    match crate::skills::install::remove(&skills_dir, &quarantine_root, name) {
+        Ok(note) => {
+            if note.is_empty() {
+                println!("removed {name}");
+            } else {
+                println!("removed {name} ({note})");
+            }
+        }
+        Err(refusal) => {
+            eprintln!("{refusal}");
+            process::exit(1);
+        }
+    }
 }
 
 /// `skill check`'s exit code: 1 when any diagnostic of any skill or of the
