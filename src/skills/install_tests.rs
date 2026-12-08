@@ -129,21 +129,12 @@ fn local_source_parses_paths_and_refuses_the_rest() {
         "an absolute spec is recorded canonicalised"
     );
 
-    // A path that names no directory is refused, with the local-only note.
+    // A path that names no directory is refused.
     let missing = base.join("no-such-dir");
     let err = Source::parse(&missing.to_string_lossy()).expect_err("missing");
     assert!(
-        err.0
-            .contains("only local directories are supported so far"),
-        "the refusal says local-only: {err}"
-    );
-
-    // A spec with no `/` that is not a directory is refused too.
-    let err = Source::parse("anthropics/skills").expect_err("git shorthand");
-    assert!(
-        err.0
-            .contains("only local directories are supported so far"),
-        "git shorthand is refused with the local-only note: {err}"
+        err.0.contains("is not an existing directory"),
+        "the refusal names the missing directory: {err}"
     );
 
     // `~/` expansion (moves HOME; taken once, released at the end).
@@ -151,7 +142,10 @@ fn local_source_parses_paths_and_refuses_the_rest() {
     let home_skill = tmp_home.path().join("homeskill");
     fs::create_dir_all(&home_skill).expect("home skill dir");
     let src = Source::parse("~/homeskill").expect("~/ path");
-    assert_eq!(src.spec_path(), home_skill.canonicalize().expect("canon"));
+    assert_eq!(
+        src.spec_path(),
+        Some(home_skill.canonicalize().expect("canon").as_path())
+    );
     drop(guard);
 }
 

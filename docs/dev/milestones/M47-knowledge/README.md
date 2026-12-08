@@ -63,7 +63,7 @@ new capabilities or enhance existing capabilities."
 | 03a | activate-skill ([phase-03a-activate-skill.md](phase-03a-activate-skill.md)) — `[skills] enabled`, the `activate_skill` core tool: substitutions, `!` neutralised, resources, refusals, already-active | done |
 | 03b | catalog ([phase-03b-catalog.md](phase-03b-catalog.md)) — the `## Available Skills` block within `[skills] catalog_bytes`; active skills kept across compaction and restart | done |
 | 04a | install-local ([phase-04a-install-local.md](phase-04a-install-local.md)) — the pipeline (quarantine, discover, validate, plan, commit), the local source, `daemoneye skill install / remove`; phase 02's lock carry-forwards | done |
-| 04b | install-git ([phase-04b-install-git.md](phase-04b-install-git.md)) — the git source (shallow clone, hooks off, pinned commit, subpath), `daemoneye skill update` | todo |
+| 04b | install-git ([phase-04b-install-git.md](phase-04b-install-git.md)) — the git source (shallow clone, hooks off, pinned commit, subpath), `daemoneye skill update` | done |
 | 05 | install-archive — archive and `SKILL.md` URL sources, extraction hardening | todo |
 | 06 | audit — the rules, `dangerous` refuses, findings in the plan and in `skill check` | todo |
 | 07 | skills-tools — the `skills` group: `list_skills`, `install_skill`, `update_skill`, `remove_skill`, always-asked panel | todo |

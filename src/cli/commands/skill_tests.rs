@@ -9,36 +9,26 @@ use crate::config::diagnostic::Severity;
 use crate::skills::lock::{LockEntry, LockFile, LockSource, LockSourceKind, Origin, lock_update};
 use crate::skills::store::{Scan, scan};
 
-/// Hold the test-HOME guard and build a skills root in a unique temp dir.
+/// Hold the test-HOME guard and build a skills root in a temp dir, removed
+/// when dropped (even after a panic).
 struct Root {
     _guard: crate::TestHomeGuard,
+    _tmp: tempfile::TempDir,
     dir: std::path::PathBuf,
-}
-
-impl Drop for Root {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// A unique temp dir without importing tempfile: a pid+n counter under
-/// std::env::temp_dir, the same shape `src/search_tests.rs` uses.
-fn unique_temp_dir() -> std::path::PathBuf {
-    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let p = std::env::temp_dir().join(format!("de_skill_test_{}_{}", std::process::id(), n));
-    std::fs::create_dir_all(&p).expect("temp dir");
-    p
 }
 
 impl Root {
     fn new() -> Self {
         let guard = crate::test_home_guard();
-        let dir = unique_temp_dir();
-        let skills = dir.join("skills");
+        let tmp = tempfile::Builder::new()
+            .prefix("de_skill_test_")
+            .tempdir()
+            .expect("temp dir");
+        let skills = tmp.path().join("skills");
         std::fs::create_dir_all(&skills).expect("skills dir");
         Root {
             _guard: guard,
+            _tmp: tmp,
             dir: skills,
         }
     }
@@ -357,6 +347,17 @@ fn the_subcommand_enum_has_the_install_and_remove_verbs() {
     };
     let _remove = SkillCommands::Remove {
         name: "pdf".to_string(),
+        yes: true,
+    };
+}
+
+#[test]
+fn the_subcommand_enum_has_the_update_verb() {
+    // Phase 04b added update.
+    let _update = SkillCommands::Update {
+        name: "pdf".to_string(),
+        r#ref: Some("v2".to_string()),
+        force: false,
         yes: true,
     };
 }

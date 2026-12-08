@@ -22,11 +22,20 @@ use crate::skills::{LockError, parse_skill};
 
 mod discover;
 mod fetch;
+mod git;
 mod source;
+pub(crate) mod update;
+
+pub(crate) use git::FileTransport;
+use git::fetch_git;
 
 pub use discover::{Candidate, discover};
 pub use fetch::{FetchOutcome, fetch_local};
 pub use source::Source;
+pub use update::{
+    PreparedUpdate, UpToDate, UpdateOutcome, UpdatePlan, commit_update, prepare_update,
+    render_update_plan,
+};
 
 /// Caps on what a source may contribute: 50 MiB in total and 10 000 files.
 pub const MAX_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
@@ -55,6 +64,8 @@ pub struct Prepared {
     pub plan: Plan,
     quarantine: QuarantineDir,
     pub selected: Candidate,
+    /// The resolved commit, for a git source; `None` for a local one.
+    pub commit: Option<String>,
 }
 
 impl Prepared {
@@ -210,16 +221,66 @@ pub fn prepare_install(
     skills_dir: &Path,
     quarantine_root: &Path,
 ) -> Outcome<Prepared> {
-    let source = Source::parse(spec)?;
+    prepare_source(
+        &Source::parse(spec)?,
+        requested_name,
+        false,
+        skills_dir,
+        quarantine_root,
+        FileTransport::Never,
+    )
+}
+
+/// The pipeline over a parsed source. `replaces` is set by `update` only:
+/// the installed skill of the same name is what the plan replaces, so the
+/// name check lets it pass (the update's commit re-checks inside the
+/// lock). `transport` is the file-transport seam: the only value that
+/// allows the file protocol exists under `#[cfg(test)]`, so production
+/// always passes [`FileTransport::Never`].
+pub(crate) fn prepare_source(
+    source: &Source,
+    requested_name: Option<&str>,
+    replaces: bool,
+    skills_dir: &Path,
+    quarantine_root: &Path,
+    transport: FileTransport,
+) -> Outcome<Prepared> {
     let quarantine = QuarantineDir::take(quarantine_root).map_err(|e| {
         Refusal(format!(
             "the quarantine could not be created under {}: {e}",
             quarantine_root.display()
         ))
     })?;
-    // Only the local source exists; `Source` has one variant, so the match
-    // is total and git/archive/url are new variants in later phases.
-    let fetched = fetch_local(source.spec_path(), &quarantine.path)?;
+    // Git fetches into its own clone directory under the same quarantine
+    // root; local copies straight into the discovery quarantine. The
+    // source kind, spec and commit come out of the fetch and land in the
+    // plan and the lock together.
+    let fetched;
+    let source_kind: &'static str;
+    let source_spec: String;
+    let mut commit: Option<String> = None;
+    match source {
+        Source::Local { path, spec } => {
+            fetched = fetch_local(path, &quarantine.path)?;
+            source_kind = "local";
+            source_spec = spec.clone();
+        }
+        Source::Git { .. } => {
+            // The clone sits in its own quarantine directory, outside the
+            // discovery tree; it is dropped (removed) once copied.
+            let clone = QuarantineDir::take(quarantine_root).map_err(|e| {
+                Refusal(format!(
+                    "the git clone directory could not be created under {}: {e}",
+                    quarantine_root.display()
+                ))
+            })?;
+            let git_fetched = fetch_git(source, &clone.path, &quarantine.path, transport)?;
+            fetched = git_fetched.outcome;
+            commit = Some(git_fetched.commit);
+            source_kind = "git";
+            source_spec = source.spec().to_string();
+        }
+    };
 
     let candidates = discover(&quarantine.path);
     let selected = select_candidate(&candidates, requested_name)?;
@@ -255,7 +316,7 @@ pub fn prepare_install(
     let skill = skill.ok_or_else(|| Refusal("the skill was skipped: no skill text".into()))?;
 
     let installed_name = skill.name.clone();
-    check_name_free(skills_dir, &installed_name)?;
+    check_name_free(skills_dir, &installed_name, replaces)?;
 
     let files = list_files(&dir);
     let total_bytes = files.iter().map(|f| f.size).sum();
@@ -276,17 +337,18 @@ pub fn prepare_install(
     Ok(Prepared {
         plan: Plan {
             name: installed_name,
-            source_kind: "local",
-            source_spec: source.spec().to_string(),
+            source_kind,
+            source_spec,
             content_hash: content_hash(&dir),
             files: files.into_iter().map(|f| f.rel).collect(),
             total_bytes,
             ignored: skill.ignored.clone(),
             readiness,
-            replaces: false,
+            replaces,
         },
         quarantine,
         selected,
+        commit,
     })
 }
 
@@ -366,17 +428,20 @@ fn validate_inside_skill(selected: &Candidate, offenders: &[String]) -> Outcome<
 }
 
 /// The name must not already be present in `skills/` or in the lock.
-fn check_name_free(skills_dir: &Path, name: &str) -> Outcome<()> {
-    if skills_dir.join(name).symlink_metadata().is_ok() {
+/// When `replaces` (an update), an existing entry and directory are the
+/// thing being replaced and pass; the update's commit re-checks both
+/// inside the lock.
+fn check_name_free(skills_dir: &Path, name: &str, replaces: bool) -> Outcome<()> {
+    if skills_dir.join(name).symlink_metadata().is_ok() && !replaces {
         return Err(Refusal(format!(
             "a skill directory named {name:?} already exists in {}",
             skills_dir.display()
         )));
     }
     let (lock, _) = crate::skills::lock::read_lock(skills_dir);
-    if lock.skills.contains_key(name) {
+    if lock.skills.contains_key(name) && !replaces {
         return Err(Refusal(format!(
-            "the lock already records a skill named {name:?}; remove it first (update arrives in a later phase)"
+            "the lock already records a skill named {name:?}; update it with `daemoneye skill update {name}`, or remove it first"
         )));
     }
     Ok(())
@@ -431,6 +496,13 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<PlanFile>) {
 /// `skills/` is untouched — the rollback must not touch another install's
 /// directory that the re-check found there.
 pub fn commit_install(prepared: Prepared, skills_dir: &Path) -> Outcome<()> {
+    // A git fetch always resolves a commit; a local copy never has one.
+    let commit = prepared.commit.clone();
+    let source_kind = if commit.is_some() {
+        LockSourceKind::Git
+    } else {
+        LockSourceKind::Local
+    };
     let name = prepared.plan.name.clone();
     let spec = prepared.plan.source_spec.clone();
     let from = prepared.quarantine.path.join(&prepared.selected.rel_dir);
@@ -447,7 +519,7 @@ pub fn commit_install(prepared: Prepared, skills_dir: &Path) -> Outcome<()> {
     if created {
         set_mode_0700(skills_dir);
     }
-    check_name_free(skills_dir, &name)?;
+    check_name_free(skills_dir, &name, false)?;
 
     // The rename happens inside the lock closure, after the name is
     // re-checked there; the closure returns an error to roll it back.
@@ -474,10 +546,10 @@ pub fn commit_install(prepared: Prepared, skills_dir: &Path) -> Outcome<()> {
         let content_hash = content_hash(&to_for_closure);
         let entry = LockEntry {
             source: Some(LockSource {
-                kind: LockSourceKind::Local,
+                kind: source_kind,
                 spec,
             }),
-            commit: None,
+            commit: commit.clone(),
             sha256: None,
             content_hash,
             installed_at: now_rfc3339(),
@@ -508,7 +580,7 @@ pub fn commit_install(prepared: Prepared, skills_dir: &Path) -> Outcome<()> {
 }
 
 /// Now, RFC 3339 UTC.
-fn now_rfc3339() -> String {
+pub(crate) fn now_rfc3339() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 

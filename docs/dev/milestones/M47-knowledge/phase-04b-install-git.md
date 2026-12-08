@@ -1,7 +1,7 @@
 # Phase 04b — install-git: the git source and `skill update`
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-08
 **Depends on:** phase 04a (done)
 **Estimated diff:** about +1000 / −30 lines (about half of it tests)
@@ -338,3 +338,210 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-08 14:15 (started)
+
+Work on phase 04b has begun: the git source, `Source::Git` parsing, the
+git fetch through `bounded_output_with`, `prepare_update`/commit in a new
+`src/skills/install/update.rs`, and the `skill update` CLI verb.
+
+Task list:
+1. Behaviour 1 — pure `Source::Git` parsing + `from_lock` re-parse, with tests.
+2. Behaviours 2–3 — the git fetch (quarantine-owned clone dir, hooks off,
+   file protocol off outside tests), install from git, commit lock fields.
+3. Behaviour 4 — `prepare_update` and `commit_update` in
+   `src/skills/install/update.rs` with rollback, plus tests.
+4. Behaviour 5 — CLI: `skill update` verb, help lines, exit codes; render
+   test for the update plan.
+5. Gates + evidence — the four gates, criteria 3–9, mutation checks, Update
+   Log transcripts.
+
+### Update — 2026-12-08 (executor hard_fail)
+
+The executor run ended `hard_fail` (`NoProgressStall`, 100 read-only
+turns) after 883 turns. It left most of the phase written but
+uncommitted: the git parse, the fetch, `update.rs` and the CLI verb.
+
+### Update — 2026-12-08 (takeover)
+
+The architect took the phase over from the executor's partial tree. Fixed:
+
+- **The update rollback never restored the old skill.** A lock-write
+  failure after both renames tried to rename the old directory back
+  onto the occupied `skills/<name>`, which fails. The rollback test
+  passed anyway because its old and new skills had the same text.
+  - `commit_update` now takes the whole `PreparedUpdate`.
+  - It moves the old directory into a quarantine directory of its own,
+    and re-checks both the entry hash and the on-disk hash.
+  - On failure it moves the new tree back out, then the old one back in.
+  - The test now uses distinct installed and upstream text.
+- **The git install tests skipped the pipeline.** They built `Prepared`
+  by hand, with `files: vec![]`, so the subpath assertion was vacuous.
+  The escaping-subpath case named an uncommitted symlink, so the
+  containment check never ran. They now go through `prepare_source` and
+  `commit_install`, and the escape test commits a symlink to a real
+  outside skill. `Prepared::for_tests` and `commit_prepared` are gone.
+- **`replaces` was inferred from `--name`.** `install --name <existing>`
+  passed the plan, then was refused only at commit. It is now an
+  explicit `prepare_source` argument that only `update` sets.
+- **The git clone used a separate `GitQuarantine` type.** It is now a
+  plain `QuarantineDir`, so the stale sweep covers it.
+- **`cut` could panic.** It sliced bytes, which panics inside a
+  multibyte character; it now takes characters.
+- **`git fetch` gets `--`** before the URL and the ref.
+- **`rewrite_spec_ref`** now splits a shorthand at its first `@`, as
+  the parse does, so a ref holding `/` rewrites cleanly.
+- **`/tmp` leaks.** The update and git tests used hand-named dirs. The
+  CLI's `skill_tests` `Root` removed only its `skills/` child, leaking
+  16 `de_skill_test_*` dirs per run (the phase 02 leftovers). All three
+  now use `tempfile`.
+- **Test git ignores the user's config.** `git_for_tests` sets
+  `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`.
+- **CLI output.** When old and new are equal, `skill update` prints
+  `local changes replaced` (a `--force` run) or `now follows <ref>` (a
+  `--ref` run) instead of `X → X`.
+- Removed unused helpers: `Source::kind_name` and the `UpdatePlan` /
+  `PreparedUpdate` accessors.
+
+**Criterion 1.** The name loop printed nothing, and
+`render_update_plan_shows_old_and_new` exists.
+
+**Criterion 3.** `skill update --help` exits 0 (in the e2e below).
+`grep -rn 'protocol.file.allow=always' src/` prints nothing, because the
+value is formatted in at run time. The file-allowing value lives in
+`src/skills/install/git.rs`:
+
+- line 26: `Allow,`, gated by `#[cfg(test)]` on line 25;
+- line 34: `FileTransport::Allow => "always",`, gated by `#[cfg(test)]`
+  on line 33.
+
+Production has no way to build it: `grep -rn "FileTransport::Allow" src`
+outside `*_tests.rs` prints only line 34.
+
+**Criterion 4.** The `git diff --stat HEAD` of Cargo.toml, Cargo.lock
+and both allowlists printed nothing.
+
+**Criteria 5 and 9** (marker `/tmp/de-m47-04b-marker`, then the four
+gates; `sort | uniq -c` of the output):
+
+```
+fmt ok
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 18.50s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+test daemon::tests::run_once_does_not_restart_a_panicked_task ... ok
+test result: ok. 3992 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 176.50s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.16s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.16s
+test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 11.61s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.11s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.36s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.25s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+`find ~/.daemoneye -newer /tmp/de-m47-04b-marker` printed nothing, and
+`pgrep -af '^/home/matt/src/daemoneye/target'` printed nothing.
+
+**Criterion 6.** The `/tmp` delta was `0` for `cargo test --lib --
+skills::`, and `0` for `-- skill`, which adds the CLI tests. The full
+`cargo test` still leaves about 150 `/tmp/.tmp*` and 12 `/tmp/de_test_*`
+entries from modules outside this phase; that leak predates it and is
+carried below.
+
+**Criterion 7** (local e2e, scratch HOME):
+
+```
+H=/tmp/claude-1000/s/487693940265/scratchpad/e2e04b.V8oC
+--- refusals
+file:// URLs are not supported; use the local path "/tmp/claude-1000/s/487693940265/scratchpad/e2e04b.V8oC/repo" instead
+1
+the ref "-x" starts with '-'; it may not look like a git option
+1
+no skill named "nope" is installed from a source; only an installed skill can be updated
+1
+--- local install
+installed probe (1 file) from /tmp/claude-1000/s/487693940265/scratchpad/e2e04b.V8oC/repo/skills/probe
+0
+--- up to date
+probe is up to date (sha256:80dc416e7bf46016b03ec4addbe027af8de9047408489a71971abb83a4dc4def)
+0
+--- modified
+the skill "probe" has been modified since it was installed; pass --force to replace the local changes
+1
+updated probe: sha256:80dc416e7bf46016b03ec4addbe027af8de9047408489a71971abb83a4dc4def → sha256:80dc416e7bf46016b03ec4addbe027af8de9047408489a71971abb83a4dc4def
+0
+0
+--- --ref on local
+--ref applies only to a git source; "probe" was installed from a local source
+1
+--- quarantine
+--- help
+0
+```
+
+**Criterion 8** (network e2e):
+
+```
+H2=/tmp/claude-1000/s/487693940265/scratchpad/e2e04bnet.swWS
+installed pdf (12 files) from anthropics/skills/skills/pdf at c82f95b
+0
+      "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+        "kind": "git",
+        "spec": "anthropics/skills/skills/pdf"
+pdf is up to date (c82f95bc9d46711013adb11f692bcd915f559ce0)
+0
+FORMS.md
+LICENSE.txt
+REFERENCE.md
+SKILL.md
+scripts
+```
+
+After that, `skill update pdf --ref main --yes` printed
+`updated pdf: now follows main (c82f95bc…)` and the lock spec became
+`anthropics/skills/skills/pdf@main`. A second `skill update pdf --yes`
+reported up to date and exited 0. `--ref 'a b'` was refused with exit 1.
+
+**Criterion 10** (mutations, each reverted and confirmed by grep):
+
+- With the containment check disabled (`if false && …`):
+  `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4001 filtered out` —
+  `a_subpath_escaping_the_clone_is_refused`, panicked at
+  `git_tests.rs:421`.
+- With the rollback's two renames removed:
+  `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4001 filtered out` —
+  `a_failed_update_lock_write_restores_the_old_skill`, panicked at
+  `update_tests.rs:503`.
+
+### Review — 2026-12-08 (done, escalated)
+
+Verdict: escalated. The executor stalled (`hard_fail` at turn 883) and
+the architect took the phase over. Executor: GLM-5.3-Flash, then Claude.
+
+Scope: the closed file list, plus `src/cli/commands/skill_tests.rs`'s
+temp-dir helper (the leak).
+
+Calibration: the executor wrote most of the code but stalled before its
+evidence. Two of its tests passed without testing anything:
+
+- the old and new skills had the same text;
+- the test asserted on a list it had built empty itself.
+
+Each needs a mutation the review re-runs, which this phase's criterion
+10 named and caught. A rollback test should always use distinct old and
+new content.
+
+Carried:
+
+- The full-suite `/tmp` leak (`.tmp*` and `de_test_*` from modules
+  outside skills) is pre-existing, for a later cleanup.
+- 03b's carried findings go to phase 07, unchanged.
+

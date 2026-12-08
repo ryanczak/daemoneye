@@ -25,14 +25,30 @@ pub enum SkillCommands {
     /// Print every diagnostic of every skill and of the lock file, then a
     /// count. Exits 1 when any diagnostic is an error.
     Check,
-    /// Install a skill from a local directory into ~/.daemoneye/skills/.
+    /// Install a skill from a local directory or a git repository
+    /// (owner/repo[/path…][@ref], or any git URL) into ~/.daemoneye/skills/.
     Install {
-        /// The source: a local directory (only local directories are
-        /// supported so far)
+        /// The source: a local directory, the GitHub shorthand
+        /// owner/repo[/path…][@ref], or a git URL (https/ssh/git, or the
+        /// scp form user@host:path)
         source: String,
         /// Install the skill with this name from a source holding several
         #[arg(long, value_name = "N")]
         name: Option<String>,
+        /// Skip the confirmation question
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Bring an installed skill up to date with its source.
+    Update {
+        /// The skill's directory name
+        name: String,
+        /// Fetch this ref instead of the recorded one (git sources only)
+        #[arg(long, value_name = "R")]
+        r#ref: Option<String>,
+        /// Replace local modifications without asking
+        #[arg(long)]
+        force: bool,
         /// Skip the confirmation question
         #[arg(long)]
         yes: bool,
@@ -56,6 +72,17 @@ pub fn run_skill(cmd: SkillCommands) -> anyhow::Result<()> {
         // the exit: a refusal exits 1.
         SkillCommands::Install { source, name, yes } => {
             let code = run_install(&source, name.as_deref(), yes)?;
+            if code != 0 {
+                process::exit(code);
+            }
+        }
+        SkillCommands::Update {
+            name,
+            r#ref,
+            force,
+            yes,
+        } => {
+            let code = run_update(&name, r#ref.as_deref(), force, yes)?;
             if code != 0 {
                 process::exit(code);
             }
@@ -88,7 +115,9 @@ pub fn run_skill(cmd: SkillCommands) -> anyhow::Result<()> {
                         process::exit(code);
                     }
                 }
-                SkillCommands::Install { .. } | SkillCommands::Remove { .. } => {}
+                SkillCommands::Install { .. }
+                | SkillCommands::Update { .. }
+                | SkillCommands::Remove { .. } => {}
             }
         }
     }
@@ -143,6 +172,10 @@ fn run_install(source: &str, name: Option<&str>, yes: bool) -> anyhow::Result<i3
     let selected = prepared.plan.name.clone();
     let spec = prepared.plan.source_spec.clone();
     let file_count = prepared.plan.files.len();
+    let short_commit = prepared
+        .commit
+        .as_deref()
+        .map(|c| c.chars().take(7).collect::<String>());
     if let Some(skill_md) = read_selected_skill_md(prepared.quarantine_path(), &prepared.selected) {
         print!("{skill_md}");
     }
@@ -158,8 +191,75 @@ fn run_install(source: &str, name: Option<&str>, yes: bool) -> anyhow::Result<i3
     match crate::skills::install::commit_install(prepared, &skills_dir) {
         Ok(()) => {
             let plural = if file_count == 1 { "file" } else { "files" };
-            println!("installed {selected} ({file_count} {plural}) from {spec}");
+            match &short_commit {
+                Some(short) => {
+                    println!("installed {selected} ({file_count} {plural}) from {spec} at {short}")
+                }
+                None => println!("installed {selected} ({file_count} {plural}) from {spec}"),
+            }
         }
+        Err(refusal) => {
+            eprintln!("{refusal}");
+            return Ok(1);
+        }
+    }
+    Ok(0)
+}
+
+/// `daemoneye skill update <name> [--ref R] [--force] [--yes]`.
+fn run_update(name: &str, new_ref: Option<&str>, force: bool, yes: bool) -> anyhow::Result<i32> {
+    let skills_dir = skills_dir();
+    let quarantine_root = crate::config::skills_quarantine_dir();
+    let outcome = match crate::skills::install::prepare_update(
+        name,
+        new_ref,
+        force,
+        &skills_dir,
+        &quarantine_root,
+    ) {
+        Ok(outcome) => outcome,
+        Err(refusal) => {
+            eprintln!("{refusal}");
+            return Ok(1);
+        }
+    };
+    let prepared_update = match outcome {
+        crate::skills::install::UpdateOutcome::UpToDate(u) => {
+            println!("{} is up to date ({})", u.name, u.current);
+            return Ok(0);
+        }
+        crate::skills::install::UpdateOutcome::Prepared(p) => p,
+    };
+    print!("{}", prepared_update.render());
+    if let Some(skill_md) =
+        read_selected_skill_md(prepared_update.quarantine_path(), &prepared_update.selected)
+    {
+        print!("{skill_md}");
+    }
+    if !yes {
+        if !stdin_is_terminal() {
+            return off_terminal_refusal("update");
+        }
+        if !confirm(&format!("Update {name}? [y/N]")) {
+            println!("Cancelled.");
+            return Ok(0);
+        }
+    }
+    let update = &prepared_update.update;
+    let old = update
+        .old_commit
+        .clone()
+        .unwrap_or_else(|| update.old_hash.clone());
+    let new = update
+        .new_commit
+        .clone()
+        .unwrap_or_else(|| update.plan.content_hash.clone());
+    match crate::skills::install::commit_update(*prepared_update, &skills_dir) {
+        Ok(()) if old == new => match new_ref {
+            Some(r) => println!("updated {name}: now follows {r} ({new})"),
+            None => println!("updated {name}: local changes replaced ({new})"),
+        },
+        Ok(()) => println!("updated {name}: {old} → {new}"),
         Err(refusal) => {
             eprintln!("{refusal}");
             return Ok(1);

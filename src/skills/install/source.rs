@@ -1,15 +1,20 @@
-//! The install source. This phase: local directories only. `Source::parse`
-//! is the one API git (04b) and archives (05) extend — the pipeline is
-//! written against it.
+//! The install source: local directories and git repositories. Archives
+//! and file URLs (phase 05) extend from here. `Source::parse` is the one
+//! API the pipeline is written against; a lock entry reparses through
+//! `Source::from_lock`, by its recorded kind only — never through the
+//! full rules, so a directory named `owner/repo` under the cwd cannot
+//! turn an installed git skill local at update time.
 
 use std::path::{Path, PathBuf};
 
 use super::Outcome;
+use crate::skills::lock::LockSourceKind;
 
 /// Where a skill comes from. The local variant carries the canonicalised
-/// absolute path; the lock records that path as the `spec`, so phase 04b's
-/// `update` re-fetches from the same place regardless of the cwd or `HOME`
-/// it runs under.
+/// absolute path; the lock records that path as the `spec`, so `update`
+/// re-fetches from the same place regardless of the cwd or `HOME` it runs
+/// under. The git variant carries the clone URL, an optional subpath and
+/// an optional ref; the lock records the trimmed text the user gave.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     Local {
@@ -18,68 +23,359 @@ pub enum Source {
         /// The canonicalised absolute path.
         path: PathBuf,
     },
+    Git {
+        /// The trimmed text the user gave — what the lock records.
+        spec: String,
+        /// The clone URL.
+        url: String,
+        /// A directory inside the clone to install from. URLs take none.
+        subpath: Option<String>,
+        /// The ref to fetch; `None` fetches HEAD.
+        r#ref: Option<String>,
+    },
 }
 
 impl Source {
-    /// Parse a source spec. Accepted here:
-    /// - an absolute path;
-    /// - a path starting `./`, `../` or `~/`, with `~` expanded from `HOME`;
-    /// - any other string that names an existing directory.
+    /// Parse a source spec. Accepted, in order:
+    /// - an absolute path, a path starting `./`, `../` or `~/`, or any
+    ///   other string naming an existing directory — local;
+    /// - the shorthand `owner/repo[/path…][@ref]` — GitHub;
+    /// - a URL starting `https://`, `http://`, `ssh://` or `git://`, or
+    ///   the scp form `user@host:path` — git.
     ///
-    /// Anything else is refused: only local directories are supported so
-    /// far.
+    /// Anything else is refused, with a reason and no `git` run.
     pub fn parse(spec: &str) -> Outcome<Source> {
         let trimmed = spec.trim();
         if trimmed.is_empty() {
             return Err(super::Refusal("the source is empty".to_string()));
         }
-        let expanded = expand_home(trimmed);
-        let path = Path::new(&expanded);
-        let candidate = if path.is_absolute() {
-            path.to_path_buf()
-        } else if looks_like_relative_path(trimmed) {
-            std::env::current_dir()
-                .map_err(|e| {
-                    super::Refusal(format!("the current directory could not be read: {e}"))
-                })?
-                .join(path)
-        } else {
-            path.to_path_buf()
-        };
-        if !candidate.is_dir() {
+        if trimmed.starts_with('-') {
             return Err(super::Refusal(format!(
-                "{spec:?} is not an existing directory (only local directories are supported so far)"
+                "{trimmed:?} starts with '-'; a source may not look like a git option"
             )));
         }
-        let canonical = candidate
-            .canonicalize()
-            .map_err(|e| super::Refusal(format!("{spec:?} could not be resolved: {e}")))?;
-        Ok(Source::Local {
-            spec: canonical.to_string_lossy().into_owned(),
-            path: canonical,
-        })
+        if is_local_spec(trimmed) {
+            return parse_local(trimmed);
+        }
+        parse_git(trimmed)
     }
 
-    /// The lock source kind. `Local` here; git/archive/url arrive later.
-    pub fn kind(&self) -> crate::skills::lock::LockSourceKind {
-        match self {
-            Source::Local { .. } => crate::skills::lock::LockSourceKind::Local,
+    /// Re-parse a lock entry's source by its recorded kind. A git spec is
+    /// parsed by the git rules only, so a directory that happens to sit
+    /// at the spec's path cannot make the skill local. A spec naming an
+    /// absolute path that is not a URL form is taken as the recorded
+    /// clone path itself — the lock's spec is the trimmed text the user
+    /// gave, which for a fixture or bare-path remote is that path.
+    pub fn from_lock(kind: LockSourceKind, spec: &str) -> Outcome<Source> {
+        let trimmed = spec.trim();
+        match kind {
+            LockSourceKind::Local => Ok(Source::Local {
+                spec: trimmed.to_string(),
+                path: PathBuf::from(trimmed),
+            }),
+            LockSourceKind::Git => {
+                if trimmed.is_empty() {
+                    return Err(super::Refusal(
+                        "the recorded source spec is empty".to_string(),
+                    ));
+                }
+                if Path::new(trimmed).is_absolute() && !starts_with_scheme(trimmed) {
+                    let (url, ref_part) = split_last_segment_ref(trimmed);
+                    let r#ref = match ref_part {
+                        Some(r) => {
+                            validate_ref(&r)?;
+                            Some(r)
+                        }
+                        None => None,
+                    };
+                    return Ok(Source::Git {
+                        spec: trimmed.to_string(),
+                        url,
+                        subpath: None,
+                        r#ref,
+                    });
+                }
+                parse_git(trimmed)
+            }
+            LockSourceKind::Archive | LockSourceKind::Url => Err(super::Refusal(format!(
+                "the source kind {kind:?} is not supported yet; it arrives in a later phase"
+            ))),
+            LockSourceKind::Authored => Err(super::Refusal(
+                "an authored skill has no source to update from".to_string(),
+            )),
         }
     }
 
-    /// The spec string the lock records — the canonicalised absolute path.
+    /// The lock source kind.
+    pub fn kind(&self) -> LockSourceKind {
+        match self {
+            Source::Local { .. } => LockSourceKind::Local,
+            Source::Git { .. } => LockSourceKind::Git,
+        }
+    }
+
+    /// The spec string the lock records.
     pub fn spec(&self) -> &str {
         match self {
             Source::Local { spec, .. } => spec,
+            Source::Git { spec, .. } => spec,
         }
     }
 
-    /// The canonicalised path to fetch from.
-    pub fn spec_path(&self) -> &Path {
+    /// The path to fetch from, for a local source; `None` for git, whose
+    /// fetch resolves its own clone directory.
+    pub fn spec_path(&self) -> Option<&Path> {
         match self {
-            Source::Local { path, .. } => path,
+            Source::Local { path, .. } => Some(path),
+            Source::Git { .. } => None,
         }
     }
+}
+
+/// A spec is local when it is absolute, starts `./`, `../` or `~/`, or
+/// names an existing directory. The existing-directory rule runs before
+/// the shorthand rule, so `owner/repo` under the cwd stays local.
+fn is_local_spec(spec: &str) -> bool {
+    let expanded = expand_home(spec);
+    let path = Path::new(&expanded);
+    if path.is_absolute() {
+        return true;
+    }
+    if looks_like_relative_path(spec) || spec == "~" {
+        return true;
+    }
+    path.is_dir()
+}
+
+fn parse_local(spec: &str) -> Outcome<Source> {
+    let expanded = expand_home(spec);
+    let path = Path::new(&expanded);
+    let candidate = if path.is_absolute() {
+        path.to_path_buf()
+    } else if looks_like_relative_path(spec) {
+        std::env::current_dir()
+            .map_err(|e| super::Refusal(format!("the current directory could not be read: {e}")))?
+            .join(path)
+    } else {
+        path.to_path_buf()
+    };
+    if !candidate.is_dir() {
+        return Err(super::Refusal(format!(
+            "{spec:?} is not an existing directory"
+        )));
+    }
+    let canonical = candidate
+        .canonicalize()
+        .map_err(|e| super::Refusal(format!("{spec:?} could not be resolved: {e}")))?;
+    Ok(Source::Local {
+        spec: canonical.to_string_lossy().into_owned(),
+        path: canonical,
+    })
+}
+
+/// The git rules, pure: no `git` runs here. `spec` is already trimmed.
+fn parse_git(spec: &str) -> Outcome<Source> {
+    if spec.starts_with('-') {
+        return Err(super::Refusal(format!(
+            "{spec:?} starts with '-'; a source may not look like a git option"
+        )));
+    }
+    if let Some(rest) = spec.strip_prefix("file://") {
+        return Err(super::Refusal(format!(
+            "file:// URLs are not supported; use the local path {rest:?} instead"
+        )));
+    }
+    if is_transport_form(spec) {
+        return Err(super::Refusal(format!(
+            "{spec:?} uses a <transport>:: remote-helper form; DaemonEye runs only git's own transports"
+        )));
+    }
+    if starts_with_scheme(spec) {
+        return parse_url(spec);
+    }
+    if is_scp_form(spec) {
+        return parse_url(spec);
+    }
+    parse_shorthand(spec)
+}
+
+fn starts_with_scheme(spec: &str) -> bool {
+    ["https://", "http://", "ssh://", "git://"]
+        .iter()
+        .any(|s| spec.starts_with(s))
+}
+
+/// `ext::…` and any other `<transport>::` form: the text before the first
+/// `::` holds no `/`, so `https://host/a::b` is not one.
+fn is_transport_form(spec: &str) -> bool {
+    match spec.find("::") {
+        Some(i) => !spec[..i].contains('/'),
+        None => false,
+    }
+}
+
+/// `[user@]host:path` with no scheme: the `:` sits before any `/`.
+fn is_scp_form(spec: &str) -> bool {
+    let Some(at) = spec.find('@') else {
+        return false;
+    };
+    let Some(colon) = spec.find(':') else {
+        return false;
+    };
+    colon > at && !spec[..colon].contains('/')
+}
+
+/// A scheme URL or scp form. The ref, when present, follows an `@` on the
+/// last `/`-segment; the `user@` of the scp form never does. A URL or its
+/// ref may not start with `-`.
+fn parse_url(spec: &str) -> Outcome<Source> {
+    if spec.starts_with('-') {
+        return Err(super::Refusal(format!(
+            "{spec:?} starts with '-'; a source may not look like a git option"
+        )));
+    }
+    let (url, ref_part) = split_last_segment_ref(spec);
+    let r#ref = match ref_part {
+        Some(r) => {
+            validate_ref(&r)?;
+            Some(r)
+        }
+        None => None,
+    };
+    // The URL's authority (after the scheme) may not start with '-' either:
+    // `https://-x/y` puts the dash in the host, which git would still read
+    // as an option-bearing argument.
+    let authority = url.split_once("://").map(|(_, rest)| rest).unwrap_or(&url);
+    if url.starts_with('-') || authority.starts_with('-') {
+        return Err(super::Refusal(format!(
+            "{spec:?} names a URL starting '-'; a source may not look like a git option"
+        )));
+    }
+    if url.starts_with("https://")
+        && [".zip", ".tar.gz", ".tgz", ".skill", "skill.md"]
+            .iter()
+            .any(|suffix| url.to_lowercase().ends_with(suffix))
+    {
+        return Err(super::Refusal(format!(
+            "{spec:?} looks like an archive or file URL; archive and file URLs arrive in a later phase"
+        )));
+    }
+    Ok(Source::Git {
+        spec: spec.to_string(),
+        url,
+        subpath: None,
+        r#ref,
+    })
+}
+
+/// Split a trailing `@ref` off the URL's last `/`-segment:
+/// `https://h/o/r.git@v1` → (`https://h/o/r.git`, `v1`).
+fn split_last_segment_ref(spec: &str) -> (String, Option<String>) {
+    let Some(slash) = spec.rfind('/') else {
+        return (spec.to_string(), None);
+    };
+    let last = &spec[slash + 1..];
+    match last.find('@') {
+        Some(at) => (
+            format!("{}{}", &spec[..slash + 1], &last[..at]),
+            Some(last[at + 1..].to_string()),
+        ),
+        None => (spec.to_string(), None),
+    }
+}
+
+/// `owner/repo[/path…][@ref]` → `https://github.com/owner/repo.git`.
+fn parse_shorthand(spec: &str) -> Outcome<Source> {
+    let (repo_part, ref_part) = match spec.find('@') {
+        Some(i) => (&spec[..i], Some(&spec[i + 1..])),
+        None => (spec, None),
+    };
+    let segments: Vec<&str> = repo_part.split('/').collect();
+    if segments.len() < 2 {
+        return Err(no_rule(spec));
+    }
+    for segment in [segments[0], segments[1]] {
+        if !is_owner_segment(segment) {
+            return Err(no_rule(spec));
+        }
+    }
+    for segment in &segments[2..] {
+        if segment.is_empty() || *segment == "." || *segment == ".." {
+            return Err(no_rule(spec));
+        }
+    }
+    let r#ref = match ref_part {
+        Some(r) => {
+            validate_ref(r)?;
+            Some(r.to_string())
+        }
+        None => None,
+    };
+    Ok(Source::Git {
+        spec: spec.to_string(),
+        url: format!("https://github.com/{}/{}.git", segments[0], segments[1]),
+        subpath: if segments.len() > 2 {
+            Some(segments[2..].join("/"))
+        } else {
+            None
+        },
+        r#ref,
+    })
+}
+
+/// `owner` and `repo`: one segment of `[A-Za-z0-9_.-]`, not starting
+/// with `.` or `-`.
+fn is_owner_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && !segment.starts_with('.')
+        && !segment.starts_with('-')
+        && segment
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-')
+}
+
+/// A ref may not start with `-` and may not hold whitespace, `..`, `~`,
+/// `^`, `:`, `?`, `*`, `[` or `\`.
+pub(crate) fn validate_ref(r: &str) -> Outcome<()> {
+    if r.is_empty() {
+        return Err(super::Refusal("the ref is empty".to_string()));
+    }
+    if r.starts_with('-') {
+        return Err(super::Refusal(format!(
+            "the ref {r:?} starts with '-'; it may not look like a git option"
+        )));
+    }
+    let forbidden = r.chars().any(char::is_whitespace)
+        || r.contains("..")
+        || ["~", "^", ":", "?", "*", "[", "\\"]
+            .iter()
+            .any(|c| r.contains(c));
+    if forbidden {
+        return Err(super::Refusal(format!(
+            "the ref {r:?} holds a character a git ref may not: whitespace, .., ~, ^, :, ?, *, [ or \\"
+        )));
+    }
+    Ok(())
+}
+
+/// Rewrite a spec's ref for `skill update --ref`, replacing the recorded
+/// one or appending one. A URL (or a recorded clone path) carries its ref
+/// after an `@` on the last `/`-segment; the shorthand after its first
+/// `@`, since a ref may itself hold a `/`. The result is re-parsed, so a
+/// bad ref is refused there.
+pub(crate) fn rewrite_spec_ref(spec: &str, new_ref: &str) -> String {
+    if starts_with_scheme(spec) || is_scp_form(spec) || Path::new(spec).is_absolute() {
+        let (url, _) = split_last_segment_ref(spec);
+        return format!("{url}@{new_ref}");
+    }
+    let repo = spec.split_once('@').map_or(spec, |(repo, _)| repo);
+    format!("{repo}@{new_ref}")
+}
+
+fn no_rule(spec: &str) -> super::Refusal {
+    super::Refusal(format!(
+        "{spec:?} does not name a source: use owner/repo[/path…][@ref], a git URL, or a local directory"
+    ))
 }
 
 /// `~/…` expands from `HOME`. A bare `~` is the home itself. Anything else

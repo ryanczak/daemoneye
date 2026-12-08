@@ -50,7 +50,7 @@ fn an_absolute_path_parses_to_its_canonical_form() {
     let src = Source::parse(&dir.to_string_lossy()).expect("absolute");
     assert_eq!(
         src.spec_path(),
-        dir.canonicalize().expect("canonical"),
+        Some(dir.canonicalize().expect("canonical").as_path()),
         "the path is canonicalised"
     );
     assert_eq!(
@@ -90,7 +90,13 @@ fn a_relative_dot_path_parses() {
     let src = Source::parse(&dot_spec).expect("./ spec resolves against the cwd");
     assert_eq!(
         src.spec_path(),
-        under_cwd.path().canonicalize().expect("canonical"),
+        Some(
+            under_cwd
+                .path()
+                .canonicalize()
+                .expect("canonical")
+                .as_path()
+        ),
         "./ spec: {dot_spec}"
     );
     assert_eq!(
@@ -115,7 +121,7 @@ fn a_relative_dot_path_parses() {
     let src = Source::parse(&parent_spec).expect("../ spec resolves against the cwd");
     assert_eq!(
         src.spec_path(),
-        dir.canonicalize().expect("canonical"),
+        Some(dir.canonicalize().expect("canonical").as_path()),
         "../ spec: {parent_spec}"
     );
     assert_eq!(
@@ -155,7 +161,7 @@ fn a_home_relative_path_expands_home() {
     let src = Source::parse("~/myskill").expect("~/ path");
     assert_eq!(
         src.spec_path(),
-        dir.canonicalize().expect("canonical"),
+        Some(dir.canonicalize().expect("canonical").as_path()),
         "~/ expands from HOME"
     );
     assert_eq!(
@@ -173,19 +179,26 @@ fn a_home_relative_path_expands_home() {
 fn a_bare_home_tilde_expands() {
     let (guard, home) = crate::test_home();
     let src = Source::parse("~").expect("bare ~");
-    assert_eq!(src.spec_path(), home.path().canonicalize().expect("canon"));
+    assert_eq!(
+        src.spec_path(),
+        Some(home.path().canonicalize().expect("canon").as_path())
+    );
     drop(guard);
 }
 
 #[test]
-fn anything_else_is_refused_as_local_only() {
-    for bad in ["anthropics/skills", "https://example.com/skill.zip", "pdf"] {
-        let Refusal(message) = Source::parse(bad).expect_err(bad);
-        assert!(
-            message.contains("only local directories are supported so far"),
-            "{bad:?} is refused with the local-only note: {message}"
-        );
-    }
+fn a_bare_shorthand_now_parses_git() {
+    // The git source is live, so a valid shorthand parses instead of
+    // being refused.
+    let src = Source::parse("anthropics/skills").expect("shorthand");
+    assert!(matches!(src, Source::Git { .. }), "{src:?}");
+    let src = Source::parse("pdf").expect_err("bare word");
+    assert!(
+        src.0.contains("does not name a source"),
+        "a bare word is refused: {src}"
+    );
+    let Refusal(message) = Source::parse("https://example.com/skill.zip").expect_err("zip");
+    assert!(message.contains("archive"), "{message}");
 }
 
 #[test]
@@ -198,7 +211,7 @@ fn an_empty_spec_is_refused() {
 fn a_dot_slash_prefix_that_is_not_a_directory_is_refused() {
     let Refusal(message) = Source::parse("./Cargo.toml").expect_err("a file, not a directory");
     assert!(
-        message.contains("only local directories are supported so far"),
+        message.contains("is not an existing directory"),
         "a `./` path that is not a directory is refused: {message}"
     );
 }
@@ -217,5 +230,8 @@ fn a_relative_path_outside_the_cwd_names_a_real_directory() {
     // the path the rel was computed from — prefix one more `..`.
     let spec = format!("../{rel}/deep/skill");
     let src = Source::parse(&spec).expect("../ spec");
-    assert_eq!(src.spec_path(), dir.canonicalize().expect("canonical"));
+    assert_eq!(
+        src.spec_path(),
+        Some(dir.canonicalize().expect("canonical").as_path())
+    );
 }
