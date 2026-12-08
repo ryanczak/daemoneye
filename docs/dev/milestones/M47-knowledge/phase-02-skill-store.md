@@ -1,7 +1,7 @@
 # Phase 02 — skill-store: the skills directory, the lock file, the content hash, and `daemoneye skill list / info / check`
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** review
+**Status:** in-progress (bounced — [bug-02-1](bugs/bug-02-1.md))
 **Drafted:** 2026-12-07
 **Depends on:** phase 01 (done)
 **Estimated diff:** about +700 / −10 lines (about half of it tests)
@@ -12,6 +12,10 @@
 - 2026-12-07 — drafted (todo).
 - 2026-12-08 — in-progress (implementation complete, gates and evidence
   recorded) → review.
+- 2026-12-07 — review → in-progress: bounced on
+  [bug-02-1](bugs/bug-02-1.md). An unreadable locked skill drops its lock
+  entry and reads `untracked`. `check`'s exit code is untested. There is
+  a production `unreachable!`. Criteria 10–13 are new.
 
 ## Goal
 
@@ -208,6 +212,34 @@ other file.
    redirected to a file. Paste each file into the Update Log unedited,
    with whole `test result:` lines. Mutation-check one new test: break
    the line it covers, paste the red `test result:` line, then revert.
+10. **Bug 02-1 § 1: an unreadable locked skill keeps its lock entry.**
+    A store test named
+    `scan_keeps_the_lock_entry_of_an_unreadable_skill` covers two locked
+    skills. One directory has no `SKILL.md`. The other has a `SKILL.md`
+    over 1 MiB. For each, the test asserts that the status is not
+    `Untracked` and that `lock_entry` is `Some`.
+    `grep -rqE 'fn scan_keeps_the_lock_entry_of_an_unreadable_skill\b' src/skills || echo missing`
+    prints nothing, and `cargo test --lib -- scan_keeps_the_lock_entry_of_an_unreadable_skill`
+    gives `test result: ok. 1 passed`. Run this end to end once, from one
+    `bash -c`:
+    `H=$(mktemp -d); S=$H/.daemoneye/skills; mkdir -p $S/pdf $S/big && echo x > $S/pdf/notes.txt && head -c 1100000 /dev/zero | tr '\0' a > $S/big/SKILL.md && printf '{"version":1,"skills":{"pdf":{"content_hash":"sha256:x","installed_at":"2026-12-07T00:00:00Z"},"big":{"content_hash":"sha256:y","installed_at":"2026-12-07T00:00:00Z"}}}' > $S/.lock.json && HOME=$H ./target/debug/daemoneye skill list; HOME=$H ./target/debug/daemoneye skill info pdf | grep '^lock:'; rm -rf "$H"`.
+    Neither `list` line contains `untracked`. The `lock:` line is not
+    `lock: (none — untracked)`.
+11. **Bug 02-1 § 2: `check`'s exit code is tested through production
+    code.** The `Check` arm of `run_skill` takes its exit decision from
+    `check_exit_code(&Scan) -> i32`, a function in
+    `src/cli/commands/skill.rs`. The test `check_exit_code_is_1_on_an_error_and_0_on_warnings_only`
+    calls it three times: on a scan with a skill `Error` (1), on one
+    with a lock-file `Error` (1), and on one with only `Warning`s (0).
+    `grep -c 'check_exit_code(' src/cli/commands/skill.rs` prints at
+    least `2`. `grep -cE 'fn check_exit_code_is_1_on_an_error_and_0_on_warnings_only\b' src/cli/commands/skill_tests.rs`
+    prints `1`. Mutation-check it: change `Severity::Error` in
+    `check_exit_code` to `Severity::Warning`, paste the red
+    `test result:` line, then revert.
+12. **Bug 02-1 § 3: no panic in production.**
+    `grep -nE 'unreachable!|panic!\(|\.unwrap\(\)|\.expect\(' src/skills/lock.rs src/skills/store.rs src/cli/commands/skill.rs`
+    prints nothing.
+13. Criteria 1–9 still hold after the fix.
 
 ## Test plan
 
@@ -569,3 +601,52 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 The time dependency in that test is a review concern for the phase that
 owns `ask_helpers.rs` (its clock is not injected), noted here as an
 adjacent observation only — not touched in this phase.
+
+### Review — 2026-12-07 (bounced: bug-02-1)
+
+The reviewer re-ran the gates independently. `fmt`, `build` and
+`clippy` pass. The first `cargo test` failed only on the pre-existing
+flake `assemble_off_runtime_matches_the_inline_assembly`: its two
+clock reads fell either side of a second boundary (`06:03:21` against
+`06:03:22 UTC`). The second run was green in all 16 suites (lib:
+`test result: ok. 3881 passed; 0 failed; 10 ignored`). After both
+runs the real-HOME `find` and the `pgrep` printed nothing. Criteria 1
+and 3–8 hold. The reviewer ran criterion 5 against a scratch HOME and
+got the same output as the log.
+
+These were checked and are fine:
+
+- The `runtime_tree.rs` edit and the asset edit fall outside the file
+  list. They are justified: `every_policy_path_appears_in_tree` and
+  `render_matches_shipped_asset` require them, and the asset text is
+  accurate.
+- Only the one `test_home_guard()` double-take exists, and the
+  architect already fixed it (`drop(root);` in `skill_check_exits_…`).
+  No other test takes the guard twice.
+- No test calls `skills_dir()`.
+- `cargo tree -d | grep -c '^sha2'` prints `0`.
+- The lock holds `File::lock()` across the read, the change and the
+  write. The write goes to a temp file, then a rename, at mode `0600`.
+  An unreadable lock is never rewritten.
+- The hash feeds the path, a NUL, the bytes and a NUL, in sorted order.
+  It never follows a symlink.
+- The mutation evidence is real: the line `self.skill.is_some()`
+  exists in `Entry::is_valid`.
+
+Bounced on [bug-02-1](bugs/bug-02-1.md) (criteria 10–12):
+
+1. An unreadable locked skill reads `untracked` and has no lock entry.
+2. `check`'s exit code is tested only through a copy of the predicate.
+3. `lock.rs` has a production `unreachable!`.
+
+Nits. These are optional, so fix them only if you are already in the
+file:
+
+- `a_symlink_inside_the_directory_is_not_followed` asserts that a hex
+  digest does not contain `"secret"`, which is always true.
+- `unreadable_files_use_strict_permissions_in_temp_dirs` asserts only
+  that the mode is not `0`.
+- `the_subcommand_enum_has_the_three_readonly_verbs` asserts nothing.
+- `LockUpdateError::Unreadable` also carries write failures.
+- The `Vec<Diagnostic>` that `lock_update` returns is always empty.
+- `skill info` on a `missing` name says it is unknown.
