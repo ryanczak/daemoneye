@@ -1,7 +1,7 @@
 # Phase 04a — install-local: the install pipeline, the local source, `skill install` and `skill remove`
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** review
+**Status:** in-progress (bounced — see [bug-04a-1](bugs/bug-04a-1.md))
 **Drafted:** 2026-12-08
 **Depends on:** phase 03b (done)
 **Estimated diff:** about +1300 / −20 lines (about half of it tests)
@@ -11,6 +11,8 @@
 
 - 2026-12-08 — drafted (todo).
 - 2026-12-08 — in-progress (executor started).
+- 2026-12-08 — executor finished (review).
+- 2026-12-08 — review bounced: [bug-04a-1](bugs/bug-04a-1.md) (in-progress).
 
 ## Goal
 
@@ -287,6 +289,26 @@ file is better than a long one.
    `install_refuses_a_symlink_inside_the_skill`: break the check, paste
    the red `test result:` line, then revert.
 
+10. **Bug-04a-1** ([bugs/bug-04a-1.md](bugs/bug-04a-1.md)) is fixed:
+    every item of its Definition of done holds. This loop prints
+    nothing (it printed four `missing:` lines at the bounce):
+    `for t in a_relative_dot_path_parses the_lock_records_the_canonical_path install_refuses_an_offender_inside_a_root_level_skill a_refused_concurrent_install_keeps_the_other_skill; do grep -rqE "fn $t\\b" src/skills || echo "missing: $t"; done`
+    - `./` and `../` sources install. The lock's `spec` is the
+      canonicalised absolute path for every spec form.
+    - An offender inside a source that is itself the skill refuses the
+      install.
+    - A refusal from the in-lock re-check never moves or deletes
+      `skills/<name>`. The rollback undoes only this install's own
+      rename.
+    - No CLI exit path leaves a quarantine subdirectory, including the
+      off-terminal refusal.
+    - `discover_honours_a_marketplace_json` and
+      `a_failed_lock_write_leaves_no_temp_file` each go red under the
+      mutation named in the bug. Paste both red `test result:` lines.
+    - The golden vector is a written-out `sha256:` literal.
+    - `cargo test --lib -- skills::` leaves no new `/tmp/de_install_test_*`
+      or `/tmp/de_source_test_*` directory.
+
 ## Test plan
 
 - Pipeline tests in `src/skills/`, on temp directories passed as
@@ -317,7 +339,7 @@ file is better than a long one.
    Architecture references. Record a task list in the Update Log.
 2. **Implement** — Required behaviours 1–10 in the edit order above.
 3. **Definition of done** — the four gates pass, and acceptance
-   criteria 1–8 hold.
+   criteria 1–8 and 10 hold.
 4. **Evidence** — criterion 9: paste the outputs and the mutation check
    into the Update Log, then set Status to `review` here and in the
    milestone README.
@@ -628,3 +650,53 @@ kill: (-1869891): No such process
 **Commit:** 779ff17acd8709ab927ea01770d6bc75eceb737e
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-08 (bounced)
+
+Bounced with [bug-04a-1](bugs/bug-04a-1.md) (major). Problems found:
+
+- `./` and `../` sources are always refused
+  (`src/skills/install/source.rs:38`).
+- The lock records the raw spec (`~/x`, or a cwd-relative name), not
+  the canonical path (`source.rs:64`).
+- A symlink or hard link inside a source that is itself the skill is
+  installed, because the root candidate's `rel_dir` is `""` and the
+  prefix becomes `"/"` (`src/skills/install.rs:341`).
+- A refusal from the in-lock re-check rolls back the *other* install's
+  `skills/<name>` and deletes it (`install.rs:481`). The reviewer
+  reproduced this with a temporary two-thread test.
+- The off-terminal refusal calls `process::exit` with the `Prepared`
+  alive, so the quarantine stays (`src/cli/commands/skill.rs:137`).
+- `discover_honours_a_marketplace_json` and
+  `a_failed_lock_write_leaves_no_temp_file` stay green under mutation.
+  The first falls back to the walk, and the second fails on the lock
+  read.
+- The tests leak about 40 MB / 10,000 files into `/tmp` per run.
+- The golden vector is not a literal.
+
+Criterion 10 holds the fix.
+
+Checked and fine:
+- The four gates pass on the reviewer's re-run (lib `3965 passed; 0
+  failed; 10 ignored`).
+- The reviewer's mutation (inside-skill check made a no-op) turned
+  `install_refuses_a_symlink_inside_the_skill` red.
+- Symlinks are classified with `DirEntry::file_type` /
+  `symlink_metadata`, never followed.
+- The quarantine `Drop` guard and the 24 h sweep work.
+- The rollback test pre-creates a non-empty `.lock.json.tmp` directory
+  and asserts that `skills/pdf` is gone.
+- The quarantine path is in all four tables and the asset.
+- No dependency or allowlist growth.
+- The scratch-HOME criterion-7 run passes.
+
+Scope: `src/daemon/policy_tests.rs` (commit `779ff17a`) is outside the
+closed list. The deviation is justified and was logged:
+`resolve_command_without_sudo_still_uses_scripts_dir` read the ambient
+`HOME` twice with no guard, so it flaked once tests that move `HOME`
+joined the binary. The fix is a one-line guard and takes nothing else.
+
+Real HOME: `find ~/.daemoneye -newer /tmp/de-m47-04a-marker` printed
+only the known pre-existing
+`var/log/sessions/resident-1.archive.jsonl`, written by
+`daemon::webhook::process::tests::inject_into_sessions_updates_resident_history`.

@@ -18,7 +18,11 @@ M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 ([`phase-04a-install-local.md`](milestones/M47-knowledge/phase-04a-install-local.md)),
 drafted 2026-12-08: the install pipeline and the local source,
 `daemoneye skill install / remove`. Phase 04 was split: 04b is the git
-source and `skill update`.
+source and `skill update`. In progress: bounced at review 2026-12-08
+with [bug-04a-1](milestones/M47-knowledge/bugs/bug-04a-1.md) (`./`
+sources refused, raw spec in the lock, root-level offenders installed,
+a refused concurrent install deletes the other skill, two fake tests,
+`/tmp` leaks).
 Next: `/rexymcp:dispatch 04a`.
 
 M47 history:
