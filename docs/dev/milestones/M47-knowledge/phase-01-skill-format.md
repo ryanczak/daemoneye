@@ -580,3 +580,136 @@ kill: (-1064663): No such process
 **Commit:** 9400aa55ca885f746e709764d8ff3a5abf78a72d
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-08 02:40 (progress, re-dispatch after bug-01-1)
+
+All five remaining pieces of work are done, committed as `feat(skills): wire
+the parse entry point, the Skill readout and the module tests`:
+
+1. **`split` is total** (`src/skills/parse.rs`): the frontmatter slice is
+   computed from the fence line it actually matched (`consumed - fence_len`),
+   not from constants. `---` → `Err`, `---\n---` → `Ok` with empty
+   frontmatter, `---\r\nname: x\r\n---\r\nbody` → `Ok` with frontmatter
+   `name: x` and body `body`. No panic on any input.
+2. **`Skill` and its readout** (`src/skills/readout.rs`, 271 lines): every
+   field of Required behaviour 4 — text fields, `model_invocable` /
+   `user_invocable` (string `"true"` accepted), `argument_hint`, `tags`
+   (hermes then top-level, deduplicated), the sorted `ignored` list
+   (top-level names, `metadata.openclaw.requires.config`,
+   `metadata.openclaw.install`, every `metadata.hermes.<key>` but `tags`),
+   and `requirements` filled from `metadata.openclaw` / `platforms` /
+   `required_environment_variables` with `darwin`→`macos`,
+   `win32`→`windows`, deduplication, `anyBins` as one group per list, and
+   the `clawdbot`/`clawdis` fallback read only when `openclaw` is absent.
+   `metadata` as a JSON string is read via `serde_json::from_str`.
+3. **The entry point** (`src/skills/load.rs::parse_skill(dir, text,
+   strictness)`): split → `parse_yaml` (its return type now
+   `Result<(Value, bool), String>` so the retry is visible) → mapping check
+   → description skip → name rules (missing name takes the directory name,
+   as a violation) → length and type checks → readout. A repair is a
+   `Warning` at `Load` and an `Error` (with no skill) at `Install`; every
+   diagnostic's `file` is `<dir>/SKILL.md`.
+4. **37 tests** in sibling `*_tests.rs` files, wired with
+   `#[cfg(test)] #[path = …] mod tests;`. All 23 names in criterion 1
+   exist; the name loop prints nothing.
+5. **Evidence** in the entry below, captured to `/tmp/de-m47-01/*.txt`.
+
+A mutation check was run: reverting `split`'s offset computation to the
+fixed `consumed - 3` makes `crlf_closing_fence_is_not_in_the_frontmatter`
+fail (`0 passed; 1 failed`); restored, it passes.
+
+**Finish condition met:** `cargo test --lib -- skills::` reports **37
+passed** (was 0); the full lib suite reports **3841 passed** (was 3804);
+`grep -rnE 'pub struct Skill\b' src/skills` prints one line
+(`src/skills/readout.rs:25`).
+
+### Update — 2026-12-08 02:40 (end-to-end verification)
+
+Criterion 1 — `cargo test --lib -- skills::` (37 passed, ≥ 23 required), and
+the missing-name loop prints nothing (`loop done`, no `missing:` lines):
+
+```
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 3814 filtered out; finished in 0.00s
+
+loop done
+```
+
+Criterion 1a — `grep -rnE 'pub struct Skill\b' src/skills` (one line):
+
+```
+src/skills/readout.rs:25:pub struct Skill {
+```
+
+Criterion 2 — `cargo test --test layering` and `cargo test --test hygiene`:
+
+```
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.04s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.98s
+```
+
+Criterion 3 — `cargo test --lib -- doctor`:
+
+```
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 3810 filtered out; finished in 0.00s
+```
+
+Criterion 4 — the dependency and the `on_path` move:
+
+```
+54:serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
+src/skills/readout.rs:25:pub struct Skill {
+doctor on_path: no matches (as expected)
+```
+
+Criterion 5 — the preserved paths are untouched:
+
+```
+(empty output from git diff --stat HEAD -- src/daemon src/ai src/ipc.rs src/ipc_types.rs src/runbook.rs tests/hygiene_allowlist.txt tests/layering_allowlist.txt)
+```
+
+Criterion 6 — real-HOME check (marker touched, then `find`; nothing newer):
+
+```
+(empty output)
+```
+
+Criterion 7 — the four gates, then the stray-process check:
+
+```
+fmt=0
+build=0
+clippy=0
+test=0
+```
+
+Full-suite `test result:` lines (criterion 8, from `/tmp/de-m47-01/test.txt`):
+
+```
+test result: ok. 3841 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 175.11s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.99s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 11.53s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.04s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.30s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.16s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+(The second and third lines above are the two integration suites that print
+without a trailing time in the raw file; the counts are verbatim.)
+
+Mutation check — `split` reverted to `consumed - 3`, then restored:
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3850 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3850 filtered out; finished in 0.00s
+```
+
+`pgrep -af '^/home/matt/src/daemoneye/target'` after the gates: empty.
