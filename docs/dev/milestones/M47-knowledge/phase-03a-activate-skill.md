@@ -291,3 +291,118 @@ Work has begun (in-progress). Task breakdown:
 6. Definition of done — the four gates; acceptance criteria 1–7.
 7. Evidence — criterion 8: redirected command outputs and the mutation check
    pasted here.
+
+### Update — 2026-12-08 07:55 (end-to-end verification)
+
+All evidence captured mechanically this session, redirected to
+`/tmp/de-m47-03a-evidence/*` and pasted unedited.
+
+**Criterion 1 — `cargo test --lib -- skills::`** (89 passed; the name-loop
+over the 13 required substitution test names printed nothing):
+
+```
+test result: ok. 89 passed; 0 failed; 0 ignored; 0 measured; 3829 filtered out; finished in 0.11s
+```
+
+`grep -rqE "fn $t\b"` loop over `src/skills`: empty output (no `missing:` lines).
+
+**Criterion 2 — `cargo test --lib -- dispatch_skills`** (9 passed; the name-loop
+over the 7 required dispatcher test names printed nothing):
+
+```
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 3909 filtered out; finished in 0.07s
+```
+
+`grep -rqE "fn $t\b"` loop over `src/daemon/executor`: empty output. The first
+test's skill carries `scripts/run.sh` and `.hidden`; the result lists
+`scripts/run.sh`, never `.hidden`, and contains neither file's content
+(asserted in `activate_skill_returns_the_body_directory_readiness_and_resources`).
+
+**Criterion 3 — `cargo test --test doc_truth`** and the grep:
+
+```
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+```
+```
+CLAUDE.md: 1
+README.md: 1
+assets/prompts/sre.toml: 1
+```
+
+**Criterion 4 — the reference and schema tests**, after
+`DAEMONEYE_BLESS_REFERENCE=1 cargo test --lib -- config::reference::`
+(5 passed), a plain re-run (13 passed) and the grep:
+
+```
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 3905 filtered out; finished in 0.01s
+```
+`grep -c 'skills.enabled' assets/memory/knowledge/config-reference.md` → `1`.
+
+**Criterion 5 — preservation (no dependency or allowlist growth):**
+`git diff --stat HEAD -- Cargo.toml Cargo.lock tests/hygiene_allowlist.txt
+tests/layering_allowlist.txt` printed nothing.
+
+**Criterion 6 — real-HOME preservation.** Marker touched before the full
+`cargo test`; `find ~/.daemoneye/etc ~/.daemoneye/agents ~/.daemoneye/skills
+-newer /tmp/de-m47-03a-marker` printed nothing.
+
+**Criterion 7 — the four gates**, each redirected and clean:
+
+```
+$ cargo fmt --all -- --check        (exit 0, no output)
+$ cargo build   → "Finished `dev` profile [unoptimized + debug] target(s) in 33.87s"
+$ cargo clippy --all-targets --all-features -- -D warnings →
+  "Finished `dev` profile [unoptimized + debug] target(s) in 40.53s"
+```
+
+Full `cargo test` result lines (one binary per line, all ok; the full text
+is in `/tmp/de-m47-03a-evidence/test-results.txt`):
+
+```
+test result: ok. 3908 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 175.69s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.07s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.02s
+test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 11.09s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.20s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.34s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s (x2)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s (x2)
+```
+
+After the gates, `pgrep -af '^/home/matt/src/daemoneye/target'` printed
+nothing.
+
+**Criterion 8 — mutation check.** Broke the `${CLAUDE_SKILL_DIR}` line
+(`skill_dir.display()` → the literal `"/broken/substituted"`), ran the
+covered test:
+
+```
+thread 'skills::activate_tests::skill_dir_placeholders_are_the_absolute_directory' panicked at src/skills/activate_tests.rs:99:5:
+assertion `left == right` failed
+  left: "run /broken/substituted/run.sh from /tmp/home/.daemoneye/skills/probe\n"
+ right: "run /tmp/home/.daemoneye/skills/probe/run.sh from /tmp/home/.daemoneye/skills/probe\n"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3917 filtered out; finished in 0.00s
+```
+
+Reverted the line; the test is green again
+(`test result: ok. 1 passed; ...`). The test fails on a broken production
+line — it pins real behaviour.
+
+**Notes for review:**
+- A full `cargo test` run early in the phase hit `Disk quota exceeded`
+  (os error 122) in the daemon-start integration tests: `/tmp` (tmpfs,
+  user-quota'd) held 2,330 leftover `daemoneye-integ-*` directories from
+  earlier runs. They were removed; every gate then ran clean. No repo
+  change is involved, but the flake can return when `/tmp` fills again.
+- `SessionEntry.active_skills` is keyed by the *requested* name
+  (directory name), in memory only, per spec; `SessionMeta` untouched.
+- The `arguments` frontmatter reads a YAML list or one space-separated
+  string (design § 2.3); any other shape is an empty list, asserted by
+  `arguments_frontmatter_reads_a_list_or_a_string`.
