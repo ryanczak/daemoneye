@@ -64,7 +64,8 @@ new capabilities or enhance existing capabilities."
 | 03b | catalog ([phase-03b-catalog.md](phase-03b-catalog.md)) — the `## Available Skills` block within `[skills] catalog_bytes`; active skills kept across compaction and restart | done |
 | 04a | install-local ([phase-04a-install-local.md](phase-04a-install-local.md)) — the pipeline (quarantine, discover, validate, plan, commit), the local source, `daemoneye skill install / remove`; phase 02's lock carry-forwards | done |
 | 04b | install-git ([phase-04b-install-git.md](phase-04b-install-git.md)) — the git source (shallow clone, hooks off, pinned commit, subpath), `daemoneye skill update` | done |
-| 05 | install-archive — archive and `SKILL.md` URL sources, extraction hardening | todo |
+| 05a | install-archive ([phase-05a-install-archive.md](phase-05a-install-archive.md)) — hardened zip / tar.gz extraction, the local archive file source, the lock's `sha256`; the `zip`, `tar`, `flate2` dependencies | todo |
+| 05b | install-url — archive and `SKILL.md` URLs: the `https`-only download, `[skills] max_download_bytes`, update from a URL | todo |
 | 06 | audit — the rules, `dangerous` refuses, findings in the plan and in `skill check` | todo |
 | 07 | skills-tools — the `skills` group: `list_skills`, `install_skill`, `update_skill`, `remove_skill`, always-asked panel | todo |
 | 08 | write-skill — agent authoring | todo |

@@ -14,9 +14,13 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted. Next: M47 phase 05, install-archive
-(the archive and `SKILL.md` URL sources, extraction hardening); the
-architect drafts it.
+**Active phase:** M47 phase 05a, install-archive
+([`phase-05a-install-archive.md`](milestones/M47-knowledge/phase-05a-install-archive.md)),
+drafted 2026-12-08: hardened zip / tar.gz extraction, the local archive
+file source and the lock's `sha256`; adds `zip` 9.9, `tar` 0.4.46 and
+`flate2` 1.1 (design-approved, pinned by the architect). Phase 05 is
+split: 05b adds the URL sources.
+Next: `/rexymcp:dispatch 05a`.
 
 M47 history:
 - 04b install-git — done 2026-12-08 (escalated: the executor stalled at
