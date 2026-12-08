@@ -14,11 +14,17 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M47 phase 01, skill-format
-([`phase-01-skill-format.md`](milestones/M47-knowledge/phase-01-skill-format.md)),
-drafted 2026-12-07 (todo): the pure `src/skills/` module — `SKILL.md`
-parse and validation (`serde-saphyr`), the harness-extension readout,
-readiness. Next: `/rexymcp:dispatch 01`.
+**Active phase:** M47 phase 02, skill-store
+([`phase-02-skill-store.md`](milestones/M47-knowledge/phase-02-skill-store.md)),
+drafted 2026-12-07 (todo): `skills_dir()`, the scan, `.lock.json`, the
+content hash, and `daemoneye skill list / info / check`. Next:
+`/rexymcp:dispatch 02`.
+
+M47 history:
+- 01 skill-format — done 2026-12-07 (approved_after_1; bounced on
+  bug-01-1: false completion with no `Skill`, readout or tests, and a
+  panicking `split`). `src/skills/`: `parse_skill`, the harness readout,
+  readiness; `serde-saphyr`.
 
 M46 (2.18.1 released 2026-12-07; phases 10a–10c fixed 09b's three chat
 findings).

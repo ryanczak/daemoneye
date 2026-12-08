@@ -59,7 +59,7 @@ new capabilities or enhance existing capabilities."
 | #  | Phase | Status |
 |----|-------|--------|
 | 01 | skill-format ([phase-01-skill-format.md](phase-01-skill-format.md)) — `src/skills/`: `SKILL.md` parse (YAML dependency), validation at load and install strictness, the harness-extension readout, readiness | done                                                |
-| 02 | skill-store — `skills_dir()`, the scan, `.lock.json`, content hash, `daemoneye skill list / info / check` (read-only), the layering unit | todo |
+| 02 | skill-store ([phase-02-skill-store.md](phase-02-skill-store.md)) — `skills_dir()`, the scan, `.lock.json`, content hash, `daemoneye skill list / info / check` (read-only), the layering unit | todo |
 | 03 | catalog-activate — the `## Available Skills` block, `activate_skill` (substitutions, `!` neutralised), active skills kept across compaction and restart, `[skills]` config | todo |
 | 04 | install-local-git — the install pipeline (quarantine, discover, validate, plan, commit), local and git sources; `daemoneye skill install / update / remove` | todo |
 | 05 | install-archive — archive and `SKILL.md` URL sources, extraction hardening | todo |
