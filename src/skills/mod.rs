@@ -1,11 +1,22 @@
 //! The skills module: concerns and their test files.
 
 pub mod load;
+pub mod lock;
 pub mod parse;
 pub mod readiness;
 pub mod readout;
+pub mod store;
 pub mod validate;
 
 pub use load::parse_skill;
+pub use lock::{LockEntry, LockFile, LockSource, LockSourceKind, LockStatus, Origin};
 pub use parse::Strictness;
 pub use readout::Skill;
+
+#[cfg(test)]
+#[path = "lock_tests.rs"]
+mod lock_tests;
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod store_tests;

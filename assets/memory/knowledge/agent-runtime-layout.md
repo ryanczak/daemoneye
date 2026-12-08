@@ -38,6 +38,9 @@ automation, configuration, and logs live under it.
     daemoneye/
       kit.yaml               ← the daemon's own mixin; restored at every start
 
+  skills/                    ← installed Agent Skills, one directory each
+    .lock.json               ← the skills lock: origin + content hash per skill
+
   memory/
     session/                 ← user prefs, always injected at session start
     knowledge/               ← technical facts, loaded on-demand via tags

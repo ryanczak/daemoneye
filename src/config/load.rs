@@ -606,6 +606,11 @@ pub fn kits_dir() -> PathBuf {
     config_dir().join("kits")
 }
 
+/// Return the path to the installed-skills directory: `~/.daemoneye/skills/`.
+pub fn skills_dir() -> PathBuf {
+    config_dir().join("skills")
+}
+
 /// Load a named prompt from ~/.daemoneye/prompts/<name>.toml.
 /// Falls back to the built-in SRE prompt for "sre", then to the minimal default.
 pub fn load_named_prompt(name: &str) -> PromptDef {

@@ -20,6 +20,7 @@ mod restart;
 mod run_resume;
 mod scorecard;
 mod setup;
+mod skill;
 mod slash;
 mod stream;
 #[cfg(test)]
@@ -43,6 +44,7 @@ pub use restart::run_restart;
 pub use run_resume::run_resume;
 pub use scorecard::{run_records_between, run_scorecard};
 pub use setup::run_setup;
+pub use skill::{SkillCommands, run_skill};
 pub use top::{
     DaemonHeader, TopFingerprint, TopRunRow, fingerprint, header_text, plan_layout, run_top,
 };

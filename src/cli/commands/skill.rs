@@ -1,0 +1,321 @@
+//! `daemoneye skill list | info <name> | check` — read-only views over the
+//! scan of `~/.daemoneye/skills/` (design § 8). Nothing here installs,
+//! updates or removes; no daemon is needed, the disk is read directly.
+
+use std::process;
+
+use clap::Subcommand;
+
+use crate::config::diagnostic::Diagnostic;
+use crate::config::skills_dir;
+use crate::skills::readiness::RealHost;
+use crate::skills::store::{Entry, Scan, scan};
+
+/// The `daemoneye skill` subcommands.
+#[derive(Subcommand)]
+pub enum SkillCommands {
+    /// List every installed skill: name, status, validity, readiness and a
+    /// cut-down description.
+    List,
+    /// Show every readout field, diagnostic and lock entry for one skill.
+    Info {
+        /// The skill's directory name
+        name: String,
+    },
+    /// Print every diagnostic of every skill and of the lock file, then a
+    /// count. Exits 1 when any diagnostic is an error.
+    Check,
+}
+
+/// `daemoneye skill <cmd>` — dispatch to the pure render after the scan.
+pub fn run_skill(cmd: SkillCommands) -> anyhow::Result<()> {
+    let root = skills_dir();
+    let scan = scan(&root);
+    match cmd {
+        SkillCommands::List => print!("{}", render_list(&scan, &root)),
+        SkillCommands::Info { name } => match render_info(&scan, &name) {
+            Some(text) => print!("{text}"),
+            None => {
+                eprint!(
+                    "{render_info_unknown}",
+                    render_info_unknown = render_unknown(&scan, &name)
+                );
+                process::exit(1);
+            }
+        },
+        SkillCommands::Check => {
+            print!("{}", render_check(&scan));
+            if scan
+                .entries
+                .iter()
+                .flat_map(|e| e.diagnostics.iter())
+                .chain(scan.lock_diagnostics.iter())
+                .any(|d| d.severity == crate::config::diagnostic::Severity::Error)
+            {
+                process::exit(1);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `skill list` — one line per entry, or `no skills installed in <path>`.
+pub fn render_list(scan: &Scan, root: &std::path::Path) -> String {
+    if scan.entries.is_empty() && scan.missing.is_empty() {
+        return format!("no skills installed in {}\n", root.display());
+    }
+    let mut out = String::new();
+    for entry in &scan.entries {
+        out.push_str(&list_line(entry));
+    }
+    for (name, _entry) in &scan.missing {
+        out.push_str(&format!("{name}  missing  invalid\n"));
+    }
+    out
+}
+
+/// One `skill list` line: name, status, valid/invalid, readiness, description.
+fn list_line(entry: &Entry) -> String {
+    let host = RealHost;
+    let readiness = match &entry.skill {
+        Some(skill) => {
+            let missing = skill.requirements.missing(&host);
+            if missing.is_empty() {
+                "ready".to_string()
+            } else {
+                format!(
+                    "needs: {}",
+                    missing
+                        .iter()
+                        .map(|m| m.to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            }
+        }
+        None => "needs: unknown (invalid)".to_string(),
+    };
+    let description = entry
+        .skill
+        .as_ref()
+        .map(|s| s.description.as_str())
+        .unwrap_or("");
+    format!(
+        "{}  {}  {}  {}  {}\n",
+        entry.name,
+        entry.status.render(),
+        entry.valid_word(),
+        readiness,
+        cut(description, 60)
+    )
+}
+
+/// Cut `text` to at most `max` characters, appending `…` when cut.
+fn cut(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(max).collect();
+    format!("{cut}…")
+}
+
+/// `skill info <name>` — the full readout, or `None` for an unknown name.
+pub fn render_info(scan: &Scan, name: &str) -> Option<String> {
+    let entry = scan.entry(name)?;
+    let mut out = String::new();
+    out.push_str(&format!("{}  {}\n", entry.name, entry.path.display()));
+    out.push_str(&format!("status: {}\n", entry.status.render()));
+    out.push_str(&format!(
+        "valid: {} ({})\n",
+        entry.is_valid(),
+        entry.valid_word()
+    ));
+    if let Some(skill) = &entry.skill {
+        out.push_str(&format!("name: {}\n", skill.name));
+        out.push_str(&format!("description: {}\n", skill.description));
+        if let Some(w) = &skill.when_to_use {
+            out.push_str(&format!("when_to_use: {w}\n"));
+        }
+        for (label, field) in [
+            ("license", &skill.license),
+            ("compatibility", &skill.compatibility),
+            ("version", &skill.version),
+            ("homepage", &skill.homepage),
+        ] {
+            if let Some(v) = field {
+                out.push_str(&format!("{label}: {v}\n"));
+            }
+        }
+        out.push_str(&format!("model_invocable: {}\n", skill.model_invocable));
+        out.push_str(&format!("user_invocable: {}\n", skill.user_invocable));
+        if let Some(hint) = &skill.argument_hint {
+            out.push_str(&format!("argument-hint: {hint}\n"));
+        }
+        if !skill.tags.is_empty() {
+            out.push_str(&format!("tags: {}\n", skill.tags.join(", ")));
+        }
+        out.push_str(&format!("body_bytes: {}\n", skill.body.len()));
+        out.push_str(&format!(
+            "requirements: {}\n",
+            render_requirements(&skill.requirements)
+        ));
+        let host = RealHost;
+        let missing = skill.requirements.missing(&host);
+        if missing.is_empty() {
+            out.push_str("ready: yes\n");
+        } else {
+            out.push_str(&format!(
+                "ready: no — needs: {}\n",
+                missing
+                    .iter()
+                    .map(|m| m.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        out.push_str(&format!(
+            "ignored: {}\n",
+            if skill.ignored.is_empty() {
+                "(none)".to_string()
+            } else {
+                skill.ignored.join(", ")
+            }
+        ));
+    }
+    if entry.diagnostics.is_empty() {
+        out.push_str("diagnostics: none\n");
+    } else {
+        out.push_str("diagnostics:\n");
+        for d in &entry.diagnostics {
+            out.push_str(&format!("  {d}\n"));
+        }
+    }
+    match &entry.lock_entry {
+        Some(lock) => out.push_str(&format!("lock: {}\n", render_lock_entry(lock))),
+        None => out.push_str("lock: (none — untracked)\n"),
+    }
+    Some(out)
+}
+
+/// The requirements, rendered readably for `skill info`.
+fn render_requirements(r: &crate::skills::readiness::Requirements) -> String {
+    let mut parts = Vec::new();
+    if !r.os.is_empty() {
+        parts.push(format!("os: {}", r.os.join(", ")));
+    }
+    if !r.bins.is_empty() {
+        parts.push(format!("bins: {}", r.bins.join(", ")));
+    }
+    for group in &r.any_bins {
+        parts.push(format!("any of: {}", group.join(", ")));
+    }
+    if !r.env.is_empty() {
+        parts.push(format!("env: {}", r.env.join(", ")));
+    }
+    if parts.is_empty() {
+        "(none)".to_string()
+    } else {
+        parts.join("; ")
+    }
+}
+
+/// One lock entry, rendered for `skill info`.
+fn render_lock_entry(lock: &crate::skills::lock::LockEntry) -> String {
+    let mut out = format!(
+        "content_hash {} installed_at {} origin {}",
+        lock.content_hash,
+        lock.installed_at,
+        match lock.origin {
+            crate::skills::lock::Origin::Installed => "installed",
+            crate::skills::lock::Origin::Authored => "authored",
+        }
+    );
+    if let Some(source) = &lock.source {
+        let kind = match source.kind {
+            crate::skills::lock::LockSourceKind::Git => "git",
+            crate::skills::lock::LockSourceKind::Local => "local",
+            crate::skills::lock::LockSourceKind::Archive => "archive",
+            crate::skills::lock::LockSourceKind::Url => "url",
+            crate::skills::lock::LockSourceKind::Authored => "authored",
+        };
+        out.push_str(&format!(" source {kind}:{}", source.spec));
+    } else {
+        out.push_str(" source (none)");
+    }
+    if let Some(commit) = &lock.commit {
+        out.push_str(&format!(" commit {commit}"));
+    }
+    if let Some(sha) = &lock.sha256 {
+        out.push_str(&format!(" sha256 {sha}"));
+    }
+    if !lock.audit_warnings.is_empty() {
+        out.push_str(&format!(
+            " audit_warnings: {}",
+            lock.audit_warnings.join(", ")
+        ));
+    }
+    out
+}
+
+/// The `skill info nope` refusal, naming the installed names.
+pub fn render_unknown(scan: &Scan, name: &str) -> String {
+    let names: Vec<&str> = scan.entries.iter().map(|e| e.name.as_str()).collect();
+    format!(
+        "no skill named '{name}'. installed: {}\n",
+        if names.is_empty() {
+            "(none)".to_string()
+        } else {
+            names.join(", ")
+        }
+    )
+}
+
+/// `skill check` — every diagnostic of every skill and of the lock file, as
+/// `<severity> <file> <key path>: <message>`, then a count line.
+pub fn render_check(scan: &Scan) -> String {
+    let mut all: Vec<&Diagnostic> = scan
+        .entries
+        .iter()
+        .flat_map(|e| e.diagnostics.iter())
+        .chain(scan.lock_diagnostics.iter())
+        .collect();
+    if all.is_empty() {
+        return "no problems found\n".to_string();
+    }
+    all.sort_by(|a, b| a.file.cmp(&b.file).then(a.message.cmp(&b.message)));
+    let mut out = String::new();
+    for d in &all {
+        let key = if d.path.is_empty() {
+            "-".to_string()
+        } else {
+            d.path.to_string()
+        };
+        out.push_str(&format!(
+            "{} {} {}: {}\n",
+            d.severity, d.file, key, d.message
+        ));
+    }
+    let errors = all
+        .iter()
+        .filter(|d| d.severity == crate::config::diagnostic::Severity::Error)
+        .count();
+    let warnings = all.len() - errors;
+    out.push_str(&format!(
+        "{} diagnostic{}: {} error{}, {} warning{}\n",
+        all.len(),
+        plural(all.len()),
+        errors,
+        plural(errors),
+        warnings,
+        plural(warnings)
+    ));
+    out
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+#[cfg(test)]
+#[path = "skill_tests.rs"]
+mod tests;

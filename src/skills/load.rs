@@ -70,8 +70,7 @@ pub fn parse_skill(
         return (None, diagnostics);
     };
 
-    let Some(description) = description_or_skip(mapping, &mut diagnostics, &file, strictness)
-    else {
+    let Some(description) = description_or_skip(mapping, &mut diagnostics, &file) else {
         return (None, diagnostics);
     };
 
@@ -118,7 +117,6 @@ fn description_or_skip(
     mapping: &serde_json::Map<String, Value>,
     diagnostics: &mut Vec<Diagnostic>,
     file: &str,
-    _strictness: Strictness,
 ) -> Option<String> {
     let present = mapping.get("description");
     let text = present.and_then(Value::as_str).map(str::trim);

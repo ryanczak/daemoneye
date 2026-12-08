@@ -221,6 +221,17 @@ pub static RUNTIME_TREE: TreeNode = TreeNode {
             }],
         },
         TreeNode {
+            name: "skills/",
+            note: Some("installed Agent Skills, one directory each"),
+            blank_before: true,
+            children: &[TreeNode {
+                name: ".lock.json",
+                note: Some("the skills lock: origin + content hash per skill"),
+                blank_before: false,
+                children: &[],
+            }],
+        },
+        TreeNode {
             name: "memory/",
             note: None,
             blank_before: true,

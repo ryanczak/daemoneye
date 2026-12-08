@@ -233,6 +233,22 @@ pub static POLICY_TABLE: &[LifecycleEntry] = &[
         lazy: false,
     },
     LifecycleEntry {
+        path: "skills",
+        intent: LifecycleIntent::KeepForever,
+        config_key: None,
+        implemented: ImplementationStatus::Implemented,
+        note: "installed skill directories — user content",
+        lazy: false,
+    },
+    LifecycleEntry {
+        path: "skills/.lock.json",
+        intent: LifecycleIntent::KeepForever,
+        config_key: None,
+        implemented: ImplementationStatus::Implemented,
+        note: "the skills lock: where each skill came from and its content hash",
+        lazy: false,
+    },
+    LifecycleEntry {
         path: "memory",
         intent: LifecycleIntent::KeepForever,
         config_key: None,

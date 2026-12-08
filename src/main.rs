@@ -120,6 +120,11 @@ enum Commands {
         #[command(subcommand)]
         cmd: cli::ConfigCommands,
     },
+    /// List, inspect and check installed Agent Skills (~/.daemoneye/skills/)
+    Skill {
+        #[command(subcommand)]
+        cmd: cli::SkillCommands,
+    },
     /// Install a NOPASSWD sudoers rule for a script in ~/.daemoneye/scripts/.
     ///
     /// Copies the script to a root-owned path,
@@ -533,6 +538,7 @@ async fn dispatch_subcommand_group(command: Commands) -> anyhow::Result<()> {
             McpCommands::List => cli::run_mcp_list().await?,
         },
         Commands::Config { cmd } => cli::run_config(cmd).await?,
+        Commands::Skill { cmd } => cli::run_skill(cmd)?,
         Commands::InstallSudoers { script_name } => scripts::install_sudoers(&script_name)?,
         Commands::Session { cmd } => match cmd {
             SessionCommands::Import {

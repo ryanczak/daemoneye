@@ -36,6 +36,20 @@ fn name_rules_flag_every_bad_name() {
             "{name:?}: same rules both levels"
         );
     }
+    // The hyphen-edge names inside directories of the same name: only the
+    // leading/trailing-hyphen rule can fire, not the directory mismatch.
+    for name in ["-pdf", "pdf-"] {
+        let load = check_name(name, name, "d/SKILL.md", Strictness::Load);
+        assert_eq!(
+            load.len(),
+            1,
+            "{name:?} in its own directory: exactly one diagnostic: {load:?}"
+        );
+        assert!(
+            load[0].message.contains("hyphen"),
+            "{name:?}: the one diagnostic is the hyphen rule: {load:?}"
+        );
+    }
 }
 
 #[test]

@@ -50,6 +50,7 @@ impl Config {
         // the sandbox with their own mixin kit alongside it.
         let kits = kits_dir();
         std::fs::create_dir_all(&kits)?;
+        std::fs::create_dir_all(skills_dir())?;
         let daemoneye = kits.join("daemoneye");
         std::fs::create_dir_all(&daemoneye)?;
         let kit_path = daemoneye.join("kit.yaml");

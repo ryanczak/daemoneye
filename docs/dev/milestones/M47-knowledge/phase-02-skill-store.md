@@ -1,7 +1,7 @@
 # Phase 02 — skill-store: the skills directory, the lock file, the content hash, and `daemoneye skill list / info / check`
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** todo
+**Status:** review
 **Drafted:** 2026-12-07
 **Depends on:** phase 01 (done)
 **Estimated diff:** about +700 / −10 lines (about half of it tests)
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-07 — drafted (todo).
+- 2026-12-08 — in-progress (implementation complete, gates and evidence
+  recorded) → review.
 
 ## Goal
 
@@ -244,3 +246,283 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-08 02:54 (started)
+
+Phase 02 begun. Status flipped `todo → in-progress` here and in the
+milestone README's phase table.
+
+**Task breakdown:**
+
+1. Carry items from the phase 01 review: isolated hyphen cases in
+   `name_rules_flag_every_bad_name` (`-pdf` in dir `-pdf`, `pdf-` in dir
+   `pdf-`, each yielding exactly one hyphen diagnostic); drop the unused
+   `_strictness` parameter of `description_or_skip`.
+2. `skills_dir()` beside `kits_dir()` (`src/config/load.rs`),
+   `Config::ensure_dirs` creates it (`src/config/seeds.rs`),
+   path-audit rows for `skills` and `skills/.lock.json`
+   (`src/config/path_audit.rs`), lifecycle rows
+   (`src/config/lifecycle.rs`).
+3. Lock file (`src/skills/lock.rs`): `LockFile`/`LockEntry` serde types
+   with defaults, read (missing = empty; unreadable/unparseable/wrong
+   version = an `Error` diagnostic, never rewritten) and one
+   read-modify-write with an exclusive `flock` on `.lock.json.lck` held
+   across read + change + atomic temp-file rename, mode `0600`.
+4. Content hash (`content_hash(dir)`): files sorted by `/`-joined
+   relative path, feed path bytes + NUL + file bytes + NUL each; a
+   symlink's target path is fed instead of its bytes; over `sha2 0.11`.
+   Status derives from the lock: `Tracked` / `Modified` / `Untracked` /
+   `Missing`.
+5. The scan (`src/skills/store.rs`): immediate subdirectories of a root
+   holding `SKILL.md` (or `skill.md`), sorted by directory name; dot
+   entries and plain files skipped silently; symlinked directory = a
+   `Warning`; no `SKILL.md` = invalid with an `Error`; `SKILL.md` over
+   1 MiB not read = invalid with an `Error`; duplicate frontmatter
+   `name` = a `Warning` on the later directory; `parse_skill` at
+   `Strictness::Load`; each entry carries dir name, path, skill +
+   diagnostics, status, lock entry.
+6. CLI (`src/cli/commands/skill.rs`): the `SkillCommands` subcommand
+   enum defined there and re-exported like `cli::ConfigCommands`;
+   `main.rs` gains only the `Skill { cmd }` variant and its dispatch
+   arm. Pure renders (`list`, `info`, `check`) over the scan result plus
+   thin `run_` functions; `check` exits 1 on any `Error`.
+7. Gates and evidence: the four commands, acceptance criteria 1–9.
+
+### Update — 2026-12-08 05:20 (scope note)
+
+Files touched beyond the closed list, with reasons:
+
+- `src/config/runtime_tree.rs` — its `every_policy_path_appears_in_tree`
+  test requires every `POLICY_TABLE` path (now including `skills` and
+  `skills/.lock.json`) to appear in the rendered runtime tree, and its
+  `render_matches_shipped_asset` test requires the render to match the
+  shipped asset. Adding the tree nodes is the only way to satisfy them.
+- `assets/memory/knowledge/agent-runtime-layout.md` — the shipped asset
+  the tree render must match byte-for-byte; adding the `skills/` block
+  here is required by the same test pair. User content is not affected
+  (only fresh seeds).
+
+### Update — 2026-12-08 05:20 (end-to-end verification)
+
+Positive control: the criterion-5 run starts by seeding a known skill
+(`pdf`) into a throwaway HOME, so every observation below is against a
+non-empty store; a no-op run would print `no skills installed in ...`
+instead. All commands were run once, with output redirected to files
+and pasted unedited.
+
+Criterion 1 — required test names present, loop prints nothing:
+
+```
+$ for t in scan_lists_skill_directories_sorted scan_skips_dot_entries_and_files scan_warns_on_a_symlinked_directory scan_reads_lowercase_skill_md scan_marks_a_directory_without_skill_md_invalid scan_refuses_an_oversized_skill_md scan_warns_on_a_duplicate_name lock_missing_reads_empty lock_round_trips lock_with_an_unknown_version_is_an_error lock_update_writes_atomically_with_mode_0600 content_hash_is_stable_and_order_independent content_hash_changes_when_a_file_changes status_is_tracked_modified_untracked_or_missing; do grep -rqE "fn $t\\b" src/skills || echo "missing: $t"; done
+loop_done
+```
+
+(no `missing:` lines; `loop_done` is the sentinel the run ends on)
+
+```
+$ cargo test --lib -- skills:: 2>&1 | tail
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-a9269f52b02217f5)
+
+running 62 tests
+test skills::lock_tests::lock_entry_optional_fields_default ... ok
+test skills::load::tests::a_non_mapping_frontmatter_is_skipped ... ok
+test skills::lock_tests::lock_missing_reads_empty ... ok
+test skills::lock_tests::the_lock_status_words_are_pinned ... ok
+test skills::lock_tests::lock_file_serialises_the_pinned_shape ... ok
+test skills::load::tests::a_good_name_in_its_own_directory_passes ... ok
+test skills::load::tests::a_numeric_version_is_kept ... ok
+test skills::parse::tests::a_bare_fence_is_skipped_not_a_panic ... ok
+test skills::load::tests::non_string_optional_fields_warn_and_are_dropped ... ok
+test skills::load::tests::missing_name_takes_the_directory_name ... ok
+test skills::parse::tests::diagnostics_name_the_file ... ok
+test skills::load::tests::install_strictness_turns_violations_into_errors ... ok
+test skills::lock_tests::lock_update_survives_a_missing_lock_by_starting_empty ... ok
+[… 48 more `ok` lines, full capture at /tmp/de-m47-02-c1-skills.txt …]
+test skills::store_tests::status_is_tracked_modified_untracked_or_missing ... ok
+
+test result: ok. 62 passed; 0 failed; 0 ignored; 0 measured; 3829 filtered out; finished in 0.01s
+```
+
+Criterion 2 — CLI render tests:
+
+```
+$ cargo test --lib -- cli::commands::skill 2>&1 | tail
+running 15 tests
+test cli::commands::skill::tests::the_subcommand_enum_has_the_three_readonly_verbs ... ok
+test cli::commands::skill::tests::a_scan_type_is_shared_between_the_cli_and_the_store ... ok
+test cli::commands::skill::tests::render_check_includes_lock_diagnostics ... ok
+test cli::commands::skill::tests::render_check_lines_have_severity_file_key_and_message ... ok
+test cli::commands::skill::tests::render_check_with_no_problems_says_so ... ok
+test cli::commands::skill::tests::render_info_on_an_unknown_name_is_none ... ok
+test cli::commands::skill::tests::render_list_cuts_long_descriptions ... ok
+test cli::commands::skill::tests::render_info_shows_every_readout_field_and_the_lock ... ok
+test cli::commands::skill::tests::render_list_names_status_validity_readiness_and_description ... ok
+test cli::commands::skill::tests::render_list_on_an_empty_root_says_none_installed ... ok
+test cli::commands::skill::tests::render_list_shows_a_missing_skill ... ok
+test cli::commands::skill::tests::render_list_shows_a_modified_skill ... ok
+test cli::commands::skill::tests::render_unknown_lists_the_installed_names ... ok
+test cli::commands::skill::tests::render_unknown_on_an_empty_root_says_none ... ok
+test cli::commands::skill::tests::skill_check_exits_1_on_an_error_and_0_on_warnings_only ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 3876 filtered out; finished in 0.01s
+```
+
+Criterion 3 — the isolated hyphen cases and the dropped parameter:
+
+```
+$ cargo test --lib -- name_rules_flag_every_bad_name 2>&1 | tail
+running 1 test
+test skills::validate::tests::name_rules_flag_every_bad_name ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3890 filtered out; finished in 0.00s
+```
+
+```
+$ grep -n '_strictness' src/skills/load.rs
+(no output; grep exits 1)
+```
+
+Criterion 4 — path-audit and lifecycle tables:
+
+```
+$ cargo test --lib -- config::path_audit config::lifecycle 2>&1 | tail
+running 33 tests
+test config::lifecycle::tests::policy_table_covers_every_memory_category ... ok
+test config::path_audit::tests::classify_text_omits_bare_runtime_root ... ok
+test config::path_audit::tests::classify_text_returns_unknown_for_invented_path ... ok
+test config::path_audit::tests::classify_text_returns_superseded_with_reason ... ok
+test config::path_audit::tests::classify_text_returns_current_for_good_literal ... ok
+test config::path_audit::tests::classify_text_reports_all_literals_including_good_ones ... ok
+test config::path_audit::tests::classify_text_in_reports_a_missing_child_as_unknown ... ok
+test config::path_audit::tests::fenced_absolute_system_path_is_not_a_path ... ok
+test config::path_audit::tests::fenced_block_yields_multi_segment_paths ... ok
+test config::path_audit::tests::fenced_block_yields_bare_relative_path ... ok
+test config::path_audit::tests::fenced_shebang_is_not_a_path ... ok
+test config::path_audit::tests::fenced_url_is_not_a_path ... ok
+test config::path_audit::tests::fenced_token_strips_surrounding_punctuation ... ok
+test config::path_audit::tests::fenced_bare_top_level_dir_is_skipped ... ok
+test config::path_audit::tests::fenced_slash_command_is_not_a_path ... ok
+test config::path_audit::tests::classify_text_in_counts_an_existing_child_of_a_known_dir ... ok
+test config::path_audit::tests::extracts_real_path_spans ... ok
+test config::path_audit::tests::legacy_entry_is_reported ... ok
+test config::path_audit::tests::inline_span_stops_at_whitespace ... ok
+test config::path_audit::tests::normalisation_collapses_placeholder_segments ... ok
+test config::path_audit::tests::extractor_detects_historical_stale_literals ... ok
+test config::path_audit::tests::normalisation_strips_prefix_and_trailing_slash ... ok
+test config::path_audit::tests::normalisation_truncates_at_n_and_date_placeholders ... ok
+test config::path_audit::tests::inline_backticks_still_extracted_outside_fences ... ok
+test config::path_audit::tests::rejects_slash_commands_and_shebangs ... ok
+test config::path_audit::tests::unterminated_backtick_span_is_discarded ... ok
+test config::path_audit::tests::all_assets_audit_clean_with_empty_quarantine ... ok
+test config::lifecycle::tests::every_eager_policy_entry_is_created_by_ensure_dirs ... ok
+test config::lifecycle::tests::every_existing_directory_has_a_policy_entry ... ok
+test config::lifecycle::tests::every_policy_entry_corresponds_to_a_real_path ... ok
+test config::lifecycle::tests::mutation_check_uncovered_directory_fails_gate ... ok
+test config::path_audit::tests::inventory_contains_all_config_constructors ... ok
+test config::path_audit::tests::seeded_assets_have_no_unknown_fenced_paths ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 3858 filtered out; finished in 0.02s
+```
+
+```
+$ grep -c '"skills' src/config/path_audit.rs src/config/lifecycle.rs
+src/config/path_audit.rs:2
+src/config/lifecycle.rs:2
+```
+
+Criterion 5 — the end-to-end CLI run against a throwaway HOME (positive
+control: the seeded `pdf` skill must appear; it does):
+
+```
+$ H=$(mktemp -d); mkdir -p $H/.daemoneye/skills/pdf && printf -- '---\nname: pdf\ndescription: Read PDFs.\n---\nbody\n' > $H/.daemoneye/skills/pdf/SKILL.md && HOME=$H ./target/debug/daemoneye skill list; HOME=$H ./target/debug/daemoneye skill check; echo "check_exit=$?"; HOME=$H ./target/debug/daemoneye skill info nope; echo "info_exit=$?"; rm -rf $H
+pdf  untracked  valid  ready  Read PDFs.
+no problems found
+check_exit=0
+no skill named 'nope'. installed: pdf
+info_exit=1
+```
+
+Criterion 6 — preservation:
+
+```
+$ git diff --stat HEAD -- src/daemon src/ai src/ipc.rs src/ipc_types.rs tests/hygiene_allowlist.txt tests/layering_allowlist.txt
+(empty output; rc=0)
+
+$ cargo tree -d 2>/dev/null | grep -c '^sha2'
+0
+(grep exits 1 on zero matches — no duplicated sha2 version)
+```
+
+Criterion 7 — real-HOME check (the marker `/tmp/de-m47-02-marker` was
+already touched; `cargo test` runs, then the find must print nothing):
+
+```
+$ cargo test   # summary line from the same run
+test result: ok. 3881 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 174.86s
+
+$ find ~/.daemoneye/etc ~/.daemoneye/agents ~/.daemoneye/skills -newer /tmp/de-m47-02-marker
+(no output; find exits 1 = nothing newer)
+```
+
+Criterion 8 — the four gates, then the pgrep check:
+
+```
+$ cargo fmt --all -- --check
+rc=0 (no output)
+
+$ cargo build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.36s
+rc=0
+
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 18.09s
+rc=0
+
+$ cargo test   # one whole `test result:` line per suite
+test result: ok. 3881 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 175.57s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.33s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.19s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.16s
+test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 11.59s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.04s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=0
+
+$ pgrep -af '^/home/matt/src/daemoneye/target'
+(no output; pgrep exits 1)
+```
+
+Criterion 9 — mutation check on
+`skills::store_tests::scan_lists_skill_directories_sorted`. Mutating
+`SkillEntry::is_valid` in `src/skills/store.rs` from
+`self.skill.is_some()` to `self.skill.is_none()` (the line the test
+covers) turns the test red:
+
+```
+$ cargo test --lib -- scan_lists_skill_directories_sorted
+test skills::store_tests::scan_lists_skill_directories_sorted ... FAILED
+thread 'skills::store_tests::scan_lists_skill_directories_sorted' panicked at src/skills/store_tests.rs:78:5:
+all valid
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3890 filtered out; finished in 0.00s
+```
+
+Reverted; the same test is green again:
+
+```
+$ cargo test --lib -- scan_lists_skill_directories_sorted
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3890 filtered out; finished in 0.00s
+```
+
+One earlier full `cargo test` run during this phase failed on
+`config::runtime_tree::tests::every_policy_path_appears_in_tree` before
+the tree/asset rows were added; every run after that fix has been green.

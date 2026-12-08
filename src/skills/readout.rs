@@ -22,6 +22,7 @@ const IGNORED_TOP_LEVEL: &[&str] = &[
 
 /// One skill, read out of the frontmatter. What the catalog, `skill info`,
 /// activation and readiness all go through.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skill {
     pub name: String,
     pub description: String,

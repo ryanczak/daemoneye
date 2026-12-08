@@ -191,6 +191,16 @@ pub static INVENTORY: &[InventoryEntry] = &[
         source: "crate::config::kits_dir()",
     },
     InventoryEntry {
+        path: "skills",
+        status: PathStatus::Current,
+        source: "crate::config::skills_dir()",
+    },
+    InventoryEntry {
+        path: "skills/.lock.json",
+        status: PathStatus::Current,
+        source: "crate::skills::lock (the skills lock file)",
+    },
+    InventoryEntry {
         path: "kits/daemoneye",
         status: PathStatus::Current,
         source: "config::seeds (seeded from assets/kits/daemoneye/kit.yaml)",
@@ -659,6 +669,7 @@ mod tests {
             crate::config::runbooks_dir,
             crate::config::shells_dir,
             crate::config::shell_logs_dir,
+            crate::config::skills_dir,
             crate::config::config_path,
             crate::config::config_schema_path,
             Config::schedules_path,
