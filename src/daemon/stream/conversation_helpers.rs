@@ -220,6 +220,11 @@ fn persist_final_turn_history(ctx: &ConversationLoopCtx<'_>, id: &str, usage: &T
                         tools.sort();
                         tools
                     },
+                    active_skills: {
+                        let mut skills: Vec<String> = entry.active_skills.iter().cloned().collect();
+                        skills.sort();
+                        skills
+                    },
                 })
         });
         if let Some(meta) = meta {

@@ -1,6 +1,7 @@
 //! The skills module: concerns and their test files.
 
 pub mod activate;
+pub mod catalog;
 pub mod load;
 pub mod lock;
 pub mod parse;
@@ -12,6 +13,10 @@ pub mod validate;
 #[cfg(test)]
 #[path = "activate_tests.rs"]
 mod activate_tests;
+
+#[cfg(test)]
+#[path = "catalog_tests.rs"]
+mod catalog_tests;
 
 pub use load::parse_skill;
 pub use lock::{LockEntry, LockFile, LockSource, LockSourceKind, LockStatus, Origin};

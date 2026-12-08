@@ -33,6 +33,9 @@ struct CompactionSnapshot {
     token_scale: f64,
     started_at: chrono::DateTime<chrono::Utc>,
     active_model: Option<String>,
+    /// The session's activated skill names, rendered into the compaction
+    /// head's skills block before the async work begins.
+    skills_block: String,
 }
 
 /// Spawn the deferred compaction for `session_id` if none is in flight.
@@ -77,6 +80,10 @@ fn try_snapshot(session_id: &str, sessions: &SessionStore) -> Option<CompactionS
         }
         entry.history.compaction_in_flight = true;
 
+        let names: Vec<String> = entry.active_skills.iter().cloned().collect();
+        let skills_block =
+            crate::skills::catalog::compaction_block(&crate::config::current().skills, &names);
+
         Some(CompactionSnapshot {
             session_id: session_id.to_string(),
             messages: entry.history.messages.clone(),
@@ -85,6 +92,7 @@ fn try_snapshot(session_id: &str, sessions: &SessionStore) -> Option<CompactionS
             token_scale: entry.ledger.token_scale,
             started_at: entry.persistence.started_at,
             active_model: entry.active_model.clone(),
+            skills_block,
         })
     })
 }
@@ -212,6 +220,7 @@ async fn run_compaction(
     let compacted = epochs::compact_with_epochs(
         snapshot.messages.clone(),
         &rendered,
+        &snapshot.skills_block,
         env,
         &host,
         record.turn_end as usize,
@@ -266,6 +275,11 @@ fn swap_and_persist_compacted(
             "↩ Session history compacted in the background ({} → {} messages) — epoch {} recorded",
             before_len, after_len, epoch_seq,
         ));
+        // The compacted head names the activated skills, so the model can
+        // activate them again; clear only on an applied swap, never on a
+        // discarded one (a discarded swap leaves the live instructions in
+        // place, so the already-active note must keep working).
+        entry.active_skills.clear();
         entry.persistence.dirty = true;
         Some((before_len, after_len))
     }) else {
@@ -497,6 +511,7 @@ mod tests {
         let mut entry = make_test_entry();
         entry.history.messages = msgs.clone();
         entry.history.turn_count = 5;
+        entry.active_skills.insert("pdf".to_string());
         // `try_snapshot` sets this in production. The hand-built snapshot below
         // bypasses it, so set it here or the flag assertion is tautological.
         entry.history.compaction_in_flight = true;
@@ -514,6 +529,7 @@ mod tests {
             token_scale: 1e9,
             started_at: chrono::Utc::now(),
             active_model: None,
+            skills_block: "## Available Skills\nActivate one with activate_skill when a task fits it.\n- pdf — Read PDFs.\n".to_string(),
         };
 
         let result = run_compaction(&snapshot, &sessions, &hermetic_config(), test_ledger()).await;
@@ -534,6 +550,17 @@ mod tests {
                 entry.history.pending_compaction_notice.is_some(),
                 "notice queued for next turn"
             );
+            assert!(
+                entry.history.messages[0]
+                    .content
+                    .contains("- pdf — Read PDFs."),
+                "slot 0 carries the skills block with the active skill's name: {}",
+                entry.history.messages[0].content
+            );
+            assert!(
+                entry.active_skills.is_empty(),
+                "an applied swap clears the active-skills set"
+            );
         });
         let recorded = epochs::read_epochs(&session_id);
         assert_eq!(recorded.len(), 1, "exactly one epoch recorded");
@@ -541,6 +568,64 @@ mod tests {
             recorded[0].narrative.is_none(),
             "narrative_enabled = false → no narrative"
         );
+    }
+
+    /// After an applied background swap, slot 0 names the session's active
+    /// skill and the entry's `active_skills` set is empty — so a second
+    /// `activate_skill` returns the full body again.
+    #[tokio::test(start_paused = true)]
+    async fn background_compaction_names_and_clears_the_active_skills() {
+        let _home = TestHome::new();
+        let sessions: SessionStore = SessionStore::new();
+        let session_id = "swap-skills".to_string();
+
+        let msgs = make_turn_msgs(32);
+        let mut entry = make_test_entry();
+        entry.history.messages = msgs.clone();
+        entry.history.turn_count = 5;
+        entry.active_skills.insert("pdf".to_string());
+        entry.history.compaction_in_flight = true;
+        with_sessions(&sessions, |store| {
+            store.insert(session_id.clone(), entry);
+        });
+
+        // The snapshot as `try_snapshot` would take it: the skills block is
+        // rendered before the async work, from the entry's set.
+        let skills_block = crate::skills::catalog::compaction_block(
+            &hermetic_config().skills,
+            &["pdf".to_string()],
+        );
+        let snapshot = CompactionSnapshot {
+            session_id: session_id.clone(),
+            messages: msgs.clone(),
+            turn_count: 5,
+            msg_len: msgs.len(),
+            token_scale: 1e9,
+            started_at: chrono::Utc::now(),
+            active_model: None,
+            skills_block,
+        };
+
+        let result = run_compaction(&snapshot, &sessions, &hermetic_config(), test_ledger()).await;
+        assert!(result.is_ok());
+
+        with_sessions(&sessions, |store| {
+            let entry = store.get(&session_id).unwrap();
+            assert!(
+                entry.history.messages[0].content.contains(
+                    "Skills activated earlier in this session \
+                         (their instructions may have been compacted away — \
+                         call activate_skill again to reload one): pdf"
+                ),
+                "slot 0 names the active skill: {}",
+                entry.history.messages[0].content
+            );
+            assert!(
+                entry.active_skills.is_empty(),
+                "the applied swap cleared the set, got {:?}",
+                entry.active_skills
+            );
+        });
     }
 
     #[tokio::test(start_paused = true)]
@@ -567,6 +652,7 @@ mod tests {
             token_scale: 1e9,
             started_at: chrono::Utc::now(),
             active_model: None,
+            skills_block: String::new(),
         };
 
         // A turn lands while the build is in flight — the snapshot is now stale.
@@ -613,6 +699,7 @@ mod tests {
             token_scale: 1e9,
             started_at: chrono::Utc::now(),
             active_model: None,
+            skills_block: String::new(),
         };
         let config = hermetic_config();
 
@@ -673,6 +760,7 @@ mod tests {
             token_scale: 1e9,
             started_at: chrono::Utc::now(),
             active_model: None,
+            skills_block: String::new(),
         };
 
         // Evict the entry before the swap. run_compaction builds the epoch on
@@ -798,6 +886,7 @@ mod tests {
             token_scale: 1e9,
             started_at: chrono::Utc::now(),
             active_model: None,
+            skills_block: String::new(),
         };
 
         run_compaction(&snapshot, &sessions, &hermetic_config(), test_ledger())
@@ -857,6 +946,7 @@ mod tests {
             token_scale: 1e9,
             started_at: chrono::Utc::now(),
             active_model: None,
+            skills_block: String::new(),
         };
 
         run_compaction(&snapshot, &sessions, &hermetic_config(), test_ledger())

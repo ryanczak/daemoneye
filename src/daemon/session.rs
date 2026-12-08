@@ -194,6 +194,11 @@ pub struct SessionMeta {
     /// written before this field existed still load.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub loaded_tools: Vec<String>,
+    /// Skill directory names the session activated with `activate_skill`,
+    /// sorted. Empty and skipped on sessions that activated none, so meta
+    /// files written before this field existed still load.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub active_skills: Vec<String>,
 }
 
 /// Path to the meta file for a session.
@@ -476,6 +481,7 @@ impl SessionEntry {
             entry.ledger.token_scale = m.token_scale;
             entry.persistence.saved_name = m.saved_name;
             entry.loaded_tools = m.loaded_tools.into_iter().collect();
+            entry.active_skills = m.active_skills.into_iter().collect();
         }
         entry
     }

@@ -1,7 +1,7 @@
 # Phase 03b — catalog: the `## Available Skills` block, and active skills kept across compaction and restart
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-08
 **Depends on:** phase 03a (done)
 **Estimated diff:** about +600 / −10 lines (about half of it tests)
@@ -281,3 +281,21 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-08 08:20 (started)
+
+Task list, from the Spec:
+1. `[skills] catalog_bytes` in `SkillsConfig`, struct doc comment fixed,
+   config reference regenerated.
+2. `src/skills/catalog.rs` + `catalog_tests.rs`: pure renderer
+   (`render_lines` / `catalog_block` / `compaction_block`), budget
+   algorithm, tests (criterion 1 names).
+3. First-turn prompt: `catalog_block` after `{manifest_block}`.
+4. Compaction: `compact_with_epochs` gains `skills_block`; emergency,
+   background, ghost callers wired; active-skills clearing (background
+   only inside the swap, staleness-gated).
+5. `elide_old_tool_results` exempts `activate_skill` results (both modes).
+6. `SessionMeta.active_skills` persisted and restored; chat_presence test
+   literal updated.
+Then the four gates, the evidence entries, and the commits.
+

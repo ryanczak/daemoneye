@@ -357,6 +357,7 @@ pub fn last_turn_of(msgs: &[Message]) -> u32 {
 pub fn compact_with_epochs(
     messages: Vec<Message>,
     rendered_context: &str,
+    skills_block: &str,
     environment: &str,
     host: &str,
     turn_end: usize,
@@ -375,13 +376,22 @@ pub fn compact_with_epochs(
         .find_map(|m| m.turn)
         .unwrap_or(turn_end + 1);
 
+    // The skills catalog rides in slot 0 only when there is one; an empty
+    // block leaves the head byte-identical to the pre-catalog shape.
+    let skills_part = if skills_block.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n\n", skills_block)
+    };
+
     let slot0_content = format!(
         "[Session Context — regenerated at compaction; turns 1..{} summarized]\n\
          Environment: {} · Daemon host: {}\n\n\
          {}\n\n\
+         {}\
          Older turns are preserved in the session archive — retrieve originals \
          with recall_context(query, turn_start, turn_end).",
-        turn_end, environment, host, rendered_context
+        turn_end, environment, host, rendered_context, skills_part
     );
 
     let slot0 = Message {
@@ -708,7 +718,7 @@ mod tests {
             })
             .collect();
 
-        let result = compact_with_epochs(messages, "context", "env", "host", 0, 16);
+        let result = compact_with_epochs(messages, "context", "", "env", "host", 0, 16);
 
         // First slot is synthetic user with [Session Context] header.
         assert_eq!(result[0].role, "user");
@@ -721,6 +731,58 @@ mod tests {
         assert_eq!(result[2].content, "msg-16");
         // Original msg0 is absent from the working set (D7 fix).
         assert!(!result.iter().any(|m| m.content == "msg-0"));
+    }
+
+    /// Slot 0 carries the skills block after the rendered context and
+    /// before the `recall_context` sentence; an empty block leaves slot 0
+    /// byte-identical to the pre-catalog shape.
+    #[test]
+    fn compaction_slot0_carries_the_skills_block() {
+        let messages: Vec<crate::ai::Message> = (0..32)
+            .map(|i| {
+                let role = if i % 2 == 0 { "user" } else { "assistant" };
+                make_msg(role, &format!("msg-{}", i))
+            })
+            .collect();
+
+        let without = compact_with_epochs(messages.clone(), "ctx", "", "env", "host", 0, 16);
+        let with = compact_with_epochs(
+            messages,
+            "ctx",
+            "## Available Skills\n- pdf — x.",
+            "env",
+            "host",
+            0,
+            16,
+        );
+
+        assert!(
+            !without[0].content.contains("pdf"),
+            "an empty block changes nothing: {}",
+            without[0].content
+        );
+        let ctx_end = with[0]
+            .content
+            .find("ctx")
+            .expect("the rendered context is present");
+        let skills_at = with[0]
+            .content
+            .find("## Available Skills")
+            .expect("the skills block is present");
+        let recall_at = with[0]
+            .content
+            .find("recall_context")
+            .expect("the recall sentence is present");
+        assert!(
+            ctx_end < skills_at && skills_at < recall_at,
+            "the block sits after the context and before the recall sentence: {}",
+            with[0].content
+        );
+        assert!(
+            with[0].content.contains("- pdf — x.\n\nOlder turns"),
+            "the block is followed by a blank line and the archive sentence: {}",
+            with[0].content
+        );
     }
 
     /// Every caller (background, ghost, synchronous) gets the acknowledgement
@@ -738,7 +800,7 @@ mod tests {
             m.turn = if i == 16 { None } else { Some(i) };
         }
 
-        let result = compact_with_epochs(messages, "context", "env", "host", 15, 16);
+        let result = compact_with_epochs(messages, "context", "", "env", "host", 15, 16);
 
         assert_eq!(result[2].content, "msg-16", "the tail head is msg-16");
         assert!(
@@ -759,7 +821,7 @@ mod tests {
             })
             .collect();
 
-        let result = compact_with_epochs(messages, "context", "env", "host", 11, 16);
+        let result = compact_with_epochs(messages, "context", "", "env", "host", 11, 16);
 
         assert!(
             result[1].content.contains("before turn 12."),

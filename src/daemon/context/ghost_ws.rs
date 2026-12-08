@@ -80,6 +80,7 @@ pub fn enforce_ghost_working_set(
             messages = crate::daemon::context::epochs::compact_with_epochs(
                 messages,
                 &rendered,
+                "",
                 env,
                 &host,
                 record.turn_end as usize,

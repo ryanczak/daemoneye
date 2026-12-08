@@ -1294,6 +1294,7 @@ mod tests {
                 tool_calls_this_session: 3,
                 saved_name: Some("deploy hunt".to_string()),
                 loaded_tools: Vec::new(),
+                active_skills: Vec::new(),
             },
         );
 

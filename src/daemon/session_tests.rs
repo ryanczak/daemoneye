@@ -365,6 +365,7 @@ fn meta_roundtrip() {
         tool_calls_this_session: 3,
         saved_name: Some("my-session".to_string()),
         loaded_tools: Vec::new(),
+        active_skills: Vec::new(),
     };
     write_session_meta(id, &meta);
 
@@ -412,6 +413,7 @@ fn entry_recreation_seeds_from_meta() {
         tool_calls_this_session: 10,
         saved_name: Some("seeded".to_string()),
         loaded_tools: Vec::new(),
+        active_skills: Vec::new(),
     };
     write_session_meta(id, &meta);
 
@@ -454,6 +456,7 @@ fn loaded_tools_survive_a_meta_round_trip() {
             "mcp__rexy__executor_health".to_string(),
             "set_config".to_string(),
         ],
+        active_skills: Vec::new(),
     };
     write_session_meta(id, &meta);
 
@@ -505,6 +508,56 @@ fn a_meta_file_without_loaded_tools_still_loads() {
 }
 
 #[test]
+fn session_meta_round_trips_active_skills() {
+    let _lock = crate::test_home_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    unsafe { std::env::set_var("HOME", tmp.path()) };
+    crate::config::Config::ensure_dirs().ok();
+
+    // A meta written with active_skills is restored by from_disk.
+    let id = "meta-active-skills";
+    let meta = SessionMeta {
+        started_at: chrono::Utc::now(),
+        turn_count: 3,
+        last_prompt_tokens: 80,
+        token_scale: 1.5,
+        tool_calls_this_session: 2,
+        saved_name: None,
+        loaded_tools: Vec::new(),
+        active_skills: vec!["pdf".to_string(), "jq".to_string()],
+    };
+    write_session_meta(id, &meta);
+    let entry = SessionEntry::from_disk(id);
+    let mut expected: Vec<String> = entry.active_skills.iter().cloned().collect();
+    expected.sort();
+    assert_eq!(
+        expected,
+        vec!["jq".to_string(), "pdf".to_string()],
+        "from_disk restores the activated skill names"
+    );
+
+    // A meta JSON without the key loads with an empty set.
+    let id = "meta-pre-03b";
+    std::fs::write(
+        meta_file(id),
+        r#"{
+  "started_at": "2026-12-07T12:00:00Z",
+  "turn_count": 4,
+  "last_prompt_tokens": 100,
+  "token_scale": 1.5,
+  "tool_calls_this_session": 1
+}
+"#,
+    )
+    .unwrap();
+    let entry = SessionEntry::from_disk(id);
+    assert!(
+        entry.active_skills.is_empty(),
+        "a meta without active_skills starts with an empty set"
+    );
+}
+
+#[test]
 fn an_empty_loaded_tools_set_is_not_written() {
     let _lock = crate::test_home_guard();
     let tmp = tempfile::tempdir().unwrap();
@@ -520,6 +573,7 @@ fn an_empty_loaded_tools_set_is_not_written() {
         tool_calls_this_session: 0,
         saved_name: None,
         loaded_tools: Vec::new(),
+        active_skills: Vec::new(),
     };
     write_session_meta(id, &meta);
 

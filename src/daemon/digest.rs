@@ -348,6 +348,10 @@ pub use crate::session_store::repair_tail_head;
 /// and when — while freeing context occupied by stale, verbose output
 /// (e.g. file dumps, directory listings, full command logs).
 ///
+/// A tool result from `activate_skill` is never elided, however long or old:
+/// the activated skill's instructions are the live procedure the conversation
+/// follows (design § 2.1).
+///
 /// The most recent `ELISION_TAIL_KEEP` messages are left untouched so the
 /// active investigation thread keeps its full fidelity.  Returns the number
 /// of characters removed so callers can log the savings.
@@ -369,6 +373,9 @@ pub fn elide_old_tool_results(messages: &mut [Message], aggressive: bool) -> usi
             continue;
         };
         for r in results.iter_mut() {
+            if r.tool_name == "activate_skill" {
+                continue;
+            }
             if r.content.len() > ELIDE_THRESHOLD_CHARS {
                 let orig_len = r.content.len();
                 let replacement = if aggressive {
@@ -719,6 +726,33 @@ mod tests {
         assert!(elided.contains("chars truncated"), "marker present");
         assert!(elided.ends_with(&"C".repeat(500)), "tail preserved");
         assert!(elided.len() < big.len(), "content shrank");
+    }
+
+    /// An `activate_skill` result is never elided, however long and however
+    /// old, in either mode; other tools' results are elided as today.
+    #[test]
+    fn elision_keeps_activate_skill_results() {
+        let big = "S".repeat(ELIDE_THRESHOLD_CHARS + 500);
+        for aggressive in [false, true] {
+            let mut messages = vec![
+                msg_with_tool_result("activate_skill", &big),
+                msg_with_tool_result("read_file", &big),
+            ];
+            for _ in 0..11 {
+                messages.push(make_msg("assistant", "ack"));
+            }
+            let removed = elide_old_tool_results(&mut messages, aggressive);
+            assert!(
+                removed > 0,
+                "aggressive={aggressive}: the read_file result is elided"
+            );
+            let skill = &messages[0].tool_results.as_ref().unwrap()[0];
+            assert_eq!(skill.tool_name, "activate_skill", "aggressive={aggressive}");
+            assert_eq!(
+                skill.content, big,
+                "aggressive={aggressive}: the skill body is untouched"
+            );
+        }
     }
 
     #[test]

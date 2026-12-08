@@ -387,7 +387,9 @@ context — by substring `query`, by turn range (epoch summaries in \
 `[elided: … recall_context …]` placeholder refers to details you no longer have.
 
 **Agent Skills** — `activate_skill(name, arguments?)` loads an installed \
-skill's instructions into the conversation. Skills are user-installed \
+skill's instructions into the conversation. The `## Available Skills` block \
+in the first-turn prompt lists the skills you may activate. Skills are \
+user-installed \
 procedures under `~/.daemoneye/skills/<name>/` — when the user names a skill, \
 or a task matches one you have activated before, activate it rather than \
 improvising. The result carries the skill's body with its placeholders filled \

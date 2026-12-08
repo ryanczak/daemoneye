@@ -79,6 +79,7 @@ pub fn build_first_turn_prompt_in(ctx: &PromptCtx, shells: &crate::shell::ShellR
         .unwrap_or_default();
     let memory_block = crate::memory::load_session_memory_block(ctx.memory_namespaces);
     let manifest_block = crate::manifest::build_knowledge_manifest();
+    let skills_catalog_block = crate::skills::catalog::catalog_block(&ctx.config.skills);
     let auto_search_block = crate::manifest::auto_search_context(ctx.safe_query, &session_summary);
     let tool_restriction_block = ctx
         .tool_policy
@@ -110,6 +111,7 @@ pub fn build_first_turn_prompt_in(ctx: &PromptCtx, shells: &crate::shell::ShellR
          {briefing_block}\
          {memory_block}\
          {manifest_block}\
+         {skills_catalog_block}\
          {auto_search_block}\
          {hosts_block}{shell_block}\
          ## Terminal Session\n```\n{session_summary}\n```\n\n\
@@ -395,6 +397,44 @@ mod tests {
         assert!(
             !without.contains("[HOSTS]"),
             "no hosts, no block: {without}"
+        );
+    }
+
+    /// The first-turn prompt carries the `## Available Skills` catalog
+    /// right after the knowledge manifest, when a skill is installed.
+    #[test]
+    fn first_turn_prompt_carries_the_skill_catalog() {
+        let (_guard, _dir) = crate::test_home();
+        let skills = crate::config::skills_dir();
+        std::fs::create_dir_all(skills.join("pdf")).unwrap();
+        std::fs::write(
+            skills.join("pdf").join("SKILL.md"),
+            "---\nname: pdf\ndescription: Read PDFs.\n---\nbody\n",
+        )
+        .unwrap();
+        let reg = crate::shell::ShellRegistry::default();
+        let prompt =
+            build_first_turn_prompt_in(&ctx_with(&plain_config(), Some("sess-a"), false), &reg);
+        assert!(
+            prompt.contains("## Available Skills"),
+            "the catalog is in the first-turn prompt: {prompt}"
+        );
+        assert!(
+            prompt.contains("- pdf — Read PDFs."),
+            "the skill is listed by directory name: {prompt}"
+        );
+        assert!(
+            prompt.find("## Available Knowledge") < prompt.find("## Available Skills"),
+            "the catalog comes after the knowledge manifest: {prompt}"
+        );
+
+        // Disabled: no catalog.
+        let mut off = plain_config();
+        off.skills.enabled = false;
+        let prompt = build_first_turn_prompt_in(&ctx_with(&off, Some("sess-a"), false), &reg);
+        assert!(
+            !prompt.contains("## Available Skills"),
+            "skills disabled, no catalog: {prompt}"
         );
     }
 }

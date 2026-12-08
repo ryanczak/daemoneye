@@ -124,6 +124,21 @@ async fn run_emergency_compaction(
         return;
     };
 
+    // The session's activated skills, read before any state changes; the
+    // compaction head names them and the set is cleared below when the
+    // compacted history is installed.
+    let active_skill_names: Vec<String> = session_id
+        .and_then(|id| {
+            with_sessions(sessions, |store| {
+                store
+                    .get(id)
+                    .map(|e| e.active_skills.iter().cloned().collect())
+            })
+        })
+        .unwrap_or_default();
+    let skills_block =
+        crate::skills::catalog::compaction_block(&config.skills, &active_skill_names);
+
     let budget = (context_window as u64 * config.compaction.target_pct as u64) / 100;
     let tail_start =
         crate::daemon::digest::planned_tail_start_by_budget(messages, budget, session_token_scale)
@@ -168,9 +183,11 @@ async fn run_emergency_compaction(
             let env = config.context.environment.as_str();
             let host = crate::daemon::utils::daemon_hostname();
             let rendered = crate::daemon::context::epochs::render_context_block(&chain);
+            let skills_block = skills_block.as_str();
             *messages = crate::daemon::context::epochs::compact_with_epochs(
                 std::mem::take(messages),
                 &rendered,
+                skills_block,
                 env,
                 &host,
                 record.turn_end as usize,
@@ -179,6 +196,17 @@ async fn run_emergency_compaction(
             if 2 < messages.len() {
                 let tail = &mut messages[2..];
                 crate::daemon::digest::repair_tail_head(tail);
+            }
+            // The compacted head names the activated skills, so the model can
+            // activate them again; a second activate_skill must return the
+            // full body, not the already-active note.
+            if let Some(id) = session_id {
+                with_sessions(sessions, |store| {
+                    if let Some(entry) = store.get_mut(id) {
+                        entry.active_skills.clear();
+                        entry.persistence.dirty = true;
+                    }
+                });
             }
             log::info!(
                 "Emergency compaction (epoch {}): tokens {}% — compacted {} → {} messages",

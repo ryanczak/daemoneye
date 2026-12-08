@@ -370,11 +370,12 @@ via `spawn_size`), and the screen model reads `scrollback_lines`.
 ## `[skills]`
 
 Agent-skills settings (`[skills]`).
-Whether the model can load installed skills with `activate_skill`. Turning
-it off leaves the installed skills on disk untouched.
+How the model sees and loads the installed agent skills: the
+`## Available Skills` block in the chat prompt and `activate_skill`.
 
 | Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
+| `skills.catalog_bytes` | `ByteSize` | `4KiB` | reload | The byte budget the `## Available Skills` block in the chat prompt must fit: descriptions are shortened first, then skills are dropped with a `(+N more not listed)` line. Default: `"4KiB"`. |
 | `skills.enabled` | boolean | `true` | reload | Whether `activate_skill` may load an installed skill into a chat. Default: true. |
 
 ## `[webhook]`
