@@ -1,7 +1,7 @@
 # Phase 01 — skill-format: parse and validate `SKILL.md`, read the harness extensions, check readiness
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress (bounced 2026-12-07: [bug-01-1](bugs/bug-01-1.md))
+**Status:** review
 **Drafted:** 2026-12-07
 **Depends on:** none (the design, `docs/design/m47-skills.md`, approved 2026-12-07)
 **Estimated diff:** about +750 / −25 lines (most of it tests)
@@ -713,3 +713,138 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3850 filtered out; f
 ```
 
 `pgrep -af '^/home/matt/src/daemoneye/target'` after the gates: empty.
+
+### Update — 2026-12-08 02:44 (complete, server-authored)
+
+**Summary:** Phase 01 (skill-format) is complete on the re-dispatch. All five remaining pieces from bug-01-1 are implemented and committed (`90b776a5`), with the evidence pasted in a separate docs commit (`41233046`).
+
+**Summary:** `split` is now total — slice offsets are computed from the fence line it actually matched (`consumed - fence_len`), so `---`, `---\n---` and CRLF texts all give `Err`/`Ok` without panicking, and the frontmatter never keeps a `-` fragment. `src/skills/readout.rs` (271 lines) carries the full `Skill` readout: text fields, `model_invocable`/`user_invocable` (string `"true"` accepted), `argument_hint`, deduplicated `tags`, the sorted `ignored` list, and `requirements` from `metadata.openclaw`/`platforms`/`required_environment_variables` with `darwin`→`macos`, `win32`→`windows`, `anyBins` groups, and the `clawdbot`/`clawdis` fallback read only when `openclaw` is absent. `src/skills/load.rs::parse_skill(dir, text, strictness)` wires split → `parse_yaml` (return type now `Result<(Value, bool), String>` so the repair is visible; a repair is a `Warning` at `Load`, an `Error` with no skill at `Install`) → mapping check → description skip → name rules → length/type checks → readout, with every diagnostic's `file` set to `<dir>/SKILL.md`.
+
+**Verification (end-to-end, mechanical, in the Update Log):** `cargo test --lib -- skills::` reports **37 passed** (was 0 on `9400aa55`); the name-loop prints nothing; `grep -rnE 'pub struct Skill\b' src/skills` prints one line; layering 13/13, hygiene 16/16, doctor 41/41; the full suite reports **3841 passed** (up from 3804) with all 16 `test result: ok` lines captured to `/tmp/de-m47-01/*.txt` and pasted unedited. A mutation check confirms the tests pin the fix: reverting `split` to the fixed `consumed - 3` offset turns `crlf_closing_fence_is_not_in_the_frontmatter` red (`0 passed; 1 failed`), restored it passes. Preservation criteria hold: the five preserved paths show no diff, the real-HOME `find` after a fresh marker + full `cargo test` run printed nothing, `serde-saphyr` is the only dependency line, doctor has no `on_path`, and `pgrep` shows no stray target processes after the gates.
+
+**Notes for review:** (1) Two test expectations were corrected against observed behaviour rather than papered over: a 65-character name in directory `pdf` legitimately fires both the length rule and the directory-mismatch rule (2 diagnostics, not 1), and `split`'s frontmatter for `---\r\nname: x\r\n---\r\nbody` is `"name: x"` — the `\r\n` before the closing fence is stripped, matching the doc's requirement that the frontmatter hold no part of the closing fence (the re-dispatch note's `"name: x\r\n"` example was inconsistent with its own `does not end in -` criterion; the bug report's LF/CRLF-equality test is what the code satisfies). (2) The phase-doc status is left at `in-progress` with no server-authored tail written, per the contract.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.18.1 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.38s
+
+
+LINT
+    Checking daemoneye v2.18.1 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 17.59s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.18s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-147e6dce78927dba)
+kill: (1132925): No such process
+kill: (-1133650): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-467a4c6026f6afd3)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-98c5df83889d9523)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-3ed7575440af6797)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-30e2d799a5feba3a)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-182f4efc01f4ec74)
+     Running tests/integration.rs (target/debug/deps/integration-5adb5174d8e75ed3)
+     Running tests/isolation.rs (target/debug/deps/isolation-0bb0db29d2a13ca3)
+     Running tests/layering.rs (target/debug/deps/layering-c819f0825d439e96)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-b72172ca064ff5ab)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-98e89ca561c1ffa7)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-76f6eacba93a82ed)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-50d38de2836e7437)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-984a0eae7e106984)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-a9541ee1b5002fec)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M47-knowledge/phase-01-skill-format.md` — +133 -0
+- `src/skills/load.rs` — +172 -0
+- `src/skills/load_tests.rs` — +136 -0
+- `src/skills/mod.rs` — +5 -2
+- `src/skills/parse.rs` — +44 -14
+- `src/skills/parse_tests.rs` — +340 -0
+- `src/skills/readiness_tests.rs` — +99 -0
+- `src/skills/readout.rs` — +271 -0
+- `src/skills/readout_tests.rs` — +85 -0
+- `src/skills/validate.rs` — +15 -0
+- `src/skills/validate_tests.rs` — +77 -0
+
+**Commit:** 41233046a390b790b254df600402fa76cdb4fab7
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
