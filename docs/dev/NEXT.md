@@ -14,10 +14,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted. Next: M47 phase 05b, install-url
-(archive and `SKILL.md` URLs: the `https`-only download,
-`[skills] max_download_bytes`, update from a URL); the architect drafts
-it.
+**Active phase:** M47 phase 05b, install-url
+([`phase-05b-install-url.md`](milestones/M47-knowledge/phase-05b-install-url.md)),
+drafted 2026-12-08: archive and `SKILL.md` URLs, the `https`-only
+streamed download with `[skills] max_download_bytes`, update from a URL.
+Next: `/rexymcp:dispatch 05b`.
 
 M47 history:
 - 05a install-archive — done 2026-12-08 (escalated: the executor stalled
