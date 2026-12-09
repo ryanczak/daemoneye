@@ -14,15 +14,16 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M47 phase 07b, skills-writers
-([`phase-07b-skills-writers.md`](milestones/M47-knowledge/phase-07b-skills-writers.md)),
-drafted 2026-12-08: `install_skill`, `update_skill` and `remove_skill`
-in the `skills` group. Each runs the CLI's install pipeline; a refusal
-comes back with no prompt, and the change is made only after the
-always-asked file-edit panel.
-Next: `/rexymcp:dispatch 07b`.
+**Active phase:** M47 phase 08, write-skill — to be drafted.
 
 M47 history:
+- 07b skills-writers — done 2026-12-08 (escalated: a hard_fail on a
+  read-only stall with the work nearly complete, then architect
+  takeover). `install_skill`, `update_skill` and `remove_skill` in the
+  `skills` group: the CLI's pipeline off the runtime, a refusal with no
+  prompt, otherwise the always-asked file-edit panel (plan, audit,
+  `SKILL.md`), and a `skill_install` / `skill_update` / `skill_remove`
+  event per committed change.
 - 07a list-skills — done 2026-12-08 (escalated: one bounce,
   [bug-07a-1](milestones/M47-knowledge/bugs/bug-07a-1.md), a
   cap-search test green with the fix reverted, fixed by architect

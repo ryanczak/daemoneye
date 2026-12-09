@@ -68,7 +68,7 @@ new capabilities or enhance existing capabilities."
 | 05b | install-url ([phase-05b-install-url.md](phase-05b-install-url.md)) — archive and `SKILL.md` URLs: the `https`-only download, `[skills] max_download_bytes`, update from a URL | done |
 | 06 | audit ([phase-06-audit.md](phase-06-audit.md)) — the rules, `dangerous` refuses, findings in the plan and in `skill check` | done |
 | 07a | list-skills ([phase-07a-list-skills.md](phase-07a-list-skills.md)) — the `skills` group, `list_skills`, the catalog overflow line and cap search | done |
-| 07b | skills-writers ([phase-07b-skills-writers.md](phase-07b-skills-writers.md)) — `install_skill`, `update_skill`, `remove_skill`, the always-asked panel | todo |
+| 07b | skills-writers ([phase-07b-skills-writers.md](phase-07b-skills-writers.md)) — `install_skill`, `update_skill`, `remove_skill`, the always-asked panel | done |
 | 08 | write-skill — agent authoring | todo |
 | 09 | chat-slash — `/skills`, `/skill <name> [args]` | todo |
 | 10 | ghost-skills — runbook/agent `skills`, workspace check, spawn narrowing, sandbox staging | todo |

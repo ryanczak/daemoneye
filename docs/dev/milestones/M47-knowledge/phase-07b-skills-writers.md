@@ -1,7 +1,7 @@
 # Phase 07b — skills-writers: `install_skill`, `update_skill`, `remove_skill`
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-08
 **Depends on:** phase 07a (done)
 **Estimated diff:** about +700 / −20 lines (more than half of it tests)
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-08 — drafted (todo).
+- 2026-12-08 20:00 — started (in-progress).
+- 2026-12-08 — hard_fail (NoProgressStall, 100 consecutive read-only turns at turn 396) with the work nearly complete; architect takeover → done.
 
 ## Goal
 
@@ -297,3 +299,68 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-08 20:00 (started)
+
+**Task list:**
+1. Break down — read `kit_writes.rs`, `dispatch_skills.rs`, `install.rs`, `route.rs`, `defs.rs`, `dispatch.rs`, `pending.rs`.
+2. `remove_skill` end to end (variant, ToolDef, arms, module, tests; red-first test).
+3. `install_skill` (spawn_blocking prepare, panel, commit).
+4. `update_skill` (same shape, UpToDate short-circuit).
+5. Docs: `CLAUDE.md`, `README.md`, `sre.toml`; `doc_truth` gate.
+6. Gates + evidence: fmt/build/clippy/test, criteria 1–5, E2E CLI check, real-HOME check, commit.
+
+### Update — 2026-12-08 (takeover)
+
+The run hard-failed with `NoProgressStall` (100 consecutive read-only
+turns, 396 turns in all). By then the tree held nearly all of the
+phase: it built, `cargo test --lib -- skill` passed (271), and fmt,
+clippy and `doc_truth` were clean. The architect took it over:
+
+- **Added** `install_skill_installs_from_a_local_directory_after_approval`,
+  the one named test that was missing. It asserts:
+  - `always_asked`, and `operation: "create"`;
+  - the panel shows the source spec, the `runs sudo` audit line and the
+    `SKILL.md` body;
+  - the result line names the install and `activate_skill`;
+  - the skill is on disk, and its lock entry exists.
+- **Removed two production `unreachable!`s**: the `List` arm in
+  `dispatch_skill_call_write`, and the `let … else` in
+  `dispatch_skill_call`. Both now answer with an internal-routing error
+  text. `route` binds `c @ SkillCall::List {}` instead of building a
+  second call.
+- **`remove_skill`'s panel** now matches `delete_kit`:
+  `existing_content` carries the masked `SKILL.md` (or the line saying
+  only the lock entry is removed), and `new_content` is `None`. The
+  remove test pins that.
+- **Outside the closed list:** `src/ai/tools/args.rs` was touched for
+  the serde default of `update_skill`'s `force`. That is the
+  argument-defaults module the checklist names, and it is needed.
+
+**Mutations.** Each one went red, and each was reverted:
+- `always_asked: false` fails the three approval tests;
+- turning the ghost guard off fails `skill_writers_refuse_a_ghost`;
+- turning the remove pre-check off fails
+  `remove_skill_refuses_an_unknown_name_with_no_prompt`;
+- making install ignore a denial fails
+  `install_skill_denied_installs_nothing_and_empties_the_quarantine`.
+
+**Gates.** fmt and clippy are clean. `cargo test` is all ok, with lib
+at `4076 passed`. The acceptance-criterion-1 name loop prints nothing.
+`defs.rs` names each tool twice.
+`git diff --stat HEAD -- Cargo.toml Cargo.lock tests/*allowlist.txt`
+prints nothing. `find ~/.daemoneye -newer /tmp/de-m47-07b-marker`
+prints nothing.
+
+**CLI end to end** (throwaway HOME):
+```
+installed demo (1 file) from /tmp/claude-1000/s/…/e2e07b.RsnB/src/demo
+demo is up to date (sha256:a9092b2711ed85f87273bde8797391880b884c80b462b25d68ff9fdb9d7dcee0)
+removed demo
+```
+
+### Review — 2026-12-08 (done, escalated)
+
+**Verdict:** done, escalated (a hard_fail, then an architect takeover).
+The DoD holds: the four gates pass, and criteria 1–5 hold as above. A
+live chat check of the panel is left to phase 13.
