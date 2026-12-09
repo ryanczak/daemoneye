@@ -1,7 +1,7 @@
 # Phase 06 — audit: the static install audit
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-08
 **Depends on:** phase 05b (done)
 **Estimated diff:** about +800 / −60 lines (more than half of it tests)
@@ -512,3 +512,135 @@ Other criteria:
   prints nothing.
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-09 00:46 (complete, server-authored)
+
+**Summary:** Phase 06 (the static install audit) is implemented and committed on top of the architect's `plan.rs` move. `src/skills/audit.rs` (599 lines) + `src/skills/audit_tests.rs` implement `audit_dir` with all six dangerous rules (fetch-piped-to-shell, decoded-text-run-as-code, archive-by-name-and-magic, executable-binary, file-over-cap, prerequisite-download) and all eight warning rules (URL-in-script, sudo, rm-rf, chmod-777, credential-paths, injection phrasing, hidden Unicode with BOM exemption, install-recipe), one finding per (file, rule), sorted dangerous-first; `prepare_source` runs it after validation, a dangerous finding refuses with no `--force` override, warnings render as the shared `audit:` block in install and update plans and land in the lock's `audit_warnings`; `skill check` audits every installed skill and exits 1 on a dangerous one. All four gates pass (4042 lib tests, all integration suites), and both mutation checks went red and were reverted cleanly.
+
+**Notes for review**
+
+- **One external divergence in criterion 5:** `skill install $Z --name claude-api --yes` exits 1, but not from the audit — claude-api's real `description` is 1068 chars, over the 1024 cap that phase 01 made an install-strictness `Error`, so validation refuses before the audit runs. I verified the criterion's actual target (the `curl | sh` prose is not dangerous) by installing the same 117-file tree with only the description shortened: it installs with `audit: 20 warning(s)` and no dangerous finding. Details are in the Update Log; no code was changed to force exit 0.
+- Everything else in criterion 5 held against the real repo: pdf installs clean (`audit: no findings`), web-artifacts-builder is refused naming `shadcn-components.tar.gz`, `skill check` exits 0, and the quarantine is empty.
+- `check_exit_code` re-runs the audit (it takes the scan, not precomputed findings); the catalog and `activate_skill` do not audit, per spec.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.22s
+
+
+TEST
+ a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.25s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.18.1 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.38s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-7f0465263d85bc37)
+kill: (2537122): No such process
+kill: (-2537809): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-24014da7f3b28db9)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-7ebfccdde6d8c156)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-c0c73daa3b444562)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-6544e615af30b5e4)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-c06b032299c43dc5)
+     Running tests/integration.rs (target/debug/deps/integration-7ed37bf2c7b6fe7b)
+     Running tests/isolation.rs (target/debug/deps/isolation-e62fbb2f85f376f9)
+     Running tests/layering.rs (target/debug/deps/layering-0d54ee75f42d815f)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-8744794b04400d73)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-315f5718bbf37a54)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-55c1aae69eb791cb)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7d4d425facdee6f7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-8bc929810157e296)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b3110fd86e99af13)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M47-knowledge/phase-06-audit.md` — +146 -0
+- `src/cli/commands/skill.rs` — +74 -17
+- `src/cli/commands/skill_tests.rs` — +67 -0
+- `src/skills/audit.rs` — +599 -0
+- `src/skills/audit_tests.rs` — +460 -0
+- `src/skills/install/plan.rs` — +19 -0
+- `src/skills/install/update.rs` — +3 -1
+- `src/skills/install/update_tests.rs` — +1 -0
+- `src/skills/install.rs` — +31 -1
+- `src/skills/install_tests.rs` — +170 -0
+- `src/skills/mod.rs` — +5 -0
+
+**Commit:** fb78f3a6911f7de7a8f1010979b91a16db380ace
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
