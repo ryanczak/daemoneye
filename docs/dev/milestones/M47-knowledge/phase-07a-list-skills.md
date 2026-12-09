@@ -454,3 +454,13 @@ Also note: the executor shell refused the destructive scratch-HOME
 cleanup form (a process guard), so criterion 6's cleanup ran through
 python shutil.rmtree inside the same single bash -c — the E2E transcript
 above is from that one run.
+
+### Update — 2026-12-09 03:30 (gate-fix note, second closed-list addition)
+
+`assets/memory/knowledge/config-reference.md` — one line, the generated
+config-reference table's `skills.catalog_bytes` row, which embeds the
+same doc-comment text the gate caught in `src/config/skills.rs`. The
+reference is a bless-verified generated file, so it was edited to match
+`config_reference()` and `cargo test --lib -- config::reference::`
+passes again (5 passed). No new reason beyond the first: the same
+retired overflow-line literal, in the generated copy.
