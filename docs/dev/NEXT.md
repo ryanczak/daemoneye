@@ -14,11 +14,18 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M47 phase 12, skills-docs (not yet drafted): the
-architecture §, CLAUDE.md, README and `sre.toml` text for skills.
-Next: draft phase 12.
+**Active phase:** M47 phase 13, skills-live-close (not yet drafted):
+real installs and chat on pinky, plus the outstanding live sbx contract
+from 10b, which needs the keyring unlocked. Also waiting on the PE: the
+`docs/architecture.md` § 2.8 Agent Skills text that phase 12 held back.
+Next: PE approval of § 2.8 and a keyring unlock, then draft phase 13.
 
 M47 history:
+- 12 skills-docs — done 2026-12-09 (architect takeover, docs-only). The
+  README gains a Skills feature section, the `daemoneye skill` CLI rows,
+  a `[skills]` section and layout entries; `sre.toml`'s Search names
+  `skills`; CLAUDE.md gains the skills key-file rows. The
+  `architecture.md` section is held for PE approval.
 - 11 index-doctor — done 2026-12-09 (hard_fail: NoProgressStall at turn
   318 after most edits; architect takeover). Skills are in the artifact
   index as `kind = "skill"` (rebuild, incremental through

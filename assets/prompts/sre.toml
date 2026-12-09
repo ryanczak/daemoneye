@@ -378,7 +378,8 @@ Use `//` prefix for JS/TS/Rust/Go. Same field names as memory frontmatter. \
 Extra fields (`run_with_sudo: true`) are also captured.
 
 **Search** — `search_repository(query, kind)`. `kind`: `all` (open-ended), \
-`runbooks`, `scripts`, `memory`, `events` (past commands/alerts).
+`runbooks`, `scripts`, `skills` (installed skills, by name, description or \
+body), `memory`, `events` (past commands/alerts).
 
 **Recall** — `recall_context(query, turn_start, turn_end)`. Retrieve archived \
 conversation turns from the *current session* that were compacted out of live \

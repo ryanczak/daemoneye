@@ -441,6 +441,21 @@ Long sessions don't get truncated at an arbitrary message count — DaemonEye ma
 
 ---
 
+### 🧩 Agent Skills
+
+DaemonEye uses the **Agent Skills** format that Claude Code, Hermes, OpenClaw and other agent harnesses share: a skill is a directory holding a `SKILL.md` (YAML frontmatter with `name` and `description`, then instructions), plus any scripts and reference files it brings. Installed skills live in `~/.daemoneye/skills/<name>/`.
+
+- **Install from anywhere a skill is published.** `daemoneye skill install <source>` (or ask the AI, which uses `install_skill`) takes a local directory, a `.zip` / `.skill` / `.tar.gz` / `.tgz` file, an https archive or `SKILL.md` URL, the GitHub shorthand `owner/repo[/path…][@ref]`, or any git URL. A source holding several skills needs `--name`.
+- **Checked before it lands.** Every install is fetched into a quarantine (`var/skills-quarantine/`), validated, and statically audited. A `dangerous` finding (for example an archive bundled inside the skill) refuses the install, with no override. Otherwise you see the plan (source, file list, audit warnings, readiness on this host) and confirm. The AI's skill writers are always asked and never session-approved.
+- **Tracked and updatable.** `skills/.lock.json` records each skill's source and content hash, so `daemoneye skill list` shows each skill as `tracked`, `modified` or `untracked`. `daemoneye skill update <name>` brings a skill up to date with its source. It refuses a locally modified skill unless you pass `--force`.
+- **Used by the model, or by you.** The first-turn prompt lists the installed skills in an `## Available Skills` block, kept within `[skills] catalog_bytes`. The model loads a skill's instructions with `activate_skill`. In a chat, `/skills` lists the skills and `/skill <name> [args]` runs one for this turn. Inline `` !`cmd` `` lines in a skill are never run for you: the model sees them as not run and decides whether to run the command, which you approve like any other.
+- **Readiness, not refusal.** When a skill declares an OS, binaries or environment variables, the activation says what this host is missing. It never refuses for that reason.
+- **Authored for you.** `write_skill` writes a skill one file at a time. The panel shows the diff and asks you every time. It only changes skills it wrote itself, never ones you installed.
+- **Ghost Shells use named skills only.** A ghost may activate only the skills listed in its runbook's `skills:` frontmatter or its agent's `skills` list, and none by default. In a sandboxed ghost, the skill's files are copied into the sandbox at `/de/skills/<name>/`.
+- **Searchable and checked.** `search_repository` with `kind: "skills"` (or `"all"`) finds a skill by its name, description or body. `daemoneye doctor` warns about any installed skill that is invalid, locally modified, not ready on this host, or has an audit finding.
+
+---
+
 ### 🐕 Command Scheduler & Watchdog
 
 - **Flexible Scheduling** — Run commands or Ghost Shell tasks once at a specific time, on a repeating interval, or on a full cron expression.
@@ -485,6 +500,12 @@ Built-in rates cover Anthropic (Sonnet, Opus, Haiku), OpenAI (GPT-4o, o1, o3-min
 | `daemoneye stop` | Stop the daemon gracefully |
 | `daemoneye sandbox status` | Show the sandbox runtime (the `sbx` version, or why it is unusable), the daemon's own sandboxes, and secret names and scopes (never values) |
 | `daemoneye mcp list` | List every configured `[mcp.servers.<name>]` entry with its state (`connected`, `connecting`, `restarting`, `disabled`, `invalid`), its transport and — when connected — its tools; asks the running daemon, and exits non-zero with `daemon not running` when it is down |
+| `daemoneye skill list` | List every installed skill: name, lock status (`tracked`, `modified`, `untracked`), validity, readiness on this host and a short description |
+| `daemoneye skill info <name>` | Show one skill's frontmatter readout, its diagnostics and its lock entry |
+| `daemoneye skill check` | Print every diagnostic of every skill and of the lock file; exit 1 when any is an error |
+| `daemoneye skill install <source> [--name N] [--yes]` | Install a skill from a local directory, an archive, an https URL, `owner/repo[/path…][@ref]` or a git URL: fetch into a quarantine, validate, audit, show the plan, then ask |
+| `daemoneye skill update <name> [--ref R] [--force] [--yes]` | Bring an installed skill up to date with the source it was installed from; `--force` replaces local modifications |
+| `daemoneye skill remove <name> [--yes]` | Remove an installed skill: its directory and its lock entry |
 | `daemoneye ping` | Check whether the daemon is running |
 | `daemoneye status` | Daemon status: uptime, sessions, ghost shells, cost today, redactions, circuit state |
 | `daemoneye logs` | Tail `daemon.log` |
@@ -518,7 +539,7 @@ Built-in rates cover Anthropic (Sonnet, Opus, Haiku), OpenAI (GPT-4o, o1, o3-min
 | `daemoneye top --once --run <id>` | One run's detail — the `run` record's fields (status, failure class, model, turns, tool calls and rate, tokens, cost, wall clock) or the running state, how it ended (briefing or cancel), and the turn log's tail; `run <id> not found` and exit 1 when the id has no turn log |
 | `daemoneye top --run <id>` | The live view opened on that run's detail: `Enter` on a run in Runs opens the same view, `Esc` returns to the panels |
 | `daemoneye install-sudoers <script>` | Copy `~/.daemoneye/scripts/<script>` to a root-owned `/usr/local/libexec/daemoneye/<uid>/<script>` and write a NOPASSWD sudoers drop-in for that copy. Re-run it after every edit to the script |
-| `daemoneye reindex` | Rebuild the memory search index from the memory files on disk; reports rows before and after |
+| `daemoneye reindex` | Rebuild the search index from the files on disk (memories, runbooks, scripts and skills); reports rows before and after |
 | `daemoneye reload` | Ask the running daemon to re-read `config.toml`; prints the keys that changed and the keys that wait for a restart, and exits non-zero when the file is refused |
 | `daemoneye restart` | Restart the daemon to apply the keys that wait for a restart. The new daemon takes over, so shells, sandboxes, schedules and sessions survive, and a connected chat reconnects. Refused, with the daemon left running, while `config.toml` has an error or a ghost run is in flight; `--cancel-running` cancels the ghost runs first |
 | `daemoneye config check [--file F]` | Check a config file and print every problem with its key, line and column, plus the workspace check (agents, runbooks, the prompt); exit 1 on any error (no daemon required) |
@@ -529,7 +550,7 @@ Built-in rates cover Anthropic (Sonnet, Opus, Haiku), OpenAI (GPT-4o, o1, o3-min
 | `daemoneye config set-secret KEY [--move-literal]` | Store a secret for KEY in `etc/secrets/<key>` (mode 0600) and point KEY at that file. On a terminal the value is read with echo off; otherwise from stdin. `--move-literal` moves the literal KEY already holds in config.toml, so nothing is typed. A running daemon reloads; the value is never printed |
 | `daemoneye config schema` | Print the JSON Schema every key is checked against |
 | `daemoneye audit-prompts` | Audit installed prompt and knowledge memory files for stale path references; exits non-zero on findings, never writes |
-| `daemoneye doctor` | One line per readiness check (config, api key, shell, daemon, sandbox, hosts, mcp, tmux, sudo scripts); exit 1 only on a FAIL; tmux is optional and never fails it; the mcp row warns on invalid entries, an enabled stdio command not on PATH or an http `bearer_token = { env = "NAME" }` whose variable is unset in the shell; the sudo-scripts row WARNs on an installed copy that is stale, orphaned or unreadable |
+| `daemoneye doctor` | One line per readiness check (config, api key, shell, daemon, sandbox, hosts, mcp, skills, tmux, sudo scripts); exit 1 only on a FAIL; tmux is optional and never fails it; the mcp row warns on invalid entries, an enabled stdio command not on PATH or an http `bearer_token = { env = "NAME" }` whose variable is unset in the shell; the sudo-scripts row WARNs on an installed copy that is stale, orphaned or unreadable; the skills row WARNs on an installed skill that is invalid, locally modified, not ready on this host, or has an audit finding, and is never a FAIL |
 
 Both `reindex` and `audit-prompts` run without a daemon. `reindex` is safe to run while one is up: the rebuild is a single transaction, so a concurrent search sees the old index or the new one, never a half-empty one.
 
@@ -647,7 +668,7 @@ Tools marked **⚠** require explicit user approval before they execute.
 | `write_kit` **⚠** | Create or replace an sbx kit in `~/.daemoneye/kits/`; sbx validates it before you are asked, and every write is asked |
 | `delete_kit` **⚠** | Delete an sbx kit; always asked |
 | `read_file` | Paginated file read with optional grep filter; masks sensitive data. Only regular files are read — a device, FIFO, socket or directory is refused, and a symlink is resolved to its target first so the check holds. Reads stream off the runtime under an 8 MiB byte cap, so a huge file costs memory bounded by the window, not the file; `offset` / `limit` still paginate inside the cap and the result says when the cap cut the count. The daemon's own `~/.daemoneye/etc/config.toml` is readable with its secrets masked; credential paths are otherwise refused outright: well-known private keys, `.env`, `~/.ssh`, and the daemon's own `etc/prompts/sre.toml` — the guard compares canonical paths, so a symlink into a blocked file doesn't slip past it. `host?` reads on a configured `[hosts.<name>]` host through a shell there — omitted or `"local"` = the daemon host |
-| `search_repository` | Search runbooks, scripts, memory, or the event log |
+| `search_repository` | Search runbooks, scripts, skills, memory, or the event log |
 | `get_shell_context` | The open PTY shells and which one commands land in by default, on demand |
 | `list_shells` | List the PTY shells the daemon is running — id (`s3`), owner, age, flags (`dedicated` / `exited`), program status when a program in the shell reported one over OSC 7501 (shown before the screen-scraped foreground, masked), and what held the shell when last observed (`running <cmd>`, `running <cmd> (TUI)`, `paused <cmd>`); `scope` selects this session's shells (default) or all; exited shells are omitted |
 | `read_shell` | Read a PTY shell's recorded output — the per-command log behind its asciicast recording, not the live screen. `since_command` starts at a command index, `filter` regex-selects lines, `lines` clamps the tail (default 200, max 2000); output is masked |
@@ -738,6 +759,10 @@ On first run all seeded files (binary, memories, prompt) are written automatical
     incidents/            ← incident records (on first use)
   runbooks/               ← your procedure runbooks (Markdown + frontmatter)
   scripts/                ← your automation scripts (set chmod 700 on write)
+  skills/                 ← installed Agent Skills (on first use)
+    <name>/
+      SKILL.md            ← frontmatter + instructions; scripts and references beside it
+    .lock.json            ← each skill's source and content hash
   var/
     log/
       daemon.log          ← daemon process log (tailed by `daemoneye logs`)
@@ -754,6 +779,7 @@ On first run all seeded files (binary, memories, prompt) are written automatical
       daemoneye.sock      ← Unix domain socket (created when the daemon starts)
       schedules.json      ← scheduled job store
     sessions/             ← named session store, <name>/meta.toml + messages.jsonl (on first use)
+    skills-quarantine/    ← where a skill install is fetched and checked before it lands (on first use)
     index/
       memory.db           ← FTS5 full-text search index, namespaced (built on first index write)
 ```
@@ -1247,6 +1273,16 @@ http            = { url = "https://mcp.example.com/mcp",
 **Approval.** In a chat, every MCP call not in `auto_approve` shows a panel with the server, the tool, any hints the server declares about the tool (shown, never trusted) and the masked arguments. You can answer **Y**, **A** (approve this tool for the rest of the session), **N**, or type a message to redirect the model. `daemoneye ask --raw` denies the panel. A Ghost Shell never prompts: it sees and calls only the MCP tools its agent's tool policy names in an explicit `allow` list. A deny-only policy gives it none.
 
 **Results.** A call's text is masked like every other tool's, cut to 256 KiB, and kept in the session history. Each call writes one `mcp_call` event with the server, the tool, the outcome and the elapsed time, never the arguments or the result. Cancelling a turn (`daemoneye stop`, or a ghost's cancel) cancels an MCP call in flight.
+
+### `[skills]` section
+
+How the model sees and uses the installed Agent Skills. The `daemoneye skill` commands work whatever `enabled` says.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | bool | `true` | Whether the model may use skills. When `false`, `activate_skill` and the `skills` group's tools refuse, and doctor's skills row reads `disabled`. |
+| `catalog_bytes` | size | `"4KiB"` | The byte budget for the `## Available Skills` block in the chat prompt. Descriptions are shortened first, then skills are dropped with a `(+N more — list_skills)` line. |
+| `max_download_bytes` | size | `"10MiB"` | The largest download `skill install` takes from an archive or `SKILL.md` URL. The streamed body is refused as soon as it passes this, whatever a `Content-Length` header claims. |
 
 ### `[daemon]` section
 
