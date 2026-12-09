@@ -1,7 +1,7 @@
 # Phase 09 — chat-slash: `/skills` and `/skill <name> [args]`
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** review
+**Status:** in-progress (bounced on [bug-09-1](bugs/bug-09-1.md))
 **Drafted:** 2026-12-08
 **Depends on:** phase 08 (done)
 **Estimated diff:** about +450 / −20 lines (about half of it tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-08 — drafted (todo).
+- 2026-12-09 — review; bounced on bug-09-1 (in-progress).
 
 ## Goal
 
@@ -211,6 +212,20 @@ any other file.
 5. **Evidence:** paste the green lines for criteria 1 and 2 and the
    `test result:` line from step 2 of the edit order into the Update
    Log.
+6. **bug-09-1 — a `/skill` turn is a chat-loop model turn.**
+   `grep -n "ask_with_session_ratatui" src/cli/commands/slash_skills.rs src/cli/commands/slash.rs`
+   prints nothing, and
+   `grep -rqE "fn chat_dispatch_sends_a_skill_turn_as_a_model_turn\b" src || echo missing`
+   prints nothing, and that test passes. The test drives the chat
+   loop's dispatch decision for `/skill probe hello` and asserts the
+   model-turn path with the query `/skill probe hello` and
+   `SkillInvocation { name: "probe", arguments: "hello" }`. It also
+   asserts that a bare `/skill` is not sent. A `/skill` turn gets the
+   same echo, transcript block, status-bar turn (`sb.turn`,
+   `begin_turn`, `end_turn`) and typeahead settle as a typed query.
+   Against `b8f5eea0` the first grep prints
+   `src/cli/commands/slash_skills.rs:145:` and the test is missing. See
+   [bug-09-1](bugs/bug-09-1.md).
 
 ## Test plan
 
@@ -517,3 +532,58 @@ kill: (-3110353): No such process
 **Commit:** b8f5eea06d74561dbd1713e667a878e04e75bf34
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-09 (bounced: bug-09-1)
+
+Independent gate re-runs at `3e4f6017`: `cargo fmt --all` left the tree
+clean, `cargo build` 0 warnings, `cargo clippy --all-targets
+--all-features -- -D warnings` clean, `cargo test` all green (lib 4134
+passed, hygiene 16, layering 13, integration 45, isolation 20).
+Criteria 1–4 hold: the ten tests exist and pass,
+`dispatch_skills_tests.rs` is unchanged since `4e7b0e1f` (40 passed),
+there are no Cargo or allowlist edits, `PROTOCOL_VERSION` is still 1,
+and nothing in `~/.daemoneye` is newer than the marker.
+
+The move is faithful. `activation::build` keeps the parts order, the
+wording and the masking of `activate_skill`. The refusal texts get
+their `Error: ` prefix back in `dispatch_skills.rs`. The model-only
+checks stay there. The daemon path is sound: it resolves before the
+upsert, refuses with no session change, does not refuse
+`disable-model-invocation`, records `active_skills` and marks the
+session dirty. The turn-limit extraction does not change behaviour.
+
+Mutations:
+- Dropping the `user-invocable: false` refusal turns
+  `ask_with_skill_refuses_a_model_only_skill` red.
+- Refusing `disable-model-invocation` on `/skill` turns
+  `ask_with_skill_runs_a_user_only_skill` red.
+- Skipping the `active_skills` insert turns
+  `ask_with_skill_records_the_active_skill` red.
+- Renaming the `user only` tag turns
+  `skill_list_marks_user_only_and_model_only_skills` red.
+- Removing `#[serde(default)]` from `skill` leaves the tests green. That
+  mutant is equivalent: serde's derive already reads a missing
+  `Option` field as `None`.
+
+**Bounced: [bug-09-1](bugs/bug-09-1.md) (major).** The client's
+`/skill` runs its model turn inside the slash dispatcher
+(`slash_skills.rs:145`), not through the chat loop's `SendToModel`
+path. So the turn gets no echo and no transcript block, which is the
+reason `query` carries the typed line. It gets no status-bar
+`sb.turn`, `begin_turn` or `end_turn`, and its typeahead is dropped.
+Fix criterion 6 is added above.
+
+Nits (not blocking):
+- `slash_skill_without_a_name_prints_usage` only pins the usage
+  constant; criterion 6's test covers the not-sent half.
+- `resolve_ask_skill` ignores its `_query` parameter.
+- The unknown-name and invalid refusal tests do not assert that the
+  session is unchanged; the model-only test does.
+- `resolve_ask_skill` records `active_skills` before the turn's
+  compaction ladder and turn-limit check. A turn refused at the turn
+  limit, or compacted at its start, has already recorded the skill
+  (the compaction then names it and clears the set).
+- `src/ipc_tests.rs` and `tests/integration.rs` were edited outside
+  the closed list without a logged reason (forced by the new field).
+- The evidence block pastes per-test `ok` lines and elided `test
+  result:` lines rather than the verbatim lines.

@@ -19,6 +19,10 @@ M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 drafted 2026-12-08: `/skills` lists the installed skills in the chat,
 and `/skill <name> [args]` sends a turn carrying the skill's activation
 text, through an optional `skill` field on `Request::Ask`.
+Bounced 2026-12-09 on
+[bug-09-1](milestones/M47-knowledge/bugs/bug-09-1.md): the client's
+`/skill` turn bypasses the chat loop's per-turn handling (no echo, no
+status-bar turn, typeahead dropped).
 Next: `/rexymcp:dispatch 09`.
 
 M47 history:
