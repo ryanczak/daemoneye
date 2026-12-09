@@ -1,7 +1,7 @@
 # Phase 07a — list-skills: the `skills` group's first tool, and the catalog fixes
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** review
+**Status:** in-progress (bounced — [bug-07a-1](bugs/bug-07a-1.md))
 **Drafted:** 2026-12-08
 **Depends on:** phase 06 (done)
 **Estimated diff:** about +350 / −90 lines (half of it tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-08 — drafted (todo).
+- 2026-12-08 — review → in-progress: bounced, [bug-07a-1](bugs/bug-07a-1.md) (the cap-search test stays green with the fix reverted).
 
 ## Goal
 
@@ -90,9 +91,11 @@ system-prompt catalog drops or never lists.
      is not cut at all. The search must return the **largest** C ≥ 60
      at which the block fits.
      - The 03b reviewer's probe: four skills with 61-char descriptions
-       and one with a 300-char description, at a budget of 430 bytes.
-       At C = 61 all five fit in exactly 430 B, but the renderer
-       dropped one.
+       and one with a 300-char description. *(Corrected at the 07a
+       review: with the real header, all five fit in exactly 433 B at
+       C = 61, the smallest budget at which all five fit — the block
+       is 436 B at C = 60 and 434 B at C = 62. At budget 433 the
+       pre-phase binary search drops one; at 434 it does not.)*
      - A descending scan is fine. So is any other correct search.
      - The block must never exceed the budget, and the existing catalog
        tests keep passing.
@@ -160,9 +163,9 @@ any other file.
      origin, readiness and `ignored:` line in the result text.
    - `catalog_lists_every_skill_when_a_larger_cap_fits` uses the
      reviewer's probe (four 61-char descriptions and one 300-char
-     description, budget 430). It asserts that all five names are
-     listed, that no overflow line appears, and that the block is at
-     most 430 bytes.
+     description, budget 433 — see bug-07a-1). It asserts that all
+     five names are listed, that no overflow line appears, and that the
+     block is at most its budget.
 2. `cargo test --test doc_truth` passes.
 3. `grep -c 'more not listed\|filtered to valid entries' src/skills/catalog.rs`
    prints `0`.
@@ -186,6 +189,17 @@ any other file.
 7. **Evidence:** paste the red `test result:` line from step 1 of the
    edit order, and the green `test result:` lines for criteria 1 and 2,
    into the Update Log.
+8. **Mutation (bug-07a-1):** `cargo test --lib -- skills::catalog`
+   reports `FAILED` under each of two mutations of step 2 of
+   `render_block` (`src/skills/catalog.rs`), applied one at a time and
+   reverted afterwards:
+   - A: the pre-phase binary search (`git show 7c3a5c24:src/skills/catalog.rs`,
+     the `while lo <= hi` loop) in place of the scan;
+   - B: the scan made ascending (no `.rev()`), so the smallest fitting
+     cap wins.
+
+   Paste both `test result: FAILED` lines. On the tree as bounced,
+   both mutations report `test result: ok. 12 passed`.
 
 ## Test plan
 
@@ -614,3 +628,38 @@ kill: (-2721813): No such process
 **Commit:** 2a90940e855d03d73281b66586ee4a2de8908222
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-08 (bounced, bug-07a-1)
+
+- **Gates (reviewer re-run):** `cargo fmt --all -- --check` clean;
+  `cargo build` clean; `cargo clippy --all-targets --all-features -- -D warnings`
+  clean; `cargo test` 16 × `test result: ok`, lib
+  `4062 passed; 0 failed; 10 ignored`, zero FAILED (doc_truth 14,
+  hygiene and layering green).
+- **Passing checks:** `list_skills_refuses_when_disabled` and
+  `list_skills_refuses_a_ghost` each go red when their guard is
+  disabled. `tool_form_shows_origin_and_ignored_fields` and the
+  executor-level listing test go red when the `ignored:` line is
+  dropped and the origin word is swapped. `skill list` output is
+  unchanged (reviewer E2E with a throwaway HOME). `src/daemon` does not
+  import `crate::cli`. Criteria 3 and 4 hold. No production
+  `unwrap`/`expect`/`panic` was added.
+- **Bounce:** `catalog_lists_every_skill_when_a_larger_cap_fits` stays
+  green when the fix is reverted. At budget 434 the pre-phase binary
+  search lists all five skills (`12 passed`), and an ascending
+  smallest-fit scan passes too. Only budget 433 separates the two
+  searches. See [bug-07a-1](bugs/bug-07a-1.md). Acceptance criterion 1
+  is corrected to budget 433, and criterion 8 (the mutation runs) is
+  added.
+- **Real-HOME check:** `find ~/.daemoneye -newer /tmp/de-m47-07a-marker`
+  showed `etc/config.schema.json`, dated 19:33:43, 12 s before the
+  architect's commit fb0f3c34. A fresh marker, a full `cargo test`, and
+  a second `find` showed nothing. The write came from a real-HOME CLI
+  run outside the test suite: `ensure_dirs` rewrites the stale schema,
+  because this phase changed the `catalog_bytes` doc comment. It is not
+  a test leak.
+- **Non-blocking nits:** `src/skills/listing_tests.rs` and
+  `src/ai/types/mod.rs` were touched outside the closed list with no
+  logged reason (both were forced). `dispatch_skill_call` takes an
+  unused `_sessions`. The `e2e_shell_context_tool_surface` count
+  message reads oddly. The E2E paste has a slip (`/tmp/tmp.tmp.`).
