@@ -1,7 +1,7 @@
 # Phase 08 — write-skill: the model authors a skill, one file at a time
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-08
 **Depends on:** phase 07b (done)
 **Estimated diff:** about +550 / −10 lines (more than half of it tests)
@@ -337,3 +337,140 @@ integration suites, 0 failed); `cargo fmt --all -- --check` clean.
   was followed, but the stub returned `Ok` with the refusal texts not
   yet written, so the first red run shows 1 passed (the harness's
   baseline assertion) and 1 failed, exactly the shape the doc predicts.
+
+### Update — 2026-12-09 06:39 (complete, server-authored)
+
+**Summary:** Phase 08 (`write_skill`) is implemented and committed. `src/skills/author.rs` (new) holds the plan/commit split: every refusal the spec lists — bad name (`check_remove_name` + `validate::check_name` at install strictness), bad path (empty/absolute/`..`/`.`/backslash/dot-component), a symlinked ancestor checked with `symlink_metadata`, content over `MAX_AUDIT_FILE_BYTES`, a new skill whose first file isn't `SKILL.md`, `SKILL.md` with an `Error` diagnostic, and a skill not authored here (installed or untracked) — plus the commit inside one `lock_update` (atomic temp+rename, `0644`/`0755` for shebang, recomputed `content_hash`, `origin = Authored`, `installed_at` kept on later writes, audit findings in `audit_warnings`). The executor arm in `dispatch_skills_write.rs` reuses 07b's `refuse`/panel/`on_blocking_pool` shape, sends `EditFilePrompt` with `always_asked: true` and masked contents, logs one `skill_write` event on the async side, and returns the audit findings with the dangerous-note line. Docs updated per the tool checklist: `CLAUDE.md` (row + 59 = 32 + 27), `README.md` (⚠ row + prose), `sre.toml`; `write_skill` is in the `skills` group, `Category::Write`, and `APPROVAL_GATED_TOOLS`.
+
+**End-to-end verification:** all gates pass — `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings`, and a full `cargo test` (4100 lib tests + integration suites, 0 failed). Criterion loops verified: the 13-test grep loop prints nothing; `cargo test --lib -- skill` → 296 passed; `cargo test --test doc_truth` → 14 passed with `grep -c '"write_skill"'` = 2; the preservation diff over `Cargo.toml`/`Cargo.lock`/allowlists is empty; the real-HOME check shows nothing under `~/.daemoneye` newer than the marker. Evidence (red line, green lines, preservation, HOME check) is pasted in the phase doc's Update Log.
+
+**Notes for review:** (1) `src/ai/tools/args.rs` crossed the 800-line hygiene cap when `WriteSkillArgs` landed; I shrank it in place (compacted default helpers, converted three skill-tool `ToolArgs` impls to the existing `impl_tool_args!` macro) rather than adding an allowlist entry — the allowlist diff stays empty. (2) The count assertions in `dispatch_tests.rs` held 58/26 totals and 22 Writes; bumped to 59/27/23 with the phase named in the messages. (3) The commit audits with an empty `ignored` list because an authored skill's ignored frontmatter is only known after its own `SKILL.md` is parsed — the same coverage `skill check` provides; flagging in case the PE wants the ignored fields threaded through. (4) A live chat check of the panel remains phase 13's close, per the test plan.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.22s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.29s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-7f0465263d85bc37)
+kill: (2949533): No such process
+kill: (-2950272): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-24014da7f3b28db9)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-7ebfccdde6d8c156)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-c0c73daa3b444562)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-6544e615af30b5e4)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-c06b032299c43dc5)
+     Running tests/integration.rs (target/debug/deps/integration-7ed37bf2c7b6fe7b)
+     Running tests/isolation.rs (target/debug/deps/isolation-e62fbb2f85f376f9)
+     Running tests/layering.rs (target/debug/deps/layering-0d54ee75f42d815f)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-8744794b04400d73)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-315f5718bbf37a54)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-55c1aae69eb791cb)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7d4d425facdee6f7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-8bc929810157e296)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b3110fd86e99af13)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +2 -1
+- `README.md` — +2 -2
+- `assets/prompts/sre.toml` — +9 -6
+- `docs/dev/milestones/M47-knowledge/README.md` — +1 -1
+- `docs/dev/milestones/M47-knowledge/phase-08-write-skill.md` — +92 -1
+- `src/ai/tools/args.rs` — +21 -37
+- `src/ai/tools/defs.rs` — +36 -0
+- `src/ai/tools/dispatch.rs` — +1 -0
+- `src/ai/tools/dispatch_tests.rs` — +9 -7
+- `src/ai/types/pending.rs` — +8 -0
+- `src/ai/types/pending_summary.rs` — +4 -0
+- `src/ai/types/pending_wire.rs` — +4 -0
+- `src/daemon/executor/dispatch_skills_write.rs` — +108 -0
+- `src/daemon/executor/dispatch_skills_write_tests.rs` — +383 -1
+- `src/skills/author.rs` — +373 -0
+- `src/skills/author_tests.rs` — +335 -0
+- `src/skills/mod.rs` — +1 -0
+
+**Commit:** 9d566e01775432836eff421622711aea50b64475
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
