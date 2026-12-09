@@ -161,21 +161,18 @@ fn catalog_drops_skills_past_the_budget_with_a_count() {
 
 #[test]
 fn catalog_lists_every_skill_when_a_larger_cap_fits() {
-    // The 03b reviewer's probe, at a budget that actually separates the two
-    // caps in this renderer: the block's byte length is not monotone in the
-    // description cap — a text exactly C chars long is not cut at all (no
-    // `…`) while one a char longer loses a char but gains the 3-byte `…` —
-    // so at budget 434 the four 61-char descriptions and the 300-char one
-    // all fit uncut/cut at C = 61 (433 bytes total), while at the floor
-    // C = 60 every one of the four is cut (a `…` per line) and the block is
-    // 436 bytes — over budget, so a skill is dropped. A binary search can
-    // land on the smaller cap and never probe the larger one; the
-    // descending scan must find it.
+    // The 03b reviewer's probe. The block's byte length f(C) is not
+    // monotone in the description cap C: a text exactly C chars long is not
+    // cut, while one a char longer loses a char but gains the 3-byte `…`.
+    // Here f(60) = 436, f(61) = 433, f(62) = 434, f(63) = 435, then one more
+    // byte per step. At budget 433 the only fitting cap is 61; a binary
+    // search over C steps from 62 (over) straight to 60 (over) and drops a
+    // skill. The search must find C = 61.
     let entries: Vec<CatalogEntry> = (0..4)
         .map(|i| entry(&format!("s{i}"), &"d".repeat(61)))
         .chain(std::iter::once(entry("long", &"L".repeat(300))))
         .collect();
-    let block = render_block(&entries, 434);
+    let block = render_block(&entries, 433);
     for name in ["s0", "s1", "s2", "s3", "long"] {
         assert!(
             block.contains(&format!("- {name} — ")),
@@ -187,10 +184,27 @@ fn catalog_lists_every_skill_when_a_larger_cap_fits() {
         "no skill is dropped, so no overflow line: {block:?}"
     );
     assert!(
-        block.len() <= 434,
-        "the block is {} bytes, over the 434-byte budget: {block:?}",
+        block.len() <= 433,
+        "the block is {} bytes, over the 433-byte budget: {block:?}",
         block.len()
     );
+}
+
+#[test]
+fn catalog_uses_the_largest_cap_that_fits() {
+    // Many caps fit one 300-char description under this budget; the search
+    // must pick the largest, not the floor (an ascending scan picks 60).
+    let entries = vec![entry("long", &"L".repeat(300))];
+    let full = render_block(&entries, usize::MAX);
+    let budget = full.len() - 20;
+    let block = render_block(&entries, budget);
+    assert!(block.len() <= budget, "{} > {budget}", block.len());
+    assert!(
+        block.len() + 3 >= budget,
+        "the largest fitting cap leaves at most a `…`'s bytes unused: {} of {budget}",
+        block.len()
+    );
+    assert!(block.contains(&"L".repeat(270)), "{block:?}");
 }
 
 #[test]

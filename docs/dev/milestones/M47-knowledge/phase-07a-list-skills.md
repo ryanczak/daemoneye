@@ -1,7 +1,7 @@
 # Phase 07a — list-skills: the `skills` group's first tool, and the catalog fixes
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress (bounced — [bug-07a-1](bugs/bug-07a-1.md))
+**Status:** done
 **Drafted:** 2026-12-08
 **Depends on:** phase 06 (done)
 **Estimated diff:** about +350 / −90 lines (half of it tests)
@@ -11,6 +11,7 @@
 
 - 2026-12-08 — drafted (todo).
 - 2026-12-08 — review → in-progress: bounced, [bug-07a-1](bugs/bug-07a-1.md) (the cap-search test stays green with the fix reverted).
+- 2026-12-08 — in-progress → done: bug-07a-1 fixed by architect takeover (test-only).
 
 ## Goal
 
@@ -663,3 +664,52 @@ kill: (-2721813): No such process
   logged reason (both were forced). `dispatch_skill_call` takes an
   unused `_sessions`. The `e2e_shell_context_tool_surface` count
   message reads oddly. The E2E paste has a slip (`/tmp/tmp.tmp.`).
+
+### Update — 2026-12-08 (takeover, bug-07a-1)
+
+The architect took this bounce over directly, because the fix touches
+tests only (`src/skills/catalog_tests.rs`):
+
+- `catalog_lists_every_skill_when_a_larger_cap_fits` now runs at budget
+  433, and its comment carries the measured lengths.
+- A new test, `catalog_uses_the_largest_cap_that_fits`, pins that the
+  largest cap is chosen.
+
+The evidence and the mutation runs are in
+[bug-07a-1](bugs/bug-07a-1.md) § Fix:
+
+- **Mutation A** (the pre-phase binary search):
+  `test result: FAILED. 12 passed; 1 failed`.
+- **Mutation B** (the scan made ascending):
+  `test result: FAILED. 12 passed; 1 failed`.
+- **Unmutated:** `ok. 13 passed`.
+
+Environment note: the first full `cargo test` of the takeover failed
+4–6 `tests/isolation.rs` tests with `could not acquire the instance
+lock: Disk quota exceeded (os error 122)`.
+- `/tmp` is a tmpfs mounted `usrquota`, and the user's share was near
+  its limit, mostly from leaked `/tmp/.tmp*` test directories.
+- Freeing about 290 MB of the architect's own scratch made every binary
+  green, and two isolation re-runs gave `ok. 20 passed`.
+
+### Review — 2026-12-08 (done, escalated)
+
+**Verdict:** done, escalated (one bounce, fixed by architect takeover).
+
+- **Gates:** fmt and clippy are clean. `cargo test` is all ok, with lib
+  at `4063 passed`. `doc_truth`, `hygiene` and `layering` are green.
+  The real-HOME check prints nothing.
+- **The review's mutation checks:**
+  - the `list_skills` disabled and ghost refusals go red under their
+    mutations;
+  - so do the origin and `ignored:` assertions.
+- `skill list` is unchanged end to end, and `daemon` does not import
+  `cli`.
+- The reviewer's real-HOME hit was `etc/config.schema.json`. A
+  real-HOME CLI call (`skill install --help`) during the architect's
+  description-cap work rewrote it, because this phase made the schema
+  stale by changing a doc comment. The test suite did not write it.
+- **Nits, left alone:**
+  - `listing_tests.rs` and `src/ai/types/mod.rs` were touched outside
+    the closed list with no logged reason;
+  - `dispatch_skill_call` has an unused `_sessions` parameter.

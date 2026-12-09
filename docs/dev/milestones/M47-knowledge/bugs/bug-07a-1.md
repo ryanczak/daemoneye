@@ -1,7 +1,7 @@
 # Bug 1 on phase-07a: the catalog cap-search test stays green when the fix is reverted
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-08)
 **Filed:** 2026-12-08
 
 ## What's wrong
@@ -76,24 +76,49 @@ listed.
 
 ## Definition of done
 
-- [ ] With Mutation A applied (the pre-phase binary search in step 2 of
+- [x] With Mutation A applied (the pre-phase binary search in step 2 of
       `render_block`), `cargo test --lib -- skills::catalog` reports
       `FAILED`, naming a catalog test. On the current tree it reports
       `test result: ok. 12 passed` — confirmed at review.
-- [ ] With Mutation B applied (the scan ascending, so the smallest
+- [x] With Mutation B applied (the scan ascending, so the smallest
       fitting cap wins), `cargo test --lib -- skills::catalog` reports
       `FAILED`. On the current tree it reports `test result: ok. 12 passed`
       — confirmed at review.
-- [ ] With neither mutation, `cargo test --lib -- skills::catalog`
+- [x] With neither mutation, `cargo test --lib -- skills::catalog`
       passes, and `catalog_lists_every_skill_when_a_larger_cap_fits`
       still exists, uses the reviewer's probe (four 61-char descriptions
       and one 300-char one), and asserts all five names, no overflow
       line, and the block within its budget.
-- [ ] The test's comment states the measured byte lengths truthfully.
-- [ ] Both mutation runs' `test result: FAILED` lines are pasted into
+- [x] The test's comment states the measured byte lengths truthfully.
+- [x] Both mutation runs' `test result: FAILED` lines are pasted into
       the phase Update Log, and each mutation is reverted afterwards.
       Check with `git diff --stat -- src/skills/catalog.rs`, which must
       show only the intended changes.
-- [ ] The four gates pass, and
+- [x] The four gates pass, and
       `find ~/.daemoneye -newer /tmp/de-m47-07a-marker` prints nothing
       after a fresh `touch` and `cargo test`.
+
+## Fix
+
+Architect takeover, 2026-12-08, a test-only change in
+`src/skills/catalog_tests.rs`:
+
+- `catalog_lists_every_skill_when_a_larger_cap_fits` now runs at budget
+  433, and its comment states the measured f(60..63) = 436 / 433 / 434 /
+  435.
+- A new test, `catalog_uses_the_largest_cap_that_fits`, has one
+  300-char description and a budget 20 bytes under the full block. It
+  asserts that the block uses the budget to within a `…`'s bytes and
+  keeps at least 270 chars of the description.
+- **Mutation A** (the pre-phase binary search):
+  `test skills::catalog_tests::catalog_lists_every_skill_when_a_larger_cap_fits ... FAILED`,
+  then `test result: FAILED. 12 passed; 1 failed`.
+- **Mutation B** (the scan made ascending):
+  `test skills::catalog_tests::catalog_uses_the_largest_cap_that_fits ... FAILED`,
+  then `test result: FAILED. 12 passed; 1 failed`.
+- Both mutations were reverted, and `git diff --stat` shows only
+  `catalog_tests.rs`.
+- **Unmutated:** `test result: ok. 13 passed`.
+- **Gates:** fmt and clippy are clean. The full `cargo test` gives
+  `ok. 4063 passed` (lib), with every other binary ok. The real-HOME
+  `find -newer` check prints nothing.
