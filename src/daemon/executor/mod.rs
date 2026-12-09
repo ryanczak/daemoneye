@@ -16,6 +16,7 @@ mod dispatch_schedule;
 mod dispatch_send_input;
 mod dispatch_shells;
 mod dispatch_skills;
+mod dispatch_skills_write;
 mod file_ops;
 mod ghost_exec;
 pub(crate) mod ghost_remote;

@@ -24,7 +24,11 @@ pub(super) async fn dispatch_skill_call<C>(
 where
     C: super::client::ToolClient,
 {
-    let SkillCall::List {} = call;
+    let SkillCall::List {} = call else {
+        // `route` sends the writers to `dispatch_skills_write`.
+        let text = "Error: a skill writer reached list_skills (internal routing error).";
+        return send_result(client, id, text).await;
+    };
     let config = crate::config::current();
     if !config.skills.enabled {
         let text = "Error: skills are disabled ([skills] enabled = false in config.toml).";

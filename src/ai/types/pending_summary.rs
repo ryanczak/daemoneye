@@ -1,6 +1,6 @@
 use super::{
     ArtifactCall, CallKind, ConfigCall, FileCall, MemoryCall, PendingCall, RunLogCall,
-    ScheduleCall, ShellCall,
+    ScheduleCall, ShellCall, SkillCall,
 };
 
 impl PendingCall {
@@ -81,7 +81,13 @@ impl PendingCall {
                 }
                 None => name.clone(),
             },
-            CallKind::Skill(_) => String::new(),
+            CallKind::Skill(SkillCall::List {}) => String::new(),
+            CallKind::Skill(SkillCall::Install { source, name }) => match name {
+                Some(name) => format!("{source} name={name}"),
+                None => source.clone(),
+            },
+            CallKind::Skill(SkillCall::Update { name, .. }) => name.clone(),
+            CallKind::Skill(SkillCall::Remove { name }) => name.clone(),
             CallKind::RunLog(RunLogCall::RunLogTail { run_id, limit, .. }) => match limit {
                 Some(n) => format!("tail {run_id} limit={n}"),
                 None => format!("tail {run_id} (default limit)"),

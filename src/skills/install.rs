@@ -682,7 +682,7 @@ pub(crate) fn now_rfc3339() -> String {
 /// entry, then delete the moved directory. A lock entry whose directory is
 /// missing is removed with a note; a name with neither is an error.
 pub fn remove(skills_dir: &Path, quarantine_root: &Path, name: &str) -> Result<String, Refusal> {
-    check_remove_name(name)?;
+    check_removable(skills_dir, name)?;
     let dir = skills_dir.join(name);
     let (lock, _) = crate::skills::lock::read_lock(skills_dir);
     let tracked = lock.skills.contains_key(name);
@@ -742,7 +742,7 @@ pub fn remove(skills_dir: &Path, quarantine_root: &Path, name: &str) -> Result<S
 
 /// The remove name must be a single path component: no `..`, no `/`, and
 /// no dot-names.
-fn check_remove_name(name: &str) -> Outcome<()> {
+pub fn check_remove_name(name: &str) -> Outcome<()> {
     if name.is_empty() {
         return Err(Refusal("the skill name is empty".to_string()));
     }
@@ -754,6 +754,23 @@ fn check_remove_name(name: &str) -> Outcome<()> {
     if name == ".." || name == "." || name.starts_with('.') {
         return Err(Refusal(format!(
             "the skill name must not be a dot-name: {name:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// What `remove` refuses before its prompt: a bad name, or a name with
+/// neither a directory nor a lock entry. `remove_skill` asks it before
+/// showing the panel; `remove` runs the same check, so the two cannot
+/// drift.
+pub fn check_removable(skills_dir: &Path, name: &str) -> Outcome<()> {
+    check_remove_name(name)?;
+    let dir = skills_dir.join(name);
+    let (lock, _) = crate::skills::lock::read_lock(skills_dir);
+    if !lock.skills.contains_key(name) && dir.symlink_metadata().is_err() {
+        return Err(Refusal(format!(
+            "no skill named {name:?}: no directory in {} and no lock entry",
+            skills_dir.display()
         )));
     }
     Ok(())

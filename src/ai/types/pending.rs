@@ -302,13 +302,30 @@ pub enum ArtifactCall {
 }
 
 /// The skills tools: `list_skills` (07a); `install_skill`, `update_skill`
-/// and `remove_skill` arrive in phase 07b.
+/// and `remove_skill` (07b).
 /// Dispatched by `src/daemon/executor/dispatch_skills.rs`.
 #[derive(Debug)]
 pub enum SkillCall {
     /// List every installed skill with its lock status, validity,
     /// readiness, origin, ignored fields and description.
     List {},
+    /// Install a skill from a source (the same sources
+    /// `daemoneye skill install` takes) under its pipeline's always-asked
+    /// approval. `name` selects one skill when the source holds several.
+    Install {
+        source: String,
+        name: Option<String>,
+    },
+    /// Bring an installed skill up to date with its recorded source. A
+    /// `modified` skill is refused unless `force`.
+    Update {
+        name: String,
+        r#ref: Option<String>,
+        force: bool,
+    },
+    /// Remove an installed skill: its directory and its lock entry.
+    /// Always asked.
+    Remove { name: String },
 }
 
 /// One tool's arguments: a variant per AI tool, carrying only its own fields.
@@ -453,7 +470,7 @@ impl PendingCall {
                 | CallKind::OpenShell { .. }
                 | CallKind::LoadTools { .. }
                 | CallKind::ActivateSkill { .. }
-                | CallKind::Skill(_)
+                | CallKind::Skill(SkillCall::List {})
                 | CallKind::RunLog(_)
                 | CallKind::Mcp { .. }
                 | CallKind::Config(
@@ -474,6 +491,9 @@ impl PendingCall {
             CallKind::LoadTools { .. } => "load_tools",
             CallKind::ActivateSkill { .. } => "activate_skill",
             CallKind::Skill(SkillCall::List {}) => "list_skills",
+            CallKind::Skill(SkillCall::Install { .. }) => "install_skill",
+            CallKind::Skill(SkillCall::Update { .. }) => "update_skill",
+            CallKind::Skill(SkillCall::Remove { .. }) => "remove_skill",
             CallKind::Artifact(ArtifactCall::WriteScript { .. }) => "write_script",
             CallKind::Artifact(ArtifactCall::ListScripts { .. }) => "list_scripts",
             CallKind::Artifact(ArtifactCall::ReadScript { .. }) => "read_script",

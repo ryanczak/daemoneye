@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 #[test]
 fn tool_table_counts_are_53_31_22() {
-    assert_eq!(TOOLS.len(), 55, "total tools");
+    assert_eq!(TOOLS.len(), 58, "total tools");
     assert_eq!(
         TOOLS.iter().filter(|t| t.deferred_group.is_none()).count(),
         32,
@@ -19,7 +19,7 @@ fn tool_table_counts_are_53_31_22() {
     );
     assert_eq!(
         TOOLS.iter().filter(|t| t.deferred_group.is_some()).count(),
-        23,
+        26,
         "deferred tools"
     );
 }
@@ -174,11 +174,11 @@ fn e2e_shell_context_tool_surface() {
     );
     assert_eq!(
         TOOLS.len(),
-        55,
-        "adding list_skills must not change the count claim drift"
+        58,
+        "the three skill writers join the surface in M47 phase 07b"
     );
     let core = TOOLS.iter().filter(|t| t.deferred_group.is_none()).count();
-    assert_eq!(core, 32, "the rename must not change the core count");
+    assert_eq!(core, 32, "the skill writers are all deferred");
     let rendered = render_gemini(&TOOLS.iter().collect::<Vec<_>>());
     let blob = serde_json::to_string(&rendered).expect("render must serialize");
     assert!(
@@ -251,6 +251,9 @@ fn minimal_args(name: &str) -> Value {
         "load_tools" => json!({"groups": ["agents"]}),
         "activate_skill" => json!({"name": "probe"}),
         "list_skills" => json!({}),
+        "install_skill" => json!({"source": "/tmp/skills/probe"}),
+        "update_skill" => json!({"name": "probe"}),
+        "remove_skill" => json!({"name": "probe"}),
         "find_config_keys" => json!({"query": "webhook port"}),
         "explain_config_key" | "unset_config" => json!({"key": "webhook.port"}),
         "set_config_secret" => json!({"key": "models.default.api_key"}),
@@ -634,7 +637,7 @@ fn rendered_names(v: &Value) -> Vec<String> {
 }
 
 /// The core/deferred partition is total and matches the dispatch arms: the
-/// fourteen deferred tools carry their group, a control core tool is None.
+/// deferred tools carry their group, a control core tool is None.
 #[test]
 fn deferred_group_split_is_total() {
     let expected: &[(&str, &str)] = &[
@@ -661,6 +664,9 @@ fn deferred_group_split_is_total() {
         ("set_config_secret", "config"),
         ("restart_daemon", "config"),
         ("list_skills", "skills"),
+        ("install_skill", "skills"),
+        ("update_skill", "skills"),
+        ("remove_skill", "skills"),
     ];
     for (name, group) in expected {
         let t = TOOLS
@@ -843,8 +849,8 @@ fn loaded_group_names_render_their_schemas() {
 fn every_tool_has_a_category() {
     assert_eq!(
         TOOLS.len(),
-        55,
-        "tool count should match the 32 core + 23 deferred claim"
+        58,
+        "tool count should match the 32 core + 26 deferred claim"
     );
     for t in TOOLS {
         assert!(
@@ -862,7 +868,7 @@ fn category_counts_match_the_assignment() {
         *counts.entry(t.category).or_insert(0) += 1;
     }
     assert_eq!(counts.get(&Category::Read), Some(&26), "Read count");
-    assert_eq!(counts.get(&Category::Write), Some(&19), "Write count");
+    assert_eq!(counts.get(&Category::Write), Some(&22), "Write count");
     assert_eq!(counts.get(&Category::Search), Some(&4), "Search count");
     assert_eq!(counts.get(&Category::Run), Some(&5), "Run count");
     assert_eq!(counts.get(&Category::Meta), Some(&1), "Meta count");

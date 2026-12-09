@@ -34,6 +34,8 @@ pub static APPROVAL_GATED_TOOLS: &[&str] = &[
     "delete_schedule",
     "delete_script",
     "edit_file",
+    "install_skill",
+    "remove_skill",
     "run_terminal_command",
     "schedule_command",
     "send_input",
@@ -42,6 +44,7 @@ pub static APPROVAL_GATED_TOOLS: &[&str] = &[
     "restart_daemon",
     "spawn_ghost_shell",
     "unset_config",
+    "update_skill",
     "write_kit",
     "write_runbook",
     "write_script",
@@ -1612,6 +1615,98 @@ pub static TOOLS: &[ToolDef] = &[
         params: &[],
         deferred_group: Some("skills"),
         category: Category::Read,
+    },
+    ToolDef {
+        name: "install_skill",
+        description: "Install an Agent Skill into ~/.daemoneye/skills/ from a source: \
+                      a local directory; a .zip / .skill / .tar.gz / .tgz file; an https \
+                      archive or SKILL.md URL; the GitHub shorthand \
+                      owner/repo[/path…][@ref]; or a git URL. The same sources \
+                      `daemoneye skill install --help` takes. The skill is fetched, \
+                      validated and statically audited before anything is written; a \
+                      refusal (an invalid or dangerous skill, a name already installed, \
+                      a bad source) comes back with no prompt. Otherwise the user is \
+                      always asked — never session-approved — and the approval panel \
+                      shows the install plan (source, file list, audit findings, \
+                      readiness) and the skill's SKILL.md. On approval the skill is \
+                      installed and can be loaded with activate_skill. A source holding \
+                      several skills needs `name` to pick one.",
+        params: &[
+            ParamDef {
+                name: "source",
+                ty: ParamTy::Str,
+                required: true,
+                description: "The skill source: a local directory, a .zip / .skill / \
+                              .tar.gz / .tgz file, an https archive or SKILL.md URL, \
+                              the GitHub shorthand owner/repo[/path…][@ref], or a git \
+                              URL (https/ssh/git, or the scp form user@host:path).",
+            },
+            ParamDef {
+                name: "name",
+                ty: ParamTy::Str,
+                required: false,
+                description: "Install the skill with this name when the source holds \
+                              several. Required for a multi-skill source; omitted, a \
+                              single-skill source installs that one skill.",
+            },
+        ],
+        deferred_group: Some("skills"),
+        category: Category::Write,
+    },
+    ToolDef {
+        name: "update_skill",
+        description: "Bring an installed Agent Skill up to date with the source it was \
+                      installed from. The fetched update is validated and audited before \
+                      anything is written; a refusal (an untracked or authored skill, a \
+                      locally modified skill without force, a renamed skill, a fetch \
+                      failure) comes back with no prompt. If the source is unchanged, \
+                      the result says so with no prompt. Otherwise the user is always \
+                      asked — never session-approved — and the approval panel shows the \
+                      update plan (old and new commit or hash, file list, audit \
+                      findings) and the new SKILL.md. On approval the installed skill is \
+                      replaced.",
+        params: &[
+            ParamDef {
+                name: "name",
+                ty: ParamTy::Str,
+                required: true,
+                description: "The installed skill's name (its directory under \
+                              ~/.daemoneye/skills/).",
+            },
+            ParamDef {
+                name: "ref",
+                ty: ParamTy::Str,
+                required: false,
+                description: "Follow this git ref instead of the recorded one (git \
+                              sources only).",
+            },
+            ParamDef {
+                name: "force",
+                ty: ParamTy::Bool,
+                required: false,
+                description: "Replace local modifications to the installed skill \
+                              without asking. Default false: a modified skill is \
+                              refused with no prompt.",
+            },
+        ],
+        deferred_group: Some("skills"),
+        category: Category::Write,
+    },
+    ToolDef {
+        name: "remove_skill",
+        description: "Remove an installed Agent Skill: its directory under \
+                      ~/.daemoneye/skills/ and its lock entry. The user is always asked \
+                      — never session-approved — and the approval panel shows the \
+                      skill's SKILL.md before anything is deleted. A name that is not \
+                      installed comes back with no prompt.",
+        params: &[ParamDef {
+            name: "name",
+            ty: ParamTy::Str,
+            required: true,
+            description: "The skill's name (its directory under ~/.daemoneye/skills/).",
+        }],
+        deferred_group: Some("skills"),
+        category: Category::Write,
     },
     ToolDef {
         name: "activate_skill",

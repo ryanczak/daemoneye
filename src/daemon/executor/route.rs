@@ -126,8 +126,14 @@ where
             )
             .await
         }
-        CallKind::Skill(c) => {
+        CallKind::Skill(c @ crate::ai::types::SkillCall::List {}) => {
             dispatch_skills::dispatch_skill_call(c, &call.id, client, is_ghost, sessions).await
+        }
+        CallKind::Skill(c) => {
+            dispatch_skills_write::dispatch_skill_call_write(
+                c, &call.id, client, is_ghost, session_id,
+            )
+            .await
         }
         CallKind::Foreground { .. } => {
             dispatch_foreground::dispatch(call, client, ctx, &snap.ghost_policy, is_ghost).await

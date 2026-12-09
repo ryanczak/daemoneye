@@ -31,6 +31,9 @@ pub fn dispatch_tool_event(
             thought_signature: ts,
             kind: CallKind::Skill(SkillCall::List {}),
         })),
+        "install_skill" => dispatch::<InstallSkillArgs>(id, args, ts),
+        "update_skill" => dispatch::<UpdateSkillArgs>(id, args, ts),
+        "remove_skill" => dispatch::<RemoveSkillArgs>(id, args, ts),
         "schedule_command" => dispatch::<ScheduleCommandArgs>(id, args, ts),
         "list_schedules" => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),

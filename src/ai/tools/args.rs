@@ -1,6 +1,6 @@
 use crate::ai::types::{
     AiEvent, ArtifactCall, CallKind, ConfigCall, FileCall, MemoryCall, PendingCall, RunLogCall,
-    ScheduleCall, ShellCall,
+    ScheduleCall, ShellCall, SkillCall,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -124,6 +124,26 @@ pub(super) struct LoadToolsArgs {
 pub(super) struct ActivateSkillArgs {
     name: String,
     arguments: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct InstallSkillArgs {
+    source: String,
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct UpdateSkillArgs {
+    name: String,
+    #[serde(rename = "ref")]
+    r#ref: Option<String>,
+    #[serde(default, deserialize_with = "lenient_bool")]
+    force: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct RemoveSkillArgs {
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -548,6 +568,43 @@ impl ToolArgs for ActivateSkillArgs {
                 name: self.name,
                 arguments: self.arguments,
             },
+        })
+    }
+}
+
+impl ToolArgs for InstallSkillArgs {
+    fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
+        AiEvent::Tool(PendingCall {
+            id: id.to_string(),
+            thought_signature: ts,
+            kind: CallKind::Skill(SkillCall::Install {
+                source: self.source,
+                name: self.name,
+            }),
+        })
+    }
+}
+
+impl ToolArgs for UpdateSkillArgs {
+    fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
+        AiEvent::Tool(PendingCall {
+            id: id.to_string(),
+            thought_signature: ts,
+            kind: CallKind::Skill(SkillCall::Update {
+                name: self.name,
+                r#ref: self.r#ref,
+                force: self.force.unwrap_or(false),
+            }),
+        })
+    }
+}
+
+impl ToolArgs for RemoveSkillArgs {
+    fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
+        AiEvent::Tool(PendingCall {
+            id: id.to_string(),
+            thought_signature: ts,
+            kind: CallKind::Skill(SkillCall::Remove { name: self.name }),
         })
     }
 }
