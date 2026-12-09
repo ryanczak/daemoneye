@@ -14,8 +14,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M47 phase 11, index-doctor — to be drafted: skills as
-`kind = "skill"` in the artifact corpus, and the doctor row.
+**Active phase:** M47 phase 11, index-doctor
+([`phase-11-index-doctor.md`](milestones/M47-knowledge/phase-11-index-doctor.md)),
+drafted 2026-12-09: skills in the artifact index as `kind = "skill"`
+(rebuild, incremental, a schema bump), `search_repository` `skills`, and
+the doctor `skills` row (WARN only).
+Next: `/rexymcp:dispatch 11`.
 
 M47 history:
 - 10b ghost-skill-staging — done 2026-12-09 (escalated: review bounce

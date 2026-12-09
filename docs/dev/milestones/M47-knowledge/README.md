@@ -73,7 +73,7 @@ new capabilities or enhance existing capabilities."
 | 09 | chat-slash ([phase-09-chat-slash.md](phase-09-chat-slash.md)) — `/skills`, `/skill <name> [args]` | done (escalated: review bounce [bug-09-1](bugs/bug-09-1.md), then takeover) |
 | 10a | ghost-skills ([phase-10a-ghost-skills.md](phase-10a-ghost-skills.md)) — runbook/agent `skills`, the ghost catalog and `activate_skill`, workspace check, spawn narrowing | done        |
 | 10b | ghost-skill-staging ([phase-10b-ghost-skill-staging.md](phase-10b-ghost-skill-staging.md)) — copy a sandboxed ghost's skills to `/de/skills/<name>/`, the in-VM skill directory | done (escalated: review bounce [bug-10b-1](bugs/bug-10b-1.md), then takeover; live sbx contract outstanding) |
-| 11 | index-doctor — `kind = "skill"` in the artifact corpus, the doctor row | todo |
+| 11 | index-doctor ([phase-11-index-doctor.md](phase-11-index-doctor.md)) — `kind = "skill"` in the artifact corpus, `search_repository` `skills`, the doctor row | todo |
 | 12 | skills-docs — architecture §, CLAUDE.md, README, `sre.toml` | todo |
 | 13 | skills-live-close — real installs and chat on pinky | todo |
 
