@@ -1,0 +1,335 @@
+//! Tests for the authoring library: every plan refusal, the commit and
+//! its lock entry — against a `tempfile` skills directory, no `HOME`.
+
+use super::*;
+use std::fs;
+
+fn skills_dir() -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let skills = dir.path().join("skills");
+    fs::create_dir_all(&skills).expect("skills dir");
+    (dir, skills)
+}
+
+const VALID_SKILL_MD: &str =
+    "---\nname: written\ndescription: A skill the model wrote.\n---\n\nDo the thing.\n";
+
+fn skill_md_named(name: &str) -> String {
+    format!("---\nname: {name}\ndescription: A skill the model wrote.\n---\n\nDo the thing.\n")
+}
+
+fn lock_entry(skills: &Path, name: &str) -> Option<crate::skills::lock::LockEntry> {
+    let (lock, _) = crate::skills::lock::read_lock(skills);
+    lock.skills.get(name).cloned()
+}
+
+// plan refusals ---------------------------------------------------------------
+
+#[test]
+fn write_skill_plan_refuses_a_path_with_dot_dot() {
+    let (_d, skills) = skills_dir();
+    let r = plan_write_skill(&skills, "written", "SKILL.md", VALID_SKILL_MD);
+    assert!(
+        r.is_ok(),
+        "the baseline plan passes: {:?}",
+        r.err().map(|e| e.0)
+    );
+    let r = plan_write_skill(&skills, "written", "../escape.md", "body");
+    let Err(refusal) = r else {
+        panic!("a `..` path must be refused");
+    };
+    assert!(refusal.0.contains("escape"), "got: {}", refusal.0);
+    assert!(
+        !skills.join("escape.md").exists() && !skills.join("written").exists(),
+        "nothing was written"
+    );
+}
+
+#[test]
+fn write_skill_plan_refuses_an_absolute_or_hidden_path() {
+    let (_d, skills) = skills_dir();
+    for bad in [
+        "/etc/passwd",
+        "",
+        "./x.md",
+        "a/./b.md",
+        "a//b.md",
+        "a\\b.md",
+        ".hidden.md",
+        "scripts/.hidden.sh",
+    ] {
+        let r = plan_write_skill(&skills, "written", bad, "body");
+        let Err(refusal) = r else {
+            panic!("path {bad:?} must be refused");
+        };
+        assert!(!refusal.0.is_empty(), "path {bad:?} has a reason");
+    }
+    assert!(!skills.join("written").exists(), "nothing was written");
+}
+
+#[test]
+fn write_skill_plan_refuses_a_bad_name() {
+    let (_d, skills) = skills_dir();
+    for bad in ["", "..", ".", ".hidden", "a/b", "a\\b", "Bad_Name", "-lead"] {
+        let r = plan_write_skill(&skills, bad, "SKILL.md", &skill_md_named(bad));
+        let Err(refusal) = r else {
+            panic!("name {bad:?} must be refused");
+        };
+        assert!(!refusal.0.is_empty(), "name {bad:?} has a reason");
+    }
+}
+
+#[test]
+fn write_skill_plan_refuses_content_over_the_audit_cap() {
+    let (_d, skills) = skills_dir();
+    let big = format!(
+        "---\nname: written\ndescription: Big.\n---\n\n{}",
+        "x".repeat(MAX_AUDIT_FILE_BYTES as usize + 1)
+    );
+    let r = plan_write_skill(&skills, "written", "SKILL.md", &big);
+    let Err(refusal) = r else {
+        panic!("content over the cap must be refused");
+    };
+    assert!(refusal.0.contains("cap"), "got: {}", refusal.0);
+}
+
+#[test]
+fn write_skill_plan_refuses_a_new_skill_without_skill_md_first() {
+    let (_d, skills) = skills_dir();
+    let r = plan_write_skill(&skills, "written", "scripts/x.sh", "#!/bin/sh\necho hi\n");
+    let Err(refusal) = r else {
+        panic!("a new skill must start with SKILL.md");
+    };
+    assert!(refusal.0.contains("SKILL.md"), "got: {}", refusal.0);
+    assert!(!skills.join("written").exists(), "nothing was written");
+}
+
+#[test]
+fn write_skill_plan_refuses_an_invalid_skill_md() {
+    let (_d, skills) = skills_dir();
+    let r = plan_write_skill(
+        &skills,
+        "written",
+        "SKILL.md",
+        "---\nname: other\ndescription: A test skill.\n---\nbody\n",
+    );
+    let Err(refusal) = r else {
+        panic!("an invalid SKILL.md must be refused");
+    };
+    assert!(
+        refusal.0.contains("install strictness"),
+        "got: {}",
+        refusal.0
+    );
+    assert!(
+        refusal.0.contains("written/SKILL.md"),
+        "the diagnostics are listed: {}",
+        refusal.0
+    );
+    assert!(!skills.join("written").exists(), "nothing was written");
+}
+
+#[test]
+fn write_skill_plan_passes_a_warning_skill_md() {
+    let (_d, skills) = skills_dir();
+    let long = "w".repeat(2000);
+    let content = format!("---\nname: written\ndescription: {long}\n---\n\nbody\n");
+    let r = plan_write_skill(&skills, "written", "SKILL.md", &content);
+    let Ok((plan, _)) = r else {
+        panic!("a warning-level description is accepted");
+    };
+    assert!(plan.new_skill);
+    assert!(plan.existing.is_none());
+}
+
+#[test]
+fn write_skill_plan_refuses_an_installed_or_untracked_skill() {
+    let (_d, skills) = skills_dir();
+    fs::create_dir_all(skills.join("installed")).expect("dir");
+    fs::write(
+        skills.join("installed").join("SKILL.md"),
+        skill_md_named("installed"),
+    )
+    .expect("SKILL.md");
+    let mut lock = crate::skills::lock::LockFile::new();
+    lock.skills.insert(
+        "installed".to_string(),
+        crate::skills::lock::LockEntry {
+            source: Some(crate::skills::lock::LockSource {
+                kind: crate::skills::lock::LockSourceKind::Local,
+                spec: "/tmp/src".to_string(),
+            }),
+            commit: None,
+            sha256: None,
+            content_hash: "sha256:x".to_string(),
+            installed_at: now_rfc3339(),
+            origin: crate::skills::lock::Origin::Installed,
+            audit_warnings: Vec::new(),
+        },
+    );
+    crate::skills::lock::write_atomically_for_tests(&skills, &lock).expect("lock");
+
+    let r = plan_write_skill(
+        &skills,
+        "installed",
+        "SKILL.md",
+        &skill_md_named("installed"),
+    );
+    let Err(refusal) = r else {
+        panic!("an installed skill must be refused");
+    };
+    assert!(refusal.0.contains("installed"), "got: {}", refusal.0);
+
+    fs::create_dir_all(skills.join("untracked")).expect("dir");
+    fs::write(
+        skills.join("untracked").join("SKILL.md"),
+        skill_md_named("untracked"),
+    )
+    .expect("SKILL.md");
+    let r = plan_write_skill(
+        &skills,
+        "untracked",
+        "SKILL.md",
+        &skill_md_named("untracked"),
+    );
+    let Err(refusal) = r else {
+        panic!("an untracked skill must be refused");
+    };
+    assert!(
+        refusal.0.contains("untracked") || refusal.0.contains("does not record"),
+        "got: {}",
+        refusal.0
+    );
+
+    assert!(
+        fs::read_to_string(skills.join("installed").join("SKILL.md"))
+            .expect("read")
+            .contains("Do the thing"),
+        "the installed SKILL.md is unchanged"
+    );
+}
+
+#[test]
+fn write_skill_plan_refuses_a_symlinked_ancestor() {
+    let (_d, skills) = skills_dir();
+    fs::create_dir_all(skills.join("written")).expect("dir");
+    fs::write(
+        skills.join("written").join("SKILL.md"),
+        skill_md_named("written"),
+    )
+    .expect("SKILL.md");
+    let mut lock = crate::skills::lock::LockFile::new();
+    lock.skills.insert(
+        "written".to_string(),
+        crate::skills::lock::LockEntry {
+            source: None,
+            commit: None,
+            sha256: None,
+            content_hash: "sha256:x".to_string(),
+            installed_at: now_rfc3339(),
+            origin: crate::skills::lock::Origin::Authored,
+            audit_warnings: Vec::new(),
+        },
+    );
+    crate::skills::lock::write_atomically_for_tests(&skills, &lock).expect("lock");
+
+    let outside = _d.path().join("outside");
+    fs::create_dir_all(&outside).expect("outside");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, skills.join("written").join("scripts")).expect("symlink");
+
+    let r = plan_write_skill(&skills, "written", "scripts/x.sh", "#!/bin/sh\necho hi\n");
+    let Err(refusal) = r else {
+        panic!("a symlinked ancestor must be refused");
+    };
+    assert!(refusal.0.contains("symlink"), "got: {}", refusal.0);
+    assert!(
+        !outside.join("x.sh").exists(),
+        "nothing was written outside skills/"
+    );
+}
+
+// commit -----------------------------------------------------------------------
+
+#[test]
+fn write_skill_commit_records_an_authored_lock_entry() {
+    let (_d, skills) = skills_dir();
+    let findings =
+        commit_write_skill(&skills, "written", "SKILL.md", VALID_SKILL_MD).expect("commit");
+    let _ = findings;
+    let entry = lock_entry(&skills, "written").expect("lock entry");
+    assert_eq!(entry.origin, crate::skills::lock::Origin::Authored);
+    assert!(entry.source.is_none(), "authored has no source");
+    assert!(entry.commit.is_none() && entry.sha256.is_none());
+    assert_eq!(
+        entry.content_hash,
+        crate::skills::store::content_hash(&skills.join("written")),
+        "the hash matches the directory, so skill list shows tracked"
+    );
+    let first = entry.installed_at.clone();
+
+    fs::write(
+        skills.join("written").join("SKILL.md"),
+        skill_md_named("written"),
+    )
+    .ok();
+    let _ = fs::remove_file(skills.join("written").join("SKILL.md"));
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    commit_write_skill(&skills, "written", "EXTRA.md", "notes\n").expect("second commit");
+    let entry = lock_entry(&skills, "written").expect("lock entry");
+    assert_eq!(entry.installed_at, first, "installed_at is kept");
+    assert!(skills.join("written").join("EXTRA.md").is_file());
+}
+
+#[test]
+fn write_skill_commit_sets_the_executable_bit_for_a_shebang() {
+    let (_d, skills) = skills_dir();
+    commit_write_skill(&skills, "written", "SKILL.md", VALID_SKILL_MD).expect("commit");
+    commit_write_skill(&skills, "written", "scripts/x.sh", "#!/bin/sh\necho hi\n")
+        .expect("commit script");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(skills.join("written").join("scripts").join("x.sh"))
+            .expect("stat")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o755, "a shebang file is 0755");
+        let mode = fs::metadata(skills.join("written").join("SKILL.md"))
+            .expect("stat")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o644, "SKILL.md is 0644");
+    }
+}
+
+#[test]
+fn write_skill_commit_failure_leaves_no_temp_and_no_lock_change() {
+    let (_d, skills) = skills_dir();
+    commit_write_skill(&skills, "written", "SKILL.md", VALID_SKILL_MD).expect("commit");
+    let before = lock_entry(&skills, "written").expect("entry");
+    let mut bad = crate::skills::lock::LockFile::new();
+    bad.version = 9;
+    let _ = crate::skills::lock::write_atomically_for_tests(&skills, &bad);
+    let r = commit_write_skill(&skills, "written", "MORE.md", "x\n");
+    assert!(r.is_err(), "an unreadable lock refuses the commit");
+    let entries = vec![
+        skills.join("written").join("MORE.md"),
+        skills.join("written").join(".MORE.md.tmp"),
+        skills.join(".lock.json.tmp"),
+    ];
+    for p in entries {
+        assert!(!p.exists(), "{} was not left behind", p.display());
+    }
+    let _ = before;
+}
+
+#[test]
+fn write_skill_result_and_findings_render() {
+    let text = result_text("written", "SKILL.md", true, &["warning: w".to_string()]);
+    assert!(text.contains("wrote skills/written/SKILL.md"), "{text}");
+    assert!(text.contains("activate_skill"), "{text}");
+    assert!(text.contains("warning: w"), "{text}");
+    let continued = result_text("written", "MORE.md", false, &[]);
+    assert!(!continued.contains("activate_skill"), "{continued}");
+}

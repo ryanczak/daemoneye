@@ -326,6 +326,13 @@ pub enum SkillCall {
     /// Remove an installed skill: its directory and its lock entry.
     /// Always asked.
     Remove { name: String },
+    /// Write one file of an authored skill into `skills/<name>/`.
+    /// Always asked; `path` defaults to `SKILL.md`.
+    Write {
+        name: String,
+        path: Option<String>,
+        content: String,
+    },
 }
 
 /// One tool's arguments: a variant per AI tool, carrying only its own fields.
@@ -494,6 +501,7 @@ impl PendingCall {
             CallKind::Skill(SkillCall::Install { .. }) => "install_skill",
             CallKind::Skill(SkillCall::Update { .. }) => "update_skill",
             CallKind::Skill(SkillCall::Remove { .. }) => "remove_skill",
+            CallKind::Skill(SkillCall::Write { .. }) => "write_skill",
             CallKind::Artifact(ArtifactCall::WriteScript { .. }) => "write_script",
             CallKind::Artifact(ArtifactCall::ListScripts { .. }) => "list_scripts",
             CallKind::Artifact(ArtifactCall::ReadScript { .. }) => "read_script",

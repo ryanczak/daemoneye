@@ -171,7 +171,7 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It fo
 
 ### Current AI tools
 
-**58 tools: 32 core + 26 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
+**59 tools: 32 core + 27 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
 `src/ai/tools/defs.rs` — `core` means `None` (rendered on every request); a group
 name means the tool is omitted until `load_tools` pulls the group in. **Note the
 asymmetry**: for scripts, runbooks and memory the *write* side is core while the
@@ -198,6 +198,7 @@ asymmetry**: for scripts, runbooks and memory the *write* side is core while the
 | `list_skills` | **skills** | List every installed Agent Skill: its lock status (`tracked`, `modified`, `untracked` or `missing`), validity, readiness on this host, origin (`installed`, `authored` or `untracked`), ignored frontmatter fields and a short description — including skills the Available Skills catalog dropped to fit its byte budget. Skills are loaded with `activate_skill`. Masked |
 | `install_skill` | **skills** | Install an Agent Skill into `~/.daemoneye/skills/` from the sources `daemoneye skill install` takes (a local directory, a `.zip`/`.skill`/`.tar.gz`/`.tgz` file, an https archive or `SKILL.md` URL, `owner/repo[/path…][@ref]`, or a git URL). The skill is fetched, validated and statically audited first; a refusal (an invalid or dangerous skill, a name already installed, a bad source) comes back with no prompt. Otherwise the user is always asked (never session-approved) and the panel shows the plan (source, file list, audit findings, readiness) and the `SKILL.md`. A source holding several skills needs `name`. Masked |
 | `update_skill` | **skills** | Bring an installed Agent Skill up to date with the source it was installed from. A refusal (an untracked or authored skill, a modified skill without `force`, a renamed skill, a fetch failure) comes back with no prompt; an unchanged source reports up to date with no prompt. Otherwise the user is always asked (never session-approved) and the panel shows the update plan and the new `SKILL.md`. Masked |
+| `write_skill` | **skills** | Author a skill for the user, one file per call: `write_skill(name, path?, content)` creates or replaces one file under `~/.daemoneye/skills/<name>/` (`path` is relative to the skill directory and defaults to `SKILL.md`). A new skill starts with `SKILL.md`, whose frontmatter needs `name` (equal to the directory) and `description`. The user is always asked (never session-approved) and the panel shows the diff before anything is written. A refusal (a bad name or path, invalid `SKILL.md`, content over the audit cap, a skill that was not authored here) comes back with no prompt. The result carries the validation warnings and the static audit's findings; `remove_skill` removes an authored skill. Masked |
 | `remove_skill` | **skills** | Remove an installed Agent Skill — its directory under `~/.daemoneye/skills/` and its lock entry. The user is always asked (never session-approved) and the panel shows the skill's `SKILL.md`; an unknown name comes back with no prompt. Masked |
 | `write_script` | core | Create/update a script in `~/.daemoneye/scripts/` (chmod 700); approval-gated with a diff |
 | `delete_script` | core | Delete a script; approval-gated |

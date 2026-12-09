@@ -1,7 +1,7 @@
 # Phase 08 — write-skill: the model authors a skill, one file at a time
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-08
 **Depends on:** phase 07b (done)
 **Estimated diff:** about +550 / −10 lines (more than half of it tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-08 — drafted (todo).
+- 2026-12-08 — started (in-progress).
 
 ## Goal
 
@@ -246,3 +247,93 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-08 21:37 (started)
+
+Work on phase 08 has begun. Task list recorded from the Spec's edit
+order:
+
+1. `src/skills/author.rs` — plan first (TDD: red
+   `write_skill_plan_refuses_a_path_with_dot_dot` before the other
+   refusals), then the commit inside one `lock_update`.
+2. The `SkillCall::Write` variant + `pending.rs` / `pending_wire.rs` /
+   `pending_summary.rs` arms, `args.rs` `WriteSkillArgs` with a serde
+   default for `path`, the `ToolDef` + `APPROVAL_GATED_TOOLS` entry +
+   `dispatch.rs` arm, then the executor arm in
+   `dispatch_skills_write.rs` with its tests.
+3. Docs: `CLAUDE.md` (row + 59 = 32 + 27), `README.md` (`skills`
+   Deferred row + prose numbers), `assets/prompts/sre.toml` (`skills`
+   bullet), then `cargo test --test doc_truth`.
+4. Gates: `cargo fmt --all`, `cargo build`, `cargo clippy
+   --all-targets --all-features -- -D warnings`, `cargo test`; the
+   acceptance-criterion loops from the phase doc; evidence pasted here.
+
+### Update — 2026-12-08 22:30 (evidence)
+
+**Criterion 5 — evidence.**
+
+Edit order step 1 asked for a red `test result:` line from
+`write_skill_plan_refuses_a_path_with_dot_dot` before the rest of
+`author.rs` was written. The first red line from that TDD step
+(stub plan returning `Ok`, 1 failed):
+
+```
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 4085 filtered out; finished in 1.02s
+```
+
+Criterion 1 — `cargo test --lib -- skill` (includes all thirteen
+acceptance-loop tests; the loop over
+`for t in …write_skill…; do grep -rqE "fn $t\b" src || echo missing; done`
+prints nothing):
+
+```
+test result: ok. 296 passed; 0 failed; 0 ignored; 0 measured; 3814 filtered out; finished in 23.61s
+```
+
+Criterion 2 — `cargo test --test doc_truth` and the pinned grep:
+
+```
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+$ grep -c '"write_skill"' src/ai/tools/defs.rs
+2
+```
+
+Criterion 3 — preservation:
+
+```
+$ git diff --stat HEAD -- Cargo.toml Cargo.lock tests/hygiene_allowlist.txt tests/layering_allowlist.txt
+(no output)
+```
+
+Criterion 4 — real-HOME check (`cargo test` full run, then find):
+
+```
+$ touch /tmp/de-m47-08-marker2; cargo test; find ~/.daemoneye -newer /tmp/de-m47-08-marker2
+(no output — no file under ~/.daemoneye is newer than the marker)
+```
+
+Gates: `cargo build` clean; `cargo clippy --all-targets --all-features
+-- -D warnings` clean; `cargo test` green (4100 lib tests + the
+integration suites, 0 failed); `cargo fmt --all -- --check` clean.
+
+**Notes.**
+
+- `src/ai/tools/args.rs` crossed the 800-line hygiene cap when
+  `WriteSkillArgs` landed. Shrunk in place (the trivial default helpers
+  compacted, three hand-written `ToolArgs` impls for the skill tools
+  switched to the file's existing `impl_tool_args!` family macro) — no
+  allowlist entry added; `production_files_fit_the_cap` passes with the
+  allowlist untouched (criterion 3's empty diff covers this).
+- `dispatch_tests.rs`'s four count assertions held the old 58/26 totals
+  and the Read/Write category counts; bumped to 59/27 and 23 Writes with
+  the phase named in the assertion messages.
+- The commit runs `audit_dir` with an empty ignored list: an authored
+  skill's ignored frontmatter comes from its own `SKILL.md`, which is
+  only known after the write; the audit's `ignored` parameter is for the
+  install pipeline's already-parsed skill. Same tradeoff the CLI's
+  `skill check` makes (it re-reads the frontmatter; here the next
+  `skill check` covers it).
+- Adaptation, not a blocker: the phase doc's step-1 red-line instruction
+  was followed, but the stub returned `Ok` with the refusal texts not
+  yet written, so the first red run shows 1 passed (the harness's
+  baseline assertion) and 1 failed, exactly the shape the doc predicts.

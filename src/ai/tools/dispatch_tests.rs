@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 #[test]
 fn tool_table_counts_are_53_31_22() {
-    assert_eq!(TOOLS.len(), 58, "total tools");
+    assert_eq!(TOOLS.len(), 59, "total tools");
     assert_eq!(
         TOOLS.iter().filter(|t| t.deferred_group.is_none()).count(),
         32,
@@ -19,7 +19,7 @@ fn tool_table_counts_are_53_31_22() {
     );
     assert_eq!(
         TOOLS.iter().filter(|t| t.deferred_group.is_some()).count(),
-        26,
+        27,
         "deferred tools"
     );
 }
@@ -174,8 +174,8 @@ fn e2e_shell_context_tool_surface() {
     );
     assert_eq!(
         TOOLS.len(),
-        58,
-        "the three skill writers join the surface in M47 phase 07b"
+        59,
+        "the three skill writers joined in M47 phase 07b, write_skill in phase 08"
     );
     let core = TOOLS.iter().filter(|t| t.deferred_group.is_none()).count();
     assert_eq!(core, 32, "the skill writers are all deferred");
@@ -254,6 +254,7 @@ fn minimal_args(name: &str) -> Value {
         "install_skill" => json!({"source": "/tmp/skills/probe"}),
         "update_skill" => json!({"name": "probe"}),
         "remove_skill" => json!({"name": "probe"}),
+        "write_skill" => json!({"name": "probe", "content": "body"}),
         "find_config_keys" => json!({"query": "webhook port"}),
         "explain_config_key" | "unset_config" => json!({"key": "webhook.port"}),
         "set_config_secret" => json!({"key": "models.default.api_key"}),
@@ -667,6 +668,7 @@ fn deferred_group_split_is_total() {
         ("install_skill", "skills"),
         ("update_skill", "skills"),
         ("remove_skill", "skills"),
+        ("write_skill", "skills"),
     ];
     for (name, group) in expected {
         let t = TOOLS
@@ -849,8 +851,8 @@ fn loaded_group_names_render_their_schemas() {
 fn every_tool_has_a_category() {
     assert_eq!(
         TOOLS.len(),
-        58,
-        "tool count should match the 32 core + 26 deferred claim"
+        59,
+        "tool count should match the 32 core + 27 deferred claim"
     );
     for t in TOOLS {
         assert!(
@@ -868,7 +870,7 @@ fn category_counts_match_the_assignment() {
         *counts.entry(t.category).or_insert(0) += 1;
     }
     assert_eq!(counts.get(&Category::Read), Some(&26), "Read count");
-    assert_eq!(counts.get(&Category::Write), Some(&22), "Write count");
+    assert_eq!(counts.get(&Category::Write), Some(&23), "Write count");
     assert_eq!(counts.get(&Category::Search), Some(&4), "Search count");
     assert_eq!(counts.get(&Category::Run), Some(&5), "Run count");
     assert_eq!(counts.get(&Category::Meta), Some(&1), "Meta count");

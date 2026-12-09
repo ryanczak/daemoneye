@@ -36,6 +36,7 @@ where
             SkillCall::Install { .. } => "install",
             SkillCall::Update { .. } => "update",
             SkillCall::Remove { .. } => "remove",
+            SkillCall::Write { .. } => "write",
             SkillCall::List {} => "list",
         };
         return Ok(Some(
@@ -88,6 +89,21 @@ where
             update_skill(id, name, r#ref.as_deref(), *force, session_id, client).await
         }
         SkillCall::Remove { name } => remove_skill(id, name, session_id, client).await,
+        SkillCall::Write {
+            name,
+            path,
+            content,
+        } => {
+            write_skill(
+                id,
+                name,
+                path.as_deref().unwrap_or("SKILL.md"),
+                content,
+                session_id,
+                client,
+            )
+            .await
+        }
         // `route` sends `List` to `dispatch_skills`; answer rather than panic.
         SkillCall::List {} => Ok(send_text(
             client,
@@ -418,6 +434,98 @@ where
             } else {
                 format!("removed {name} ({note})")
             };
+            Ok(send_text(client, id, &text).await)
+        }
+        Ok(Err(refusal)) => Ok(send_text(client, id, &refusal.0).await),
+        Err(text) => Ok(send_text(client, id, &text).await),
+    }
+}
+
+/// `write_skill(name, path?, content)` — the model authors one skill file.
+async fn write_skill<C>(
+    id: &str,
+    name: &str,
+    path: &str,
+    content: &str,
+    session_id: Option<&str>,
+    client: &mut C,
+) -> anyhow::Result<ToolCallOutcome>
+where
+    C: super::client::ToolClient,
+{
+    let skills_dir = crate::config::skills_dir();
+    let owned_name = name.to_string();
+    let owned_path = path.to_string();
+    let owned_content = content.to_string();
+    let planned = on_blocking_pool("write_skill", move || {
+        crate::skills::author::plan_write_skill(
+            &skills_dir,
+            &owned_name,
+            &owned_path,
+            &owned_content,
+        )
+    })
+    .await;
+    let (plan, validation_warnings) = match planned {
+        Ok(Ok(planned)) => planned,
+        Ok(Err(refusal)) => return Ok(send_text(client, id, &refusal.0).await),
+        Err(text) => return Ok(send_text(client, id, &text).await),
+    };
+
+    let operation = if plan.existing.is_some() {
+        "edit"
+    } else {
+        "create"
+    };
+    let existing = plan.existing.as_deref().map(crate::ai::mask_sensitive);
+    let new_content = crate::ai::mask_sensitive(content);
+    client
+        .send(Response::EditFilePrompt {
+            id: id.to_string(),
+            path: plan.target.display().to_string(),
+            operation: operation.to_string(),
+            existing_content: existing,
+            new_content: Some(new_content),
+            dest_path: None,
+            sudo: false,
+            always_asked: true,
+            takes_effect: None,
+        })
+        .await?;
+    if let Err(outcome) = await_edit_file_response(id, client).await? {
+        return Ok(outcome);
+    }
+
+    let skills_dir = crate::config::skills_dir();
+    let owned_name = name.to_string();
+    let owned_path = path.to_string();
+    let owned_content = content.to_string();
+    let new_skill = plan.new_skill;
+    let committed = on_blocking_pool("write_skill", move || {
+        crate::skills::author::commit_write_skill(
+            &skills_dir,
+            &owned_name,
+            &owned_path,
+            &owned_content,
+        )
+    })
+    .await;
+    match committed {
+        Ok(Ok(findings)) => {
+            crate::daemon::utils::log_event(
+                "skill_write",
+                serde_json::json!({
+                    "session": session_id.unwrap_or("-"),
+                    "skill": name,
+                    "path": path,
+                }),
+            );
+            let mut text =
+                crate::skills::author::result_text(name, path, new_skill, &validation_warnings);
+            if !findings.is_empty() {
+                text.push('\n');
+                text.push_str(&findings.join("\n"));
+            }
             Ok(send_text(client, id, &text).await)
         }
         Ok(Err(refusal)) => Ok(send_text(client, id, &refusal.0).await),

@@ -2,6 +2,7 @@
 
 pub mod activate;
 pub mod audit;
+pub mod author;
 pub mod catalog;
 pub mod install;
 pub mod listing;

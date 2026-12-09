@@ -48,6 +48,7 @@ pub static APPROVAL_GATED_TOOLS: &[&str] = &[
     "write_kit",
     "write_runbook",
     "write_script",
+    "write_skill",
 ];
 
 pub static TOOLS: &[ToolDef] = &[
@@ -1705,6 +1706,41 @@ pub static TOOLS: &[ToolDef] = &[
             required: true,
             description: "The skill's name (its directory under ~/.daemoneye/skills/).",
         }],
+        deferred_group: Some("skills"),
+        category: Category::Write,
+    },
+    ToolDef {
+        name: "write_skill",
+        description: "Author a skill for the user, one file per call: write_skill(name, \
+                      path?, content) creates or replaces one file under \
+                      ~/.daemoneye/skills/<name>/ (path is relative to the skill directory \
+                      and defaults to SKILL.md). A new skill starts with SKILL.md, whose \
+                      frontmatter needs name (equal to the directory) and description. \
+                      The user is always asked — never session-approved — and the panel \
+                      shows the diff before anything is written. The result carries the \
+                      validation warnings and the static audit's findings; remove_skill \
+                      removes an authored skill.",
+        params: &[
+            ParamDef {
+                name: "name",
+                ty: ParamTy::Str,
+                required: true,
+                description: "The skill's name (its directory under ~/.daemoneye/skills/).",
+            },
+            ParamDef {
+                name: "path",
+                ty: ParamTy::Str,
+                required: false,
+                description: "The file to write, relative to the skill directory \
+                              (defaults to SKILL.md). No `..`, no absolute paths.",
+            },
+            ParamDef {
+                name: "content",
+                ty: ParamTy::Str,
+                required: true,
+                description: "The file's full content.",
+            },
+        ],
         deferred_group: Some("skills"),
         category: Category::Write,
     },

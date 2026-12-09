@@ -147,6 +147,14 @@ pub(super) struct RemoveSkillArgs {
 }
 
 #[derive(Deserialize)]
+pub(super) struct WriteSkillArgs {
+    name: String,
+    #[serde(default)]
+    path: Option<String>,
+    content: String,
+}
+
+#[derive(Deserialize)]
 pub(super) struct CancelDeleteScheduleArgs {
     id: String,
 }
@@ -468,24 +476,20 @@ pub(super) struct AwaitAgentResultArgs {
 
 // ── Default helpers ────────────────────────────────────────────────────────
 
-pub(super) fn default_unnamed() -> String {
-    "unnamed".to_string()
+fn default_unnamed() -> String {
+    "unnamed".into()
 }
-
-pub(super) fn default_300() -> u64 {
+fn default_300() -> u64 {
     300
 }
-
-pub(super) fn default_edit() -> String {
-    "edit".to_string()
+fn default_edit() -> String {
+    "edit".into()
 }
-
-pub(super) fn default_knowledge() -> String {
-    "knowledge".to_string()
+fn default_knowledge() -> String {
+    "knowledge".into()
 }
-
-pub(super) fn default_all() -> String {
-    "all".to_string()
+fn default_all() -> String {
+    "all".into()
 }
 
 // ── ToolArgs impls ────────────────────────────────────────────────────────
@@ -572,19 +576,6 @@ impl ToolArgs for ActivateSkillArgs {
     }
 }
 
-impl ToolArgs for InstallSkillArgs {
-    fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
-        AiEvent::Tool(PendingCall {
-            id: id.to_string(),
-            thought_signature: ts,
-            kind: CallKind::Skill(SkillCall::Install {
-                source: self.source,
-                name: self.name,
-            }),
-        })
-    }
-}
-
 impl ToolArgs for UpdateSkillArgs {
     fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
         AiEvent::Tool(PendingCall {
@@ -595,16 +586,6 @@ impl ToolArgs for UpdateSkillArgs {
                 r#ref: self.r#ref,
                 force: self.force.unwrap_or(false),
             }),
-        })
-    }
-}
-
-impl ToolArgs for RemoveSkillArgs {
-    fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
-        AiEvent::Tool(PendingCall {
-            id: id.to_string(),
-            thought_signature: ts,
-            kind: CallKind::Skill(SkillCall::Remove { name: self.name }),
         })
     }
 }
@@ -634,7 +615,7 @@ pub(super) fn extract_string_vec(v: &Value) -> Option<Vec<String>> {
         .or_else(|| {
             v.as_array().map(|arr| {
                 arr.iter()
-                    .filter_map(|item| item.as_str().map(|s| s.to_string()))
+                    .filter_map(|i| i.as_str().map(String::from))
                     .collect()
             })
         })
@@ -786,6 +767,9 @@ impl_tool_args!(AddMemoryArgs => Memory(MemoryCall::AddMemory) { key, value, cat
 impl_tool_args!(DeleteMemoryArgs => Memory(MemoryCall::DeleteMemory) { key, category });
 impl_tool_args!(ReadMemoryArgs => Memory(MemoryCall::ReadMemory) { key, category });
 impl_tool_args!(ListMemoriesArgs => Memory(MemoryCall::ListMemories) { category });
+impl_tool_args!(InstallSkillArgs => Skill(SkillCall::Install) { source, name });
+impl_tool_args!(RemoveSkillArgs => Skill(SkillCall::Remove) { name });
+impl_tool_args!(WriteSkillArgs => Skill(SkillCall::Write) { name, path, content });
 impl_tool_args!(SearchRepositoryArgs => Memory(MemoryCall::SearchRepository) { query, kind });
 impl_tool_args!(RecallContextArgs => Memory(MemoryCall::RecallContext) { query, turn_start, turn_end, scope });
 impl_tool_args!(SpawnGhostArgs => SpawnGhost { runbook, message, agent, host });

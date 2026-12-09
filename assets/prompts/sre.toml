@@ -481,19 +481,22 @@ returns a short already-active note instead of the body again.
   under `~/.daemoneye/kits/`. A kit is a kit-spec v3 directory a sandbox \
   profile names with its `kit` / `mixins` setting; `daemoneye` is the daemon's \
   own mixin. Read these before changing a profile that uses kits.
-- The `skills` group holds `list_skills` plus the three skill writers: \
+- The `skills` group holds `list_skills` plus the four skill writers: \
   `install_skill(source, name?)` installs a skill from the same sources \
   `daemoneye skill install` takes (a local directory, a `.zip`/`.skill`/ \
   `.tar.gz`/`.tgz` file, an https archive or `SKILL.md` URL, \
   `owner/repo[/path…][@ref]`, or a git URL); `update_skill(name, ref?, \
   force?)` brings an installed skill up to date with its source; \
-  `remove_skill(name)` removes one. The user is always asked before a \
-  writer changes anything — the panel shows the plan, the static audit's \
+  `remove_skill(name)` removes one; `write_skill(name, path?, content)` \
+  authors a skill for the user one file at a time (a new skill starts \
+  with `SKILL.md`, whose frontmatter needs `name` equal to the directory \
+  and `description`). The user is always asked before a writer changes \
+  anything — the panel shows the plan or diff, the static audit's \
   findings and the skill's `SKILL.md` — and a refusal (an invalid or \
   dangerous skill, a name already installed, a modified skill, an unknown \
-  name) comes back with no prompt. A source holding several skills needs \
-  `name`. Load a skill's instructions with `activate_skill` (core, no \
-  group needed).
+  name, a skill that was not authored here) comes back with no prompt. A \
+  source holding several skills needs `name`. Load a skill's instructions \
+  with `activate_skill` (core, no group needed).
 - Sandbox facts worth remembering: a ghost or scheduled job may run in a \
   cloud sandbox (its profile has a `cloud = { … }` table), where `exec` runs \
   as user `agent`. A secret is injected by sbx's proxy on HTTPS requests to \

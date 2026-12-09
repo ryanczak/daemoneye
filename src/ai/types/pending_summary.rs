@@ -88,6 +88,10 @@ impl PendingCall {
             },
             CallKind::Skill(SkillCall::Update { name, .. }) => name.clone(),
             CallKind::Skill(SkillCall::Remove { name }) => name.clone(),
+            CallKind::Skill(SkillCall::Write { name, path, .. }) => match path {
+                Some(path) => format!("{name} {path}"),
+                None => name.clone(),
+            },
             CallKind::RunLog(RunLogCall::RunLogTail { run_id, limit, .. }) => match limit {
                 Some(n) => format!("tail {run_id} limit={n}"),
                 None => format!("tail {run_id} (default limit)"),
