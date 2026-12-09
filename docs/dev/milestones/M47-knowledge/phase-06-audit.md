@@ -1,7 +1,7 @@
 # Phase 06 — audit: the static install audit
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress (bounced: bug-06-1)
+**Status:** done
 **Drafted:** 2026-12-08
 **Depends on:** phase 05b (done)
 **Estimated diff:** about +800 / −60 lines (more than half of it tests)
@@ -11,6 +11,7 @@
 
 - 2026-12-08 — drafted (todo).
 - 2026-12-08 — review: bounced to in-progress, bug-06-1 (rule 2f misses wrapped URLs; `sudo -E`; `rm -f` over-match).
+- 2026-12-08 — bug-06-1 fixed by architect takeover (done).
 
 ## Goal
 
@@ -679,3 +680,55 @@ Bounced for three rule defects (bug-06-1): rule 2f misses an installer
 or password-archive URL inside a Markdown link, backticks, quotes or
 before a period; rules 2a/2b miss `sudo -E bash`; rule 3c warns on
 `rm -f` and `rm -r` alone. Criterion 8 holds the fix.
+
+### Update — 2026-12-08 (takeover: bug-06-1 fixed)
+
+The bounce touched two files, so the architect fixed it directly
+(assist 2 of 3).
+
+- **Rule 2f:** `prerequisite_download` takes a URL up to whitespace or
+  a wrapping character (`<>"'` and backtick, brackets, braces,
+  parentheses), then trims trailing `.,;:!?` before it judges the path.
+  A Markdown link, a backticked URL, a quoted URL and a URL that ends a
+  sentence are all judged by their real path.
+- **Rules 2a/2b:** the `sudo` step before the shell admits option
+  words, each with an optional argument (`sudo -E bash`,
+  `sudo -u root sh`, `sudo --preserve-env=PATH bash`).
+- **Rule 3c:** `rm_rf` reads the flag words after `rm` and warns only
+  when both the recursive flag and the force flag are present, in any
+  order or grouping (`-rf`, `-fr`, `-Rf`, `-r -f`,
+  `--recursive --force`). `rm -f x` and `rm -r x` do not warn.
+
+Evidence:
+
+- The three new tests exist; the criterion 8 name loop prints nothing.
+- Against the pre-fix `audit.rs`, the three new tests fail:
+  `test result: FAILED. 21 passed; 3 failed`. With the fix,
+  `cargo test --lib -- skills::audit` gives
+  `test result: ok. 24 passed; 0 failed`.
+- **Mutation:** restoring the `https?://\S+` take with no trim turns
+  `audit_flags_a_prerequisite_url_wrapped_in_markdown_or_quotes` red:
+  `test result: FAILED. 0 passed; 1 failed`. Reverted; `audit.rs` holds
+  the fix.
+- The gates: `cargo fmt --all -- --check` is clean; build and clippy
+  (`-D warnings`) are ok; `cargo test` exits 0, and the lib gives
+  `test result: ok. 4045 passed; 0 failed; 10 ignored`.
+- `find ~/.daemoneye -newer /tmp/de-m47-06-marker` printed nothing.
+- **End to end**, with a scratch HOME and the anthropics/skills zip
+  saved locally: pdf installs (exit 0, `audit: no findings`);
+  web-artifacts-builder is refused (exit 1, naming
+  `scripts/shadcn-components.tar.gz`); `skill check` exits 0; the
+  quarantine is empty; the claude-api tree with a shortened
+  description installs (exit 0) with no dangerous finding.
+
+### Review — 2026-12-08 (done, escalated)
+
+Verdict: escalated. The first dispatch hard-failed when a `patch_lines`
+edit corrupted `install.rs`. The architect redid the `plan.rs` move and
+dispatched again, and the executor completed the phase. The review
+bounced it once (bug-06-1: three rule defects), and the architect fixed
+that by takeover. Executor: GLM-5.3-Flash, then Claude.
+
+Carried to the PE: Anthropic's `claude-api` skill is refused at install
+by phase 01's 1024-character description cap (its description is about
+1070 characters), not by the audit.

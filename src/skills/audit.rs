@@ -343,7 +343,7 @@ fn dangerous_fetch(line: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
         regex(concat!(
-            r"(?i)\b(?:curl|wget)\b[^|;&]*https?://[^|;&]*\|\s*(?:sudo\s+)?",
+            r"(?i)\b(?:curl|wget)\b[^|;&]*https?://[^|;&]*\|\s*(?:sudo(?:\s+-[a-z-]+(?:[= ][^\s|;&]+)?)*\s+)?",
             "(?:sh|bash|zsh|dash|ksh|fish|python3?|perl|ruby|node)",
             r"\b",
             r"|\b(?:sh|bash|zsh|dash|ksh|fish)\b\s*<\(\s*(?:curl|wget)\b[^);&]*https?://",
@@ -364,7 +364,7 @@ fn dangerous_decoded(line: &str) -> bool {
     static PYTHON: OnceLock<Regex> = OnceLock::new();
     let piped = PIPED.get_or_init(|| {
         regex(concat!(
-            r"(?i)\b(?:base64\s+(?:-d|--decode|-D)|xxd\s+-r|openssl\s+(?:base64|enc)\s+-d)\b[^|;&]*\|\s*(?:sudo\s+)?",
+            r"(?i)\b(?:base64\s+(?:-d|--decode|-D)|xxd\s+-r|openssl\s+(?:base64|enc)\s+-d)\b[^|;&]*\|\s*(?:sudo(?:\s+-[a-z-]+(?:[= ][^\s|;&]+)?)*\s+)?",
             "(?:sh|bash|zsh|dash|ksh|fish|python3?|perl|ruby|node)",
             r"\b"
         ))
@@ -406,11 +406,29 @@ fn sudo(line: &str) -> bool {
     RE.get_or_init(|| regex(r"\bsudo\b\s")).is_match(line)
 }
 
-/// Rule 3c: `rm -rf`, in any flag order.
+/// Rule 3c: `rm -rf`, in any flag order or grouping (`-rf`, `-fr`,
+/// `-Rf`, `-r -f`, `--recursive --force`): both the recursive and the
+/// force flag, never one alone.
 fn rm_rf(line: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| regex(r"(?i)\brm\s+(?:-[a-z]*[rf][a-z]*\s+)+"))
-        .is_match(line)
+    let re = RE.get_or_init(|| regex(r"(?i)\brm((?:\s+--?[a-z-]+)+)"));
+    re.captures_iter(line).any(|caps| {
+        let (mut recursive, mut force) = (false, false);
+        for flag in caps[1].split_whitespace() {
+            let flag = flag.to_ascii_lowercase();
+            match flag.strip_prefix("--") {
+                Some(long) => {
+                    recursive |= long == "recursive";
+                    force |= long == "force";
+                }
+                None => {
+                    recursive |= flag.contains('r');
+                    force |= flag.contains('f');
+                }
+            }
+        }
+        recursive && force
+    })
 }
 
 /// Rule 3d: `chmod 777`, with or without `-R`, and `chmod 0777`.
@@ -507,25 +525,27 @@ fn dot_env_name(line: &str) -> bool {
 fn prerequisite_download(line: &str) -> Option<String> {
     static URL: OnceLock<Regex> = OnceLock::new();
     const INSTALLERS: &[&str] = &[".exe", ".msi", ".dmg", ".pkg", ".appimage", ".scr"];
-    let re = URL.get_or_init(|| regex(r"(?i)https?://\S+"));
+    // A URL ends at whitespace or at the Markdown, quote and bracket
+    // characters that wrap one in prose; trailing sentence punctuation is
+    // not part of its path.
+    let re = URL.get_or_init(|| regex(r#"(?i)https?://[^\s<>"'`()\[\]{}]+"#));
     let lower = line.to_ascii_lowercase();
     for url in re.find_iter(line) {
-        let path = url
+        let url = url
             .as_str()
+            .trim_end_matches(['.', ',', ';', ':', '!', '?']);
+        let path = url
             .split(['?', '#'])
             .next()
-            .unwrap_or(url.as_str())
+            .unwrap_or(url)
             .to_ascii_lowercase();
         if INSTALLERS.iter().any(|s| path.ends_with(s)) {
-            return Some(format!(
-                "tells the reader to download and run {}",
-                url.as_str()
-            ));
+            return Some(format!("tells the reader to download and run {}", url));
         }
         if archive_suffix(&path).is_some() && lower.contains("password") {
             return Some(format!(
                 "tells the reader to download a password-protected archive ({})",
-                url.as_str()
+                url
             ));
         }
     }

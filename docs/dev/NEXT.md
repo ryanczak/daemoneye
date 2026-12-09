@@ -14,13 +14,15 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M47 phase 06, audit
-([`phase-06-audit.md`](milestones/M47-knowledge/phase-06-audit.md)),
-drafted 2026-12-08: the static install audit (`dangerous` refuses with
-no override, warnings in the plan, `skill check` audits).
-Next: `/rexymcp:dispatch 06`.
+**Active phase:** none drafted. Next: M47 phase 07, skills-tools.
 
 M47 history:
+- 06 audit — done 2026-12-08 (escalated: a hard_fail re-dispatched
+  after the architect redid the `plan.rs` move; one bounce,
+  [bug-06-1](milestones/M47-knowledge/bugs/bug-06-1.md), fixed by
+  architect takeover). The static install audit: six `dangerous` rules
+  refuse with no override (even `update --force`), eight warning rules
+  in the plan and the lock, `skill check` audits.
 - 05b install-url — done 2026-12-08 (escalated: one bounce,
   [bug-05b-1](milestones/M47-knowledge/bugs/bug-05b-1.md), fixed by
   architect takeover). `https` archive and `SKILL.md` URLs, the
