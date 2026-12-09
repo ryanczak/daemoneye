@@ -550,6 +550,8 @@ Both `reindex` and `audit-prompts` run without a daemon. `reindex` is safe to ru
 | `/hosts` | `local`, then each configured `[hosts.<name>]` with its ssh destination, ControlMaster state (`master:up`/`down`) and live-shell count |
 | `/tail <id>` | A live, read-only view of one shell in the alternate screen, with follow mode, scrollback and search (alias: `/watch`) |
 | `/logs` | Past shell recordings, newest first: `/logs [host] [--owner chat\|ghost\|adopted] [--since 2h]` |
+| `/skills` | The installed skills: name, argument hint, description and tags (`user only`, `model only`, `not ready: …`, `invalid`); client-side, no daemon request |
+| `/skill <name> [args]` | Run one skill for this turn: the user-invocation path, so `disable-model-invocation: true` skills work; the daemon refuses an unknown, invalid, not-user-invocable or disabled skill with no side effect |
 | `/log <id>` | Open one recording by the log id `/logs` prints: `n`/`p` step through its commands, `space` replays it at its recorded speed |
 | `/attach <id>` | Type into a live shell, full screen: every key goes to the shell except the chords in [Attached mode keys](#attached-mode-keys). A bare `/attach` opens the picker |
 | `/agents` | Pick a live shell to attach to from a list in the chat viewport, ghost-owned shells first: `↑`/`↓` select, `Enter` attaches, `Esc` closes |

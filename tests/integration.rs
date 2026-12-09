@@ -72,6 +72,7 @@ fn ipc_ask_round_trip() {
         session_id: Some("abc123".to_string()),
         prompt: None,
         chat_width: Some(120),
+        skill: None,
         protocol: daemoneye::ipc::PROTOCOL_VERSION,
     };
 

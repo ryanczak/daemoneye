@@ -73,6 +73,7 @@ mod tests {
             session_id: session_id.map(str::to_string),
             prompt: prompt.map(str::to_string),
             chat_width: None,
+            skill: None,
             protocol: crate::ipc::PROTOCOL_VERSION,
         }
     }
@@ -128,6 +129,7 @@ mod tests {
             session_id: None,
             prompt: None,
             chat_width: None,
+            skill: None,
             protocol: 99,
         };
         let msg =
@@ -193,6 +195,7 @@ mod tests {
             session_id: None,
             prompt: None,
             chat_width: None,
+            skill: None,
             protocol,
         }
     }

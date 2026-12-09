@@ -124,6 +124,8 @@ async fn dispatch_local_or_slash(
     current_prompt: &mut Option<String>,
     transcript: &mut crate::cli::transcript::Transcript,
     sb: &mut crate::cli::status_bar::StatusModel,
+    chat_width: usize,
+    status: &crate::cli::program_status_emit::Emitter,
 ) -> QueryDispatch {
     if query == "/exit" || query == "/quit" || query == "exit" || query == "quit" {
         return QueryDispatch::Exit;
@@ -205,6 +207,9 @@ async fn dispatch_local_or_slash(
                 current_prompt,
                 transcript,
                 sb,
+                stdin,
+                status,
+                chat_width,
             },
             query,
         )
@@ -269,6 +274,7 @@ async fn run_greeting_turn(
         QueryArgs {
             query: "Hello!".to_string(),
             prompt_override: current_prompt,
+            skill: None,
         },
         Some(session_id),
         approval,
@@ -399,6 +405,8 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
             &mut current_prompt,
             &mut transcript,
             &mut sb,
+            chat_width,
+            &emit_status,
         )
         .await
         {
@@ -427,6 +435,7 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
             QueryArgs {
                 query,
                 prompt_override: current_prompt.as_deref(),
+                skill: None,
             },
             Some(&session_id),
             approval,

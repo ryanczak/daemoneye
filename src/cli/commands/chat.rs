@@ -64,6 +64,8 @@ Commands:
   /shells    list the agent's shells  /hosts     configured hosts and ssh state
   /tail      live view of a shell     (alias /watch; f follow, esc to close)
   /logs      past shell recordings    [host] [--owner chat|ghost] [--since 2h]
+  /skills    list the installed skills (and their readiness)
+  /skill     run one skill this turn  (/skill <name> [args]; see /skills)
   /log       open one recording       (/log <id>; n/p commands, space replays)
   /attach    type into a live shell   (/attach <id>; ctrl-d detach, twice for EOF)
   /shell     open your own shell      (/shell [host]; attaches; agents see it)

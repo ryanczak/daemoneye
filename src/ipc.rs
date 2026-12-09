@@ -117,6 +117,11 @@ pub enum Request {
         /// Passed to the AI so it formats prose for the actual display width.
         #[serde(default)]
         chat_width: Option<usize>,
+        /// A `/skill <name> [args]` invocation from the chat client: the
+        /// daemon injects the skill's activation text as this turn's user
+        /// message. Defaulted so an older client still deserialises.
+        #[serde(default)]
+        skill: Option<SkillInvocation>,
         /// IPC protocol the sending client was built against. `0` means a
         /// client from before protocol versioning.
         #[serde(default)]

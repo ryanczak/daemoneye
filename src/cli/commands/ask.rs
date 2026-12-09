@@ -44,6 +44,7 @@ pub async fn run_ask(query: String, raw: bool) -> Result<()> {
         QueryArgs {
             query: query.clone(),
             prompt_override: None,
+            skill: None,
         },
         None,
         &mut approval,
@@ -136,6 +137,7 @@ async fn run_ask_raw(query: String) -> Result<()> {
             session_id: None,
             prompt: None,
             chat_width: None,
+            skill: None,
             protocol: PROTOCOL_VERSION,
         },
     )

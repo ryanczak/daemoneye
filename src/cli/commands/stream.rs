@@ -153,6 +153,10 @@ async fn send_cancel(session_id: &str) {
 pub(super) struct QueryArgs<'a> {
     pub(super) query: String,
     pub(super) prompt_override: Option<&'a str>,
+    /// A `/skill <name> [args]` invocation: the daemon resolves it and
+    /// injects the activation text as the turn's user message. `None` for
+    /// every other path (`daemoneye ask`, the greeting turn, typed text).
+    pub(super) skill: Option<crate::ipc::SkillInvocation>,
 }
 
 /// Context for the ratatui-path query function.

@@ -14,14 +14,23 @@ use tokio::io::{AsyncBufRead, AsyncWrite};
 mod helpers;
 use helpers::*;
 
+#[path = "ask_skill.rs"]
+mod skill;
+use skill::{AskSkillOutcome, resolve_ask_skill};
+
 // ── Ask handler ──────────────────────────────────────────────────────────────
 
 #[derive(Clone)]
 pub(super) struct AskRequest {
+    /// The line as typed, for logging and error text.
     pub query: String,
+    /// The user message this turn runs with: the typed query, or (for a
+    /// `/skill` invocation) the activation text the resolver injected.
+    pub effective_query: String,
     pub session_id: Option<String>,
     pub prompt_override: Option<String>,
     pub chat_width: Option<usize>,
+    pub skill: Option<crate::ipc::SkillInvocation>,
 }
 
 pub(super) struct AskContext<'a> {
@@ -29,8 +38,24 @@ pub(super) struct AskContext<'a> {
     pub config: &'a Config,
 }
 
+/// Whether an interactive session has passed its configured turn cap. A
+/// ghost's budget is enforced in the loop, not here.
+fn is_over_turn_limit(is_ghost: bool, this_turn_count: usize, config: &Config) -> bool {
+    !is_ghost
+        && crate::config::LimitsConfig::cap_usize(config.limits.max_turns)
+            .is_some_and(|turn_limit| this_turn_count > turn_limit)
+}
+
+/// Resolve `req.skill`, when the request carries one: `Some` outcome means
+/// the caller handles the refusal or takes the injected query.
+fn resolve_skill_outcome(req: &AskRequest, sessions: &SessionStore) -> Option<AskSkillOutcome> {
+    req.skill.as_ref().map(|invocation| {
+        resolve_ask_skill(invocation, &req.query, req.session_id.as_deref(), sessions)
+    })
+}
+
 pub(super) async fn handle_ask<W, R>(
-    req: AskRequest,
+    mut req: AskRequest,
     ctx: AskContext<'_>,
     tx: &mut W,
     rx: &mut R,
@@ -41,6 +66,18 @@ where
 {
     let AskContext { state, config } = ctx;
     let sessions = &state.sessions;
+
+    // A `/skill` invocation is resolved before any session state is touched:
+    // every refusal must leave the session unchanged (no upsert, no turn).
+    if let Some(outcome) = resolve_skill_outcome(&req, sessions) {
+        match outcome {
+            AskSkillOutcome::Refusal(reason) => {
+                send_response_split(tx, Response::Error(reason)).await?;
+                return Ok(());
+            }
+            AskSkillOutcome::Injected(text) => req.effective_query = text,
+        }
+    }
 
     let AskSessionState {
         mut messages,
@@ -87,15 +124,12 @@ where
         .as_ref()
         .and_then(|id| with_sessions(sessions, |store| store.get(id).map(|e| e.is_ghost())))
         .unwrap_or(false);
-    if !is_ghost_session
-        && let Some(turn_limit) = crate::config::LimitsConfig::cap_usize(config.limits.max_turns)
-        && this_turn_count > turn_limit
-    {
+    if is_over_turn_limit(is_ghost_session, this_turn_count, config) {
         send_response_split(
             tx,
             Response::Error(format!(
-                "Session turn limit ({turn_limit}) reached. \
-                 Start a new session to continue."
+                "Session turn limit ({}) reached. Start a new session to continue.",
+                crate::config::LimitsConfig::cap_usize(config.limits.max_turns).unwrap_or_default()
             )),
         )
         .await?;

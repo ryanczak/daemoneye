@@ -285,13 +285,16 @@ where
             session_id,
             prompt,
             chat_width,
+            skill,
             ..
         } => {
             let req = ask::AskRequest {
+                effective_query: query.clone(),
                 query,
                 session_id,
                 prompt_override: prompt,
                 chat_width,
+                skill,
             };
             let ctx = ask::AskContext { state, config };
             handle_ask(req, ctx, tx, rx).await?;

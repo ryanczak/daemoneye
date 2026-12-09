@@ -417,7 +417,7 @@ pub(super) fn assemble_ask_prompts(
     history_count: usize,
     this_turn_count: usize,
 ) -> AssembledAskPrompts {
-    let safe_query = mask_sensitive(&req.query);
+    let safe_query = mask_sensitive(&req.effective_query);
     let inject_snapshot = is_first_turn;
 
     let ghost_turn_limit: Option<usize> = req.session_id.as_ref().and_then(|id| {
@@ -664,9 +664,11 @@ mod off_runtime_tests {
         let config = Config::default();
         let req = AskRequest {
             query: "what changed".to_string(),
+            effective_query: "what changed".to_string(),
             session_id: Some("off-runtime".to_string()),
             prompt_override: None,
             chat_width: None,
+            skill: None,
         };
         let inline = assemble_ask_prompts(
             &req,

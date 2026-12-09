@@ -8,9 +8,14 @@
 //! Commands handled directly in `chat.rs` (and therefore *not* here): `/exit`,
 //! `/quit`, `/help`, `/clear`, `/new` — they only touch chat-loop state.
 
+use crate::cli::input::AsyncStdin;
 use crate::cli::render_ratatui::RatatuiRendererStdout;
 use crate::config::{Config, ModelEntry, prompts_dir};
 use crate::ipc::{Request, Response};
+
+#[path = "slash_skills.rs"]
+mod skills_cmd;
+use skills_cmd::{cmd_skill, cmd_skills};
 
 use super::approval::SessionApproval;
 use super::ipc_client::request_once;
@@ -35,6 +40,12 @@ pub(super) struct SlashCtx<'a> {
     /// The status-bar model the session commands keep informed (M37 02a): a
     /// save or load names the session, a save clears its dirty mark.
     pub(super) sb: &'a mut crate::cli::status_bar::StatusModel,
+    /// The keys a `/skill` turn reads (interrupt, resize) and the OSC 7501
+    /// emitter it reports through.
+    pub(super) stdin: &'a AsyncStdin,
+    pub(super) status: &'a crate::cli::program_status_emit::Emitter,
+    /// The chat pane's width in columns, passed to the model like any turn.
+    pub(super) chat_width: usize,
 }
 
 /// Whether `cmd` looks like a command token (`/word`) rather than a path or
@@ -70,6 +81,8 @@ pub(super) async fn handle_slash(ctx: SlashCtx<'_>, query: &str) -> SlashOutcome
         "/runs" => cmd_runs(ctx.renderer),
         "/run" => cmd_run(ctx.renderer, rest),
         "/stop" => cmd_stop(ctx.renderer, rest),
+        "/skills" => cmd_skills(ctx.renderer),
+        "/skill" => cmd_skill(ctx, rest).await,
         _ => return SlashOutcome::NotACommand,
     }
     SlashOutcome::Handled

@@ -461,6 +461,18 @@ impl Response {
     }
 }
 
+/// A user's `/skill <name> [args]` invocation, carried on `Request::Ask`.
+/// The client splits the line; the daemon resolves the name against the
+/// skills store and injects the activation text as the turn's user message.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct SkillInvocation {
+    /// The name as typed: matched against directory names first, then
+    /// frontmatter names.
+    pub name: String,
+    /// The rest of the line, trimmed; empty when the user typed none.
+    pub arguments: String,
+}
+
 /// A user-supplied credential (password / passphrase) on the wire. Transparent
 /// over `String`, so the serialized bytes are unchanged; the `Debug` never
 /// prints the credential.

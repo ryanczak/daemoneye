@@ -103,6 +103,7 @@ fn request_ask_roundtrip() {
         session_id: Some("deadbeef".to_string()),
         prompt: Some("sre".to_string()),
         chat_width: Some(54),
+        skill: None,
         protocol: crate::ipc::PROTOCOL_VERSION,
     };
     match roundtrip_req(&req) {
@@ -129,6 +130,7 @@ fn request_ask_optional_fields_none() {
         session_id: None,
         prompt: None,
         chat_width: None,
+        skill: None,
         protocol: crate::ipc::PROTOCOL_VERSION,
     };
     match roundtrip_req(&req) {
@@ -1871,4 +1873,37 @@ fn restart_prompt_and_response_carry_kind_names() {
         .kind(),
         "RestartPrompt"
     );
+}
+
+#[test]
+fn ask_with_skill_round_trips_and_defaults_to_none() {
+    let req = Request::Ask {
+        query: "/skill probe hello".to_string(),
+        session_id: Some("deadbeef".to_string()),
+        prompt: None,
+        chat_width: None,
+        skill: Some(crate::ipc::SkillInvocation {
+            name: "probe".to_string(),
+            arguments: "hello".to_string(),
+        }),
+        protocol: crate::ipc::PROTOCOL_VERSION,
+    };
+    let line = serde_json::to_string(&req).expect("serialize");
+    match serde_json::from_str::<Request>(&line).expect("deserialize") {
+        Request::Ask { skill, .. } => {
+            let Some(skill) = skill else {
+                panic!("the skill field must survive the round trip");
+            };
+            assert_eq!(skill.name, "probe");
+            assert_eq!(skill.arguments, "hello");
+        }
+        _ => panic!("wrong variant"),
+    }
+    // An Ask without the field parses with `skill: None` — an older client.
+    let parsed: Request = serde_json::from_str(r#"{"Ask":{"query":"hi","session_id":null}}"#)
+        .expect("an Ask without a skill key parses");
+    match parsed {
+        Request::Ask { skill, .. } => assert!(skill.is_none(), "missing reads as None"),
+        _ => panic!("wrong variant"),
+    }
 }

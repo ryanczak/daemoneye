@@ -1,6 +1,7 @@
 //! The skills module: concerns and their test files.
 
 pub mod activate;
+pub mod activation;
 pub mod audit;
 pub mod author;
 pub mod catalog;
@@ -17,6 +18,10 @@ pub mod validate;
 #[cfg(test)]
 #[path = "activate_tests.rs"]
 mod activate_tests;
+
+#[cfg(test)]
+#[path = "activation_tests.rs"]
+mod activation_tests;
 
 #[cfg(test)]
 #[path = "audit_tests.rs"]
