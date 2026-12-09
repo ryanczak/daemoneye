@@ -301,6 +301,16 @@ pub enum ArtifactCall {
     },
 }
 
+/// The skills tools: `list_skills` (07a); `install_skill`, `update_skill`
+/// and `remove_skill` arrive in phase 07b.
+/// Dispatched by `src/daemon/executor/dispatch_skills.rs`.
+#[derive(Debug)]
+pub enum SkillCall {
+    /// List every installed skill with its lock status, validity,
+    /// readiness, origin, ignored fields and description.
+    List {},
+}
+
 /// One tool's arguments: a variant per AI tool, carrying only its own fields.
 #[derive(Debug)]
 pub enum CallKind {
@@ -309,6 +319,8 @@ pub enum CallKind {
         name: String,
         arguments: Option<String>,
     },
+    /// The skills tools — see [`SkillCall`].
+    Skill(SkillCall),
     Foreground {
         cmd: String,
         shell: Option<String>,
@@ -441,6 +453,7 @@ impl PendingCall {
                 | CallKind::OpenShell { .. }
                 | CallKind::LoadTools { .. }
                 | CallKind::ActivateSkill { .. }
+                | CallKind::Skill(_)
                 | CallKind::RunLog(_)
                 | CallKind::Mcp { .. }
                 | CallKind::Config(
@@ -460,6 +473,7 @@ impl PendingCall {
             CallKind::Schedule(ScheduleCall::DeleteSchedule { .. }) => "delete_schedule",
             CallKind::LoadTools { .. } => "load_tools",
             CallKind::ActivateSkill { .. } => "activate_skill",
+            CallKind::Skill(SkillCall::List {}) => "list_skills",
             CallKind::Artifact(ArtifactCall::WriteScript { .. }) => "write_script",
             CallKind::Artifact(ArtifactCall::ListScripts { .. }) => "list_scripts",
             CallKind::Artifact(ArtifactCall::ReadScript { .. }) => "read_script",

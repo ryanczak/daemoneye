@@ -171,7 +171,7 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It fo
 
 ### Current AI tools
 
-**54 tools: 32 core + 22 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
+**55 tools: 32 core + 23 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
 `src/ai/tools/defs.rs` — `core` means `None` (rendered on every request); a group
 name means the tool is omitted until `load_tools` pulls the group in. **Note the
 asymmetry**: for scripts, runbooks and memory the *write* side is core while the
@@ -195,6 +195,7 @@ asymmetry**: for scripts, runbooks and memory the *write* side is core while the
 | `recall_context` | core | Retrieve archived turns compacted out of live context — by BM25 query (ranked), by turn range, or both. Optional `scope: "all"` searches every session; cross-session hits are labeled. The answer to an `[elided: …]` placeholder or a too-coarse epoch summary. |
 | `load_tools` | core | Pull one or more deferred groups into the active tool set for the rest of the session. `groups` is an array of group names. |
 | `activate_skill` | core | Load an installed Agent Skill's instructions into this conversation: `<skill_content>` with the body's placeholders filled in from the optional `arguments` string ($ARGUMENTS, $ARGUMENTS[N], $N, named arguments, ${CLAUDE_SKILL_DIR}, ${CLAUDE_SESSION_ID}; inline `` !`cmd` `` and ```` ```! ```` blocks are never run — they come back as `[not run: …]` with a note that the model may run the command itself through `run_terminal_command`), then the skill's directory, its readiness on this host (`Ready.` or `Not ready on this host — missing: …` — never a refusal), the daemon-host note, and a `<skill_resources>` list of the skill's other files (paths only, no content; read them with `read_file`). Skills live in `~/.daemoneye/skills/<name>/`. `name` matches the directory name, else the first valid skill whose frontmatter name equals it. Activating the same skill twice in one session returns a short already-active note. Refusals (no side effect): skills disabled (`[skills] enabled = false`), a ghost, an unknown name (with the installed ones listed), an invalid skill (its `Error` diagnostics), and `disable-model-invocation: true` (only the user can run it). Masked |
+| `list_skills` | **skills** | List every installed Agent Skill: its lock status (`tracked`, `modified`, `untracked` or `missing`), validity, readiness on this host, origin (`installed`, `authored` or `untracked`), ignored frontmatter fields and a short description — including skills the Available Skills catalog dropped to fit its byte budget. Skills are loaded with `activate_skill`. Masked |
 | `write_script` | core | Create/update a script in `~/.daemoneye/scripts/` (chmod 700); approval-gated with a diff |
 | `delete_script` | core | Delete a script; approval-gated |
 | `read_script` | **scripts** | Read a script's content |

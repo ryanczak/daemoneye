@@ -1602,6 +1602,18 @@ pub static TOOLS: &[ToolDef] = &[
         category: Category::Read,
     },
     ToolDef {
+        name: "list_skills",
+        description: "List every installed Agent Skill with its lock status (tracked, \
+                      modified, untracked or missing), validity, readiness on this host, \
+                      origin (installed, authored or untracked), ignored frontmatter fields \
+                      and a short description. Run this when a skill you need is not in the \
+                      Available Skills block — the catalog can drop skills to fit its byte \
+                      budget. Load a skill's instructions with activate_skill.",
+        params: &[],
+        deferred_group: Some("skills"),
+        category: Category::Read,
+    },
+    ToolDef {
         name: "activate_skill",
         description: "Load an installed Agent Skill's instructions into this conversation. \
                       Returns the skill's body with its placeholders filled in (from the \

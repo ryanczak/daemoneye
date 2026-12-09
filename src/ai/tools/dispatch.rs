@@ -1,7 +1,7 @@
 use super::args::*;
 use super::schema::{ParamTy, ToolDef};
 use crate::ai::tools::defs::TOOLS;
-use crate::ai::types::{AiEvent, ArtifactCall, CallKind, PendingCall, ScheduleCall};
+use crate::ai::types::{AiEvent, ArtifactCall, CallKind, PendingCall, ScheduleCall, SkillCall};
 use serde_json::Value;
 
 // ---------------------------------------------------------------------------
@@ -26,6 +26,11 @@ pub fn dispatch_tool_event(
         "run_terminal_command" => dispatch::<RunTerminalCommandArgs>(id, args, ts),
         "load_tools" => dispatch::<LoadToolsArgs>(id, args, ts),
         "activate_skill" => dispatch::<ActivateSkillArgs>(id, args, ts),
+        "list_skills" => Some(AiEvent::Tool(PendingCall {
+            id: id.to_string(),
+            thought_signature: ts,
+            kind: CallKind::Skill(SkillCall::List {}),
+        })),
         "schedule_command" => dispatch::<ScheduleCommandArgs>(id, args, ts),
         "list_schedules" => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),

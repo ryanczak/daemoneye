@@ -71,7 +71,7 @@ impl CatalogEntry {
 ///    than a common cap C is cut to C characters plus `…`; C is the
 ///    largest value that fits, never below 60.
 /// 3. If it still does not fit at C = 60, skills are dropped from the end
-///    until it fits, with a final `(+N more not listed)` line.
+///    until it fits, with a final `(+N more — list_skills)` line.
 /// 4. If not even the header plus that line fits, the empty string.
 pub fn render_block(entries: &[CatalogEntry], budget: usize) -> String {
     if entries.is_empty() || budget < HEADER.len() {
@@ -84,7 +84,7 @@ pub fn render_block(entries: &[CatalogEntry], budget: usize) -> String {
             out.push('\n');
         }
         if extra > 0 {
-            out.push_str(&format!("(+{extra} more not listed)\n"));
+            out.push_str(&format!("(+{extra} more — list_skills)\n"));
         }
         out
     };
@@ -107,19 +107,21 @@ pub fn render_block(entries: &[CatalogEntry], budget: usize) -> String {
     };
     let max_chars = entries.iter().map(text_chars).max().unwrap_or(0);
 
-    // Step 2: binary-search the largest cap that fits (never below 60).
+    // Step 2: find the largest cap ≥ 60 whose block fits. The block's byte
+    // length is **not** monotone in the cap — a text exactly C chars long
+    // is not cut at all while one a char longer loses chars but gains the
+    // 3-byte `…` — so the search is a descending scan from the longest
+    // text's own length (where nothing is cut) down to the floor. The 03b
+    // reviewer's probe (descriptions a char over the cap next to one much
+    // longer, at a tight budget) fits at a larger cap and drops a skill at
+    // the floor; a binary search can land on the smaller cap and never see
+    // the larger one.
     let mut best: Option<String> = None;
-    let (mut lo, mut hi) = (MIN_DESCRIPTION_CAP, max_chars.max(MIN_DESCRIPTION_CAP));
-    while lo <= hi {
-        let mid = (lo + hi) / 2;
-        if render(&all, Some(mid), 0).len() <= budget {
-            best = Some(render(&all, Some(mid), 0));
-            lo = mid + 1;
-        } else {
-            if mid == 0 {
-                break;
-            }
-            hi = mid - 1;
+    for cap in (MIN_DESCRIPTION_CAP..=max_chars.max(MIN_DESCRIPTION_CAP)).rev() {
+        let block = render(&all, Some(cap), 0);
+        if block.len() <= budget {
+            best = Some(block);
+            break;
         }
     }
     if let Some(block) = best {
@@ -140,7 +142,7 @@ pub fn render_block(entries: &[CatalogEntry], budget: usize) -> String {
             out.push_str(line);
             out.push('\n');
         }
-        out.push_str(&format!("(+{extra} more not listed)\n"));
+        out.push_str(&format!("(+{extra} more — list_skills)\n"));
         if out.len() <= budget {
             return out;
         }
@@ -162,9 +164,9 @@ pub fn catalog_block(config: &SkillsConfig) -> String {
         .iter()
         .filter(|e| e.is_valid())
         .filter(|e| e.skill.as_ref().is_some_and(|s| s.model_invocable))
-        .map(|e| {
-            let skill = e.skill.as_ref().expect("filtered to valid entries");
-            CatalogEntry {
+        .filter_map(|e| {
+            let skill = e.skill.as_ref()?;
+            Some(CatalogEntry {
                 name: e.name.clone(),
                 description: skill.description.clone(),
                 when_to_use: skill.when_to_use.clone(),
@@ -174,7 +176,7 @@ pub fn catalog_block(config: &SkillsConfig) -> String {
                     .iter()
                     .map(ToString::to_string)
                     .collect(),
-            }
+            })
         })
         .collect();
     render_block(&entries, config.catalog_bytes.get() as usize)

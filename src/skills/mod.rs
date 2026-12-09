@@ -4,6 +4,7 @@ pub mod activate;
 pub mod audit;
 pub mod catalog;
 pub mod install;
+pub mod listing;
 pub mod load;
 pub mod lock;
 pub mod parse;

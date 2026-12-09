@@ -9,7 +9,7 @@ use clap::Subcommand;
 use crate::config::diagnostic::Diagnostic;
 use crate::config::skills_dir;
 use crate::skills::readiness::RealHost;
-use crate::skills::store::{Entry, Scan, scan};
+use crate::skills::store::{Scan, scan};
 
 /// The `daemoneye skill` subcommands.
 #[derive(Subcommand)]
@@ -333,65 +333,9 @@ pub(crate) fn check_exit_code(scan: &Scan) -> i32 {
     i32::from(has_error)
 }
 
-/// `skill list` — one line per entry, or `no skills installed in <path>`.
-pub fn render_list(scan: &Scan, root: &std::path::Path) -> String {
-    if scan.entries.is_empty() && scan.missing.is_empty() {
-        return format!("no skills installed in {}\n", root.display());
-    }
-    let mut out = String::new();
-    for entry in &scan.entries {
-        out.push_str(&list_line(entry));
-    }
-    for (name, _entry) in &scan.missing {
-        out.push_str(&format!("{name}  missing  invalid\n"));
-    }
-    out
-}
-
-/// One `skill list` line: name, status, valid/invalid, readiness, description.
-fn list_line(entry: &Entry) -> String {
-    let host = RealHost;
-    let readiness = match &entry.skill {
-        Some(skill) => {
-            let missing = skill.requirements.missing(&host);
-            if missing.is_empty() {
-                "ready".to_string()
-            } else {
-                format!(
-                    "needs: {}",
-                    missing
-                        .iter()
-                        .map(|m| m.to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            }
-        }
-        None => "needs: unknown (invalid)".to_string(),
-    };
-    let description = entry
-        .skill
-        .as_ref()
-        .map(|s| s.description.as_str())
-        .unwrap_or("");
-    format!(
-        "{}  {}  {}  {}  {}\n",
-        entry.name,
-        entry.status.render(),
-        entry.valid_word(),
-        readiness,
-        cut(description, 60)
-    )
-}
-
-/// Cut `text` to at most `max` characters, appending `…` when cut.
-fn cut(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let cut: String = text.chars().take(max).collect();
-    format!("{cut}…")
-}
+/// `skill list` — the shared listing renderer's CLI form
+/// (`src/skills/listing.rs`).
+pub use crate::skills::listing::render_list;
 
 /// `skill info <name>` — the full readout, or `None` for an unknown name.
 pub fn render_info(scan: &Scan, name: &str) -> Option<String> {

@@ -146,17 +146,63 @@ fn catalog_drops_skills_past_the_budget_with_a_count() {
         .map(|i| entry(&format!("skill{i}"), &"x".repeat(120)))
         .collect();
     // A budget that fits only two C=60 lines plus the overflow line: the
-    // header (74 bytes) + 2 × 76-byte lines + the 21-byte overflow line.
-    let budget = 74 + 2 * 76 + 21;
+    // header (74 bytes) + 2 × 76-byte lines + the 26-byte overflow line.
+    let budget = 74 + 2 * 76 + 26;
     let block = render_block(&entries, budget);
     assert!(
-        block.contains("(+3 more not listed)"),
-        "the overflow line names the dropped count: {block}"
+        block.contains("(+3 more — list_skills)"),
+        "the overflow line names the dropped count and the tool: {block}"
     );
     assert!(block.contains("- skill0 — "), "{block}");
     assert!(block.contains("- skill1 — "), "{block}");
     assert!(!block.contains("- skill2 — "), "{block}");
     assert!(block.len() <= budget, "{block}");
+}
+
+#[test]
+fn catalog_lists_every_skill_when_a_larger_cap_fits() {
+    // The 03b reviewer's probe, at a budget that actually separates the two
+    // caps in this renderer: the block's byte length is not monotone in the
+    // description cap — a text exactly C chars long is not cut at all (no
+    // `…`) while one a char longer loses a char but gains the 3-byte `…` —
+    // so at budget 434 the four 61-char descriptions and the 300-char one
+    // all fit uncut/cut at C = 61 (433 bytes total), while at the floor
+    // C = 60 every one of the four is cut (a `…` per line) and the block is
+    // 436 bytes — over budget, so a skill is dropped. A binary search can
+    // land on the smaller cap and never probe the larger one; the
+    // descending scan must find it.
+    let entries: Vec<CatalogEntry> = (0..4)
+        .map(|i| entry(&format!("s{i}"), &"d".repeat(61)))
+        .chain(std::iter::once(entry("long", &"L".repeat(300))))
+        .collect();
+    let block = render_block(&entries, 434);
+    for name in ["s0", "s1", "s2", "s3", "long"] {
+        assert!(
+            block.contains(&format!("- {name} — ")),
+            "{name} must be listed: {block:?}"
+        );
+    }
+    assert!(
+        !block.contains("more"),
+        "no skill is dropped, so no overflow line: {block:?}"
+    );
+    assert!(
+        block.len() <= 434,
+        "the block is {} bytes, over the 434-byte budget: {block:?}",
+        block.len()
+    );
+}
+
+#[test]
+fn catalog_overflow_line_names_list_skills() {
+    let entries: Vec<CatalogEntry> = (0..3)
+        .map(|i| entry(&format!("skill{i}"), &"x".repeat(120)))
+        .collect();
+    let block = render_block(&entries, 74 + 76 + 26);
+    assert!(
+        block.contains("(+2 more — list_skills)"),
+        "the overflow line names the tool to run for the full list: {block}"
+    );
 }
 
 #[test]

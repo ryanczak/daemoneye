@@ -6,8 +6,48 @@
 
 use super::*;
 
+use crate::ai::types::SkillCall;
+
 /// The most resource lines listed; the rest become `(+N more)`.
 const RESOURCE_LIMIT: usize = 200;
+
+/// The `skills` group's `SkillCall` arm: `list_skills` for now. The
+/// refusals carry `activate_skill`'s wording, so the model sees one reason
+/// for the whole group.
+pub(super) async fn dispatch_skill_call<C>(
+    call: &SkillCall,
+    id: &str,
+    client: &mut C,
+    is_ghost: bool,
+    _sessions: &SessionStore,
+) -> anyhow::Result<ToolCallOutcome>
+where
+    C: super::client::ToolClient,
+{
+    let SkillCall::List {} = call;
+    let config = crate::config::current();
+    if !config.skills.enabled {
+        let text = "Error: skills are disabled ([skills] enabled = false in config.toml).";
+        return send_result(client, id, text).await;
+    }
+    if is_ghost {
+        let text = "Error: a Ghost Shell cannot list skills (only the skills its \
+                    runbook or agent names may be used, and none can be named yet).";
+        return send_result(client, id, text).await;
+    }
+    let skills_dir = crate::config::skills_dir();
+    let scan = crate::skills::store::scan(&skills_dir);
+    if scan.entries.is_empty() && scan.missing.is_empty() {
+        let text = format!(
+            "No skills are installed in {}. Install one with \
+             `daemoneye skill install <source>`, or ask the user to.",
+            skills_dir.display()
+        );
+        return send_result(client, id, &text).await;
+    }
+    let text = crate::ai::mask_sensitive(&crate::skills::listing::render_tool(&scan, &skills_dir));
+    send_result(client, id, &text).await
+}
 
 pub(super) async fn dispatch<C>(
     name: &str,

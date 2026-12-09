@@ -197,3 +197,168 @@ async fn activate_skill_by_frontmatter_name_records_the_directory_name() {
     assert!(second.contains("already active"), "{second}");
     assert!(!second.contains("<skill_content"), "{second}");
 }
+
+// list_skills (phase 07a) --------------------------------------------------
+
+/// Run one `list_skills` call through the same harness as `activate_skill`.
+async fn run_list(is_ghost: bool) -> String {
+    let sessions = SessionStore::new();
+    let mut out = Vec::new();
+    let mut reader = tokio::io::BufReader::new(Cursor::new(Vec::new()));
+    let mut client = StreamClient::new(&mut out, &mut reader);
+    let outcome = dispatch_skill_call(&SkillCall::List {}, "c1", &mut client, is_ghost, &sessions)
+        .await
+        .expect("dispatch returns Ok");
+    let ToolCallOutcome::Result(text) = outcome else {
+        panic!("expected a Result, got {outcome:?}");
+    };
+    text
+}
+
+/// A temp `HOME` with the three skills the main listing test needs:
+/// `tracked` (a lock entry with an `installed` origin and a hash matching
+/// its content), `untracked-ignored` (no lock entry, an `allowed-tools`
+/// field the readout ignores) and `notready` (a `bins` requirement no host
+/// satisfies).
+fn home_with_three_skills() -> (crate::TestHomeGuard, tempfile::TempDir) {
+    let (guard, dir) = crate::test_home();
+    let skills = crate::config::skills_dir();
+    let tracked = skills.join("tracked");
+    std::fs::create_dir_all(&tracked).expect("skill dir");
+    std::fs::write(
+        tracked.join("SKILL.md"),
+        "---\nname: tracked\ndescription: A tracked skill.\n---\n\nBody.\n",
+    )
+    .expect("SKILL.md");
+    let ((), _d) =
+        crate::skills::lock::lock_update(&skills, |file: &mut crate::skills::lock::LockFile| {
+            file.skills.insert(
+                "tracked".to_string(),
+                crate::skills::lock::LockEntry {
+                    source: None,
+                    commit: None,
+                    sha256: None,
+                    content_hash: crate::skills::store::content_hash(&tracked),
+                    installed_at: "2026-12-09T00:00:00Z".to_string(),
+                    origin: crate::skills::lock::Origin::Installed,
+                    audit_warnings: Vec::new(),
+                },
+            );
+            Ok::<(), crate::skills::lock::LockError>(())
+        })
+        .expect("seed lock");
+
+    let untracked = skills.join("untracked-ignored");
+    std::fs::create_dir_all(&untracked).expect("skill dir");
+    std::fs::write(
+        untracked.join("SKILL.md"),
+        "---\nname: untracked-ignored\ndescription: Has ignored fields.\nallowed-tools: Bash\n---\n\nBody.\n",
+    )
+    .expect("SKILL.md");
+
+    let notready = skills.join("notready");
+    std::fs::create_dir_all(&notready).expect("skill dir");
+    std::fs::write(
+        notready.join("SKILL.md"),
+        "---\nname: notready\ndescription: Needs a binary.\nmetadata:\n  openclaw:\n    requires:\n      bins: [definitely-not-on-path-xyz]\n---\n\nBody.\n",
+    )
+    .expect("SKILL.md");
+    (guard, dir)
+}
+
+#[tokio::test]
+async fn list_skills_lists_each_skill_with_status_origin_readiness_and_ignored_fields() {
+    let (_guard, _dir) = home_with_three_skills();
+    let text = run_list(false).await;
+    // `tracked`: lock status, validity, readiness and origin.
+    let line = text
+        .lines()
+        .find(|l| l.starts_with("tracked "))
+        .expect("a tracked line");
+    assert!(line.contains(" tracked "), "status: {line}");
+    assert!(line.contains(" valid "), "validity: {line}");
+    assert!(line.contains(" ready "), "readiness: {line}");
+    assert!(line.contains(" installed"), "origin: {line}");
+    assert!(
+        text.contains("description: A tracked skill."),
+        "description: {text}"
+    );
+    // `untracked-ignored`: no lock entry, and its ignored field.
+    let line = text
+        .lines()
+        .find(|l| l.starts_with("untracked-ignored "))
+        .expect("an untracked line");
+    assert!(line.contains(" untracked "), "status: {line}");
+    assert!(
+        text.contains("ignored: allowed-tools"),
+        "the ignored line: {text}"
+    );
+    // `notready`: its requirement is not met.
+    let line = text
+        .lines()
+        .find(|l| l.starts_with("notready "))
+        .expect("a notready line");
+    assert!(
+        line.contains("needs: bin: definitely-not-on-path-xyz"),
+        "readiness: {line}"
+    );
+}
+
+#[tokio::test]
+async fn list_skills_on_an_empty_store_says_none_installed() {
+    let (_guard, _dir) = crate::test_home();
+    let text = run_list(false).await;
+    assert!(text.contains("No skills are installed"), "{text}");
+    assert!(
+        text.contains(&crate::config::skills_dir().display().to_string()),
+        "the message names the directory: {text}"
+    );
+}
+
+#[tokio::test]
+async fn list_skills_lists_a_missing_skill() {
+    let (_guard, _dir) = crate::test_home();
+    let skills = crate::config::skills_dir();
+    let ((), _d) =
+        crate::skills::lock::lock_update(&skills, |file: &mut crate::skills::lock::LockFile| {
+            file.skills.insert(
+                "gone".to_string(),
+                crate::skills::lock::LockEntry {
+                    source: None,
+                    commit: None,
+                    sha256: None,
+                    content_hash: "sha256:x".to_string(),
+                    installed_at: "2026-12-09T00:00:00Z".to_string(),
+                    origin: crate::skills::lock::Origin::Installed,
+                    audit_warnings: Vec::new(),
+                },
+            );
+            Ok::<(), crate::skills::lock::LockError>(())
+        })
+        .expect("seed lock");
+    let text = run_list(false).await;
+    let line = text
+        .lines()
+        .find(|l| l.starts_with("gone "))
+        .expect("the missing row is listed");
+    assert!(line.contains("missing"), "{text}");
+    assert!(line.contains("invalid"), "{text}");
+}
+
+#[tokio::test]
+async fn list_skills_refuses_when_disabled() {
+    let (_guard, _dir) = crate::test_home();
+    let path = crate::config::etc_dir().join("config.toml");
+    std::fs::write(&path, "[skills]\nenabled = false\n").expect("write config.toml");
+    let text = run_list(false).await;
+    assert!(text.contains("enabled = false"), "{text}");
+    assert!(text.starts_with("Error:"), "{text}");
+}
+
+#[tokio::test]
+async fn list_skills_refuses_a_ghost() {
+    let (_guard, _dir, _skill) = home_with_skill();
+    let text = run_list(true).await;
+    assert!(text.starts_with("Error:"), "{text}");
+    assert!(!text.contains("description:"), "{text}");
+}

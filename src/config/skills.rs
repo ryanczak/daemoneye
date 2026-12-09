@@ -16,7 +16,7 @@ pub struct SkillsConfig {
     pub enabled: bool,
     /// The byte budget the `## Available Skills` block in the chat prompt
     /// must fit: descriptions are shortened first, then skills are dropped
-    /// with a `(+N more not listed)` line. Default: `"4KiB"`.
+    /// with a `(+N more — list_skills)` line. Default: `"4KiB"`.
     #[serde(default = "default_catalog_bytes")]
     pub catalog_bytes: ByteSize,
     /// The largest download `skill install` from an archive or `SKILL.md`

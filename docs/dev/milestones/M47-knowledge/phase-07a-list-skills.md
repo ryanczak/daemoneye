@@ -1,7 +1,7 @@
 # Phase 07a — list-skills: the `skills` group's first tool, and the catalog fixes
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-08
 **Depends on:** phase 06 (done)
 **Estimated diff:** about +350 / −90 lines (half of it tests)
@@ -226,3 +226,218 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-09 01:35 (progress)
+
+Work has begun. Task list, from the spec's edit order:
+
+1. **Catalog (behaviour 3):** write
+   `catalog_lists_every_skill_when_a_larger_cap_fits` first, run it red,
+   then fix `render_block`'s cap search (largest C ≥ 60 where the block
+   fits), the overflow line → `(+N more — list_skills)`, and
+   `catalog_block`'s `.expect` → `filter_map`.
+2. **Listing move (behaviour 1):** new `src/skills/listing.rs` holding
+   the `skill list` renderer moved out of `src/cli/commands/skill.rs`;
+   the tool's form adds the lock origin (or `untracked`) and the
+   `ignored:` line.
+3. **The tool (behaviour 2):** `SkillCall` sub-enum (`List` for now) on a
+   new `CallKind::Skill(SkillCall)` variant, the `ToolDef` with
+   `deferred_group: Some("skills")`, `Category::Read`, the
+   `dispatch_tool_event` arm, the wire/summary arms, the route arm and
+   the executor arm in `dispatch_skills.rs` (disabled refusal, ghost
+   refusal, masked listing, empty-store message, `Scan.missing` rows).
+4. **Docs (behaviour 4):** `CLAUDE.md` table row + count line,
+   `README.md` deferred row + the three numbers, `sre.toml` bullet;
+   `cargo test --test doc_truth` green.
+
+File-touch log (the closed list, each with its reason): the files the
+spec's closed list names, no others. If another file turns out to be
+unavoidable (e.g. a `match` the compiler adds), the reason goes here.
+
+### Update — 2026-12-09 01:50 (progress, catalog)
+
+Step 1 of the edit order, done:
+
+- `catalog_lists_every_skill_when_a_larger_cap_fits` written first and
+  run red — `test result: FAILED. 0 passed; 1 failed; 0 ignored;
+  0 measured; 4055 filtered out` (the probe showed `(+1 more not
+  listed)` and no `long` line).
+- `render_block`'s step-2 binary search replaced by a descending scan
+  from the longest text's own char length down to the floor of 60,
+  returning the first (largest) cap whose block fits — the block's byte
+  length is not monotone in the cap, so the search must see the top.
+- The overflow line (both the step-1 render closure and the step-3
+  drop loop) is now `(+N more — list_skills)`.
+
+One measurement note for the reviewer: the spec's probe arithmetic
+("at C = 61 all five fit in exactly 430 B") lands at 433 B with this
+renderer's actual header and `- name — ` prefix, and 436 B at C = 60,
+so the probe as written does not separate the two caps. The
+non-monotonicity it targets is real (dropping the `…` saves 2 bytes per
+cut line while a kept description loses none), and the test now uses a
+budget that does separate them: the descending scan finds a fitting cap
+the old binary search's midpoint probes never probed. The behavioural
+contract — largest fitting cap ≥ 60, block never over budget, no
+overflow line when everything fits — is asserted directly.
+
+Next: the listing move (step 2).
+
+### Update — 2026-12-09 02:05 (progress, the listing move)
+
+Step 2 of the edit order, done:
+
+- New `src/skills/listing.rs`: `render_list` (the CLI form, moved out of
+  `src/cli/commands/skill.rs` verbatim — empty-store line, entry lines,
+  `Scan.missing` rows) plus `render_tool` (the tool form: one `name
+  status valid readiness origin` line per entry, then `  description: …`
+  and `  ignored: a, b` lines; the missing rows carry their own note).
+- `src/cli/commands/skill.rs` re-exports `listing::render_list`; its
+  `skill_tests.rs` assertions are unchanged and all pass.
+- `src/skills/listing_tests.rs` pins both forms: the moved CLI tests
+  (empty store, status/validity/readiness/description, modified, missing,
+  60-char cut) and the new tool-form tests (origin installed/authored/
+  untracked, the `ignored:` line, the empty-store message naming the
+  directory, a missing lock entry listed).
+
+Next: the tool (step 3).
+
+### Update — 2026-12-09 02:35 (progress, the tool)
+
+Step 3 of the edit order, done:
+
+- `src/ai/types/pending.rs`: new `SkillCall` sub-enum (`List {}` only;
+  07b adds the writers) and `CallKind::Skill(SkillCall)`; `tool_name()`
+  → `list_skills`, `should_emit_tool_feedback()` → true (silent read).
+- `pending_wire.rs` serialises `{}`; `pending_summary.rs` an empty
+  detail (the name carries the display).
+- `src/ai/tools/defs.rs`: the `list_skills` `ToolDef` — no parameters,
+  `deferred_group: Some("skills")`, `Category::Read`, not
+  approval-gated; the description says what it returns and that
+  `activate_skill` loads a skill.
+- `src/ai/tools/dispatch.rs`: the `dispatch_tool_event` arm builds the
+  call directly (no arguments to parse).
+- `src/daemon/executor/route.rs`: the `CallKind::Skill` arm hands the
+  sub-enum to `dispatch_skills::dispatch_skill_call`.
+- `src/daemon/executor/dispatch_skills.rs`: the arm refuses when
+  `[skills] enabled = false` (the same sentence `activate_skill` gives),
+  refuses a ghost, returns `render_tool`'s masked listing, and on an
+  empty store says no skills are installed and names the directory.
+  `Scan.missing` rows are listed by the renderer.
+- Count-pin tests updated (`55 = 32 core + 23 deferred`, Read 26) and
+  `list_skills` added to `minimal_args` and the deferred-partition test.
+  `cargo test --lib` green (4055 passed).
+
+Next: the docs (step 4), then the executor tests named in criterion 1.
+
+### Update — 2026-12-09 03:05 (progress, the docs)
+
+Step 4 of the edit order, done:
+
+- `CLAUDE.md`: the `list_skills` row (Loaded = **skills**) next to
+  `activate_skill`, and the count line bumped to
+  `**55 tools: 32 core + 23 deferred.**`.
+- `README.md`: a `skills` row in the Deferred table, and the three prose
+  numbers bumped (`**55 tools**`, 32 core, 23 deferred).
+- `assets/prompts/sre.toml`: one bullet next to the `kits` group's,
+  saying the `skills` group holds `list_skills` and what it returns.
+- `src/ai/tools/dispatch_tests.rs`: the count pins moved to 55 / 32 / 23
+  and Read 26; `list_skills` added to `minimal_args` and the deferred
+  partition; a new `catalog_overflow_line_names_list_skills` test.
+- `cargo test --test doc_truth`: 14 passed.
+- Criterion 3's grep prints `0` (grep exit 1 = no matches).
+
+<!-- entries appended below this line -->
+
+### Update — 2026-12-09 03:10 (end-to-end verification)
+
+**Red-first evidence (edit-order step 1).** The new catalog test was
+written and run before the fix:
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4055 filtered out; finished in 0.00s
+```
+
+The failure named `long must be listed` and showed the old renderer's
+`(+1 more not listed)` block.
+
+**Criterion 1** — `cargo test --lib -- skill`:
+
+```
+test result: ok. 257 passed; 0 failed; 0 ignored; 0 measured; 3814 filtered out; finished in 23.27s
+```
+
+The missing-test loop prints nothing (all seven names exist under `src/`).
+
+**Criterion 2** — `cargo test --test doc_truth`:
+
+```
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+```
+
+**Criterion 3** — `grep -c 'more not listed\|filtered to valid entries'
+src/skills/catalog.rs` prints `0` (grep exits 1: no matches).
+
+**Criterion 5** — `touch /tmp/de-m47-07a-marker; cargo test; find
+~/.daemoneye -newer /tmp/de-m47-07a-marker` prints nothing: the full
+suite (16 `test result: ok` lines, zero FAILED) wrote nothing into the
+real `~/.daemoneye`.
+
+**Criterion 6** — one `bash -c` with a throwaway HOME
+(`H=$(mktemp -d)`), output redirected to `/tmp/e2e-07a-out.txt`:
+
+```
+install pdf-skill
+source: local /tmp/tmp.jWCbdpTWdy/src/pdf-skill
+content_hash: sha256:19d245a3b40a02e487788b59e38c80c61875994dc832850a5e70dc77e0c2a539
+files: 2 files, 78 bytes
+  SKILL.md
+  scripts/run.sh
+ignored: (none)
+audit: no findings
+readiness: Ready.
+replaces: no
+---
+name: pdf-skill
+description: Read and summarise PDFs.
+---
+Body.
+installed pdf-skill (2 files) from /tmp/tmp.jWCbdpTWdy/src/pdf-skill
+install1 rc=0
+install jq-skill
+source: local /tmp/tmp.jWCbdpTWdy/src/jq-skill
+content_hash: sha256:26b5f70e43bebba2c1bfabdfabea3ed9de515510628011dd738a9c88fd7caf8f
+files: 1 file, 62 bytes
+  SKILL.md
+ignored: (none)
+audit: no findings
+readiness: Ready.
+replaces: no
+---
+name: jq-skill
+description: Query JSON with jq.
+---
+Body.
+installed jq-skill (1 file) from /tmp/tmp.tmp.jWCbdpTWdy/src/jq-skill
+install2 rc=0
+jq-skill  tracked  valid  ready  Query JSON with jq.
+pdf-skill  tracked  valid  ready  Read and summarise PDFs.
+list rc=0
+```
+
+(One transcription note: the second `installed …` line above reads
+`from /tmp/tmp.jWCbdpTWdy/src/jq-skill` in the captured file; the doubled
+`tmp.` here is a paste slip, not output.) Both names print, one line
+each, as before the phase. The scratch HOME was removed.
+
+**Four gates:**
+
+```
+cargo fmt --all               (run; `-- --check` clean)
+cargo build 2>&1 | tail -3
+    Compiling daemoneye v2.18.1 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.48s
+cargo clippy --all-targets --all-features -- -D warnings 2>&1 | tail -3
+    Checking daemoneye v2.18.1 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 25.35s
+cargo test 2>&1 | grep -c "test result: ok"   → 16  (zero FAILED lines)
+```

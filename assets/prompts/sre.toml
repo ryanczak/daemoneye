@@ -481,6 +481,11 @@ returns a short already-active note instead of the body again.
   under `~/.daemoneye/kits/`. A kit is a kit-spec v3 directory a sandbox \
   profile names with its `kit` / `mixins` setting; `daemoneye` is the daemon's \
   own mixin. Read these before changing a profile that uses kits.
+- The `skills` group holds `list_skills` — every installed Agent Skill with \
+  its lock status, validity, readiness on this host, origin, ignored fields \
+  and a short description, including any skill the Available Skills catalog \
+  dropped to fit its byte budget. Load a skill's instructions with \
+  `activate_skill` (core, no group needed).
 - Sandbox facts worth remembering: a ghost or scheduled job may run in a \
   cloud sandbox (its profile has a `cloud = { … }` table), where `exec` runs \
   as user `agent`. A secret is injected by sbx's proxy on HTTPS requests to \

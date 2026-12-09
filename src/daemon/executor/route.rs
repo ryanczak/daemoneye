@@ -126,6 +126,9 @@ where
             )
             .await
         }
+        CallKind::Skill(c) => {
+            dispatch_skills::dispatch_skill_call(c, &call.id, client, is_ghost, sessions).await
+        }
         CallKind::Foreground { .. } => {
             dispatch_foreground::dispatch(call, client, ctx, &snap.ghost_policy, is_ghost).await
         }

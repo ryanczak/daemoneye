@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use super::wire::ToolCall;
 use super::{
     ArtifactCall, CallKind, ConfigCall, FileCall, MemoryCall, PendingCall, RunLogCall,
-    ScheduleCall, ShellCall,
+    ScheduleCall, ShellCall, SkillCall,
 };
 
 /// Serialize a tool-call argument object, omitting entries whose value is
@@ -73,6 +73,7 @@ impl PendingCall {
                 Some(arguments) => json!({ "name": name, "arguments": arguments }),
                 None => json!({ "name": name }),
             },
+            CallKind::Skill(SkillCall::List {}) => json!({}),
             CallKind::Config(ConfigCall::FindConfigKeys { query }) => json!({ "query": query }),
             CallKind::Config(ConfigCall::RestartDaemon { cancel_running }) => {
                 json!({ "cancel_running": cancel_running })

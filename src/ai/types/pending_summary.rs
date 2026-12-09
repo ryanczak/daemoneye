@@ -81,6 +81,7 @@ impl PendingCall {
                 }
                 None => name.clone(),
             },
+            CallKind::Skill(_) => String::new(),
             CallKind::RunLog(RunLogCall::RunLogTail { run_id, limit, .. }) => match limit {
                 Some(n) => format!("tail {run_id} limit={n}"),
                 None => format!("tail {run_id} (default limit)"),
