@@ -394,3 +394,121 @@ File-touch log (the closed list, each with its reason):
 - This phase doc and the milestone README's row — bookkeeping only.
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-08 16:40 (progress)
+
+Implementation complete, committed as one commit:
+
+- `src/skills/audit.rs` + `src/skills/audit_tests.rs` — `audit_dir`,
+  `Finding` (level, rule, file, first line, count, message), the six
+  dangerous rules and the eight warning rules, one finding per
+  (file, rule), sorted dangerous-first. The 15 named tests exist and
+  pass.
+- The pipeline: `prepare_source` runs the audit after validation
+  (`run_audit`); any dangerous finding refuses with
+  `<file>:<line>: <message>` lines, including under `update --force`.
+  Warnings land in `Plan.audit`, render as the `audit:` block (shared by
+  the update plan), and are recorded in the lock's `audit_warnings`.
+- `skill check`: `render_check` audits every installed skill's
+  directory; dangerous → `error`, warning → `warning`, on
+  `<skill>/<file>`; `check_exit_code` returns 1 on a dangerous finding.
+  The catalog and `activate_skill` do not run the audit.
+
+Mutation checks both went red as required and were reverted (verified
+with `git diff` and a green re-run).
+
+Gates: fmt, build, clippy `-D warnings`, full `cargo test` all pass
+(4042 lib tests + integration suites green).
+
+**One external divergence, criterion 5's claude-api expectation.** The
+spec expects `skill install $Z --name claude-api --yes` to exit 0
+because its "`curl | sh`" prose is not dangerous. That holds — the audit
+does not flag it — but the install still exits 1 **before the audit**:
+claude-api's real frontmatter `description` is 1068 characters, and the
+1024-character standard cap has been an install-strictness `Error` since
+phase 01 (`src/skills/validate.rs:check_description_len`). The refusal
+text is `the skill is not valid at install strictness: … description is
+1068 characters; the standard allows 1024` — a validation refusal, not
+an audit refusal. I verified the audit behaviour the criterion actually
+targets by installing a copy of the same skill with only the
+description shortened (nothing else changed): it installs with
+`audit: 20 warning(s)` and no dangerous finding, and the prose file
+`shared/managed-agents-onboarding-from-url.md` (the real `curl | sh`
+sentence) is not flagged. This is the spec's sketch of the live tree
+diverging from the real repo content, not an audit bug. Recording it
+here for the reviewer; no code change made.
+
+<!-- entries appended below this line -->
+
+### Update — 2026-12-08 (end-to-end verification)
+
+Criterion 5, run once from one `bash -c` with fresh scratch HOMEs made
+by `mktemp -d`, never removed. Each command's output was redirected to
+a file; the tails below are those files. Note the plan prints the whole
+skill body, so only the audit lines and each `$?` are quoted.
+
+```
+Z=https://github.com/anthropics/skills/archive/refs/heads/main.zip
+
+--- pdf install (pdf.log, tail) ---
+audit: no findings
+pdf-exit=0
+
+--- claude-api install (claude-api.log, whole file) ---
+the skill is not valid at install strictness:
+claude-api/SKILL.md: error: description: description is 1068 characters; the standard allows 1024
+claude-exit=1
+
+--- claude-api install with only the description shortened
+    (claude-api-short.log, tail; the proof the prose is not an audit
+    finding: the same 117-file tree, its `curl | sh` prose untouched,
+    installs with warnings only) ---
+audit: 20 warning(s)
+installed claude-api (117 files) from /tmp/de-e2e/claude-api-short
+exit=0
+
+--- web-artifacts-builder install (web-artifacts.log, whole file) ---
+the skill is refused: the audit found 1 dangerous finding:
+scripts/shadcn-components.tar.gz: the skill ships an archive (.tar.gz)
+web-exit=1
+
+--- skill check (check.log, whole file) ---
+no problems found
+check-exit=0
+
+--- ls -A $H/.daemoneye/var/skills-quarantine (quarantine.log) ---
+(empty; the marker line only: quarantine-done)
+```
+
+Mutation checks (criterion 7), each applied with `patch`, run, then
+reverted and confirmed reverted with `git diff`:
+
+```
+M1 — skip the dangerous refusal in prepare_source:
+cargo test --lib -- a_dangerous_finding_refuses_the_install
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4052 filtered out
+after the revert:
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4052 filtered out
+
+M2 — check archives by name only, no magic numbers:
+cargo test --lib -- audit_flags_an_archive_by_name_and_by_magic
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4052 filtered out
+  (left: 1, right: 3 — the fixture's blob.bin and second.bin hold
+   archives under non-archive names; the name check alone cannot see them)
+after the revert:
+  test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 4051 filtered out
+```
+
+Other criteria:
+
+- 1: the name loop prints nothing; every must-match and must-not-match
+  example of behaviours 2 and 3 is in a test.
+- 2: `git diff --stat HEAD -- Cargo.toml Cargo.lock tests/*allowlist*`
+  prints nothing.
+- 3: `find ~/.daemoneye -newer <marker>` after a full `cargo test`
+  prints nothing.
+- 4: the /tmp delta across `cargo test --lib -- skill` is `0`.
+- 6: the four gates pass; `pgrep -af '^/home/matt/src/daemoneye/target'`
+  prints nothing.
+
+<!-- entries appended below this line -->
