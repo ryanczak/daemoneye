@@ -66,7 +66,7 @@ new capabilities or enhance existing capabilities."
 | 04b | install-git ([phase-04b-install-git.md](phase-04b-install-git.md)) — the git source (shallow clone, hooks off, pinned commit, subpath), `daemoneye skill update` | done |
 | 05a | install-archive ([phase-05a-install-archive.md](phase-05a-install-archive.md)) — hardened zip / tar.gz extraction, the local archive file source, the lock's `sha256`; the `zip`, `tar`, `flate2` dependencies | done |
 | 05b | install-url ([phase-05b-install-url.md](phase-05b-install-url.md)) — archive and `SKILL.md` URLs: the `https`-only download, `[skills] max_download_bytes`, update from a URL | done |
-| 06 | audit ([phase-06-audit.md](phase-06-audit.md)) — the rules, `dangerous` refuses, findings in the plan and in `skill check` | review      |
+| 06 | audit ([phase-06-audit.md](phase-06-audit.md)) — the rules, `dangerous` refuses, findings in the plan and in `skill check` | in-progress      |
 | 07 | skills-tools — the `skills` group: `list_skills`, `install_skill`, `update_skill`, `remove_skill`, always-asked panel | todo |
 | 08 | write-skill — agent authoring | todo |
 | 09 | chat-slash — `/skills`, `/skill <name> [args]` | todo |

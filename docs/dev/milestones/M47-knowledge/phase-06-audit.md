@@ -1,7 +1,7 @@
 # Phase 06 — audit: the static install audit
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** review
+**Status:** in-progress (bounced: bug-06-1)
 **Drafted:** 2026-12-08
 **Depends on:** phase 05b (done)
 **Estimated diff:** about +800 / −60 lines (more than half of it tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-08 — drafted (todo).
+- 2026-12-08 — review: bounced to in-progress, bug-06-1 (rule 2f misses wrapped URLs; `sudo -E`; `rm -f` over-match).
 
 ## Goal
 
@@ -285,6 +286,19 @@ any other file.
    - Check archives by name only, with no magic numbers:
      `audit_flags_an_archive_by_name_and_by_magic` goes red. Its
      fixture must include an archive under a non-archive name.
+8. **bug-06-1** (`bugs/bug-06-1.md`): the three rule defects are fixed
+   in `src/skills/audit.rs`, tests in `src/skills/audit_tests.rs` only.
+   - This loop prints nothing:
+     `for t in audit_flags_a_prerequisite_url_wrapped_in_markdown_or_quotes audit_flags_a_fetch_piped_through_sudo_with_options audit_does_not_flag_rm_with_only_one_of_r_or_f; do grep -qE "fn $t\\b" src/skills/audit_tests.rs || echo "missing: $t"; done`
+   - Each new test asserts what the bug's Definition of done lists for
+     it (per line for 2f, `count == Some(4)` for the four `rm` forms).
+   - `cargo test --lib -- skills::audit` passes, and the four gates
+     pass. Paste the `test result:` lines.
+   - Mutation: restore the `https?://\S+` URL take in
+     `prerequisite_download` (no trailing-punctuation trim) and paste
+     the red `test result:` line of
+     `audit_flags_a_prerequisite_url_wrapped_in_markdown_or_quotes`;
+     revert and confirm with `git diff`.
 
 ## Test plan
 
@@ -312,9 +326,12 @@ any other file.
 1. **Break down** — read the scoping hints and the files named in
    Architecture references. Record a task list in the Update Log.
 2. **Implement** — Required behaviours 1–5 in the edit order above.
+   On the bounce: fix bug-06-1 (`bugs/bug-06-1.md`) only — behaviours
+   1–5 are done; touch `src/skills/audit.rs` and
+   `src/skills/audit_tests.rs` and nothing else.
 3. **Definition of done** — the four gates pass, and acceptance
-   criteria 1–6 hold.
-4. **Evidence** — criterion 7: paste the outputs and the mutation
+   criteria 1–6 and 8 hold.
+4. **Evidence** — criterion 7 (on the bounce: criterion 8): paste the outputs and the mutation
    checks into the Update Log, then set Status to `review` here and in
    the milestone README.
 
@@ -644,3 +661,21 @@ kill: (-2537809): No such process
 **Commit:** fb78f3a6911f7de7a8f1010979b91a16db380ace
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-08 (bounced: bug-06-1)
+
+Reviewer re-run: `cargo fmt --all -- --check`, `cargo build` and
+`cargo clippy --all-targets --all-features -- -D warnings` clean;
+`cargo test` lib `4042 passed; 0 failed; 10 ignored`, every
+integration suite `ok`. Criteria 1–6 hold (real-HOME `find` empty,
+/tmp delta 0, `pgrep` empty); both mutation checks went red at review
+(`0 passed; 1 failed` each) and were reverted. The network run matched
+(pdf 0 with `audit: no findings`; web-artifacts-builder 1 naming
+`shadcn-components.tar.gz`; check 0; quarantine empty); claude-api's
+exit 1 is phase 01's description cap, accepted, and the
+shortened-description tree installs with `audit: 20 warning(s)`.
+
+Bounced for three rule defects (bug-06-1): rule 2f misses an installer
+or password-archive URL inside a Markdown link, backticks, quotes or
+before a period; rules 2a/2b miss `sudo -E bash`; rule 3c warns on
+`rm -f` and `rm -r` alone. Criterion 8 holds the fix.
