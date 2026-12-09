@@ -68,7 +68,7 @@ fn snapshot(sessions: &SessionStore, sid: &str) -> (usize, Vec<String>) {
 
 fn refusal(name: &str, sessions: &SessionStore, sid: &str) {
     let before = snapshot(sessions, sid);
-    let outcome = resolve_ask_skill(&invocation(name, ""), "/skill {name}", Some(sid), sessions);
+    let outcome = resolve_ask_skill(&invocation(name, ""), Some(sid), sessions);
     let AskSkillOutcome::Refusal(reason) = outcome else {
         panic!("expected a refusal for {name}");
     };
@@ -91,12 +91,7 @@ fn ask_with_skill_refuses_a_model_only_skill() {
 fn ask_with_skill_refuses_an_unknown_name() {
     let (_guard, _home) = home_with_skills();
     let sessions = store_with("s1");
-    let outcome = resolve_ask_skill(
-        &invocation("nosuch", ""),
-        "/skill nosuch",
-        Some("s1"),
-        &sessions,
-    );
+    let outcome = resolve_ask_skill(&invocation("nosuch", ""), Some("s1"), &sessions);
     let AskSkillOutcome::Refusal(reason) = outcome else {
         panic!("expected a refusal");
     };
@@ -111,12 +106,7 @@ fn ask_with_skill_refuses_an_unknown_name() {
 fn ask_with_skill_refuses_an_invalid_skill() {
     let (_guard, _home) = home_with_skills();
     let sessions = store_with("s1");
-    let outcome = resolve_ask_skill(
-        &invocation("broken", ""),
-        "/skill broken",
-        Some("s1"),
-        &sessions,
-    );
+    let outcome = resolve_ask_skill(&invocation("broken", ""), Some("s1"), &sessions);
     let AskSkillOutcome::Refusal(reason) = outcome else {
         panic!("expected a refusal");
     };
@@ -131,12 +121,7 @@ fn ask_with_skill_refuses_when_disabled() {
     let path = crate::config::etc_dir().join("config.toml");
     std::fs::write(&path, "[skills]\nenabled = false\n").expect("write config.toml");
     let sessions = store_with("s1");
-    let outcome = resolve_ask_skill(
-        &invocation("probe", ""),
-        "/skill probe",
-        Some("s1"),
-        &sessions,
-    );
+    let outcome = resolve_ask_skill(&invocation("probe", ""), Some("s1"), &sessions);
     let AskSkillOutcome::Refusal(reason) = outcome else {
         panic!("expected a refusal");
     };
@@ -158,12 +143,7 @@ fn ask_with_skill_refuses_a_ghost_session() {
             ),
         );
     });
-    let outcome = resolve_ask_skill(
-        &invocation("probe", ""),
-        "/skill probe",
-        Some("g1"),
-        &sessions,
-    );
+    let outcome = resolve_ask_skill(&invocation("probe", ""), Some("g1"), &sessions);
     let AskSkillOutcome::Refusal(reason) = outcome else {
         panic!("expected a refusal");
     };
@@ -174,12 +154,7 @@ fn ask_with_skill_refuses_a_ghost_session() {
 fn ask_with_skill_injects_the_activation_text() {
     let (_guard, _home) = home_with_skills();
     let sessions = store_with("s1");
-    let outcome = resolve_ask_skill(
-        &invocation("probe", "hello"),
-        "/skill probe hello",
-        Some("s1"),
-        &sessions,
-    );
+    let outcome = resolve_ask_skill(&invocation("probe", "hello"), Some("s1"), &sessions);
     let AskSkillOutcome::Injected(text) = outcome else {
         panic!("expected the activation text");
     };
@@ -192,12 +167,7 @@ fn ask_with_skill_injects_the_activation_text() {
 fn ask_with_skill_runs_a_user_only_skill() {
     let (_guard, _home) = home_with_skills();
     let sessions = store_with("s1");
-    let outcome = resolve_ask_skill(
-        &invocation("manual", ""),
-        "/skill manual",
-        Some("s1"),
-        &sessions,
-    );
+    let outcome = resolve_ask_skill(&invocation("manual", ""), Some("s1"), &sessions);
     let AskSkillOutcome::Injected(text) = outcome else {
         panic!("disable-model-invocation is not a refusal on the user path");
     };
@@ -213,12 +183,7 @@ fn ask_with_skill_records_the_active_skill() {
     let (_guard, _home) = home_with_skills();
     let sessions = store_with("s1");
     let before = snapshot(&sessions, "s1");
-    let outcome = resolve_ask_skill(
-        &invocation("probe", ""),
-        "/skill probe",
-        Some("s1"),
-        &sessions,
-    );
+    let outcome = resolve_ask_skill(&invocation("probe", ""), Some("s1"), &sessions);
     assert!(matches!(outcome, AskSkillOutcome::Injected(_)));
     let (_, skills) = snapshot(&sessions, "s1");
     assert_eq!(
@@ -234,19 +199,9 @@ fn ask_with_skill_records_the_active_skill() {
 fn a_skill_already_active_is_injected_again() {
     let (_guard, _home) = home_with_skills();
     let sessions = store_with("s1");
-    let first = resolve_ask_skill(
-        &invocation("probe", ""),
-        "/skill probe",
-        Some("s1"),
-        &sessions,
-    );
+    let first = resolve_ask_skill(&invocation("probe", ""), Some("s1"), &sessions);
     assert!(matches!(first, AskSkillOutcome::Injected(_)));
-    let second = resolve_ask_skill(
-        &invocation("probe", "more"),
-        "/skill probe more",
-        Some("s1"),
-        &sessions,
-    );
+    let second = resolve_ask_skill(&invocation("probe", "more"), Some("s1"), &sessions);
     let AskSkillOutcome::Injected(text) = second else {
         panic!("the user asked; the turn runs again");
     };

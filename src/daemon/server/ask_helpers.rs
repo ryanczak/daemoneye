@@ -663,7 +663,6 @@ mod off_runtime_tests {
         let sessions = SessionStore::new();
         let config = Config::default();
         let req = AskRequest {
-            query: "what changed".to_string(),
             effective_query: "what changed".to_string(),
             session_id: Some("off-runtime".to_string()),
             prompt_override: None,

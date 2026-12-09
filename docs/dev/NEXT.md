@@ -14,18 +14,16 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M47 phase 09, chat-slash
-([`phase-09-chat-slash.md`](milestones/M47-knowledge/phase-09-chat-slash.md)),
-drafted 2026-12-08: `/skills` lists the installed skills in the chat,
-and `/skill <name> [args]` sends a turn carrying the skill's activation
-text, through an optional `skill` field on `Request::Ask`.
-Bounced 2026-12-09 on
-[bug-09-1](milestones/M47-knowledge/bugs/bug-09-1.md): the client's
-`/skill` turn bypasses the chat loop's per-turn handling (no echo, no
-status-bar turn, typeahead dropped).
-Next: `/rexymcp:dispatch 09`.
+**Active phase:** none drafted — M47 phase 10 (ghost-skills) is next.
 
 M47 history:
+- 09 chat-slash — done 2026-12-09 (escalated: review bounce
+  [bug-09-1](milestones/M47-knowledge/bugs/bug-09-1.md) — the `/skill`
+  turn bypassed the chat loop's echo, status bar and typeahead — then
+  architect takeover). `/skills` lists the installed skills in the
+  client; `/skill <name> [args]` is a model turn carrying an optional
+  `skill` field on `Request::Ask`, which the daemon resolves into the
+  skill's activation text.
 - 08 write-skill — done 2026-12-08 (escalated: review bounce
   [bug-08-1](milestones/M47-knowledge/bugs/bug-08-1.md) — a failed
   commit deleted the edited file, a symlinked `skills/<name>` was

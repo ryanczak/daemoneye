@@ -289,8 +289,7 @@ where
             ..
         } => {
             let req = ask::AskRequest {
-                effective_query: query.clone(),
-                query,
+                effective_query: query,
                 session_id,
                 prompt_override: prompt,
                 chat_width,

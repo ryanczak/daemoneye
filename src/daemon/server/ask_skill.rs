@@ -16,11 +16,10 @@ pub(super) enum AskSkillOutcome {
     Injected(String),
 }
 
-/// Resolve one `/skill` invocation. `query` is the line as typed; the
-/// session id may be `None` (a one-shot ask).
+/// Resolve one `/skill` invocation. The session id may be `None` (a
+/// one-shot ask).
 pub(super) fn resolve_ask_skill(
     invocation: &crate::ipc::SkillInvocation,
-    _query: &str,
     session_id: Option<&str>,
     sessions: &SessionStore,
 ) -> AskSkillOutcome {

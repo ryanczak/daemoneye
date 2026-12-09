@@ -70,7 +70,7 @@ new capabilities or enhance existing capabilities."
 | 07a | list-skills ([phase-07a-list-skills.md](phase-07a-list-skills.md)) — the `skills` group, `list_skills`, the catalog overflow line and cap search | done |
 | 07b | skills-writers ([phase-07b-skills-writers.md](phase-07b-skills-writers.md)) — `install_skill`, `update_skill`, `remove_skill`, the always-asked panel | done |
 | 08 | write-skill ([phase-08-write-skill.md](phase-08-write-skill.md)) — agent authoring: `write_skill`, the `authored` lock entry | done (escalated: review bounce [bug-08-1](bugs/bug-08-1.md), then takeover) |
-| 09 | chat-slash ([phase-09-chat-slash.md](phase-09-chat-slash.md)) — `/skills`, `/skill <name> [args]` | in-progress |
+| 09 | chat-slash ([phase-09-chat-slash.md](phase-09-chat-slash.md)) — `/skills`, `/skill <name> [args]` | done (escalated: review bounce [bug-09-1](bugs/bug-09-1.md), then takeover) |
 | 10 | ghost-skills — runbook/agent `skills`, workspace check, spawn narrowing, sandbox staging | todo |
 | 11 | index-doctor — `kind = "skill"` in the artifact corpus, the doctor row | todo |
 | 12 | skills-docs — architecture §, CLAUDE.md, README, `sre.toml` | todo |

@@ -1,7 +1,7 @@
 # Phase 09 — chat-slash: `/skills` and `/skill <name> [args]`
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress (bounced on [bug-09-1](bugs/bug-09-1.md))
+**Status:** done
 **Drafted:** 2026-12-08
 **Depends on:** phase 08 (done)
 **Estimated diff:** about +450 / −20 lines (about half of it tests)
@@ -11,6 +11,7 @@
 
 - 2026-12-08 — drafted (todo).
 - 2026-12-09 — review; bounced on bug-09-1 (in-progress).
+- 2026-12-09 — bug-09-1 fixed by architect takeover → done.
 
 ## Goal
 
@@ -587,3 +588,52 @@ Nits (not blocking):
   the closed list without a logged reason (forced by the new field).
 - The evidence block pastes per-test `ok` lines and elided `test
   result:` lines rather than the verbatim lines.
+
+### Update — 2026-12-09 (takeover: bug-09-1)
+
+Architect takeover of the bounce. The fix is in the client only.
+
+- **The fix:** `/skill` is now a model turn, not a slash command. The
+  chat loop decides it in `skill_dispatch` (`chat_loop.rs`), before
+  `handle_slash`. A `/skill` line becomes
+  `QueryDispatch::SendSkill(SkillInvocation)`, and the loop takes the
+  same path as typed text, with `skill` set on `QueryArgs`:
+  `echo_user_turn`, `sb.turn`, `begin_turn` / `end_turn`,
+  `settle_typeahead`. A bare `/skill` becomes `QueryDispatch::Note`
+  with the usage line, and nothing is sent.
+- **Removed:** `cmd_skill`, the `"/skill"` arm in `handle_slash`, and
+  the `stdin` / `status` / `chat_width` fields the executor had added
+  to `SlashCtx`, together with their parameters on
+  `dispatch_local_or_slash`.
+- **Moved:** `slash_skills.rs` keeps `parse_skill_command` and
+  `SKILL_USAGE`, and adds `skill_line`. `slash.rs` re-exports
+  `skill_line` and `SKILL_USAGE`.
+- **Nits:**
+  - `resolve_ask_skill` lost its unused `_query` parameter. The
+    `AskRequest.query` field it fed was then unread, so it is gone
+    too; `effective_query` is the turn's user message.
+  - Declined: recording `active_skills` before the turn-limit check.
+    A session at its turn limit takes no further turn. A compaction
+    at the turn's start names the skill in its summary, and the
+    skill's text is in this turn's user message anyway.
+  - Declined: the unknown/invalid refusal tests checking the session.
+    The model-only refusal test pins that every refusal returns before
+    the session is touched.
+  - `src/ipc_tests.rs` and `tests/integration.rs` were outside the
+    closed list. The new `Ask` field forced both.
+- **Criterion 6 / the bug's Definition of done:**
+  - `grep -n ask_with_session_ratatui src/cli/commands/slash_skills.rs src/cli/commands/slash.rs`
+    prints nothing.
+  - `chat_dispatch_sends_a_skill_turn_as_a_model_turn` passes. With
+    `skill_dispatch` mutated to never match, it gives
+    `test result: FAILED. 0 passed; 1 failed`. The test pins the
+    decision, not its call site in `dispatch_local_or_slash`; the live
+    check in phase 13 covers that wiring.
+- **Gates:**
+  - fmt is clean, and clippy `--all-targets --all-features -D warnings`
+    is clean.
+  - `cargo test`: lib `4135 passed; 0 failed; 10 ignored`, and every
+    integration binary passes, hygiene and layering included.
+  - `find ~/.daemoneye -newer /tmp/de-m47-09-marker` prints nothing.
+
+**Verdict:** done, escalated (a review bounce, then an architect takeover).

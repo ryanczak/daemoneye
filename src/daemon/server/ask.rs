@@ -22,8 +22,6 @@ use skill::{AskSkillOutcome, resolve_ask_skill};
 
 #[derive(Clone)]
 pub(super) struct AskRequest {
-    /// The line as typed, for logging and error text.
-    pub query: String,
     /// The user message this turn runs with: the typed query, or (for a
     /// `/skill` invocation) the activation text the resolver injected.
     pub effective_query: String,
@@ -49,9 +47,9 @@ fn is_over_turn_limit(is_ghost: bool, this_turn_count: usize, config: &Config) -
 /// Resolve `req.skill`, when the request carries one: `Some` outcome means
 /// the caller handles the refusal or takes the injected query.
 fn resolve_skill_outcome(req: &AskRequest, sessions: &SessionStore) -> Option<AskSkillOutcome> {
-    req.skill.as_ref().map(|invocation| {
-        resolve_ask_skill(invocation, &req.query, req.session_id.as_deref(), sessions)
-    })
+    req.skill
+        .as_ref()
+        .map(|invocation| resolve_ask_skill(invocation, req.session_id.as_deref(), sessions))
 }
 
 pub(super) async fn handle_ask<W, R>(

@@ -1,8 +1,8 @@
 //! The `/skills` slash command: a pure render over a scan of the skills
-//! directory, plus the `/skill <name> [args]` handler that sends a turn
-//! with a `SkillInvocation`.
-
-use super::{SlashCtx, note};
+//! directory, plus the parse of a `/skill <name> [args]` line. `/skill` is
+//! a model turn, not a slash command: the chat loop decides it before the
+//! slash dispatcher (`skill_line`), so it runs through the same echo,
+//! status-bar and typeahead path as typed text.
 use crate::cli::render_ratatui::RatatuiRendererStdout;
 
 /// The description width a `/skills` row shows before eliding it.
@@ -99,7 +99,7 @@ fn cut(text: &str, max: usize) -> String {
 
 /// `/skill <name> [args]`: split the rest of the line into the name and the
 /// argument string. `None` when no name was typed (the caller prints usage).
-pub(super) fn parse_skill_command(rest: &str) -> Option<(String, String)> {
+pub(in crate::cli::commands) fn parse_skill_command(rest: &str) -> Option<(String, String)> {
     let rest = rest.trim();
     let (name, args) = match rest.split_once(char::is_whitespace) {
         Some((n, a)) => (n, a.trim()),
@@ -112,9 +112,25 @@ pub(super) fn parse_skill_command(rest: &str) -> Option<(String, String)> {
 }
 
 /// The usage line `/skill` with no name prints.
-pub(super) const SKILL_USAGE: &str = "usage: /skill <name> [args]  (see /skills)";
+pub(in crate::cli::commands) const SKILL_USAGE: &str = "usage: /skill <name> [args]  (see /skills)";
 
-// ── /skills and /skill ───────────────────────────────────────────────────────
+/// Whether `query` is a `/skill` line: `None` when it is not, `Some(None)`
+/// when no name was typed (print [`SKILL_USAGE`]), otherwise the invocation.
+pub(in crate::cli::commands) fn skill_line(
+    query: &str,
+) -> Option<Option<crate::ipc::SkillInvocation>> {
+    let rest = match query.split_once(char::is_whitespace) {
+        Some(("/skill", rest)) => rest,
+        None if query == "/skill" => "",
+        _ => return None,
+    };
+    Some(
+        parse_skill_command(rest)
+            .map(|(name, arguments)| crate::ipc::SkillInvocation { name, arguments }),
+    )
+}
+
+// ── /skills ──────────────────────────────────────────────────────────────────
 
 /// `/skills` — list the installed skills. Client-side: the chat client runs
 /// as the daemon's user on the daemon's host, as `/prompt` already assumes
@@ -124,46 +140,6 @@ pub(super) fn cmd_skills(r: &mut RatatuiRendererStdout) {
     let scan = crate::skills::store::scan(&root);
     let body = render_skill_list(&scan, &root);
     let _ = r.commit_panel("skills", &body, false);
-}
-
-/// `/skill <name> [args]` — send a turn whose user message is the skill's
-/// activated instructions plus the arguments. The daemon refuses or injects.
-pub(super) async fn cmd_skill(ctx: SlashCtx<'_>, rest: &str) {
-    let Some((name, arguments)) = parse_skill_command(rest) else {
-        note(ctx.renderer, SKILL_USAGE);
-        return;
-    };
-    // The echo and the transcript show what the user typed, so `query` is
-    // the line as typed; the daemon's `skill` field carries the split.
-    let query = if arguments.is_empty() {
-        format!("/skill {name}")
-    } else {
-        format!("/skill {name} {arguments}")
-    };
-    let skill = Some(crate::ipc::SkillInvocation { name, arguments });
-    let mut typeahead = crate::cli::commands::stream::Typeahead::default();
-    let result = crate::cli::commands::stream::ask_with_session_ratatui(
-        crate::cli::commands::stream::QueryArgs {
-            query,
-            prompt_override: ctx.current_prompt.as_deref(),
-            skill,
-        },
-        Some(ctx.session_id),
-        ctx.approval,
-        crate::cli::commands::stream::RatatuiQueryCtx {
-            chat_width: Some(ctx.chat_width),
-            renderer: ctx.renderer,
-            stdin: ctx.stdin,
-            transcript: ctx.transcript,
-            typeahead: &mut typeahead,
-            status: ctx.status,
-            sb: ctx.sb,
-        },
-    )
-    .await;
-    if let Err(e) = result {
-        note(ctx.renderer, &format!("✗ {e}"));
-    }
 }
 
 #[cfg(test)]

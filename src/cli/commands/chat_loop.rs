@@ -20,6 +20,20 @@ enum QueryDispatch {
     /// `/clear` or `/new`: the id, bar and transcript are already reset; the
     /// loop replaces the presence connection and commits the result lines.
     ResetSession,
+    /// `/skill <name> [args]`: a model turn like typed text (echo, status
+    /// bar, typeahead), carrying the invocation the daemon resolves.
+    SendSkill(crate::ipc::SkillInvocation),
+    /// A line to print with no turn (`/skill` with no name).
+    Note(&'static str),
+}
+
+/// The chat loop's decision for a `/skill` line, made before the slash
+/// dispatcher: `None` when `query` is not one.
+fn skill_dispatch(query: &str) -> Option<QueryDispatch> {
+    slash::skill_line(query).map(|invocation| match invocation {
+        Some(invocation) => QueryDispatch::SendSkill(invocation),
+        None => QueryDispatch::Note(slash::SKILL_USAGE),
+    })
 }
 
 /// Reset every per-session field of the status bar for a fresh session:
@@ -124,8 +138,6 @@ async fn dispatch_local_or_slash(
     current_prompt: &mut Option<String>,
     transcript: &mut crate::cli::transcript::Transcript,
     sb: &mut crate::cli::status_bar::StatusModel,
-    chat_width: usize,
-    status: &crate::cli::program_status_emit::Emitter,
 ) -> QueryDispatch {
     if query == "/exit" || query == "/quit" || query == "exit" || query == "quit" {
         return QueryDispatch::Exit;
@@ -196,6 +208,9 @@ async fn dispatch_local_or_slash(
         return QueryDispatch::ResetSession;
     }
 
+    if let Some(dispatch) = skill_dispatch(query) {
+        return dispatch;
+    }
     if query.starts_with('/') {
         let outcome = slash::handle_slash(
             slash::SlashCtx {
@@ -207,9 +222,6 @@ async fn dispatch_local_or_slash(
                 current_prompt,
                 transcript,
                 sb,
-                stdin,
-                status,
-                chat_width,
             },
             query,
         )
@@ -393,7 +405,7 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
             q
         };
         input_state.push_history(query.clone());
-        match dispatch_local_or_slash(
+        let skill = match dispatch_local_or_slash(
             &query,
             stdin,
             sigwinch,
@@ -405,8 +417,6 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
             &mut current_prompt,
             &mut transcript,
             &mut sb,
-            chat_width,
-            &emit_status,
         )
         .await
         {
@@ -420,8 +430,14 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
                 redraw_chat(&mut renderer, input_state, approval, &mut sb);
                 continue;
             }
-            QueryDispatch::SendToModel => {}
-        }
+            QueryDispatch::Note(text) => {
+                let _ = renderer.commit(&format!("  {text}\n"));
+                redraw_chat(&mut renderer, input_state, approval, &mut sb);
+                continue;
+            }
+            QueryDispatch::SendToModel => None,
+            QueryDispatch::SendSkill(invocation) => Some(invocation),
+        };
         echo_user_turn(
             &query,
             &user_host,
@@ -435,7 +451,7 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
             QueryArgs {
                 query,
                 prompt_override: current_prompt.as_deref(),
-                skill: None,
+                skill,
             },
             Some(&session_id),
             approval,
@@ -658,10 +674,42 @@ fn settle_typeahead(typeahead: &Typeahead, queued: &mut Option<String>, input: &
 
 #[cfg(test)]
 mod tests {
-    use super::{resumed_turn, settle_typeahead};
+    use super::{QueryDispatch, resumed_turn, settle_typeahead, skill_dispatch};
     use crate::cli::commands::stream::Typeahead;
     use crate::cli::input::{InputState, Key};
     use crate::ipc::{LimitsSummary, Response};
+
+    /// `/skill` is decided before the slash dispatcher as a model turn, so
+    /// it gets the echo, the status-bar turn and the typeahead of typed text.
+    #[test]
+    fn chat_dispatch_sends_a_skill_turn_as_a_model_turn() {
+        let Some(QueryDispatch::SendSkill(invocation)) = skill_dispatch("/skill probe hello")
+        else {
+            panic!("`/skill probe hello` must be a model turn carrying the invocation");
+        };
+        assert_eq!(invocation.name, "probe");
+        assert_eq!(invocation.arguments, "hello");
+        let Some(QueryDispatch::SendSkill(invocation)) = skill_dispatch("/skill probe") else {
+            panic!("`/skill probe` must be a model turn");
+        };
+        assert_eq!(
+            (invocation.name.as_str(), invocation.arguments.as_str()),
+            ("probe", "")
+        );
+        for bare in ["/skill", "/skill   "] {
+            let dispatch = skill_dispatch(bare.trim());
+            assert!(
+                matches!(dispatch, Some(QueryDispatch::Note(text)) if text.contains("usage: /skill")),
+                "a bare {bare:?} prints usage and is not sent"
+            );
+        }
+        for other in ["/skills", "/skillset x", "hello /skill probe", "/session"] {
+            assert!(
+                skill_dispatch(other).is_none(),
+                "{other:?} is not a /skill line"
+            );
+        }
+    }
 
     #[test]
     fn new_session_resets_every_per_session_field() {
