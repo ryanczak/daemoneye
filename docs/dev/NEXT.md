@@ -14,7 +14,12 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted — M47 phase 09 (chat-slash) is next.
+**Active phase:** M47 phase 09, chat-slash
+([`phase-09-chat-slash.md`](milestones/M47-knowledge/phase-09-chat-slash.md)),
+drafted 2026-12-08: `/skills` lists the installed skills in the chat,
+and `/skill <name> [args]` sends a turn carrying the skill's activation
+text, through an optional `skill` field on `Request::Ask`.
+Next: `/rexymcp:dispatch 09`.
 
 M47 history:
 - 08 write-skill — done 2026-12-08 (escalated: review bounce

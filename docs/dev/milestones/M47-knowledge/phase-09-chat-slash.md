@@ -1,0 +1,255 @@
+# Phase 09 — chat-slash: `/skills` and `/skill <name> [args]`
+
+**Milestone:** M47 — Knowledge: Agent Skills
+**Status:** todo
+**Drafted:** 2026-12-08
+**Depends on:** phase 08 (done)
+**Estimated diff:** about +450 / −20 lines (about half of it tests)
+**Tags:** language=rust, kind=feature, size=m
+
+## Status history
+
+- 2026-12-08 — drafted (todo).
+
+## Goal
+
+The user lists their skills and runs one from the chat, the way Claude
+Code users type `/<skill> args`:
+
+- `/skills` lists the installed skills in the chat.
+- `/skill <name> [args]` sends a turn whose user message is the
+  skill's activated instructions plus the user's arguments.
+
+User invocation is the path that works for a
+`disable-model-invocation: true` skill. It is also the path
+`user-invocable: false` refuses (design § 2.3).
+
+## Architecture references
+
+- `docs/design/m47-skills.md`:
+  - § 5 "Use in chat", the slash-command bullet and the activation
+    shape;
+  - § 2.3, the rows for `disable-model-invocation`, `user-invocable`
+    and `argument-hint`.
+- `src/daemon/executor/dispatch_skills.rs` builds the text that
+  `activate_skill` returns: `lookup`, the parts list in `dispatch`,
+  `resources_block` and `collect_resources`. `/skill` must produce the
+  same text, so this phase moves that text-building into the skills
+  module and both paths call it.
+- `src/skills/activate.rs`: `substitute`, which already appends
+  `ARGUMENTS: …` when the body has no placeholder.
+- `src/skills/store.rs`: `scan` and `Scan`. `src/skills/readout.rs`:
+  `Skill` (`model_invocable`, `user_invocable`, `argument_hint`,
+  `description`).
+- `src/skills/listing.rs`: `render_list`, which `daemoneye skill list`
+  uses, as the analogue for the chat listing.
+- `src/cli/commands/slash.rs` (`handle_slash`, `SlashOutcome`) and its
+  child module `slash_session.rs`, the analogue for a new
+  `slash_skills.rs`.
+- `src/cli/commands/chat_loop.rs`: `QueryDispatch` and where a typed
+  query becomes `QueryArgs` and `ask_with_session_ratatui`.
+- `src/cli/commands/stream.rs` (`QueryArgs`) and `stream_ask.rs`, where
+  `Request::Ask` is sent.
+- `src/ipc.rs` (`Request::Ask`), `src/ipc_types.rs`,
+  `src/daemon/server/mod.rs` (the `Request::Ask` arm) and
+  `src/daemon/server/ask.rs` (`AskRequest`, `handle_ask`). `ask_helpers.rs`
+  `assemble_ask_prompts` masks `req.query` into the user turn.
+- `src/cli/commands/chat.rs`: `HELP_TEXT`.
+
+## Required behaviour
+
+1. **`/skills`** runs in the client and makes no daemon request. The
+   chat client runs as the daemon's user on the daemon's host, as
+   `/prompt` already assumes when it reads the prompts directory.
+   - It scans `crate::config::skills_dir()` and commits one line per
+     skill: the name, then `— <description>`, cut to keep the line
+     short. A long description is cut with `…`.
+   - When the skill sets `argument-hint`, the hint follows the name, as
+     in `pdf <file> [pages]`.
+   - Tags after the description:
+     - `(user only)` for `disable-model-invocation: true`;
+     - `(model only)` for `user-invocable: false`;
+     - `(not ready: <missing>)` when a requirement is missing on this
+       host;
+     - `(invalid)` for a skill with an `Error` diagnostic.
+   - With no skill installed, it prints one line naming the directory
+     and `daemoneye skill install <source>`.
+   - With `[skills] enabled = false`, it prints one line saying skills
+     are disabled.
+   - The rendering is a pure function over a `Scan`, so it is tested
+     without a terminal.
+2. **`/skill <name> [args]`** sends a turn. The client takes the first
+   word after `/skill` as the name and the rest of the line, trimmed, as
+   the arguments.
+   - `/skill` with no name prints a usage line and sends nothing.
+   - Otherwise it sends `Request::Ask` with:
+     - `query` set to the line as typed (`/skill pdf report.pdf`), so
+       the echo and the transcript show what the user typed;
+     - a new field, `skill: Option<SkillInvocation { name, arguments }>`.
+   - The field carries `#[serde(default)]`. That is an added optional
+     field, so `PROTOCOL_VERSION` does **not** change (see the
+     `CLAUDE.md` invariant). `daemoneye ask` and the chat's greeting
+     turn send `skill: None`.
+3. **The daemon** handles `Ask` with `skill: Some(..)` **before** it
+   touches the session (before `upsert_ask_session_and_load_state`).
+   The work sits in one function that `handle_ask` calls, so it can be
+   tested without a model. `handle_ask` has no end-to-end test harness.
+   - The function takes the invocation, the typed query, the session id
+     and the `SessionStore`.
+   - It returns either the new query text or the refusal text.
+   - Put it in a new child module `src/daemon/server/ask_skill.rs`,
+     declared from `ask.rs` the way `ask_helpers.rs` is.
+   - **Refusals.** Each refusal sends one `Response::Error` naming the
+     reason and returns. It calls no model, adds no turn, and leaves
+     the session unchanged:
+     - skills are disabled;
+     - the session is a ghost;
+     - an unknown name, listing the installed valid names as
+       `activate_skill` does;
+     - an invalid skill, listing its `Error` diagnostics;
+     - `user-invocable: false`, saying only the model can activate it.
+   - `disable-model-invocation: true` is **not** a refusal here.
+   - **Otherwise** the turn's user message is the activation text that
+     `activate_skill` returns for the same skill and arguments: the
+     `<skill_content>` block with the substituted body, the skill
+     directory, readiness, the inline-command note, the daemon-host
+     note and `<skill_resources>`. Then a blank line, then
+     `The user ran /skill <name> <args>.`.
+   - The rest of the turn runs as any `Ask` does. The user message is
+     masked like every query.
+   - The skill's directory name is added to the session's
+     `active_skills`, and the session is marked dirty, so compaction
+     names it as it names a model activation. A user invocation of a
+     skill already active injects the text again. The user asked; the
+     already-active note is the model path's rule only.
+4. **One text-builder.** The activation text is built in one place
+   under `src/skills/`. Put `lookup` and the text-building in
+   `activate.rs`, or in a new `src/skills/activation.rs` if
+   `activate.rs` would pass the hygiene cap. Its return value tells the
+   caller what kind of refusal it hit, or gives the text and the
+   directory name. `dispatch_skills::dispatch` and the daemon's `/skill`
+   path both call it.
+   - `activate_skill`'s results do not change. Its refusal wording and
+     `dispatch_skills_tests.rs` stay green and **unedited**. The text
+     moves; it is not rewritten.
+   - The model-only checks stay in `dispatch_skills.rs`:
+     `disable-model-invocation` and the already-active note.
+5. **Help and docs.**
+   - `HELP_TEXT` lists `/skills` and `/skill <name> [args]`.
+   - The README's chat slash-command list gets both, if it has such a
+     list.
+   - `CLAUDE.md` is not edited: no tool changes.
+
+## Scope
+
+**Closed file list.** Log a reason in the Update Log before touching
+any other file.
+- `src/skills/activate.rs`, or a new `src/skills/activation.rs` plus
+  its `mod` line in `src/skills/mod.rs`, with tests beside it in
+  `activate_tests.rs` or a new `activation_tests.rs`.
+- `src/daemon/executor/dispatch_skills.rs`.
+- `src/ipc.rs`, `src/ipc_types.rs`, `src/daemon/server/mod.rs`,
+  `src/daemon/server/ingress.rs` (its tests build `Request::Ask`),
+  `src/daemon/server/ask.rs`, the new `src/daemon/server/ask_skill.rs`
+  (tests inline or in `ask_skill_tests.rs`), and `ask_helpers.rs` only
+  if needed.
+- The new `src/cli/commands/slash_skills.rs` (with inline tests, or a
+  `slash_skills_tests.rs`), `slash.rs`, `chat_loop.rs`, `chat.rs`,
+  `stream.rs`, `stream_ask.rs`, `ask.rs`.
+- `README.md`, this phase doc, and the milestone README's row.
+
+**Edit order.** Make the first file edit by turn 25.
+1. Move the activation text-builder to `src/skills/`. Run
+   `cargo test --lib -- dispatch_skills`; it must stay green with
+   `dispatch_skills_tests.rs` untouched.
+2. Write `/skills` (the pure render first), then write
+   `skill_list_marks_user_only_and_model_only_skills` and paste its
+   `test result:` line.
+3. `SkillInvocation` and the `Ask` field, then the daemon path and its
+   tests, then the client's `/skill` and the help text.
+
+**Gotchas.**
+- **`crate::test_home()`** is not re-entrant: take it once per test.
+  Never touch the real `~/.daemoneye`. A daemon-path test installs its
+  fixture skill under the test HOME's `skills/` directory.
+- **`log_event`** panics on a blocking-pool thread under `cfg(test)`.
+  This phase adds no event.
+- **The `clippy --fix` hook** deletes imports that only tests use. Put
+  test-only imports inside `#[cfg(test)]` items.
+- **Hygiene.** At most 800 production lines per file. Several files
+  here are already near it: `ipc.rs` at about 720 production lines,
+  `slash.rs` at about 600, and `chat_loop.rs`. Put `SkillInvocation`
+  in `ipc_types.rs` and the slash code in `slash_skills.rs`. Run
+  `cargo test --test hygiene` after step 3.
+- **Editing.** Do not use `sed -i`; the executor refuses it. Edit with
+  `patch` against a unique `old` text.
+- **Golden strings.** Assert substrings, never a whole rendered line.
+
+## Acceptance criteria
+
+1. `cargo test --lib` passes, and this loop prints nothing:
+   `for t in skill_list_marks_user_only_and_model_only_skills skill_list_shows_the_argument_hint skill_list_says_none_installed slash_skill_without_a_name_prints_usage ask_with_skill_injects_the_activation_text ask_with_skill_runs_a_user_only_skill ask_with_skill_refuses_a_model_only_skill ask_with_skill_refuses_an_unknown_name ask_with_skill_records_the_active_skill ask_with_skill_round_trips_and_defaults_to_none; do grep -rqE "fn $t\\b" src || echo "missing: $t"; done`
+   - The `ask_with_skill_*` tests call `ask_skill.rs`'s function
+     directly. A refusal test asserts that the function returns the
+     refusal, and that the session entry is unchanged: its turn count
+     and its `active_skills`.
+   - `ask_with_skill_injects_the_activation_text` asserts that the user
+     message contains `<skill_content name="`, the fixture body with
+     `$ARGUMENTS` replaced by the arguments, and
+     `The user ran /skill`.
+   - `ask_with_skill_round_trips_and_defaults_to_none` serializes and
+     parses an `Ask` with the field set. It also parses an `Ask` JSON
+     line without the field and gets `skill: None`.
+2. **Preservation:** `git diff --stat 4e7b0e1f -- src/daemon/executor/dispatch_skills_tests.rs`
+   prints nothing, and `cargo test --lib -- dispatch_skills` passes.
+3. **Preservation:** `git diff --stat HEAD -- Cargo.toml Cargo.lock tests/hygiene_allowlist.txt tests/layering_allowlist.txt`
+   prints nothing. `grep -n "PROTOCOL_VERSION: u32 =" src/ipc.rs`
+   shows the same value as before the phase.
+4. **Preservation — real-HOME check:**
+   `touch /tmp/de-m47-09-marker; cargo test; find ~/.daemoneye -newer /tmp/de-m47-09-marker 2>/dev/null`
+   prints nothing.
+5. **Evidence:** paste the green lines for criteria 1 and 2 and the
+   `test result:` line from step 2 of the edit order into the Update
+   Log.
+
+## Test plan
+
+- Unit tests for the moved text-builder ride on the existing
+  `dispatch_skills` tests, which stay unedited (criterion 2).
+- A pure-render test for `/skills` (criterion 1).
+- Daemon-path tests that call `ask_skill.rs`'s function, with the
+  fixture skill under the test HOME (criterion 1).
+- An IPC round-trip test (criterion 1).
+- A live chat check of `/skills` and `/skill` belongs to phase 13's
+  close.
+
+## Authorizations
+
+- One IPC change: the optional `#[serde(default)]` field
+  `skill: Option<SkillInvocation>` on `Request::Ask`, and the
+  `SkillInvocation` struct in `ipc_types.rs`. It needs no protocol
+  bump.
+- No new dependency, config key or AI tool.
+
+## Out of scope
+
+- Tab completion of skill names.
+- `/skill` for a ghost; ghosts are phase 10.
+- Showing a skill's body or files in the chat (`daemoneye skill info`
+  does that).
+- The catalog and `list_skills`; they do not change.
+
+## Spec
+
+1. **Break down** — read the files named in Architecture references.
+   Record a task list in the Update Log.
+2. **Implement** — Required behaviours 1–5 in the edit order above.
+3. **Definition of done** — the four gates pass, and acceptance
+   criteria 1–4 hold.
+4. **Evidence** — criterion 5: paste the outputs into the Update Log,
+   then set Status to `review` here and in the milestone README.
+
+You have up to 1200 turns, so use them efficiently. Read the scoping
+hints first. Widen only if you must, and log why.
+
+## Update Log
