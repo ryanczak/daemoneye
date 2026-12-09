@@ -1,7 +1,7 @@
 # Phase 10b — ghost-skill-staging: a sandboxed ghost's skills, inside its VM
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** review
+**Status:** in-progress (bounced — [bug-10b-1](bugs/bug-10b-1.md): the `activate_skill` arm builds a sandboxed ghost's activation in host mode)
 **Drafted:** 2026-12-09
 **Depends on:** phase 10a (done)
 **Estimated diff:** about +350 / −30 lines (more than half of it tests)
@@ -11,6 +11,8 @@
 
 - 2026-12-09 — drafted (todo).
 - 2026-12-09 — executor started (in-progress).
+- 2026-12-09 — executor finished (review).
+- 2026-12-09 — review bounced (in-progress): bug-10b-1.
 
 ## Goal
 
@@ -223,6 +225,23 @@ any other file.
      `DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live -- --ignored --nocapture`.
 5. **Evidence:** paste the red line from step 1 of the edit order and
    the green lines for criteria 1 and 2 into the Update Log.
+6. **Bug-10b-1 (the arm builds the activation in sandbox mode).** See
+   [bugs/bug-10b-1.md](bugs/bug-10b-1.md).
+   - `grep -c 'Location::Sandbox' src/daemon/executor/dispatch_skills.rs`
+     prints at least `1`. At `3023f579` it prints `0`.
+   - This loop prints nothing (at `3023f579` it prints both lines):
+     `for t in activate_skill_in_a_sandboxed_ghost_names_the_staged_directory activate_skill_in_a_sandboxed_ghost_staging_failure_leaves_no_active_skill; do grep -rqE "fn $t\\b" src || echo "missing: $t"; done`
+   - Both tests drive the production `activate_skill` arm for a
+     sandboxed ghost over `ghost_sandbox::test_support`'s fake runner,
+     never a real `sbx`. The first asserts the result holds
+     `/de/skills/<name>/scripts/run.sh`, `Skill directory: /de/skills/<name>`
+     and `Readiness not checked`, does not hold the host skill
+     directory's path, that the runner recorded the skill's `mkdir -p`
+     and `cp`, and that `active_skills` holds the skill. The second
+     queues a non-zero `sbx` answer and asserts an `Error:` result with
+     the reason and an empty `active_skills`.
+   - Paste the first test's red `test result:` line against the
+     unfixed arm, then the green one.
 
 ## Test plan
 
@@ -468,3 +487,30 @@ kill: (-3447578): No such process
 **Commit:** 3023f579965f6404b8a65721b01527bcf9737d3d
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-09 (bounced: bug-10b-1)
+
+- **Gates (reviewer re-run at `c0568dea`):** `cargo fmt --all -- --check`
+  clean; `cargo build` clean; `cargo clippy --all-targets --all-features
+  -- -D warnings` clean; `cargo test` green (lib `4163 passed; 0 failed;
+  10 ignored`). Real-HOME marker: `find ~/.daemoneye -newer <marker>`
+  printed nothing.
+- **Mutations (each reverted, tree clean after):** symlink refusal
+  dropped → `stage_skill_refuses_a_symlink` red; mkdir after the copies
+  → `stage_skill_copies_every_file_and_makes_the_directories` and
+  `stage_skill_stops_at_the_first_failed_call` red; chmod in a local
+  sandbox → `stage_skill_chmods_nothing_in_a_local_sandbox` (and the
+  copies test) red; host path in sandbox mode →
+  `activation_in_a_sandbox_names_the_in_vm_directory` red; 10a sandbox
+  refusal restored → the three sandboxed-ghost arm tests red.
+- **Defect:** `activate` builds every activation with the host-mode
+  `build`, so a sandboxed ghost stages the skill and is then told the
+  host path, the host's readiness and the daemon-host note
+  (behaviour 4 unmet). See [bug-10b-1](bugs/bug-10b-1.md) and acceptance
+  criterion 6.
+- **Live sbx contract:** not run. `timeout 20 sbx daemon status` reported
+  the daemon `stopped` but hung reading the settings store (`tls: cannot
+  read the settings store … context canceled`, exit 124), and `timeout 60
+  sbx daemon start --detach` hung the same way (`Error: context
+  canceled`, exit 124) — the locked-keyring condition. Outstanding for the
+  PE; step 2.4b compiles but has not been run.
