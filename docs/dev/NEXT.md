@@ -14,7 +14,13 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M47 phase 08, write-skill — to be drafted.
+**Active phase:** M47 phase 08, write-skill
+([`phase-08-write-skill.md`](milestones/M47-knowledge/phase-08-write-skill.md)),
+drafted 2026-12-08: `write_skill(name, path?, content)` in the `skills`
+group — one file per call behind the always-asked panel, `SKILL.md`
+validated at install strictness, an `authored` lock entry, the audit's
+findings in the result.
+Next: `/rexymcp:dispatch 08`.
 
 M47 history:
 - 07b skills-writers — done 2026-12-08 (escalated: a hard_fail on a
