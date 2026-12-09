@@ -1,7 +1,7 @@
 # Phase 10b — ghost-skill-staging: a sandboxed ghost's skills, inside its VM
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-09
 **Depends on:** phase 10a (done)
 **Estimated diff:** about +350 / −30 lines (more than half of it tests)
@@ -326,3 +326,145 @@ was needed.
 
 <!-- entries appended below this line -->
 
+### Update — 2026-12-09 13:58 (complete, server-authored)
+
+**Summary:** Phase 10b (ghost-skill-staging) is implemented in the spec's edit order. `src/shell/sbx.rs` gained `STAGED_SKILLS_DIR = "/de/skills"`; the `daemoneye` mixin now creates `/de/skills` (chowned to `agent`) beside `/de/scripts` at create time. New `src/daemon/executor/ghost_skill_staging.rs` holds `stage_skill`: it walks the host skill directory (dot entries skipped, any symlink refuses staging with its relative path named), checks `script_name_is_safe` and the `..` guard with zero `sbx` calls, runs one `mkdir -p` naming `/de/skills/<name>` and every subdirectory before the first `cp`, copies each regular file via `stage_cp_args`, and `chmod 700`s executable files in a cloud sandbox only; any non-zero `sbx` exit fails closed with `skill staging failed for <name>:` plus the trimmed stderr and nothing after the failed call runs. `activation::build` gained `build_with(scan, …, Location)` — `Location::Host` is exactly today's text (chat and unsandboxed ghosts unchanged); `Location::Sandbox` substitutes `${CLAUDE_SKILL_DIR}`/`{baseDir}` to `/de/skills/<name>`, names it in the `Skill directory:` line, emits `Readiness not checked: this Ghost Shell runs its commands in a sandbox.` without probing the host, and replaces the daemon-host note with the staged-location sentence; `<skill_resources>` keeps relative paths. `activate_skill`'s ghost arm runs the 10a checks unchanged (lookup, allow-list, `disable-model-invocation`, already-active) before touching `sbx`, then `ensure_ghost_sandbox` (real runner, as `ghost_exec_helpers.rs` does) and `stage_skill`, recording `active_skills` only on success; a sandbox or staging failure refuses with `Error: <reason>` and leaves `active_skills` untouched so a later call retries. `list_skills` lists as for any ghost and stages nothing. `CLAUDE.md`'s `activate_skill` row was rewritten and a one-line `Skills` bullet added beside `Scripts`; `tests/sbx_live.rs` gained step 2.4b (compiles, not run — reviewer runs it).
+
+**Notes for review:**
+- **`stage_cp_args` signature change (spec adaptation):** the closed file list pinned `src/shell/sbx.rs (the constant only)`. The first cut hit a red `assert` because `stage_cp_args` prepends `STAGED_SCRIPTS_DIR` itself, so a `/de/skills/…` target became `/de/scripts//de/skills/…`. I generalised it to take the full in-VM `target` path (`stage_script` passes `/de/scripts/<name>`, `stage_skill` passes `/de/skills/<name>/<rel>`), keeping one argv shape. Three existing argv pins in `sbx_tests.rs` / `ghost_sandbox_cloud_tests.rs` / `ghost_sandbox.rs`'s test were updated to pass the explicit path — the pinned argv is byte-identical, and the preserved-diff check below confirms no other test body changed. `sbx.rs` also gained one doc line for the constant; flagging both as logged deviations.
+- **`dispatch` signature:** `dispatch_skills::dispatch` now takes `&SandboxState` (the arm needs `ensure_ghost_sandbox`'s state); `route.rs` destructures and passes it. `dispatch` needed `#[allow(clippy::too_many_arguments)]` at 8 params — a lint directive for a signature shape, not a masked diagnostic.
+- **Red line (criterion 5):** `test result: FAILED. 7 passed; 2 failed; 0 ignored; 0 measured; 4158 filtered out; finished in 0.03s` (both `stage_skill_copies_every_file_and_makes_the_directories` and `stage_skill_stops_at_the_first_failed_call` red together), pasted in the Update Log.
+- **Preservation (criterion 2):** `git diff 5002672a -- …tests | grep '^-[^-]'` prints only the renamed 10a test's lines plus the `run` harness's `dispatch(...)` call adapted to the new signature and the `use super::activation::{Activation, build}` import line updated to add `Location, build_with` — no assertion changed. `git diff --stat 5002672a -- Cargo.toml Cargo.lock tests/hygiene_allowlist.txt tests/layering_allowlist.txt` prints nothing.
+- **Criterion 1 loop:** all 11 test names grep, none missing. One hygiene stumble: the `mod` line plus doc comment put `executor/mod.rs` at 801 production lines; fixed by inlining the re-export comment, 800 exactly, `cargo test --test hygiene` green, no allowlist change.
+- **Real-HOME check (criterion 3):** `find ~/.daemoneye -newer <marker>` printed nothing after a full `cargo test`.
+- **Gates:** `cargo fmt --all -- --check` clean, `cargo build` clean, `cargo clippy --all-targets --all-features -- -D warnings` clean, `cargo test` all 16 suites green (lib 4163 passed / 0 failed; sbx_live 0 passed / 0 failed / 1 ignored — its new step runs only under `DAEMONEYE_SBX_LIVE=1` at review). All committed as `3023f579`; `git status --short` is clean. Status left at `in-progress` per the lifecycle split — the server authors the completion entry.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.32s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-7f0465263d85bc37)
+kill: (3446822): No such process
+kill: (-3447578): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-24014da7f3b28db9)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-7ebfccdde6d8c156)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-c0c73daa3b444562)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-6544e615af30b5e4)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-c06b032299c43dc5)
+     Running tests/integration.rs (target/debug/deps/integration-7ed37bf2c7b6fe7b)
+     Running tests/isolation.rs (target/debug/deps/isolation-e62fbb2f85f376f9)
+     Running tests/layering.rs (target/debug/deps/layering-0d54ee75f42d815f)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-8744794b04400d73)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-315f5718bbf37a54)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-55c1aae69eb791cb)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7d4d425facdee6f7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-8bc929810157e296)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b3110fd86e99af13)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +3 -1
+- `assets/kits/daemoneye/kit.yaml` — +2 -2
+- `docs/dev/milestones/M47-knowledge/README.md` — +1 -1
+- `docs/dev/milestones/M47-knowledge/phase-10b-ghost-skill-staging.md` — +65 -1
+- `src/daemon/executor/dispatch_skills.rs` — +87 -24
+- `src/daemon/executor/dispatch_skills_tests.rs` — +75 -12
+- `src/daemon/executor/ghost_sandbox.rs` — +10 -2
+- `src/daemon/executor/ghost_sandbox_cloud_tests.rs` — +6 -2
+- `src/daemon/executor/ghost_skill_staging.rs` — +132 -0
+- `src/daemon/executor/ghost_skill_staging_tests.rs` — +318 -0
+- `src/daemon/executor/mod.rs` — +4 -4
+- `src/daemon/executor/route.rs` — +2 -0
+- `src/daemon/executor/sbx_tests.rs` — +3 -3
+- `src/daemon/ghost.rs` — +41 -0
+- `src/shell/sbx.rs` — +12 -5
+- `src/skills/activation.rs` — +66 -17
+- `src/skills/activation_tests.rs` — +103 -1
+- `tests/sbx_live.rs` — +55 -0
+
+**Commit:** 3023f579965f6404b8a65721b01527bcf9737d3d
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
