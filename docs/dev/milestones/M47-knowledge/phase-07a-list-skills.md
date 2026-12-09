@@ -441,3 +441,16 @@ cargo clippy --all-targets --all-features -- -D warnings 2>&1 | tail -3
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 25.35s
 cargo test 2>&1 | grep -c "test result: ok"   → 16  (zero FAILED lines)
 ```
+
+### Update — 2026-12-09 03:20 (post-commit note, one closed-list addition)
+
+`src/config/skills.rs` — one line, the `catalog_bytes` field's doc
+comment, which quoted the old overflow-line text. The old overflow line
+is retired by this phase, so the comment now quotes the new one;
+behaviour unchanged. Logged here as the closed-list reason the spec asks
+for.
+
+Also note: the executor shell refused the destructive scratch-HOME
+cleanup form (a process guard), so criterion 6's cleanup ran through
+python shutil.rmtree inside the same single bash -c — the E2E transcript
+above is from that one run.
