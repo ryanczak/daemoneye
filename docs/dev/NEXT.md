@@ -14,15 +14,17 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M47 phase 10b, ghost-skill-staging
-([`phase-10b-ghost-skill-staging.md`](milestones/M47-knowledge/phase-10b-ghost-skill-staging.md)),
-drafted 2026-12-09: a sandboxed ghost's activated skill is copied into
-its sbx sandbox at `/de/skills/<name>/` (`stage_skill`, one `sbx cp` per
-file), the activation names the in-VM directory, and 10a's sandbox
-refusal is lifted.
-Next: `/rexymcp:dispatch 10b`.
+**Active phase:** M47 phase 11, index-doctor — to be drafted: skills as
+`kind = "skill"` in the artifact corpus, and the doctor row.
 
 M47 history:
+- 10b ghost-skill-staging — done 2026-12-09 (escalated: review bounce
+  [bug-10b-1](milestones/M47-knowledge/bugs/bug-10b-1.md) — the
+  activation was built in host mode after staging — then architect
+  takeover). A sandboxed ghost's activated skill is copied into its sbx
+  sandbox at `/de/skills/<name>/` (`stage_skill`), and the activation
+  names the in-VM directory. The live sbx contract step is outstanding
+  (sbx hangs on this host's locked keyring).
 - 10a ghost-skills — done 2026-12-09 (approved first try). Runbook
   `skills:` and agent `skills` name what a ghost may use (their union;
   empty means none): the filtered catalog, `activate_skill` and

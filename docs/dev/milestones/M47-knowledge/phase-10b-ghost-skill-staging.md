@@ -1,7 +1,7 @@
 # Phase 10b — ghost-skill-staging: a sandboxed ghost's skills, inside its VM
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress (bounced — [bug-10b-1](bugs/bug-10b-1.md): the `activate_skill` arm builds a sandboxed ghost's activation in host mode)
+**Status:** done
 **Drafted:** 2026-12-09
 **Depends on:** phase 10a (done)
 **Estimated diff:** about +350 / −30 lines (more than half of it tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-09 — drafted (todo).
+- 2026-12-09 — bounced (bug-10b-1), then fixed by architect takeover → done.
 - 2026-12-09 — executor started (in-progress).
 - 2026-12-09 — executor finished (review).
 - 2026-12-09 — review bounced (in-progress): bug-10b-1.
@@ -514,3 +515,35 @@ kill: (-3447578): No such process
   sbx daemon start --detach` hung the same way (`Error: context
   canceled`, exit 124) — the locked-keyring condition. Outstanding for the
   PE; step 2.4b compiles but has not been run.
+
+### Update — 2026-12-09 (takeover: bug-10b-1)
+
+The architect took over the bounce. `activate` now builds with
+`activation::build_with`:
+- `Location::Sandbox` when the request carries a `StagePlan`;
+- `Location::Host` otherwise.
+
+So a sandboxed ghost's text names `/de/skills/<name>` after staging.
+
+Two new arm tests drive the production `activate` with the fake `sbx`
+runner, the sandbox pre-registered:
+- `activate_skill_in_a_sandboxed_ghost_names_the_staged_directory`,
+  which was red against the unfixed arm;
+- `activate_skill_in_a_sandboxed_ghost_staging_failure_leaves_no_active_skill`,
+  which went red under the mutation that records the skill on error.
+
+Gates: all four pass (lib 4165 passed). The real-HOME marker check is
+clean.
+
+**Outstanding for the PE: the live sbx contract (step 2.4b).**
+`sbx daemon status` hangs on this host with `tls: cannot read the
+settings store … context canceled`, which looks like a locked keyring,
+so the live step compiles but has not run. Phase 13's live close covers
+it.
+
+Review nits left as they are:
+- the `ghost.rs` touch (the ghost-prompt test module from 10a) is not
+  logged;
+- `inventory` skips unreadable entries silently;
+- the relative-path `..` guard is defensive only;
+- the stage plan looks up `which_sbx` before the already-active check.

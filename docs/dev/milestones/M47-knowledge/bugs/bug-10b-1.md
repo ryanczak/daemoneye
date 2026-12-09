@@ -1,7 +1,7 @@
 # Bug 1 on phase-10b: a sandboxed ghost's activation is built in host mode — it stages the skill, then names the host path
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-09)
 **Filed:** 2026-12-09
 
 ## What's wrong
@@ -80,9 +80,9 @@ location from `stage`. The arm tests were scoped to what returns before
 
 ## Definition of done
 
-- [ ] `grep -c 'Location::Sandbox' src/daemon/executor/dispatch_skills.rs`
+- [x] `grep -c 'Location::Sandbox' src/daemon/executor/dispatch_skills.rs`
       prints at least `1` (prints `0` at `3023f579` — confirmed).
-- [ ] A new test `activate_skill_in_a_sandboxed_ghost_names_the_staged_directory`
+- [x] A new test `activate_skill_in_a_sandboxed_ghost_names_the_staged_directory`
       drives the `activate_skill` arm for a sandboxed ghost over the fake
       runner, with a skill whose body holds `${CLAUDE_SKILL_DIR}/scripts/run.sh`.
       It asserts the result holds `/de/skills/<name>/scripts/run.sh`,
@@ -91,9 +91,54 @@ location from `stage`. The arm tests were scoped to what returns before
       recorded the skill's `mkdir -p` and `cp` calls, and that
       `active_skills` now holds the skill. Paste its red `test result:`
       line against the unfixed arm.
-- [ ] A new test `activate_skill_in_a_sandboxed_ghost_staging_failure_leaves_no_active_skill`
+- [x] A new test `activate_skill_in_a_sandboxed_ghost_staging_failure_leaves_no_active_skill`
       queues a non-zero `sbx` answer on the fake runner, and asserts the
       result starts `Error:`, carries the reason, and `active_skills` is
       still empty.
-- [ ] All four gates pass; `cargo test --test hygiene` passes with no
+- [x] All four gates pass; `cargo test --test hygiene` passes with no
       allowlist change.
+
+## Fix
+
+Architect takeover, 2026-12-09.
+
+- `activate` (`src/daemon/executor/dispatch_skills.rs`) picks the
+  location from the request's stage plan:
+  - `Location::Sandbox` when a `StagePlan` is present;
+  - `Location::Host` otherwise.
+
+  It then calls `activation::build_with`. Chat and an unsandboxed ghost
+  still build the host text, byte for byte, through the same builder.
+- New tests in `dispatch_skills_tests.rs` drive the production
+  `activate` body with a `StagePlan` whose runner is
+  `ghost_sandbox::test_support::fake()`. The run's sandbox is
+  pre-registered in the created set, so `ensure_ghost_sandbox` returns at
+  once and no real `sbx` is reached.
+  - `activate_skill_in_a_sandboxed_ghost_names_the_staged_directory`
+    checks:
+    - the `cp` into `:/de/skills/probe/scripts/run.sh`;
+    - `${CLAUDE_SKILL_DIR}` filled with the in-VM path;
+    - `Skill directory: /de/skills/probe`;
+    - `Readiness not checked`;
+    - no host path and no daemon-host note;
+    - `active_skills` recorded.
+
+    It is red against the unfixed arm: `test result: FAILED. 3 passed; 1 failed`.
+  - `activate_skill_in_a_sandboxed_ghost_staging_failure_leaves_no_active_skill`
+    makes the queued `mkdir -p` answer exit 1, and checks:
+    - an `Error: skill staging failed for …` result carrying the stderr;
+    - one argv only;
+    - `active_skills` still empty.
+
+    Mutation: recording the skill on the error branch turns it red.
+- `grep -c 'Location::Sandbox' src/daemon/executor/dispatch_skills.rs`
+  prints `1`.
+- Gates:
+  - fmt, build and clippy are clean;
+  - `cargo test` passes every suite (lib 4165 passed);
+  - hygiene passes with no allowlist change;
+  - `find ~/.daemoneye -newer` the takeover marker prints nothing.
+- **The live sbx contract (step 2.4b) has not run.** On this host
+  `sbx daemon status` hangs: it reports `tls: cannot read the settings
+  store … context canceled`, which looks like a locked keyring. It is
+  outstanding for the PE, and phase 13's live close covers it.

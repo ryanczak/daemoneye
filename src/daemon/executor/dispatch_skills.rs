@@ -345,8 +345,21 @@ where
         session_id,
         stage,
     } = request;
-    let activation =
-        crate::skills::activation::build(scan, lookup_name, arguments.unwrap_or(""), session_id);
+    // A sandboxed ghost's skill is staged at `/de/skills/<name>/`, so its
+    // text names the in-VM directory; chat and an unsandboxed ghost keep
+    // the host text.
+    let location = if stage.is_some() {
+        crate::skills::activation::Location::Sandbox
+    } else {
+        crate::skills::activation::Location::Host
+    };
+    let activation = crate::skills::activation::build_with(
+        scan,
+        lookup_name,
+        arguments.unwrap_or(""),
+        session_id,
+        location,
+    );
     let text = match activation {
         crate::skills::activation::Activation::UnknownName(reason) => format!("Error: {reason}"),
         crate::skills::activation::Activation::Invalid(reason) => format!("Error: {reason}"),

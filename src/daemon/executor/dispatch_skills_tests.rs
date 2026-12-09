@@ -582,3 +582,144 @@ async fn list_skills_in_a_ghost_lists_only_its_skills() {
     assert!(text.contains("may use no skills"), "{text}");
     assert!(!text.contains("probe"), "{text}");
 }
+
+/// A stage plan for the ghost run `sid` whose sandbox this daemon already
+/// created (so `ensure_ghost_sandbox` returns at once, with no preflight),
+/// with the fake `sbx` runner: every argv is recorded and `canned` feeds
+/// the runs back. Never a real `sbx`.
+fn staged_plan<'a>(
+    sid: &str,
+    sandboxes: &'a crate::daemon::executor::ghost_sandbox::SandboxState,
+) -> (
+    StagePlan<'a>,
+    std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+    crate::daemon::executor::ghost_sandbox::test_support::CannedRuns,
+) {
+    let name = crate::daemon::executor::sbx::sandbox_name(
+        crate::daemon::executor::sbx::SandboxKind::Ghost,
+        sid,
+    );
+    sandboxes.created.lock().unwrap().insert(name);
+    let (runner, argvs, canned) = crate::daemon::executor::ghost_sandbox::test_support::fake();
+    let plan = StagePlan {
+        session_id: sid.to_string(),
+        ghost: None,
+        runner,
+        sandboxes,
+        sandbox_cfg: crate::daemon::executor::ghost_sandbox::test_support::enabled_sbx(),
+    };
+    (plan, argvs, canned)
+}
+
+/// Drive the production `activate` body for `probe` in ghost session `g1`
+/// with `plan` as its stage; returns the result text.
+async fn activate_staged(sessions: &SessionStore, plan: StagePlan<'_>) -> String {
+    let scan = crate::skills::store::scan(&crate::config::skills_dir());
+    let mut out = Vec::new();
+    let mut reader = tokio::io::BufReader::new(Cursor::new(Vec::new()));
+    let mut client = StreamClient::new(&mut out, &mut reader);
+    let outcome = activate(
+        &scan,
+        ActivationRequest {
+            lookup_name: "probe",
+            display_name: "probe",
+            arguments: None,
+            id: "c1",
+            session_id: Some("g1"),
+            stage: Some(plan),
+        },
+        &mut client,
+        sessions,
+    )
+    .await
+    .expect("activate returns Ok");
+    match outcome {
+        ToolCallOutcome::Result(text) => text,
+        other => panic!("expected a result, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn activate_skill_in_a_sandboxed_ghost_names_the_staged_directory() {
+    let (_guard, _dir, host_dir) = home_with_skill();
+    std::fs::write(
+        host_dir.join("SKILL.md"),
+        "---\nname: probe\ndescription: A test skill.\n---\n\nRun ${CLAUDE_SKILL_DIR}/scripts/run.sh now.\n",
+    )
+    .expect("SKILL.md");
+    let sessions = ghost_store_with("g1", &["probe"]);
+    let sandboxes = default_sandboxes();
+    let (plan, argvs, _canned) = staged_plan("g1", &sandboxes);
+
+    let text = activate_staged(&sessions, plan).await;
+
+    // The skill was staged into the run's sandbox …
+    let argvs = argvs.lock().unwrap().clone();
+    assert!(
+        argvs.iter().any(|a| a.iter().any(|x| x == "cp")),
+        "the skill's files are copied: {argvs:?}"
+    );
+    assert!(
+        argvs
+            .iter()
+            .flatten()
+            .any(|x| x.ends_with(":/de/skills/probe/scripts/run.sh")),
+        "into /de/skills/probe: {argvs:?}"
+    );
+    // … and the text names the in-VM directory, never the host one.
+    assert!(
+        text.contains("Run /de/skills/probe/scripts/run.sh now."),
+        "${{CLAUDE_SKILL_DIR}} is the in-VM path: {text}"
+    );
+    assert!(text.contains("Skill directory: /de/skills/probe"), "{text}");
+    assert!(text.contains("Readiness not checked"), "{text}");
+    let host = host_dir.to_string_lossy().into_owned();
+    assert!(!text.contains(&host), "the host path leaks: {text}");
+    assert!(
+        !text.contains("daemon-host shells"),
+        "the daemon-host note is replaced: {text}"
+    );
+    with_sessions(&sessions, |store| {
+        let session = store.get("g1").expect("the ghost session");
+        assert!(session.active_skills.contains("probe"), "recorded");
+    });
+}
+
+#[tokio::test]
+async fn activate_skill_in_a_sandboxed_ghost_staging_failure_leaves_no_active_skill() {
+    let (_guard, _dir, _host_dir) = home_with_skill();
+    let sessions = ghost_store_with("g1", &["probe"]);
+    let sandboxes = default_sandboxes();
+    let (plan, argvs, canned) = staged_plan("g1", &sandboxes);
+    // The first sbx call (the `mkdir -p`) fails.
+    canned.lock().unwrap().push(crate::shell::VmRun {
+        code: Some(1),
+        stdout: String::new(),
+        stderr: "mkdir: permission denied".to_string(),
+    });
+
+    let text = activate_staged(&sessions, plan).await;
+
+    assert!(
+        text.starts_with("Error: skill staging failed for"),
+        "{text}"
+    );
+    assert!(text.contains("permission denied"), "{text}");
+    assert!(
+        !text.contains("<skill_content"),
+        "no activation text: {text}"
+    );
+    assert_eq!(
+        argvs.lock().unwrap().len(),
+        1,
+        "nothing after the failed call"
+    );
+    with_sessions(&sessions, |store| {
+        let session = store.get("g1").expect("the ghost session");
+        assert!(
+            session.active_skills.is_empty(),
+            "a staging failure records nothing, so a later call retries: {:?}",
+            session.active_skills
+        );
+    });
+}
