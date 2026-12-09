@@ -37,6 +37,8 @@ pub use extract::{ArchiveKind, Caps, extract_archive};
 pub use fetch::{FetchOutcome, fetch_local};
 pub use plan::{Plan, render_plan};
 pub use source::Source;
+#[cfg(test)]
+pub(crate) use update::prepare_update_with_transport;
 pub use update::{
     PreparedUpdate, UpToDate, UpdateOutcome, UpdatePlan, commit_update, prepare_update,
     render_update_plan,
@@ -318,6 +320,8 @@ pub(crate) fn prepare_source(
     let installed_name = skill.name.clone();
     check_name_free(skills_dir, &installed_name, replaces)?;
 
+    let audit_warnings = run_audit(&dir, &skill.ignored)?;
+
     let files = list_files(&dir);
     let total_bytes = files.iter().map(|f| f.size).sum();
     let missing = skill.requirements.missing(&RealHost);
@@ -344,6 +348,7 @@ pub(crate) fn prepare_source(
             files: files.into_iter().map(|f| f.rel).collect(),
             total_bytes,
             ignored: skill.ignored.clone(),
+            audit: audit_warnings,
             readiness,
             replaces,
         },
@@ -494,6 +499,30 @@ fn validate_inside_skill(selected: &Candidate, offenders: &[String]) -> Outcome<
     )))
 }
 
+/// The audit over the selected directory: a `dangerous` finding refuses
+/// (no override — `update --force` only overrides a `modified` skill);
+/// the `warning` findings go into the plan.
+fn run_audit(dir: &Path, ignored: &[String]) -> Outcome<Vec<crate::skills::audit::Finding>> {
+    let findings = crate::skills::audit::audit_dir(dir, ignored);
+    let dangerous: Vec<String> = findings
+        .iter()
+        .filter(|f| f.level == crate::skills::audit::Level::Dangerous)
+        .map(|f| f.render())
+        .collect();
+    if !dangerous.is_empty() {
+        return Err(Refusal(format!(
+            "the skill is refused: the audit found {} dangerous finding{}:\n{}",
+            dangerous.len(),
+            if dangerous.len() == 1 { "" } else { "s" },
+            dangerous.join("\n")
+        )));
+    }
+    Ok(findings
+        .into_iter()
+        .filter(|f| f.level == crate::skills::audit::Level::Warning)
+        .collect())
+}
+
 /// The name must not already be present in `skills/` or in the lock.
 /// When `replaces` (an update), an existing entry and directory are the
 /// thing being replaced and pass; the update's commit re-checks both
@@ -568,6 +597,7 @@ pub fn commit_install(prepared: Prepared, skills_dir: &Path) -> Outcome<()> {
     let sha256 = prepared.plan.sha256.clone();
     let name = prepared.plan.name.clone();
     let spec = prepared.plan.source_spec.clone();
+    let audit_warnings: Vec<String> = prepared.plan.audit.iter().map(|f| f.render()).collect();
     let from = prepared.quarantine.path.join(&prepared.selected.rel_dir);
     let to = skills_dir.join(&name);
     let quarantine_path = prepared.quarantine.path.clone();
@@ -617,7 +647,7 @@ pub fn commit_install(prepared: Prepared, skills_dir: &Path) -> Outcome<()> {
             content_hash,
             installed_at: now_rfc3339(),
             origin: Origin::Installed,
-            audit_warnings: Vec::new(),
+            audit_warnings,
         };
         file.skills.insert(name_for_closure.clone(), entry);
         Ok(())

@@ -587,6 +587,7 @@ fn render_update_plan_shows_old_and_new() {
             files: vec!["SKILL.md".to_string()],
             total_bytes: 12,
             ignored: vec![],
+            audit: Vec::new(),
             readiness: "Ready.".to_string(),
             replaces: true,
         },

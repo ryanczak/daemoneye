@@ -110,6 +110,7 @@ pub fn render_update_plan(update: &UpdatePlan) -> String {
             update.plan.ignored.join(", ")
         }
     ));
+    out.push_str(&super::plan::render_audit_lines(&update.plan.audit));
     out.push_str(&format!("readiness: {}\n", update.plan.readiness));
     out.push_str("replaces: yes\n");
     out
@@ -266,6 +267,7 @@ pub fn commit_update(prepared: PreparedUpdate, skills_dir: &Path) -> Outcome<()>
     } = prepared;
     let name = update.plan.name.clone();
     let dir = skills_dir.join(&name);
+    let audit_warnings: Vec<String> = update.plan.audit.iter().map(|f| f.render()).collect();
     let new_tree = quarantine.path.join(&selected.rel_dir);
     // The old directory goes to its own quarantine directory: the new
     // tree may be the discovery quarantine itself (a skill at the source's
@@ -314,7 +316,7 @@ pub fn commit_update(prepared: PreparedUpdate, skills_dir: &Path) -> Outcome<()>
                 content_hash: update.plan.content_hash.clone(),
                 installed_at: super::now_rfc3339(),
                 origin: Origin::Installed,
-                audit_warnings: Vec::new(),
+                audit_warnings,
             },
         );
         Ok(())

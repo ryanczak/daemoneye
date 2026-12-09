@@ -20,11 +20,29 @@ pub struct Plan {
     pub total_bytes: u64,
     /// The frontmatter fields DaemonEye ignores, sorted dotted names.
     pub ignored: Vec<String>,
+    /// The audit's `warning` findings — a `dangerous` one refused the
+    /// install before a plan existed. Empty when the audit found nothing.
+    pub audit: Vec<crate::skills::audit::Finding>,
     /// `Ready.` or `needs: …`.
     pub readiness: String,
     /// Whether this install replaces an already-installed skill of the
     /// same name. Always false in this phase; `update` (04b) sets it.
     pub replaces: bool,
+}
+
+/// The `audit:` block of a plan: `audit: no findings`, `audit: N
+/// warning(s)`, then one indented line per finding. Shared by the install
+/// and the update plan renders.
+pub fn render_audit_lines(audit: &[crate::skills::audit::Finding]) -> String {
+    let mut out = if audit.is_empty() {
+        "audit: no findings\n".to_string()
+    } else {
+        format!("audit: {} warning(s)\n", audit.len())
+    };
+    for finding in audit {
+        out.push_str(&format!("  {}\n", finding.render()));
+    }
+    out
 }
 
 /// Render the plan for the CLI and the chat panel. Pure.
@@ -56,6 +74,7 @@ pub fn render_plan(plan: &Plan) -> String {
             plan.ignored.join(", ")
         }
     ));
+    out.push_str(&render_audit_lines(&plan.audit));
     out.push_str(&format!("readiness: {}\n", plan.readiness));
     out.push_str(&format!(
         "replaces: {}\n",

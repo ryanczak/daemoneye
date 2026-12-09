@@ -366,3 +366,31 @@ Notes for executor:
 - **Edit tool:** for `install.rs` and the other existing files, use
   `patch` with a unique `old` text. Do not use `patch_lines`: it is
   what broke the file.
+
+## Update Log
+
+(Filled in by the executor. See WORKFLOW.md § "Update Log entries".)
+
+<!-- entries appended below this line -->
+
+### Update — 2026-12-08 (progress, resumed run)
+
+Resuming from the architect's takeover. Task 2 (the `plan.rs` move) is
+done and not touched again. Picking up at task 3: the audit module, rule
+by rule, then the pipeline (task 4) and `skill check` (task 5).
+
+File-touch log (the closed list, each with its reason):
+- `src/skills/audit.rs`, `src/skills/audit_tests.rs` — new, the phase's
+  subject.
+- `src/skills/mod.rs` — register the two new modules.
+- `src/skills/install.rs` — the audit in `prepare_source`, the dangerous
+  refusal, the warnings in the plan and the lock entry.
+- `src/skills/install/plan.rs` — the `Plan` audit field and the
+  `audit:` render lines.
+- `src/skills/install_tests.rs`, `src/skills/install/update_tests.rs` —
+  `Plan` literals gain the field; the new pipeline tests.
+- `src/cli/commands/skill.rs`, `src/cli/commands/skill_tests.rs` —
+  `skill check` audits, renders and exits 1.
+- This phase doc and the milestone README's row — bookkeeping only.
+
+<!-- entries appended below this line -->

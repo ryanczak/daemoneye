@@ -319,7 +319,17 @@ pub(crate) fn check_exit_code(scan: &Scan) -> i32 {
         .iter()
         .flat_map(|e| e.diagnostics.iter())
         .chain(scan.lock_diagnostics.iter())
-        .any(|d| d.severity == crate::config::diagnostic::Severity::Error);
+        .any(|d| d.severity == crate::config::diagnostic::Severity::Error)
+        || scan.entries.iter().any(|entry| {
+            let ignored = entry
+                .skill
+                .as_ref()
+                .map(|s| s.ignored.clone())
+                .unwrap_or_default();
+            crate::skills::audit::audit_dir(&entry.path, &ignored)
+                .iter()
+                .any(|f| f.level == crate::skills::audit::Level::Dangerous)
+        });
     i32::from(has_error)
 }
 
@@ -535,33 +545,40 @@ pub fn render_unknown(scan: &Scan, name: &str) -> String {
 }
 
 /// `skill check` — every diagnostic of every skill and of the lock file, as
-/// `<severity> <file> <key path>: <message>`, then a count line.
+/// `<severity> <file> <key path>: <message>`, then a count line. Each
+/// installed skill is also audited: its findings join the diagnostics as
+/// `error` (dangerous) and `warning`, on `<skill>/<file>`.
 pub fn render_check(scan: &Scan) -> String {
-    let mut all: Vec<&Diagnostic> = scan
+    let mut all: Vec<(String, Diagnostic)> = scan
         .entries
         .iter()
-        .flat_map(|e| e.diagnostics.iter())
-        .chain(scan.lock_diagnostics.iter())
+        .flat_map(|e| e.diagnostics.iter().cloned())
+        .chain(scan.lock_diagnostics.iter().cloned())
+        .map(|d| (check_line(&d), d))
         .collect();
+    for entry in &scan.entries {
+        let ignored = entry
+            .skill
+            .as_ref()
+            .map(|s| s.ignored.clone())
+            .unwrap_or_default();
+        for finding in crate::skills::audit::audit_dir(&entry.path, &ignored) {
+            let diagnostic = audit_diagnostic(&entry.name, &finding);
+            all.push((check_line(&diagnostic), diagnostic));
+        }
+    }
     if all.is_empty() {
         return "no problems found\n".to_string();
     }
-    all.sort_by(|a, b| a.file.cmp(&b.file).then(a.message.cmp(&b.message)));
+    all.sort_by(|a, b| a.0.cmp(&b.0));
     let mut out = String::new();
-    for d in &all {
-        let key = if d.path.is_empty() {
-            "-".to_string()
-        } else {
-            d.path.to_string()
-        };
-        out.push_str(&format!(
-            "{} {} {}: {}\n",
-            d.severity, d.file, key, d.message
-        ));
+    for (line, _) in &all {
+        out.push_str(line);
+        out.push('\n');
     }
     let errors = all
         .iter()
-        .filter(|d| d.severity == crate::config::diagnostic::Severity::Error)
+        .filter(|(_, d)| d.severity == crate::config::diagnostic::Severity::Error)
         .count();
     let warnings = all.len() - errors;
     out.push_str(&format!(
@@ -574,6 +591,46 @@ pub fn render_check(scan: &Scan) -> String {
         plural(warnings)
     ));
     out
+}
+
+/// One check line: `<severity> <file> <key path>: <message>`.
+fn check_line(d: &Diagnostic) -> String {
+    let key = if d.path.is_empty() {
+        "-".to_string()
+    } else {
+        d.path.to_string()
+    };
+    format!("{} {} {}: {}", d.severity, d.file, key, d.message)
+}
+
+/// One audit finding as a check diagnostic: `dangerous` is an `error`,
+/// `warning` a `warning`; the file is `<skill>/<relative path>` and the
+/// message carries the rule and the line.
+fn audit_diagnostic(skill: &str, finding: &crate::skills::audit::Finding) -> Diagnostic {
+    let severity = match finding.level {
+        crate::skills::audit::Level::Dangerous => crate::config::diagnostic::Severity::Error,
+        crate::skills::audit::Level::Warning => crate::config::diagnostic::Severity::Warning,
+    };
+    let line = match finding.line {
+        Some(line) => format!(" at line {line}"),
+        None => String::new(),
+    };
+    let count = match finding.count {
+        Some(n) => format!(" ({n} lines match)"),
+        None => String::new(),
+    };
+    Diagnostic::new(
+        severity,
+        crate::config::diagnostic::KeyPath::new().key(finding.rule),
+        &format!("{skill}/{}", finding.file),
+        format!(
+            "[{}] {}{}{}",
+            finding.level.word(),
+            finding.message,
+            line,
+            count
+        ),
+    )
 }
 
 fn plural(n: usize) -> &'static str {
