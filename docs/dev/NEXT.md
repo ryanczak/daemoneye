@@ -14,7 +14,13 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted. Next: M47 phase 07, skills-tools.
+**Active phase:** M47 phase 07a, list-skills
+([`phase-07a-list-skills.md`](milestones/M47-knowledge/phase-07a-list-skills.md)),
+drafted 2026-12-08: the deferred `skills` group with `list_skills`, the
+listing renderer shared with `skill list`, and the catalog's overflow
+line and cap search. Phase 07 split at drafting: 07b holds the
+approval-gated writers.
+Next: `/rexymcp:dispatch 07a`.
 
 M47 history:
 - 06 audit — done 2026-12-08 (escalated: a hard_fail re-dispatched
