@@ -1,7 +1,7 @@
 # Phase 09 — chat-slash: `/skills` and `/skill <name> [args]`
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-08
 **Depends on:** phase 08 (done)
 **Estimated diff:** about +450 / −20 lines (about half of it tests)
@@ -371,3 +371,149 @@ Positive control for the real-HOME check: the marker file is newer than
 `~/.daemoneye`'s content until a test writes there — the same session's test
 runs (which write skill fixtures under the *test* HOME) left the real HOME
 untouched, and the check would have listed any file the run created.
+
+### Update — 2026-12-09 09:44 (complete, server-authored)
+
+**Summary:** Phase 09 (chat-slash) is implemented and committed (`b8f5eea`, working tree clean). The activation text that `activate_skill` returns now lives in one builder, `src/skills/activation.rs` (`lookup` + parts list + `<skill_resources>`); `dispatch_skills::dispatch` and the new daemon path `src/daemon/server/ask_skill.rs` both call it, and `dispatch_skills_tests.rs` is byte-identical to pre-phase (criterion 2) with `cargo test --lib -- dispatch_skills` green (40 passed). `/skills` is a pure render over the store scan in `slash_skills.rs` (tags, argument hint, elided description, disabled/none-installed lines); `/skill <name> [args]` sends `Request::Ask` with the new `#[serde(default)] skill: Option<SkillInvocation>` (protocol stays 1), and the daemon resolves it **before** `upsert_ask_session_and_load_state` — every refusal (disabled, ghost, unknown, invalid, `user-invocable: false`) returns one `Response::Error` with the session's turn count and `active_skills` verified unchanged by test; `disable-model-invocation` is not a refusal on this path, the activation text is injected as the user message with `The user ran /skill …`, and the directory name is recorded into `active_skills` with the session marked dirty. `HELP_TEXT` and the README slash-command table list both commands.
+
+**Notes for review**
+
+- One adaptation: the spec's edit order said the client's `/skill` handler lives in `slash.rs`/`chat_loop.rs`; I put it in the new `slash_skills.rs` (as the gotcha section directs) and gave `SlashCtx` the fields a streamed turn needs (`stdin`, `status`, `chat_width`) rather than routing through the chat loop — `sigwinch` was not needed since `ask_with_session_ratatui` opens its own.
+- The `AskRequest` now carries both `query` (as typed) and `effective_query` (what the turn runs with); `handle_ask` was also refactored slightly (turn-limit check extracted) to stay under the 150-line hygiene cap — no allowlist entries added or grown.
+- End-to-end verification is in the phase doc's Update Log: all four gates pass (0 warnings, clippy `-D warnings` clean, fmt clean, full `cargo test` 4134 lib + all integration suites green), the real-HOME check found nothing newer than its marker, and the ten criterion-1 tests exist and pass. A live chat check of `/skills` and `/skill` remains phase 13's close, per the test plan.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.33s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.18.1 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.54s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-7f0465263d85bc37)
+kill: (3109645): No such process
+kill: (-3110353): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-24014da7f3b28db9)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-7ebfccdde6d8c156)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-c0c73daa3b444562)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-6544e615af30b5e4)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-c06b032299c43dc5)
+     Running tests/integration.rs (target/debug/deps/integration-7ed37bf2c7b6fe7b)
+     Running tests/isolation.rs (target/debug/deps/isolation-e62fbb2f85f376f9)
+     Running tests/layering.rs (target/debug/deps/layering-0d54ee75f42d815f)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-8744794b04400d73)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-315f5718bbf37a54)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-55c1aae69eb791cb)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7d4d425facdee6f7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-8bc929810157e296)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b3110fd86e99af13)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `README.md` — +2 -0
+- `docs/dev/milestones/M47-knowledge/README.md` — +1 -1
+- `docs/dev/milestones/M47-knowledge/phase-09-chat-slash.md` — +119 -1
+- `src/cli/commands/ask.rs` — +2 -0
+- `src/cli/commands/chat.rs` — +2 -0
+- `src/cli/commands/chat_loop.rs` — +9 -0
+- `src/cli/commands/slash.rs` — +13 -0
+- `src/cli/commands/slash_skills.rs` — +171 -0
+- `src/cli/commands/slash_skills_tests.rs` — +261 -0
+- `src/cli/commands/stream.rs` — +4 -0
+- `src/cli/commands/stream_ask.rs` — +1 -0
+- `src/daemon/executor/dispatch_skills.rs` — +39 -176
+- `src/daemon/server/ask.rs` — +41 -7
+- `src/daemon/server/ask_helpers.rs` — +3 -1
+- `src/daemon/server/ask_skill.rs` — +96 -0
+- `src/daemon/server/ask_skill_tests.rs` — +290 -0
+- `src/daemon/server/ingress.rs` — +3 -0
+- `src/daemon/server/mod.rs` — +3 -0
+- `src/ipc.rs` — +5 -0
+- `src/ipc_tests.rs` — +35 -0
+- `src/ipc_types.rs` — +12 -0
+- `src/skills/activation.rs` — +172 -0
+- `src/skills/activation_tests.rs` — +186 -0
+- `src/skills/mod.rs` — +5 -0
+- `tests/integration.rs` — +1 -0
+
+**Commit:** b8f5eea06d74561dbd1713e667a878e04e75bf34
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
