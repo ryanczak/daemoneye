@@ -1,7 +1,7 @@
 # Phase 10a — ghost-skills: the skills a ghost may use
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-09
 **Depends on:** phase 09 (done)
 **Estimated diff:** about +450 / −20 lines (more than half of it tests)
@@ -349,3 +349,147 @@ $ grep -n "not staged into sandboxes yet" src/daemon/executor/dispatch_skills.rs
 $ grep -n "pub fn ghost_sandbox_pty" src/daemon/executor/ghost_sandbox.rs
 51:pub fn ghost_sandbox_pty(
 ```
+
+### Update — 2026-12-09 11:52 (complete, server-authored)
+
+**Summary:** Phase 10a (ghost-skills) is implemented in the spec's edit order. `GhostConfig` and `AgentConfig` gained `skills: Vec<String>` (`#[serde(default)]`, no protocol bump — `PROTOCOL_VERSION` stays 1); the runbook's `skills:` frontmatter parses like `hosts:`, and `apply_agent_to_ghost_config` unions the agent's names into the ghost's (empty means **none**, never unrestricted, pinned by tests). `catalog_block` gained a name filter the chat path passes as `None`; `build_ghost_prompt` renders the filtered `## Available Skills` block only when the ghost names skills and skills are enabled. `activate_skill`/`list_skills` in a ghost resolve the name as chat does, refuse the sbx-sandbox case before the lookup (naming the phase-10b staging gap), and refuse unnamed skills with the allowed set named (`none` when empty) with no side effect on `active_skills`. `narrow_to_caller` intersects a child's skills with the caller's; the workspace check reports an `Error` for a runbook or agent `skills` name resolving to no installed valid skill, silent when skills are disabled. CLAUDE.md's `activate_skill` row and `GhostConfig fields` bullet were updated; `assets/prompts/sre.toml` untouched.
+
+**End-to-end verification:** all four gates pass (`fmt --check` clean, build zero warnings, clippy `-D warnings` clean, full `cargo test` every suite ok — lib 4148 passed, isolation 20 passed). Criterion 1's name loop prints nothing; criterion 2's `-- dispatch_skills catalog` run is green (72 passed) with the only `^-` diff lines being the harness/call-site signature adaptations the spec authorizes (no assertion or test body changed); criterion 3's manifests show no diff; criterion 4's real-HOME check (`find ~/.daemoneye -newer <marker>`) prints nothing. All evidence is pasted into the phase doc's Update Log.
+
+**Notes for review:**
+- The `GhostPolicy.skills` field is populated in `from_config` and read by the dispatchers via a session-store lookup (`policy_for`) rather than threading the policy through `route` — the route signatures for `dispatch`/`dispatch_skill_call` are otherwise unchanged from phase 09's shape (one added `session_id` param on `dispatch_skill_call`).
+- One environment note: the isolation suite briefly failed with "Disk quota exceeded" caused by ~45k stale `/tmp/.tmp*` tempdirs from earlier sessions on this host (tmpfs inode pressure), not by this phase's code; after clearing only those stale directories the suite is green, and a test-forced `config::install` approach was rejected in favor of the on-disk-config harness the file already used.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.18.1 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 17.43s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.31s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-7f0465263d85bc37)
+kill: (3284637): No such process
+kill: (-3285318): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-24014da7f3b28db9)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-7ebfccdde6d8c156)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-c0c73daa3b444562)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-6544e615af30b5e4)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-c06b032299c43dc5)
+     Running tests/integration.rs (target/debug/deps/integration-7ed37bf2c7b6fe7b)
+     Running tests/isolation.rs (target/debug/deps/isolation-e62fbb2f85f376f9)
+     Running tests/layering.rs (target/debug/deps/layering-0d54ee75f42d815f)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-8744794b04400d73)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-315f5718bbf37a54)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-55c1aae69eb791cb)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-7d4d425facdee6f7)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-8bc929810157e296)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-b3110fd86e99af13)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +2 -2
+- `docs/dev/milestones/M47-knowledge/README.md` — +1 -1
+- `docs/dev/milestones/M47-knowledge/phase-10a-ghost-skills.md` — +138 -1
+- `src/agents/mod.rs` — +44 -0
+- `src/daemon/executor/dispatch_skills.rs` — +251 -37
+- `src/daemon/executor/dispatch_skills_tests.rs` — +162 -5
+- `src/daemon/executor/knowledge/agents.rs` — +3 -0
+- `src/daemon/executor/knowledge/ghost.rs` — +44 -0
+- `src/daemon/executor/mod.rs` — +2 -0
+- `src/daemon/executor/route.rs` — +4 -1
+- `src/daemon/ghost/prompt.rs` — +10 -1
+- `src/daemon/ghost.rs` — +94 -0
+- `src/daemon/policy.rs` — +5 -0
+- `src/daemon/policy_tests.rs` — +4 -0
+- `src/daemon/prompt.rs` — +1 -1
+- `src/daemon/workspace_check.rs` — +123 -0
+- `src/ipc_types.rs` — +9 -0
+- `src/runbook.rs` — +19 -0
+- `src/skills/catalog.rs` — +9 -4
+- `src/skills/catalog_tests.rs` — +60 -3
+- `tests/integration.rs` — +6 -0
+
+**Commit:** cd8445417a9e565f1dd3fdbc68a5d91c66ffc22d
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
