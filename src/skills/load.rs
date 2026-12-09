@@ -83,11 +83,7 @@ pub fn parse_skill(
     };
 
     diagnostics.extend(validate::check_name(&name, dir, &file, strictness));
-    diagnostics.extend(validate::check_description_len(
-        &description,
-        &file,
-        strictness,
-    ));
+    diagnostics.extend(validate::check_description_len(&description, &file));
     if let Some(compatibility) = mapping.get("compatibility").and_then(Value::as_str) {
         diagnostics.extend(validate::check_compatibility_len(
             compatibility,

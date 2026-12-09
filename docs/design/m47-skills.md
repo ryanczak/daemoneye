@@ -93,7 +93,7 @@ model's catalog. Exempt activated skill content from pruning.
 
 | Field | DaemonEye |
 |---|---|
-| `name`, `description` | Catalog and activation. Standard constraints are diagnostics: `Error` only for a missing description or unparseable frontmatter (the skill is skipped); a name/directory mismatch or bad charset is a `Warning` at load and an `Error` at install and in `write_skill`. |
+| `name`, `description` | Catalog and activation. Standard constraints are diagnostics: `Error` only for a missing description or unparseable frontmatter (the skill is skipped); a name/directory mismatch or bad charset is a `Warning` at load and an `Error` at install and in `write_skill`. A description over 1024 characters is a `Warning` everywhere, install included (PE, 2026-12-08), so skills written for other harnesses install. |
 | `when_to_use` | Appended to the description in the catalog. |
 | `license`, `compatibility`, `version`, `homepage` | Shown by `skill info` / `list_skills`. |
 | `disable-model-invocation: true` | Left out of the model's catalog; `activate_skill` refuses it; the user can still run it with `/skill`. |

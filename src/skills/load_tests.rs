@@ -68,7 +68,7 @@ fn a_non_mapping_frontmatter_is_skipped() {
 }
 
 #[test]
-fn long_description_and_compatibility_are_violations() {
+fn long_description_warns_and_long_compatibility_is_an_install_error() {
     let long_description = "d".repeat(1100);
     let long_compatibility = "c".repeat(510);
     let text = format!(
@@ -90,6 +90,12 @@ fn long_description_and_compatibility_are_violations() {
     let (_, install_diagnostics) = parse_skill("x", &text, Strictness::Install);
     assert!(
         install_diagnostics
+            .iter()
+            .any(|d| d.path.to_string() == "description" && d.severity == Severity::Warning),
+        "an over-long description warns at install too"
+    );
+    assert!(
+        !install_diagnostics
             .iter()
             .any(|d| d.path.to_string() == "description" && d.severity == Severity::Error)
     );

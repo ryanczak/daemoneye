@@ -88,15 +88,14 @@ pub fn violation_missing_name(file: &str, strictness: Strictness) -> Diagnostic 
     )
 }
 
-/// Over 1024 characters is a violation of the standard's `description` cap.
-pub fn check_description_len(
-    description: &str,
-    file: &str,
-    strictness: Strictness,
-) -> Option<Diagnostic> {
+/// Over 1024 characters breaks the standard's `description` cap. It is a
+/// `Warning` at every strictness, install included (PE, 2026-12-08): skills
+/// published for other harnesses, Anthropic's `claude-api` among them, carry
+/// longer descriptions, and the catalog shortens a long one anyway.
+pub fn check_description_len(description: &str, file: &str) -> Option<Diagnostic> {
     (description.chars().count() > 1024).then(|| {
-        violation(
-            strictness,
+        Diagnostic::new(
+            Severity::Warning,
             KeyPath::new().key("description"),
             file,
             format!(

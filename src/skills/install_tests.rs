@@ -530,6 +530,28 @@ fn install_by_name_selects_one_of_several() {
 // validate -----------------------------------------------------------------
 
 #[test]
+fn install_accepts_a_description_over_the_standard_cap() {
+    // PE 2026-12-08: the 1024-character description cap warns at install
+    // too, so a skill written for another harness (claude-api) installs.
+    let roots = Roots::new();
+    let src = unique_temp("src");
+    let dir = src.join("long");
+    fs::create_dir_all(&dir).expect("dir");
+    fs::write(
+        dir.join("SKILL.md"),
+        format!(
+            "---\nname: long\ndescription: {}\n---\nbody\n",
+            "d".repeat(1100)
+        ),
+    )
+    .expect("SKILL.md");
+
+    let prepared = install_ok(&roots, &src, NONE);
+    commit_install(prepared, &roots.skills).expect("commit");
+    assert!(roots.skills.join("long").join("SKILL.md").is_file());
+}
+
+#[test]
 fn install_refuses_an_invalid_skill() {
     let roots = Roots::new();
     let src = unique_temp("src");
