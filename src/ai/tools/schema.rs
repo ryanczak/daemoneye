@@ -98,7 +98,7 @@ pub fn category_of(tool_name: &str) -> Option<Category> {
 pub(super) fn enum_values(param_name: &str) -> Option<&'static [&'static str]> {
     match param_name {
         "operation" => Some(&["edit", "create", "delete", "copy"]),
-        "kind" => Some(&["runbooks", "scripts", "memory", "events", "all"]),
+        "kind" => Some(&["runbooks", "scripts", "skills", "memory", "events", "all"]),
         "category" => Some(&["session", "knowledge", "incident"]),
         _ => None,
     }

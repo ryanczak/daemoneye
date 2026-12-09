@@ -10,7 +10,7 @@ use crate::util::UnpoisonExt;
 
 /// Bump when the FTS5 schema changes. A database at any other version is
 /// dropped and recreated — the index is derived, so rebuilding is always safe.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// The process's one cached index connection, keyed by the path it was
 /// opened for. `rusqlite::Connection` is not `Sync`, so the connection is

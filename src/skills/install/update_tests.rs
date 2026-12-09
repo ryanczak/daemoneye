@@ -617,3 +617,56 @@ fn render_update_plan_shows_old_and_new() {
     assert!(text.contains("old: sha256:old"), "{text}");
     assert!(text.contains("new: sha256:new"), "{text}");
 }
+
+// ── Phase 11 (M47): the update re-indexes ─────────────────────────────────
+
+#[test]
+fn update_commit_reindexes_the_skill() {
+    let (_guard, _home) = crate::test_home();
+    let tree = Tree::new("reindex");
+    let repo = tree.repo("repo", "one");
+    // The index mirrors the configured skills directory only.
+    let roots = Roots {
+        skills: crate::config::skills_dir(),
+        quarantine: crate::config::skills_quarantine_dir(),
+    };
+    fs::create_dir_all(&roots.skills).expect("skills");
+    fs::create_dir_all(&roots.quarantine).expect("quarantine");
+
+    let prepared = super::super::prepare_source(
+        &crate::skills::install::Source::Git {
+            spec: repo.to_string_lossy().into_owned(),
+            url: repo.to_string_lossy().into_owned(),
+            subpath: Some("skills/probe".to_string()),
+            r#ref: None,
+        },
+        None,
+        false,
+        &roots.skills,
+        &roots.quarantine,
+        &test_options(),
+    )
+    .expect("prepare");
+    super::super::commit_install(prepared, &roots.skills).expect("commit");
+
+    tree.commit_change(&repo, "two");
+    let outcome = update_ok(&roots, "probe", None, false);
+    let prepared_update = match outcome {
+        UpdateOutcome::Prepared(p) => p,
+        UpdateOutcome::UpToDate(u) => panic!("expected a plan, got up to date: {u:?}"),
+    };
+    commit_update(*prepared_update, &roots.skills).expect("commit update");
+
+    let conn = crate::memory::index::open_index().expect("index");
+    let body: String = conn
+        .query_row(
+            "SELECT body FROM artifacts WHERE kind = 'skill' AND name = 'probe'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("skill row");
+    assert!(
+        body.contains("two"),
+        "the row must carry the updated SKILL.md: {body}"
+    );
+}

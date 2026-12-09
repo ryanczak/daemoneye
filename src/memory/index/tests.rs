@@ -761,7 +761,7 @@ fn schema_v2_creates_every_table() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
         .expect("query user_version");
-    assert_eq!(version, 2, "schema version should be 2");
+    assert_eq!(version, 3, "schema version should be 3");
 }
 
 #[test]
@@ -798,7 +798,7 @@ fn stale_v1_database_is_dropped_and_recreated() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
         .expect("query user_version");
-    assert_eq!(version, 2, "version should be 2 after upgrade");
+    assert_eq!(version, 3, "version should be 3 after upgrade");
 
     let stale: i64 = conn
         .query_row(

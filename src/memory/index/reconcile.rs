@@ -147,6 +147,27 @@ fn rebuild_artifacts(tx: &rusqlite::Connection) -> anyhow::Result<()> {
         .with_context(|| format!("indexing script {}", script.name))?;
     }
 
+    // Skills: independent of `[skills] enabled` — the index is a derived
+    // cache of what is installed, not of what is switched on.
+    for entry in crate::skills::store::scan(&crate::config::skills_dir()).entries {
+        let Some(skill) = &entry.skill else {
+            continue;
+        };
+        if !entry.is_valid() {
+            continue;
+        }
+        let body = std::fs::read_to_string(entry.path.join("SKILL.md"))
+            .or_else(|_| std::fs::read_to_string(entry.path.join("skill.md")));
+        let Ok(body) = body else {
+            continue;
+        };
+        tx.execute(
+            "INSERT INTO artifacts (kind, name, tags, body) VALUES (?1, ?2, ?3, ?4)",
+            ("skill", &entry.name, &skill.description, &body),
+        )
+        .with_context(|| format!("indexing skill {}", entry.name))?;
+    }
+
     Ok(())
 }
 

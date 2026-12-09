@@ -962,3 +962,90 @@ fn category_filter_excludes_other_categories() {
         "the one hit is the incident memory"
     );
 }
+
+// ── Phase 11 (M47): skills in the artifact corpus ─────────────────────────
+
+/// A valid skill directory at `root/<name>`, with a description containing
+/// `descword` for search tests.
+fn write_skill_dir(root: &std::path::Path, name: &str, description: &str) {
+    let dir = root.join(name);
+    std::fs::create_dir_all(&dir).expect("skill dir");
+    std::fs::write(
+        dir.join("SKILL.md"),
+        format!("---\nname: {name}\ndescription: {description}\n---\nbody of {name}\n"),
+    )
+    .expect("SKILL.md");
+}
+
+/// An invalid skill directory: no SKILL.md at all.
+fn write_broken_skill_dir(root: &std::path::Path, name: &str) {
+    std::fs::create_dir_all(root.join(name)).expect("skill dir");
+}
+
+#[test]
+fn reconcile_indexes_installed_skills() {
+    let (guard, _tmp) = crate::test_home();
+    let skills = crate::config::skills_dir();
+    write_skill_dir(&skills, "deploy-helper", "Helps deploy the service");
+    write_broken_skill_dir(&skills, "broken-skill");
+
+    let report = reconcile_index().expect("reconcile");
+
+    let conn = open_index().expect("index");
+    let count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM artifacts WHERE kind = 'skill'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("skill rows");
+    assert_eq!(count, 1, "the invalid skill must be left out");
+    let (name, tags, body): (String, String, String) = conn
+        .query_row(
+            "SELECT name, tags, body FROM artifacts WHERE kind = 'skill'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .expect("skill row");
+    assert_eq!(name, "deploy-helper", "name is the directory name");
+    assert!(
+        tags.contains("Helps deploy the service"),
+        "tags carry the description: {tags}"
+    );
+    assert!(
+        body.contains("body of deploy-helper"),
+        "body is SKILL.md: {body}"
+    );
+    assert!(
+        report.per_corpus.iter().any(|(c, _)| c == "artifacts"),
+        "the report still lists the artifacts corpus: {:?}",
+        report.per_corpus
+    );
+    drop(guard);
+}
+
+#[test]
+fn reconcile_leaves_out_an_invalid_skill() {
+    let (guard, _tmp) = crate::test_home();
+    let skills = crate::config::skills_dir();
+    write_broken_skill_dir(&skills, "no-skill-md");
+    write_broken_skill_dir(&skills, "bad-frontmatter");
+    std::fs::write(
+        skills.join("bad-frontmatter").join("SKILL.md"),
+        "not frontmatter",
+    )
+    .expect("SKILL.md");
+
+    reconcile_index().expect("reconcile");
+
+    let conn = open_index().expect("index");
+    let count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM artifacts WHERE kind = 'skill'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("skill rows");
+    assert_eq!(count, 0, "no invalid skill may reach the index");
+    drop(guard);
+}

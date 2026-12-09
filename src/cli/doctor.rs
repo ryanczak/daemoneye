@@ -13,7 +13,10 @@ use crate::cli::palette::{self, ColorDepth};
 
 #[path = "doctor_secrets.rs"]
 mod doctor_secrets;
+#[path = "doctor_skills.rs"]
+mod doctor_skills;
 use doctor_secrets::secrets_check;
+use doctor_skills::{SkillsForCheck, skills_check};
 #[path = "doctor_diagnose.rs"]
 mod doctor_diagnose;
 use doctor_diagnose::diagnose_check;
@@ -134,6 +137,10 @@ pub struct DoctorInputs {
     /// is disabled or the call failed. Filled whatever preflight said —
     /// diagnose explains a preflight failure too.
     pub sandbox_diagnose: Option<doctor_diagnose::DiagnoseReport>,
+    /// The installed skills' facts for the `skills` row (M47 11).
+    pub skills: Option<SkillsForCheck>,
+    /// `[skills] enabled`.
+    pub skills_enabled: bool,
 }
 
 /// The facts the `mcp` doctor row needs about one configured server.
@@ -177,6 +184,8 @@ impl Default for DoctorInputs {
             profile_secrets: Vec::new(),
             unset_from_env: Vec::new(),
             sandbox_diagnose: None,
+            skills: None,
+            skills_enabled: true,
         }
     }
 }
@@ -203,6 +212,7 @@ pub fn evaluate(inputs: &DoctorInputs) -> Vec<Check> {
         secrets_check(inputs),
         hosts_check(inputs),
         mcp_check(inputs),
+        skills_check(inputs),
         tmux_check(inputs),
         glyphs_check(inputs),
         sudo_scripts_check(inputs),
@@ -559,35 +569,45 @@ pub async fn gather() -> DoctorInputs {
         .map(|d| d.to_string())
         .collect();
     let mut config_warnings: Vec<String> = check.warnings().map(|d| d.to_string()).collect();
-    let (api_key, api_key_env_var, api_provider, sandbox_cfg, host_count, mcp_servers) =
-        match check.into_config(&path) {
-            Ok(cfg) => {
-                doctor_config::add_workspace(&cfg, &mut config_errors, &mut config_warnings);
-                let model = cfg.resolve_model(None);
-                (
-                    model.resolve_api_key(),
-                    model.api_key_env_var(),
-                    model.provider.name().to_string(),
-                    cfg.sandbox.clone(),
-                    cfg.hosts.len(),
-                    mcp_server_facts(&cfg),
-                )
-            }
-            // A broken config fails only the config check; the rest of the
-            // probes still run, because doctor reports rather than stops.
-            Err(_) => (
-                String::new(),
-                "",
-                "anthropic".to_string(),
-                crate::config::SandboxConfig::default(),
-                0,
-                Vec::new(),
-            ),
-        };
+    let (
+        api_key,
+        api_key_env_var,
+        api_provider,
+        sandbox_cfg,
+        host_count,
+        mcp_servers,
+        cfg_skills_enabled,
+    ) = match check.into_config(&path) {
+        Ok(cfg) => {
+            doctor_config::add_workspace(&cfg, &mut config_errors, &mut config_warnings);
+            let model = cfg.resolve_model(None);
+            let skills_enabled = cfg.skills.enabled;
+            (
+                model.resolve_api_key(),
+                model.api_key_env_var(),
+                model.provider.name().to_string(),
+                cfg.sandbox.clone(),
+                cfg.hosts.len(),
+                mcp_server_facts(&cfg),
+                skills_enabled,
+            )
+        }
+        // A broken config fails only the config check; the rest of the
+        // probes still run, because doctor reports rather than stops.
+        Err(_) => (
+            String::new(),
+            "",
+            "anthropic".to_string(),
+            crate::config::SandboxConfig::default(),
+            0,
+            Vec::new(),
+            true,
+        ),
+    };
 
     let daemon = crate::daemon::daemon_liveness().await;
     let login_shell = crate::shell::login_shell();
-    let shell_executable = login_shell_executable(&login_shell);
+    let shell_executable = doctor_config::login_shell_executable(&login_shell);
 
     let mut inputs = DoctorInputs {
         config_errors,
@@ -622,6 +642,8 @@ pub async fn gather() -> DoctorInputs {
         profile_secrets: Vec::new(),
         unset_from_env: Vec::new(),
         sandbox_diagnose: None,
+        skills: None,
+        skills_enabled: cfg_skills_enabled,
     };
 
     if inputs.sandbox_enabled {
@@ -653,6 +675,9 @@ pub async fn gather() -> DoctorInputs {
             inputs.global_secrets = doctor_secrets::global_secret_labels(&run).await;
         }
     }
+    inputs.skills = Some(doctor_skills::SkillsForCheck::collect(
+        &crate::config::skills_dir(),
+    ));
     for profile in sandbox_cfg.profile.values() {
         for secret in &profile.secrets {
             inputs
@@ -666,26 +691,6 @@ pub async fn gather() -> DoctorInputs {
         }
     }
     inputs
-}
-
-/// True when `shell` resolves on PATH (or absolutely) and is executable.
-/// A spawn failure of any other kind reads as not-executable, which is the
-/// answer doctor would give anyway.
-fn login_shell_executable(shell: &str) -> bool {
-    let candidate = std::path::Path::new(shell);
-    if candidate.is_absolute() {
-        return is_executable_file(candidate);
-    }
-    std::env::split_paths(&std::env::var("PATH").unwrap_or_default())
-        .map(|dir| dir.join(shell))
-        .any(|p| is_executable_file(&p))
-}
-
-fn is_executable_file(path: &std::path::Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path)
-        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
 }
 
 // ── Colour helpers (the same palette status.rs renders with) ─────────────────
@@ -804,6 +809,8 @@ mod tests {
             profile_secrets: Vec::new(),
             unset_from_env: Vec::new(),
             sandbox_diagnose: None,
+            skills: None,
+            skills_enabled: true,
         }
     }
 
@@ -1031,6 +1038,7 @@ mod tests {
                 "secrets",
                 "hosts",
                 "mcp",
+                "skills",
                 "tmux",
                 "status bar glyphs",
                 "sudo scripts"

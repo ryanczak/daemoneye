@@ -7,6 +7,7 @@ use std::path::Path;
 
 use super::source::rewrite_spec_ref;
 use super::{Outcome, Plan, QuarantineDir, Refusal, prepare_source};
+use crate::skills::index::reindex_skill;
 use crate::skills::lock::{
     LockEntry, LockError, LockFile, LockSource, LockSourceKind, Origin, lock_update, read_lock,
 };
@@ -323,7 +324,10 @@ pub fn commit_update(prepared: PreparedUpdate, skills_dir: &Path) -> Outcome<()>
     });
 
     match result {
-        Ok(_) => Ok(()),
+        Ok(_) => {
+            reindex_skill(skills_dir, &name);
+            Ok(())
+        }
         Err(e) => {
             // The lock was not written. Undo the moves in reverse order.
             if moved_new.get() {

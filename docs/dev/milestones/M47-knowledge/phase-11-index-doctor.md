@@ -1,7 +1,7 @@
 # Phase 11 — index-doctor: skills in search, and the doctor's skills row
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-09
 **Depends on:** phase 10b (done)
 **Estimated diff:** about +400 / −20 lines (more than half of it tests)
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-09 — drafted (todo).
+- 2026-12-09 — work begun (in-progress).
+- 2026-12-09 — hard_fail (NoProgressStall, 100 read-only turns at turn 318, after most of the edits); architect takeover; done.
 
 ## Goal
 
@@ -213,3 +215,90 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-09 14:25 (started)
+
+Task breakdown for this phase:
+
+1. Break down — read the architecture references.
+2. Implement, in the Spec's edit order:
+   a. `reconcile_indexes_installed_skills` + skills loop in `rebuild_artifacts`,
+      `SCHEMA_VERSION` 2 → 3.
+   b. Incremental re-index in `commit_install`, `commit_update`,
+      `commit_write_skill`, `remove`.
+   c. `search_repository` `skills` kind + `all`, tool text, `enum_values`.
+   d. Doctor `skills` row in new `src/cli/doctor_skills.rs` (four lines in
+      `doctor.rs`).
+   e. `CLAUDE.md` rows.
+3. Definition of done — fmt / build / clippy / test, acceptance criteria 1–3.
+4. Evidence — red line from step 1, green lines, end-to-end verification entry.
+
+### Update — 2026-12-09 (architect takeover after hard_fail)
+
+**Why:** the run stopped at turn 318 on `NoProgressStall` (100
+consecutive read-only turns). It had written nearly all of behaviours
+1–4 and was chasing a real-HOME leak its own change caused.
+
+**The leak (found and fixed):** the new incremental updates in
+`commit_install`, `commit_update`, `commit_write_skill` and `remove`
+write the `HOME`-derived `memory.db`. The existing install, update and
+author tests call those functions with a temp skills directory but the
+real `HOME`, so every `cargo test` wrote the real
+`~/.daemoneye/var/index/memory.db` (the marker check showed
+`memory.db-wal` / `-shm` newer than `/tmp/de-m47-11-marker`). The fix:
+the index mirrors the configured skills directory only, so a commit into
+any other directory leaves it alone (`is_indexed_dir`).
+
+**Changes on top of the executor's tree:**
+- New `src/skills/index.rs`: `reindex_skill` and `unindex_skill`, moved
+  out of `install.rs` (which had grown to 810 production lines, over the
+  800 cap), both gated on the configured skills directory, both
+  best-effort with a `warn` on failure.
+- `reindex_skill` now drops the row of a skill that is no longer valid,
+  as the rebuild leaves it out (before, a write that broke `SKILL.md` kept
+  a stale row).
+- `update_commit_reindexes_the_skill` runs under `crate::test_home()`
+  with the configured directories (it read the real index before).
+- `doctor_config.rs`: the moved `login_shell_executable` had been put
+  between `binary_present`'s doc comment and its function; the comments
+  are back on their functions.
+- Two tests in `src/skills/index.rs`:
+  `reindex_drops_a_skill_that_is_no_longer_valid`,
+  `reindex_leaves_the_index_alone_outside_the_configured_directory`.
+
+**Mutations (each restored after):**
+- M1, `rebuild_artifacts` indexes only invalid skills: caught by
+  `reconcile_indexes_installed_skills` and both search tests.
+- M2, no incremental index (`is_indexed_dir` → false): caught by the
+  install, remove, write and update tests.
+- M3, `all` searches a nonexistent skills directory: caught by
+  `search_repository_all_includes_skills`.
+- M4, the doctor row FAILs: caught by
+  `skills_check_warns_naming_each_problem` and
+  `skills_check_warns_on_a_dangerous_audit_finding`.
+- M5, an invalid skill keeps its row: caught by
+  `reindex_drops_a_skill_that_is_no_longer_valid`.
+- M6, every directory indexed: caught by
+  `reindex_leaves_the_index_alone_outside_the_configured_directory`.
+
+**Gates (final tree):**
+- `cargo fmt --all -- --check` passes.
+- `cargo clippy --all-targets --all-features -- -D warnings` passes.
+- `cargo test` passes: `test result: ok. 4182 passed; 0 failed; 10
+  ignored`. Every integration binary is green, including hygiene,
+  layering and doc_truth.
+
+**Acceptance:**
+- Criterion 1: the named-test loop prints nothing.
+- Criterion 2: the preservation `git diff --stat 4a03635d -- Cargo.toml
+  Cargo.lock tests/hygiene_allowlist.txt tests/layering_allowlist.txt`
+  prints nothing.
+- Criterion 3: `find ~/.daemoneye -newer /tmp/de-m47-11s-marker` prints
+  nothing after the full `cargo test`.
+
+**Left as found, for the PE:** the executor's run wrote the real
+`~/.daemoneye/var/index/memory.db` before the fix. The tests that leaked
+could have added `kind = 'skill'` rows for test skill names there, and
+the schema went from 2 to 3. The index is derived, so `daemoneye
+reindex` rebuilds it. That is the PE's call, because nothing here runs
+the binary against the real HOME.

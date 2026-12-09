@@ -71,6 +71,27 @@ pub(super) fn config_check(inputs: &DoctorInputs) -> Check {
     Check::ok("config", "loaded")
 }
 
+/// True when `shell` resolves on PATH (or absolutely) and is executable.
+/// A spawn failure of any other kind reads as not-executable, which is the
+/// answer doctor would give anyway. Here, not in `doctor.rs`, to keep that
+/// file under the hygiene cap.
+pub(super) fn login_shell_executable(shell: &str) -> bool {
+    let candidate = std::path::Path::new(shell);
+    if candidate.is_absolute() {
+        return is_executable_file(candidate);
+    }
+    std::env::split_paths(&std::env::var("PATH").unwrap_or_default())
+        .map(|dir| dir.join(shell))
+        .any(|p| is_executable_file(&p))
+}
+
+fn is_executable_file(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
 /// Is `name` on PATH as a plain file? The same shape `which_ssh` / `which_sbx`
 /// use. Here, not in `doctor.rs`, to keep that file under the hygiene cap.
 pub(super) fn binary_present(name: &str) -> bool {

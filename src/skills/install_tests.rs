@@ -1162,3 +1162,60 @@ fn update_force_does_not_override_a_dangerous_finding() {
         "the quarantine is empty"
     );
 }
+
+// ── Phase 11 (M47): the index tracks the writers ──────────────────────────
+
+fn skill_row_count(name: &str) -> i64 {
+    let conn = crate::memory::index::open_index().expect("index");
+    conn.query_row(
+        "SELECT count(*) FROM artifacts WHERE kind = 'skill' AND name = ?1",
+        (name,),
+        |r| r.get(0),
+    )
+    .expect("count")
+}
+
+fn prepare_in_home(source: &Path, name: Option<&str>) -> crate::skills::install::Prepared {
+    let skills = crate::config::skills_dir();
+    let quarantine = crate::config::skills_quarantine_dir();
+    match prepare_install(&source.to_string_lossy(), name, &skills, &quarantine) {
+        Ok(p) => p,
+        Err(r) => panic!("install should succeed, refused: {r}"),
+    }
+}
+
+#[test]
+fn install_commit_indexes_the_skill() {
+    let (guard, home) = crate::test_home();
+    let source = write_skill(home.path(), "index-me", "");
+    let skills = crate::config::skills_dir();
+    let prepared = prepare_in_home(&source, NONE);
+    commit_install(prepared, &skills).expect("commit");
+
+    assert_eq!(
+        skill_row_count("index-me"),
+        1,
+        "the install must add the skill's index row"
+    );
+    drop(guard);
+}
+
+#[test]
+fn remove_unindexes_the_skill() {
+    let (guard, home) = crate::test_home();
+    let source = write_skill(home.path(), "gone-soon", "");
+    let skills = crate::config::skills_dir();
+    let quarantine = crate::config::skills_quarantine_dir();
+    let prepared = prepare_in_home(&source, NONE);
+    commit_install(prepared, &skills).expect("commit");
+    assert_eq!(skill_row_count("gone-soon"), 1, "precondition: indexed");
+
+    remove(&skills, &quarantine, "gone-soon").expect("remove");
+
+    assert_eq!(
+        skill_row_count("gone-soon"),
+        0,
+        "the remove must drop the skill's index row"
+    );
+    drop(guard);
+}

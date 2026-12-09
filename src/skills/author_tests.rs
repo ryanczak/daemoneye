@@ -488,3 +488,76 @@ fn write_skill_result_and_findings_render() {
     let continued = result_text("written", "MORE.md", false, &[]);
     assert!(!continued.contains("activate_skill"), "{continued}");
 }
+
+// ── Phase 11 (M47): the index follows the writes ──────────────────────────
+
+#[test]
+fn write_skill_commit_indexes_the_skill() {
+    let (guard, home) = crate::test_home();
+    let skills = crate::config::skills_dir();
+    let md = VALID_SKILL_MD;
+
+    commit_write_skill(&skills, "written", "SKILL.md", md).expect("commit");
+
+    let conn = crate::memory::index::open_index().expect("index");
+    let (name, body): (String, String) = conn
+        .query_row(
+            "SELECT name, body FROM artifacts WHERE kind = 'skill'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("skill row");
+    assert_eq!(name, "written");
+    assert!(
+        body.contains("Do the thing."),
+        "body is the SKILL.md: {body}"
+    );
+
+    // A second write over the same skill replaces the row, not duplicates.
+    // The cached connection keyed to this test's HOME is dropped first, so
+    // the fresh read does not keep a stale snapshot.
+    drop(conn);
+    commit_write_skill(
+        &skills,
+        "written",
+        "SKILL.md",
+        &md.replace("Do the thing.", "Now different."),
+    )
+    .expect("second commit");
+    let conn = crate::memory::index::open_index().expect("index");
+    let count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM artifacts WHERE kind = 'skill'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("count");
+    assert_eq!(count, 1, "a re-write replaces the row");
+    drop(conn);
+    drop(home);
+    drop(guard);
+}
+
+#[test]
+fn write_skill_commit_indexes_a_non_skill_md_write_of_a_valid_skill() {
+    let (guard, home) = crate::test_home();
+    let skills = crate::config::skills_dir();
+
+    // The first write must be SKILL.md (plan refuses otherwise); the second,
+    // an extra file, still re-indexes the skill.
+    commit_write_skill(&skills, "written", "SKILL.md", VALID_SKILL_MD).expect("first commit");
+    commit_write_skill(&skills, "written", "NOTES.md", "notes\n").expect("second commit");
+
+    let conn = crate::memory::index::open_index().expect("index");
+    let count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM artifacts WHERE kind = 'skill' AND name = 'written'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("count");
+    assert_eq!(count, 1, "the extra-file write keeps the row present");
+    drop(conn);
+    drop(home);
+    drop(guard);
+}

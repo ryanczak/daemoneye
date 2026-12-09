@@ -834,3 +834,67 @@ fn new_kinds_survive_unwritable_index() {
         std::fs::set_permissions(index_dir, original_perms).unwrap();
     });
 }
+
+// ── Phase 11 (M47): skills are searchable ─────────────────────────────────
+
+#[test]
+fn search_repository_finds_a_skill_by_its_description() {
+    let tmp = temp_home();
+    with_home(&tmp, || {
+        let skills = crate::config::skills_dir();
+        let dir = skills.join("rotate-keys");
+        std::fs::create_dir_all(&dir).unwrap();
+        let content = "---\nname: rotate-keys\ndescription: Rotates the API credentials quarterly\n---\nbody\n";
+        std::fs::write(dir.join("SKILL.md"), content).unwrap();
+
+        // Reconcile builds the artifact corpus from the skills on disk.
+        crate::memory::index::reconcile_index().unwrap();
+
+        // The word occurs only in the description, not in the body.
+        let results = search_repository("credentials", "skills", 1);
+        assert!(!results.is_empty(), "the description must find the skill");
+        let hit = results
+            .iter()
+            .find(|r| r.kind == "skill")
+            .expect("a skill-kind result");
+        assert_eq!(hit.name, "rotate-keys", "the name is the directory name");
+        assert!(
+            hit.matched_line.contains("credentials"),
+            "the line is mapped back to SKILL.md: {hit:?}"
+        );
+    });
+}
+
+#[test]
+fn search_repository_all_includes_skills() {
+    let tmp = temp_home();
+    with_home(&tmp, || {
+        let skills = crate::config::skills_dir();
+        let dir = skills.join("quench-alerts");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: quench-alerts\ndescription: Handles quench alarms\n---\nbody\n",
+        )
+        .unwrap();
+        crate::memory::index::reconcile_index().unwrap();
+
+        let results = search_repository("quench", "all", 0);
+        assert!(
+            results
+                .iter()
+                .any(|r| r.kind == "skill" && r.name == "quench-alerts"),
+            "'all' must include the skill hits: {results:?}"
+        );
+    });
+}
+
+#[test]
+fn skills_search_returns_nothing_when_no_skill_matches() {
+    let tmp = temp_home();
+    with_home(&tmp, || {
+        crate::memory::index::reconcile_index().unwrap();
+        let results = search_repository("zzzunmatchable", "skills", 0);
+        assert!(results.is_empty());
+    });
+}

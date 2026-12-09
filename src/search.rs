@@ -3,6 +3,7 @@ use std::path::PathBuf;
 pub(crate) use crate::util::json_to_readable;
 
 /// A single search match.
+#[derive(Debug)]
 pub struct SearchResult {
     pub kind: String,
     pub name: String,
@@ -17,7 +18,7 @@ const EVENTS_TAIL_LINES: usize = 10_000;
 
 /// Search across knowledge-base directories.
 ///
-/// `kind`: `"runbooks"` | `"scripts"` | `"memory"` | `"events"` | `"all"`
+/// `kind`: `"runbooks"` | `"scripts"` | `"skills"` | `"memory"` | `"events"` | `"all"`
 /// `context_lines`: lines of surrounding context to include with each match.
 #[cfg(test)]
 pub fn search_repository(query: &str, kind: &str, context_lines: usize) -> Vec<SearchResult> {
@@ -51,6 +52,16 @@ pub fn search_repository_with_namespaces(
                 &query_lower,
                 context_lines,
                 index_kind,
+                &mut results,
+            );
+        }
+        "skills" => {
+            let skills_dir = crate::config::skills_dir();
+            search_skills_fts(
+                &skills_dir,
+                query,
+                &query_lower,
+                context_lines,
                 &mut results,
             );
         }
@@ -89,6 +100,15 @@ pub fn search_repository_with_namespaces(
                 &query_lower,
                 context_lines,
                 Some("script"),
+                &mut results,
+            );
+            // Skills
+            let skills_dir = crate::config::skills_dir();
+            search_skills_fts(
+                &skills_dir,
+                query,
+                &query_lower,
+                context_lines,
                 &mut results,
             );
             // Events
@@ -247,6 +267,81 @@ fn search_artifact_dir_fts(
             context_before: Vec::new(),
             context_after: Vec::new(),
         });
+    }
+}
+
+/// Search the installed skills using FTS over the artifact corpus, mapping
+/// each hit back to `skills/<name>/SKILL.md` for its line matches. There is
+/// no filename-only pass: a skill is found by its indexed content.
+fn search_skills_fts(
+    skills_dir: &std::path::Path,
+    query: &str,
+    query_lower: &str,
+    context_lines: usize,
+    results: &mut Vec<SearchResult>,
+) {
+    let index_hits = crate::memory::index::search_artifacts(query, MAX_RESULTS, Some("skill"));
+
+    for hit in index_hits {
+        if results.len() >= MAX_RESULTS {
+            break;
+        }
+        let path = skills_dir.join(&hit.name).join("SKILL.md");
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let lines: Vec<&str> = content.lines().collect();
+
+        let has_literal = lines.iter().any(|l| l.to_lowercase().contains(query_lower));
+
+        if has_literal {
+            for (i, line) in lines.iter().enumerate() {
+                if results.len() >= MAX_RESULTS {
+                    break;
+                }
+                if line.to_lowercase().contains(query_lower) {
+                    let before_start = i.saturating_sub(context_lines);
+                    let after_end = (i + context_lines + 1).min(lines.len());
+                    results.push(SearchResult {
+                        kind: "skill".to_string(),
+                        name: hit.name.clone(),
+                        line_number: i + 1,
+                        matched_line: line.to_string(),
+                        context_before: lines[before_start..i]
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect(),
+                        context_after: lines[i + 1..after_end]
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect(),
+                    });
+                }
+            }
+        } else {
+            // The stemmed hit has no literal substring — still emit the
+            // first non-empty line so the skill is not silently dropped.
+            if let Some((first_idx, first_line)) =
+                lines.iter().enumerate().find(|(_, l)| !l.trim().is_empty())
+            {
+                let before_start = first_idx.saturating_sub(context_lines);
+                let after_end = (first_idx + context_lines + 1).min(lines.len());
+                results.push(SearchResult {
+                    kind: "skill".to_string(),
+                    name: hit.name.clone(),
+                    line_number: first_idx + 1,
+                    matched_line: first_line.to_string(),
+                    context_before: lines[before_start..first_idx]
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect(),
+                    context_after: lines[first_idx + 1..after_end]
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect(),
+                });
+            }
+        }
     }
 }
 

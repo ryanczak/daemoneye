@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::skills::audit::{self, Level, MAX_AUDIT_FILE_BYTES};
+use crate::skills::index::reindex_skill;
 use crate::skills::install::{Outcome, Refusal, check_remove_name, now_rfc3339};
 use crate::skills::load::parse_skill;
 use crate::skills::lock::{LockEntry, LockError, LockFile, Origin, lock_update};
@@ -300,7 +301,10 @@ pub fn commit_write_skill(
     );
 
     match result {
-        Ok((findings, _)) => Ok(findings),
+        Ok((findings, _)) => {
+            reindex_skill(skills_dir, name);
+            Ok(findings)
+        }
         Err(e) => {
             before.restore(&target, wrote.get());
             Err(Refusal(format!("the write was not committed: {e}")))

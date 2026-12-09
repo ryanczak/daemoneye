@@ -656,6 +656,7 @@ pub fn commit_install(prepared: Prepared, skills_dir: &Path) -> Outcome<()> {
     match result {
         Ok(((), _diagnostics)) => {
             drop(prepared);
+            crate::skills::index::reindex_skill(skills_dir, &name);
             Ok(())
         }
         Err(e) => {
@@ -734,6 +735,7 @@ pub fn remove(skills_dir: &Path, quarantine_root: &Path, name: &str) -> Result<S
         }
     };
     drop(quarantine);
+    crate::skills::index::unindex_skill(skills_dir, name);
     match note {
         Some(n) => Ok(n),
         None => Ok(String::new()),

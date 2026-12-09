@@ -457,7 +457,7 @@ fn enum_values_known_params() {
     );
     assert_eq!(
         enum_values("kind"),
-        Some(&["runbooks", "scripts", "memory", "events", "all"] as &[&str])
+        Some(&["runbooks", "scripts", "skills", "memory", "events", "all"] as &[&str])
     );
     assert_eq!(
         enum_values("category"),
@@ -487,7 +487,9 @@ fn anthropic_render_emits_enums() {
     let kind = &search["input_schema"]["properties"]["kind"];
     assert_eq!(
         kind.get("enum"),
-        Some(&json!(["runbooks", "scripts", "memory", "events", "all"])),
+        Some(&json!([
+            "runbooks", "scripts", "skills", "memory", "events", "all"
+        ])),
         "search_repository.kind must carry an enum"
     );
 
@@ -530,7 +532,9 @@ fn gemini_render_emits_enums() {
     let kind = &search["parameters"]["properties"]["kind"];
     assert_eq!(
         kind.get("enum"),
-        Some(&json!(["runbooks", "scripts", "memory", "events", "all"])),
+        Some(&json!([
+            "runbooks", "scripts", "skills", "memory", "events", "all"
+        ])),
         "search_repository.kind must carry an enum in Gemini render"
     );
 
