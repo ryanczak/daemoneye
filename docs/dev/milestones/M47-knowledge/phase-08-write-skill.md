@@ -1,7 +1,7 @@
 # Phase 08 — write-skill: the model authors a skill, one file at a time
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** review
+**Status:** in-progress (bounced: [bug-08-1](bugs/bug-08-1.md))
 **Drafted:** 2026-12-08
 **Depends on:** phase 07b (done)
 **Estimated diff:** about +550 / −10 lines (more than half of it tests)
@@ -11,6 +11,8 @@
 
 - 2026-12-08 — drafted (todo).
 - 2026-12-08 — started (in-progress).
+- 2026-12-08 — executor finished (review).
+- 2026-12-08 — review bounced: [bug-08-1](bugs/bug-08-1.md) (in-progress).
 
 ## Goal
 
@@ -209,6 +211,25 @@ any other file.
 5. **Evidence:** paste the red `test result:` line from step 1 of the
    edit order and the green lines for criteria 1 and 2 into the Update
    Log.
+
+6. **Bug-08-1** ([bugs/bug-08-1.md](bugs/bug-08-1.md)) is fixed:
+   every item of its Definition of done holds. This loop prints
+   nothing. It printed five `missing:` lines at the bounce:
+   `for t in write_skill_commit_failure_keeps_the_existing_file write_skill_plan_refuses_a_symlinked_skill_dir write_skill_result_carries_the_validation_warnings write_skill_commit_audits_with_the_ignored_fields write_skill_plan_refuses_bad_paths_in_an_existing_skill; do grep -rqE "fn $t\\b" src || echo "missing: $t"; done`
+   - A failed commit never removes or changes a file that existed
+     before the call. At the bounce, an edit whose lock write failed
+     deleted `SKILL.md`.
+   - A symlinked `skills/<name>` is refused at the plan. At the bounce,
+     a write went through it to a directory outside `skills/`.
+   - The result carries the `SKILL.md` validation warnings, and never
+     the previous write's audit findings.
+   - The commit's audit gets the skill's `ignored` list, so an
+     `install-recipe` finding comes back.
+   - Mutation: drop `|| component.starts_with('.')` from the
+     `check_rel_path` dot check, and `cargo test --lib -- write_skill`
+     fails. Remove the whole branch, and it fails again. Paste both red
+     `test result:` lines, then restore the tree. At the bounce, both
+     mutations stayed green at the unit level.
 
 ## Test plan
 
@@ -474,3 +495,59 @@ kill: (-2950272): No such process
 **Commit:** 9d566e01775432836eff421622711aea50b64475
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-08 (bounced)
+
+Bounced with [bug-08-1](bugs/bug-08-1.md) (major). Problems found,
+each reproduced with a throwaway test that was then reverted:
+
+- A failed commit deletes the file it was editing
+  (`src/skills/author.rs:307`). An edit whose lock write failed left
+  no `SKILL.md` at all.
+- A symlinked `skills/<name>` is written through. The ancestor walk
+  stops before it checks `skills/<name>` (`author.rs:200`).
+- The result carries the previous lock `audit_warnings` instead of the
+  `SKILL.md` validation warnings (`author.rs:102`).
+- Minor: the audit runs with an empty `ignored` list, so
+  `install-recipe` never fires (`author.rs:272`).
+- Minor: the path-refusal unit tests plan against a new skill, where
+  the new-skill rule refuses first. Removing the `..`/dot branch left
+  both unit tests green. Dropping only the hidden-component half left
+  every `write_skill` test green.
+- Nits: `to_tool_call` omits `content`, an unused `_rel`, and an odd
+  commit-test fixture.
+
+Criterion 6 holds the fix.
+
+Checked and fine:
+- The reviewer's re-run of all four gates passes. `cargo fmt --all --
+  --check` is clean, build and clippy are clean, and the full
+  `cargo test` gives lib `4100 passed; 0 failed; 10 ignored`, with
+  every integration binary green.
+- Criteria 1–4 hold. The 13-name loop prints nothing, `grep -c` prints
+  `2`, the preservation diff is empty, and
+  `find ~/.daemoneye -newer /tmp/de-m47-08-marker` prints nothing
+  after the reviewer's full run.
+- Mutations turned tests red:
+  - Drop the new-skill-starts-with-`SKILL.md` rule: 2 red.
+  - Lock origin `Installed`: 6 red.
+  - Skip the lock upsert: 7 red.
+  - `always_asked: false`: `write_skill_creates_a_skill_after_approval`
+    red.
+  - Remove the panel and the wait: 3 red.
+  - Make the ancestor check a no-op:
+    `write_skill_plan_refuses_a_symlinked_ancestor` red.
+- The `args.rs` shrink changes no behaviour. The five default helpers
+  return the same values and only lost `pub(super)`. Nothing outside
+  the file uses them, and the build proves it. `InstallSkillArgs` and
+  `RemoveSkillArgs` now use the family form of `impl_tool_args!`,
+  which builds the same `CallKind::Skill(SkillCall::…)` with the same
+  fields. `String::from` equals `to_string`.
+- `log_event` runs on the async side and carries no content. The panel
+  content is masked. There is no new `unwrap`, `expect`, `panic!`,
+  `unsafe` or `#[allow]` in production code. `dispatch_skills_write.rs`
+  is at 538 lines.
+- The docs are consistent: `CLAUDE.md` is 59 = 32 + 27 with the row,
+  the README row carries ⚠, `sre.toml` is updated, and `doc_truth` is
+  green. The `CLAUDE.md` row's "carries the validation warnings" is
+  true once item 3 is fixed.
