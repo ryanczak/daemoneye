@@ -31,18 +31,51 @@ pub enum Activation {
     },
 }
 
+/// Where an activated skill's files are, and where its commands run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Location {
+    /// The skill's files stay on the daemon host, at the skill's directory:
+    /// its scripts run in daemon-host shells. Chat and an unsandboxed ghost.
+    Host,
+    /// The skill's files are staged into the caller's sbx sandbox at
+    /// `/de/skills/<name>/`, and its scripts run there. A sandboxed ghost.
+    Sandbox,
+}
+
 /// Build the activation for `name` over `scan`, substituting `arguments`.
 /// Pure apart from the resource-directory read and the masking call.
 pub fn build(scan: &Scan, name: &str, arguments: &str, session_id: Option<&str>) -> Activation {
+    build_with(scan, name, arguments, session_id, Location::Host)
+}
+
+/// [`build`] with the skill's location. In `Sandbox` mode every path named
+/// is the in-VM one and the host is never probed: a sandboxed ghost's
+/// commands run in the VM, so daemon-host readiness says nothing.
+pub fn build_with(
+    scan: &Scan,
+    name: &str,
+    arguments: &str,
+    session_id: Option<&str>,
+    location: Location,
+) -> Activation {
     let Some(entry) = lookup(scan, name) else {
         return Activation::UnknownName(unknown_reason(scan, name));
     };
     let Some(skill) = &entry.skill else {
         return Activation::Invalid(invalid_reason(entry, name));
     };
+    let skill_dir: String = match location {
+        Location::Host => entry.path.display().to_string(),
+        Location::Sandbox => format!("{}/{}", crate::shell::sbx::STAGED_SKILLS_DIR, entry.name),
+    };
     let substituted = super::activate::substitute(
         &skill.body,
-        &entry.path,
+        match location {
+            Location::Host => &entry.path,
+            // `${CLAUDE_SKILL_DIR}` (and `{baseDir}`) name the in-VM path in
+            // sandbox mode: the host path never reaches the model.
+            Location::Sandbox => std::path::Path::new(&skill_dir),
+        },
         arguments,
         &skill.arguments,
         session_id,
@@ -52,17 +85,27 @@ pub fn build(scan: &Scan, name: &str, arguments: &str, session_id: Option<&str>)
         "<skill_content name=\"{}\">\n{}\n</skill_content>",
         skill.name, substituted.body
     ));
-    parts.push(format!("Skill directory: {}", entry.path.display()));
-    let missing = skill.requirements.missing(&RealHost);
-    if missing.is_empty() {
-        parts.push("Ready.".to_string());
-    } else {
-        let list = missing
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        parts.push(format!("Not ready on this host — missing: {list}"));
+    parts.push(format!("Skill directory: {skill_dir}"));
+    match location {
+        Location::Host => {
+            let missing = skill.requirements.missing(&RealHost);
+            if missing.is_empty() {
+                parts.push("Ready.".to_string());
+            } else {
+                let list = missing
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                parts.push(format!("Not ready on this host — missing: {list}"));
+            }
+        }
+        Location::Sandbox => {
+            parts.push(
+                "Readiness not checked: this Ghost Shell runs its commands in a sandbox."
+                    .to_string(),
+            );
+        }
     }
     if substituted.commands_neutralised {
         parts.push(
@@ -71,11 +114,17 @@ pub fn build(scan: &Scan, name: &str, arguments: &str, session_id: Option<&str>)
                 .to_string(),
         );
     }
-    parts.push(
-        "The skill's files live on the daemon host: its scripts run in daemon-host \
-         shells, not with `host` on a remote machine."
-            .to_string(),
-    );
+    match location {
+        Location::Host => parts.push(
+            "The skill's files live on the daemon host: its scripts run in daemon-host \
+             shells, not with `host` on a remote machine."
+                .to_string(),
+        ),
+        Location::Sandbox => parts.push(format!(
+            "The skill's files are staged in the sandbox at {skill_dir}; its scripts \
+             run there, inside the sandbox."
+        )),
+    }
     parts.push(resources_block(&entry.path));
     Activation::Ready {
         text: crate::ai::mask_sensitive(&parts.join("\n")),

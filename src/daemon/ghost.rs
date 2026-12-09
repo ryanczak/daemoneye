@@ -2065,4 +2065,45 @@ mod ghost_prompt_skills_tests {
             "skills disabled, no catalog: {system}"
         );
     }
+
+    #[test]
+    fn sandboxed_ghost_prompt_lists_its_named_skills() {
+        let (_guard, _dir) = crate::test_home();
+        install_skill("pdf", "Read PDFs.", "");
+        install_skill("jq", "Query JSON.", "");
+
+        // sbx enabled + no ssh_target = a sandboxed ghost. The catalog is
+        // the same filtered block as any ghost's: sandboxing narrows where
+        // the skill's files live, not which skills the ghost may use.
+        let sessions = SessionStore::new();
+        with_sessions(&sessions, |store| {
+            store.insert(
+                "g-skills".to_string(),
+                SessionEntry::new_ghost(
+                    "skills-rb",
+                    crate::ipc::GhostConfig {
+                        skills: vec!["pdf".to_string()],
+                        ..Default::default()
+                    },
+                    GhostTrigger::Interactive,
+                    Vec::new(),
+                ),
+            );
+        });
+        let mut config = crate::config::Config::default();
+        config.sandbox.enabled = true;
+        let system = build_ghost_prompt("g-skills", &sessions, &config).system;
+        assert!(
+            system.contains("## Available Skills"),
+            "the ghost catalog block is present: {system}"
+        );
+        assert!(
+            system.contains("- pdf — Read PDFs."),
+            "the named skill is listed: {system}"
+        );
+        assert!(
+            !system.contains("- jq"),
+            "an unnamed skill is left out: {system}"
+        );
+    }
 }

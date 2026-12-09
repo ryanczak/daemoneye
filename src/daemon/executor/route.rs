@@ -84,6 +84,7 @@ where
         sessions,
         bus,
         mcp,
+        sandboxes,
         ..
     } = ctx;
     let is_ghost = snap.ghost_policy.is_some();
@@ -122,6 +123,7 @@ where
                 client,
                 session_id,
                 is_ghost,
+                sandboxes,
                 sessions,
             )
             .await

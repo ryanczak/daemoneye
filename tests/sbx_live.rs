@@ -328,6 +328,61 @@ async fn sbx_contract_holds_on_the_installed_sbx() {
         ran.stdout
     );
 
+    // 2.4b stage_skill stages a temp skill whose script prints
+    //     `skill-staged-ok`, and the staged-skills dir is owned by agent.
+    let skill_name = "live_probe";
+    let skill_dir = dir.join(skill_name);
+    std::fs::create_dir_all(skill_dir.join("scripts")).expect("temp skill dirs");
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: live_probe\ndescription: live contract\n---\n\nBody.\n",
+    )
+    .expect("write SKILL.md");
+    let hello = skill_dir.join("scripts/hello.sh");
+    std::fs::write(&hello, "#!/bin/sh\nprintf 'skill-staged-ok\\n'\n").expect("write hello.sh");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hello, std::fs::Permissions::from_mode(0o700))
+            .expect("chmod 0700 hello.sh");
+    }
+    daemoneye::daemon::executor::ghost_skill_staging::stage_skill(
+        &run, &name, skill_name, &skill_dir,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("stage_skill failed: {e}"));
+    let skill_owner = run(sbx::exec_args(&name, &["stat", "-c", "%U", "/de/skills"])).await;
+    assert_eq!(
+        skill_owner.code,
+        Some(0),
+        "stat on /de/skills must succeed: {} / {}",
+        skill_owner.stdout,
+        skill_owner.stderr
+    );
+    assert_eq!(
+        skill_owner.stdout.trim(),
+        "agent",
+        "/de/skills must be owned by agent: {:?}",
+        skill_owner.stdout
+    );
+    let skill_ran = run(sbx::exec_args(
+        &name,
+        &["/de/skills/live_probe/scripts/hello.sh"],
+    ))
+    .await;
+    assert_eq!(
+        skill_ran.code,
+        Some(0),
+        "the staged skill's script must exit 0: {} / {}",
+        skill_ran.stdout,
+        skill_ran.stderr
+    );
+    assert!(
+        skill_ran.stdout.contains("skill-staged-ok"),
+        "the staged skill's script must print `skill-staged-ok`: {:?}",
+        skill_ran.stdout
+    );
+
     // 2.5 exec passes the command's exit code through.
     let code7 = run(sbx::exec_args(&name, &["sh", "-c", "exit 7"])).await;
     assert_eq!(

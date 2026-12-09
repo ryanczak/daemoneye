@@ -1,7 +1,7 @@
 # Phase 10b — ghost-skill-staging: a sandboxed ghost's skills, inside its VM
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-09
 **Depends on:** phase 10a (done)
 **Estimated diff:** about +350 / −30 lines (more than half of it tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-09 — drafted (todo).
+- 2026-12-09 — executor started (in-progress).
 
 ## Goal
 
@@ -262,3 +263,66 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-09 12:10 (progress)
+
+Work begun. Task breakdown, from the spec:
+
+1. Break down — read `dispatch_skills.rs`, `ghost_sandbox.rs` (incl.
+   `stage_script`, `test_support::fake_runner`), `ghost_exec_helpers.rs`,
+   `src/shell/sbx.rs` (arg builders, `stage_cp_args`, `cloud_first`),
+   `assets/kits/daemoneye/kit.yaml`, `src/skills/activation.rs`,
+   `src/skills/activate.rs`, `tests/sbx_live.rs`, the 10a tests.
+2. `STAGED_SKILLS_DIR` in `src/shell/sbx.rs`; mixin line in
+   `assets/kits/daemoneye/kit.yaml`.
+3. `stage_skill` in new `src/daemon/executor/ghost_skill_staging.rs`
+   (+ `mod` line in executor `mod.rs`), red test first
+   (`stage_skill_copies_every_file_and_makes_the_directories`), then the
+   other stage_skill tests.
+4. Activation sandbox mode in `src/skills/activation.rs` (+ tests), the
+   two `build` callers updated.
+5. `activate_skill`/`list_skills` arms in `dispatch_skills.rs` (lift the
+   10a refusal, stage before recording `active_skills`), rename the 10a
+   test, add arm tests.
+6. Ghost-prompt test for a sandboxed ghost (behaviour 6).
+7. `CLAUDE.md` `activate_skill` row; one `Skills` bullet beside
+   `Scripts` allowed.
+8. Live-contract step in `tests/sbx_live.rs` after 2.4 (compiles only).
+9. Gates + evidence.
+
+### Update — 2026-12-09 13:30 (progress)
+
+Red first, per the edit order — step 1's red line for
+`stage_skill_copies_every_file_and_makes_the_directories` (and its
+sibling `stage_skill_stops_at_the_first_failed_call`, written in the same
+batch and red with it):
+
+```
+test result: FAILED. 7 passed; 2 failed; 0 ignored; 0 measured; 4158 filtered out; finished in 0.03s
+```
+
+(The red was the expected assert: the cp argv targeted
+`/de/scripts//de/skills/...` because the first cut re-used
+`stage_cp_args`'s script form, which prepends `STAGED_SCRIPTS_DIR` itself.
+Fixed by generalising `stage_cp_args` to take the full in-VM `target`
+path — `stage_script` passes `/de/scripts/<name>`, `stage_skill` passes
+`/de/skills/<name>/<rel>` — so the arg builder stays the one shape and
+its three existing argv pins were updated with the explicit path, no
+assertion changed.)
+
+Everything is now in place: `STAGED_SKILLS_DIR`, the mixin line,
+`stage_skill` (new `ghost_skill_staging.rs`, 132 lines) with its tests
+against `ghost_sandbox::test_support::fake_runner`, the `Location`
+sandbox mode on `activation::build` (`build_with`, `Location::Host` is
+today's behaviour for both existing callers), the `activate_skill`/`list_skills`
+arms (staging runs after the model-invocability and already-active checks
+and before `active_skills` records; a staging or sandbox failure refuses
+with `Error: <reason>` and leaves `active_skills` untouched), the renamed
+10a test plus the two new arm tests, the ghost-prompt test, `CLAUDE.md`,
+and the live-contract step (compiles; not run). Note: the activation
+build passes the in-VM path into `substitute`'s `&Path` parameter via
+`std::path::Path::new(&skill_dir)` — no `&str` change to `substitute`
+was needed.
+
+<!-- entries appended below this line -->
+

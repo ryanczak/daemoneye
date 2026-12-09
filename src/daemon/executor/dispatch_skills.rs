@@ -6,22 +6,31 @@
 //!
 //! Phase 10a: a ghost may activate and list only the skills its runbook or
 //! agent named — the `skills` on its session's `GhostConfig`, read through
-//! the session store. A ghost whose commands run in the sbx sandbox is
-//! refused outright until skills are staged (phase 10b).
+//! the session store. Phase 10b: a ghost whose commands run in the sbx
+//! sandbox has the skill staged into its sandbox at `/de/skills/<name>/`
+//! before the activation is recorded, and the activation names that in-VM
+//! path; `list_skills` lists as for any other ghost and stages nothing.
 
 use super::*;
 
 use crate::ai::types::SkillCall;
+use crate::shell::{SbxRunner, real_runner, which_sbx};
 
 /// The calling session's `GhostPolicy`, read in one acquisition: `None` for
 /// a chat session or an unknown id.
 fn policy_for(session_id: Option<&str>, sessions: &SessionStore) -> Option<GhostPolicy> {
+    ghost_config_for(session_id, sessions).map(|config| GhostPolicy::from_config(&config))
+}
+
+/// The calling session's `GhostConfig`: `None` for a chat session or an
+/// unknown id.
+fn ghost_config_for(
+    session_id: Option<&str>,
+    sessions: &SessionStore,
+) -> Option<crate::ipc::GhostConfig> {
     let sid = session_id?;
     with_sessions(sessions, |store| {
-        store
-            .get(sid)
-            .and_then(|e| e.ghost_config().cloned())
-            .map(|config| GhostPolicy::from_config(&config))
+        store.get(sid).and_then(|e| e.ghost_config().cloned())
     })
 }
 
@@ -75,17 +84,20 @@ fn ghost_listing(
     crate::ai::mask_sensitive(&crate::skills::listing::render_tool(&filtered, dir))
 }
 
-/// True when this ghost's commands run in the sbx sandbox: skills are not
-/// staged into sandboxes yet (phase 10b), so every skill call is refused.
-fn ghost_sandbox_refusal(policy: &GhostPolicy, config: &crate::config::Config) -> Option<String> {
-    if super::ghost_sandbox::ghost_sandbox_pty(true, &config.sandbox, Some(policy)) {
-        return Some(
-            "Error: skills are not available to this Ghost Shell: it runs its \
-             commands in a sandbox, and skills are not staged into sandboxes yet."
-                .to_string(),
-        );
-    }
-    None
+/// True when this ghost's commands run in the sbx sandbox: its skill is
+/// staged into the sandbox before the activation is recorded, and the
+/// activation names the in-VM path.
+fn ghost_is_sandboxed(policy: &GhostPolicy, config: &crate::config::Config) -> bool {
+    super::ghost_sandbox::ghost_sandbox_pty(true, &config.sandbox, Some(policy))
+}
+
+/// The runner the sandboxed-activation path uses, exactly as
+/// `run_ghost_sandbox_branch` builds it: the installed `sbx`, or the bare
+/// name when `which_sbx` cannot see it (the sandbox create will refuse
+/// with its own `sandbox unavailable:` reason either way).
+fn ghost_sbx_runner() -> SbxRunner {
+    let program = which_sbx().unwrap_or_else(|_| "sbx".to_string());
+    real_runner(program)
 }
 
 /// The refusal for a ghost whose resolved skill is not in its list. Names
@@ -108,6 +120,7 @@ fn ghost_allow_refusal(policy: &GhostPolicy, resolved: Option<&str>) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn dispatch<C>(
     name: &str,
     arguments: Option<&str>,
@@ -115,6 +128,7 @@ pub(super) async fn dispatch<C>(
     client: &mut C,
     session_id: Option<&str>,
     is_ghost: bool,
+    sandboxes: &super::ghost_sandbox::SandboxState,
     sessions: &SessionStore,
 ) -> anyhow::Result<ToolCallOutcome>
 where
@@ -132,9 +146,6 @@ where
             let text = "Error: a Ghost Shell has no policy, so it may not use skills.";
             return send_result(client, id, text).await;
         };
-        if let Some(text) = ghost_sandbox_refusal(&policy, &config) {
-            return send_result(client, id, &text).await;
-        }
         let resolved = resolve(&scan, name);
         let allowed = resolved
             .as_deref()
@@ -144,6 +155,17 @@ where
             return send_result(client, id, &text).await;
         }
         let directory = resolved.unwrap_or_default();
+        let stage = if ghost_is_sandboxed(&policy, &config) {
+            Some(StagePlan {
+                session_id: session_id.unwrap_or_default().to_string(),
+                ghost: ghost_config_for(session_id, sessions),
+                runner: ghost_sbx_runner(),
+                sandboxes,
+                sandbox_cfg: config.sandbox.clone(),
+            })
+        } else {
+            None
+        };
         return activate(
             &scan,
             ActivationRequest {
@@ -152,6 +174,7 @@ where
                 arguments,
                 id,
                 session_id,
+                stage,
             },
             client,
             sessions,
@@ -166,6 +189,7 @@ where
             arguments,
             id,
             session_id,
+            stage: None,
         },
         client,
         sessions,
@@ -238,9 +262,6 @@ where
             let text = "Error: a Ghost Shell has no policy, so it may not use skills.";
             return send_result(client, id, text).await;
         };
-        if let Some(text) = ghost_sandbox_refusal(&policy, &config) {
-            return send_result(client, id, &text).await;
-        }
         let text = ghost_listing(&policy, &scan, &skills_dir);
         return send_result(client, id, &text).await;
     }
@@ -260,13 +281,48 @@ fn sessions_ghost(session_id: Option<&str>, sessions: &SessionStore) -> bool {
 
 /// The activation request minus the pieces `dispatch` already holds: the
 /// resolved name to build from, the name the model used, the arguments, and
-/// the caller's id/session.
+/// the caller's id/session. `stage` runs after the model-invocability and
+/// already-active checks pass and before `active_skills` records the skill;
+/// `Err` is a refusal reason (a sandbox that cannot be had, or a staging
+/// failure) and leaves `active_skills` untouched. `None` for chat and an
+/// unsandboxed ghost, which stage nothing.
 struct ActivationRequest<'a> {
     lookup_name: &'a str,
     display_name: &'a str,
     arguments: Option<&'a str>,
     id: &'a str,
     session_id: Option<&'a str>,
+    stage: Option<StagePlan<'a>>,
+}
+
+/// How a sandboxed ghost's skill reaches its sandbox before activation:
+/// the runner to call `sbx` through, the state that owns the run's sandbox,
+/// the sandbox config, and the ghost config the sandbox is created from.
+/// Built only for a ghost `ghost_is_sandboxed` is true for.
+struct StagePlan<'a> {
+    session_id: String,
+    ghost: Option<crate::ipc::GhostConfig>,
+    runner: SbxRunner,
+    sandboxes: &'a super::ghost_sandbox::SandboxState,
+    sandbox_cfg: crate::config::SandboxConfig,
+}
+
+impl StagePlan<'_> {
+    /// Make sure the ghost run's sandbox exists, then stage the skill named
+    /// `directory` (whose files are under `skills_dir/<directory>`) into it.
+    /// `Err` is the operator-facing reason, already prefixed.
+    async fn run(&self, directory: &str) -> Result<(), String> {
+        let host_dir = crate::config::skills_dir().join(directory);
+        let sandbox = super::ghost_sandbox::ensure_ghost_sandbox(
+            self.sandboxes,
+            &self.runner,
+            &self.sandbox_cfg,
+            &self.session_id,
+            self.ghost.as_ref(),
+        )
+        .await?;
+        super::ghost_skill_staging::stage_skill(&self.runner, &sandbox, directory, &host_dir).await
+    }
 }
 
 /// The shared activation body: build the activation, apply the
@@ -287,6 +343,7 @@ where
         arguments,
         id,
         session_id,
+        stage,
     } = request;
     let activation =
         crate::skills::activation::build(scan, lookup_name, arguments.unwrap_or(""), session_id);
@@ -314,6 +371,12 @@ where
                         "Skill {display_name:?} is already active in this session — its instructions are \
                          already in the conversation."
                     )
+                } else if let Some(plan) = &stage
+                    && let Err(reason) = plan.run(&directory).await
+                {
+                    // A sandbox that cannot be had, or a staging failure:
+                    // refused with no side effect, so a later call retries.
+                    format!("Error: {reason}")
                 } else {
                     with_sessions(sessions, |store| {
                         if let Some(session) = store.get_mut(sid) {

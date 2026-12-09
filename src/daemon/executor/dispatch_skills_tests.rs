@@ -7,6 +7,13 @@ use crate::daemon::executor::client::StreamClient;
 use crate::daemon::session::{SessionEntry, SessionStore};
 use std::io::Cursor;
 
+/// A fresh sandbox state standing in for the daemon's: the dispatch tests
+/// only cover what returns before any `sbx` call, so the state is never
+/// touched.
+fn default_sandboxes() -> crate::daemon::executor::ghost_sandbox::SandboxState {
+    crate::daemon::executor::ghost_sandbox::SandboxState::default()
+}
+
 /// A temp `HOME` with one skill installed: `SKILL.md`, `scripts/run.sh` and a
 /// `.hidden` file. Returns the guard, the temp dir and the skill's path.
 fn home_with_skill() -> (crate::TestHomeGuard, tempfile::TempDir, std::path::PathBuf) {
@@ -43,9 +50,19 @@ async fn run(
     let mut out = Vec::new();
     let mut reader = tokio::io::BufReader::new(Cursor::new(Vec::new()));
     let mut client = StreamClient::new(&mut out, &mut reader);
-    let outcome = dispatch(name, arguments, "c1", &mut client, sid, is_ghost, sessions)
-        .await
-        .expect("dispatch returns Ok");
+    let sandboxes = default_sandboxes();
+    let outcome = dispatch(
+        name,
+        arguments,
+        "c1",
+        &mut client,
+        sid,
+        is_ghost,
+        &sandboxes,
+        sessions,
+    )
+    .await
+    .expect("dispatch returns Ok");
     let ToolCallOutcome::Result(text) = outcome else {
         panic!("expected a Result, got {outcome:?}");
     };
@@ -471,34 +488,80 @@ async fn activate_skill_in_a_ghost_refuses_an_unnamed_skill() {
 }
 
 #[tokio::test]
-async fn activate_skill_in_a_sandboxed_ghost_is_refused() {
+async fn activate_skill_in_a_sandboxed_ghost_is_not_refused_for_the_sandbox() {
     let (_guard, _dir) = home_with_two_skills();
     // sbx enabled + no ssh_target = a sandboxed ghost (ghost_sandbox_pty).
-    // No handle is installed in unit tests, so `current()` reads the
-    // `etc/config.toml` under the test HOME on every call.
+    // No `sbx` handle exists in unit tests, so put the activation in the
+    // already-active state first: the note returns before any `sbx` call
+    // and the test stays hermetic — the point is that the phase-10a
+    // outright refusal is gone, not that staging ran.
     std::fs::write(
         crate::config::etc_dir().join("config.toml"),
         "[skills]\nenabled = true\n[sandbox]\nenabled = true\n",
     )
     .expect("write config.toml");
     let sessions = ghost_store_with("g1", &["probe"]);
+    with_sessions(&sessions, |store| {
+        let session = store.get_mut("g1").expect("the ghost session");
+        session.active_skills.insert("probe".to_string());
+    });
 
-    // The sandbox refusal comes before the lookup, even for a named skill.
+    let (text, _frames) = run("probe", None, Some("g1"), &sessions, true).await;
+    assert!(
+        text.contains("already active"),
+        "the already-active note, not a refusal: {text}"
+    );
+    assert!(
+        !text.contains("skills are not staged into sandboxes yet"),
+        "the phase-10a refusal is gone: {text}"
+    );
+}
+
+#[tokio::test]
+async fn activate_skill_in_a_sandboxed_ghost_still_refuses_an_unnamed_skill() {
+    let (_guard, _dir) = home_with_two_skills();
+    std::fs::write(
+        crate::config::etc_dir().join("config.toml"),
+        "[skills]\nenabled = true\n[sandbox]\nenabled = true\n",
+    )
+    .expect("write config.toml");
+    // The allow-list refusal runs before anything touches `sbx`.
+    let sessions = ghost_store_with("g1", &["other"]);
     let (text, _frames) = run("probe", None, Some("g1"), &sessions, true).await;
     assert!(text.starts_with("Error:"), "{text}");
-    assert!(text.contains("sandbox"), "{text}");
     assert!(
-        text.contains("not staged into sandboxes yet"),
-        "names the phase-10b follow-up: {text}"
+        !text.contains("sandbox"),
+        "the refusal is the allow-list one, not the sandbox: {text}"
     );
+    assert!(text.contains("(other)"), "names the allowed set: {text}");
     with_sessions(&sessions, |store| {
         let session = store.get("g1").expect("the ghost session");
         assert!(session.active_skills.is_empty(), "no side effect");
     });
+}
 
-    // `list_skills` is refused the same way.
+#[tokio::test]
+async fn list_skills_in_a_sandboxed_ghost_lists_its_skills() {
+    let (_guard, _dir) = home_with_two_skills();
+    // sbx enabled + no ssh_target = a sandboxed ghost. Listing stages
+    // nothing, so it behaves exactly as for an unsandboxed ghost.
+    std::fs::write(
+        crate::config::etc_dir().join("config.toml"),
+        "[skills]\nenabled = true\n[sandbox]\nenabled = true\n",
+    )
+    .expect("write config.toml");
+    let sessions = ghost_store_with("g1", &["other"]);
+
     let text = run_list_with(true, Some("g1"), Some(sessions.clone())).await;
-    assert!(text.contains("sandbox"), "{text}");
+    assert!(text.contains("other"), "the named skill is listed: {text}");
+    assert!(
+        !text.contains("name: probe") && !text.contains("probe/"),
+        "an unnamed skill is left out: {text}"
+    );
+    assert!(
+        !text.contains("sandbox"),
+        "listing is never refused for the sandbox: {text}"
+    );
 }
 
 #[tokio::test]

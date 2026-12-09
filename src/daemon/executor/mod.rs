@@ -21,10 +21,11 @@ mod file_ops;
 mod ghost_exec;
 pub(crate) mod ghost_remote;
 pub mod ghost_sandbox;
+pub mod ghost_skill_staging;
 pub(crate) mod host_gate;
-// The gate's two public pieces, reachable as `super::…` for this module's
-// children (`ghost_exec.rs`, `knowledge/ghost.rs`) and through their
-// `use super::*` globs for the dispatch arms.
+// The gate's two public pieces are reachable as `super::…` for this
+// module's children (`ghost_exec.rs`, `knowledge/ghost.rs`) and through
+// their `use super::*` globs for the dispatch arms.
 pub(crate) use host_gate::{ghost_host_refusal, refuse_ghost_host, resolve_host};
 pub(crate) mod knowledge;
 mod route;
@@ -37,7 +38,6 @@ pub(crate) mod shell_exec;
 mod shell_label;
 
 mod prompt_reply;
-
 pub(crate) use prompt_reply::reply_approval;
 
 use crate::ai::{CallKind, PendingCall, RunLogCall};

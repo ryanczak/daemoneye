@@ -169,7 +169,7 @@ fn staged_script_command_points_at_the_sandbox_copy() {
 #[test]
 fn stage_args_match_the_measured_shapes() {
     assert_eq!(
-        stage_cp_args("/h/s.sh", "de-ghost-r1", "s.sh"),
+        stage_cp_args("/h/s.sh", "de-ghost-r1", "/de/scripts/s.sh"),
         vec![
             "cp".to_string(),
             "/h/s.sh".to_string(),
@@ -1534,7 +1534,7 @@ fn cloud_name_puts_cloud_first_on_every_sandbox_builder() {
         shell_exec_args(&cloud_name, None),
         shell_exec_args(&cloud_name, Some("/w")),
         tagged_shell_exec_args(&cloud_name, "s3"),
-        stage_cp_args("/h/s.sh", &cloud_name, "s.sh"),
+        stage_cp_args("/h/s.sh", &cloud_name, "/de/scripts/s.sh"),
         policy_log_args(&cloud_name),
         policy_allow_args(&cloud_name, "api.github.com"),
         vm_signal_args(&cloud_name, "s3", VmOp::Stop),
@@ -1561,7 +1561,7 @@ fn cloud_name_puts_cloud_first_on_every_sandbox_builder() {
         vec!["exec", "-it", "-e", "DE_SHELL=s3", "de-ghost-r1", "bash"]
     );
     assert_eq!(
-        stage_cp_args("/h/s.sh", &local_name, "s.sh"),
+        stage_cp_args("/h/s.sh", &local_name, "/de/scripts/s.sh"),
         vec!["cp", "/h/s.sh", "de-ghost-r1:/de/scripts/s.sh"]
     );
     assert_eq!(

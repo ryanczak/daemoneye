@@ -7,6 +7,6 @@ capabilities:
   - type: com.docker.sandbox/lifecycle@1
     config:
       install:
-        - command: [sh, -c, "mkdir -p /de/scripts && chown agent:agent /de/scripts"]
+        - command: [sh, -c, "mkdir -p /de/scripts /de/skills && chown agent:agent /de/scripts /de/skills"]
           user: "0"
-          description: Create the staged-scripts directory
+          description: Create the staged-scripts and staged-skills directories

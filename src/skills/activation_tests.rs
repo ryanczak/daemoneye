@@ -4,7 +4,7 @@
 //! the builder's own branches: the three outcomes, the lookup order and the
 //! resources block.
 
-use super::activation::{Activation, build};
+use super::activation::{Activation, Location, build, build_with};
 use crate::config::diagnostic::{Diagnostic, KeyPath, Severity};
 use crate::skills::readout::read_out;
 use crate::skills::store::{Entry, LockStatus, Scan};
@@ -180,6 +180,108 @@ fn resources_block_lists_other_files_sorted_and_skips_hidden_and_skill_md() {
             assert!(resources.contains("scripts/run.sh"), "{resources}");
             assert!(!resources.contains(".hidden"), "{resources}");
             assert!(resources.contains("</skill_resources>"), "{resources}");
+        }
+        other => panic!("expected Ready, got {other:?}"),
+    }
+}
+
+// Phase 10b: the activation in a sandboxed ghost. --------------------------
+
+#[test]
+fn activation_in_a_sandbox_names_the_in_vm_directory() {
+    let (guard, dir) = crate::test_home();
+    let _guard = guard;
+    let body = "run ${CLAUDE_SKILL_DIR}/scripts/run.sh from {baseDir}\n";
+    let scan = scan_of(vec![entry_with(dir.path(), "probe", body)]);
+    match build_with(&scan, "probe", "", None, Location::Sandbox) {
+        Activation::Ready {
+            text,
+            directory,
+            skill,
+        } => {
+            assert_eq!(directory, "probe");
+            assert_eq!(skill.name, "probe");
+            assert!(
+                text.contains("/de/skills/probe/scripts/run.sh"),
+                "the placeholder names the in-VM path: {text}"
+            );
+            assert!(
+                text.contains("from /de/skills/probe"),
+                "`{{baseDir}}` names the in-VM path too: {text}"
+            );
+            assert!(
+                text.contains("Skill directory: /de/skills/probe"),
+                "the Skill directory line names the in-VM path: {text}"
+            );
+            assert!(
+                text.contains("Readiness not checked"),
+                "the host is not probed: {text}"
+            );
+            assert!(
+                !text.contains(dir.path().to_str().expect("utf-8 home")),
+                "the host directory's path never appears: {text}"
+            );
+            assert!(
+                text.contains("staged in the sandbox at /de/skills/probe"),
+                "the sandbox note names the staged directory: {text}"
+            );
+            assert!(
+                !text.contains("its scripts run in daemon-host"),
+                "the daemon-host note is replaced: {text}"
+            );
+        }
+        other => panic!("expected Ready, got {other:?}"),
+    }
+}
+
+#[test]
+fn activation_on_the_host_is_unchanged() {
+    let (guard, dir) = crate::test_home();
+    let _guard = guard;
+    let body = "run ${CLAUDE_SKILL_DIR}/scripts/run.sh\n";
+    let scan = scan_of(vec![entry_with(dir.path(), "probe", body)]);
+    match build_with(&scan, "probe", "", None, Location::Host) {
+        Activation::Ready { text, .. } => {
+            let host = dir.path().join("probe").display().to_string();
+            assert!(
+                text.contains(&format!("Skill directory: {host}")),
+                "the host path: {text}"
+            );
+            assert!(
+                text.contains(&format!("run {host}/scripts/run.sh")),
+                "the placeholder names the host path: {text}"
+            );
+            assert!(!text.contains("Readiness not checked"), "{text}");
+            assert!(
+                text.contains("The skill's files live on the daemon host"),
+                "the daemon-host note stays: {text}"
+            );
+        }
+        other => panic!("expected Ready, got {other:?}"),
+    }
+}
+
+#[test]
+fn activation_in_a_sandbox_keeps_the_resources_block_relative() {
+    let (guard, dir) = crate::test_home();
+    let _guard = guard;
+    let skill_dir = dir.path().join("probe");
+    std::fs::create_dir_all(skill_dir.join("scripts")).expect("dirs");
+    std::fs::write(skill_dir.join("SKILL.md"), "---\n---\n").expect("SKILL.md");
+    std::fs::write(skill_dir.join("scripts/run.sh"), "#!/bin/sh\n").expect("script");
+    let scan = scan_of(vec![entry_with(dir.path(), "probe", "Body.")]);
+    match build_with(&scan, "probe", "", None, Location::Sandbox) {
+        Activation::Ready { text, .. } => {
+            let resources = text
+                .split("<skill_resources>")
+                .nth(1)
+                .unwrap_or_default()
+                .to_string();
+            assert!(resources.contains("scripts/run.sh"), "{resources}");
+            assert!(
+                !resources.contains(dir.path().to_str().expect("utf-8 home")),
+                "relative paths only: {resources}"
+            );
         }
         other => panic!("expected Ready, got {other:?}"),
     }

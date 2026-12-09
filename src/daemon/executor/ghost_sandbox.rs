@@ -329,7 +329,15 @@ pub async fn stage_script(
             "sandbox staging failed for `{name}`: `{name}` is not a stageable script name"
         ));
     }
-    let out = run(stage_cp_args(host_path, sandbox, name)).await;
+    let out = run(stage_cp_args(
+        host_path,
+        sandbox,
+        &format!(
+            "{}/{name}",
+            crate::daemon::executor::sbx::STAGED_SCRIPTS_DIR
+        ),
+    ))
+    .await;
     if out.code != Some(0) {
         return Err(format!(
             "sandbox staging failed for `{name}`: {}",
@@ -1210,7 +1218,7 @@ mod tests {
         );
         assert_eq!(
             calls[0],
-            stage_cp_args("/h/s.sh", "de-ghost-t", "s.sh"),
+            stage_cp_args("/h/s.sh", "de-ghost-t", "/de/scripts/s.sh"),
             "the single call must be a cp: {calls:?}"
         );
         assert!(

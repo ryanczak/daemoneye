@@ -290,7 +290,7 @@ async fn cloud_stage_chmods_after_the_copy() {
     assert_eq!(
         *calls.lock().unwrap(),
         vec![
-            sbx::stage_cp_args("/h/check.sh", &cloud, "check.sh"),
+            sbx::stage_cp_args("/h/check.sh", &cloud, "/de/scripts/check.sh"),
             sbx::exec_args(&cloud, &["chmod", "700", "/de/scripts/check.sh"]),
         ]
     );
@@ -317,7 +317,11 @@ async fn cloud_stage_chmods_after_the_copy() {
         .expect("a local copy keeps its mode");
     assert_eq!(
         *calls.lock().unwrap(),
-        vec![sbx::stage_cp_args("/h/check.sh", &local, "check.sh")],
+        vec![sbx::stage_cp_args(
+            "/h/check.sh",
+            &local,
+            "/de/scripts/check.sh"
+        )],
         "a local stage is one cp"
     );
 }

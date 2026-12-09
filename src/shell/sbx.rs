@@ -533,6 +533,11 @@ pub fn exec_args(name: &str, argv: &[&str]) -> Vec<String> {
 /// Where staged scripts live inside a sandbox.
 pub const STAGED_SCRIPTS_DIR: &str = "/de/scripts";
 
+/// Where a sandboxed ghost's activated skills are staged, one subdirectory
+/// per skill: `/de/skills/<name>/`. The daemon's `daemoneye` mixin creates
+/// it at create time, beside [`STAGED_SCRIPTS_DIR`].
+pub const STAGED_SKILLS_DIR: &str = "/de/skills";
+
 /// A script name safe to put on a path and a command line: no `..`, no
 /// whitespace, none of `/ ; & | $ \` ' " \n`.
 pub fn script_name_is_safe(script_name: &str) -> bool {
@@ -550,15 +555,17 @@ pub fn staged_script_command(script_name: &str, args_tail: &str) -> String {
     format!("{STAGED_SCRIPTS_DIR}/{script_name}{args_tail}")
 }
 
-/// Argv to copy the host script into the sandbox at
-/// `<sandbox>:[STAGED_SCRIPTS_DIR]/<name>`. The directory exists already:
-/// the daemon's `daemoneye` mixin creates it at create time.
-pub fn stage_cp_args(host_path: &str, sandbox: &str, script_name: &str) -> Vec<String> {
+/// Argv to copy the host file into the sandbox at `<sandbox>:<target>`:
+/// `cp`, the host path, then `<sandbox>:<target>`, with `cloud_first`'s
+/// `--cloud` in front for a cloud sandbox. `stage_script` passes the
+/// staged script's in-VM path as `target`; `stage_skill` passes each
+/// staged skill file's.
+pub fn stage_cp_args(host_path: &str, sandbox: &str, target: &str) -> Vec<String> {
     let mut argv = cloud_first(sandbox);
     argv.extend([
         "cp".to_string(),
         host_path.to_string(),
-        format!("{sandbox}:{STAGED_SCRIPTS_DIR}/{script_name}"),
+        format!("{sandbox}:{target}"),
     ]);
     argv
 }
