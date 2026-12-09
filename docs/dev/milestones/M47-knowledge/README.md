@@ -72,7 +72,7 @@ new capabilities or enhance existing capabilities."
 | 08 | write-skill ([phase-08-write-skill.md](phase-08-write-skill.md)) — agent authoring: `write_skill`, the `authored` lock entry | done (escalated: review bounce [bug-08-1](bugs/bug-08-1.md), then takeover) |
 | 09 | chat-slash ([phase-09-chat-slash.md](phase-09-chat-slash.md)) — `/skills`, `/skill <name> [args]` | done (escalated: review bounce [bug-09-1](bugs/bug-09-1.md), then takeover) |
 | 10a | ghost-skills ([phase-10a-ghost-skills.md](phase-10a-ghost-skills.md)) — runbook/agent `skills`, the ghost catalog and `activate_skill`, workspace check, spawn narrowing | done        |
-| 10b | ghost-skill-staging — copy a sandboxed ghost's skills to `/de/skills/<name>/`, the in-VM skill directory | todo |
+| 10b | ghost-skill-staging ([phase-10b-ghost-skill-staging.md](phase-10b-ghost-skill-staging.md)) — copy a sandboxed ghost's skills to `/de/skills/<name>/`, the in-VM skill directory | todo |
 | 11 | index-doctor — `kind = "skill"` in the artifact corpus, the doctor row | todo |
 | 12 | skills-docs — architecture §, CLAUDE.md, README, `sre.toml` | todo |
 | 13 | skills-live-close — real installs and chat on pinky | todo |

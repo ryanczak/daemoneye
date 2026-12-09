@@ -14,15 +14,21 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M47 phase 10a, ghost-skills
-([`phase-10a-ghost-skills.md`](milestones/M47-knowledge/phase-10a-ghost-skills.md)),
-drafted 2026-12-09: a ghost sees only the skills its runbook or agent
-names (none by default). It gets the catalog and `activate_skill` for
-those, a workspace-check `Error` for one not installed, and spawn
-narrowing. Sandbox staging is 10b.
-Next: `/rexymcp:dispatch 10a`.
+**Active phase:** M47 phase 10b, ghost-skill-staging
+([`phase-10b-ghost-skill-staging.md`](milestones/M47-knowledge/phase-10b-ghost-skill-staging.md)),
+drafted 2026-12-09: a sandboxed ghost's activated skill is copied into
+its sbx sandbox at `/de/skills/<name>/` (`stage_skill`, one `sbx cp` per
+file), the activation names the in-VM directory, and 10a's sandbox
+refusal is lifted.
+Next: `/rexymcp:dispatch 10b`.
 
 M47 history:
+- 10a ghost-skills — done 2026-12-09 (approved first try). Runbook
+  `skills:` and agent `skills` name what a ghost may use (their union;
+  empty means none): the filtered catalog, `activate_skill` and
+  `list_skills` limited to those, a workspace-check `Error` for one not
+  installed, and spawn narrowing by intersection. A sandboxed ghost is
+  refused until 10b.
 - 09 chat-slash — done 2026-12-09 (escalated: review bounce
   [bug-09-1](milestones/M47-knowledge/bugs/bug-09-1.md) — the `/skill`
   turn bypassed the chat loop's echo, status bar and typeahead — then
