@@ -83,9 +83,13 @@ impl PendingCall {
                 None => json!({ "name": name, "force": force }),
             },
             CallKind::Skill(SkillCall::Remove { name }) => json!({ "name": name }),
-            CallKind::Skill(SkillCall::Write { name, path, .. }) => match path {
-                Some(path) => json!({ "name": name, "path": path }),
-                None => json!({ "name": name }),
+            CallKind::Skill(SkillCall::Write {
+                name,
+                path,
+                content,
+            }) => match path {
+                Some(path) => json!({ "name": name, "path": path, "content": content }),
+                None => json!({ "name": name, "content": content }),
             },
             CallKind::Config(ConfigCall::FindConfigKeys { query }) => json!({ "query": query }),
             CallKind::Config(ConfigCall::RestartDaemon { cancel_running }) => {

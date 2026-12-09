@@ -1,7 +1,7 @@
 # Phase 08 — write-skill: the model authors a skill, one file at a time
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** in-progress (bounced: [bug-08-1](bugs/bug-08-1.md))
+**Status:** done
 **Drafted:** 2026-12-08
 **Depends on:** phase 07b (done)
 **Estimated diff:** about +550 / −10 lines (more than half of it tests)
@@ -13,6 +13,7 @@
 - 2026-12-08 — started (in-progress).
 - 2026-12-08 — executor finished (review).
 - 2026-12-08 — review bounced: [bug-08-1](bugs/bug-08-1.md) (in-progress).
+- 2026-12-08 — bug-08-1 fixed by architect takeover → done.
 
 ## Goal
 
@@ -551,3 +552,58 @@ Checked and fine:
   the README row carries ⚠, `sre.toml` is updated, and `doc_truth` is
   green. The `CLAUDE.md` row's "carries the validation warnings" is
   true once item 3 is fixed.
+
+### Update — 2026-12-08 (takeover: bug-08-1)
+
+Architect takeover of the bounce (the fixes sit in one file, and two of
+them are data-loss and confinement fixes).
+
+- **Item 1:** `commit_write_skill` captures what the call will change
+  before `lock_update` (`Before`: the target's bytes and mode, and the
+  directories between `skills/` and the target that do not exist). A
+  failure restores an edited file's bytes and mode, removes a created
+  file only if the write happened, and removes the directories the call
+  created when they are empty. It never removes a file that existed
+  before. `write_atomic` takes bytes and a mode for the restore.
+- **Item 2:** `check_target_ancestors` walks every ancestor that
+  `starts_with(skills/<name>)`, so `skills/<name>` itself is checked.
+- **Item 3:** the plan returns the `Warning` diagnostics of the
+  `SKILL.md` it validates, and nothing for another file. It never
+  returns the lock's previous `audit_warnings`.
+- **Item 4:** the commit audits with the `ignored` list parsed from
+  `SKILL.md` on disk after the write (`ignored_fields`).
+- **Item 5:** `write_skill_plan_refuses_bad_paths_in_an_existing_skill`
+  plans against an authored skill.
+- **Nits:**
+  - `to_tool_call` echoes `content` for `write_skill`.
+  - `_rel` is gone.
+  - The library commit test no longer deletes `SKILL.md`, and it
+    re-checks `content_hash` after the second write.
+- **Tests added:**
+  - the five names from the bug: `write_skill_commit_failure_keeps_the_existing_file`,
+    `write_skill_plan_refuses_a_symlinked_skill_dir`,
+    `write_skill_result_carries_the_validation_warnings` (at the arm),
+    `write_skill_commit_audits_with_the_ignored_fields` and
+    `write_skill_plan_refuses_bad_paths_in_an_existing_skill`;
+  - `write_skill_plan_carries_the_skill_md_warnings_only`, at the
+    library level.
+- **Red evidence:**
+  - With `src/skills/author.rs` reverted to `0bea1bd6`:
+    `test result: FAILED. 25 passed; 5 failed`. The five red tests were
+    the four fix tests and the library warnings test. The bad-paths
+    test stays green because the path rule was correct; the mutations
+    below pin it.
+  - Mutation, `component == ".."` only:
+    `test result: FAILED. 29 passed; 1 failed`
+    (`write_skill_plan_refuses_bad_paths_in_an_existing_skill`).
+  - Mutation, the whole branch removed:
+    `test result: FAILED. 28 passed; 2 failed`.
+  - The tree was restored after each.
+- **Gates:**
+  - fmt is clean, and clippy `--all-targets --all-features -D warnings`
+    is clean.
+  - `cargo test`: lib `4106 passed; 0 failed; 10 ignored`, and every
+    integration binary passes.
+  - `find ~/.daemoneye -newer /tmp/de-m47-08-marker` prints nothing.
+
+**Verdict:** done, escalated (a review bounce, then an architect takeover).

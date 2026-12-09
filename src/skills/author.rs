@@ -68,8 +68,14 @@ pub fn plan_write_skill(
         )));
     }
 
+    let mut warnings = Vec::new();
     if rel_render.eq_ignore_ascii_case("SKILL.md") {
         let (skill, diagnostics) = parse_skill(name, content, Strictness::Install);
+        warnings = diagnostics
+            .iter()
+            .filter(|d| d.severity == crate::config::diagnostic::Severity::Warning)
+            .map(|d| d.to_string())
+            .collect();
         let errors: Vec<String> = diagnostics
             .iter()
             .filter(|d| d.severity == crate::config::diagnostic::Severity::Error)
@@ -98,11 +104,6 @@ pub fn plan_write_skill(
         check_target_ancestors(&dir, &target)?;
     }
 
-    let (lock, _) = crate::skills::lock::read_lock(skills_dir);
-    let warnings = match lock.skills.get(name) {
-        Some(entry) => entry.audit_warnings.clone(),
-        None => Vec::new(),
-    };
     let existing = std::fs::read_to_string(&target).ok();
     Ok((
         AuthorPlan {
@@ -180,10 +181,10 @@ fn check_rel_path(path: &str) -> Outcome<PathBuf> {
     Ok(rel)
 }
 
-/// Every existing ancestor between `dir` and `target` — including a
-/// target that is itself a symlink — is checked with `symlink_metadata`:
-/// a symlinked `skills/<name>/scripts` would send the write outside
-/// `skills/`.
+/// Every existing ancestor from `dir` (`skills/<name>` itself) down to
+/// `target` — including a target that is itself a symlink — is checked
+/// with `symlink_metadata`: a symlinked `skills/<name>` or
+/// `skills/<name>/scripts` would send the write outside `skills/`.
 fn check_target_ancestors(dir: &Path, target: &Path) -> Outcome<()> {
     if target
         .symlink_metadata()
@@ -197,7 +198,7 @@ fn check_target_ancestors(dir: &Path, target: &Path) -> Outcome<()> {
     }
     let mut ancestor = target.parent();
     while let Some(p) = ancestor {
-        if p == dir {
+        if !p.starts_with(dir) {
             break;
         }
         match std::fs::symlink_metadata(p) {
@@ -238,6 +239,11 @@ fn check_content_size(content: &str) -> Outcome<()> {
 /// content hash and upsert the lock entry — all inside one `lock_update`.
 /// Returns the audit findings rendered over the skill after the write,
 /// one line per finding, with the `dangerous` note after a dangerous one.
+///
+/// A failure puts back what the call changed: an edited file gets its old
+/// bytes and mode back, a created file is removed, and the directories the
+/// call created are removed when empty. A file that existed before the
+/// call is never removed.
 pub fn commit_write_skill(
     skills_dir: &Path,
     name: &str,
@@ -248,17 +254,12 @@ pub fn commit_write_skill(
     let (plan, _) = plan_write_skill(skills_dir, name, path, content)?;
     let dir = skills_dir.join(name);
     let target = plan.target.clone();
-    let _rel = target
-        .strip_prefix(&dir)
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| path.to_string());
-    let content_owned = content.to_string();
-    let name_owned = name.to_string();
     let parent = target
         .parent()
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| dir.clone());
-    let dir_for_closure = dir.clone();
+    let before = Before::capture(skills_dir, &parent, &target);
+    let wrote = std::cell::Cell::new(false);
 
     let result = lock_update(
         skills_dir,
@@ -266,11 +267,12 @@ pub fn commit_write_skill(
             std::fs::create_dir_all(&parent).map_err(|e| {
                 LockError(format!("{} could not be created: {e}", parent.display()))
             })?;
-            write_atomic(&target, &content_owned).map_err(|e| {
+            write_atomic(&target, content.as_bytes(), mode_for(content)).map_err(|e| {
                 LockError(format!("{} could not be written: {e}", target.display()))
             })?;
-            let ignored: Vec<String> = Vec::new();
-            let findings = audit::audit_dir(&dir_for_closure, &ignored);
+            wrote.set(true);
+            let ignored = ignored_fields(&dir, name);
+            let findings = audit::audit_dir(&dir, &ignored);
             let mut rendered: Vec<String> = Vec::new();
             for finding in &findings {
                 rendered.push(finding.render());
@@ -278,25 +280,21 @@ pub fn commit_write_skill(
                     rendered.push(dangerous_note().to_string());
                 }
             }
-            let entry = file
-                .skills
-                .get(&name_owned)
-                .cloned()
-                .unwrap_or_else(|| LockEntry {
-                    source: None,
-                    commit: None,
-                    sha256: None,
-                    content_hash: String::new(),
-                    installed_at: now_rfc3339(),
-                    origin: Origin::Authored,
-                    audit_warnings: Vec::new(),
-                });
+            let entry = file.skills.get(name).cloned().unwrap_or_else(|| LockEntry {
+                source: None,
+                commit: None,
+                sha256: None,
+                content_hash: String::new(),
+                installed_at: now_rfc3339(),
+                origin: Origin::Authored,
+                audit_warnings: Vec::new(),
+            });
             let entry = LockEntry {
-                content_hash: content_hash(&dir_for_closure),
+                content_hash: content_hash(&dir),
                 audit_warnings: rendered.clone(),
                 ..entry
             };
-            file.skills.insert(name_owned.clone(), entry);
+            file.skills.insert(name.to_string(), entry);
             Ok(rendered)
         },
     );
@@ -304,17 +302,81 @@ pub fn commit_write_skill(
     match result {
         Ok((findings, _)) => Ok(findings),
         Err(e) => {
-            let _ = std::fs::remove_file(&target);
+            before.restore(&target, wrote.get());
             Err(Refusal(format!("the write was not committed: {e}")))
         }
     }
 }
 
-/// Write `content` to `path` atomically: a temp file in the same
-/// directory, mode `0644` (or `0755` when the content starts with `#!`),
-/// renamed over the target. A failure removes the temp file.
-fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
+/// What the target and its directories were before the commit, so a
+/// failed commit can put them back.
+struct Before {
+    /// The target's bytes and permission bits, when it existed.
+    file: Option<(Vec<u8>, u32)>,
+    /// The directories between `skills/` and the target that did not
+    /// exist, deepest first.
+    missing_dirs: Vec<PathBuf>,
+}
+
+impl Before {
+    fn capture(skills_dir: &Path, parent: &Path, target: &Path) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let file = match (std::fs::read(target), std::fs::metadata(target)) {
+            (Ok(bytes), Ok(meta)) => Some((bytes, meta.permissions().mode() & 0o7777)),
+            _ => None,
+        };
+        let mut missing_dirs = Vec::new();
+        let mut p = Some(parent);
+        while let Some(d) = p {
+            if d == skills_dir || !d.starts_with(skills_dir) || d.symlink_metadata().is_ok() {
+                break;
+            }
+            missing_dirs.push(d.to_path_buf());
+            p = d.parent();
+        }
+        Before { file, missing_dirs }
+    }
+
+    fn restore(&self, target: &Path, wrote: bool) {
+        if wrote {
+            match &self.file {
+                Some((bytes, mode)) => {
+                    let _ = write_atomic(target, bytes, *mode);
+                }
+                None => {
+                    let _ = std::fs::remove_file(target);
+                }
+            }
+        }
+        for d in &self.missing_dirs {
+            let _ = std::fs::remove_dir(d);
+        }
+    }
+}
+
+/// The readout `ignored` list of the skill's `SKILL.md` as it stands on
+/// disk — the audit's `install-recipe` rule reads it (design § 4.1).
+fn ignored_fields(dir: &Path, name: &str) -> Vec<String> {
+    std::fs::read_to_string(dir.join("SKILL.md"))
+        .ok()
+        .and_then(|text| parse_skill(name, &text, Strictness::Install).0)
+        .map(|skill| skill.ignored)
+        .unwrap_or_default()
+}
+
+fn mode_for(content: &str) -> u32 {
+    if content.starts_with("#!") {
+        0o755
+    } else {
+        0o644
+    }
+}
+
+/// Write `bytes` to `path` atomically: a temp file in the same directory,
+/// set to `mode`, renamed over the target. A failure removes the temp file.
+fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
     use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
     let parent = path
         .parent()
         .ok_or_else(|| std::io::Error::other("the target has no parent"))?;
@@ -325,14 +387,8 @@ fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
     let write = || -> std::io::Result<()> {
         {
             let mut f = std::fs::File::create(&temp)?;
-            let mode = if content.starts_with("#!") {
-                0o755
-            } else {
-                0o644
-            };
-            use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(mode))?;
-            f.write_all(content.as_bytes())?;
+            f.write_all(bytes)?;
             f.sync_all()?;
         }
         std::fs::rename(&temp, path)

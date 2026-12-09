@@ -14,15 +14,16 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M47 phase 08, write-skill
-([`phase-08-write-skill.md`](milestones/M47-knowledge/phase-08-write-skill.md)),
-drafted 2026-12-08: `write_skill(name, path?, content)` in the `skills`
-group — one file per call behind the always-asked panel, `SKILL.md`
-validated at install strictness, an `authored` lock entry, the audit's
-findings in the result.
-Next: `/rexymcp:dispatch 08`.
+**Active phase:** none drafted — M47 phase 09 (chat-slash) is next.
 
 M47 history:
+- 08 write-skill — done 2026-12-08 (escalated: review bounce
+  [bug-08-1](milestones/M47-knowledge/bugs/bug-08-1.md) — a failed
+  commit deleted the edited file, a symlinked `skills/<name>` was
+  written through, the warnings were dropped — then architect
+  takeover). `write_skill(name, path?, content)` in the `skills` group:
+  one file per call behind the always-asked panel, an `authored` lock
+  entry, the validation warnings and audit findings in the result.
 - 07b skills-writers — done 2026-12-08 (escalated: a hard_fail on a
   read-only stall with the work nearly complete, then architect
   takeover). `install_skill`, `update_skill` and `remove_skill` in the

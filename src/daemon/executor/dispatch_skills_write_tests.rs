@@ -790,6 +790,41 @@ async fn write_skill_returns_the_audit_findings() {
 }
 
 #[tokio::test]
+async fn write_skill_result_carries_the_validation_warnings() {
+    let (_guard, _dir) = crate::test_home();
+    let long = format!(
+        "---\nname: written\ndescription: {}\n---\n\nDo the thing.\n",
+        "d".repeat(2000)
+    );
+    let (text, _sent) = run_writer(&write_call(None, &long), reply("c1", true)).await;
+    assert!(
+        text.contains("wrote skills/written/SKILL.md") && text.contains("the standard allows 1024"),
+        "the description warning rides in the result: {text}"
+    );
+
+    let (text, _sent) = run_writer_id(
+        &write_call(Some("scripts/x.sh"), "#!/bin/sh\nsudo apt install jq\n"),
+        "c2",
+        reply("c2", true),
+    )
+    .await;
+    assert!(
+        text.contains("runs sudo"),
+        "the first write's finding: {text}"
+    );
+    let (text, _sent) = run_writer_id(
+        &write_call(Some("scripts/x.sh"), "#!/bin/sh\necho hi\n"),
+        "c3",
+        reply("c3", true),
+    )
+    .await;
+    assert!(
+        !text.contains("runs sudo"),
+        "a finding the rewrite removed is not repeated: {text}"
+    );
+}
+
+#[tokio::test]
 async fn write_skill_refuses_a_new_skill_without_skill_md_first_with_no_prompt() {
     let (_guard, _dir) = crate::test_home();
     let (text, sent) = run_writer(

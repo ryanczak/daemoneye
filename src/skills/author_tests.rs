@@ -249,6 +249,162 @@ fn write_skill_plan_refuses_a_symlinked_ancestor() {
     );
 }
 
+/// An authored skill `written` on disk with its lock entry, as a first
+/// `write_skill` of its `SKILL.md` leaves it.
+fn authored_skill(skills: &Path) {
+    commit_write_skill(skills, "written", "SKILL.md", VALID_SKILL_MD).expect("first commit");
+}
+
+#[test]
+fn write_skill_plan_refuses_bad_paths_in_an_existing_skill() {
+    let (_d, skills) = skills_dir();
+    authored_skill(&skills);
+    let before = fs::read_dir(skills.join("written")).expect("dir").count();
+    for bad in [
+        "../x.md",
+        "scripts/../../x.md",
+        ".hidden.md",
+        "scripts/.hidden.sh",
+    ] {
+        let r = plan_write_skill(&skills, "written", bad, "body\n");
+        let Err(refusal) = r else {
+            panic!("path {bad:?} must be refused in an existing skill");
+        };
+        assert!(
+            refusal.0.contains("must not escape"),
+            "path {bad:?} is refused by the path rule, got: {}",
+            refusal.0
+        );
+        assert!(
+            commit_write_skill(&skills, "written", bad, "body\n").is_err(),
+            "the commit refuses {bad:?} too"
+        );
+    }
+    assert!(!skills.join("x.md").exists() && !_d.path().join("x.md").exists());
+    assert_eq!(
+        fs::read_dir(skills.join("written")).expect("dir").count(),
+        before,
+        "nothing was written into the skill"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn write_skill_plan_refuses_a_symlinked_skill_dir() {
+    let (_d, skills) = skills_dir();
+    authored_skill(&skills);
+    let outside = _d.path().join("outside");
+    fs::rename(skills.join("written"), &outside).expect("move the skill out");
+    std::os::unix::fs::symlink(&outside, skills.join("written")).expect("symlink");
+    assert!(
+        lock_entry(&skills, "written").is_some(),
+        "the lock records it"
+    );
+
+    let r = plan_write_skill(&skills, "written", "NOTES.md", "notes\n");
+    let Err(refusal) = r else {
+        panic!("a symlinked skills/<name> must be refused");
+    };
+    assert!(
+        refusal.0.contains("symlink") && refusal.0.contains("written"),
+        "the refusal names the symlink: {}",
+        refusal.0
+    );
+    assert!(
+        commit_write_skill(&skills, "written", "NOTES.md", "notes\n").is_err(),
+        "the commit refuses it too"
+    );
+    assert!(
+        !outside.join("NOTES.md").exists(),
+        "nothing was written outside skills/"
+    );
+}
+
+#[test]
+fn write_skill_plan_carries_the_skill_md_warnings_only() {
+    let (_d, skills) = skills_dir();
+    let long = format!(
+        "---\nname: written\ndescription: {}\n---\n\nDo the thing.\n",
+        "d".repeat(2000)
+    );
+    let (_, warnings) = plan_write_skill(&skills, "written", "SKILL.md", &long).expect("plan");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("the standard allows 1024")),
+        "the description warning: {warnings:?}"
+    );
+    authored_skill(&skills);
+    commit_write_skill(&skills, "written", "scripts/x.sh", "#!/bin/sh\nsudo true\n")
+        .expect("a script with a finding");
+    let (_, warnings) = plan_write_skill(&skills, "written", "NOTES.md", "notes\n").expect("plan");
+    assert!(
+        warnings.is_empty(),
+        "a non-SKILL.md write carries no warnings, never the lock's findings: {warnings:?}"
+    );
+}
+
+#[test]
+fn write_skill_commit_audits_with_the_ignored_fields() {
+    let (_d, skills) = skills_dir();
+    let md = "---\nname: written\ndescription: A skill the model wrote.\nmetadata:\n  openclaw:\n    install:\n      - kind: brew\n        formula: jq\n---\n\nDo the thing.\n";
+    let (skill, _) = parse_skill("written", md, Strictness::Install);
+    assert!(
+        skill
+            .expect("parses")
+            .ignored
+            .iter()
+            .any(|k| k.ends_with(".install")),
+        "the fixture carries an ignored install recipe"
+    );
+    let findings = commit_write_skill(&skills, "written", "SKILL.md", md).expect("commit");
+    assert!(
+        findings.iter().any(|f| f.contains("install[] recipe")),
+        "the install-recipe finding is returned: {findings:?}"
+    );
+    let entry = lock_entry(&skills, "written").expect("entry");
+    assert!(
+        entry
+            .audit_warnings
+            .iter()
+            .any(|f| f.contains("install[] recipe")),
+        "and recorded: {:?}",
+        entry.audit_warnings
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn write_skill_commit_failure_keeps_the_existing_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_d, skills) = skills_dir();
+    authored_skill(&skills);
+    let before = lock_entry(&skills, "written").expect("entry");
+    let edited = VALID_SKILL_MD.replace("Do the thing.", "Do another thing.");
+    fs::set_permissions(&skills, fs::Permissions::from_mode(0o555)).expect("chmod");
+    let r = commit_write_skill(&skills, "written", "SKILL.md", &edited);
+    let new_dir = commit_write_skill(&skills, "fresh", "SKILL.md", &skill_md_named("fresh"));
+    fs::set_permissions(&skills, fs::Permissions::from_mode(0o755)).expect("chmod back");
+    assert!(r.is_err(), "the lock write fails, so the commit fails");
+    assert_eq!(
+        fs::read_to_string(skills.join("written").join("SKILL.md")).expect("still there"),
+        VALID_SKILL_MD,
+        "the edited file keeps its old content"
+    );
+    let mode = fs::metadata(skills.join("written").join("SKILL.md"))
+        .expect("stat")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o644, "and its mode");
+    assert_eq!(
+        lock_entry(&skills, "written").expect("entry"),
+        before,
+        "the lock entry is unchanged"
+    );
+    assert!(new_dir.is_err(), "a new skill cannot be created either");
+    assert!(!skills.join("fresh").exists(), "and leaves no directory");
+}
+
 // commit -----------------------------------------------------------------------
 
 #[test]
@@ -268,17 +424,16 @@ fn write_skill_commit_records_an_authored_lock_entry() {
     );
     let first = entry.installed_at.clone();
 
-    fs::write(
-        skills.join("written").join("SKILL.md"),
-        skill_md_named("written"),
-    )
-    .ok();
-    let _ = fs::remove_file(skills.join("written").join("SKILL.md"));
     std::thread::sleep(std::time::Duration::from_millis(1100));
     commit_write_skill(&skills, "written", "EXTRA.md", "notes\n").expect("second commit");
     let entry = lock_entry(&skills, "written").expect("lock entry");
     assert_eq!(entry.installed_at, first, "installed_at is kept");
     assert!(skills.join("written").join("EXTRA.md").is_file());
+    assert_eq!(
+        entry.content_hash,
+        crate::skills::store::content_hash(&skills.join("written")),
+        "the hash follows the second write"
+    );
 }
 
 #[test]
