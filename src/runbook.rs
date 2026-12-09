@@ -95,6 +95,7 @@ fn parse_frontmatter(raw: &str) -> (Vec<String>, Vec<String>, GhostConfig, Strin
         let allow_tui_input = parse_bool_field(frontmatter, "allow_tui_input");
         let agent = parse_string_field(frontmatter, "agent");
         let hosts = parse_list_field(frontmatter, "hosts");
+        let skills = parse_list_field(frontmatter, "skills");
 
         let ghost_config = GhostConfig {
             enabled,
@@ -111,6 +112,7 @@ fn parse_frontmatter(raw: &str) -> (Vec<String>, Vec<String>, GhostConfig, Strin
             spawn_depth: 0,
             parent_job_id: None,
             hosts,
+            skills,
             ssh_target_host: None,
             ssh_target_sudo_scripts: Vec::new(),
         };
@@ -599,6 +601,23 @@ Last updated: 2026-03-01
         let raw = "---\nenabled: true\nhosts: [web01, db01]\n---\n# Runbook: test\n\n## Alert Criteria\n- x\n";
         let (_, _, gc, _) = parse_frontmatter(raw);
         assert_eq!(gc.hosts, vec!["web01".to_string(), "db01".to_string()]);
+    }
+
+    #[test]
+    fn runbook_skills_frontmatter_parses() {
+        let raw = "---\nenabled: true\nskills: [disk-rescue, log-triage]\n---\n# Runbook: test\n\n## Alert Criteria\n- x\n";
+        let (_, _, gc, _) = parse_frontmatter(raw);
+        assert_eq!(
+            gc.skills,
+            vec!["disk-rescue".to_string(), "log-triage".to_string()]
+        );
+        let without = "---\nenabled: true\n---\n# Runbook: test\n\n## Alert Criteria\n- x\n";
+        let (_, _, gc, _) = parse_frontmatter(without);
+        assert!(
+            gc.skills.is_empty(),
+            "no skills: line means no skills (empty is never unrestricted), got {:?}",
+            gc.skills
+        );
     }
 
     #[test]

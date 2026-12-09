@@ -132,6 +132,16 @@ pub(super) fn narrow_to_caller(
         .cloned()
         .collect();
 
+    // Skills: intersect with the caller's. Unlike hosts, an empty result
+    // means none — an empty skill list is never unrestricted — so disjoint
+    // lists narrow to nothing instead of refusing.
+    child.skills = child
+        .skills
+        .iter()
+        .filter(|s| caller.skills.contains(s))
+        .cloned()
+        .collect();
+
     // Flags: child and caller.
     child.run_with_sudo = child.run_with_sudo && caller.run_with_sudo;
     child.auto_approve_commands = child.auto_approve_commands && caller.auto_approve_commands;
@@ -356,6 +366,40 @@ mod ghost_narrow_tests {
             hosts: hosts.iter().map(|h| h.to_string()).collect(),
             ..GhostPolicy::from_config(&GhostConfig::default())
         }
+    }
+
+    #[test]
+    fn narrow_to_caller_intersects_skills() {
+        // child [a, b] under a caller [b, c]: the intersection [b].
+        let mut c = child(&[]);
+        c.skills = vec!["a".to_string(), "b".to_string()];
+        let mut caller_policy = caller(&[]);
+        caller_policy.skills = vec!["b".to_string(), "c".to_string()];
+        narrow_to_caller(&mut c, &caller_policy, None, false, &host_map(&[]))
+            .expect("overlapping skill lists intersect");
+        assert_eq!(c.skills, vec!["b".to_string()]);
+
+        // A caller naming none leaves the child with none (empty is never
+        // unrestricted, unlike hosts).
+        let mut c = child(&[]);
+        c.skills = vec!["a".to_string()];
+        narrow_to_caller(
+            &mut c,
+            &GhostPolicy::from_config(&GhostConfig::default()),
+            None,
+            false,
+            &host_map(&[]),
+        )
+        .expect("a caller with no skills narrows the child to none");
+        assert!(c.skills.is_empty(), "{:?}", c.skills);
+
+        // A child naming none stays at none.
+        let mut c = child(&[]);
+        let mut caller_policy = caller(&[]);
+        caller_policy.skills = vec!["b".to_string()];
+        narrow_to_caller(&mut c, &caller_policy, None, false, &host_map(&[]))
+            .expect("an unfenced child stays at none");
+        assert!(c.skills.is_empty(), "{:?}", c.skills);
     }
 
     #[test]

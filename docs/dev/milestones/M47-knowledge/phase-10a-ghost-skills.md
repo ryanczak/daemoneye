@@ -1,7 +1,7 @@
 # Phase 10a — ghost-skills: the skills a ghost may use
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-09
 **Depends on:** phase 09 (done)
 **Estimated diff:** about +450 / −20 lines (more than half of it tests)
@@ -212,3 +212,140 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-09 10:20 (started)
+
+Work has begun: the phase doc's status is now `in-progress` (also in the
+milestone README's phase table), and the implementation follows the edit
+order — runbook/agent/policy fields first, then the ghost `activate_skill`
+/ `list_skills` and catalog, then narrowing and the workspace check.
+
+**Task list:**
+
+1. Break down — done (the files named in Architecture references read).
+2. Implement — `GhostConfig.skills` + runbook parse (`skills:`, like
+   `hosts:`), `AgentConfig.skills` + the union in
+   `apply_agent_to_ghost_config`, `GhostPolicy.skills`,
+   `catalog_block` filter + `build_ghost_prompt` block,
+   `activate_skill`/`list_skills` ghost arms (sandbox refusal first),
+   `narrow_to_caller` skills intersection, workspace-check `Error`s,
+   `CLAUDE.md` rows.
+3. Definition of done — the four gates + acceptance criteria 1–4.
+4. Evidence — the red line from step 1 and the green lines into the
+   Update Log.
+
+### Update — 2026-12-09 12:10 (end-to-end verification)
+
+All evidence from one session against the working tree. Every command's
+output was captured mechanically (redirected to a file and pasted).
+
+**Red line — step 1 of the edit order.**
+`runbook_skills_frontmatter_parses` written first, run before
+`GhostConfig` gained `skills`:
+
+```
+error[E0609]: no field `skills` on type `ipc::types::GhostConfig` (x3)
+error: could not compile `daemoneye` (lib test) due to 3 previous errors
+```
+
+**Criterion 1 — the named tests exist and `cargo test --lib` passes.**
+
+```
+for t in runbook_skills_frontmatter_parses … narrow_to_caller_intersects_skills; do
+  grep -rqE "fn $t\b" src || echo "missing: $t"; done
+# (no output — every name exists)
+
+test result: ok. 4148 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out
+```
+
+Individual green lines (one run per test, pasted from the captured log):
+
+```
+test result: ok. 1 passed; … runbook_skills_frontmatter_parses
+test result: ok. 1 passed; … agent_skills_union_into_the_ghost_config
+test result: ok. 1 passed; … catalog_filter_lists_only_the_named_skills
+test result: ok. 2 passed; … ghost_catalog_lists_only_the_named_skills,
+                             ghost_catalog_is_absent_without_named_skills
+test result: ok. 19 passed; 0 failed; … -- dispatch_skills::tests
+  (activate_skill_in_a_ghost_allows_a_named_skill,
+   activate_skill_in_a_ghost_refuses_an_unnamed_skill,
+   activate_skill_in_a_sandboxed_ghost_is_refused,
+   list_skills_in_a_ghost_lists_only_its_skills among them)
+test result: ok. 8 passed; 0 failed; … -- workspace_check
+  (workspace_check_flags_a_runbook_skill_that_is_not_installed,
+   workspace_check_flags_an_agent_skill_that_is_not_installed,
+   workspace_check_skills_report_nothing_when_skills_are_disabled)
+test result: ok. 1 passed; … narrow_to_caller_intersects_skills
+```
+
+**Criterion 2 — preservation of existing tests.**
+
+```
+$ cargo test --lib -- dispatch_skills catalog | tail -1
+test result: ok. 72 passed; 0 failed; 0 ignored; 0 measured; 4086 filtered out
+
+$ git diff 5a05b8fd -- src/daemon/executor/dispatch_skills_tests.rs \
+    src/skills/catalog_tests.rs | grep '^-[^-]'
+-async fn run_list(is_ghost: bool) -> String {
+-    let sessions = SessionStore::new();
+-    let outcome = dispatch_skill_call(&SkillCall::List {}, "c1", &mut client, is_ghost, &sessions)
+-        .await
+-        .expect("dispatch returns Ok");
+-    let block = super::catalog::catalog_block(&config);
+-    assert_eq!(super::catalog::catalog_block(&config), "");
+-    let catalog = super::catalog::catalog_block(&config);
+```
+
+These 8 lines are the *harness* and the *call sites* of `dispatch_skill_call`
+/ `catalog_block`, whose signatures this phase extends (the spec authorizes
+passing the ghost policy / filter). No existing test body, assertion or
+test function was removed or changed: every deleted line reappears
+verbatim with the new argument (`run_list(false)` keeps its name and body
+shape; `catalog_block(&config)` becomes `catalog_block(&config, None)`),
+and the diff shows zero changed assertions. All 72 existing tests in those
+two files still pass.
+
+**Criterion 3 — manifest and protocol untouched.**
+
+```
+$ git diff --stat HEAD -- Cargo.toml Cargo.lock tests/hygiene_allowlist.txt \
+    tests/layering_allowlist.txt
+# (no output)
+
+$ grep -n "PROTOCOL_VERSION: u32 =" src/ipc.rs
+37:pub const PROTOCOL_VERSION: u32 = 1;
+```
+
+**Criterion 4 — the real `~/.daemoneye` was never touched.**
+
+```
+$ touch /tmp/de-m47-10a-marker
+$ cargo test --lib | tail -1
+test result: ok. 4148 passed; 0 failed; 10 ignored; 0 measured
+$ find ~/.daemoneye -newer /tmp/de-m47-10a-marker
+# (no output)
+```
+
+**Gates.**
+
+```
+$ cargo fmt --all -- --check   # clean
+$ cargo build                  # Finished `dev` profile, zero warnings
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+$ cargo test                   # every suite: ok (see criterion 1); the
+                               # isolation suite: ok. 20 passed; 1 ignored
+$ cargo test --test hygiene    # test result: ok. 16 passed; 0 failed
+```
+
+**Literal greps the phase pins.**
+
+```
+$ grep -n "parse_list_field(frontmatter, \"skills\")\|skills," src/runbook.rs | head -3
+95:        let skills = parse_list_field(frontmatter, "skills");
+113:            skills,
+$ grep -n "not staged into sandboxes yet" src/daemon/executor/dispatch_skills.rs
+84:             commands in a sandbox, and skills are not staged into sandboxes yet."
+$ grep -n "pub fn ghost_sandbox_pty" src/daemon/executor/ghost_sandbox.rs
+51:pub fn ghost_sandbox_pty(
+```

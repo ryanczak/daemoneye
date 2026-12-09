@@ -79,7 +79,7 @@ pub fn build_first_turn_prompt_in(ctx: &PromptCtx, shells: &crate::shell::ShellR
         .unwrap_or_default();
     let memory_block = crate::memory::load_session_memory_block(ctx.memory_namespaces);
     let manifest_block = crate::manifest::build_knowledge_manifest();
-    let skills_catalog_block = crate::skills::catalog::catalog_block(&ctx.config.skills);
+    let skills_catalog_block = crate::skills::catalog::catalog_block(&ctx.config.skills, None);
     let auto_search_block = crate::manifest::auto_search_context(ctx.safe_query, &session_summary);
     let tool_restriction_block = ctx
         .tool_policy

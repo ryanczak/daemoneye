@@ -68,7 +68,7 @@ fn catalog_leaves_out_model_disabled_and_invalid_skills() {
     std::fs::write(bad.join("SKILL.md"), "no frontmatter at all").unwrap();
 
     let config = crate::config::SkillsConfig::default();
-    let block = super::catalog::catalog_block(&config);
+    let block = super::catalog::catalog_block(&config, None);
     assert!(block.contains("- good — Fine."), "{block}");
     assert!(
         !block.contains("hidden"),
@@ -260,8 +260,65 @@ fn catalog_block_is_empty_when_skills_are_disabled() {
         enabled: false,
         ..Default::default()
     };
-    assert_eq!(super::catalog::catalog_block(&config), "");
+    assert_eq!(super::catalog::catalog_block(&config, None), "");
     assert_eq!(compaction_block(&config, &["pdf".to_string()]), "");
+}
+
+#[test]
+fn catalog_filter_lists_only_the_named_skills() {
+    let (_guard, _dir) = crate::test_home();
+    let skills = crate::config::skills_dir();
+    for name in ["pdf", "jq", "pdf-hidden"] {
+        let dir = skills.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let extra = if name == "pdf-hidden" {
+            "disable-model-invocation: true\n"
+        } else {
+            ""
+        };
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: The {name} skill.\n{extra}---\nbody\n"),
+        )
+        .unwrap();
+    }
+    let config = crate::config::SkillsConfig::default();
+
+    // The named skills only, in the caller's scan order.
+    let block =
+        super::catalog::catalog_block(&config, Some(&["jq".to_string(), "pdf".to_string()]));
+    assert!(block.contains("- pdf — The pdf skill."), "{block}");
+    assert!(block.contains("- jq — The jq skill."), "{block}");
+    assert!(!block.contains("pdf-hidden"), "{block}");
+
+    // A name that is not installed, valid and model-invocable is left out.
+    let block = super::catalog::catalog_block(
+        &config,
+        Some(&[
+            "nosuch".to_string(),
+            "pdf-hidden".to_string(),
+            "pdf".to_string(),
+        ]),
+    );
+    assert!(block.contains("- pdf — The pdf skill."), "{block}");
+    assert!(!block.contains("nosuch"), "{block}");
+    assert!(
+        !block.contains("pdf-hidden"),
+        "model-invocability still applies: {block}"
+    );
+
+    // An empty list is none, not everything.
+    let block = super::catalog::catalog_block(&config, Some(&[]));
+    assert_eq!(block, "", "an empty ghost skill list shows no catalog");
+
+    // `None` stays the full chat catalog.
+    let everything = super::catalog::catalog_block(&config, None);
+    assert!(everything.contains("- pdf — "), "{everything}");
+    assert!(everything.contains("- jq — "), "{everything}");
+    assert!(
+        !everything.contains("pdf-hidden"),
+        "the chat catalog is unchanged: {everything}"
+    );
 }
 
 #[test]
@@ -278,7 +335,7 @@ fn compaction_block_names_the_active_skills() {
         .unwrap();
     }
     let config = crate::config::SkillsConfig::default();
-    let catalog = super::catalog::catalog_block(&config);
+    let catalog = super::catalog::catalog_block(&config, None);
 
     let block = super::catalog::compaction_block(&config, &["pdf".to_string(), "run".to_string()]);
     assert!(

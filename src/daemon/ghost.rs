@@ -1972,3 +1972,97 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod ghost_prompt_skills_tests {
+    use super::prompt::build_ghost_prompt;
+    use crate::daemon::session::{GhostTrigger, SessionEntry, SessionStore, with_sessions};
+
+    fn install_skill(name: &str, description: &str, extra: &str) {
+        let dir = crate::config::skills_dir().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {description}\n{extra}---\nbody\n"),
+        )
+        .unwrap();
+    }
+
+    fn ghost_entry(skills: &[&str]) -> SessionEntry {
+        SessionEntry::new_ghost(
+            "skills-rb",
+            crate::ipc::GhostConfig {
+                skills: skills.iter().map(|s| s.to_string()).collect(),
+                ..Default::default()
+            },
+            GhostTrigger::Interactive,
+            Vec::new(),
+        )
+    }
+
+    fn prompt_for(entry: SessionEntry) -> String {
+        let sessions = SessionStore::new();
+        with_sessions(&sessions, |store| {
+            store.insert("g-skills".to_string(), entry);
+        });
+        let config = crate::config::Config::default();
+        build_ghost_prompt("g-skills", &sessions, &config).system
+    }
+
+    #[test]
+    fn ghost_catalog_lists_only_the_named_skills() {
+        let (_guard, _dir) = crate::test_home();
+        install_skill("pdf", "Read PDFs.", "");
+        install_skill("jq", "Query JSON.", "");
+        install_skill("hidden", "User only.", "disable-model-invocation: true\n");
+
+        let system = prompt_for(ghost_entry(&["pdf"]));
+        assert!(
+            system.contains("## Available Skills"),
+            "the ghost catalog block is present: {system}"
+        );
+        assert!(
+            system.contains("- pdf — Read PDFs."),
+            "the named skill is listed: {system}"
+        );
+        assert!(
+            !system.contains("- jq"),
+            "an unnamed skill is left out: {system}"
+        );
+        assert!(
+            !system.contains("- hidden"),
+            "model-invocability still applies: {system}"
+        );
+
+        // The chat catalog would list both pdf and jq: this ghost sees one.
+        let chat =
+            crate::skills::catalog::catalog_block(&crate::config::SkillsConfig::default(), None);
+        assert!(chat.contains("- jq"), "chat is unchanged: {chat}");
+    }
+
+    #[test]
+    fn ghost_catalog_is_absent_without_named_skills() {
+        let (_guard, _dir) = crate::test_home();
+        install_skill("pdf", "Read PDFs.", "");
+
+        // No named skills: no catalog block, even though pdf is installed.
+        let system = prompt_for(ghost_entry(&[]));
+        assert!(
+            !system.contains("## Available Skills\n"),
+            "an empty list means none: {system}"
+        );
+
+        // Skills disabled: no block either.
+        let mut config = crate::config::Config::default();
+        config.skills.enabled = false;
+        let sessions = SessionStore::new();
+        with_sessions(&sessions, |store| {
+            store.insert("g-skills".to_string(), ghost_entry(&["pdf"]));
+        });
+        let system = build_ghost_prompt("g-skills", &sessions, &config).system;
+        assert!(
+            !system.contains("## Available Skills\n"),
+            "skills disabled, no catalog: {system}"
+        );
+    }
+}

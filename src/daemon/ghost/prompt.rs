@@ -104,6 +104,14 @@ pub(super) fn build_ghost_prompt(
             listed
         )
     };
+    let skills_block = with_sessions(sessions, |store| {
+        store
+            .get(session_id)
+            .and_then(|e| e.ghost_config())
+            .map(|gc| gc.skills.clone())
+    })
+    .map(|skills| crate::skills::catalog::catalog_block(&config.skills, Some(&skills)))
+    .unwrap_or_default();
     let system = format!(
         "{}\n\n\
          ## Ghost Shell Execution Context\n\
@@ -114,7 +122,7 @@ pub(super) fn build_ghost_prompt(
          Turn Budget: {} (hard limit — shell will be stopped when reached)\n\n\
          {}\n\n\
          {}\
-         {}{}",
+         {}{}{}",
         system_base,
         daemon_hostname(),
         remote_line,
@@ -140,6 +148,7 @@ pub(super) fn build_ghost_prompt(
         GHOST_SHELL_RULES,
         agents_block,
         steps_block,
+        skills_block,
     );
     GhostPrompt {
         system,

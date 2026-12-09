@@ -152,9 +152,13 @@ pub fn render_block(entries: &[CatalogEntry], budget: usize) -> String {
 
 /// The catalog block for the installed skills: scan `skills_dir()`, keep
 /// the entries that are valid and `model_invocable`, in the scan's order,
-/// with `requirements.missing(RealHost)` as the `needs:` list. The empty
-/// string when skills are disabled or nothing is listable.
-pub fn catalog_block(config: &SkillsConfig) -> String {
+/// with `requirements.missing(RealHost)` as the `needs:` list. `only`
+/// narrows the block to those skill names, in that order — a ghost passes
+/// the skills its runbook or agent named, the chat path passes `None` for
+/// everything. A name in `only` that is not installed, valid and
+/// model-invocable is left out. The empty string when skills are disabled
+/// or nothing is listable.
+pub fn catalog_block(config: &SkillsConfig, only: Option<&[String]>) -> String {
     if !config.enabled {
         return String::new();
     }
@@ -164,6 +168,7 @@ pub fn catalog_block(config: &SkillsConfig) -> String {
         .iter()
         .filter(|e| e.is_valid())
         .filter(|e| e.skill.as_ref().is_some_and(|s| s.model_invocable))
+        .filter(|e| only.is_none_or(|names| names.contains(&e.name)))
         .filter_map(|e| {
             let skill = e.skill.as_ref()?;
             Some(CatalogEntry {
@@ -189,7 +194,7 @@ pub fn compaction_block(config: &SkillsConfig, active: &[String]) -> String {
     if !config.enabled {
         return String::new();
     }
-    let mut block = catalog_block(config);
+    let mut block = catalog_block(config, None);
     if !active.is_empty() {
         if !block.is_empty() {
             block.push('\n');

@@ -218,6 +218,15 @@ pub struct GhostConfig {
     /// That host's `sudo_scripts`, copied at ghost start.
     #[serde(default)]
     pub ssh_target_sudo_scripts: Vec<String>,
+    /// The skills this ghost may use: names that resolve like
+    /// `activate_skill` resolves them — a directory name under
+    /// `~/.daemoneye/skills/`, else a frontmatter name. **Empty means
+    /// none** (unlike `hosts`, where empty is unrestricted): a ghost with
+    /// no named skill sees no catalog and is refused every
+    /// `activate_skill`. Filled from the runbook's `skills:` frontmatter
+    /// plus the agent's `skills` list (the union).
+    #[serde(default)]
+    pub skills: Vec<String>,
 }
 
 /// Effective limit configuration sent in `DaemonStatus` and `LimitsInfo` responses.

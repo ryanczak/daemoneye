@@ -47,6 +47,10 @@ pub struct GhostPolicy {
     pub remote_host: Option<crate::host::HostId>,
     /// `remote_host`'s `sudo_scripts`. Empty = unrestricted.
     pub remote_sudo_scripts: Vec<String>,
+    /// The skills this ghost may use (`GhostConfig.skills`). **Empty means
+    /// none** — unlike `hosts`, an empty list is never unrestricted: a
+    /// ghost with no named skill may use no skill at all.
+    pub skills: Vec<String>,
 }
 
 impl GhostPolicy {
@@ -64,6 +68,7 @@ impl GhostPolicy {
                 .as_deref()
                 .and_then(|h| crate::host::HostId::parse(h).ok()),
             remote_sudo_scripts: config.ssh_target_sudo_scripts.clone(),
+            skills: config.skills.clone(),
         }
     }
 

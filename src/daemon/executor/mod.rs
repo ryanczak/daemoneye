@@ -1351,6 +1351,7 @@ mod tests {
             auto_approve_read_only: false,
             auto_approve_scripts: Vec::new(),
             read_namespaces: vec!["shared".to_string()],
+            skills: Vec::new(),
             tools: None,
         })
         .unwrap();
@@ -1423,6 +1424,7 @@ mod tests {
             auto_approve_read_only: false,
             auto_approve_scripts: Vec::new(),
             read_namespaces: vec![],
+            skills: Vec::new(),
             tools: None,
         })
         .unwrap();

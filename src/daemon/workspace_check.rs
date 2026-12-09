@@ -94,6 +94,15 @@ fn agent_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) -> Vec<AgentRefs> 
                 ),
             ));
         }
+        for skill in &agent.skills {
+            skill_diagnostics(cfg, &[(file.clone(), skill.clone())], out, |file, skill| {
+                format!(
+                    "agent {} names skill {skill}, which is not installed or is \
+                     invalid; the run time refuses the ghost that skill",
+                    file.rsplit('/').next().unwrap_or(file)
+                )
+            });
+        }
         agents.push(AgentRefs {
             name: agent.name,
             sandbox: agent.sandbox,
@@ -131,6 +140,15 @@ fn runbook_diagnostics(cfg: &Config, agents: &[AgentRefs], out: &mut Vec<Diagnos
                 continue;
             }
         };
+        for skill in &runbook.ghost_config.skills {
+            skill_diagnostics(cfg, &[(file.clone(), skill.clone())], out, |file, skill| {
+                format!(
+                    "runbook {} names skill {skill}, which is not installed or is \
+                     invalid; the run time refuses the ghost that skill",
+                    file.rsplit('/').next().unwrap_or(file)
+                )
+            });
+        }
         if let Some(agent) = &runbook.ghost_config.agent
             && !agents.iter().any(|a| &a.name == agent)
         {
@@ -160,6 +178,37 @@ fn runbook_diagnostics(cfg: &Config, agents: &[AgentRefs], out: &mut Vec<Diagnos
                 ),
             ));
         }
+    }
+}
+
+/// The skills' workspace diagnostics: every name in `named` that resolves to
+/// no installed **valid** skill is an `Error`, because the run time refuses
+/// it. Nothing is reported when skills are disabled.
+fn skill_diagnostics(
+    cfg: &Config,
+    named: &[(String, String)],
+    out: &mut Vec<Diagnostic>,
+    describe: impl Fn(&str, &str) -> String,
+) {
+    if !cfg.skills.enabled {
+        return;
+    }
+    let installed: std::collections::HashSet<String> =
+        crate::skills::store::scan(&crate::config::skills_dir())
+            .entries
+            .iter()
+            .filter(|e| e.is_valid())
+            .map(|e| e.name.clone())
+            .collect();
+    for (file, skill) in named {
+        if installed.contains(skill) {
+            continue;
+        }
+        out.push(error(
+            file,
+            KeyPath::new().key("skills"),
+            describe(file, skill),
+        ));
     }
 }
 
@@ -357,5 +406,79 @@ mod tests {
         ));
         let diags = check_workspace(&cfg);
         assert!(diags.is_empty(), "every reference resolves: {diags:#?}");
+    }
+
+    /// Install a valid skill named `name` under the test HOME's skills dir.
+    fn install_skill(name: &str) {
+        write(
+            crate::config::skills_dir().join(name).join("SKILL.md"),
+            &format!("---\nname: {name}\ndescription: The {name} skill.\n---\n\nBody.\n"),
+        );
+    }
+
+    #[test]
+    fn workspace_check_flags_a_runbook_skill_that_is_not_installed() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        install_skill("real");
+        runbook("good-skills", "skills: [real]\n");
+        runbook("bad-skills", "skills: [ghost-skill, real]\n");
+        let cfg = config(BASE);
+
+        let diags = check_workspace(&cfg);
+        assert_eq!(diags.len(), 1, "{diags:#?}");
+        assert_eq!(diags[0].severity, Severity::Error, "a run time refusal");
+        assert_eq!(diags[0].path.to_string(), "skills");
+        assert!(
+            diags[0].message.contains("bad-skills"),
+            "names the runbook: {diags:#?}"
+        );
+        assert!(
+            diags[0].message.contains("ghost-skill"),
+            "names the skill: {diags:#?}"
+        );
+        assert!(
+            diags[0].message.contains("refuses"),
+            "says the run time refuses it: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn workspace_check_flags_an_agent_skill_that_is_not_installed() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        install_skill("real");
+        agent("planner", "skills = [\"agent-skill\", \"real\"]\n");
+        let cfg = config(BASE);
+
+        let diags = check_workspace(&cfg);
+        assert_eq!(diags.len(), 1, "{diags:#?}");
+        assert_eq!(diags[0].severity, Severity::Error);
+        assert_eq!(diags[0].path.to_string(), "skills");
+        assert!(
+            diags[0].file.contains("planner"),
+            "names the agent: {diags:#?}"
+        );
+        assert!(
+            diags[0].message.contains("agent-skill"),
+            "names the missing skill: {diags:#?}"
+        );
+
+        // An installed skill resolves: no diagnostic.
+        no_agents();
+        agent("planner", "skills = [\"real\"]\n");
+        let diags = check_workspace(&cfg);
+        assert!(diags.is_empty(), "{diags:#?}");
+    }
+
+    #[test]
+    fn workspace_check_skills_report_nothing_when_skills_are_disabled() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        agent("planner", "skills = [\"missing-one\"]\n");
+        runbook("bad-skills", "skills: [missing-too]\n");
+        let disabled = format!("{BASE}[skills]\nenabled = false\n");
+        let diags = check_workspace(&config(&disabled));
+        assert!(diags.is_empty(), "{diags:#?}");
     }
 }

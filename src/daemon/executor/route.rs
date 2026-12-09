@@ -127,7 +127,10 @@ where
             .await
         }
         CallKind::Skill(c @ crate::ai::types::SkillCall::List {}) => {
-            dispatch_skills::dispatch_skill_call(c, &call.id, client, is_ghost, sessions).await
+            dispatch_skills::dispatch_skill_call(
+                c, &call.id, client, is_ghost, session_id, sessions,
+            )
+            .await
         }
         CallKind::Skill(c) => {
             dispatch_skills_write::dispatch_skill_call_write(

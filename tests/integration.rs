@@ -2144,6 +2144,7 @@ fn g1_spawn_ghost_shell_with_agent_merge() {
         auto_approve_read_only: true,
         auto_approve_scripts: vec!["scan.sh".to_string()],
         read_namespaces: Vec::new(),
+        skills: Vec::new(),
         tools: None,
     };
     let mut gc = GhostConfig::default();
@@ -2221,6 +2222,7 @@ fn g3_tool_policy_deny_merged_and_enforced() {
         auto_approve_read_only: false,
         auto_approve_scripts: Vec::new(),
         read_namespaces: Vec::new(),
+        skills: Vec::new(),
         tools: Some(ToolPolicy {
             allow: None,
             deny: Some(vec!["edit_file".to_string(), "delete_script".to_string()]),
@@ -2269,6 +2271,7 @@ fn g3_tool_policy_allow_merged_and_enforced() {
         auto_approve_read_only: false,
         auto_approve_scripts: Vec::new(),
         read_namespaces: Vec::new(),
+        skills: Vec::new(),
         tools: Some(ToolPolicy {
             allow: Some(vec![
                 "read_file".to_string(),
@@ -2315,6 +2318,7 @@ fn g3_tool_policy_runbook_precedence_over_agent() {
         auto_approve_read_only: false,
         auto_approve_scripts: Vec::new(),
         read_namespaces: Vec::new(),
+        skills: Vec::new(),
         tools: Some(ToolPolicy {
             allow: Some(vec!["read_file".to_string()]),
             deny: None,
@@ -2705,6 +2709,7 @@ fn g6_agent_config_roundtrip() {
         auto_approve_read_only: true,
         auto_approve_scripts: vec!["check.sh".to_string()],
         read_namespaces: vec![],
+        skills: Vec::new(),
         tools: None,
     };
 
@@ -2766,6 +2771,7 @@ fn g6_agent_namespace_field_persisted() {
         auto_approve_read_only: false,
         auto_approve_scripts: vec![],
         read_namespaces: vec![],
+        skills: Vec::new(),
         tools: None,
     };
     save_agent(&agent).unwrap();

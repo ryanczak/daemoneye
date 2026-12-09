@@ -10,6 +10,7 @@ fn policy(scripts: &[&str]) -> GhostPolicy {
         allow_tui_input: false,
         remote_host: None,
         remote_sudo_scripts: Vec::new(),
+        skills: Vec::new(),
     }
 }
 
@@ -23,6 +24,7 @@ fn sudo_policy(scripts: &[&str]) -> GhostPolicy {
         allow_tui_input: false,
         remote_host: None,
         remote_sudo_scripts: Vec::new(),
+        skills: Vec::new(),
     }
 }
 
@@ -36,6 +38,7 @@ fn remote_policy(scripts: &[&str], target: &str) -> GhostPolicy {
         allow_tui_input: false,
         remote_host: None,
         remote_sudo_scripts: Vec::new(),
+        skills: Vec::new(),
     }
 }
 
@@ -129,6 +132,7 @@ fn remote_sudo_policy(scripts: &[&str], target: &str) -> GhostPolicy {
         allow_tui_input: false,
         remote_host: None,
         remote_sudo_scripts: Vec::new(),
+        skills: Vec::new(),
     }
 }
 

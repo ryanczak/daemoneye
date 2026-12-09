@@ -201,18 +201,40 @@ async fn activate_skill_by_frontmatter_name_records_the_directory_name() {
 // list_skills (phase 07a) --------------------------------------------------
 
 /// Run one `list_skills` call through the same harness as `activate_skill`.
-async fn run_list(is_ghost: bool) -> String {
-    let sessions = SessionStore::new();
+/// `sid` is the calling session; a ghost session's policy narrows the
+/// listing. `None` is a caller with no session. `sessions` overrides the
+/// store a plain `sid` would build.
+async fn run_list_with(
+    is_ghost: bool,
+    sid: Option<&str>,
+    sessions: Option<SessionStore>,
+) -> String {
+    let sessions = sessions.unwrap_or_else(|| match sid {
+        Some(sid) => store_with(sid),
+        None => SessionStore::new(),
+    });
     let mut out = Vec::new();
     let mut reader = tokio::io::BufReader::new(Cursor::new(Vec::new()));
     let mut client = StreamClient::new(&mut out, &mut reader);
-    let outcome = dispatch_skill_call(&SkillCall::List {}, "c1", &mut client, is_ghost, &sessions)
-        .await
-        .expect("dispatch returns Ok");
+    let outcome = dispatch_skill_call(
+        &SkillCall::List {},
+        "c1",
+        &mut client,
+        is_ghost,
+        sid,
+        &sessions,
+    )
+    .await
+    .expect("dispatch returns Ok");
     let ToolCallOutcome::Result(text) = outcome else {
         panic!("expected a Result, got {outcome:?}");
     };
     text
+}
+
+/// `list_skills` with no session: the chat listing or the no-policy refusal.
+async fn run_list(is_ghost: bool) -> String {
+    run_list_with(is_ghost, None, None).await
 }
 
 /// A temp `HOME` with the three skills the main listing test needs:
@@ -361,4 +383,139 @@ async fn list_skills_refuses_a_ghost() {
     let text = run_list(true).await;
     assert!(text.starts_with("Error:"), "{text}");
     assert!(!text.contains("description:"), "{text}");
+}
+
+// Phase 10a: skills in a ghost session. ------------------------------------
+
+/// A ghost session under `sid` naming `skills`.
+fn ghost_store_with(sid: &str, skills: &[&str]) -> SessionStore {
+    let sessions = SessionStore::new();
+    with_sessions(&sessions, |store| {
+        store.insert(
+            sid.to_string(),
+            SessionEntry::new_ghost(
+                "skills-rb",
+                crate::ipc::GhostConfig {
+                    skills: skills.iter().map(|s| s.to_string()).collect(),
+                    ..Default::default()
+                },
+                crate::daemon::GhostTrigger::Interactive,
+                Vec::new(),
+            ),
+        );
+    });
+    sessions
+}
+
+/// A temp HOME with two skills: `probe` and `other`.
+fn home_with_two_skills() -> (crate::TestHomeGuard, tempfile::TempDir) {
+    let (guard, dir) = crate::test_home();
+    for name in ["probe", "other"] {
+        let skill = crate::config::skills_dir().join(name);
+        std::fs::create_dir_all(&skill).expect("skill dir");
+        std::fs::write(
+            skill.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: The {name} skill.\n---\n\nBody of {name}.\n"),
+        )
+        .expect("SKILL.md");
+    }
+    (guard, dir)
+}
+
+#[tokio::test]
+async fn activate_skill_in_a_ghost_allows_a_named_skill() {
+    let (_guard, _dir) = home_with_two_skills();
+    let sessions = ghost_store_with("g1", &["probe"]);
+    let (text, frames) = run("probe", None, Some("g1"), &sessions, true).await;
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert!(text.contains("<skill_content name=\"probe\">"), "{text}");
+    assert!(text.contains("Body of probe."), "{text}");
+    with_sessions(&sessions, |store| {
+        let session = store.get("g1").expect("the ghost session");
+        assert!(
+            session.active_skills.contains("probe"),
+            "the activation is recorded: {:?}",
+            session.active_skills
+        );
+    });
+}
+
+#[tokio::test]
+async fn activate_skill_in_a_ghost_refuses_an_unnamed_skill() {
+    let (_guard, _dir) = home_with_two_skills();
+
+    // A ghost whose list names another skill: the refusal names it.
+    let sessions = ghost_store_with("g1", &["other"]);
+    let (text, _frames) = run("probe", None, Some("g1"), &sessions, true).await;
+    assert!(text.starts_with("Error:"), "{text}");
+    assert!(text.contains("(other)"), "names the allowed set: {text}");
+    assert!(text.contains("probe"), "names the refused skill: {text}");
+    with_sessions(&sessions, |store| {
+        let session = store.get("g1").expect("the ghost session");
+        assert!(
+            session.active_skills.is_empty(),
+            "a refusal has no side effect: {:?}",
+            session.active_skills
+        );
+    });
+
+    // A ghost with an empty list: the refusal names `none`.
+    let sessions = ghost_store_with("g2", &[]);
+    let (text, _frames) = run("probe", None, Some("g2"), &sessions, true).await;
+    assert!(text.starts_with("Error:"), "{text}");
+    assert!(text.contains("none"), "an empty list is none: {text}");
+    with_sessions(&sessions, |store| {
+        let session = store.get("g2").expect("the ghost session");
+        assert!(session.active_skills.is_empty(), "no side effect");
+    });
+}
+
+#[tokio::test]
+async fn activate_skill_in_a_sandboxed_ghost_is_refused() {
+    let (_guard, _dir) = home_with_two_skills();
+    // sbx enabled + no ssh_target = a sandboxed ghost (ghost_sandbox_pty).
+    // No handle is installed in unit tests, so `current()` reads the
+    // `etc/config.toml` under the test HOME on every call.
+    std::fs::write(
+        crate::config::etc_dir().join("config.toml"),
+        "[skills]\nenabled = true\n[sandbox]\nenabled = true\n",
+    )
+    .expect("write config.toml");
+    let sessions = ghost_store_with("g1", &["probe"]);
+
+    // The sandbox refusal comes before the lookup, even for a named skill.
+    let (text, _frames) = run("probe", None, Some("g1"), &sessions, true).await;
+    assert!(text.starts_with("Error:"), "{text}");
+    assert!(text.contains("sandbox"), "{text}");
+    assert!(
+        text.contains("not staged into sandboxes yet"),
+        "names the phase-10b follow-up: {text}"
+    );
+    with_sessions(&sessions, |store| {
+        let session = store.get("g1").expect("the ghost session");
+        assert!(session.active_skills.is_empty(), "no side effect");
+    });
+
+    // `list_skills` is refused the same way.
+    let text = run_list_with(true, Some("g1"), Some(sessions.clone())).await;
+    assert!(text.contains("sandbox"), "{text}");
+}
+
+#[tokio::test]
+async fn list_skills_in_a_ghost_lists_only_its_skills() {
+    let (_guard, _dir) = home_with_two_skills();
+    let sessions = ghost_store_with("g1", &["other"]);
+
+    let text = run_list_with(true, Some("g1"), Some(sessions.clone())).await;
+    assert!(text.contains("other"), "the named skill is listed: {text}");
+    assert!(
+        !text.contains("name: probe") && !text.contains("probe/"),
+        "an unnamed skill is left out: {text}"
+    );
+
+    // No named skill: the ghost sees none.
+    let sessions = ghost_store_with("g2", &[]);
+    let text = run_list_with(true, Some("g2"), Some(sessions)).await;
+    assert!(text.contains("may use no skills"), "{text}");
+    assert!(!text.contains("probe"), "{text}");
 }

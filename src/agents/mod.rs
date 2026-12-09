@@ -51,6 +51,12 @@ pub struct AgentConfig {
     /// namespace and "global"). Used for cross-agent knowledge sharing.
     #[serde(default)]
     pub read_namespaces: Vec<String>,
+    /// Skills this agent may use when it runs a ghost shell: names that
+    /// resolve like `activate_skill` resolves them — a directory name under
+    /// `~/.daemoneye/skills/`, else a frontmatter name. Unioned with the
+    /// runbook's `skills:` frontmatter; **empty means none**.
+    #[serde(default)]
+    pub skills: Vec<String>,
     /// Tool access policy. If `None`, all tools are permitted.
     /// `allow` and `deny` lists are mutually exclusive.
     #[serde(default)]
@@ -238,6 +244,14 @@ pub fn apply_agent_to_ghost_config(
             ghost_config.auto_approve_scripts.push(s.clone());
         }
     }
+    // skills: union — the runbook's names first, then the agent's that the
+    // runbook did not list. Empty never means unrestricted: a ghost with no
+    // named skill sees no skills at all.
+    for s in &agent.skills {
+        if !ghost_config.skills.contains(s) {
+            ghost_config.skills.push(s.clone());
+        }
+    }
     // tool_policy: applied only when the runbook left it unset
     if ghost_config.tool_policy.is_none() {
         ghost_config.tool_policy = agent.tools.clone();
@@ -374,6 +388,7 @@ mod tests {
             auto_approve_read_only: true,
             auto_approve_scripts: vec!["check.sh".to_string()],
             read_namespaces: Vec::new(),
+            skills: Vec::new(),
             tools: None,
         }
     }
@@ -555,6 +570,7 @@ prompt = ""
             auto_approve_read_only: true,
             auto_approve_scripts: vec!["check.sh".to_string()],
             read_namespaces: Vec::new(),
+            skills: Vec::new(),
             tools: None,
         };
         let mut gc = GhostConfig::default();
@@ -580,6 +596,7 @@ prompt = ""
             auto_approve_read_only: true,
             auto_approve_scripts: vec!["agent-script.sh".to_string()],
             read_namespaces: Vec::new(),
+            skills: Vec::new(),
             tools: None,
         };
         // Runbook has already set these fields explicitly.
@@ -623,6 +640,7 @@ prompt = ""
             auto_approve_read_only: false,
             auto_approve_scripts: vec!["shared.sh".to_string()],
             read_namespaces: Vec::new(),
+            skills: Vec::new(),
             tools: None,
         };
         let mut gc = GhostConfig {
@@ -631,6 +649,32 @@ prompt = ""
         };
         apply_agent_to_ghost_config(&agent, &mut gc);
         assert_eq!(gc.auto_approve_scripts, vec!["shared.sh"]);
+    }
+
+    #[test]
+    fn agent_skills_union_into_the_ghost_config() {
+        use crate::ipc::GhostConfig;
+        // The runbook's names first, then the agent's, without duplicates.
+        let mut agent = sample_config("skilled");
+        agent.skills = vec!["jq".to_string(), "pdf".to_string()];
+        let mut gc = GhostConfig {
+            skills: vec!["pdf".to_string(), "disk".to_string()],
+            ..Default::default()
+        };
+        apply_agent_to_ghost_config(&agent, &mut gc);
+        assert_eq!(
+            gc.skills,
+            vec!["pdf".to_string(), "disk".to_string(), "jq".to_string()]
+        );
+
+        // No skills named anywhere: the ghost holds none (never unrestricted).
+        let mut gc = GhostConfig::default();
+        apply_agent_to_ghost_config(&sample_config("plain"), &mut gc);
+        assert!(
+            gc.skills.is_empty(),
+            "an agent with no skills leaves the ghost with none: {:?}",
+            gc.skills
+        );
     }
 
     #[test]
