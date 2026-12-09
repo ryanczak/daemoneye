@@ -1,7 +1,7 @@
 # Phase 10a — ghost-skills: the skills a ghost may use
 
 **Milestone:** M47 — Knowledge: Agent Skills
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-09
 **Depends on:** phase 09 (done)
 **Estimated diff:** about +450 / −20 lines (more than half of it tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-09 — drafted (todo).
+- 2026-12-09 — review → done (approved_first_try).
 
 ## Goal
 
@@ -493,3 +494,36 @@ kill: (-3285318): No such process
 **Commit:** cd8445417a9e565f1dd3fdbc68a5d91c66ffc22d
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-09
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** the two ghost-prompt tests live in
+  `src/daemon/ghost.rs` (the parent of `ghost/prompt.rs`), outside the
+  closed list and unlogged; the other files outside it are struct-literal
+  `skills` additions, as authorized. Criterion 2's literal grep prints 8
+  lines: the `run_list` harness and the `catalog_block(&config)` call sites
+  adapted to the new signatures, no assertion or test body changed —
+  accepted.
+- **Calibration:** none
+
+Reviewer re-run: `cargo fmt --all -- --check` clean, `cargo build` clean,
+`cargo clippy --all-targets --all-features -- -D warnings` clean, `cargo
+test` every suite ok (lib 4148 passed, hygiene 16, layering 13); the
+real-HOME marker check printed nothing. Mutations, each restored after:
+empty skills treated as unrestricted in the ghost gate →
+`activate_skill_in_a_ghost_refuses_an_unnamed_skill` red; the sandbox
+refusal disabled → `activate_skill_in_a_sandboxed_ghost_is_refused` red;
+the skills intersection dropped from `narrow_to_caller` →
+`narrow_to_caller_intersects_skills` red; the agent union dropped →
+`agent_skills_union_into_the_ghost_config` red.
+
+Nits, not bounced: `dispatch_skills::resolve` copies
+`skills::activation::lookup` rather than sharing it; the `catalog_block`
+doc says `only` sets the order, but the scan order is kept; the
+`GhostConfig.skills` / `AgentConfig.skills` docs say a frontmatter name
+resolves, while the gate, catalog, listing and workspace check all match
+the directory name (as Required behaviour 3 says); `skill_diagnostics`
+rescans the skills directory once per named skill.
