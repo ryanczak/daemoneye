@@ -14,7 +14,13 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted — M47 phase 10 (ghost-skills) is next.
+**Active phase:** M47 phase 10a, ghost-skills
+([`phase-10a-ghost-skills.md`](milestones/M47-knowledge/phase-10a-ghost-skills.md)),
+drafted 2026-12-09: a ghost sees only the skills its runbook or agent
+names (none by default). It gets the catalog and `activate_skill` for
+those, a workspace-check `Error` for one not installed, and spawn
+narrowing. Sandbox staging is 10b.
+Next: `/rexymcp:dispatch 10a`.
 
 M47 history:
 - 09 chat-slash — done 2026-12-09 (escalated: review bounce
