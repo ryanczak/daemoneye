@@ -14,12 +14,15 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M47 phase 13, skills-live-close (not yet drafted):
-real installs and chat on pinky, plus the outstanding live sbx contract
-from 10b, which needs the keyring unlocked. § 2.8 Agent Skills is in
+**Active phase:** M47 phase 13, skills-live-close
+([phase-13-skills-live-close.md](milestones/M47-knowledge/phase-13-skills-live-close.md),
+drafted 2026-12-10, todo): real installs and chat on pinky, plus the
+outstanding live sbx contract from 10b, which needs the keyring
+unlocked. § 2.8 Agent Skills is in
 `docs/architecture.md` (PE-approved 2026-12-09), and the real index was
 rebuilt with `daemoneye reindex` after the phase-11 leak.
-Next: a keyring unlock, then draft phase 13.
+Next: the PE's authorizations in the phase doc and a keyring unlock,
+then the architect runs it.
 
 M47 history:
 - 12 skills-docs — done 2026-12-09 (architect takeover, docs-only). The
