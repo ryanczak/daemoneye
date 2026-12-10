@@ -110,3 +110,6 @@ Each claim was checked against the code:
 
 **Held for the PE:** the `docs/architecture.md` § 2.8 Agent Skills text
 (proposed in the loop report).
+
+- 2026-12-09 — PE approved § 2.8; applied as its own commit, the loop
+  report's text set in § 2.5's bulleted style.

@@ -448,6 +448,48 @@ validated edit path (`docs/design/m46-config.md`, M46).
     records why, and `daemoneye status` and the next daemon's first
     chats show the reason.
 
+### 2.8 Agent Skills
+
+DaemonEye reads the Agent Skills format that Claude Code, Hermes and
+OpenClaw share: a directory holding a `SKILL.md` (frontmatter `name`
+and `description`) and the skill's other files, installed at
+`skills/<name>/`. The directory name is the skill's identity. The
+`skills` module is part of the knowledge unit, with `memory`, `runbook`
+and `scripts`.
+
+- **Lenient at load, strict at install.** A loaded skill carries its
+  diagnostics. An installed skill must pass validation without an
+  `Error`.
+- **Install is quarantined.** A source (a local directory, an archive,
+  an https URL, `owner/repo`, or a git URL) is fetched into
+  `var/skills-quarantine/`, validated strictly and statically audited.
+  - A `dangerous` finding refuses the install, with no override. A
+    `warning` is shown.
+  - Otherwise the plan is shown and the user is asked. The model's
+    writers (`install_skill`, `update_skill`, `remove_skill`,
+    `write_skill`) are always asked, never session-approved, and
+    refused to ghosts.
+  - `skills/.lock.json` records each skill's source and content hash,
+    so a local edit reads as `modified`. An update refuses a modified
+    skill without `force`.
+  - `write_skill` authors one file at a time, and only in a skill it
+    authored.
+- **Activation is text, not execution.** `activate_skill` and `/skill`
+  share one builder.
+  - It fills in the placeholders, and never runs an inline
+    `` !`cmd` ``.
+  - It reports readiness (OS, binaries, environment variables), and
+    never refuses for it.
+  - The `## Available Skills` catalog fits `[skills] catalog_bytes`.
+- **Ghosts use named skills only.** A ghost may use only the skills its
+  runbook's `skills:` or its agent's `skills` list names, none by
+  default.
+  - A sandboxed ghost's skill is copied into its sandbox at
+    `/de/skills/<name>/`, and `${CLAUDE_SKILL_DIR}` names that path.
+- **Derived state.** Skills are indexed as `kind = "skill"` for
+  `search_repository`, from the configured skills directory only.
+  Doctor's `skills` row warns, and never fails.
+
 ## 3. The Ghost Shell subsystem
 
 Ghost shells are autonomous, runbook-driven AI loops that act *without a human at
