@@ -7,7 +7,7 @@ behind an always-asked approval and a static audit; the model sees a
 catalog of installed skills and activates one when a task fits it; the
 agent can write its own skills in the same portable format.
 
-**Status:** in-progress. Scoped 2026-12-07 against `d6afe996` (2.18.1).
+**Status:** done. Scoped 2026-12-07 against `d6afe996` (2.18.1).
 Design: [`docs/design/m47-skills.md`](../../../design/m47-skills.md),
 approved by the PE 2026-12-07.
 
@@ -86,3 +86,92 @@ a commitment to thirteen.
   Claude Code skills and plugin marketplaces, anthropics/skills, Hermes,
   OpenClaw/ClawHub, vercel-labs `skills`) was fetched 2026-12-07; the
   excerpts the executor will need are in the design doc, § 2 and § 4.1.
+
+## Retrospective (2026-12-10)
+
+**Exit criteria:**
+- **Real sources.** `pdf` from `anthropics/skills`, Hermes's
+  `sdlc-review` and OpenClaw's `github` installed from GitHub on the
+  PE's daemon, with pinned commits in the lock. Each read ready and
+  activated in chat from `~/.daemoneye/skills/<name>` (13). Hermes's
+  `metadata.hermes.*` and OpenClaw's `install[]` read as ignored.
+- **ClawHavoc.** The base64-piped-to-shell fixture was refused as
+  `dangerous` from the CLI and from `install_skill`, with no prompt.
+  Nothing was left under `skills/` or the quarantine (06, 13).
+- **Nothing runs by itself.** `` !`cmd` `` comes back `[not run: …]`
+  (03a); `install[]` is shown, never run; `allowed-tools` grants nothing
+  (01). Live, every command in the chat went through
+  `run_terminal_command`.
+- **Ghosts.** A runbook's or agent's `skills` name what a ghost may
+  activate; empty means none (10a). A sandboxed ghost's skill is staged
+  at `/de/skills/<name>/` (10b). Live: the ghost activated `pdf` and
+  was refused `github`. The live sbx contract passed, staging included.
+- **Authoring.** `write_skill` wrote `disk-report` behind the
+  always-asked panel; `skill check` reports 0 errors (08, 13).
+- **Gates.** fmt, clippy, `cargo test` (lib 4182), hygiene, layering
+  and doc_truth pass. doc_truth holds the 6 new tools (59: 32 core + 27
+  deferred).
+
+**What shipped:** `src/skills/` (parse, store, lock, readiness, audit,
+catalog, activation, the install pipeline for local, git, archive and
+URL sources, authoring, the index), the `daemoneye skill` CLI,
+`activate_skill` and the deferred `skills` group (`list_skills`,
+`install_skill`, `update_skill`, `write_skill`, `remove_skill`),
+`/skills` and `/skill`, ghost skills and staging, `kind = "skill"` in
+the index, the doctor row, and architecture § 2.8. Dependencies:
+`serde-saphyr`, `sha2`, `zip`, `tar`, `flate2`.
+
+**Phases (18):**
+- 03b and 10a were approved first try.
+- 01 was approved after one bounce, re-dispatched.
+- 9 phases bounced, with 11 bug reports, and the architect took each
+  bounce over: 02, 03a, 04a (its first bug by re-dispatch), 05b, 06,
+  07a, 08, 09 and 10b.
+- 4 ended in an executor stall with most of the work written, and the
+  architect took them over: 04b (turn 883), 05a (141), 07b and 11
+  (318). 02 and 06 also stalled once before their bounce.
+- 12 and 13 were architect work.
+
+**Lessons:**
+- **Tests keep writing where they must not.** STANDARDS § 3.3 already
+  says tests are hermetic, and it held in no milestone. M46: 06a
+  overwrote the real `config.toml` on every `cargo test`; 10c leaked
+  `[models.lit]` into it. M47: 11's tests wrote the real
+  `var/index/memory.db`; 02, 04a and 04b left `de_skill_test_*` and
+  other litter in `/tmp`. The architect's `find -newer` check caught
+  each, but it lives in the architect's memory, not in WORKFLOW.md.
+  Five occurrences: a fold (below).
+- **Fake tests, three times in one milestone.** 04a (two tests that
+  never reached the code), 04b (two that skipped the pipeline) and 07a
+  (green with the fix reverted). STANDARDS' mutation rule caught all
+  three at review, so the rule works; no fold.
+- **The live close found a pre-M47 bug, not an M47 one.** Every M47
+  behaviour held live. The one defect was `await_agent_result` on an
+  agentless ghost (finding 1 below). The live close's value was again
+  in what no test drives: a real model choosing (or not choosing) a
+  skill.
+- **Live preconditions belong at drafting.** 10b's live sbx step
+  could not run on a locked keyring and waited for the live close,
+  which then needed `sbx login` too. One occurrence; noted, not
+  folded.
+
+**Proposed fold (needs the PE's sign-off; WORKFLOW.md is a contract
+doc):** in WORKFLOW.md's review discipline, "**Leak check at every
+review.** Before dispatch, `touch` a marker. At review, `find ~ /tmp
+-xdev -newer <marker> -type f`, excluding the repo's `target/`, caches
+and the run's own telemetry. A file a test wrote under the real HOME,
+or left in `/tmp`, is a bug against the phase, as a red gate is."
+
+**Follow-ups (not in M47):**
+- **An agentless ghost's result cannot be awaited.**
+  `write_mailbox_on_exit` writes nothing for a ghost with no agent, so
+  `await_agent_result` on its job waits out its timeout; the chat looks
+  hung while `top` shows the ghost done (13 finding 1).
+- **The catalog did not draw `pdf` for a plain PDF read** with
+  deepseek-v4.1-flash; asked by name, it did (13 finding 2).
+- **Hermes `requires_toolsets` is ignored**, so a skill whose toolset
+  DaemonEye lacks reads ready (13 finding 3).
+- **The doctor skills row warns on `github`'s `install[]`** while it
+  stays installed. The PE accepted it on 2026-12-10.
+- **The PE's install:** four skills stay installed, including the
+  authored `disk-report`.

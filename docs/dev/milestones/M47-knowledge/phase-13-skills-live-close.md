@@ -15,8 +15,9 @@
 - 2026-12-10 — todo → in-progress: architect takeover. The PE approved
   all four authorizations and unlocked the keyring.
 - 2026-12-10 — in-progress → done: architect takeover. Steps 1–8 ran
-  on `47416b13`'s build, the PE ran the chat. Done pending the PE's
-  acceptance of the doctor skills-row warning (criterion 2).
+  on `47416b13`'s build, the PE ran the chat.
+- 2026-12-10 — the PE accepted the doctor skills-row warning
+  (criterion 2).
 
 ## Goal
 
@@ -169,7 +170,7 @@ daemon and the PE's chat), so there is no executor run to review.
   `doctor` exits 0. Before the installs: 13 ok, 1 warn, skills `none
   installed`. After: 12 ok, 2 warn, 0 failed, the skills row reading
   `WARN skills: github: audit: 1 warning(s)`, the OpenClaw `install[]`
-  recipe the audit flags by design. **For the PE to accept.**
+  recipe the audit flags by design. The PE accepted it on 2026-12-10.
 - **Criterion 3.** The three installs committed with a lock entry each,
   `tracked`, pinned commits (evidence 2). Without `--yes` and off a
   terminal, each printed its plan and refused, leaving nothing behind.

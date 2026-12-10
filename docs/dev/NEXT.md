@@ -14,10 +14,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none. M47's phases are all done; the milestone close
-(retrospective, the PE's sign-off, release `2.19.0`) is the PE's gate.
-Phase 13's doctor skills-row warning (`github`'s OpenClaw `install[]`)
-waits on the PE's acceptance, and its four findings on the PE's triage.
+**Active phase:** none. M47's phases are all done, and the
+retrospective is written (2026-12-10, in the milestone README). The PE
+accepted phase 13's doctor skills-row warning. Waiting on the PE: the
+sign-off, the proposed WORKFLOW.md leak-check fold, then the `2.19.0`
+release.
 
 M47 history:
 - 13 skills-live-close — done 2026-12-10 (architect takeover; the PE
