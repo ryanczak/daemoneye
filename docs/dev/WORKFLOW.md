@@ -2335,3 +2335,22 @@ gotcha that bit before, a constraint it would not infer (hermeticity, a
 forbidden mechanism). Cut everything that is a quotation of the repo.
 
 *(Synced from rexyMCP `plugin/templates/WORKFLOW.md`, folded 2026-10-08.)*
+
+### Leak check at every review
+
+STANDARDS § 3.3 says tests write nothing to the host home or shared
+locations. The gates do not check it, so the review does. Before dispatch,
+`touch` a marker outside the repo. At review, list what changed since:
+
+    find ~ /tmp -xdev -newer <marker> -type f
+
+Leave out the repo's `target/`, tool caches, the run's own telemetry, and
+whatever the phase's live steps wrote on purpose. A file a test wrote under
+the real HOME, or left in `/tmp`, is a bug against the phase, just like a
+red gate. Name the file and the test that wrote it.
+
+*(Folded 2026-12-10 at the M47 close, on PE sign-off. M46 06a overwrote the
+real `config.toml` on every `cargo test`, and 10c leaked `[models.lit]`
+into it. M47 11's tests wrote the real `var/index/memory.db`, and 02, 04a
+and 04b left test directories in `/tmp`. Until now the check lived only in
+the architect's notes.)*

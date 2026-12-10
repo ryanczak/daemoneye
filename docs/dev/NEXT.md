@@ -1,8 +1,8 @@
-**Active milestone:** M47 Knowledge: Agent Skills
-([`README.md`](milestones/M47-knowledge/README.md), release `2.19.0`),
-scoped 2026-12-07; the design
-([`m47-skills.md`](../design/m47-skills.md)) was approved by the PE the
-same day. DaemonEye as an MCP server follows.
+**Active milestone:** none. DaemonEye as an MCP server is next (not yet
+scoped); the PE starts it.
+M47 Knowledge: Agent Skills
+([`README.md`](milestones/M47-knowledge/README.md)) closed 2026-12-10 as
+`2.19.0`, not yet pushed.
 M46 Configuration management
 ([`README.md`](milestones/M46-config/README.md)) closed 2026-12-07 as
 `2.18.0`, pushed 2026-12-07.
@@ -14,11 +14,8 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none. M47's phases are all done, and the
-retrospective is written (2026-12-10, in the milestone README). The PE
-accepted phase 13's doctor skills-row warning. Waiting on the PE: the
-sign-off, the proposed WORKFLOW.md leak-check fold, then the `2.19.0`
-release.
+**Active phase:** none. The M47 retrospective is in the milestone
+README; the PE signed off on the WORKFLOW.md leak-check fold.
 
 M47 history:
 - 13 skills-live-close — done 2026-12-10 (architect takeover; the PE

@@ -155,12 +155,10 @@ the index, the doctor row, and architecture § 2.8. Dependencies:
   which then needed `sbx login` too. One occurrence; noted, not
   folded.
 
-**Proposed fold (needs the PE's sign-off; WORKFLOW.md is a contract
-doc):** in WORKFLOW.md's review discipline, "**Leak check at every
-review.** Before dispatch, `touch` a marker. At review, `find ~ /tmp
--xdev -newer <marker> -type f`, excluding the repo's `target/`, caches
-and the run's own telemetry. A file a test wrote under the real HOME,
-or left in `/tmp`, is a bug against the phase, as a red gate is."
+**Fold (PE sign-off 2026-12-10):** WORKFLOW.md § "Leak check at every
+review". A marker is touched before dispatch, `find ~ /tmp -newer` runs
+at review, and a file a test wrote under the real HOME or left in
+`/tmp` is a bug against the phase.
 
 **Follow-ups (not in M47):**
 - **An agentless ghost's result cannot be awaited.**

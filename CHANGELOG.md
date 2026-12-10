@@ -8,6 +8,66 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
 
 ## [Unreleased]
 
+## [2.19.0] — 2026-12-10 — M47 Knowledge: Agent Skills
+
+DaemonEye uses Agent Skills written for Claude Code, Hermes, OpenClaw and
+other harnesses. You install a skill (or ask DaemonEye to) from a git
+repository, a local directory or an archive URL. An always-asked approval
+and a static audit stand in front of every install. The model sees a
+catalog of installed skills and activates one when a task fits, and
+DaemonEye can write its own skills in the same portable format. The
+retrospective is in `docs/dev/milestones/M47-knowledge/README.md`.
+
+### Added
+- **`daemoneye skill`**: `list`, `info`, `check`, `install`, `update`
+  and `remove`. No daemon is needed.
+- **Install sources.**
+  - A local directory.
+  - A `.zip`, `.skill`, `.tar.gz` or `.tgz` file.
+  - An https archive or `SKILL.md` URL, capped by `[skills]
+    max_download_bytes`.
+  - `owner/repo[/path…][@ref]` on GitHub, or any git URL. Hooks,
+    submodules and the file protocol are off, and the commit is pinned.
+
+  Each install is fetched into a quarantine, validated and audited, and
+  shown as a plan before it is committed. `skills/.lock.json` records
+  the source, commit or `sha256`, and a content hash. `skill update`
+  refuses a locally modified skill unless you pass `--force`.
+- **The install audit.** A `dangerous` finding refuses the install, with
+  no override. Examples are a network fetch or decoded text piped to a
+  shell (the ClawHavoc pattern), or an archive hidden inside the skill.
+  Warnings are shown in the plan and kept in the lock.
+- **Skills in the conversation.**
+  - An `## Available Skills` catalog in the prompt, within `[skills]
+    catalog_bytes`.
+  - `activate_skill` (core) loads a skill's instructions, fills in its
+    placeholders and lists its files. Inline `` !`cmd` `` is never run;
+    it comes back `[not run: …]`.
+  - Readiness (OS, binaries, environment variables) is reported, never
+    a refusal.
+  - Active skills survive compaction and restart.
+- **The `skills` tool group.**
+  - `list_skills`.
+  - `install_skill`, `update_skill` and `remove_skill`, which always
+    ask and show the plan and the `SKILL.md`.
+  - `write_skill`, so DaemonEye can author a skill one file at a time
+    behind the diff panel.
+- **`/skills` and `/skill <name> [args]`** in chat.
+- **Ghost skills.** A runbook's `skills:` and an agent's `skills` name
+  what a Ghost Shell may use; empty means none. A sandboxed ghost's
+  skill is staged into its sbx sandbox at `/de/skills/<name>/`.
+- **Search and doctor.** Skills are in the artifact index and in
+  `search_repository` (`skills`). `doctor` gains a skills row.
+- **`[skills]`**: `enabled`, `catalog_bytes` and `max_download_bytes`.
+
+### Security
+- No skill field grants anything. `allowed-tools` is recorded as
+  ignored. An OpenClaw `install[]` recipe is shown and never run. A
+  skill's scripts run only through the normal command approval.
+
+### Dependencies
+- `serde-saphyr`, `sha2`, `zip`, `tar` and `flate2`.
+
 ## [2.18.1] — 2026-12-07
 
 A patch for the three findings from M46's live chat check (phases
