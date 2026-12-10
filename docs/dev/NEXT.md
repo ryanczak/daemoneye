@@ -14,17 +14,21 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M47 phase 13, skills-live-close
-([phase-13-skills-live-close.md](milestones/M47-knowledge/phase-13-skills-live-close.md),
-drafted 2026-12-10, todo): real installs and chat on pinky, plus the
-outstanding live sbx contract from 10b, which needs the keyring
-unlocked. § 2.8 Agent Skills is in
-`docs/architecture.md` (PE-approved 2026-12-09), and the real index was
-rebuilt with `daemoneye reindex` after the phase-11 leak.
-Next: the PE's authorizations in the phase doc and a keyring unlock,
-then the architect runs it.
+**Active phase:** none. M47's phases are all done; the milestone close
+(retrospective, the PE's sign-off, release `2.19.0`) is the PE's gate.
+Phase 13's doctor skills-row warning (`github`'s OpenClaw `install[]`)
+waits on the PE's acceptance, and its four findings on the PE's triage.
 
 M47 history:
+- 13 skills-live-close — done 2026-12-10 (architect takeover; the PE
+  at the keyboard). `pdf` (anthropics/skills), `sdlc-review` (Hermes)
+  and `github` (OpenClaw) installed from GitHub, ready, and activated in
+  chat; the ClawHavoc fixture refused from the CLI and `install_skill`;
+  `write_skill` authored `disk-report` (`[not run: df -h]` on
+  activation); a ghost on `skills: [pdf]` activated `pdf` and was
+  refused `github`; the live sbx contract passed (10b's step 2.4b
+  included). Findings: an agentless ghost's `await_agent_result` waits
+  out its timeout (pre-M47), and three minor ones.
 - 12 skills-docs — done 2026-12-09 (architect takeover, docs-only). The
   README gains a Skills feature section, the `daemoneye skill` CLI rows,
   a `[skills]` section and layout entries; `sre.toml`'s Search names
