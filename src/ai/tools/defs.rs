@@ -1354,9 +1354,12 @@ pub static TOOLS: &[ToolDef] = &[
         name: "create_agent",
         deferred_group: Some("agents"),
         category: Category::Write,
-        description: "Create or update a named agent config in ~/.daemoneye/agents/<name>/config.toml. \
-                      An agent defines *who* executes a ghost shell — the role, model, memory namespace, \
-                      and trust boundaries — separate from *what* the runbook asks it to do. \
+        description: "Create a named agent config in ~/.daemoneye/agents/<name>/config.toml, or \
+                      update an existing agent's fields: on an existing agent an omitted field \
+                      keeps its current value, \"\" clears `model` and `sandbox`, and `[]` clears \
+                      a list. An agent defines *who* executes a ghost shell — the role, model, \
+                      memory namespace, and trust boundaries — separate from *what* the runbook \
+                      asks it to do. Creating an agent requires `description` and `prompt`. \
                       User approval required before the config is written.",
         params: &[
             ParamDef {
@@ -1368,32 +1371,32 @@ pub static TOOLS: &[ToolDef] = &[
             ParamDef {
                 name: "description",
                 ty: ParamTy::Str,
-                required: true,
-                description: "Short human-readable description shown in listings.",
+                required: false,
+                description: "Short human-readable description shown in listings. Required when creating a new agent; on an update an omitted description keeps the current one.",
             },
             ParamDef {
                 name: "prompt",
                 ty: ParamTy::Str,
-                required: true,
-                description: "Role-defining system prompt addition layered on top of the default SRE prompt when this agent runs.",
+                required: false,
+                description: "Role-defining system prompt addition layered on top of the default SRE prompt when this agent runs. Required when creating a new agent; on an update an omitted prompt keeps the current one.",
             },
             ParamDef {
                 name: "model",
                 ty: ParamTy::Str,
                 required: false,
-                description: "Model key from [models.*] in config.toml. Omit to use daemon default.",
+                description: "Model key from [models.*] in config.toml. Omit to keep the current model on an update; \"\" clears it back to the daemon default.",
             },
             ParamDef {
                 name: "sandbox",
                 ty: ParamTy::Str,
                 required: false,
-                description: "A [sandbox.profile.<name>] name; omitted = the default profile (no network). A name that is not configured refuses the run.",
+                description: "A [sandbox.profile.<name>] name; omitted = the current sandbox on an update (the default profile for a new agent). A name that is not configured refuses the run. \"\" clears it back to the default profile.",
             },
             ParamDef {
                 name: "memory_namespace",
                 ty: ParamTy::Str,
                 required: false,
-                description: "Memory namespace for this agent's scoped memories. Defaults to the agent name if empty.",
+                description: "Memory namespace for this agent's scoped memories. Defaults to the agent name if empty or omitted.",
             },
             ParamDef {
                 name: "max_turns",
@@ -1411,7 +1414,31 @@ pub static TOOLS: &[ToolDef] = &[
                 name: "auto_approve_scripts",
                 ty: ParamTy::Str,
                 required: false,
-                description: "JSON array of script names in ~/.daemoneye/scripts/ pre-approved for sudo execution. Accepts either a real array [\"check.sh\"] or a JSON-encoded string \"[\\\"check.sh\\\"]\".",
+                description: "JSON array of script names in ~/.daemoneye/scripts/ pre-approved for sudo execution. Accepts either a real array [\"check.sh\"] or a JSON-encoded string \"[\\\"check.sh\\\"]\". On an update an omitted list keeps the current one; [] clears it.",
+            },
+            ParamDef {
+                name: "read_namespaces",
+                ty: ParamTy::Str,
+                required: false,
+                description: "JSON array of memory namespaces this agent may read beyond its own. Same dual format as auto_approve_scripts; omitted keeps the current list, [] clears it.",
+            },
+            ParamDef {
+                name: "skills",
+                ty: ParamTy::Str,
+                required: false,
+                description: "JSON array of the skill names a ghost running as this agent may activate (added to its runbook's skills: list). Same dual format as auto_approve_scripts; omitted keeps the current list, [] clears it.",
+            },
+            ParamDef {
+                name: "tools_allow",
+                ty: ParamTy::Str,
+                required: false,
+                description: "JSON array of tool names the agent may use — replaces the whole [tools] policy. Give only one of tools_allow and tools_deny.",
+            },
+            ParamDef {
+                name: "tools_deny",
+                ty: ParamTy::Str,
+                required: false,
+                description: "JSON array of tool names the agent may NOT use — replaces the whole [tools] policy; [] removes the policy so the agent is unrestricted. Give only one of tools_allow and tools_deny.",
             },
         ],
     },

@@ -62,29 +62,23 @@ where
             knowledge::delete_kit(id, name, artifact_ctx, &crate::config::kits_dir(), client).await
         }
 
-        ArtifactCall::CreateAgent {
-            name,
-            description,
-            prompt,
-            model,
-            sandbox,
-            memory_namespace,
-            max_turns,
-            auto_approve_read_only,
-            auto_approve_scripts,
-        } => {
+        ArtifactCall::CreateAgent(call) => {
             knowledge::create_agent(
                 knowledge::CreateAgentArgs {
                     id,
-                    name,
-                    description,
-                    prompt,
-                    model: model.as_deref(),
-                    sandbox: sandbox.as_deref(),
-                    memory_namespace,
-                    max_turns: *max_turns,
-                    auto_approve_read_only: *auto_approve_read_only,
-                    auto_approve_scripts,
+                    name: &call.name,
+                    description: call.description.as_deref(),
+                    prompt: call.prompt.as_deref(),
+                    model: call.model.as_deref(),
+                    sandbox: call.sandbox.as_deref(),
+                    memory_namespace: call.memory_namespace.as_deref(),
+                    max_turns: call.max_turns,
+                    auto_approve_read_only: call.auto_approve_read_only,
+                    auto_approve_scripts: call.auto_approve_scripts.as_deref(),
+                    read_namespaces: call.read_namespaces.as_deref(),
+                    skills: call.skills.as_deref(),
+                    tools_allow: call.tools_allow.as_deref(),
+                    tools_deny: call.tools_deny.as_deref(),
                 },
                 artifact_ctx,
                 client,

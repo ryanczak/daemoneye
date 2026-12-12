@@ -1,6 +1,6 @@
 use crate::ai::types::{
-    AiEvent, ArtifactCall, CallKind, ConfigCall, FileCall, MemoryCall, PendingCall, RunLogCall,
-    ScheduleCall, ShellCall, SkillCall,
+    AiEvent, ArtifactCall, CallKind, ConfigCall, CreateAgentCall, FileCall, MemoryCall,
+    PendingCall, RunLogCall, ScheduleCall, ShellCall, SkillCall,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -445,20 +445,23 @@ pub(super) struct SpawnGhostArgs {
 pub(super) struct CreateAgentArgs {
     name: String,
     #[serde(default)]
-    description: String,
+    description: Option<String>,
     #[serde(default)]
-    prompt: String,
+    prompt: Option<String>,
     model: Option<String>,
     /// A `[sandbox.profile.<name>]` name; omitted = the default profile
     /// (no network).
     #[serde(default)]
     sandbox: Option<String>,
     #[serde(default)]
-    memory_namespace: String,
+    memory_namespace: Option<String>,
     max_turns: Option<u32>,
-    #[serde(default)]
-    auto_approve_read_only: bool,
+    auto_approve_read_only: Option<bool>,
     auto_approve_scripts: Option<serde_json::Value>,
+    read_namespaces: Option<serde_json::Value>,
+    skills: Option<serde_json::Value>,
+    tools_allow: Option<serde_json::Value>,
+    tools_deny: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -666,7 +669,7 @@ impl ToolArgs for CreateAgentArgs {
         AiEvent::Tool(PendingCall {
             id: id.to_string(),
             thought_signature: ts,
-            kind: CallKind::Artifact(ArtifactCall::CreateAgent {
+            kind: CallKind::Artifact(ArtifactCall::CreateAgent(Box::new(CreateAgentCall {
                 name: self.name,
                 description: self.description,
                 prompt: self.prompt,
@@ -678,9 +681,12 @@ impl ToolArgs for CreateAgentArgs {
                 auto_approve_scripts: self
                     .auto_approve_scripts
                     .as_ref()
-                    .and_then(extract_string_vec)
-                    .unwrap_or_default(),
-            }),
+                    .and_then(extract_string_vec),
+                read_namespaces: self.read_namespaces.as_ref().and_then(extract_string_vec),
+                skills: self.skills.as_ref().and_then(extract_string_vec),
+                tools_allow: self.tools_allow.as_ref().and_then(extract_string_vec),
+                tools_deny: self.tools_deny.as_ref().and_then(extract_string_vec),
+            }))),
         })
     }
 }

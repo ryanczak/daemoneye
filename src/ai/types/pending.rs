@@ -230,6 +230,27 @@ pub enum ConfigCall {
     RestartDaemon { cancel_running: bool },
 }
 
+/// `create_agent`'s arguments. Every field but `name` is `None` when the
+/// model omitted it; on an update an omitted field keeps its current value.
+#[derive(Debug)]
+pub struct CreateAgentCall {
+    pub name: String,
+    pub description: Option<String>,
+    pub prompt: Option<String>,
+    pub model: Option<String>,
+    /// A `[sandbox.profile.<name>]` name; omitted = the default profile
+    /// (no network).
+    pub sandbox: Option<String>,
+    pub memory_namespace: Option<String>,
+    pub max_turns: Option<u32>,
+    pub auto_approve_read_only: Option<bool>,
+    pub auto_approve_scripts: Option<Vec<String>>,
+    pub read_namespaces: Option<Vec<String>>,
+    pub skills: Option<Vec<String>>,
+    pub tools_allow: Option<Vec<String>>,
+    pub tools_deny: Option<Vec<String>>,
+}
+
 /// The script, runbook and agent tools: `write_script`, `list_scripts`,
 /// `read_script`, `delete_script`, `write_runbook`, `delete_runbook`,
 /// `read_runbook`, `list_runbooks`, `create_agent`, `read_agent`,
@@ -275,20 +296,9 @@ pub enum ArtifactCall {
     DeleteKit {
         name: String,
     },
-    /// Create or update a named agent config.
-    CreateAgent {
-        name: String,
-        description: String,
-        prompt: String,
-        model: Option<String>,
-        /// A `[sandbox.profile.<name>]` name; omitted = the default
-        /// profile (no network).
-        sandbox: Option<String>,
-        memory_namespace: String,
-        max_turns: Option<u32>,
-        auto_approve_read_only: bool,
-        auto_approve_scripts: Vec<String>,
-    },
+    /// Create or update a named agent config. Boxed: its arguments are
+    /// by far the family's largest.
+    CreateAgent(Box<CreateAgentCall>),
     /// Read a named agent config.
     ReadAgent {
         name: String,
@@ -533,7 +543,7 @@ impl PendingCall {
             CallKind::OpenShell { .. } => "open_shell",
             CallKind::Shell(ShellCall::CloseShell { .. }) => "close_shell",
             CallKind::SpawnGhost { .. } => "spawn_ghost_shell",
-            CallKind::Artifact(ArtifactCall::CreateAgent { .. }) => "create_agent",
+            CallKind::Artifact(ArtifactCall::CreateAgent(_)) => "create_agent",
             CallKind::Artifact(ArtifactCall::ReadAgent { .. }) => "read_agent",
             CallKind::Artifact(ArtifactCall::ListAgents { .. }) => "list_agents",
             CallKind::Artifact(ArtifactCall::DeleteAgent { .. }) => "delete_agent",
@@ -1388,17 +1398,21 @@ mod tests {
             PendingCall {
                 id: x(),
                 thought_signature: None,
-                kind: CallKind::Artifact(ArtifactCall::CreateAgent {
+                kind: CallKind::Artifact(ArtifactCall::CreateAgent(Box::new(CreateAgentCall {
                     sandbox: None,
                     name: "a".to_string(),
-                    description: "d".to_string(),
-                    prompt: "p".to_string(),
+                    description: Some("d".to_string()),
+                    prompt: Some("p".to_string()),
                     model: None,
-                    memory_namespace: "ns".to_string(),
+                    memory_namespace: Some("ns".to_string()),
                     max_turns: None,
-                    auto_approve_read_only: false,
-                    auto_approve_scripts: vec![],
-                }),
+                    auto_approve_read_only: Some(false),
+                    auto_approve_scripts: Some(vec![]),
+                    read_namespaces: None,
+                    skills: None,
+                    tools_allow: None,
+                    tools_deny: None,
+                }))),
             },
             PendingCall {
                 id: x(),

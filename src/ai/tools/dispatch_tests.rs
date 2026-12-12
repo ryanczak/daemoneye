@@ -562,15 +562,11 @@ fn create_agent_accepts_array_and_string_scripts() {
         None,
     );
     if let Some(AiEvent::Tool(PendingCall {
-        kind:
-            CallKind::Artifact(ArtifactCall::CreateAgent {
-                auto_approve_scripts,
-                ..
-            }),
+        kind: CallKind::Artifact(ArtifactCall::CreateAgent(call)),
         ..
     })) = ev_array
     {
-        assert_eq!(auto_approve_scripts, vec!["a.sh"]);
+        assert_eq!(call.auto_approve_scripts, Some(vec!["a.sh".to_string()]));
     } else {
         panic!("expected the CreateAgent variant from array input");
     }
@@ -588,15 +584,11 @@ fn create_agent_accepts_array_and_string_scripts() {
         None,
     );
     if let Some(AiEvent::Tool(PendingCall {
-        kind:
-            CallKind::Artifact(ArtifactCall::CreateAgent {
-                auto_approve_scripts,
-                ..
-            }),
+        kind: CallKind::Artifact(ArtifactCall::CreateAgent(call)),
         ..
     })) = ev_string
     {
-        assert_eq!(auto_approve_scripts, vec!["a.sh"]);
+        assert_eq!(call.auto_approve_scripts, Some(vec!["a.sh".to_string()]));
     } else {
         panic!("expected the CreateAgent variant from string input");
     }
@@ -613,18 +605,72 @@ fn create_agent_accepts_array_and_string_scripts() {
         None,
     );
     if let Some(AiEvent::Tool(PendingCall {
-        kind:
-            CallKind::Artifact(ArtifactCall::CreateAgent {
-                auto_approve_scripts,
-                ..
-            }),
+        kind: CallKind::Artifact(ArtifactCall::CreateAgent(call)),
         ..
     })) = ev_omit
     {
-        assert!(auto_approve_scripts.is_empty());
+        assert!(
+            call.auto_approve_scripts.is_none(),
+            "an omitted list is None, not empty"
+        );
     } else {
         panic!("expected the CreateAgent variant from omitted input");
     }
+}
+
+#[test]
+fn create_agent_parses_read_namespaces_skills_and_tools() {
+    let ev = dispatch_tool_event(
+        "tc_1",
+        "create_agent",
+        &json!({
+            "name": "analyst",
+            "description": "test",
+            "prompt": "You are a test.",
+            "read_namespaces": ["global"],
+            "skills": "[\"k8s\"]",
+            "tools_allow": ["read_agent", "list_agents"],
+        }),
+        None,
+    );
+    let Some(AiEvent::Tool(PendingCall {
+        kind: CallKind::Artifact(ArtifactCall::CreateAgent(call)),
+        ..
+    })) = ev
+    else {
+        panic!("expected the CreateAgent variant");
+    };
+    assert_eq!(call.read_namespaces, Some(vec!["global".to_string()]));
+    assert_eq!(call.skills, Some(vec!["k8s".to_string()]));
+    assert_eq!(
+        call.tools_allow,
+        Some(vec!["read_agent".to_string(), "list_agents".to_string()])
+    );
+    assert_eq!(call.tools_deny, None);
+}
+
+#[test]
+fn create_agent_omitted_fields_parse_as_none() {
+    let ev = dispatch_tool_event("tc_1", "create_agent", &json!({"name": "analyst"}), None);
+    let Some(AiEvent::Tool(PendingCall {
+        kind: CallKind::Artifact(ArtifactCall::CreateAgent(call)),
+        ..
+    })) = ev
+    else {
+        panic!("expected the CreateAgent variant");
+    };
+    assert!(call.description.is_none(), "an omitted description is None");
+    assert!(call.prompt.is_none(), "an omitted prompt is None");
+    assert!(call.model.is_none());
+    assert!(call.sandbox.is_none());
+    assert!(call.memory_namespace.is_none());
+    assert!(call.max_turns.is_none());
+    assert!(call.auto_approve_read_only.is_none());
+    assert!(call.auto_approve_scripts.is_none());
+    assert!(call.read_namespaces.is_none());
+    assert!(call.skills.is_none());
+    assert!(call.tools_allow.is_none());
+    assert!(call.tools_deny.is_none());
 }
 
 /// Helper: collect the tool names emitted by an Anthropic-style render Value.
@@ -1924,13 +1970,13 @@ fn agent_sandbox_reference_create_agent_carries_sandbox() {
     let Some(AiEvent::Tool(call)) = dispatch_tool_event("id1", "create_agent", &args, None) else {
         panic!("create_agent dispatches to AiEvent::Tool");
     };
-    let CallKind::Artifact(ArtifactCall::CreateAgent { sandbox, .. }) = &call.kind else {
+    let CallKind::Artifact(ArtifactCall::CreateAgent(agent)) = &call.kind else {
         panic!(
             "create_agent parses to ArtifactCall::CreateAgent: {:?}",
             call.kind
         );
     };
-    assert_eq!(sandbox.as_deref(), Some("web"));
+    assert_eq!(agent.sandbox.as_deref(), Some("web"));
     let wire: serde_json::Value =
         serde_json::from_str(&call.to_tool_call().arguments).expect("wire arguments are JSON");
     assert_eq!(
@@ -1943,8 +1989,11 @@ fn agent_sandbox_reference_create_agent_carries_sandbox() {
     else {
         panic!("create_agent without sandbox dispatches");
     };
-    let CallKind::Artifact(ArtifactCall::CreateAgent { sandbox, .. }) = &call.kind else {
+    let CallKind::Artifact(ArtifactCall::CreateAgent(agent)) = &call.kind else {
         panic!("create_agent parses to ArtifactCall::CreateAgent");
     };
-    assert_eq!(*sandbox, None, "an omitted sandbox is the default profile");
+    assert_eq!(
+        agent.sandbox, None,
+        "an omitted sandbox is the default profile"
+    );
 }

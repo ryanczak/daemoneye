@@ -2,8 +2,10 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+pub mod edit;
 pub mod mailbox;
 pub use crate::ipc::tool_policy as policy;
+pub use edit::{MergeFields, merge};
 pub use policy::ToolPolicy;
 
 /// Configuration for a named agent executor identity.
@@ -149,12 +151,31 @@ pub fn ensure_agents_dir() -> Result<()> {
     std::fs::create_dir_all(&dir).with_context(|| format!("creating agents dir {}", dir.display()))
 }
 
+/// The name and namespace checks `save_agent` applies, usable on a config
+/// that has not been written yet (a merged candidate).
+pub fn validate_agent_config(config: &AgentConfig) -> Result<()> {
+    validate_agent_name(&config.name)?;
+    let mut effective = config.clone();
+    if effective.memory_namespace.is_empty() {
+        effective.memory_namespace = effective.name.clone();
+    }
+    validate_agent_namespaces(&effective)
+}
+
+/// Validate the text of an agent config file: it must parse as an
+/// `AgentConfig` and pass the same checks `save_agent` applies.
+pub fn validate_agent_config_text(text: &str) -> Result<()> {
+    let config: AgentConfig =
+        toml::from_str(text).with_context(|| "agent config does not parse".to_string())?;
+    validate_agent_config(&config)
+}
+
 /// Save an agent config to `~/.daemoneye/agents/<name>/config.toml`.
 ///
 /// Creates the directory tree if it does not exist. Overwrites any existing
 /// config for the same name.
 pub fn save_agent(config: &AgentConfig) -> Result<()> {
-    validate_agent_name(&config.name)?;
+    validate_agent_config(config)?;
     // An empty memory_namespace means "this agent's own name"; normalize
     // before validating so the on-disk "" form round-trips.
     let mut effective = config.clone();

@@ -66,8 +66,8 @@ impl PendingCall {
                 format!("\"{q}\"")
             }
             CallKind::SpawnGhost { runbook, .. } => runbook.clone(),
-            CallKind::Artifact(ArtifactCall::CreateAgent { name, .. })
-            | CallKind::Artifact(ArtifactCall::ReadAgent { name, .. })
+            CallKind::Artifact(ArtifactCall::CreateAgent(call)) => call.name.clone(),
+            CallKind::Artifact(ArtifactCall::ReadAgent { name, .. })
             | CallKind::Artifact(ArtifactCall::DeleteAgent { name, .. }) => name.clone(),
             CallKind::Artifact(ArtifactCall::ListAgents { .. }) => String::new(),
             CallKind::Memory(MemoryCall::AwaitAgentResult { job_id, .. }) => job_id.clone(),
