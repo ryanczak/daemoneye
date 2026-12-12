@@ -464,7 +464,6 @@ async fn run_script_job(
             run_script_in_sandbox(
                 sandboxes,
                 reg,
-                &owner,
                 job,
                 host_path,
                 &script_name,
@@ -540,7 +539,7 @@ async fn script_job_bookkeeping(
         // script. The job is rescheduled with the cause recorded and the
         // in-flight command is discarded without counting.
         crate::daemon::stats::discard_command(cmd_id);
-        teardown_job_run(job, reg, config, sandboxes, placement).await;
+        teardown_job_run(job, reg, sandboxes, placement).await;
         let cause = first_line(&output);
         store.mark_done(&job.id, false, Some(format!("not started: {cause}")));
         notify_job_result(bus, not_started_notice(job, script_name, &output)).await;
@@ -548,7 +547,7 @@ async fn script_job_bookkeeping(
     }
     crate::daemon::stats::finish_command(cmd_id, exit_code);
 
-    teardown_job_run(job, reg, config, sandboxes, placement).await;
+    teardown_job_run(job, reg, sandboxes, placement).await;
 
     let normalized = normalize_output(&output);
     let success = exit_code == 0;
@@ -580,7 +579,6 @@ async fn script_job_bookkeeping(
 async fn teardown_job_run(
     job: &ScheduledJob,
     reg: &crate::shell::ShellRegistry,
-    _config: &Config,
     sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
     placement: ScriptPlacement,
 ) {
@@ -696,11 +694,9 @@ async fn run_script_on_host(
 /// names the `[sandbox.profile.*]` the sandbox is created from; `None`
 /// means the daemon-wide default (the fail-closed `profile_for` fallback
 /// applies to an unknown name, as to an unset one).
-#[allow(clippy::too_many_arguments)]
 async fn run_script_in_sandbox(
     sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
     reg: &ShellRegistry,
-    owner: &Owner,
     job: &ScheduledJob,
     host_path: &str,
     script_name: &str,
@@ -741,7 +737,7 @@ async fn run_script_in_sandbox(
     let cmd_to_run = crate::daemon::executor::sbx::staged_script_command(script_name, "");
     crate::daemon::executor::ghost_sandbox::run_ghost_in_sandbox(
         reg,
-        owner.clone(),
+        Owner::Scheduler(job.id.clone()),
         &sandbox,
         &cmd_to_run,
         "scheduled",

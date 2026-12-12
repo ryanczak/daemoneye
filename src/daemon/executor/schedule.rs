@@ -28,26 +28,28 @@ fn invalid_interval(iso: &str) -> String {
 }
 
 /// The `sandbox` argument the tool takes for a script job: `inherit`, `host`
-/// or a configured profile name, or `None` (omit) for inherit.
+/// or a configured profile name, or `None` (omit) for inherit. A ghost job
+/// (`ghost_runbook`, or one inferred from an empty `command` and a `runbook`)
+/// takes no `sandbox` at all, whatever its value.
 fn resolve_sandbox_placement(
     sandbox: Option<&str>,
-    ghost_runbook: Option<&str>,
+    action: &ActionOn,
     config: &crate::config::Config,
 ) -> Result<JobSandbox, String> {
     let Some(sandbox) = sandbox else {
         return Ok(JobSandbox::Inherit);
     };
+    if matches!(action, ActionOn::Ghost { .. }) {
+        return Err(format!(
+            "Error: sandbox '{sandbox}' cannot be combined with ghost_runbook. \
+             A ghost job's sandbox comes from its agent's sandbox setting, \
+             not from schedule_command."
+        ));
+    }
     match sandbox {
         "inherit" => Ok(JobSandbox::Inherit),
         "host" => Ok(JobSandbox::Host),
         name => {
-            if ghost_runbook.is_some() {
-                return Err(format!(
-                    "Error: sandbox '{name}' cannot be combined with ghost_runbook. \
-                     A ghost job's sandbox comes from its agent's sandbox setting, \
-                     not from schedule_command."
-                ));
-            }
             if !config.sandbox.enabled {
                 log::warn!(
                     "schedule_command: sandbox '{name}' recorded but the sandbox is disabled; \
@@ -75,10 +77,15 @@ fn resolve_sandbox_placement(
 }
 
 /// The clause appended to the approval panel's `action` text, saying where
-/// the job will run. With the sandbox disabled everything runs on the host
-/// and there is no clause.
-fn sandbox_clause(job_sandbox: &JobSandbox, config: &crate::config::Config) -> Option<String> {
-    if !config.sandbox.enabled {
+/// a script job will run. With the sandbox disabled everything runs on the
+/// host and there is no clause; a ghost job's sandbox comes from its agent,
+/// so it gets none either.
+fn sandbox_clause(
+    action: &ActionOn,
+    job_sandbox: &JobSandbox,
+    config: &crate::config::Config,
+) -> Option<String> {
+    if !config.sandbox.enabled || !matches!(action, ActionOn::Script(_)) {
         return None;
     }
     let text = match job_sandbox {
@@ -268,7 +275,7 @@ where
     };
 
     let config = crate::config::current();
-    let job_sandbox = match resolve_sandbox_placement(sandbox, ghost_runbook, &config) {
+    let job_sandbox = match resolve_sandbox_placement(sandbox, &action, &config) {
         Ok(s) => s,
         Err(msg) => return Ok(ToolCallOutcome::Result(msg)),
     };
@@ -280,7 +287,7 @@ where
         ));
     }
 
-    let action_text = match sandbox_clause(&job_sandbox, &config) {
+    let action_text = match sandbox_clause(&action, &job_sandbox, &config) {
         Some(clause) => format!("{}{clause}", action.describe()),
         None => action.describe(),
     };
@@ -822,6 +829,71 @@ mod tests {
         );
         assert!(out.is_empty(), "no prompt sent on the conflict");
         assert!(store.list().is_empty(), "no job added to store");
+    }
+
+    #[tokio::test]
+    async fn schedule_command_refuses_host_with_a_ghost_runbook() {
+        let (_home, _dir) = home_with_sandbox_profiles();
+        // An explicit ghost_runbook with the host keyword, and a ghost job
+        // inferred from an empty command plus a runbook, with a profile.
+        let explicit = schedule_args("c1", "", Some("disk-alert"), Some("host"));
+        let inferred = ScheduleArgs {
+            runbook: Some("disk-alert"),
+            is_script: false,
+            ..schedule_args("c2", "", None, Some("ci"))
+        };
+        for args in [explicit, inferred] {
+            let store = Arc::new(ScheduleStore::new_empty());
+            let mut out: Vec<u8> = Vec::new();
+            let mut empty_rx = tokio::io::BufReader::new(tokio::io::empty());
+            let outcome = run_schedule_command(
+                args,
+                Some("sess-1"),
+                false,
+                &store,
+                &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
+            )
+            .await
+            .expect("refusal returns Ok");
+            let ToolCallOutcome::Result(msg) = outcome else {
+                panic!("expected Result");
+            };
+            assert!(
+                msg.contains("ghost_runbook") && msg.contains("agent's sandbox"),
+                "a ghost job takes no sandbox argument: {msg}"
+            );
+            assert!(out.is_empty(), "no prompt sent on the conflict");
+            assert!(store.list().is_empty(), "no job added to store");
+        }
+    }
+
+    #[tokio::test]
+    async fn schedule_command_ghost_panel_has_no_sandbox_clause() {
+        // The sandbox is enabled with a script_profile, which a script job's
+        // panel would name; a ghost job's sandbox comes from its agent.
+        let (_home, _dir) = home_with_sandbox_profiles();
+        let store = Arc::new(ScheduleStore::new_empty());
+        let mut out: Vec<u8> = Vec::new();
+        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+            id: "c1".to_string(),
+            approved: false,
+        });
+        let _ = run_schedule_command(
+            schedule_args("c1", "", Some("disk-alert"), None),
+            Some("sess-1"),
+            false,
+            &store,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
+        )
+        .await
+        .expect("denied approval returns Ok");
+        let Response::ScheduleWritePrompt { action, .. } = parse_first_frame(&out) else {
+            panic!("expected a ScheduleWritePrompt frame");
+        };
+        assert!(
+            !action.contains("sandbox") && !action.contains("unsandboxed"),
+            "a ghost job's panel names no sandbox: {action}"
+        );
     }
 
     #[tokio::test]

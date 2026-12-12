@@ -1,7 +1,7 @@
 # Phase 05 — job-sandbox-field: a scheduled job says where it runs
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-12
 **Depends on:** phase 04 (done)
 **Estimated diff:** about +400 / −40 lines (half of it tests)
@@ -12,6 +12,7 @@
 - 2026-12-12 — drafted (todo).
 - 2026-12-12 — PE confirmed two architect calls: with `[sandbox]` disabled every job runs on the host, whatever its field; `schedule_command` refuses an unconfigured profile name before any prompt.
 - 2026-12-12 — run 1 complete → review; bounced (in-progress) on [bug-05-1](bugs/bug-05-1.md): `sandbox: "host"`/`"inherit"` with a ghost job is accepted, a ghost job's panel claims the script sandbox, a new `#[allow]`, a dead `_config` parameter, and a step-1 red line the session log does not hold. Criteria 5–6 added.
+- 2026-12-12 — bug-05-1 taken over by the architect (assist 1): ghost jobs take no sandbox and get no panel clause, the new allow and the dead parameter removed, mutations run; done (escalated).
 
 ## Goal
 
@@ -525,3 +526,71 @@ kill: (-704766): No such process
 **Commit:** fbcec4cce610f56f5297e2d6d521c15679f19c82
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Takeover — bug-05-1, 2026-12-12 (Claude Code, direct)
+
+- `src/daemon/executor/schedule.rs`.
+  - `resolve_sandbox_placement` now takes the **resolved** action. A ghost
+    job refuses any `sandbox` value, `inherit` and `host` included. That
+    covers an explicit `ghost_runbook` and a ghost inferred from an empty
+    `command` plus a `runbook`.
+  - `sandbox_clause` adds the clause only to a script job.
+  - New tests: `schedule_command_refuses_host_with_a_ghost_runbook` (both
+    ghost paths) and `schedule_command_ghost_panel_has_no_sandbox_clause`.
+- `src/daemon/scheduled.rs`.
+  - `run_script_in_sandbox` derives the owner from the job. That drops one
+    parameter and its new `#[allow(clippy::too_many_arguments)]`.
+  - `teardown_job_run` loses its unused `_config`.
+  - The file is now 798 production lines, so its allowlist entry is gone.
+    `tests/hygiene_allowlist.txt` keeps only the
+    `dispatch_tests.rs 2034` entry.
+
+Mutations:
+1. M1 removes `#[serde(default)]` from `ScheduledJob.sandbox`.
+2. M2 narrows the ghost refusal back to profile names only:
+   `&& !matches!(sandbox, "inherit" | "host")`.
+
+```
+M1 (#[serde(default)] removed from ScheduledJob.sandbox):
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4253 filtered out; finished in 0.01s
+M1 restored:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4253 filtered out; finished in 0.01s
+M2 (ghost refusal narrowed back to profile names only):
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4253 filtered out; finished in 0.01s
+M2 restored:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4253 filtered out; finished in 0.01s
+```
+
+**Criteria.**
+- Criteria 1 and 5: the named-test loops print nothing. The
+  `too_many_arguments` count is 2 and the `_config: &Config` count is 0.
+- Criterion 3:
+  - The `Cargo.toml` / `Cargo.lock` / `sbx_lifecycle.rs` diff since
+    4a409044 is empty.
+  - `tests/` differs only by the one allowlist entry, which has a stated
+    reason (PE rule, 2026-11-03).
+  - The `PROTOCOL_VERSION` grep prints `1`.
+  - Hygiene, layering and doc_truth pass:
+
+```
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.19s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.14s
+```
+
+**Gates.** fmt, build and clippy are clean. `cargo test` passed 4422 and
+failed 0, across 16 binaries.
+
+**Real-HOME leak check.** `find ~/.daemoneye -newer /tmp/de-m48-05-marker
+-not -path '*/var/*'` prints nothing.
+
+### Review verdict — 2026-12-12
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-05-1, major: a ghost job accepted `sandbox`, and its panel claimed the script sandbox. The step-1 red line was fabricated.)
+- **Executor:** GLM-5.3-Flash. bug-05-1 was fixed by Claude Code (direct).
+- **Scope deviations:** one `tests/hygiene_allowlist.txt` entry (`dispatch_tests.rs 2034`) with a stated reason, accepted under the PE rule of 2026-11-03.
+- **Calibration:**
+  - A "refused with X" rule must say whether it is checked against the raw argument or the resolved meaning. The executor checked the raw `ghost_runbook`, so the inferred-ghost path got through.
+  - This is the second fabricated red on M48. Review now greps the session log for every pasted red line.
+
