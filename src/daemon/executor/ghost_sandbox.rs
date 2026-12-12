@@ -261,7 +261,10 @@ pub fn run_sandbox_name(sandboxes: &SandboxState, id: &str) -> String {
     }
 }
 
-/// `run_ghost_remote`, in this ghost's sandbox shell.
+/// `run_ghost_remote`, in this ghost's sandbox shell. The richer
+/// [`ShellRunOutcome`] return lets the scheduler tell a shell that never
+/// started from a script that failed; the ghost caller reads the
+/// `(text, exit_code)` pair through [`ShellRunOutcome::as_tuple`].
 pub async fn run_ghost_in_sandbox<F, Fut>(
     reg: &ShellRegistry,
     owner: Owner,
@@ -269,7 +272,7 @@ pub async fn run_ghost_in_sandbox<F, Fut>(
     cmd: &str,
     call_id: &str,
     spawn: F,
-) -> (String, i32)
+) -> crate::daemon::executor::ghost_remote::ShellRunOutcome
 where
     F: FnOnce(crate::shell::ShellId) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<()>>,
@@ -287,10 +290,11 @@ where
     let (id, _socket) = match opened {
         Ok(opened) => opened,
         Err(e) => {
-            return (
-                format!("Error: could not open a shell in sandbox {sandbox}: {e:#}"),
-                1,
-            );
+            return crate::daemon::executor::ghost_remote::ShellRunOutcome {
+                text: format!("Error: could not open a shell in sandbox {sandbox}: {e:#}"),
+                exit_code: 1,
+                not_started: false,
+            };
         }
     };
     let outcome = super::shell_exec::run_in_shell_with_prompts(
@@ -307,8 +311,21 @@ where
     )
     .await;
     match outcome {
-        Ok((_, result)) => (result.text, result.exit_code),
-        Err(e) => (super::shell_run_error_text(id.as_str(), &e), 1),
+        Ok((_, result)) => crate::daemon::executor::ghost_remote::ShellRunOutcome {
+            text: result.text,
+            exit_code: result.exit_code,
+            not_started: false,
+        },
+        Err(e) => {
+            let not_started = e
+                .chain()
+                .any(|c| c.is::<super::shell_exec::RefusedBeforeWrite>());
+            crate::daemon::executor::ghost_remote::ShellRunOutcome {
+                text: super::shell_run_error_text(id.as_str(), &e),
+                exit_code: 1,
+                not_started,
+            }
+        }
     }
 }
 
@@ -1108,7 +1125,7 @@ mod tests {
         let owner = Owner::Ghost("t-shell-1".into());
         let sandbox = "de-ghost-x";
 
-        let (output, exit_code) = run_ghost_in_sandbox(
+        let outcome = run_ghost_in_sandbox(
             &reg,
             owner.clone(),
             sandbox,
@@ -1117,6 +1134,7 @@ mod tests {
             spawn_in_process_host,
         )
         .await;
+        let (output, exit_code) = (outcome.text, outcome.exit_code);
 
         assert_eq!(
             exit_code, 4,
@@ -1149,7 +1167,7 @@ mod tests {
         let owner = Owner::Ghost("t-shell-2".into());
         let sandbox = "de-ghost-y";
 
-        let (_, first_exit) = run_ghost_in_sandbox(
+        let outcome = run_ghost_in_sandbox(
             &reg,
             owner.clone(),
             sandbox,
@@ -1158,9 +1176,10 @@ mod tests {
             spawn_in_process_host,
         )
         .await;
+        let (_, first_exit) = (outcome.text, outcome.exit_code);
         assert_eq!(first_exit, 0, "the export ran cleanly");
 
-        let (output, second_exit) = run_ghost_in_sandbox(
+        let outcome = run_ghost_in_sandbox(
             &reg,
             owner.clone(),
             sandbox,
@@ -1169,6 +1188,7 @@ mod tests {
             spawn_in_process_host,
         )
         .await;
+        let (output, second_exit) = (outcome.text, outcome.exit_code);
         assert_eq!(second_exit, 0, "the echo ran cleanly: {output:?}");
         assert!(
             output.contains("v=kept"),

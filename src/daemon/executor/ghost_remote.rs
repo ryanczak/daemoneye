@@ -60,14 +60,32 @@ pub(super) fn ghost_local_pty(
 ///
 /// `spawn` is the spawn step, bound by the caller to the host the ghost
 /// reaches (`spawn_ghost_ssh_host` in production).
-pub(crate) async fn run_ghost_remote<F, Fut>(
+/// One command's PTY outcome: the rendered text, the exit code, and whether
+/// the command never started — a [`super::shell_exec::RefusedBeforeWrite`] of
+/// any cause in the error chain. Ghost callers read `text`/`exit_code`; the
+/// scheduled run also reads `not_started`, because a job whose shell never
+/// started is not a failed script.
+#[derive(Debug, Clone)]
+pub struct ShellRunOutcome {
+    pub text: String,
+    pub exit_code: i32,
+    pub not_started: bool,
+}
+
+impl ShellRunOutcome {
+    pub fn as_tuple(&self) -> (String, i32) {
+        (self.text.clone(), self.exit_code)
+    }
+}
+
+pub async fn run_ghost_remote<F, Fut>(
     reg: &ShellRegistry,
     owner: Owner,
     host: HostId,
     cmd: &str,
     call_id: &str,
     spawn: F,
-) -> (String, i32)
+) -> ShellRunOutcome
 where
     F: FnOnce(crate::shell::ShellId) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<()>>,
@@ -87,11 +105,22 @@ where
     )
     .await;
     match outcome {
-        Ok((_, result)) => (result.text, result.exit_code),
+        Ok((_, result)) => ShellRunOutcome {
+            text: result.text,
+            exit_code: result.exit_code,
+            not_started: false,
+        },
         Err(e) => {
             let shell_id = crate::shell::registry_lookup(reg, &owner, |id| id.to_string())
                 .unwrap_or_else(|| "s?".to_string());
-            (super::shell_run_error_text(&shell_id, &e), 1)
+            let not_started = e
+                .chain()
+                .any(|c| c.is::<super::shell_exec::RefusedBeforeWrite>());
+            ShellRunOutcome {
+                text: super::shell_run_error_text(&shell_id, &e),
+                exit_code: 1,
+                not_started,
+            }
         }
     }
 }
@@ -172,7 +201,7 @@ mod tests {
         let (_home, _dir) = crate::test_home();
         let reg = ShellRegistry::default();
         let owner = Owner::Ghost("g1".into());
-        let (text, exit_code) = run_ghost_remote(
+        let outcome = run_ghost_remote(
             &reg,
             owner.clone(),
             HostId::Named("e2e-host".into()),
@@ -181,6 +210,7 @@ mod tests {
             spawn_in_process_host,
         )
         .await;
+        let (text, exit_code) = (outcome.text, outcome.exit_code);
         assert_eq!(exit_code, 0, "the command ran cleanly: {text:?}");
         assert!(
             text.contains("REMOTE_OK"),
@@ -237,7 +267,7 @@ mod tests {
         let (_home, _dir) = crate::test_home();
         let reg = ShellRegistry::default();
         let owner = Owner::Ghost("g-local".into());
-        let (text, exit_code) = run_ghost_remote(
+        let outcome = run_ghost_remote(
             &reg,
             owner.clone(),
             HostId::Local,
@@ -246,6 +276,7 @@ mod tests {
             spawn_in_process_host,
         )
         .await;
+        let (text, exit_code) = (outcome.text, outcome.exit_code);
         let (owner_key, host) = crate::shell::with_shells(&reg, |store| {
             (
                 store.values().next().map(|r| r.owner.key()),
@@ -276,7 +307,7 @@ mod tests {
         let (_home, _dir) = crate::test_home();
         let reg = ShellRegistry::default();
         let owner = Owner::Ghost("g1".into());
-        let (first, first_exit) = run_ghost_remote(
+        let outcome = run_ghost_remote(
             &reg,
             owner.clone(),
             HostId::Named("e2e-host".into()),
@@ -285,8 +316,9 @@ mod tests {
             spawn_in_process_host,
         )
         .await;
+        let (first, first_exit) = (outcome.text, outcome.exit_code);
         assert_eq!(first_exit, 0, "the export ran cleanly: {first:?}");
-        let (second, second_exit) = run_ghost_remote(
+        let outcome = run_ghost_remote(
             &reg,
             owner.clone(),
             HostId::Named("e2e-host".into()),
@@ -295,6 +327,7 @@ mod tests {
             spawn_in_process_host,
         )
         .await;
+        let (second, second_exit) = (outcome.text, outcome.exit_code);
         assert_eq!(second_exit, 0, "the echo ran cleanly: {second:?}");
         assert!(
             second.contains("v=kept"),
@@ -312,7 +345,7 @@ mod tests {
         // The fake, byte-for-byte as `shell_exec.rs` defines it: every `\$`
         // matters, so the typed line carries the classifier's sentinel.
         const PROMPTING: &str = r#"f=su; f+=do; eval "$f() { local pw=; while [ -z \"\$pw\" ]; do read -rs -p \"\$SUDO_PROMPT\" pw || return 1; echo; done; echo GOT_\${#pw}; }""#;
-        let (seed, seed_exit) = run_ghost_remote(
+        let outcome = run_ghost_remote(
             &reg,
             owner.clone(),
             HostId::Named("e2e-host".into()),
@@ -321,9 +354,10 @@ mod tests {
             spawn_in_process_host,
         )
         .await;
+        let (seed, seed_exit) = (outcome.text, outcome.exit_code);
         assert_eq!(seed_exit, 0, "the fake program was defined: {seed:?}");
         let started = std::time::Instant::now();
-        let (text, exit_code) = run_ghost_remote(
+        let outcome = run_ghost_remote(
             &reg,
             owner.clone(),
             HostId::Named("e2e-host".into()),
@@ -332,6 +366,7 @@ mod tests {
             spawn_in_process_host,
         )
         .await;
+        let (text, exit_code) = (outcome.text, outcome.exit_code);
         let elapsed = started.elapsed();
         assert!(
             elapsed < std::time::Duration::from_secs(5),
@@ -349,7 +384,7 @@ mod tests {
             text.contains("cancelled"),
             "the wording says the prompt was cancelled: {text:?}"
         );
-        let (after, after_exit) = run_ghost_remote(
+        let outcome = run_ghost_remote(
             &reg,
             owner.clone(),
             HostId::Named("e2e-host".into()),
@@ -358,6 +393,7 @@ mod tests {
             spawn_in_process_host,
         )
         .await;
+        let (after, after_exit) = (outcome.text, outcome.exit_code);
         assert_eq!(after_exit, 0, "the shell is still usable: {after:?}");
         assert!(
             after.contains("AFTER"),
@@ -406,7 +442,7 @@ mod tests {
             Ok(())
         };
         let started = std::time::Instant::now();
-        let (text, exit_code) = run_ghost_remote(
+        let outcome = run_ghost_remote(
             &reg,
             owner.clone(),
             HostId::Named("pinky".into()),
@@ -415,6 +451,7 @@ mod tests {
             spawn_pinky,
         )
         .await;
+        let (text, exit_code) = (outcome.text, outcome.exit_code);
         println!(
             "pinky `hostname`: {:?} (exit {exit_code})",
             started.elapsed()
@@ -422,7 +459,7 @@ mod tests {
         assert_eq!(exit_code, 0, "hostname ran on pinky: {text:?}");
         assert!(text.contains("pinky"), "pinky answered: {text:?}");
         let started = std::time::Instant::now();
-        let (_, sudo_exit) = run_ghost_remote(
+        let outcome = run_ghost_remote(
             &reg,
             owner.clone(),
             HostId::Named("pinky".into()),
@@ -431,6 +468,7 @@ mod tests {
             spawn_pinky,
         )
         .await;
+        let (_, sudo_exit) = (outcome.text, outcome.exit_code);
         println!(
             "pinky `sudo -k`: {:?} (exit {sudo_exit})",
             started.elapsed()

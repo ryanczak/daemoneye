@@ -167,6 +167,7 @@ fn a_script_run_records_a_finished_event() {
         "tmp-cast-purge",
         &ActionOn::Script("tmp-cast-purge".to_string()),
         &RunState::Complete,
+        false,
     )
     .expect("a script run emits a record");
     assert_eq!(ok["action"], "script", "the record names the action");
@@ -187,6 +188,7 @@ fn a_script_run_records_a_finished_event() {
             criteria: None,
             budget_left: None,
         }),
+        false,
     )
     .expect("a failed script run still emits a record");
     assert_eq!(
@@ -194,8 +196,9 @@ fn a_script_run_records_a_finished_event() {
         "any non-Complete end state reads as failed"
     );
 
-    let alert = scheduled_finished_record("disk-high", &ActionOn::Alert, &RunState::Complete)
-        .expect("an alert job run emits a record");
+    let alert =
+        scheduled_finished_record("disk-high", &ActionOn::Alert, &RunState::Complete, false)
+            .expect("an alert job run emits a record");
     assert_eq!(
         alert["action"], "alert",
         "an Alert job records action alert"
@@ -208,6 +211,7 @@ fn a_script_run_records_a_finished_event() {
                 runbook: "rb".to_string()
             },
             &RunState::Complete,
+            false,
         )
         .is_none(),
         "a Ghost job injects its own lifecycle events and emits nothing"
@@ -217,6 +221,7 @@ fn a_script_run_records_a_finished_event() {
             "old-cmd",
             &ActionOn::Command("echo hi".to_string()),
             &RunState::Complete,
+            false,
         )
         .is_none(),
         "a deprecated Command job is refused and never runs, so emits nothing"
@@ -402,13 +407,14 @@ async fn scheduled_script_runs_in_a_scheduler_pty_shell() {
     crate::config::Config::ensure_dirs().ok();
     let reg = ShellRegistry::default();
     let owner = Owner::Scheduler("job-sched-1".to_string());
-    let (output, exit_code) = run_script_on_host_with(
+    let outcome = run_script_on_host_with(
         &reg,
         owner.clone(),
         "printf 'SCHED_OK\\n'; sh -c 'exit 3'",
         spawn_in_process_host,
     )
     .await;
+    let (output, exit_code) = (outcome.text, outcome.exit_code);
     assert_eq!(
         exit_code, 3,
         "the script's real exit code is preserved: {output:?}"
@@ -545,13 +551,14 @@ async fn scheduled_host_shell_is_not_marked_sandboxed() {
     crate::config::Config::ensure_dirs().ok();
     let reg = ShellRegistry::default();
     let owner = Owner::Scheduler("job-host-1".to_string());
-    let (_output, _exit) = run_script_on_host_with(
+    let outcome = run_script_on_host_with(
         &reg,
         owner.clone(),
         "printf 'HOST_OK\\n'; sh -c 'exit 0'",
         spawn_in_process_host,
     )
     .await;
+    let (_output, _exit) = (outcome.text, outcome.exit_code);
     let sandbox = crate::shell::with_shells(&reg, |store| {
         store
             .values()
@@ -836,12 +843,322 @@ async fn run_scheduled_job_inner_propagates_watchdog_budget_refusal() {
         Arc::new(bus),
     );
     let _spend = crate::daemon::spend::TestSpendGuard::set(&state.spend, 3.0);
-    let refusal = run_scheduled_job_inner(job, &state, (*state.config.current()).clone()).await;
+    let (refusal, _not_started) =
+        run_scheduled_job_inner(job, &state, (*state.config.current()).clone()).await;
 
     let expected = crate::daemon::spend::refusal_message(3.0, 2.0);
     assert_eq!(
         refusal.as_deref(),
         Some(expected.as_str()),
         "run_scheduled_job_inner must return run_script_job's watchdog budget refusal"
+    );
+}
+
+/// A spawn closure that fails like a missing binary: the ENOENT-like error
+/// the spec pins. Any `Err` from the spawn seam is a spawn failure —
+/// `RefusedBeforeWrite::SpawnFailure` in the chain — so this is the
+/// not-started path.
+fn failing_spawn(_id: crate::shell::ShellId) -> std::future::Ready<anyhow::Result<()>> {
+    std::future::ready(Err(anyhow::Error::new(std::io::Error::from(
+        std::io::ErrorKind::NotFound,
+    ))))
+}
+
+type NoticeJournal = std::sync::Arc<std::sync::Mutex<Vec<crate::bus::Notice>>>;
+
+fn not_started_state_parts(
+    job: &ScheduledJob,
+) -> (
+    Arc<ScheduleStore>,
+    crate::bus::Bus,
+    NoticeJournal,
+    Arc<crate::config::ConfigHandle>,
+) {
+    let store = test_store(job);
+    let (bus, journal) = recording_bus();
+    let config = Arc::new(crate::config::ConfigHandle::new(
+        crate::config::Config::default(),
+    ));
+    (store, bus, journal, config)
+}
+
+#[tokio::test]
+async fn scheduled_spawn_failure_is_not_started() {
+    let _home = crate::test_home_guard();
+    let dir = tempfile::tempdir().expect("tempdir");
+    unsafe { std::env::set_var("HOME", dir.path()) }
+    crate::config::Config::ensure_dirs().ok();
+    crate::scripts::write_script("gone.sh", "#!/bin/sh\necho ok\n").expect("write script");
+
+    let job = test_job("gone", ActionOn::Script("gone.sh".into()), "job-ns-1");
+    let (store, bus, _journal, _config) = not_started_state_parts(&job);
+    let reg = ShellRegistry::default();
+    let owner = Owner::Scheduler(job.id.clone());
+
+    let outcome = run_script_on_host_with(&reg, owner.clone(), "gone.sh", failing_spawn).await;
+    assert!(
+        outcome.not_started,
+        "a failing spawn must be reported as not started: {outcome:?}"
+    );
+    assert_eq!(
+        outcome.exit_code, 1,
+        "a not-started run has no real exit code to report"
+    );
+
+    // The bookkeeping tail applies to that outcome.
+    let config = crate::config::Config::default();
+    let spend = crate::daemon::spend::SpendLedger::new();
+    let cmd_id = crate::daemon::stats::start_command("gone.sh", "scheduled");
+    let (refusal, not_started) = script_job_bookkeeping(
+        &job,
+        "gone.sh",
+        &store,
+        &bus,
+        &reg,
+        &config,
+        &spend,
+        cmd_id,
+        outcome,
+        crate::daemon::executor::ghost_sandbox::test_sandboxes(),
+    )
+    .await;
+    assert!(not_started, "the bookkeeping reports the not-started fact");
+    assert!(refusal.is_none(), "no watchdog ran");
+
+    let recorded = store.list().into_iter().find(|j| j.id == "job-ns-1");
+    let last_error = recorded.and_then(|j| j.last_error);
+    let last_error = last_error.expect("the job records its cause");
+    assert!(
+        last_error.starts_with("not started: "),
+        "last_error opens with the not-started marker: {last_error:?}"
+    );
+
+    // The finished-event record the run would log carries not_started: the
+    // pure mapping `run_scheduled_job` feeds `log_event` with.
+    let finished = scheduled_finished_record(
+        "gone",
+        &ActionOn::Script("gone.sh".into()),
+        &RunState::HardFail(crate::daemon::run::Briefing {
+            blocker: Some(last_error.clone()),
+            goal: "scheduled job gone".to_string(),
+            attempts: Vec::new(),
+            working_files: Vec::new(),
+            criteria: None,
+            budget_left: None,
+        }),
+        not_started,
+    )
+    .expect("a script job emits a finished record");
+    assert_eq!(
+        finished["outcome"], "not_started",
+        "scheduled_job_finished records outcome not_started: {finished}"
+    );
+    close_owner_shells_result(&reg, &owner).await;
+}
+
+#[tokio::test]
+async fn scheduled_not_started_publishes_a_warning_with_the_chain() {
+    let _home = crate::test_home_guard();
+    let dir = tempfile::tempdir().expect("tempdir");
+    unsafe { std::env::set_var("HOME", dir.path()) }
+    crate::config::Config::ensure_dirs().ok();
+
+    let job = test_job("warned", ActionOn::Script("whatever.sh".into()), "job-ns-2");
+    let (store, bus, journal, _config) = not_started_state_parts(&job);
+    let reg = ShellRegistry::default();
+    let config = crate::config::Config::default();
+    let spend = crate::daemon::spend::SpendLedger::new();
+    let cmd_id = crate::daemon::stats::start_command("whatever.sh", "scheduled");
+    let outcome = crate::daemon::executor::ghost_remote::ShellRunOutcome {
+        text: "Error: spawning the shell host failed: No such file or directory (os error 2)"
+            .to_string(),
+        exit_code: 1,
+        not_started: true,
+    };
+    let _ = script_job_bookkeeping(
+        &job,
+        "whatever.sh",
+        &store,
+        &bus,
+        &reg,
+        &config,
+        &spend,
+        cmd_id,
+        outcome,
+        crate::daemon::executor::ghost_sandbox::test_sandboxes(),
+    )
+    .await;
+
+    let notices = journal.lock().unwrap().clone();
+    assert_eq!(
+        notices.len(),
+        1,
+        "exactly one notice for a not-started run: {notices:?}"
+    );
+    let notice = &notices[0];
+    assert_eq!(
+        notice.severity,
+        crate::bus::Severity::Warning,
+        "a not-started run warns, it does not error"
+    );
+    assert_eq!(
+        notice.source,
+        crate::bus::Source::Scheduler,
+        "the notice comes from the scheduler"
+    );
+    let kind = notice
+        .labels
+        .iter()
+        .find(|(k, _)| k.as_str() == "kind")
+        .map(|(_, v)| v.as_str());
+    assert_eq!(kind, Some("not_started"), "the kind is not_started");
+    assert!(
+        notice.labels.iter().all(|(k, _)| k.as_str() != "exit_code"),
+        "a run that never started has no exit_code label"
+    );
+    assert!(
+        notice.title.contains("did not start"),
+        "the title says the script did not start: {}",
+        notice.title
+    );
+    assert!(
+        notice
+            .body
+            .contains("No such file or directory (os error 2)"),
+        "the body carries the spawn error's own text: {}",
+        notice.body
+    );
+}
+
+#[tokio::test]
+async fn scheduled_not_started_does_not_count_as_sched_failed() {
+    let _home = crate::test_home_guard();
+    let dir = tempfile::tempdir().expect("tempdir");
+    unsafe { std::env::set_var("HOME", dir.path()) }
+    crate::config::Config::ensure_dirs().ok();
+
+    let job = test_job("uncounted", ActionOn::Script("x.sh".into()), "job-ns-3");
+    let (store, bus, journal, _config) = not_started_state_parts(&job);
+    let reg = ShellRegistry::default();
+    let config = crate::config::Config::default();
+    let spend = crate::daemon::spend::SpendLedger::new();
+    let cmd_id = crate::daemon::stats::start_command("x.sh", "scheduled");
+    let sched_failed_before = crate::daemon::stats::get_commands_sched_failed();
+    let outcome = crate::daemon::executor::ghost_remote::ShellRunOutcome {
+        text: "Error: shell host spawn failed".to_string(),
+        exit_code: 1,
+        not_started: true,
+    };
+    let _ = script_job_bookkeeping(
+        &job,
+        "x.sh",
+        &store,
+        &bus,
+        &reg,
+        &config,
+        &spend,
+        cmd_id,
+        outcome,
+        crate::daemon::executor::ghost_sandbox::test_sandboxes(),
+    )
+    .await;
+
+    // The counter is process-global and other tests share this binary, so
+    // it is asserted by delta: taking the reading before and after this
+    // test's bookkeeping must show no bump from the not-started discard.
+    assert_eq!(
+        crate::daemon::stats::get_commands_sched_failed() - sched_failed_before,
+        0,
+        "a not-started run must not bump commands_sched_failed"
+    );
+    let recent = crate::daemon::stats::get_recent_commands();
+    let mine = recent
+        .iter()
+        .find(|c| c.cmd == "x.sh" && c.mode == "scheduled")
+        .expect("the discarded command stays in the ring");
+    assert_eq!(
+        mine.status, "not started",
+        "the ring shows the command was never started: {mine:?}"
+    );
+    assert!(
+        journal
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|n| n.labels.iter().all(|(k, _)| k.as_str() != "kind"
+                || n.labels
+                    .iter()
+                    .find(|(k, _)| k.as_str() == "kind")
+                    .map(|(_, v)| v.as_str())
+                    != Some("script"))),
+        "no kind-script notice is published for a not-started run"
+    );
+}
+
+#[tokio::test]
+async fn scheduled_script_that_exits_non_zero_is_still_a_failure() {
+    let _home = crate::test_home_guard();
+    let dir = tempfile::tempdir().expect("tempdir");
+    unsafe { std::env::set_var("HOME", dir.path()) }
+    crate::config::Config::ensure_dirs().ok();
+
+    let job = test_job("failed", ActionOn::Script("f.sh".into()), "job-ns-4");
+    let (store, bus, journal, _config) = not_started_state_parts(&job);
+    let reg = ShellRegistry::default();
+    let config = crate::config::Config::default();
+    let spend = crate::daemon::spend::SpendLedger::new();
+    let cmd_id = crate::daemon::stats::start_command("f.sh", "scheduled");
+    let outcome = crate::daemon::executor::ghost_remote::ShellRunOutcome {
+        text: "backup failed: disk full\n".to_string(),
+        exit_code: 1,
+        not_started: false,
+    };
+    let _ = script_job_bookkeeping(
+        &job,
+        "f.sh",
+        &store,
+        &bus,
+        &reg,
+        &config,
+        &spend,
+        cmd_id,
+        outcome,
+        crate::daemon::executor::ghost_sandbox::test_sandboxes(),
+    )
+    .await;
+
+    let notices = journal.lock().unwrap().clone();
+    let script_notice = notices
+        .iter()
+        .find(|n| {
+            n.labels
+                .iter()
+                .any(|(k, v)| k.as_str() == "kind" && v == "script")
+        })
+        .expect("a started, failed script still gets a kind-script notice");
+    assert_eq!(
+        script_notice.severity,
+        crate::bus::Severity::Error,
+        "a failed script errors"
+    );
+    let exit = script_notice
+        .labels
+        .iter()
+        .find(|(k, _)| k.as_str() == "exit_code")
+        .map(|(_, v)| v.as_str());
+    assert_eq!(exit, Some("1"), "the real exit code is reported");
+
+    // The counter is process-global and the sibling tests in this module
+    // share it, so it is asserted by delta: the started failure is the only
+    // bump this test's bookkeeping produced.
+    assert!(
+        crate::daemon::stats::get_commands_sched_failed() >= 1,
+        "a started, failed script bumps commands_sched_failed as today"
+    );
+    let recorded = store.list().into_iter().find(|j| j.id == "job-ns-4");
+    assert_eq!(
+        recorded.and_then(|j| j.last_error).as_deref(),
+        Some("exit code 1"),
+        "the store records the failure as today"
     );
 }

@@ -35,12 +35,16 @@ pub enum FailureClass {
     /// error, a failed script job, a missed outcome.
     #[serde(rename = "other")]
     Other,
+    /// A scheduled job whose shell never started: the spawn itself failed,
+    /// before the script could write anything.
+    #[serde(rename = "not_started")]
+    NotStarted,
 }
 
 /// Every failure class a `run` record may carry, in wire order. `stall` has
 /// no producer yet but is reserved so a later producer cannot rename it
 /// under old readers.
-pub const FAILURE_CLASSES: [FailureClass; 8] = [
+pub const FAILURE_CLASSES: [FailureClass; 9] = [
     FailureClass::None,
     FailureClass::Cancelled,
     FailureClass::BudgetExceeded,
@@ -49,6 +53,7 @@ pub const FAILURE_CLASSES: [FailureClass; 8] = [
     FailureClass::Stall,
     FailureClass::ParseFormat,
     FailureClass::Other,
+    FailureClass::NotStarted,
 ];
 
 impl FailureClass {
@@ -63,6 +68,7 @@ impl FailureClass {
             FailureClass::Stall => "stall",
             FailureClass::ParseFormat => "parse_format",
             FailureClass::Other => "other",
+            FailureClass::NotStarted => "not_started",
         }
     }
 
@@ -321,6 +327,22 @@ mod tests {
     }
 
     #[test]
+    fn not_started_class_has_its_wire_name_and_is_not_attributable() {
+        assert_eq!(FailureClass::NotStarted.as_str(), "not_started");
+        assert!(!is_model_attributable(FailureClass::NotStarted));
+        let record = RunRecord {
+            failure_class: FailureClass::NotStarted,
+            ..RunRecord::default()
+        };
+        let json = serde_json::to_string(&record).expect("serialises");
+        assert!(
+            json.contains(r#""failure_class":"not_started""#),
+            "the wire name must land: {json}"
+        );
+        assert!(!record.is_model_attributable);
+    }
+
+    #[test]
     fn only_model_failures_are_attributable() {
         let attributable = [
             FailureClass::ToolErrors,
@@ -333,6 +355,7 @@ mod tests {
             FailureClass::BudgetExceeded,
             FailureClass::BackendError,
             FailureClass::Other,
+            FailureClass::NotStarted,
         ];
         for class in &FAILURE_CLASSES {
             if attributable.contains(class) {
@@ -351,7 +374,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(FAILURE_CLASSES.len(), 8, "every class is in the list");
+        assert_eq!(FAILURE_CLASSES.len(), 9, "every class is in the list");
     }
 
     #[test]

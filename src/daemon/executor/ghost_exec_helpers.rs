@@ -233,12 +233,13 @@ where
         return Ok(ToolCallOutcome::Result(output));
     }
     let owner = crate::shell::Owner::Ghost(session_id.unwrap_or_default().to_string());
-    let (output, exit_code) =
+    let outcome =
         ghost_remote::run_ghost_remote(shells, owner, host.clone(), cmd, id, |shell_id| {
             let (rows, cols) = crate::shell::spawn_size();
             crate::shell::spawn_ghost_ssh_host(shell_id, name, rows, cols)
         })
         .await;
+    let (output, exit_code) = outcome.as_tuple();
     crate::daemon::stats::finish_command(cmd_id, exit_code);
     client
         .send(Response::ToolResult {
@@ -323,6 +324,7 @@ where
                         },
                     )
                     .await
+                    .as_tuple()
                 }
                 Err(reason) => (reason, 1),
             }
@@ -352,7 +354,7 @@ where
     C: crate::daemon::executor::client::ToolClient,
 {
     let owner = crate::shell::Owner::Ghost(session_id.unwrap_or_default().to_string());
-    let (output, exit_code) = ghost_remote::run_ghost_remote(
+    let outcome = ghost_remote::run_ghost_remote(
         shells,
         owner,
         crate::host::HostId::Local,
@@ -364,6 +366,7 @@ where
         },
     )
     .await;
+    let (output, exit_code) = outcome.as_tuple();
     crate::daemon::stats::finish_command(cmd_id, exit_code);
     client
         .send(Response::ToolResult {

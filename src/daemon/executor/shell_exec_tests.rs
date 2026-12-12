@@ -1541,5 +1541,54 @@ async fn new_shell_target_removes_the_record_when_readiness_never_arrives() {
     );
 }
 
+/// `pre_write` wraps a plain shell-resolution failure as a spawn-failure
+/// refusal: the cause is named in the type, the wording stays shared.
+#[test]
+fn spawn_failure_keeps_the_nothing_written_wording() {
+    let inner = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::NotFound))
+        .context("spawning the shell host failed");
+    let wrapped = pre_write(inner);
+    let cause = wrapped
+        .chain()
+        .find_map(|c| c.downcast_ref::<RefusedBeforeWrite>())
+        .expect("the refusal is in the chain");
+    assert!(
+        matches!(cause, RefusedBeforeWrite::SpawnFailure),
+        "a plain resolution failure is a spawn failure: {cause:?}"
+    );
+    assert_eq!(
+        cause.to_string(),
+        "the command was refused before anything was written",
+        "the wording is the shared one"
+    );
+}
+
+/// A cap refusal from the registry keeps its cause through `pre_write`, and
+/// the busy refusal built at the probe carries its own cause.
+#[test]
+fn refused_before_write_names_its_cause() {
+    let cap = anyhow::Error::new(crate::shell::OwnerCapExceeded {
+        owner: "chat:x".to_string(),
+        held: 5,
+        max_per_owner: 5,
+    });
+    let wrapped = pre_write(cap);
+    let cause = wrapped
+        .chain()
+        .find_map(|c| c.downcast_ref::<RefusedBeforeWrite>())
+        .expect("the refusal is in the chain");
+    assert!(
+        matches!(cause, RefusedBeforeWrite::Cap),
+        "the typed cap error is recognised as the cap cause: {cause:?}"
+    );
+
+    let busy = anyhow::Error::new(RefusedBeforeWrite::Busy).context("Error: shell s1 is busy");
+    let passthrough = busy
+        .chain()
+        .find_map(|c| c.downcast_ref::<RefusedBeforeWrite>())
+        .expect("the busy refusal carries its own cause");
+    assert!(matches!(passthrough, RefusedBeforeWrite::Busy));
+}
+
 #[path = "shell_exec_hosted_tests.rs"]
 mod hosted;

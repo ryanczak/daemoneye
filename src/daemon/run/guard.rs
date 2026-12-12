@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use super::metrics::RunMetrics;
+use super::record::FailureClass;
 use super::{RunId, RunKind, RunRecord, RunState, TurnLogEvent, TurnLogRecord, append_turn_event};
 
 /// The blocker string a run's log carries when the loop exited without ever
@@ -34,6 +35,10 @@ pub struct RunLogGuard {
     metrics: RunMetrics,
     started: Instant,
     tags: BTreeMap<String, String>,
+    /// An explicit failure class set by the caller, preferred over the one
+    /// derived from the state at drop. A scheduled job whose shell never
+    /// started is `HardFail` yet must not read as `other`.
+    explicit_class: Option<FailureClass>,
 }
 
 impl RunLogGuard {
@@ -53,6 +58,7 @@ impl RunLogGuard {
             kind_label,
             state: None,
             metrics: RunMetrics::default(),
+            explicit_class: None,
             started: Instant::now(),
             tags,
         }
@@ -63,6 +69,13 @@ impl RunLogGuard {
     /// an inner path may set `Complete` and an outer one override it.
     pub fn finish(&mut self, state: RunState) {
         self.state = Some(state);
+    }
+
+    /// Override the failure class the record derives from the state. A
+    /// scheduled job whose shell never started ends `HardFail` but is
+    /// `not_started`, not `other`.
+    pub fn set_failure_class(&mut self, class: FailureClass) {
+        self.explicit_class = Some(class);
     }
 
     /// Add one tag to the record. Re-calling with the same key overwrites.
@@ -132,7 +145,7 @@ impl Drop for RunLogGuard {
             },
         });
         let wall_clock_s = self.started.elapsed().as_secs_f64();
-        let record = RunRecord::new(
+        let mut record = RunRecord::new(
             self.run_id.to_string(),
             self.kind_label.to_string(),
             &state,
@@ -140,6 +153,11 @@ impl Drop for RunLogGuard {
             wall_clock_s,
             self.tags.clone(),
         );
+        if let Some(class) = self.explicit_class.clone() {
+            record.failure_class = class;
+            record.is_model_attributable =
+                super::record::is_model_attributable(record.failure_class.clone());
+        }
         match serde_json::to_value(&record) {
             Ok(value) => crate::daemon::utils::log_event("run", value),
             Err(e) => {

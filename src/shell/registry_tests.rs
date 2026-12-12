@@ -456,6 +456,26 @@ fn registry_check_owner_cap_zero_means_unlimited() {
     );
 }
 
+#[test]
+fn cap_refusal_is_typed() {
+    let mut existing = HashMap::new();
+    existing.insert("s0".into(), record(0, Owner::Chat("a".into())));
+    existing.insert("s1".into(), record(1, Owner::Chat("a".into())));
+    let err = check_owner_cap(&existing, &Owner::Chat("a".into()), 2)
+        .expect_err("two held shells at cap two must refuse");
+    let typed = err
+        .downcast_ref::<OwnerCapExceeded>()
+        .expect("the cap refusal is a typed error");
+    assert_eq!(typed.owner, "chat:a", "the refusal names the owner");
+    assert_eq!(typed.held, 2);
+    assert_eq!(typed.max_per_owner, 2);
+    assert_eq!(
+        err.to_string(),
+        "owner 'chat:a' already holds 2 shells (cap 2)",
+        "the text matches the string the bail! used to give"
+    );
+}
+
 /// Point `HOME` at a fresh temp dir so `reap_exited`'s probes resolve
 /// `<id>.lock` under that dir, serialised against every other
 /// HOME-touching test. The `TempDir` must stay bound for the whole test —

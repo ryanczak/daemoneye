@@ -309,6 +309,21 @@ impl DaemonMetrics {
         }
     }
 
+    /// Consume the in-flight record without counting the command anywhere:
+    /// a scheduled job whose shell never started is not a failed command.
+    /// The ring's status reads `not started`.
+    pub fn discard_command(&self, id: usize) {
+        let mut cmds = self.recent_commands.lock().unwrap_or_log();
+        if let Some(cmd) = cmds.iter_mut().find(|c| c.id == id) {
+            cmd.status = "not started".to_string();
+        }
+        drop(cmds);
+        let mut in_flight = self.in_flight_modes.lock().unwrap_or_log();
+        if let Some(pos) = in_flight.iter().position(|m| m.id == id) {
+            in_flight.remove(pos);
+        }
+    }
+
     pub fn recent_commands(&self) -> Vec<crate::ipc::RecentCommand> {
         let cmds = self.recent_commands.lock().unwrap_or_log();
         cmds.iter()
@@ -337,6 +352,10 @@ pub fn start_command(cmd: &str, mode: &str) -> usize {
 
 pub fn finish_command(id: usize, exit_code: i32) {
     global().finish_command(id, exit_code);
+}
+
+pub fn discard_command(id: usize) {
+    global().discard_command(id);
 }
 
 pub fn get_recent_commands() -> Vec<crate::ipc::RecentCommand> {

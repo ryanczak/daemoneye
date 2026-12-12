@@ -1,7 +1,7 @@
 # Phase 04 — spawn-failure-class: a job that never started is not a failed script
 
 **Milestone:** M48 — Issue backlog
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-12
 **Depends on:** phase 03 (done)
 **Estimated diff:** about +350 / −60 lines (half of it tests)
@@ -331,3 +331,15 @@ After each edit, run `cargo build` once, not the whole test suite.
 - **The away digest** (`src/daemon/away_digest.rs`) counts only kinds
   `script` and `failure`. Kind `not_started` is skipped with no edit.
 
+
+## Update Log
+
+### Update — 2026-12-12 (started)
+
+Work on the spawn-failure-class phase has begun: `FailureClass::NotStarted`
+added to `src/daemon/run/record.rs` with its wire name, `as_str` arm and
+ninth `FAILURE_CLASSES` entry; the cause split (`RefusedBeforeWrite` as an
+enum of Busy / Cap / SpawnFailure, the cap refusal typed as
+`shell::OwnerCapExceeded`), the `not_started` plumbing through the ghost
+runners and the scheduled bookkeeping, and `RunLogGuard::set_failure_class`.
+Tests and evidence follow.

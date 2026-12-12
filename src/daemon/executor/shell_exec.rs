@@ -301,7 +301,12 @@ fn live_shell_ids(reg: &ShellRegistry) -> Vec<String> {
 /// exactly as the busy refusal is, so it must not reach the model wrapped in
 /// the generic "may still be running / double-apply" run-error caveat.
 fn pre_write(e: anyhow::Error) -> anyhow::Error {
-    anyhow::Error::new(RefusedBeforeWrite).context(e)
+    let cause = if e.chain().any(|c| c.is::<crate::shell::OwnerCapExceeded>()) {
+        RefusedBeforeWrite::Cap
+    } else {
+        RefusedBeforeWrite::SpawnFailure
+    };
+    anyhow::Error::new(cause).context(e)
 }
 
 /// Resolve the shell `(ShellId, socket_path)` from the requested `target`
@@ -476,7 +481,7 @@ async fn ensure_existing_shell_at_prompt(
              a fresh shell.",
             id.as_str()
         );
-        return Err(anyhow::Error::new(RefusedBeforeWrite).context(msg));
+        return Err(anyhow::Error::new(RefusedBeforeWrite::Busy).context(msg));
     }
     Ok(())
 }
@@ -715,14 +720,23 @@ async fn finish_run(
     ))
 }
 
-/// This command was refused **before anything was written** to the shell: the
-/// busy-shell probe saw a program holding the terminal, so writing would have
-/// typed into it. Distinct from a timeout on purpose — the command did not
-/// fail, it never started, and the shell is exactly as it was — so
+/// This command was refused **before anything was written** to the shell.
+/// Distinct from a timeout on purpose — the command did not fail, it never
+/// started, and the shell is exactly as it was — so
 /// `shell_run_error_text` must not wrap it in the "may still be running /
-/// double-apply" caveat that contradicts the refusal (F3).
+/// double-apply" caveat that contradicts the refusal (F3). The cause names
+/// which refusal it was; the wording is shared.
 #[derive(Debug)]
-pub struct RefusedBeforeWrite;
+pub enum RefusedBeforeWrite {
+    /// The busy-shell probe saw a program holding the terminal, so writing
+    /// would have typed into it.
+    Busy,
+    /// The owner already holds its cap of shells (`registry.rs`).
+    Cap,
+    /// The shell itself could not be resolved or started (ENOENT, a full
+    /// process table, a host that never came up).
+    SpawnFailure,
+}
 
 impl std::fmt::Display for RefusedBeforeWrite {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

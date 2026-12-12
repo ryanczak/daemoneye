@@ -1631,7 +1631,7 @@ mod tests {
     /// (F3).
     #[test]
     fn a_busy_refusal_says_nothing_was_written() {
-        let refused = anyhow::Error::new(shell_exec::RefusedBeforeWrite).context(
+        let refused = anyhow::Error::new(shell_exec::RefusedBeforeWrite::Busy).context(
             "Error: shell s1 is running claude (TUI); a command written there \
              would be typed into it. Use send_input to type into that program, \
              read_shell_screen to see it, or shell: \"new\" for a fresh shell.",
@@ -1660,7 +1660,7 @@ mod tests {
     /// refusal — and, having never touched a shell, must not name one.
     #[test]
     fn a_cap_refusal_says_nothing_was_written_and_names_no_shell() {
-        let refused = anyhow::Error::new(shell_exec::RefusedBeforeWrite)
+        let refused = anyhow::Error::new(shell_exec::RefusedBeforeWrite::Cap)
             .context("owner 'chat:x' already holds 5 shells (cap 5)");
         let text = shell_run_error_text("s1", &refused);
         assert!(
@@ -1686,7 +1686,7 @@ mod tests {
     /// whose chain has no prefix (the cap refusal) still gets exactly one.
     #[test]
     fn a_refusal_starts_with_exactly_one_error_prefix() {
-        let busy = anyhow::Error::new(shell_exec::RefusedBeforeWrite).context(
+        let busy = anyhow::Error::new(shell_exec::RefusedBeforeWrite::Busy).context(
             "Error: shell s1 is running claude (TUI); a command written there \
              would be typed into it. Use send_input to type into that program, \
              read_shell_screen to see it, or shell: \"new\" for a fresh shell.",
@@ -1701,7 +1701,7 @@ mod tests {
             "the refusal must not double its Error prefix: {text}"
         );
 
-        let cap = anyhow::Error::new(shell_exec::RefusedBeforeWrite)
+        let cap = anyhow::Error::new(shell_exec::RefusedBeforeWrite::Cap)
             .context("owner 'chat:x' already holds 5 shells (cap 5)");
         let text = shell_run_error_text("s1", &cap);
         assert!(

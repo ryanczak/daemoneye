@@ -275,6 +275,27 @@ pub fn allocate_index(occupied: &HashSet<u32>) -> u32 {
     candidate
 }
 
+/// A refusal because the owner already holds its cap of shells. Typed so
+/// callers can tell it apart from a spawn failure in the error chain.
+#[derive(Debug)]
+pub struct OwnerCapExceeded {
+    pub owner: String,
+    pub held: u32,
+    pub max_per_owner: u32,
+}
+
+impl fmt::Display for OwnerCapExceeded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "owner '{}' already holds {} shells (cap {})",
+            self.owner, self.held, self.max_per_owner
+        )
+    }
+}
+
+impl std::error::Error for OwnerCapExceeded {}
+
 /// `Ok(())` when `owner` may take one more shell. `max_per_owner == 0` means
 /// unlimited.
 pub fn check_owner_cap(
@@ -291,7 +312,11 @@ pub fn check_owner_cap(
         .filter(|record| record.owner.key() == owner_key)
         .count() as u32;
     if held >= max_per_owner {
-        anyhow::bail!("owner '{owner_key}' already holds {held} shells (cap {max_per_owner})");
+        return Err(anyhow::Error::new(OwnerCapExceeded {
+            owner: owner_key.to_string(),
+            held,
+            max_per_owner,
+        }));
     }
     Ok(())
 }

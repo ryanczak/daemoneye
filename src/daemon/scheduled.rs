@@ -220,13 +220,16 @@ fn scheduled_finished_record(
     job_name: &str,
     action: &ActionOn,
     state: &RunState,
+    not_started: bool,
 ) -> Option<serde_json::Value> {
     let action = match action {
         ActionOn::Script(_) => "script",
         ActionOn::Alert => "alert",
         ActionOn::Ghost { .. } | ActionOn::Command(_) => return None,
     };
-    let outcome = if matches!(state, RunState::Complete) {
+    let outcome = if not_started {
+        "not_started"
+    } else if matches!(state, RunState::Complete) {
         "succeeded"
     } else {
         "failed"
@@ -263,7 +266,7 @@ pub async fn run_scheduled_job(
     // The config goes through the handle at each tick, so a reload follows
     // the next due job.
     let config = (*state.config.current()).clone();
-    let refusal = run_scheduled_job_inner(job, state, config).await;
+    let (refusal, not_started) = run_scheduled_job_inner(job, state, config).await;
     let record = state
         .schedules
         .list()
@@ -274,7 +277,12 @@ pub async fn run_scheduled_job(
     // place of the state the job status alone would give — the job itself
     // still ran and is still marked done as now.
     let run_state = scheduled_run_state(refusal, record.as_ref(), &job_name);
-    if let Some(finished) = scheduled_finished_record(&job_name, &action, &run_state) {
+    if not_started {
+        // A job whose shell never started is not a failed script: the run
+        // record carries its own class instead of the state's `other`.
+        run_log.set_failure_class(crate::daemon::run::FailureClass::NotStarted);
+    }
+    if let Some(finished) = scheduled_finished_record(&job_name, &action, &run_state, not_started) {
         log_event("scheduled_job_finished", finished);
     }
     run_log.finish(run_state);
@@ -285,13 +293,13 @@ async fn run_scheduled_job_inner(
     job: ScheduledJob,
     state: &Arc<crate::daemon::DaemonState>,
     config: Config,
-) -> Option<String> {
+) -> (Option<String>, bool) {
     crate::daemon::stats::inc_schedules_executed();
 
     // Ghost-mode: hand off entirely to the ghost shell infrastructure.
     if let ActionOn::Ghost { runbook: rb_name } = &job.action {
         run_scheduled_ghost_job(&job, rb_name, state, &config).await;
-        return None;
+        return (None, false);
     }
 
     if matches!(job.action, ActionOn::Script(_)) {
@@ -304,7 +312,7 @@ async fn run_scheduled_job_inner(
             state.schedules.mark_done(&job.id, true, None);
             let msg = format!("Watchdog alert: {}", job.name);
             notify_job_result(&state.bus, alert_job_notice(&job, &msg)).await;
-            None
+            (None, false)
         }
         ActionOn::Command(_) => {
             // Removed: the job still loads from old schedules.json files but
@@ -330,7 +338,7 @@ async fn run_scheduled_job_inner(
                 format!("refused: {}", COMMAND_REFUSAL_REASON),
             )
             .await;
-            None
+            (None, false)
         }
         ActionOn::Script(s) => {
             let host_path = match scripts::resolve_script(s) {
@@ -339,7 +347,7 @@ async fn run_scheduled_job_inner(
                     let msg = resolve_failure(&job.name, &format!("{e:#}"));
                     log::error!("{}", msg);
                     fail_job(&job, &state.schedules, &state.bus, msg).await;
-                    return None;
+                    return (None, false);
                 }
             };
             run_script_job(
@@ -354,7 +362,7 @@ async fn run_scheduled_job_inner(
             )
             .await
         }
-        ActionOn::Ghost { .. } => None,
+        ActionOn::Ghost { .. } => (None, false),
     }
 }
 
@@ -439,7 +447,7 @@ async fn run_script_job(
     shells: &crate::shell::ShellRegistry,
     sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
     spend: &crate::daemon::spend::SpendLedger,
-) -> Option<String> {
+) -> (Option<String>, bool) {
     let owner = Owner::Scheduler(job.id.clone());
     let reg = shells;
     let script_name = std::path::Path::new(host_path)
@@ -449,11 +457,56 @@ async fn run_script_job(
         .to_string();
 
     let cmd_id = crate::daemon::stats::start_command(host_path, "scheduled");
-    let (output, exit_code) = if config.sandbox.enabled {
+    let outcome = if config.sandbox.enabled {
         run_script_in_sandbox(sandboxes, reg, &owner, job, host_path, &script_name, config).await
     } else {
         run_script_on_host(reg, owner.clone(), host_path).await
     };
+    script_job_bookkeeping(
+        job,
+        &script_name,
+        store,
+        bus,
+        reg,
+        config,
+        spend,
+        cmd_id,
+        outcome,
+        sandboxes,
+    )
+    .await
+}
+
+/// The post-run tail of a script job — the shell/sandbox teardown, the store
+/// mark, the notice, the command accounting and the watchdog — applied to
+/// the outcome the runner handed back. Split from [`run_script_job`] so a
+/// test can drive the bookkeeping with a canned outcome.
+#[allow(clippy::too_many_arguments)]
+async fn script_job_bookkeeping(
+    job: &ScheduledJob,
+    script_name: &str,
+    store: &Arc<ScheduleStore>,
+    bus: &crate::bus::Bus,
+    reg: &crate::shell::ShellRegistry,
+    config: &Config,
+    spend: &crate::daemon::spend::SpendLedger,
+    cmd_id: usize,
+    outcome: crate::daemon::executor::ghost_remote::ShellRunOutcome,
+    sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
+) -> (Option<String>, bool) {
+    let owner = Owner::Scheduler(job.id.clone());
+    let output = outcome.text;
+    let exit_code = outcome.exit_code;
+    if outcome.not_started {
+        // The shell never started: nothing ran, so this is not a failed
+        // script. The job is rescheduled with the cause recorded and the
+        // in-flight command is discarded without counting.
+        crate::daemon::stats::discard_command(cmd_id);
+        let cause = first_line(&output);
+        store.mark_done(&job.id, false, Some(format!("not started: {cause}")));
+        notify_job_result(bus, not_started_notice(job, script_name, &output)).await;
+        return (None, true);
+    }
     crate::daemon::stats::finish_command(cmd_id, exit_code);
 
     // The job's shells and sandbox die with the run, as a ghost's do.
@@ -504,8 +557,33 @@ async fn run_script_job(
         "`{}` {} (exit {})\n<output>\n{}\n</output>",
         script_name, status_word, exit_code, normalized
     );
-    notify_job_result(bus, script_job_notice(job, &script_name, &msg, exit_code)).await;
-    watchdog_refusal.err()
+    notify_job_result(bus, script_job_notice(job, script_name, &msg, exit_code)).await;
+    (watchdog_refusal.err(), false)
+}
+
+/// The first line of a multi-line error text, for a `last_error`.
+fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or(text)
+}
+
+/// The `Scheduler` notice a not-started script run publishes: `Warning`,
+/// kind `not_started`, title `` `<script>` did not start ``, body the whole
+/// error text with its chain.
+fn not_started_notice(
+    job: &ScheduledJob,
+    script_name: &str,
+    error_text: &str,
+) -> crate::bus::Notice {
+    crate::bus::Notice::new(
+        crate::bus::Severity::Warning,
+        crate::bus::Source::Scheduler,
+        &job.name,
+        format!("`{script_name}` did not start"),
+    )
+    .source_id(&job.id)
+    .body(error_text.to_string())
+    .label("kind", "not_started")
+    .label("script", script_name)
 }
 
 /// The PTY run: the resolved script in the job's own shell on the daemon
@@ -523,7 +601,7 @@ async fn run_script_on_host_with<F, Fut>(
     owner: Owner,
     cmd: &str,
     spawn: F,
-) -> (String, i32)
+) -> crate::daemon::executor::ghost_remote::ShellRunOutcome
 where
     F: FnOnce(crate::shell::ShellId) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<()>>,
@@ -538,12 +616,14 @@ where
     )
     .await
 }
-
-/// The production PTY run: a detached `daemoneye shell-host` (the same spawn
 /// `run_background`'s local-ghost PTY branch passes) in the job's own shell.
 /// `spawn_detached_host` resolves `current_exe()`, so it cannot run under a
 /// test — the seam is what makes the host path testable at all.
-async fn run_script_on_host(reg: &ShellRegistry, owner: Owner, cmd: &str) -> (String, i32) {
+async fn run_script_on_host(
+    reg: &ShellRegistry,
+    owner: Owner,
+    cmd: &str,
+) -> crate::daemon::executor::ghost_remote::ShellRunOutcome {
     run_script_on_host_with(reg, owner, cmd, |shell_id| {
         let (rows, cols) = crate::shell::spawn_size();
         crate::shell::spawn_detached_host(shell_id, &[], rows, cols)
@@ -562,7 +642,7 @@ async fn run_script_in_sandbox(
     host_path: &str,
     script_name: &str,
     config: &Config,
-) -> (String, i32) {
+) -> crate::daemon::executor::ghost_remote::ShellRunOutcome {
     let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
     let run = crate::shell::real_runner(program);
     let ensured = crate::daemon::executor::ghost_sandbox::ensure_sandbox(
@@ -576,13 +656,23 @@ async fn run_script_in_sandbox(
     .await;
     let sandbox = match ensured {
         Ok(name) => name,
-        Err(reason) => return (reason, 1),
+        Err(reason) => {
+            return crate::daemon::executor::ghost_remote::ShellRunOutcome {
+                text: reason,
+                exit_code: 1,
+                not_started: false,
+            };
+        }
     };
     if let Err(reason) =
         crate::daemon::executor::ghost_sandbox::stage_script(&run, &sandbox, script_name, host_path)
             .await
     {
-        return (reason, 1);
+        return crate::daemon::executor::ghost_remote::ShellRunOutcome {
+            text: reason,
+            exit_code: 1,
+            not_started: false,
+        };
     }
     let cmd_to_run = crate::daemon::executor::sbx::staged_script_command(script_name, "");
     crate::daemon::executor::ghost_sandbox::run_ghost_in_sandbox(
@@ -599,7 +689,6 @@ async fn run_script_in_sandbox(
     )
     .await
 }
-
 /// The job's runbook watchdog analysis, on the PTY output instead of a
 /// captured pane. Unchanged from the window path except for its input.
 ///
