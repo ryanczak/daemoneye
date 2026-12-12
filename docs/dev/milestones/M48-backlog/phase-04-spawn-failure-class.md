@@ -1,7 +1,7 @@
 # Phase 04 — spawn-failure-class: a job that never started is not a failed script
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-12
 **Depends on:** phase 03 (done)
 **Estimated diff:** about +350 / −60 lines (half of it tests)
@@ -343,3 +343,139 @@ enum of Busy / Cap / SpawnFailure, the cap refusal typed as
 `shell::OwnerCapExceeded`), the `not_started` plumbing through the ghost
 runners and the scheduled bookkeeping, and `RunLogGuard::set_failure_class`.
 Tests and evidence follow.
+
+### Update — 2026-12-12 22:09 (complete, server-authored)
+
+**Summary:** Phase 04 (spawn-failure-class, issue #22 second half) is implemented and committed (`3641397e`). `RefusedBeforeWrite` is now an enum naming its three causes — `Busy` (busy-probe), `Cap` (the new typed `shell::OwnerCapExceeded`, exported from `shell/mod.rs`), and `SpawnFailure` (everything else `pre_write` wraps) — with the shared "Nothing was written" wording unchanged, so the F3/F7/F10 tests pass with their expected strings verbatim. The ghost host/sandbox runners now return a `ShellRunOutcome { text, exit_code, not_started }` (ghost callers read it through `as_tuple()`), and `script_job_bookkeeping` — split out of `run_script_job` as the test seam — turns a not-started outcome into a `Warning` kind-`not_started` notice carrying the full error chain, a `last_error` beginning `not started: `, a discarded (uncounted) in-flight command showing `not started` in the recent ring, `outcome: "not_started"` on `scheduled_job_finished`, and `FailureClass::NotStarted` on the run record via a new `RunLogGuard::set_failure_class` override. Away-digest counting needed no edit, as the spec predicted.
+
+**Notes for review**
+- The mutation check was run: with the not-started match disabled, `scheduled_spawn_failure_is_not_started` fails as required; both `test result:` lines are in the transcript history (red: `1 failed`, restored: `ok. 4 passed`).
+- All gates pass: `cargo fmt --all`, `cargo build` (0 warnings), `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test` (4228 lib + hygiene/layering/doc_truth green). Preservation holds: no diff against `6536b4d3` in `Cargo.toml`/`Cargo.lock`/`tests/`, and zero removed "Nothing was written" lines in `src/daemon/executor/mod.rs`.
+- Two adaptations worth flagging: (1) the scheduled-test assertions on the event log and the sched-failed counter are asserted through the pure mapping and by counter *delta* respectively — the process-global metrics counter and the event segment are shared across tests in the binary, so absolute assertions raced; (2) `ShellRunOutcome` was made `pub` (not `pub(crate)`) because it is the public return of `run_ghost_in_sandbox`. The phase doc status remains `in-progress`; the server authors the completion flip.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+st a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.23s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.19.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.14s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-347930ae2dec15d4)
+kill: (565532): No such process
+kill: (-566214): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-469a35b959ee11ce)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-47afa0c75851a92d)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-537425107c4affd8)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-4aad92c6a153f9c1)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-b55d94ab253ee89a)
+     Running tests/integration.rs (target/debug/deps/integration-dabbfde6b1287bf1)
+     Running tests/isolation.rs (target/debug/deps/isolation-4d2097aeb9cb45bf)
+     Running tests/layering.rs (target/debug/deps/layering-eaaaf92d8cf8b254)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-fd1bbc2e604701e9)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-7b96aec5980a4c82)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d93c028ac0e77eff)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-0c044ea363227023)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1a3bd84d006814e6)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-6a806e059bd8323b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M48-backlog/README.md` — +1 -1
+- `docs/dev/milestones/M48-backlog/phase-04-spawn-failure-class.md` — +13 -1
+- `src/daemon/executor/ghost_exec_helpers.rs` — +5 -2
+- `src/daemon/executor/ghost_remote.rs` — +51 -13
+- `src/daemon/executor/ghost_sandbox.rs` — +31 -11
+- `src/daemon/executor/mod.rs` — +4 -4
+- `src/daemon/executor/shell_exec.rs` — +22 -8
+- `src/daemon/executor/shell_exec_tests.rs` — +49 -0
+- `src/daemon/run/guard.rs` — +19 -1
+- `src/daemon/run/record.rs` — +25 -2
+- `src/daemon/scheduled.rs` — +110 -21
+- `src/daemon/scheduled_tests.rs` — +322 -5
+- `src/metrics.rs` — +19 -0
+- `src/shell/mod.rs` — +5 -5
+- `src/shell/registry.rs` — +26 -1
+- `src/shell/registry_tests.rs` — +20 -0
+
+**Commit:** 3641397e3472fffec6a0fdf67c74f654b4c8ad03
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
