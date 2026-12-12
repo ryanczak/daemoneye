@@ -1108,6 +1108,7 @@ async fn scheduled_script_that_exits_non_zero_is_still_a_failure() {
     let config = crate::config::Config::default();
     let spend = crate::daemon::spend::SpendLedger::new();
     let cmd_id = crate::daemon::stats::start_command("f.sh", "scheduled");
+    let sched_failed_before = crate::daemon::stats::get_commands_sched_failed();
     let outcome = crate::daemon::executor::ghost_remote::ShellRunOutcome {
         text: "backup failed: disk full\n".to_string(),
         exit_code: 1,
@@ -1148,11 +1149,12 @@ async fn scheduled_script_that_exits_non_zero_is_still_a_failure() {
         .map(|(_, v)| v.as_str());
     assert_eq!(exit, Some("1"), "the real exit code is reported");
 
-    // The counter is process-global and the sibling tests in this module
-    // share it, so it is asserted by delta: the started failure is the only
-    // bump this test's bookkeeping produced.
-    assert!(
-        crate::daemon::stats::get_commands_sched_failed() >= 1,
+    // The counter is process-global, so it is asserted by delta. This is
+    // the only test that hands the bookkeeping a started failure, so the
+    // delta is exactly this run's bump.
+    assert_eq!(
+        crate::daemon::stats::get_commands_sched_failed() - sched_failed_before,
+        1,
         "a started, failed script bumps commands_sched_failed as today"
     );
     let recorded = store.list().into_iter().find(|j| j.id == "job-ns-4");
@@ -1160,5 +1162,67 @@ async fn scheduled_script_that_exits_non_zero_is_still_a_failure() {
         recorded.and_then(|j| j.last_error).as_deref(),
         Some("exit code 1"),
         "the store records the failure as today"
+    );
+}
+
+#[tokio::test]
+async fn scheduled_not_started_still_closes_the_job_shells() {
+    let _home = crate::test_home_guard();
+    let dir = tempfile::tempdir().expect("tempdir");
+    unsafe { std::env::set_var("HOME", dir.path()) }
+    crate::config::Config::ensure_dirs().ok();
+
+    // The job already holds a live shell: an earlier run's, or one a busy
+    // or capped refusal left behind.
+    let job = test_job("held", ActionOn::Script("held.sh".into()), "job-ns-5");
+    let (store, bus, _journal, _config) = not_started_state_parts(&job);
+    let reg = ShellRegistry::default();
+    let owner = Owner::Scheduler(job.id.clone());
+    let started = run_script_on_host_with(&reg, owner.clone(), "true", spawn_in_process_host).await;
+    assert!(!started.not_started, "the seed run started: {started:?}");
+    let ids: Vec<String> = crate::shell::with_shells(&reg, |store| {
+        store
+            .values()
+            .filter(|r| r.owner.key() == owner.key())
+            .map(|r| r.id.as_str().to_string())
+            .collect()
+    });
+    assert_eq!(ids.len(), 1, "the job holds one live shell: {ids:?}");
+    let config = crate::config::Config::default();
+    let spend = crate::daemon::spend::SpendLedger::new();
+    let cmd_id = crate::daemon::stats::start_command("held.sh", "scheduled");
+    let outcome = crate::daemon::executor::ghost_remote::ShellRunOutcome {
+        text: "Error: shell s1 is busy. Nothing was written to it.".to_string(),
+        exit_code: 1,
+        not_started: true,
+    };
+    let (_, not_started) = script_job_bookkeeping(
+        &job,
+        "held.sh",
+        &store,
+        &bus,
+        &reg,
+        &config,
+        &spend,
+        cmd_id,
+        outcome,
+        crate::daemon::executor::ghost_sandbox::test_sandboxes(),
+    )
+    .await;
+    assert!(not_started, "the bookkeeping reports the not-started fact");
+
+    // The teardown closes every shell the job holds and logs which. (The
+    // in-process host never releases its lock, so the close is read from
+    // the event the teardown writes rather than from the host going away.)
+    let events =
+        std::fs::read_to_string(crate::paths::current_event_segment_path()).unwrap_or_default();
+    let closed = events.lines().any(|line| {
+        line.contains("\"scheduled_shells_closed\"")
+            && line.contains("job-ns-5")
+            && line.contains(&format!("\"{}\"", ids[0]))
+    });
+    assert!(
+        closed,
+        "a not-started run still closes the job's shells, or the next run is refused again"
     );
 }

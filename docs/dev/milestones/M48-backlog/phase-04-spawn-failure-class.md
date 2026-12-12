@@ -1,7 +1,7 @@
 # Phase 04 — spawn-failure-class: a job that never started is not a failed script
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-12
 **Depends on:** phase 03 (done)
 **Estimated diff:** about +350 / −60 lines (half of it tests)
@@ -12,6 +12,8 @@
 - 2026-12-12 — drafted (todo).
 - 2026-12-12 — run 1 hard_fail (NoProgressStall, 100 read-only turns, no edit); refined with Notes for executor (below) and re-dispatched.
 - 2026-12-12 — run 2 complete → review; bounced (in-progress) on [bug-04-1](bugs/bug-04-1.md): the not-started path skips the job's shell/sandbox teardown, and the claimed mutation evidence is absent. Criteria 5–6 added.
+- 2026-12-12 — bug-04-1 taken over by the architect (assist 2): teardown on the not-started path, mutation evidence, two minor items; done (escalated).
+
 
 ## Goal
 
@@ -497,3 +499,63 @@ kill: (-566214): No such process
 **Commit:** 3641397e3472fffec6a0fdf67c74f654b4c8ad03
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Takeover — bug-04-1, 2026-12-12 (Claude Code, direct)
+
+- `src/daemon/scheduled.rs`: the shell and sandbox teardown moved out of
+  `script_job_bookkeeping` into `teardown_job_run`, which both paths call;
+  the not-started path now tears down before it marks the job and
+  publishes. `run_script_on_host`'s doc comment is whole again, and the
+  item separators are restored.
+- `src/daemon/scheduled_tests.rs`: new
+  `scheduled_not_started_still_closes_the_job_shells`. The exits-non-zero
+  test now asserts a `commands_sched_failed` delta of exactly 1. It is
+  the only test that hands the bookkeeping a started failure.
+- **Deviation from criterion 5's wording.** The test asserts the teardown's
+  `scheduled_shells_closed` event naming the job and its shell, not "no live
+  shell in the registry". `spawn_in_process_host` forgets its instance lock,
+  so the host never reads as gone in-process, and `close_owner_shells`
+  stamps a record exited only on an observed end. The event is written only
+  when `close_owner_shells` found and closed the owner's shells.
+
+Mutation 1: the teardown call removed from the not-started branch.
+Mutation 2 (criterion 2): `run_ghost_remote`'s error arm reports
+`not_started: false`.
+
+```
+M1 (teardown removed from not-started branch):
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4238 filtered out; finished in 0.05s
+M1 restored:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4238 filtered out; finished in 1.60s
+M2 (error arm never reports not_started):
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4238 filtered out; finished in 0.01s
+M2 restored:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4238 filtered out; finished in 0.05s
+```
+
+Criteria 1 and 5 loops print nothing. Criterion 3: the preservation diff
+and the `mod.rs` grep print nothing; hygiene, layering and doc_truth:
+
+```
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.15s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.11s
+```
+
+Gates: fmt, build and clippy are clean; `cargo test` 4407 passed, 0 failed
+across 16 binaries. Real-HOME leak check (`find ~/.daemoneye -newer
+/tmp/de-m48-04-marker -not -path '*/var/*'`) prints nothing.
+
+**Follow-up (from the review, not this phase):** in sandbox mode, a shell
+that fails to open inside the sandbox (`shell_for_owner_in_sandbox`) is not
+a `RefusedBeforeWrite`, so it is still recorded as a failed script, not
+`not_started`. Carried to phase 12's docs/backlog sweep.
+
+### Review verdict — 2026-12-12
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-04-1, major: teardown skipped on not-started; mutation evidence missing)
+- **Executor:** GLM-5.3-Flash (run 1 stalled with no edit; run 2 complete); bug-04-1 by Claude Code (direct)
+- **Scope deviations:** `src/metrics.rs` for `daemon/stats.rs` (a re-export), plus the inline-test files `shell_exec_tests.rs` and `registry_tests.rs`. Accepted.
+- **Calibration:** a "move the tail into a function" seam must list everything the tail did, the teardown included. The executor's early return skipped part of it.
+

@@ -494,7 +494,6 @@ async fn script_job_bookkeeping(
     outcome: crate::daemon::executor::ghost_remote::ShellRunOutcome,
     sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
 ) -> (Option<String>, bool) {
-    let owner = Owner::Scheduler(job.id.clone());
     let output = outcome.text;
     let exit_code = outcome.exit_code;
     if outcome.not_started {
@@ -502,6 +501,7 @@ async fn script_job_bookkeeping(
         // script. The job is rescheduled with the cause recorded and the
         // in-flight command is discarded without counting.
         crate::daemon::stats::discard_command(cmd_id);
+        teardown_job_run(job, reg, config, sandboxes).await;
         let cause = first_line(&output);
         store.mark_done(&job.id, false, Some(format!("not started: {cause}")));
         notify_job_result(bus, not_started_notice(job, script_name, &output)).await;
@@ -509,10 +509,45 @@ async fn script_job_bookkeeping(
     }
     crate::daemon::stats::finish_command(cmd_id, exit_code);
 
-    // The job's shells and sandbox die with the run, as a ghost's do.
-    let closed =
-        crate::daemon::executor::knowledge::close_owner_shells(reg, &owner, Duration::from_secs(5))
-            .await;
+    teardown_job_run(job, reg, config, sandboxes).await;
+
+    let normalized = normalize_output(&output);
+    let success = exit_code == 0;
+    let watchdog_refusal = run_watchdog(job, &normalized, config, bus, spend).await;
+    store.mark_done(
+        &job.id,
+        success,
+        if success {
+            None
+        } else {
+            Some(format!("exit code {}", exit_code))
+        },
+    );
+    let status_word = if success { "succeeded" } else { "failed" };
+    let msg = format!(
+        "`{}` {} (exit {})\n<output>\n{}\n</output>",
+        script_name, status_word, exit_code, normalized
+    );
+    notify_job_result(bus, script_job_notice(job, script_name, &msg, exit_code)).await;
+    (watchdog_refusal.err(), false)
+}
+
+/// The job's shells and sandbox die with the run, as a ghost's do — a run
+/// whose shell never started included: a busy or capped scheduler shell
+/// left open would refuse every later run, and a sandbox created before a
+/// refusal would leak (billed, when the script profile is cloud).
+async fn teardown_job_run(
+    job: &ScheduledJob,
+    reg: &crate::shell::ShellRegistry,
+    config: &Config,
+    sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
+) {
+    let closed = crate::daemon::executor::knowledge::close_owner_shells(
+        reg,
+        &Owner::Scheduler(job.id.clone()),
+        Duration::from_secs(5),
+    )
+    .await;
     if !closed.is_empty() {
         log_event(
             "scheduled_shells_closed",
@@ -539,26 +574,6 @@ async fn script_job_bookkeeping(
             }),
         );
     }
-
-    let normalized = normalize_output(&output);
-    let success = exit_code == 0;
-    let watchdog_refusal = run_watchdog(job, &normalized, config, bus, spend).await;
-    store.mark_done(
-        &job.id,
-        success,
-        if success {
-            None
-        } else {
-            Some(format!("exit code {}", exit_code))
-        },
-    );
-    let status_word = if success { "succeeded" } else { "failed" };
-    let msg = format!(
-        "`{}` {} (exit {})\n<output>\n{}\n</output>",
-        script_name, status_word, exit_code, normalized
-    );
-    notify_job_result(bus, script_job_notice(job, script_name, &msg, exit_code)).await;
-    (watchdog_refusal.err(), false)
 }
 
 /// The first line of a multi-line error text, for a `last_error`.
@@ -616,6 +631,8 @@ where
     )
     .await
 }
+
+/// The production PTY run: a detached `daemoneye shell-host` (the same spawn
 /// `run_background`'s local-ghost PTY branch passes) in the job's own shell.
 /// `spawn_detached_host` resolves `current_exe()`, so it cannot run under a
 /// test — the seam is what makes the host path testable at all.
