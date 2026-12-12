@@ -1,7 +1,7 @@
 # Phase 03 — exe-inode-spawn: shell hosts run the daemon's own binary
 
 **Milestone:** M48 — Issue backlog
-**Status:** review
+**Status:** in-progress (bounced — see [bug-03-1](bugs/bug-03-1.md))
 **Drafted:** 2026-12-12
 **Depends on:** phase 02 (done)
 **Estimated diff:** about +180 / −10 lines (half of it tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-12 — drafted (todo).
+- 2026-12-12 — review → in-progress: bounced on [bug-03-1](bugs/bug-03-1.md) (`doctor` hangs on a daemon that does not answer).
 
 ## Goal
 
@@ -127,7 +128,7 @@ phase 12's.
 ## Acceptance criteria
 
 1. `cargo test --lib` passes, and this loop prints nothing:
-   `for t in exe_path_with_deleted_suffix_is_replaced exe_path_without_suffix_is_not_replaced shell_host_program_is_the_running_inode shell_host_arg0_is_the_daemon_path doctor_warns_on_a_replaced_binary doctor_daemon_running_on_its_own_binary_is_ok status_report_without_exe_replaced_parses_as_false; do grep -rqE "fn $t\\b" src || echo "missing: $t"; done`
+   `for t in exe_path_with_deleted_suffix_is_replaced exe_path_without_suffix_is_not_replaced shell_host_program_is_the_running_inode shell_host_arg0_is_the_daemon_path doctor_warns_on_a_replaced_binary doctor_daemon_running_on_its_own_binary_is_ok status_report_without_exe_replaced_parses_as_false doctor_daemon_status_gives_up_on_a_silent_socket; do grep -rqE "fn $t\\b" src || echo "missing: $t"; done`
    - `exe_path_with_deleted_suffix_is_replaced` covers
      `/usr/bin/daemoneye (deleted)`. The not-replaced test covers
      `/usr/bin/daemoneye`, and a path that has `deleted` in the middle,
@@ -152,6 +153,27 @@ phase 12's.
    - the red line from step 1 of the edit order;
    - the lines from criterion 2;
    - the green lines for criteria 1 and 3.
+5. **bug-03-1: `doctor` never hangs on a silent daemon.** `doctor` asks
+   for the status only when the liveness probe says the daemon is
+   running, and the status read is bounded (seconds); a status that does
+   not arrive counts as "cannot be read".
+   - After `cargo build`, this prints `exit=` with any value but `124`,
+     then `1`. It prints `exit=124` and `0` on the bounced tree. Run it
+     once, from the repo root:
+     `H=$(mktemp -d) && mkdir -p "$H/.daemoneye/var/run" && { python3 -I -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(8); time.sleep(30)' "$H/.daemoneye/var/run/daemoneye.sock" & } && sleep 1 && { HOME="$H" timeout 10 target/debug/daemoneye doctor > "$H/out" 2>&1; echo "exit=$?"; grep -c 'daemon: not answering' "$H/out"; }; kill %1 2>/dev/null; wait 2>/dev/null; rm -rf "$H"`
+     (`doctor` exits `1` under the temp `HOME`, which has no API key;
+     only `124`, the timeout, is a failure.)
+   - `doctor_daemon_status_gives_up_on_a_silent_socket` (criterion 1's
+     loop) uses a listener the test owns that never answers, never the
+     real `HOME`'s socket. It asserts that the fetch returns "cannot be
+     read" within its bound. It wraps the call in its own longer
+     `tokio::time::timeout` and fails on that, so a missing bound makes
+     it **fail, not hang**. A test killed by a timeout is a hang, not a
+     slow test.
+   - Mutation: remove the bound. The test fails. Paste that
+     `test result:` line, then the green one after the restore.
+   - Files: `src/cli/doctor.rs` and `src/cli/doctor_daemon.rs`.
+     `src/cli/commands/ipc_client.rs` only if you must, and log why.
 
 ## Test plan
 
@@ -185,8 +207,10 @@ phase 12's.
 2. **Implement** — Required behaviours 1–4, in the edit order above.
 3. **Definition of done** — the four gates pass, and acceptance
    criteria 1–3 hold.
-4. **Evidence** — criterion 4: paste the outputs into the Update Log,
-   then set Status to `review` here and in the milestone README.
+4. **Fix bug-03-1** — criterion 5: gate the status fetch on a running
+   daemon and bound its read, then add the test and run the mutation.
+5. **Evidence** — criteria 4 and 5: paste the outputs into the Update
+   Log, then set Status to `review` here and in the milestone README.
 
 You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
