@@ -16,8 +16,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M48 phase 01 script-write-event — not yet drafted
-(`/rexymcp:architect next`).
+**Active phase:** M48 phase 01 script-write-event
+([`phase-01-script-write-event.md`](milestones/M48-backlog/phase-01-script-write-event.md)),
+drafted 2026-12-12, todo. Dispatch with `/rexymcp:dispatch`.
 
 M47 history:
 - 13 skills-live-close — done 2026-12-10 (architect takeover; the PE
