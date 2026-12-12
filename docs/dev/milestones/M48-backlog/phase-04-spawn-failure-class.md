@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-12 — drafted (todo).
+- 2026-12-12 — run 1 hard_fail (NoProgressStall, 100 read-only turns, no edit); refined with Notes for executor (below) and re-dispatched.
 
 ## Goal
 
@@ -127,7 +128,8 @@ error chain.
 
 **Closed file list.** Log a reason in the Update Log before touching any
 other file.
-- `src/daemon/executor/shell_exec.rs` and `src/shell/registry.rs`.
+- `src/daemon/executor/shell_exec.rs`, `src/shell/registry.rs` and
+  `src/shell/mod.rs` (its `pub use registry::{…}` list only).
 - `src/daemon/executor/mod.rs`: **its tests only** (see Gotchas).
 - `src/daemon/executor/ghost_remote.rs`,
   `src/daemon/executor/ghost_sandbox.rs`, and
@@ -244,3 +246,88 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Notes for executor — refinement, 2026-12-12 (read this first)
+
+Run 1 read for 100 turns and made no edit, so the governor stopped it.
+Everything it was looking for is below. **Do not re-read these files to
+re-derive the facts. Make your first file edit within your first 10
+turns:** step 1 of the edit order. Add `NotStarted` to `FailureClass` in
+`src/daemon/run/record.rs`, with its `#[serde(rename = "not_started")]`,
+its `as_str` arm, and a ninth entry in `FAILURE_CLASSES`. Then add the
+test `not_started_class_has_its_wire_name_and_is_not_attributable` to
+that file's tests.
+
+After each edit, run `cargo build` once, not the whole test suite.
+
+**Facts (verified against the tree at 06c6cb0c):**
+- **Metrics.** `daemon::stats` is `pub use crate::metrics as stats`
+  (`src/daemon/mod.rs`).
+  - `src/metrics.rs` has the methods `start_command` and
+    `finish_command` on the metrics struct, plus the free functions of
+    the same names further down, which call the global.
+  - `finish_command` consumes the in-flight record and picks the
+    counter.
+  - Add a sibling, for example `discard_command(id)`. It consumes the
+    in-flight record **without** bumping any counter, and sets the
+    recent-commands ring entry's status to `not started`. Give it the
+    same method-plus-free-function shape.
+- **The cap.** `src/shell/registry.rs` `check_owner_cap` refuses with
+  `anyhow::bail!("owner '{owner_key}' already holds {held} shells (cap
+  {max_per_owner})")`.
+  - Make that a typed error: a small struct whose `Display` prints the
+    same text, returned as `Err(anyhow::Error::new(…))`.
+  - Export it from `src/shell/mod.rs` by adding it to the existing
+    `pub use registry::{…}` list.
+- **`pre_write`.** In `src/daemon/executor/shell_exec.rs`, `pre_write`
+  wraps every error from `resolve_target_shell`, which calls it through
+  `.map_err(pre_write)`.
+  - It should pick *cap* when `e.chain().any(|c| c.is::<YourCapError>())`
+    holds, and *spawn failure* otherwise.
+  - The busy refusal is built in the busy-probe function, further down
+    the same file (the `Error: shell {} is {fg}; …` message).
+- **`src/daemon/executor/mod.rs` is at exactly 800 production lines.**
+  - `shell_run_error_text` matches `c.is::<shell_exec::RefusedBeforeWrite>()`.
+    That keeps working for an enum, so leave the production code alone.
+  - Only its tests construct the unit struct: the three tests named
+    `a_busy_refusal_says_nothing_was_written`,
+    `a_cap_refusal_says_nothing_was_written_and_names_no_shell` and
+    `a_refusal_starts_with_exactly_one_error_prefix`. Change them to
+    build a variant, and leave their expected strings alone.
+- **The scheduled run cannot be driven end to end in a test.**
+  `run_script_job` calls the production `run_script_on_host`, which
+  spawns the real binary. That is the gap. You are authorized to
+  restructure:
+  - Have the host runner and the sandbox runner return the output, the
+    exit code and a `not_started` flag. Only the scheduler uses
+    `run_ghost_remote` in production.
+  - Move `run_script_job`'s **post-run bookkeeping** (the `mark_done`,
+    the notice, `finish_command` or `discard_command`, and the outcome
+    it hands back) into a function that takes that outcome.
+  - The tests then call:
+    - `run_script_on_host_with` with a spawn closure returning
+      `Err(anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::NotFound)))`,
+      and assert that the `not_started` flag is set;
+    - the bookkeeping function with a not-started outcome, and assert
+      the store's `last_error`, the published notice and the counter;
+    - the bookkeeping function with a started run that exited 1 (the
+      negative case).
+- **Recording the class.** `run_scheduled_job` owns the `RunLogGuard`.
+  `run_scheduled_job_inner` returns `Option<String>`, the watchdog's
+  budget refusal.
+  - Widen that return so `run_scheduled_job` learns `not_started`.
+  - Give `RunLogGuard` (`src/daemon/run/guard.rs`) a way to override
+    the derived class: a field set by a method, which its `Drop`
+    prefers over `failure_class(state, metrics)`.
+  - The `scheduled_job_finished` record's `outcome` becomes
+    `not_started` for such a run; `scheduled_finished_record` takes it.
+- **Notices.**
+  - `crate::bus::Notice::new(severity, source, name, title)` with
+    `.source_id(..)`, `.body(..)` and `.label(k, v)`;
+    `script_job_notice` is the model to follow.
+  - In tests, publish through a `crate::bus::Bus` and read it back
+    with `crate::bus::journal::for_each_notice_between`, or register a
+    queued subscriber before publishing.
+- **The away digest** (`src/daemon/away_digest.rs`) counts only kinds
+  `script` and `failure`. Kind `not_started` is skipped with no edit.
+
