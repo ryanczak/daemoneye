@@ -1,7 +1,7 @@
 # Phase 02 — agent-merge: `create_agent` updates an agent without wiping it
 
 **Milestone:** M48 — Issue backlog
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-12
 **Depends on:** phase 01 (done)
 **Estimated diff:** about +550 / −80 lines (more than half of it tests)
@@ -236,3 +236,113 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-12 17:20 (started)
+
+Work has begun. Task breakdown:
+
+1. Read the files in Architecture references; record this task list. *(this entry)*
+2. `src/agents/edit.rs` + tests, `pub mod edit;` in `src/agents/mod.rs` — write
+   `merge_keeps_omitted_fields_and_comments` first (red), then the merge.
+3. Argument plumbing: `defs.rs` (schema) → `args.rs` (parse) →
+   `pending.rs` / `pending_wire.rs` (`ArtifactCall::CreateAgent` fields become
+   `Option`s) → `dispatch_artifacts.rs`. `cargo build` + layering test after.
+4. `create_agent` in the executor: refusal rules, merge path, approval panel
+   with real `existing_content`, atomic write of the candidate, result text,
+   `agent_write` event with `op`. Then its tests, then `CLAUDE.md`.
+5. Verification: gates, acceptance criteria 1–4, evidence into this log.
+
+### Update — 2026-12-12 (executor run ended: hard_fail)
+
+The executor (GLM-5.3-Flash, run `c1178b9f`) wrote the whole phase:
+`src/agents/edit.rs` + `edit_tests.rs`, the argument plumbing, the
+`create_agent` merge path, its tests and the `CLAUDE.md` row. All four
+gates were green on its tree, and all 14 named tests existed. It then
+spent 100 read-only turns hunting for other docs to update and was
+stopped at turn 315 by `NoProgressStall`, with no evidence written.
+
+### Update — 2026-12-12 (architect takeover: finish and review)
+
+Taken over in the main loop (assist 1 of 3). The tree was code-complete,
+so a re-dispatch would only have produced evidence. Review of the
+executor's diff found four things, fixed here:
+
+1. **`#[allow(clippy::large_enum_variant)]` on `ArtifactCall`.** This is
+   a lint-silencing shim (DoD). `create_agent`'s arguments are now
+   boxed in `ArtifactCall::CreateAgent(Box<CreateAgentCall>)`
+   (`src/ai/types/pending.rs`, re-exported from `ai::types`). The
+   pattern sites in `pending.rs`, `pending_summary.rs`,
+   `pending_wire.rs`, `args.rs`, `dispatch_artifacts.rs` and
+   `dispatch_tests.rs` follow. `pending_summary.rs` and
+   `src/ai/types/mod.rs` are outside the closed file list. Each is a
+   one-line consequence of the boxing.
+2. **A new agent dropped `tools_allow` / `tools_deny`** (`tools: None`),
+   and skipped the both-lists and `tools_allow = []` refusals. That
+   breaks Required behaviour 2 ("an `AgentConfig` that now includes the
+   three fields"). `src/agents/edit.rs` now has `check_tools` (shared by
+   merge and create) and `tools_policy`. A new test,
+   `create_agent_new_agent_keeps_its_tools_policy`, covers it. It went
+   red with `tools: None` restored, and green with the fix.
+3. **An existing file was only checked as TOML, not as an
+   `AgentConfig`, before the merge, and an unreadable file counted as
+   absent** (so a create would overwrite it). The existing text is now
+   parsed as an `AgentConfig` first, and the refusal names the file. Only
+   `NotFound` counts as absent; any other read error is refused.
+4. **`create_agent` grew to 191 lines.** The executor added a fn
+   allowlist entry for it, plus a test-lines entry for
+   `dispatch_tests.rs`, and that broke preservation criterion 3. The
+   function now splits at its real seam:
+   - `plan_agent_write` / `plan_new_agent` decide what to write, or
+     refuse with no prompt, and return an `AgentPlan`
+     (`Create { config, text }` / `Update { candidate, changed }`);
+   - `create_agent` asks and writes.
+
+   It is now 103 lines, and the create path builds its `AgentConfig`
+   once instead of twice. Boxing (1) also brought `dispatch_tests.rs`
+   back under its cap, so both allowlist entries are gone and
+   `tests/hygiene_allowlist.txt` is unchanged.
+
+Smaller fixes:
+- `write_candidate_atomically` propagates `sync_all`'s error.
+- The `skills` parameter now describes what the list does: the skills
+  a ghost running as this agent may activate. The old text said
+  "preloaded".
+
+**Evidence (reviewer re-run, each gate once, separately):**
+
+- `cargo fmt --all -- --check`: exit 0.
+- `cargo build`: `Finished`.
+- `cargo clippy --all-targets --all-features -- -D warnings`: `Finished`,
+  no warnings.
+- `cargo test`: lib `test result: ok. 4208 passed; 0 failed; 10 ignored`,
+  and every integration suite `ok` (hygiene 16, layering 13, doc_truth 29).
+- Criterion 1: the named-test loop prints nothing.
+- Criterion 2: with the merge mutated to write `read_namespaces = []`,
+  `skills = []` and no `[tools]`:
+  - `merge_keeps_omitted_fields_and_comments`:
+    `test result: FAILED. 0 passed; 1 failed` (panicked at
+    `src/agents/edit_tests.rs:43`);
+  - `create_agent_update_keeps_unexposed_fields`:
+    `test result: FAILED. 0 passed; 1 failed`.
+
+  With the merge restored, both are `test result: ok. 1 passed`.
+- Criterion 3: `git diff --stat f99c04dd -- Cargo.toml Cargo.lock tests/`
+  prints nothing.
+- Criterion 4: `find ~/.daemoneye/agents -newer <marker>` after
+  `cargo test` prints nothing.
+
+### Review verdict — 2026-12-12
+
+- **Verdict:** escalated
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (315 turns, hard_fail `NoProgressStall`),
+  finished by Claude Code (direct)
+- **Scope deviations:** `src/ai/types/pending_summary.rs` and
+  `src/ai/types/mod.rs` were touched for the boxing (one line each).
+- **Calibration:** the stall came after the code was complete. The
+  executor went looking for docs the spec never asked for (README,
+  `architecture.md`, `sre.toml`, NEXT-HISTORY). Later phases should
+  close the docs list explicitly ("no doc other than the named
+  `CLAUDE.md` row"). It also reached for `#[allow]` and allowlist
+  entries rather than a seam. Specs that touch `ArtifactCall` should
+  name `large_enum_variant` and say: box, don't allow.
