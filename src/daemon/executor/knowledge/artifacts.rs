@@ -60,6 +60,20 @@ where
         match scripts::write_script(script_name, &stamped) {
             Ok(()) => {
                 track_artifact(artifact_ctx, "script", script_name);
+                let run_with_sudo = crate::header::parse_comment_header(&stamped)
+                    .0
+                    .extras
+                    .get("run_with_sudo")
+                    .map(|v| v == "true")
+                    .unwrap_or(false);
+                log_event(
+                    "script_write",
+                    serde_json::json!({
+                        "session": artifact_ctx.session_id.unwrap_or("-"),
+                        "script": script_name,
+                        "run_with_sudo": run_with_sudo,
+                    }),
+                );
                 let copy = scripts::root_script_path(script_name);
                 let drift = scripts::copy_drift(&copy, &scripts::scripts_dir().join(script_name));
                 let note = sudo_copy_note(script_name, drift).unwrap_or_default();
@@ -441,6 +455,161 @@ mod tests {
             crate::scripts::read_script("x.sh").is_err(),
             "no script file is written for a mismatched-id reply"
         );
+    }
+
+    #[tokio::test]
+    async fn write_script_logs_script_write() {
+        let (_home, _dir) = crate::test_home();
+        let store: &'static crate::daemon::session::SessionStore =
+            Box::leak(Box::new(crate::daemon::session::SessionStore::new()));
+        let ns: &[&str] = &["global"];
+        let ctx = ArtifactCtx {
+            session_id: None,
+            sessions: store,
+            saved_name: None,
+            turn_count: 0,
+            is_ghost: false,
+            namespaces: ns,
+        };
+        let reply = serde_json::to_string(&Request::ScriptWriteResponse {
+            id: "c1".to_string(),
+            approved: true,
+        })
+        .expect("reply serialises");
+        let mut reader =
+            tokio::io::BufReader::new(std::io::Cursor::new(format!("{reply}\n").into_bytes()));
+        let mut out = Vec::new();
+        let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
+        let outcome = write_script("c1", "ev.sh", "echo hi", &ctx, &mut client)
+            .await
+            .expect("approved write returns Ok");
+        let ToolCallOutcome::Result(msg) = outcome else {
+            panic!("expected Result, got {outcome:?}");
+        };
+        assert!(msg.contains("written successfully"), "result text: {msg}");
+
+        let mut records: Vec<serde_json::Value> = Vec::new();
+        crate::events::for_each_event_between(None, None, &mut |v| {
+            if v.get("event").and_then(|e| e.as_str()) == Some("script_write") {
+                records.push(v.clone());
+            }
+        });
+        assert_eq!(records.len(), 1, "exactly one script_write record");
+        assert_eq!(
+            records[0].get("script").and_then(|s| s.as_str()),
+            Some("ev.sh"),
+            "the record names the script"
+        );
+        assert_eq!(
+            records[0].get("run_with_sudo").and_then(|b| b.as_bool()),
+            Some(false),
+            "a plain script records run_with_sudo false"
+        );
+        assert_eq!(
+            records[0].get("session").and_then(|s| s.as_str()),
+            Some("-"),
+            "no session id records '-'"
+        );
+    }
+
+    #[tokio::test]
+    async fn write_script_logs_run_with_sudo() {
+        let (_home, _dir) = crate::test_home();
+        let store: &'static crate::daemon::session::SessionStore =
+            Box::leak(Box::new(crate::daemon::session::SessionStore::new()));
+        let ns: &[&str] = &["global"];
+        let ctx = ArtifactCtx {
+            session_id: Some("sess-9"),
+            sessions: store,
+            saved_name: None,
+            turn_count: 0,
+            is_ghost: false,
+            namespaces: ns,
+        };
+        let content = "#!/usr/bin/env bash\n\
+                       # --- daemoneye ---\n\
+                       # run_with_sudo: true\n\
+                       # --- /daemoneye ---\n\
+                       echo hi\n";
+        let reply = serde_json::to_string(&Request::ScriptWriteResponse {
+            id: "c1".to_string(),
+            approved: true,
+        })
+        .expect("reply serialises");
+        let mut reader =
+            tokio::io::BufReader::new(std::io::Cursor::new(format!("{reply}\n").into_bytes()));
+        let mut out = Vec::new();
+        let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
+        let outcome = write_script("c1", "sudo.sh", content, &ctx, &mut client)
+            .await
+            .expect("approved write returns Ok");
+        let ToolCallOutcome::Result(msg) = outcome else {
+            panic!("expected Result, got {outcome:?}");
+        };
+        assert!(msg.contains("written successfully"), "result text: {msg}");
+
+        let mut records: Vec<serde_json::Value> = Vec::new();
+        crate::events::for_each_event_between(None, None, &mut |v| {
+            if v.get("event").and_then(|e| e.as_str()) == Some("script_write") {
+                records.push(v.clone());
+            }
+        });
+        assert_eq!(records.len(), 1, "exactly one script_write record");
+        assert_eq!(
+            records[0].get("script").and_then(|s| s.as_str()),
+            Some("sudo.sh"),
+            "the record names the script"
+        );
+        assert_eq!(
+            records[0].get("run_with_sudo").and_then(|b| b.as_bool()),
+            Some(true),
+            "a header with run_with_sudo: true records true"
+        );
+        assert_eq!(
+            records[0].get("session").and_then(|s| s.as_str()),
+            Some("sess-9"),
+            "the record carries the session id"
+        );
+    }
+
+    #[tokio::test]
+    async fn write_script_denied_logs_no_event() {
+        let (_home, _dir) = crate::test_home();
+        let store: &'static crate::daemon::session::SessionStore =
+            Box::leak(Box::new(crate::daemon::session::SessionStore::new()));
+        let ns: &[&str] = &["global"];
+        let ctx = ArtifactCtx {
+            session_id: None,
+            sessions: store,
+            saved_name: None,
+            turn_count: 0,
+            is_ghost: false,
+            namespaces: ns,
+        };
+        let reply = serde_json::to_string(&Request::ScriptWriteResponse {
+            id: "c1".to_string(),
+            approved: false,
+        })
+        .expect("reply serialises");
+        let mut reader =
+            tokio::io::BufReader::new(std::io::Cursor::new(format!("{reply}\n").into_bytes()));
+        let mut out = Vec::new();
+        let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
+        let outcome = write_script("c1", "denied.sh", "echo hi", &ctx, &mut client)
+            .await
+            .expect("denied write returns Ok");
+        let ToolCallOutcome::Result(msg) = outcome else {
+            panic!("expected Result, got {outcome:?}");
+        };
+        assert!(msg.contains("denied"), "denial text: {msg}");
+
+        let mut found = 0;
+        crate::events::for_each_event_between(None, None, &mut |v| {
+            if v.get("event").and_then(|e| e.as_str()) == Some("script_write") {
+                found += 1;
+            }
+        });
+        assert_eq!(found, 0, "a denied write logs no script_write record");
     }
 
     #[test]

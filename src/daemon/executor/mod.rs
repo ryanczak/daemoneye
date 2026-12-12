@@ -28,6 +28,8 @@ pub(crate) mod host_gate;
 // their `use super::*` globs for the dispatch arms.
 pub(crate) use host_gate::{ghost_host_refusal, refuse_ghost_host, resolve_host};
 pub(crate) mod knowledge;
+#[cfg(test)]
+mod mutation_events_tests;
 mod route;
 pub mod sbx;
 pub mod sbx_cloud_ledger;

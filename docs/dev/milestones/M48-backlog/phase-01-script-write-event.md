@@ -1,7 +1,7 @@
 # Phase 01 — script-write-event: every artifact mutation leaves an event
 
 **Milestone:** M48 — Issue backlog
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-12
 **Depends on:** none
 **Estimated diff:** about +200 / −0 lines (most of it tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-12 — drafted (todo).
+- 2026-12-12 — started (in-progress).
 
 ## Goal
 
@@ -189,3 +190,108 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-12 08:20 (started)
+
+**Status:** in-progress. Phase 01 begun from `3ac70cb8`.
+
+**Task list (Spec 1, break-down):**
+
+1. Read `artifacts.rs`, `agents.rs`, `header.rs`, `events.rs`,
+   `defs.rs`/`schema.rs`; confirm the `Category::Write` tool set from
+   `TOOLS` (23 tools, matching the drafting table).
+2. Red test `write_script_logs_script_write` through the approving
+   `StreamClient` harness; paste the red line; then add the
+   `script_write` event to `write_script`'s success branch
+   (`session` / `script` / `run_with_sudo` parsed from the stamped
+   content via `parse_comment_header`).
+3. Remaining `write_script` tests: `write_script_logs_run_with_sudo`,
+   `write_script_denied_logs_no_event`.
+4. `agent_write` in `create_agent`'s save-success branch; tests
+   `create_agent_logs_agent_write`, `create_agent_denied_logs_no_event`.
+5. Table test `src/daemon/executor/mutation_events_tests.rs` +
+   `#[cfg(test)] mod mutation_events_tests;` in `executor/mod.rs`.
+6. Mutation check (criterion 2), four gates, preservation checks
+   (criteria 3–4), evidence, commit.
+
+### Update — 2026-12-12 08:20 (end-to-end verification)
+
+**Red line (edit-order step 1):**
+
+```
+test daemon::executor::knowledge::artifacts::tests::write_script_logs_script_write ... FAILED
+---- ... stdout ----
+assertion `left == right` failed: exactly one script_write record
+  left: 0
+ right: 1
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4192 filtered out
+```
+
+**Mutation check (criterion 2)** — with the new
+`log_event("script_write", …)` call removed:
+
+```
+test daemon::executor::knowledge::artifacts::tests::write_script_logs_run_with_sudo ... FAILED
+test daemon::executor::knowledge::artifacts::tests::write_script_logs_script_write ... FAILED
+assertion `left == right` failed: exactly one script_write record
+  left: 0
+ right: 1
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 4197 filtered out
+```
+
+Restored; both green:
+
+```
+test daemon::executor::knowledge::artifacts::tests::write_script_logs_run_with_sudo ... ok
+test daemon::executor::knowledge::artifacts::tests::write_script_logs_script_write ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 4197 filtered out
+```
+
+**Criterion 1 green:**
+
+```
+test result: ok. 4189 passed; 0 failed; 10 ignored; 0 measured  (cargo test --lib)
+missing-tool loop printed nothing:
+  for t in write_script_logs_script_write … every_write_tool_names_its_event; do
+    grep -rqE "fn $t\b" src || echo "missing: $t"; done   → (no output)
+```
+
+**Criterion 3 green:**
+
+```
+$ git diff --stat 3ac70cb8 -- Cargo.toml Cargo.lock tests/   → (no output)
+cargo test --test hygiene --test layering --test doc_truth
+test result: ok. 16 passed; 0 failed   (hygiene)
+test result: ok. 14 passed; 0 failed   (layering)
+test result: ok. 13 passed; 0 failed   (doc_truth)
+```
+
+**Criterion 4 green (real-HOME check):**
+
+```
+$ touch /tmp/de-m48-01-marker; cargo test; find ~/.daemoneye -newer /tmp/de-m48-01-marker
+→ no output (0 files newer; the first run coincided with the live daemon
+  pid 60201 writing, so the check was repeated with a fresh marker taken
+  immediately before the run: still 0)
+```
+
+**Notes for review:**
+
+- `every_write_tool_names_its_event` confirmed every row of the
+  drafting table against its arm; no differences found. `TOOLS` holds
+  exactly 23 `Category::Write` tools, all tabled; `restart_daemon` is
+  the only exemption.
+- `run_with_sudo` is parsed from the *stamped* content (what actually
+  reaches disk), matching `scripts::write_script`'s write.
+- The hygiene `production_files_fit_the_cap` gate initially failed:
+  `executor/mod.rs` sat at exactly 800 production lines, so the
+  test-only `mod` line plus a separator blank pushed it to 801. Fixed
+  by dropping the separator blank (the `#[cfg(test)]` and `mod` lines
+  count as test lines); no allowlist change.
+- The acceptance-criteria test loop, criterion 4 and the table test
+  all ran against the real files; grep confirms the pinned literals
+  (`script_write` ×8 in `artifacts.rs`, `agent_write` ×7 in
+  `agents.rs`).
+- Out of scope, untouched: `create_agent`'s write semantics (phase 02),
+  notices on the bus, the live event-log check (phase 12).
+

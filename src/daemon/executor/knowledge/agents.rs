@@ -109,6 +109,13 @@ where
         match crate::agents::save_agent(&config) {
             Ok(()) => {
                 track_artifact(artifact_ctx, "agent", name);
+                log_event(
+                    "agent_write",
+                    serde_json::json!({
+                        "session": artifact_ctx.session_id.unwrap_or("-"),
+                        "agent": name,
+                    }),
+                );
                 Ok(ToolCallOutcome::Result(format!(
                     "Agent '{}' created at ~/.daemoneye/agents/{}/config.toml",
                     name, name
@@ -312,6 +319,7 @@ pub async fn await_agent_result(
 mod tests {
     use super::super::testutil::{TmpHome, with_home};
     use super::*;
+    use crate::ipc::Request;
 
     #[test]
     fn read_agent_missing_reports_error() {
@@ -447,5 +455,126 @@ mod tests {
                 }
             }
         });
+    }
+
+    async fn approved_create_agent(name: &str, session_id: Option<&str>) -> ToolCallOutcome {
+        let store: &'static crate::daemon::session::SessionStore =
+            Box::leak(Box::new(crate::daemon::session::SessionStore::new()));
+        let ns: &[&str] = &["global"];
+        let ctx = ArtifactCtx {
+            session_id,
+            sessions: store,
+            saved_name: None,
+            turn_count: 0,
+            is_ghost: false,
+            namespaces: ns,
+        };
+        let args = CreateAgentArgs {
+            id: "c1",
+            name,
+            description: "test agent",
+            prompt: "do things",
+            model: None,
+            sandbox: None,
+            memory_namespace: "global",
+            max_turns: None,
+            auto_approve_read_only: false,
+            auto_approve_scripts: &[],
+        };
+        let reply = serde_json::to_string(&Request::ScriptWriteResponse {
+            id: "c1".to_string(),
+            approved: true,
+        })
+        .expect("reply serialises");
+        let mut reader =
+            tokio::io::BufReader::new(std::io::Cursor::new(format!("{reply}\n").into_bytes()));
+        let mut out = Vec::new();
+        let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
+        create_agent(args, &ctx, &mut client)
+            .await
+            .expect("approved create returns Ok")
+    }
+
+    fn count_agent_write_events() -> usize {
+        let mut found = 0;
+        crate::events::for_each_event_between(None, None, &mut |v| {
+            if v.get("event").and_then(|e| e.as_str()) == Some("agent_write") {
+                found += 1;
+            }
+        });
+        found
+    }
+
+    #[tokio::test]
+    async fn create_agent_logs_agent_write() {
+        let (_home, _dir) = crate::test_home();
+        let out = approved_create_agent("logged-agent", Some("sess-7")).await;
+        let ToolCallOutcome::Result(msg) = out else {
+            panic!("expected Result outcome");
+        };
+        assert!(msg.contains("created at"), "success text: {msg}");
+
+        let mut records: Vec<serde_json::Value> = Vec::new();
+        crate::events::for_each_event_between(None, None, &mut |v| {
+            if v.get("event").and_then(|e| e.as_str()) == Some("agent_write") {
+                records.push(v.clone());
+            }
+        });
+        assert_eq!(records.len(), 1, "exactly one agent_write record");
+        assert_eq!(
+            records[0].get("agent").and_then(|a| a.as_str()),
+            Some("logged-agent"),
+            "the record names the agent"
+        );
+        assert_eq!(
+            records[0].get("session").and_then(|s| s.as_str()),
+            Some("sess-7"),
+            "the record carries the session id"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_agent_denied_logs_no_event() {
+        let (_home, _dir) = crate::test_home();
+        let store: &'static crate::daemon::session::SessionStore =
+            Box::leak(Box::new(crate::daemon::session::SessionStore::new()));
+        let ns: &[&str] = &["global"];
+        let ctx = ArtifactCtx {
+            session_id: None,
+            sessions: store,
+            saved_name: None,
+            turn_count: 0,
+            is_ghost: false,
+            namespaces: ns,
+        };
+        let args = CreateAgentArgs {
+            id: "c1",
+            name: "denied-agent",
+            description: "test agent",
+            prompt: "do things",
+            model: None,
+            sandbox: None,
+            memory_namespace: "global",
+            max_turns: None,
+            auto_approve_read_only: false,
+            auto_approve_scripts: &[],
+        };
+        let reply = serde_json::to_string(&Request::ScriptWriteResponse {
+            id: "c1".to_string(),
+            approved: false,
+        })
+        .expect("reply serialises");
+        let mut reader =
+            tokio::io::BufReader::new(std::io::Cursor::new(format!("{reply}\n").into_bytes()));
+        let mut out = Vec::new();
+        let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
+        let out = create_agent(args, &ctx, &mut client)
+            .await
+            .expect("denied create returns Ok");
+        let ToolCallOutcome::Result(msg) = out else {
+            panic!("expected Result outcome");
+        };
+        assert!(msg.contains("denied"), "denial text: {msg}");
+        assert_eq!(count_agent_write_events(), 0, "a denied save logs no event");
     }
 }
