@@ -1,5 +1,7 @@
-**Active milestone:** none. DaemonEye as an MCP server is next (not yet
-scoped); the PE starts it.
+**Active milestone:** M48 Issue backlog
+([`README.md`](milestones/M48-backlog/README.md)), scoped 2026-12-12,
+release 2.20.0. M49 Sandbox fitting follows it, then DaemonEye as an
+MCP server.
 M47 Knowledge: Agent Skills
 ([`README.md`](milestones/M47-knowledge/README.md)) closed 2026-12-10 as
 `2.19.0`, not yet pushed.
@@ -14,8 +16,8 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none. The M47 retrospective is in the milestone
-README; the PE signed off on the WORKFLOW.md leak-check fold.
+**Active phase:** M48 phase 01 script-write-event — not yet drafted
+(`/rexymcp:architect next`).
 
 M47 history:
 - 13 skills-live-close — done 2026-12-10 (architect takeover; the PE

@@ -811,4 +811,7 @@ retrospective.
 M34 (function caps) was withdrawn by the PE on 2026-10-31.
 
 **Next:**
+- **M48 Issue backlog** (2.20.0) is active: the open GitHub issues.
+- **M49 Sandbox fitting**: the agent fits an sbx profile and kit to a
+  scheduled job or runbook, verified by a trial run (M48 README, Notes).
 - **DaemonEye as an MCP server** is a later milestone (M44 decision 2).
