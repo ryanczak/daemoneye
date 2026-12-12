@@ -212,3 +212,74 @@ Work has begun. Task breakdown:
    the 800-line cap and split into `doctor_daemon.rs` if needed.
 6. Verification: mutation check, preservation commands, fmt/build/
    clippy/test, paste evidence.
+
+### Update — 2026-12-12 19:35 (evidence)
+
+**Red line (edit-order step 1, the pure check broken to `false`):**
+
+```
+test process::replaced_exe_tests::exe_path_with_deleted_suffix_is_replaced ... FAILED
+assertion failed: exe_path_is_replaced(Path::new("/usr/bin/daemoneye (deleted)"))
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 4218 filtered out; finished in 0.00s
+```
+
+**Mutation check (criterion 2):** with `shell_host_program` reverted to
+`current_exe()` only:
+
+```
+test shell::launch::tests::shell_host_program_is_the_running_inode ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4228 filtered out; finished in 0.00s
+```
+
+Restored:
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4228 filtered out; finished in 0.00s
+```
+
+**Criterion 1** — the named-test loop prints nothing (all seven `fn`s
+present); the targeted runs:
+
+```
+cargo test --lib process::replaced_exe_tests → test result: ok. 3 passed
+cargo test --lib strip_deleted               → test result: ok. 1 passed
+cargo test --lib shell_host_                 → test result: ok. 3 passed
+cargo test --lib doctor_daemon               → test result: ok. 5 passed
+cargo test --lib status_report_without_exe_replaced → test result: ok. 1 passed
+cargo test --lib                             → test result: ok. 4219 passed; 0 failed; 10 ignored
+```
+
+**Criterion 3 (preservation):**
+
+- `git diff --stat 2c682a33 -- Cargo.toml Cargo.lock tests/ src/daemon/restart.rs`
+  prints nothing (empty diff, exit 0).
+- `cargo test --test hygiene --test layering --test doc_truth`:
+  `ok. 14 passed` / `ok. 16 passed` / `ok. 13 passed`.
+- `grep -c "PROTOCOL_VERSION: u32 = " src/ipc.rs` → `1`, value still `1`
+  (`pub const PROTOCOL_VERSION: u32 = 1;`).
+
+**Gates:** `cargo fmt --all` clean; `cargo build` zero new warnings;
+`cargo clippy --all-targets --all-features -- -D warnings` clean;
+`cargo test` full run: zero FAILED lines.
+
+**Notes for review:**
+
+- **`strip_deleted_suffix` moved.** `shell` cannot import `daemon` (the
+  layering gate), so the suffix helper now lives in `src/process.rs`
+  (L0) and `src/shell/launch.rs` calls it there. `restart.rs` still has
+  its own `strip_deleted_suffix` untouched — the phase pinned it, so the
+  duplicate remains rather than widening the closed file list;
+  `successor_exe` behaviour is unchanged (the restart still picks the
+  new binary). A later phase may collapse the duplicate.
+- **`doctor_daemon.rs` created.** `doctor.rs` was at ~781 production
+  lines before this phase; moving the daemon row (check + the
+  `daemon_status` socket fetch) out left it at 779 and needed no
+  allowlist entry.
+- **`doctor` status fetch.** `gather` now asks the daemon for its
+  `Status` report once (`daemon_status()` in `doctor_daemon.rs`, the
+  same round-trip `answering_pid` does); `daemon_exe_replaced` is
+  `false` whenever nothing answers, so the not-running / not-answering
+  rows are unchanged and never FAIL.
+- The live replaced-binary run (install a new binary under a running
+  daemon, then start a shell and a scheduled job) is phase 12's check,
+  per the test plan.
