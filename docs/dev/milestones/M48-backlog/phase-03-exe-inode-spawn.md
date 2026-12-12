@@ -1,7 +1,7 @@
 # Phase 03 — exe-inode-spawn: shell hosts run the daemon's own binary
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-12
 **Depends on:** phase 02 (done)
 **Estimated diff:** about +180 / −10 lines (half of it tests)
@@ -283,3 +283,134 @@ cargo test --lib                             → test result: ok. 4219 passed; 0
 - The live replaced-binary run (install a new binary under a running
   daemon, then start a shell and a scheduled job) is phase 12's check,
   per the test plan.
+
+### Update — 2026-12-12 19:39 (complete, server-authored)
+
+**Summary:** Phase 03 (exe-inode-spawn) is implemented and committed (`3e70bd9d` code, `4bcbbd84` evidence). Shell hosts now spawn from `/proc/self/exe` — the daemon's running inode, which survives a binary upgrade that unlinks the path — with `arg0` set to the daemon path with the kernel's `" (deleted)"` marker stripped so `ps` still reads `…/daemoneye shell-host --id …`. The replaced-binary check (`exe_path_is_replaced`, `strip_deleted_suffix`) lives in `src/process.rs` (L0); the first spawn that finds the binary replaced logs one `warn!` per daemon process naming the exe and the `daemoneye restart` remedy. `DaemonStatusReport` gained `exe_replaced: bool` with `#[serde(default)]` (no protocol bump — `PROTOCOL_VERSION` still `1`), and doctor's daemon row warns "running a replaced binary" with the restart fix via a new `src/cli/doctor_daemon.rs`, which kept `doctor.rs` at 779 production lines, under the 800 cap.
+
+**Notes for review**
+
+- **One deviation to flag:** `strip_deleted_suffix` now lives in `src/process.rs` because the layering gate forbids `shell → daemon` imports. The phase pinned `restart.rs` as read-only, so it keeps its own identical copy — `successor_exe`'s behavior (restart picks the *new* binary) is unchanged, verified by `git diff --stat 2c682a33 -- src/daemon/restart.rs` printing nothing. The duplicate is noted for a later phase to collapse.
+- The layering gate initially failed on my first approach (the `shell → daemon` edge); it passes since the helper moved to L0.
+- Mutation check: reverting the seam to `current_exe()` fails `shell_host_program_is_the_running_inode`; restored, it passes. All four gates pass; full `cargo test` has zero failures; the named-test loop from criterion 1 prints nothing. The live replaced-binary run remains phase 12's check per the test plan. Phase status left at `in-progress` for the server's completion bookkeeping.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.15s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+.. ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.25s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-347930ae2dec15d4)
+kill: (443880): No such process
+kill: (-444558): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-469a35b959ee11ce)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-47afa0c75851a92d)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-537425107c4affd8)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-4aad92c6a153f9c1)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-b55d94ab253ee89a)
+     Running tests/integration.rs (target/debug/deps/integration-dabbfde6b1287bf1)
+     Running tests/isolation.rs (target/debug/deps/isolation-4d2097aeb9cb45bf)
+     Running tests/layering.rs (target/debug/deps/layering-eaaaf92d8cf8b254)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-fd1bbc2e604701e9)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-7b96aec5980a4c82)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d93c028ac0e77eff)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-0c044ea363227023)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1a3bd84d006814e6)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-6a806e059bd8323b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M48-backlog/README.md` — +1 -1
+- `docs/dev/milestones/M48-backlog/phase-03-exe-inode-spawn.md` — +92 -1
+- `src/cli/doctor.rs` — +17 -18
+- `src/cli/doctor_daemon.rs` — +118 -0
+- `src/daemon/server/handlers.rs` — +1 -0
+- `src/ipc_tests.rs` — +28 -0
+- `src/ipc_types.rs` — +5 -0
+- `src/process.rs` — +73 -0
+- `src/shell/launch.rs` — +76 -3
+
+**Commit:** 4bcbbd8498bf5995f65379262ac6365dd4a20fca
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
