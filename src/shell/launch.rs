@@ -334,13 +334,12 @@ mod tests {
             "argv[0] must carry the daemon path without the kernel's deleted \
              suffix: {text}"
         );
-        let test_name = std::env::current_exe()
-            .map(|p| {
-                p.file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            })
-            .unwrap_or_default();
+        let exe = std::env::current_exe().expect("the test binary has an exe path");
+        let test_name = exe
+            .file_name()
+            .expect("the exe path has a file name")
+            .to_string_lossy()
+            .to_string();
         assert!(
             text.ends_with(&test_name),
             "argv[0] must end in the exe's file name ({test_name}): {text}"

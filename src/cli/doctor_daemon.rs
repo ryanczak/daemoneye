@@ -4,20 +4,36 @@
 
 use super::{Check, DoctorInputs};
 
-/// The daemon's `Status` reply, or `None` when nothing answers like a
-/// DaemonEye daemon. The same socket round-trip `answering_pid` does in the
-/// restart command.
+/// How long `doctor` waits for the daemon's `Status` reply — the bound
+/// `daemon_liveness` gives its `Ping`. `doctor` is what you run when the
+/// daemon is in trouble, so it never waits on a socket without one.
+const STATUS_BOUND: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The daemon's `Status` reply, or `None` when it cannot be read: nothing
+/// listening, an answer that is not a status, or no answer within
+/// [`STATUS_BOUND`].
 pub(super) async fn daemon_status() -> Option<crate::ipc::DaemonStatusReport> {
-    let stream = crate::cli::commands::ipc_client::connect().await.ok()?;
-    let (rx, mut tx) = stream.into_split();
-    let mut rx = tokio::io::BufReader::new(rx);
-    crate::cli::commands::ipc_client::send_request(&mut tx, crate::ipc::Request::Status)
-        .await
-        .ok()?;
-    match crate::cli::commands::ipc_client::recv(&mut rx).await {
-        Ok(crate::ipc::Response::DaemonStatus(report)) => Some(report),
-        _ => None,
-    }
+    status_at(&crate::config::default_socket_path(), STATUS_BOUND).await
+}
+
+/// [`daemon_status`] against `socket`, giving up after `bound`.
+async fn status_at(
+    socket: &std::path::Path,
+    bound: std::time::Duration,
+) -> Option<crate::ipc::DaemonStatusReport> {
+    let ask = async {
+        let stream = tokio::net::UnixStream::connect(socket).await.ok()?;
+        let (rx, mut tx) = stream.into_split();
+        let mut rx = tokio::io::BufReader::new(rx);
+        crate::cli::commands::ipc_client::send_request(&mut tx, crate::ipc::Request::Status)
+            .await
+            .ok()?;
+        match crate::cli::commands::ipc_client::recv(&mut rx).await {
+            Ok(crate::ipc::Response::DaemonStatus(report)) => Some(report),
+            _ => None,
+        }
+    };
+    tokio::time::timeout(bound, ask).await.ok().flatten()
 }
 
 /// The doctor `daemon` row. A running daemon on a replaced binary warns with
@@ -46,7 +62,38 @@ pub(super) fn daemon_check(inputs: &DoctorInputs) -> Check {
 mod tests {
     use super::super::tests::inputs_base;
     use super::super::{DoctorInputs, Level, exit_code};
-    use super::daemon_check;
+    use super::{daemon_check, status_at};
+    use std::time::{Duration, Instant};
+
+    #[tokio::test]
+    async fn doctor_daemon_status_gives_up_on_a_silent_socket() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let socket = dir.path().join("silent.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).expect("bind the test socket");
+        // Accept and hold the connection, never answering.
+        let holder = tokio::spawn(async move {
+            let held = listener.accept().await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            drop(held);
+        });
+        let started = Instant::now();
+        let status = tokio::time::timeout(
+            Duration::from_secs(10),
+            status_at(&socket, Duration::from_millis(300)),
+        )
+        .await
+        .expect("the status fetch must give up within its bound, not hang");
+        assert!(
+            status.is_none(),
+            "a silent socket is a status that cannot be read"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "gave up after {:?}",
+            started.elapsed()
+        );
+        holder.abort();
+    }
 
     #[test]
     fn doctor_daemon_running_on_its_own_binary_is_ok() {

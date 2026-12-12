@@ -616,10 +616,8 @@ pub async fn gather() -> DoctorInputs {
             daemon,
             crate::daemon::DaemonLiveness::Unresponsive | crate::daemon::DaemonLiveness::Confused
         ),
-        daemon_exe_replaced: daemon_status()
-            .await
-            .map(|report| report.exe_replaced)
-            .unwrap_or(false),
+        daemon_exe_replaced: daemon == crate::daemon::DaemonLiveness::Running
+            && daemon_status().await.is_some_and(|r| r.exe_replaced),
         sandbox_enabled: sandbox_cfg.enabled,
         sandbox_preflight_ok: None,
         sandbox_unavailable: None,

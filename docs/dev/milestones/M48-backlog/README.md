@@ -29,8 +29,10 @@ on the daemoneye github issue backlog". Every issue was checked against
    `/proc/self/exe`, which still executes the daemon's own (possibly
    deleted) inode, so a shell host always matches its daemon's wire
    version. Probed on pinky 2026-12-12: exec of `/proc/self/exe` after
-   the file is unlinked succeeds. A start and `doctor` WARN says when
-   the daemon runs a replaced binary ("restart to pick up the new one").
+   the file is unlinked succeeds. The daemon logs a WARN once, the
+   first time a shell-host spawn finds its binary replaced, and `doctor`
+   warns too ("restart to pick up the new one"); PE-confirmed
+   2026-12-12 (a replaced binary cannot exist at daemon start).
    `RefusedBeforeWrite` is split into its three causes (busy, cap,
    spawn failure), which keep the shared "nothing was written" wording.
    A scheduled job that never started gets its own failure class
@@ -141,7 +143,7 @@ on the daemoneye github issue backlog". Every issue was checked against
 |----|-------|--------|
 | 01 | script-write-event ([phase-01-script-write-event.md](phase-01-script-write-event.md)) — #23 (and `create_agent`'s missing `agent_write`): `script_write` event, the artifact-mutation event table test | done |
 | 02 | agent-merge ([phase-02-agent-merge.md](phase-02-agent-merge.md)) — #24: `create_agent` merge semantics, the three fields exposed, `toml_edit` write keeping comments | done |
-| 03 | exe-inode-spawn ([phase-03-exe-inode-spawn.md](phase-03-exe-inode-spawn.md)) — #22: shell hosts spawned from `/proc/self/exe`; the replaced-binary start log and `doctor` WARN | in-progress (bug-03-1) |
+| 03 | exe-inode-spawn ([phase-03-exe-inode-spawn.md](phase-03-exe-inode-spawn.md)) — #22: shell hosts spawned from `/proc/self/exe`; the replaced-binary start log and `doctor` WARN | done |
 | 04 | spawn-failure-class — #22: `RefusedBeforeWrite` split into busy / cap / spawn failure; `not_started` failure class (`Warning`), the error chain in the notice | todo |
 | 05 | job-sandbox-field — #25: `ScheduledJob.sandbox` (`inherit` / `host` / profile), the run routing, `schedule_command` argument and panel line, old stores load as `inherit` | todo |
 | 06 | update-schedule — #25: the `update_schedule` tool, `daemoneye schedule set --sandbox`, the start / reload / `doctor` no-network job warning | todo |

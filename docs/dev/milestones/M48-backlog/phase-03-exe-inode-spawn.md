@@ -1,7 +1,7 @@
 # Phase 03 — exe-inode-spawn: shell hosts run the daemon's own binary
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress (bounced — see [bug-03-1](bugs/bug-03-1.md))
+**Status:** done
 **Drafted:** 2026-12-12
 **Depends on:** phase 02 (done)
 **Estimated diff:** about +180 / −10 lines (half of it tests)
@@ -11,6 +11,7 @@
 
 - 2026-12-12 — drafted (todo).
 - 2026-12-12 — review → in-progress: bounced on [bug-03-1](bugs/bug-03-1.md) (`doctor` hangs on a daemon that does not answer).
+- 2026-12-12 — in-progress → done: bug-03-1 fixed by architect takeover.
 
 ## Goal
 
@@ -438,3 +439,56 @@ kill: (-444558): No such process
 **Commit:** 4bcbbd8498bf5995f65379262ac6365dd4a20fca
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-12 (architect takeover: bug-03-1)
+
+Taken over in the main loop (assist 1 of 3). The fix touched two files:
+- `src/cli/doctor_daemon.rs`: the status fetch is `status_at(socket,
+  bound)`, which connects directly and wraps the whole exchange in
+  `tokio::time::timeout`. `daemon_status()` passes the default socket and
+  `STATUS_BOUND` (2 s, the bound `daemon_liveness` gives its `Ping`).
+  A silent socket is now a status that cannot be read.
+- `src/cli/doctor.rs`: `gather` asks only when the liveness probe said
+  `Running`:
+  `daemon_exe_replaced: daemon == Running && daemon_status().await.is_some_and(|r| r.exe_replaced)`.
+  It is at 778 production lines.
+
+New test: `doctor_daemon_status_gives_up_on_a_silent_socket`. It owns a
+listener that accepts and never answers, and wraps the call in its own
+10 s timeout, so it fails rather than hangs. The bug doc's nit is fixed
+too: `shell_host_arg0_is_the_daemon_path` now `expect`s the exe's file
+name instead of defaulting it to `""`.
+
+**Evidence:**
+
+- Mutation (bound removed, the fetch awaited directly):
+  `test result: FAILED. 0 passed; 1 failed … finished in 10.00s`.
+  Restored: `test result: ok. 1 passed … finished in 0.30s`.
+- Bug-03-1 probe (a silent socket under a temp `HOME`): `exit=1`, then
+  `1`, with the row `WARN daemon: not answering` (fix `daemoneye daemon`).
+- Gates, each run once:
+  - `cargo fmt --all -- --check`: exit 0.
+  - clippy: `Finished`.
+  - `cargo test`: lib `test result: ok. 4220 passed; 0 failed; 10 ignored`,
+    every integration suite `ok`.
+- Criterion 1's loop prints nothing.
+- `git diff --stat 2c682a33 -- Cargo.toml Cargo.lock tests/ src/daemon/restart.rs`
+  prints nothing.
+
+### Review verdict — 2026-12-12
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-03-1, major: the status fetch was unbounded and
+  ungated, so `doctor` hung on a silent daemon). Fixed by architect
+  takeover.
+- **Executor:** GLM-5.3-Flash (180 turns, complete), bug fix by Claude Code
+  (direct)
+- **Scope deviations:** none. `strip_deleted_suffix` now exists in both
+  `src/process.rs` and `src/daemon/restart.rs`, because the layering rule
+  keeps `shell` from importing `daemon` and the phase pinned `restart.rs`.
+  A later cleanup may make `restart` call the `process` one.
+- **Calibration:** the spec named `answering_pid` as the pattern for the
+  status fetch, and that function has no read timeout. A spec that points
+  at an analogue for socket I/O in a diagnostic path must name the bound.
+  `doctor` is run when the daemon is in trouble.
+
