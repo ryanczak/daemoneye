@@ -16,11 +16,15 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M48 phase 02 agent-merge (below). Phase 01 script-write-event
+**Active phase:** M48 phase 03 exe-inode-spawn (below). Phase 01 script-write-event
 ([`phase-01-script-write-event.md`](milestones/M48-backlog/phase-01-script-write-event.md)),
 done 2026-12-12 (approved first try).
 Phase 02 agent-merge
 ([`phase-02-agent-merge.md`](milestones/M48-backlog/phase-02-agent-merge.md)),
+done 2026-12-12 (escalated: the executor stalled after the code was
+complete; architect takeover fixed four review findings).
+Phase 03 exe-inode-spawn
+([`phase-03-exe-inode-spawn.md`](milestones/M48-backlog/phase-03-exe-inode-spawn.md)),
 drafted 2026-12-12, todo.
 
 M47 history:
