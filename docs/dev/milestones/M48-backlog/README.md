@@ -139,7 +139,7 @@ on the daemoneye github issue backlog". Every issue was checked against
 
 | #  | Phase | Status |
 |----|-------|--------|
-| 01 | script-write-event ([phase-01-script-write-event.md](phase-01-script-write-event.md)) — #23 (and `create_agent`'s missing `agent_write`): `script_write` event, the artifact-mutation event table test | in-progress |
+| 01 | script-write-event ([phase-01-script-write-event.md](phase-01-script-write-event.md)) — #23 (and `create_agent`'s missing `agent_write`): `script_write` event, the artifact-mutation event table test | review      |
 | 02 | agent-merge — #24: `create_agent` merge semantics, the three fields exposed, `toml_edit` write keeping comments | todo |
 | 03 | exe-inode-spawn — #22: shell hosts spawned from `/proc/self/exe`; the replaced-binary start log and `doctor` WARN | todo |
 | 04 | spawn-failure-class — #22: `RefusedBeforeWrite` split into busy / cap / spawn failure; `not_started` failure class (`Warning`), the error chain in the notice | todo |
