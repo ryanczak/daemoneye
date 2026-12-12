@@ -1025,6 +1025,7 @@ fn daemon_status_fixture() -> Response {
         protocol: crate::ipc::PROTOCOL_VERSION,
         version: "0.1.0".to_string(),
         mcp: Vec::new(),
+        exe_replaced: false,
     })
 }
 
@@ -1791,6 +1792,33 @@ fn daemon_status_without_mcp_field_reads_empty() {
                 report.mcp.is_empty(),
                 "a missing mcp key reads as an empty list: {:?}",
                 report.mcp
+            );
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+}
+
+/// A `DaemonStatusReport` from a daemon older than the `exe_replaced` field
+/// still decodes: the `#[serde(default)]` reads it as `false`.
+#[test]
+fn status_report_without_exe_replaced_parses_as_false() {
+    let mut fixture = daemon_status_fixture();
+    let Response::DaemonStatus(ref mut report) = fixture else {
+        panic!("wrong variant");
+    };
+    report.exe_replaced = true;
+    let mut value = serde_json::to_value(&fixture).expect("the fixture serializes");
+    value["DaemonStatus"]
+        .as_object_mut()
+        .expect("an object")
+        .remove("exe_replaced");
+    let decoded: Response = serde_json::from_value(value).expect("an older frame decodes");
+    match decoded {
+        Response::DaemonStatus(report) => {
+            assert!(
+                !report.exe_replaced,
+                "a missing exe_replaced key reads as false: {:?}",
+                report.exe_replaced
             );
         }
         other => panic!("wrong variant: {other:?}"),

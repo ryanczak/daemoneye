@@ -11,18 +11,21 @@ use anyhow::Result;
 
 use crate::cli::palette::{self, ColorDepth};
 
+#[path = "doctor_config.rs"]
+mod doctor_config;
+#[path = "doctor_daemon.rs"]
+mod doctor_daemon;
+#[path = "doctor_diagnose.rs"]
+mod doctor_diagnose;
 #[path = "doctor_secrets.rs"]
 mod doctor_secrets;
 #[path = "doctor_skills.rs"]
 mod doctor_skills;
+use doctor_config::{binary_present, config_check};
+use doctor_daemon::{daemon_check, daemon_status};
+use doctor_diagnose::diagnose_check;
 use doctor_secrets::secrets_check;
 use doctor_skills::{SkillsForCheck, skills_check};
-#[path = "doctor_diagnose.rs"]
-mod doctor_diagnose;
-use doctor_diagnose::diagnose_check;
-#[path = "doctor_config.rs"]
-mod doctor_config;
-use doctor_config::{binary_present, config_check};
 
 /// How ready one check says the host is. `Warn` is reported, never counted
 /// against the exit code: doctor checks readiness, not uptime.
@@ -94,6 +97,8 @@ pub struct DoctorInputs {
     pub daemon_running: bool,
     /// The daemon answered the socket but not like a DaemonEye daemon.
     pub daemon_unresponsive: bool,
+    /// The daemon's status says its own binary was replaced on disk.
+    pub daemon_exe_replaced: bool,
     /// `[sandbox] enabled`.
     pub sandbox_enabled: bool,
     /// The sbx preflight's version line when it ran and passed; `None` when
@@ -169,6 +174,7 @@ impl Default for DoctorInputs {
             shell_executable: false,
             daemon_running: false,
             daemon_unresponsive: false,
+            daemon_exe_replaced: false,
             sandbox_enabled: false,
             sandbox_preflight_ok: None,
             sandbox_unavailable: None,
@@ -330,18 +336,6 @@ fn shell_check(inputs: &DoctorInputs) -> Check {
             Some("set SHELL to an existing shell".to_string()),
         )
     }
-}
-
-fn daemon_check(inputs: &DoctorInputs) -> Check {
-    if inputs.daemon_running {
-        return Check::ok("daemon", "running");
-    }
-    let detail = if inputs.daemon_unresponsive {
-        "not answering".to_string()
-    } else {
-        "not running".to_string()
-    };
-    Check::warn("daemon", detail, "daemoneye daemon".to_string())
 }
 
 fn sandbox_check(inputs: &DoctorInputs) -> Check {
@@ -622,6 +616,10 @@ pub async fn gather() -> DoctorInputs {
             daemon,
             crate::daemon::DaemonLiveness::Unresponsive | crate::daemon::DaemonLiveness::Confused
         ),
+        daemon_exe_replaced: daemon_status()
+            .await
+            .map(|report| report.exe_replaced)
+            .unwrap_or(false),
         sandbox_enabled: sandbox_cfg.enabled,
         sandbox_preflight_ok: None,
         sandbox_unavailable: None,
@@ -794,6 +792,7 @@ mod tests {
             shell_executable: true,
             daemon_running: true,
             daemon_unresponsive: false,
+            daemon_exe_replaced: false,
             sandbox_enabled: false,
             sandbox_preflight_ok: None,
             sandbox_unavailable: None,

@@ -1,7 +1,7 @@
 # Phase 03 — exe-inode-spawn: shell hosts run the daemon's own binary
 
 **Milestone:** M48 — Issue backlog
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-12
 **Depends on:** phase 02 (done)
 **Estimated diff:** about +180 / −10 lines (half of it tests)
@@ -192,3 +192,23 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-12 18:58 (started)
+
+Work has begun. Task breakdown:
+
+1. Read the named files (`process.rs`, `launch.rs`, `restart.rs`,
+   `ipc_types.rs`, `handlers.rs`, `ipc_tests.rs`, `doctor.rs`,
+   `commands/restart.rs`) and the hygiene/layering gates. — done.
+2. `src/process.rs`: `exe_path_is_replaced` (pure) +
+   `running_exe_is_replaced` wrapper + tests; run red first.
+3. `src/shell/launch.rs`: `shell_host_program` seam (program + `arg0`),
+   `spawn_detached` uses it, once-per-process `warn!`, tests; run
+   `cargo test --test layering`.
+4. `exe_replaced` field: `ipc_types.rs` → `handlers.rs` →
+   `ipc_tests.rs`, then `cargo build`.
+5. `doctor`: `daemon_exe_replaced` input, `gather` fetches the status
+   report when the daemon answers, `daemon_check` WARN row, tests; check
+   the 800-line cap and split into `doctor_daemon.rs` if needed.
+6. Verification: mutation check, preservation commands, fmt/build/
+   clippy/test, paste evidence.

@@ -398,6 +398,7 @@ fn build_daemon_status(
         protocol: crate::ipc::PROTOCOL_VERSION,
         version: env!("CARGO_PKG_VERSION").to_string(),
         mcp,
+        exe_replaced: crate::process::running_exe_is_replaced(),
     })
 }
 

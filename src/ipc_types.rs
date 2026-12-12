@@ -366,6 +366,11 @@ pub struct DaemonStatusReport {
     /// name. Defaulted so an older daemon's frame still decodes.
     #[serde(default)]
     pub mcp: Vec<McpServerInfo>,
+    /// Whether the daemon's own binary has been replaced on disk since it
+    /// started (the kernel's `" (deleted)"` marker on its exe). Defaulted
+    /// so an older daemon's frame still decodes.
+    #[serde(default)]
+    pub exe_replaced: bool,
 }
 
 /// One configured MCP server, as `daemoneye mcp list` prints it (M44 04b).

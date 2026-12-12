@@ -222,8 +222,9 @@ fn shell_host_command(
 /// process in its own process group, with stdio detached — and wait until it
 /// answers `Status`. A blocking thread reaps the child the moment it exits,
 /// so an exited host's process entry is released while the daemon lives
-/// (B12) instead of reaping only at daemon exit. Re-invokes the running
-/// binary via `current_exe()` (F5).
+/// (B12) instead of reaping only at daemon exit. Runs the daemon's own
+/// inode via `/proc/self/exe` (F5), so a binary replaced on disk mid-life
+/// does not put a foreign binary in the shell-host role.
 pub async fn spawn_detached(
     id: &str,
     shell: &str,
@@ -234,10 +235,49 @@ pub async fn spawn_detached(
     validate_shell_id(id)?;
     let rows = rows.to_string();
     let cols = cols.to_string();
-    let mut cmd = shell_host_command(std::env::current_exe()?, id, shell, args, &rows, &cols);
+    let (program, arg0) = shell_host_program();
+    if crate::process::running_exe_is_replaced() {
+        replaced_exe_warn();
+    }
+    let mut cmd = shell_host_command(program, id, shell, args, &rows, &cols);
+    cmd.arg0(arg0);
     let child = cmd.spawn()?;
     reap_detached_child(id, child)?;
     await_ready(&socket_path(id), Instant::now() + Duration::from_secs(10)).await
+}
+
+/// The program and `argv[0]` a shell-host spawn uses. The program is
+/// `/proc/self/exe` when that path exists — it names the running inode even
+/// after the binary on disk is unlinked — and `current_exe()` otherwise.
+/// `argv[0]` is the daemon's exe path with the kernel's `" (deleted)"` suffix
+/// stripped, so `ps` still reads `…/daemoneye shell-host --id …`.
+fn shell_host_program() -> (PathBuf, PathBuf) {
+    let inode = PathBuf::from("/proc/self/exe");
+    let exe = std::env::current_exe().unwrap_or(inode.clone());
+    let arg0 = crate::process::strip_deleted_suffix(&exe);
+    if inode.exists() {
+        (inode, arg0)
+    } else {
+        (exe, arg0)
+    }
+}
+
+/// The once-per-process warning that this daemon's binary has been replaced
+/// on disk: new shell hosts still run the old inode, so the daemon should be
+/// restarted to pick up the new one.
+fn replaced_exe_warn() {
+    static WARNED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    if WARNED.set(()).is_ok() {
+        log::warn!(
+            "the daemon binary at {} has been replaced on disk; new shell hosts \
+             still run the old one — restart to pick up the new one (daemoneye restart)",
+            std::env::current_exe()
+                .map(|p| crate::process::strip_deleted_suffix(&p)
+                    .display()
+                    .to_string())
+                .unwrap_or_else(|_| "unknown".to_string())
+        );
+    }
 }
 
 /// Wait on `child` from a blocking thread, keeping it out of the async
@@ -273,6 +313,39 @@ mod tests {
     use crate::shell::proto::{ShellResponse, ShellState};
     use tokio::io::AsyncBufReadExt;
     use tokio::net::UnixListener;
+
+    #[test]
+    fn shell_host_program_is_the_running_inode() {
+        let (program, _) = shell_host_program();
+        assert_eq!(
+            program,
+            std::path::PathBuf::from("/proc/self/exe"),
+            "on Linux the shell host must be spawned from /proc/self/exe, the \
+             running inode"
+        );
+    }
+
+    #[test]
+    fn shell_host_arg0_is_the_daemon_path() {
+        let (_, arg0) = shell_host_program();
+        let text = arg0.to_string_lossy();
+        assert!(
+            !text.ends_with(" (deleted)"),
+            "argv[0] must carry the daemon path without the kernel's deleted \
+             suffix: {text}"
+        );
+        let test_name = std::env::current_exe()
+            .map(|p| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        assert!(
+            text.ends_with(&test_name),
+            "argv[0] must end in the exe's file name ({test_name}): {text}"
+        );
+    }
 
     #[test]
     fn launch_validate_shell_id_accepts_canonical_ids() {

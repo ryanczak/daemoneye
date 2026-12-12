@@ -139,6 +139,79 @@ pub fn bounded_output(cmd: &mut std::process::Command) -> std::io::Result<std::p
     bounded_output_with(cmd, TMUX_TIMEOUT)
 }
 
+/// The suffix the kernel appends to `/proc/<pid>/exe` once the binary on
+/// disk has been unlinked (an upgrade or `cargo install` over a running
+/// daemon).
+pub const DELETED_EXE_SUFFIX: &str = " (deleted)";
+
+/// Whether `exe` names a replaced binary: the kernel marks an unlinked
+/// `/proc/self/exe` with a trailing `" (deleted)"`. Pure — unit-tested.
+pub fn exe_path_is_replaced(exe: &std::path::Path) -> bool {
+    exe.to_string_lossy().ends_with(DELETED_EXE_SUFFIX)
+}
+
+/// The path with the kernel's `" (deleted)"` marker stripped, so an
+/// `argv[0]` still reads like the installed binary. Pure — unit-tested.
+pub fn strip_deleted_suffix(exe: &std::path::Path) -> std::path::PathBuf {
+    let s = exe.to_string_lossy();
+    match s.strip_suffix(DELETED_EXE_SUFFIX) {
+        Some(stripped) if !stripped.is_empty() => std::path::PathBuf::from(stripped),
+        _ => exe.to_path_buf(),
+    }
+}
+
+/// Whether this process's own binary has been replaced on disk. An error
+/// from [`std::env::current_exe`] counts as not replaced.
+pub fn running_exe_is_replaced() -> bool {
+    std::env::current_exe()
+        .map(|p| exe_path_is_replaced(&p))
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod replaced_exe_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn exe_path_with_deleted_suffix_is_replaced() {
+        assert!(exe_path_is_replaced(Path::new(
+            "/usr/bin/daemoneye (deleted)"
+        )));
+    }
+
+    #[test]
+    fn exe_path_without_suffix_is_not_replaced() {
+        assert!(!exe_path_is_replaced(Path::new("/usr/bin/daemoneye")));
+        assert!(
+            !exe_path_is_replaced(Path::new("/home/u/deleted/daemoneye")),
+            "`deleted` in the middle of the path is not the kernel's marker"
+        );
+    }
+
+    #[test]
+    fn strip_deleted_suffix_removes_only_the_trailing_marker() {
+        assert_eq!(
+            strip_deleted_suffix(Path::new("/usr/bin/daemoneye (deleted)")),
+            Path::new("/usr/bin/daemoneye")
+        );
+        assert_eq!(
+            strip_deleted_suffix(Path::new("/usr/bin/daemoneye")),
+            Path::new("/usr/bin/daemoneye")
+        );
+        assert_eq!(
+            strip_deleted_suffix(Path::new("/home/u/deleted/daemoneye")),
+            Path::new("/home/u/deleted/daemoneye"),
+            "a `deleted` directory in the middle is not a marker"
+        );
+        assert_eq!(
+            strip_deleted_suffix(Path::new(" (deleted)")),
+            Path::new(" (deleted)"),
+            "stripping must not empty the path"
+        );
+    }
+}
+
 #[cfg(test)]
 mod bounded_output_tests {
     use super::*;
