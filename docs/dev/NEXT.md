@@ -16,7 +16,7 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M48 phase 05 job-sandbox-field (below). Phase 01 script-write-event
+**Active phase:** M48 phase 06a update-schedule-tool (below). Phase 01 script-write-event
 ([`phase-01-script-write-event.md`](milestones/M48-backlog/phase-01-script-write-event.md)),
 done 2026-12-12 (approved first try).
 Phase 02 agent-merge
@@ -33,7 +33,12 @@ done 2026-12-12 (escalated: run 1 stalled with no edit; run 2 bounced on
 bug-04-1, teardown skipped on not-started, fixed by architect takeover).
 Phase 05 job-sandbox-field
 ([`phase-05-job-sandbox-field.md`](milestones/M48-backlog/phase-05-job-sandbox-field.md)),
-drafted 2026-12-12, todo.
+done 2026-12-12 (escalated: bug-05-1, a ghost job took a sandbox argument
+and its panel claimed the script sandbox; fixed by architect takeover).
+Phase 06a update-schedule-tool
+([`phase-06a-update-schedule-tool.md`](milestones/M48-backlog/phase-06a-update-schedule-tool.md)),
+drafted 2026-12-12, todo (phase 06 split: 06b is `schedule set` and the
+no-network warning).
 
 M47 history:
 - 13 skills-live-close — done 2026-12-10 (architect takeover; the PE
