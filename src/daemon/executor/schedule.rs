@@ -1,7 +1,9 @@
 use super::{ToolCallOutcome, USER_PROMPT_TIMEOUT, reply_approval};
 use crate::daemon::utils::log_event;
 use crate::ipc::Response;
-use crate::scheduler::{ActionOn, JobStatus, ScheduleKind, ScheduleStore, ScheduledJob};
+use crate::scheduler::{
+    ActionOn, JobSandbox, JobStatus, ScheduleKind, ScheduleStore, ScheduledJob,
+};
 use std::sync::Arc;
 
 pub(super) struct ScheduleArgs<'a> {
@@ -15,6 +17,7 @@ pub(super) struct ScheduleArgs<'a> {
     pub ghost_runbook: Option<&'a str>,
     pub cron: Option<&'a str>,
     pub tz: Option<&'a str>,
+    pub sandbox: Option<&'a str>,
 }
 
 fn invalid_interval(iso: &str) -> String {
@@ -22,6 +25,71 @@ fn invalid_interval(iso: &str) -> String {
         "Invalid interval '{}'. Use ISO 8601 duration format, e.g. PT1M (1 minute), PT5M (5 minutes), PT1H (1 hour), P1D (1 day).",
         iso
     )
+}
+
+/// The `sandbox` argument the tool takes for a script job: `inherit`, `host`
+/// or a configured profile name, or `None` (omit) for inherit.
+fn resolve_sandbox_placement(
+    sandbox: Option<&str>,
+    ghost_runbook: Option<&str>,
+    config: &crate::config::Config,
+) -> Result<JobSandbox, String> {
+    let Some(sandbox) = sandbox else {
+        return Ok(JobSandbox::Inherit);
+    };
+    match sandbox {
+        "inherit" => Ok(JobSandbox::Inherit),
+        "host" => Ok(JobSandbox::Host),
+        name => {
+            if ghost_runbook.is_some() {
+                return Err(format!(
+                    "Error: sandbox '{name}' cannot be combined with ghost_runbook. \
+                     A ghost job's sandbox comes from its agent's sandbox setting, \
+                     not from schedule_command."
+                ));
+            }
+            if !config.sandbox.enabled {
+                log::warn!(
+                    "schedule_command: sandbox '{name}' recorded but the sandbox is disabled; \
+                     the job will run on the host until [sandbox] enabled is set"
+                );
+            }
+            if config.sandbox.profile.contains_key(name) {
+                Ok(JobSandbox::Profile(name.to_string()))
+            } else {
+                let mut names: Vec<&str> =
+                    config.sandbox.profile.keys().map(String::as_str).collect();
+                names.sort_unstable();
+                let known = if names.is_empty() {
+                    "no profiles are configured".to_string()
+                } else {
+                    format!("configured profiles: {}", names.join(", "))
+                };
+                Err(format!(
+                    "Error: unknown sandbox profile '{name}' ({known}). \
+                     Use \"inherit\", \"host\", or a name under [sandbox.profile.*]."
+                ))
+            }
+        }
+    }
+}
+
+/// The clause appended to the approval panel's `action` text, saying where
+/// the job will run. With the sandbox disabled everything runs on the host
+/// and there is no clause.
+fn sandbox_clause(job_sandbox: &JobSandbox, config: &crate::config::Config) -> Option<String> {
+    if !config.sandbox.enabled {
+        return None;
+    }
+    let text = match job_sandbox {
+        JobSandbox::Host => "runs on the host, unsandboxed".to_string(),
+        JobSandbox::Inherit => match config.sandbox.script_profile.as_deref() {
+            Some(profile) => format!("runs in sandbox profile '{profile}'"),
+            None => "runs in the default sandbox (no network)".to_string(),
+        },
+        JobSandbox::Profile(name) => format!("runs in sandbox profile '{name}'"),
+    };
+    Some(format!("; {text}"))
 }
 
 /// The `next:` text for a job: UTC always, and for a zoned cron job the
@@ -187,6 +255,7 @@ where
         ghost_runbook,
         cron,
         tz,
+        sandbox,
     } = args;
     let (action, runbook) =
         match resolve_schedule_action(command, is_script, runbook, ghost_runbook) {
@@ -198,6 +267,12 @@ where
         Err(msg) => return Ok(ToolCallOutcome::Result(msg)),
     };
 
+    let config = crate::config::current();
+    let job_sandbox = match resolve_sandbox_placement(sandbox, ghost_runbook, &config) {
+        Ok(s) => s,
+        Err(msg) => return Ok(ToolCallOutcome::Result(msg)),
+    };
+
     if is_ghost {
         return Ok(ToolCallOutcome::Result(
             "Error: cannot create scheduled jobs in a Ghost Shell (requires user approval)."
@@ -205,12 +280,16 @@ where
         ));
     }
 
+    let action_text = match sandbox_clause(&job_sandbox, &config) {
+        Some(clause) => format!("{}{clause}", action.describe()),
+        None => action.describe(),
+    };
     client
         .send(Response::ScheduleWritePrompt {
             id: call_id.to_string(),
             name: name.to_string(),
             kind: kind.describe(),
-            action: action.describe(),
+            action: action_text,
         })
         .await?;
 
@@ -230,7 +309,8 @@ where
     };
 
     if approved {
-        let job = ScheduledJob::new(name.to_string(), kind.clone(), action, runbook);
+        let mut job = ScheduledJob::new(name.to_string(), kind.clone(), action, runbook);
+        job.sandbox = job_sandbox;
         match schedule_store.add(job) {
             Ok(job_id) => {
                 log::info!("Job scheduled: '{}' ({})", name, &job_id[..8]);
@@ -289,8 +369,12 @@ pub(super) async fn list_schedules(
             .last_run
             .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string());
         let last = last.as_deref().unwrap_or("never");
+        let sandbox = match &j.sandbox {
+            JobSandbox::Inherit => String::new(),
+            other => format!(" sandbox: {},", other.as_str()),
+        };
         lines.push_str(&format!(
-            "- {} (id: {}): {}, status: {}, next: {}, last: {}\n",
+            "- {} (id: {}): {}, status: {},{sandbox} next: {}, last: {}\n",
             j.name,
             j.id,
             j.kind.describe(),
@@ -604,6 +688,7 @@ mod tests {
                 ghost_runbook: None,
                 cron: None,
                 tz: None,
+                sandbox: None,
             },
             Some("sess-1"),
             false,
@@ -632,6 +717,7 @@ mod tests {
                 ghost_runbook: None,
                 cron: None,
                 tz: None,
+                sandbox: None,
             },
             Some("sess-1"),
             false,
@@ -646,6 +732,250 @@ mod tests {
         assert!(msg.contains("Invalid run_at '2026-03-01 15:00'"));
         assert!(out.is_empty(), "no prompt sent on invalid run_at");
         assert!(store.list().is_empty(), "no job added to store");
+    }
+
+    /// A `HOME` whose config declares `[sandbox]` with two profiles, so
+    /// `config::current()` (uninstalled in tests: it re-reads the file per
+    /// call) sees them.
+    fn home_with_sandbox_profiles() -> (crate::TestHomeGuard, tempfile::TempDir) {
+        let (guard, dir) = crate::test_home();
+        let path = dir.path().join(".daemoneye/etc/config.toml");
+        std::fs::write(
+            &path,
+            "[sandbox]\nenabled = true\nscript_profile = \"ci\"\n\
+             [sandbox.profile.ci]\n\
+             [sandbox.profile.nightly]\n",
+        )
+        .expect("write config");
+        (guard, dir)
+    }
+
+    fn schedule_args<'a>(
+        call_id: &'a str,
+        command: &'a str,
+        ghost_runbook: Option<&'a str>,
+        sandbox: Option<&'a str>,
+    ) -> ScheduleArgs<'a> {
+        ScheduleArgs {
+            call_id,
+            name: "job",
+            command,
+            is_script: ghost_runbook.is_none(),
+            run_at: Some("2027-03-01T15:00:00Z"),
+            interval: None,
+            runbook: None,
+            ghost_runbook,
+            cron: None,
+            tz: None,
+            sandbox,
+        }
+    }
+
+    #[tokio::test]
+    async fn schedule_command_refuses_an_unknown_sandbox_profile() {
+        let (_home, _dir) = home_with_sandbox_profiles();
+        let store = Arc::new(ScheduleStore::new_empty());
+        let mut out: Vec<u8> = Vec::new();
+        let mut empty_rx = tokio::io::BufReader::new(tokio::io::empty());
+        let outcome = run_schedule_command(
+            schedule_args("c1", "check.sh", None, Some("nosuch")),
+            Some("sess-1"),
+            false,
+            &store,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
+        )
+        .await
+        .expect("refusal returns Ok");
+        let ToolCallOutcome::Result(msg) = outcome else {
+            panic!("expected Result");
+        };
+        assert!(
+            msg.contains("unknown sandbox profile 'nosuch'")
+                && msg.contains("configured profiles: ci, nightly"),
+            "the refusal names the reason and the configured names: {msg}"
+        );
+        assert!(out.is_empty(), "no prompt sent on an unknown profile");
+        assert!(store.list().is_empty(), "no job added to store");
+    }
+
+    #[tokio::test]
+    async fn schedule_command_refuses_sandbox_with_a_ghost_runbook() {
+        let (_home, _dir) = home_with_sandbox_profiles();
+        let store = Arc::new(ScheduleStore::new_empty());
+        let mut out: Vec<u8> = Vec::new();
+        let mut empty_rx = tokio::io::BufReader::new(tokio::io::empty());
+        let outcome = run_schedule_command(
+            schedule_args("c1", "", Some("disk-alert"), Some("ci")),
+            Some("sess-1"),
+            false,
+            &store,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
+        )
+        .await
+        .expect("refusal returns Ok");
+        let ToolCallOutcome::Result(msg) = outcome else {
+            panic!("expected Result");
+        };
+        assert!(
+            msg.contains("ghost_runbook") && msg.contains("agent's sandbox"),
+            "the refusal names the conflict: {msg}"
+        );
+        assert!(out.is_empty(), "no prompt sent on the conflict");
+        assert!(store.list().is_empty(), "no job added to store");
+    }
+
+    #[tokio::test]
+    async fn schedule_command_panel_names_the_host_case() {
+        let (_home, _dir) = home_with_sandbox_profiles();
+        let store = Arc::new(ScheduleStore::new_empty());
+        let mut out: Vec<u8> = Vec::new();
+        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+            id: "c1".to_string(),
+            approved: false,
+        });
+        let outcome = run_schedule_command(
+            schedule_args("c1", "check.sh", None, Some("host")),
+            Some("sess-1"),
+            false,
+            &store,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
+        )
+        .await
+        .expect("denied approval returns Ok");
+        let ToolCallOutcome::Result(msg) = outcome else {
+            panic!("expected Result");
+        };
+        assert!(msg.contains("denied"), "denial text: {msg}");
+        assert!(store.list().is_empty(), "a denied prompt adds no job");
+        let Response::ScheduleWritePrompt { action, .. } = parse_first_frame(&out) else {
+            panic!("expected a ScheduleWritePrompt frame");
+        };
+        assert!(
+            action.contains("unsandboxed"),
+            "the panel names the host case: {action}"
+        );
+    }
+
+    #[tokio::test]
+    async fn schedule_command_panel_names_a_profile_and_the_inherit_clause() {
+        let (_home, _dir) = home_with_sandbox_profiles();
+        let store = Arc::new(ScheduleStore::new_empty());
+
+        let mut out: Vec<u8> = Vec::new();
+        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+            id: "c1".to_string(),
+            approved: false,
+        });
+        let _ = run_schedule_command(
+            schedule_args("c1", "check.sh", None, Some("ci")),
+            Some("sess-1"),
+            false,
+            &store,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
+        )
+        .await
+        .expect("profile leg returns Ok");
+        let Response::ScheduleWritePrompt { action, .. } = parse_first_frame(&out) else {
+            panic!("expected a ScheduleWritePrompt frame");
+        };
+        assert!(
+            action.contains("runs in sandbox profile 'ci'"),
+            "the panel names the chosen profile: {action}"
+        );
+
+        let mut out: Vec<u8> = Vec::new();
+        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+            id: "c2".to_string(),
+            approved: false,
+        });
+        let _ = run_schedule_command(
+            schedule_args("c2", "check.sh", None, None),
+            Some("sess-1"),
+            false,
+            &store,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
+        )
+        .await
+        .expect("inherit leg returns Ok");
+        let Response::ScheduleWritePrompt { action, .. } = parse_first_frame(&out) else {
+            panic!("expected a ScheduleWritePrompt frame");
+        };
+        assert!(
+            action.contains("runs in sandbox profile 'ci'"),
+            "inherit names the script_profile: {action}"
+        );
+    }
+
+    #[tokio::test]
+    async fn schedule_command_with_a_disabled_sandbox_sends_no_clause() {
+        let (_home, dir) = crate::test_home();
+        let path = dir.path().join(".daemoneye/etc/config.toml");
+        std::fs::write(&path, "[sandbox]\nenabled = false\n").expect("write config");
+        let store = Arc::new(ScheduleStore::new_empty());
+        let mut out: Vec<u8> = Vec::new();
+        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+            id: "c1".to_string(),
+            approved: false,
+        });
+        let _ = run_schedule_command(
+            schedule_args("c1", "check.sh", None, Some("host")),
+            Some("sess-1"),
+            false,
+            &store,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
+        )
+        .await
+        .expect("disabled-sandbox leg returns Ok");
+        let Response::ScheduleWritePrompt { action, .. } = parse_first_frame(&out) else {
+            panic!("expected a ScheduleWritePrompt frame");
+        };
+        assert!(
+            !action.contains("unsandboxed") && !action.contains("sandbox"),
+            "no clause when the sandbox is disabled: {action}"
+        );
+    }
+
+    #[test]
+    fn list_schedules_shows_a_non_inherit_sandbox() {
+        let store = Arc::new(ScheduleStore::new_empty());
+        let mut job = ScheduledJob::new(
+            "nightly".to_string(),
+            ScheduleKind::Once {
+                at: chrono::Utc::now(),
+            },
+            ActionOn::Script("check.sh".to_string()),
+            None,
+        );
+        job.sandbox = JobSandbox::Host;
+        store.add(job).unwrap();
+        let mut job = ScheduledJob::new(
+            "research".to_string(),
+            ScheduleKind::Once {
+                at: chrono::Utc::now(),
+            },
+            ActionOn::Script("scan.sh".to_string()),
+            None,
+        );
+        job.sandbox = JobSandbox::Profile("researcher".to_string());
+        store.add(job).unwrap();
+        let outcome = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("test runtime")
+            .block_on(list_schedules(&store))
+            .expect("listing returns Ok");
+        let ToolCallOutcome::Result(text) = outcome else {
+            panic!("expected Result");
+        };
+        let nightly = text.lines().find(|l| l.contains("nightly")).expect("line");
+        let research = text.lines().find(|l| l.contains("research")).expect("line");
+        assert!(
+            nightly.contains("sandbox: host,"),
+            "the host job names its placement: {nightly}"
+        );
+        assert!(
+            research.contains("sandbox: researcher,"),
+            "the profile job names its placement: {research}"
+        );
     }
 
     fn canned_reader(reply: &Request) -> tokio::io::BufReader<std::io::Cursor<Vec<u8>>> {

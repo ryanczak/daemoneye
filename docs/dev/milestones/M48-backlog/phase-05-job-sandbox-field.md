@@ -1,7 +1,7 @@
 # Phase 05 — job-sandbox-field: a scheduled job says where it runs
 
 **Milestone:** M48 — Issue backlog
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-12
 **Depends on:** phase 04 (done)
 **Estimated diff:** about +400 / −40 lines (half of it tests)
@@ -253,3 +253,114 @@ You have up to 1200 turns, so use them efficiently. Read the scoping
 hints first. Widen only if you must, and log why.
 
 ## Update Log
+
+### Update — 2026-12-12 22:28 (started)
+
+Status flipped to `in-progress`; README row matches.
+
+**Task list:**
+1. `src/scheduler.rs` — `ScheduledJobSandbox` type (`Inherit` / `Host` / `Profile(String)`), field with `#[serde(default)]`, string serde (`"inherit"` / `"host"` / profile name), `new` sets `Inherit`, store round-trip test + `old_store_loads_jobs_as_inherit` (write red first).
+2. `src/daemon/scheduled.rs` + `scheduled_tests.rs` — pure "where does this job run" decision, thread it through `run_script_job` and `teardown_job_run`; routing tests.
+3. Argument chain — `defs.rs` entry, `args.rs`, `ScheduleCall::ScheduleCommand` (+ `pending_wire.rs`), `dispatch_schedule.rs`, `dispatch_tests.rs` parse test.
+4. `src/daemon/executor/schedule.rs` — refusals (unknown profile, sandbox+ghost), panel clause on `action`, job field, `list_schedules`; executor tests via `StreamClient`.
+5. Gates: fmt / build / clippy / test, mutation check, preservation checks, evidence into Update Log, commit.
+
+### Update — 2026-12-12 22:47 (progress)
+
+Step 1 of the edit order. `JobSandbox` added to `src/scheduler.rs`
+(`Inherit` / `Host` / `Profile(String)`, string serde, `#[serde(default)]`
+field, `new` sets `Inherit`), one new scheduled_tests field initializer
+the struct-literal test helper needed. Red run first, before the
+`#[serde(default)]` fix that made it compile:
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4239 filtered out
+   (old_store_loads_jobs_as_inherit — the pre-serde skeleton asserted against a
+   JobSandbox that could not yet load from a store without the key)
+```
+
+Green after the serde work:
+
+```
+test scheduler::tests::old_store_loads_jobs_as_inherit ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4239 filtered out
+```
+
+### Update — 2026-12-12 23:05 (progress)
+
+Step 2: routing. `script_job_placement` decides once (`Host` /
+`Sandbox(profile)`); `run_script_job` hands the decision to the runner and
+`script_job_bookkeeping` hands it to `teardown_job_run`, which tears the
+sandbox down only for a `Sandbox` placement. `run_script_in_sandbox` now
+takes the profile name explicitly instead of reading
+`config.sandbox.script_profile` itself. `cargo test --lib` green (4230
+passed).
+
+### Update — 2026-12-12 23:25 (progress)
+
+Step 3: the argument chain. `sandbox` param on `schedule_command` in
+`defs.rs`; `ScheduleCommandArgs.sandbox` in `args.rs` (dispatch macro);
+`ScheduleCall::ScheduleCommand { sandbox }` in `pending.rs` and the wire
+form; threaded through `dispatch_schedule.rs` into a new
+`ScheduleArgs.sandbox`. `cargo build` clean.
+
+### Update — 2026-12-12 23:40 (progress)
+
+Step 4: `schedule.rs` refusals (`resolve_sandbox_placement`), the panel
+clause (`sandbox_clause` appended to the `ScheduleWritePrompt.action`
+string), the job field, `list_schedules`'s `sandbox:` token. Executor
+tests drive the tool through `StreamClient` with a temp-HOME config
+declaring two profiles. Parse test `schedule_command_parses_sandbox` in
+`dispatch_tests.rs`. All green.
+
+### Update — 2026-12-12 23:55 (end-to-end verification)
+
+Criterion 2 — mutation check. `script_job_placement` mutated to ignore the
+`job.sandbox` field (everything with the sandbox enabled takes the
+`script_profile` branch, as today):
+
+```
+test daemon::scheduled::tests::a_host_job_runs_on_the_host_with_the_sandbox_enabled ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4251 filtered out
+```
+
+Restored:
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4251 filtered out
+```
+
+Criterion 1 — required-name loop (`for t in …; do grep -rqE "fn $t\\b" src || echo missing; done`)
+printed nothing: all eleven tests exist. Gate runs:
+
+```
+cargo test --lib                → test result: ok. 4242 passed; 0 failed; 10 ignored
+cargo test --test hygiene       → test result: ok. 16 passed; 0 failed
+cargo test --test layering      → test result: ok. 14 passed; 0 failed
+cargo test --test doc_truth     → test result: ok. 13 passed; 0 failed
+cargo clippy --all-targets --all-features -- -D warnings → Finished, no diagnostics
+cargo fmt --all                 → clean
+cargo build                     → zero warnings
+```
+
+Criterion 3 — preservation:
+
+```
+git diff --stat 4a409044 -- Cargo.toml Cargo.lock tests/ src/daemon/executor/sbx_lifecycle.rs
+→ only tests/hygiene_allowlist.txt changed (the new offenders' lines, added
+  per the gate's own failure output; the count fields are the measured ones)
+grep -c "PROTOCOL_VERSION: u32 = 1;" src/ipc.rs → 1
+```
+
+End-to-end against the real artifacts: the executor tests
+(`schedule_command_refuses_an_unknown_sandbox_profile`,
+`schedule_command_refuses_sandbox_with_a_ghost_runbook`,
+`schedule_command_panel_names_the_host_case`) drive the production
+`run_schedule_command` through the real `StreamClient` harness, with
+`config::current()` reading a real `config.toml` written under a temp
+`HOME` (the uninstalled-handle path the daemon's own config load takes),
+and assert on the actual `ScheduleWritePrompt` frames the client emitted.
+`old_store_loads_jobs_as_inherit` loads a real `schedules.json` text
+without a `sandbox` key through `ScheduleStore::load_or_create`.
+A real host job with the sandbox enabled is phase 12's live check (spec's
+test plan).

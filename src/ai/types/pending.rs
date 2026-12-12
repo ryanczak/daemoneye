@@ -70,6 +70,12 @@ pub enum ScheduleCall {
         /// Only valid alongside `cron`; a zoned cron is evaluated in the zone
         /// and fired in UTC.
         tz: Option<String>,
+        /// Where a script job runs when the sandbox is enabled:
+        /// `"inherit"` (the daemon-wide decision), `"host"`, or a
+        /// configured `[sandbox.profile.*]` name. Omitted: `inherit`.
+        /// Refused with `ghost_runbook` — a ghost's sandbox comes from its
+        /// agent.
+        sandbox: Option<String>,
     },
     ListSchedules {},
     CancelSchedule {
@@ -1207,6 +1213,7 @@ mod tests {
                     ghost_runbook: None,
                     cron: None,
                     tz: None,
+                    sandbox: None,
                 }),
             },
             PendingCall {

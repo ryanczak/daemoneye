@@ -1,6 +1,7 @@
 use super::*;
 use crate::daemon::session::presence_count;
 use crate::ipc::Response as IpcResponse;
+use crate::scheduler::JobSandbox;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 /// Attach one live presence connection over a duplex under a unique
@@ -586,6 +587,7 @@ fn test_job(name: &str, action: ActionOn, id: &str) -> ScheduledJob {
         created_at: chrono::Utc::now(),
         last_run: None,
         last_error: None,
+        sandbox: JobSandbox::Inherit,
     }
 }
 
@@ -920,6 +922,7 @@ async fn scheduled_spawn_failure_is_not_started() {
         cmd_id,
         outcome,
         crate::daemon::executor::ghost_sandbox::test_sandboxes(),
+        ScriptPlacement::Host,
     )
     .await;
     assert!(not_started, "the bookkeeping reports the not-started fact");
@@ -986,6 +989,7 @@ async fn scheduled_not_started_publishes_a_warning_with_the_chain() {
         cmd_id,
         outcome,
         crate::daemon::executor::ghost_sandbox::test_sandboxes(),
+        ScriptPlacement::Host,
     )
     .await;
 
@@ -1060,6 +1064,7 @@ async fn scheduled_not_started_does_not_count_as_sched_failed() {
         cmd_id,
         outcome,
         crate::daemon::executor::ghost_sandbox::test_sandboxes(),
+        ScriptPlacement::Host,
     )
     .await;
 
@@ -1125,6 +1130,7 @@ async fn scheduled_script_that_exits_non_zero_is_still_a_failure() {
         cmd_id,
         outcome,
         crate::daemon::executor::ghost_sandbox::test_sandboxes(),
+        ScriptPlacement::Host,
     )
     .await;
 
@@ -1207,6 +1213,7 @@ async fn scheduled_not_started_still_closes_the_job_shells() {
         cmd_id,
         outcome,
         crate::daemon::executor::ghost_sandbox::test_sandboxes(),
+        ScriptPlacement::Host,
     )
     .await;
     assert!(not_started, "the bookkeeping reports the not-started fact");
@@ -1224,5 +1231,87 @@ async fn scheduled_not_started_still_closes_the_job_shells() {
     assert!(
         closed,
         "a not-started run still closes the job's shells, or the next run is refused again"
+    );
+}
+
+// ── M48 phase 05: where a script job runs ──────────────────────────────────
+
+fn sandbox_config(enabled: bool, script_profile: Option<&str>) -> crate::config::Config {
+    let mut config = crate::config::Config::default();
+    config.sandbox.enabled = enabled;
+    config.sandbox.script_profile = script_profile.map(str::to_string);
+    config
+}
+
+#[test]
+fn a_host_job_runs_on_the_host_with_the_sandbox_enabled() {
+    let config = sandbox_config(true, Some("ci"));
+    assert_eq!(
+        script_job_placement(&JobSandbox::Host, &config),
+        ScriptPlacement::Host,
+        "host runs on the host even with the sandbox enabled"
+    );
+}
+
+#[test]
+fn an_inherit_job_runs_in_the_script_profile() {
+    let config = sandbox_config(true, Some("ci"));
+    assert_eq!(
+        script_job_placement(&JobSandbox::Inherit, &config),
+        ScriptPlacement::Sandbox(Some("ci".to_string())),
+        "inherit follows [sandbox] script_profile"
+    );
+}
+
+#[test]
+fn a_profile_job_runs_in_its_own_profile() {
+    let config = sandbox_config(true, Some("ci"));
+    assert_eq!(
+        script_job_placement(&JobSandbox::Profile("nightly".to_string()), &config),
+        ScriptPlacement::Sandbox(Some("nightly".to_string())),
+        "a named profile overrides the script_profile"
+    );
+    let unset = sandbox_config(true, None);
+    assert_eq!(
+        script_job_placement(&JobSandbox::Inherit, &unset),
+        ScriptPlacement::Sandbox(None),
+        "inherit with an unset script_profile is the default (no-network) sandbox"
+    );
+}
+
+#[test]
+fn sandbox_disabled_runs_every_job_on_the_host() {
+    let config = sandbox_config(false, Some("ci"));
+    for sandbox in [
+        JobSandbox::Inherit,
+        JobSandbox::Host,
+        JobSandbox::Profile("nightly".to_string()),
+    ] {
+        assert_eq!(
+            script_job_placement(&sandbox, &config),
+            ScriptPlacement::Host,
+            "the sandbox off sends {sandbox:?} to the host"
+        );
+    }
+}
+
+#[test]
+fn job_sandbox_round_trips_as_a_string() {
+    for (field, text) in [
+        (JobSandbox::Inherit, "inherit"),
+        (JobSandbox::Host, "host"),
+        (JobSandbox::Profile("nightly".to_string()), "nightly"),
+    ] {
+        let json = serde_json::to_string(&field).unwrap();
+        assert_eq!(json, format!("\"{text}\""), "{text:?} serializes plainly");
+        let back: JobSandbox = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, field, "{text:?} deserializes to the same case");
+    }
+    assert!(
+        matches!(
+            serde_json::from_str::<JobSandbox>("\"host\"").unwrap(),
+            JobSandbox::Host
+        ),
+        "the keyword host is never a profile name"
     );
 }

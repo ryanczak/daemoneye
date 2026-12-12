@@ -113,6 +113,7 @@ pub(super) struct ScheduleCommandArgs {
     ghost_runbook: Option<String>,
     cron: Option<String>,
     tz: Option<String>,
+    sandbox: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -709,6 +710,7 @@ impl_tool_args!(ScheduleCommandArgs => Schedule(ScheduleCall::ScheduleCommand) {
     ghost_runbook,
     cron,
     tz,
+    sandbox,
 });
 impl_tool_args!(WriteScriptArgs => Artifact(ArtifactCall::WriteScript) { script_name, content });
 impl_tool_args!(ReadScriptArgs => Artifact(ArtifactCall::ReadScript) { script_name });

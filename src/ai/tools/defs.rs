@@ -207,6 +207,17 @@ pub static TOOLS: &[ToolDef] = &[
                               Only valid alongside cron; the schedule is evaluated in that zone \
                               and fired in UTC. Omit to evaluate the cron in UTC.",
             },
+            ParamDef {
+                name: "sandbox",
+                ty: ParamTy::Str,
+                required: false,
+                description: "Where a script job runs when the sandbox is enabled: \"inherit\" \
+                              (default — the sandbox under [sandbox] script_profile, or the \
+                              default sandbox with no network when that is unset), \"host\" \
+                              (unsandboxed on the daemon host), or a configured \
+                              [sandbox.profile.*] name. Ignored for ghost jobs and when the \
+                              sandbox is disabled. Omit for inherit.",
+            },
         ],
         deferred_group: None,
         category: Category::Write,

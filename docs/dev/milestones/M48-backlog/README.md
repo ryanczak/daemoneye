@@ -145,7 +145,7 @@ on the daemoneye github issue backlog". Every issue was checked against
 | 02 | agent-merge ([phase-02-agent-merge.md](phase-02-agent-merge.md)) — #24: `create_agent` merge semantics, the three fields exposed, `toml_edit` write keeping comments | done |
 | 03 | exe-inode-spawn ([phase-03-exe-inode-spawn.md](phase-03-exe-inode-spawn.md)) — #22: shell hosts spawned from `/proc/self/exe`; the replaced-binary start log and `doctor` WARN | done |
 | 04 | spawn-failure-class ([phase-04-spawn-failure-class.md](phase-04-spawn-failure-class.md)) — #22: `RefusedBeforeWrite` split into busy / cap / spawn failure; `not_started` failure class (`Warning`), the error chain in the notice | done |
-| 05 | job-sandbox-field ([phase-05-job-sandbox-field.md](phase-05-job-sandbox-field.md)) — #25: `ScheduledJob.sandbox` (`inherit` / `host` / profile), the run routing, `schedule_command` argument and panel line, old stores load as `inherit` | todo |
+| 05 | job-sandbox-field ([phase-05-job-sandbox-field.md](phase-05-job-sandbox-field.md)) — #25: `ScheduledJob.sandbox` (`inherit` / `host` / profile), the run routing, `schedule_command` argument and panel line, old stores load as `inherit` | in-progress |
 | 06 | update-schedule — #25: the `update_schedule` tool, `daemoneye schedule set --sandbox`, the start / reload / `doctor` no-network job warning | todo |
 | 07 | prompt-conffile — #20: the seed hash, auto-upgrade of an unmodified copy, modified / unparseable flagged, `prompts diff` / `prompts export`, `setup --overwrite-all` diff | todo |
 | 08 | prompt-discipline — #20: the narration block and Problem C wording in `sre.toml` | todo |

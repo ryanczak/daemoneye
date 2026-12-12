@@ -27,7 +27,7 @@ where
             ghost_runbook,
             cron,
             tz,
-            ..
+            sandbox,
         } => {
             schedule::run_schedule_command(
                 schedule::ScheduleArgs {
@@ -41,6 +41,7 @@ where
                     ghost_runbook: ghost_runbook.as_deref(),
                     cron: cron.as_deref(),
                     tz: tz.as_deref(),
+                    sandbox: sandbox.as_deref(),
                 },
                 session_id,
                 is_ghost,

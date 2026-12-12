@@ -673,6 +673,41 @@ fn create_agent_omitted_fields_parse_as_none() {
     assert!(call.tools_deny.is_none());
 }
 
+/// `schedule_command` takes an optional `sandbox` argument: `"inherit"`,
+/// `"host"` or a profile name; omitted means inherit.
+#[test]
+fn schedule_command_parses_sandbox() {
+    let ev = dispatch_tool_event(
+        "tc_1",
+        "schedule_command",
+        &json!({"name": "job", "command": "check.sh", "is_script": true, "sandbox": "host"}),
+        None,
+    );
+    let Some(AiEvent::Tool(PendingCall {
+        kind: CallKind::Schedule(ScheduleCall::ScheduleCommand { sandbox, .. }),
+        ..
+    })) = ev
+    else {
+        panic!("expected the ScheduleCommand variant");
+    };
+    assert_eq!(sandbox.as_deref(), Some("host"), "the field is carried");
+
+    let ev = dispatch_tool_event(
+        "tc_1",
+        "schedule_command",
+        &json!({"name": "job", "command": "check.sh", "is_script": true}),
+        None,
+    );
+    let Some(AiEvent::Tool(PendingCall {
+        kind: CallKind::Schedule(ScheduleCall::ScheduleCommand { sandbox, .. }),
+        ..
+    })) = ev
+    else {
+        panic!("expected the ScheduleCommand variant");
+    };
+    assert!(sandbox.is_none(), "an omitted sandbox is None");
+}
+
 /// Helper: collect the tool names emitted by an Anthropic-style render Value.
 fn rendered_names(v: &Value) -> Vec<String> {
     v.as_array()

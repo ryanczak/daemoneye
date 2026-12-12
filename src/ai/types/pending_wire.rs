@@ -51,6 +51,7 @@ impl PendingCall {
                 ghost_runbook,
                 cron,
                 tz,
+                sandbox,
             }) => json!({
                 "name": name,
                 "command": command,
@@ -61,6 +62,7 @@ impl PendingCall {
                 "ghost_runbook": ghost_runbook,
                 "cron": cron,
                 "tz": tz,
+                "sandbox": sandbox,
             }),
             CallKind::Schedule(ScheduleCall::ListSchedules { .. })
             | CallKind::Artifact(ArtifactCall::ListScripts { .. })

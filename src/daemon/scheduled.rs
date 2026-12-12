@@ -2,7 +2,7 @@ use crate::config::Config;
 use crate::daemon::ghost::spawn;
 use crate::daemon::run::{Briefing, RunId, RunKind, RunLogGuard, RunState};
 use crate::daemon::utils::*;
-use crate::scheduler::{ActionOn, JobStatus, ScheduleStore, ScheduledJob};
+use crate::scheduler::{ActionOn, JobSandbox, JobStatus, ScheduleStore, ScheduledJob};
 use crate::scripts;
 use crate::shell::{Owner, ShellRegistry};
 use std::sync::Arc;
@@ -457,10 +457,22 @@ async fn run_script_job(
         .to_string();
 
     let cmd_id = crate::daemon::stats::start_command(host_path, "scheduled");
-    let outcome = if config.sandbox.enabled {
-        run_script_in_sandbox(sandboxes, reg, &owner, job, host_path, &script_name, config).await
-    } else {
-        run_script_on_host(reg, owner.clone(), host_path).await
+    let placement = script_job_placement(&job.sandbox, config);
+    let outcome = match &placement {
+        ScriptPlacement::Host => run_script_on_host(reg, owner.clone(), host_path).await,
+        ScriptPlacement::Sandbox(profile) => {
+            run_script_in_sandbox(
+                sandboxes,
+                reg,
+                &owner,
+                job,
+                host_path,
+                &script_name,
+                config,
+                profile.as_deref(),
+            )
+            .await
+        }
     };
     script_job_bookkeeping(
         job,
@@ -473,8 +485,34 @@ async fn run_script_job(
         cmd_id,
         outcome,
         sandboxes,
+        placement,
     )
     .await
+}
+
+/// Where one script job runs: the host, or the sandbox under a profile name
+/// (`None` = the daemon-wide default). Decided once, from the job's
+/// `sandbox` field, and handed to both the runner and the teardown so the
+/// two cannot disagree.
+///
+/// With the sandbox disabled every job runs on the host, whatever its
+/// field says.
+fn script_job_placement(sandbox: &JobSandbox, config: &Config) -> ScriptPlacement {
+    if !config.sandbox.enabled {
+        return ScriptPlacement::Host;
+    }
+    match sandbox {
+        JobSandbox::Host => ScriptPlacement::Host,
+        JobSandbox::Inherit => ScriptPlacement::Sandbox(config.sandbox.script_profile.clone()),
+        JobSandbox::Profile(name) => ScriptPlacement::Sandbox(Some(name.clone())),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ScriptPlacement {
+    Host,
+    /// `None` = the daemon-wide default profile.
+    Sandbox(Option<String>),
 }
 
 /// The post-run tail of a script job — the shell/sandbox teardown, the store
@@ -493,6 +531,7 @@ async fn script_job_bookkeeping(
     cmd_id: usize,
     outcome: crate::daemon::executor::ghost_remote::ShellRunOutcome,
     sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
+    placement: ScriptPlacement,
 ) -> (Option<String>, bool) {
     let output = outcome.text;
     let exit_code = outcome.exit_code;
@@ -501,7 +540,7 @@ async fn script_job_bookkeeping(
         // script. The job is rescheduled with the cause recorded and the
         // in-flight command is discarded without counting.
         crate::daemon::stats::discard_command(cmd_id);
-        teardown_job_run(job, reg, config, sandboxes).await;
+        teardown_job_run(job, reg, config, sandboxes, placement).await;
         let cause = first_line(&output);
         store.mark_done(&job.id, false, Some(format!("not started: {cause}")));
         notify_job_result(bus, not_started_notice(job, script_name, &output)).await;
@@ -509,7 +548,7 @@ async fn script_job_bookkeeping(
     }
     crate::daemon::stats::finish_command(cmd_id, exit_code);
 
-    teardown_job_run(job, reg, config, sandboxes).await;
+    teardown_job_run(job, reg, config, sandboxes, placement).await;
 
     let normalized = normalize_output(&output);
     let success = exit_code == 0;
@@ -535,12 +574,15 @@ async fn script_job_bookkeeping(
 /// The job's shells and sandbox die with the run, as a ghost's do — a run
 /// whose shell never started included: a busy or capped scheduler shell
 /// left open would refuse every later run, and a sandbox created before a
-/// refusal would leak (billed, when the script profile is cloud).
+/// refusal would leak (billed, when the script profile is cloud). The
+/// sandbox is torn down only for a run that went to one (`placement`), so
+/// a `host` job with the sandbox enabled has nothing to tear down.
 async fn teardown_job_run(
     job: &ScheduledJob,
     reg: &crate::shell::ShellRegistry,
-    config: &Config,
+    _config: &Config,
     sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
+    placement: ScriptPlacement,
 ) {
     let closed = crate::daemon::executor::knowledge::close_owner_shells(
         reg,
@@ -557,7 +599,7 @@ async fn teardown_job_run(
             }),
         );
     }
-    if config.sandbox.enabled {
+    if let ScriptPlacement::Sandbox(_) = placement {
         let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
         let name = crate::daemon::executor::ghost_sandbox::run_sandbox_name(sandboxes, &job.id);
         let outcome = crate::daemon::executor::ghost_sandbox::forget_and_teardown(
@@ -650,7 +692,11 @@ async fn run_script_on_host(
 
 /// The sandboxed run: the ghost sandbox lifecycle, keyed by the job id, with
 /// the resolved script staged in and the reason carried on failure. The spawn
-/// step is the test seam, as [`run_script_on_host_with`]'s is.
+/// step is the test seam, as [`run_script_on_host_with`]'s is. `profile`
+/// names the `[sandbox.profile.*]` the sandbox is created from; `None`
+/// means the daemon-wide default (the fail-closed `profile_for` fallback
+/// applies to an unknown name, as to an unset one).
+#[allow(clippy::too_many_arguments)]
 async fn run_script_in_sandbox(
     sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
     reg: &ShellRegistry,
@@ -659,6 +705,7 @@ async fn run_script_in_sandbox(
     host_path: &str,
     script_name: &str,
     config: &Config,
+    profile: Option<&str>,
 ) -> crate::daemon::executor::ghost_remote::ShellRunOutcome {
     let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
     let run = crate::shell::real_runner(program);
@@ -668,7 +715,7 @@ async fn run_script_in_sandbox(
         &config.sandbox,
         crate::daemon::executor::sbx::SandboxKind::Ghost,
         &job.id,
-        config.sandbox.script_profile.as_deref(),
+        profile,
     )
     .await;
     let sandbox = match ensured {

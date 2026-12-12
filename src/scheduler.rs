@@ -165,6 +165,52 @@ impl ActionOn {
     }
 }
 
+/// Where a scheduled script job runs when the sandbox is enabled:
+/// today's decision (`[sandbox] script_profile` or the default), the
+/// host, or a named `[sandbox.profile.*]`. Stored in `schedules.json`
+/// as a plain string; the keywords `"inherit"` and `"host"` are never
+/// profile names.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum JobSandbox {
+    /// Follow the daemon-wide decision: the sandbox under
+    /// `script_profile`, or the default profile (no network) when unset.
+    #[default]
+    Inherit,
+    /// Run on the daemon host, unsandboxed, even with the sandbox enabled.
+    Host,
+    /// Run in the sandbox of this configured profile name. An unknown
+    /// name falls back fail-closed at run time (`profile_for`), as an
+    /// unknown `script_profile` does.
+    Profile(String),
+}
+
+impl JobSandbox {
+    pub fn as_str(&self) -> &str {
+        match self {
+            JobSandbox::Inherit => "inherit",
+            JobSandbox::Host => "host",
+            JobSandbox::Profile(name) => name,
+        }
+    }
+}
+
+impl Serialize for JobSandbox {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for JobSandbox {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        Ok(match s.as_str() {
+            "inherit" => JobSandbox::Inherit,
+            "host" => JobSandbox::Host,
+            _ => JobSandbox::Profile(s),
+        })
+    }
+}
+
 /// Lifecycle state of a scheduled job.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum JobStatus {
@@ -236,10 +282,17 @@ pub struct ScheduledJob {
     /// run log: the status alone can no longer carry it.
     #[serde(default)]
     pub last_error: Option<String>,
+    /// Where the job runs when the sandbox is enabled. Absent on jobs
+    /// written by older stores: they load as [`JobSandbox::Inherit`],
+    /// today's behaviour.
+    #[serde(default)]
+    pub sandbox: JobSandbox,
 }
 
 impl ScheduledJob {
-    /// Create a new job with a fresh UUID.
+    /// Create a new job with a fresh UUID. The job inherits the
+    /// daemon-wide sandbox decision; a caller that wants another
+    /// placement sets `sandbox` afterwards.
     pub fn new(
         name: String,
         kind: ScheduleKind,
@@ -256,6 +309,7 @@ impl ScheduledJob {
             created_at: Utc::now(),
             last_run: None,
             last_error: None,
+            sandbox: JobSandbox::Inherit,
         }
     }
 }
@@ -1771,6 +1825,41 @@ mod tests {
                 next_run: jobs[0].kind.next_run().unwrap(),
             },
             "tz survives a save → load round trip"
+        );
+    }
+
+    #[test]
+    fn old_store_loads_jobs_as_inherit() {
+        let (_home, dir) = crate::test_home();
+        let path = dir.path().join("schedules.json");
+        std::fs::write(
+            &path,
+            r#"[
+  {
+    "id": "11111111-1111-1111-1111-111111111111",
+    "name": "legacy",
+    "kind": {
+      "type": "Cron",
+      "expression": "0 5 * * *",
+      "next_run": "2030-01-01T05:00:00Z"
+    },
+    "action": { "type": "Alert" },
+    "runbook": null,
+    "status": "Pending",
+    "created_at": "2026-01-01T00:00:00Z",
+    "last_run": null,
+    "last_error": null
+  }
+]"#,
+        )
+        .unwrap();
+        let store = ScheduleStore::load_or_create(path).unwrap();
+        let jobs = store.list();
+        assert_eq!(jobs.len(), 1, "the legacy job loads");
+        assert_eq!(
+            jobs[0].sandbox,
+            JobSandbox::Inherit,
+            "a job without a sandbox key loads as Inherit — today's behaviour"
         );
     }
 
