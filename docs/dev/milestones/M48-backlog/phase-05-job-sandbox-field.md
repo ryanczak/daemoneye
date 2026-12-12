@@ -1,7 +1,7 @@
 # Phase 05 — job-sandbox-field: a scheduled job says where it runs
 
 **Milestone:** M48 — Issue backlog
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-12
 **Depends on:** phase 04 (done)
 **Estimated diff:** about +400 / −40 lines (half of it tests)
@@ -11,6 +11,7 @@
 
 - 2026-12-12 — drafted (todo).
 - 2026-12-12 — PE confirmed two architect calls: with `[sandbox]` disabled every job runs on the host, whatever its field; `schedule_command` refuses an unconfigured profile name before any prompt.
+- 2026-12-12 — run 1 complete → review; bounced (in-progress) on [bug-05-1](bugs/bug-05-1.md): `sandbox: "host"`/`"inherit"` with a ghost job is accepted, a ghost job's panel claims the script sandbox, a new `#[allow]`, a dead `_config` parameter, and a step-1 red line the session log does not hold. Criteria 5–6 added.
 
 ## Goal
 
@@ -214,6 +215,30 @@ spare you the reading.
    - the red line from step 1 of the edit order;
    - the lines from criterion 2;
    - the green lines for criteria 1 and 3.
+5. **Bounce — bug-05-1 (ghost jobs).** A `schedule_command` whose
+   resolved action is a ghost job (an explicit `ghost_runbook`, or the
+   inferred empty-`command` + `runbook` path), given **any** `sandbox`
+   value (`"host"` and `"inherit"` included), is refused with no prompt
+   and no job. A ghost job's approval panel carries no sandbox clause.
+   The script-job clauses stay as specified. In `scheduled.rs` there is
+   no new `#[allow]` and no dead `teardown_job_run` parameter. These
+   print nothing, `2` and `0` (today: both names, `3`, `1`):
+   - `for t in schedule_command_refuses_host_with_a_ghost_runbook schedule_command_ghost_panel_has_no_sandbox_clause; do grep -rqE "fn $t\b" src || echo "missing: $t"; done`
+   - `grep -c "allow(clippy::too_many_arguments)" src/daemon/scheduled.rs`
+   - `grep -c "_config: &Config" src/daemon/scheduled.rs`
+
+   The bug doc says what each test drives and asserts.
+6. **Bounce — bug-05-1 (evidence).** Run two mutations for real, and
+   paste each red `test result:` line and its green restore in a fenced
+   block in a new Update Log entry:
+   - `#[serde(default)]` removed from `ScheduledJob.sandbox`:
+     `old_store_loads_jobs_as_inherit` fails.
+   - The ghost refusal narrowed back to profile names only:
+     `schedule_command_refuses_host_with_a_ghost_runbook` fails.
+
+   Afterwards
+   `grep -cE 'test result: FAIL[E]D' docs/dev/milestones/M48-backlog/phase-05-job-sandbox-field.md`
+   prints at least `4` (today `2`).
 
 ## Test plan
 
