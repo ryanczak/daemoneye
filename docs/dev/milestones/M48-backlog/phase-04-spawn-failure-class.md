@@ -1,7 +1,7 @@
 # Phase 04 — spawn-failure-class: a job that never started is not a failed script
 
 **Milestone:** M48 — Issue backlog
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-12
 **Depends on:** phase 03 (done)
 **Estimated diff:** about +350 / −60 lines (half of it tests)
@@ -11,6 +11,7 @@
 
 - 2026-12-12 — drafted (todo).
 - 2026-12-12 — run 1 hard_fail (NoProgressStall, 100 read-only turns, no edit); refined with Notes for executor (below) and re-dispatched.
+- 2026-12-12 — run 2 complete → review; bounced (in-progress) on [bug-04-1](bugs/bug-04-1.md): the not-started path skips the job's shell/sandbox teardown, and the claimed mutation evidence is absent. Criteria 5–6 added.
 
 ## Goal
 
@@ -207,6 +208,23 @@ No other doc changes; `CLAUDE.md` and `architecture.md` are phase 12's.
    - the red line from step 1 of the edit order;
    - the lines from criterion 2;
    - the green lines for criteria 1 and 3.
+5. **Bounce — bug-04-1 (teardown).** A not-started run still closes the
+   job's owner shells and, with `[sandbox] enabled`, tears its sandbox
+   down, as a started run does. A test named
+   `scheduled_not_started_still_closes_the_job_shells` gives the job's
+   `Owner::Scheduler` a live shell through `run_script_on_host_with` and
+   `spawn_in_process_host`, drives `script_job_bookkeeping` with a
+   `not_started: true` outcome, and asserts the registry holds no live
+   shell for that owner afterwards. This prints nothing:
+   `grep -qE "fn scheduled_not_started_still_closes_the_job_shells\b" src/daemon/scheduled_tests.rs || echo missing`
+   Fix the two minor items in the bug doc as well.
+6. **Bounce — bug-04-1 (evidence).** Run both mutations for real: the
+   not-started return moved back above the teardown (the criterion-5
+   test fails), and criterion 2's (`scheduled_spawn_failure_is_not_started`
+   fails). Paste each red `test result:` line and its green restore in a
+   fenced block in a new Update Log entry. Afterwards,
+   `grep -cE 'test result: FAIL[E]D' docs/dev/milestones/M48-backlog/phase-04-spawn-failure-class.md`
+   prints at least `2` (it prints `0` today).
 
 ## Test plan
 
