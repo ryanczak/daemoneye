@@ -1,7 +1,7 @@
 # Phase 01 — script-write-event: every artifact mutation leaves an event
 
 **Milestone:** M48 — Issue backlog
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-12
 **Depends on:** none
 **Estimated diff:** about +200 / −0 lines (most of it tests)
@@ -11,6 +11,7 @@
 
 - 2026-12-12 — drafted (todo).
 - 2026-12-12 — started (in-progress).
+- 2026-12-12 — review; approved first try (done).
 
 ## Goal
 
@@ -421,3 +422,21 @@ kill: (-184514): No such process
 **Commit:** f445ba54958776b4109e0a6db96c30e4ed243539
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-12
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (190 turns)
+- **Scope deviations:** none. The executor added one extra test,
+  `every_event_row_names_at_least_one_event`. It also removed a blank
+  line from `executor/mod.rs`, which sits at exactly the 800-line
+  production cap. Both are inside the closed file list.
+- **Calibration:** `src/daemon/executor/mod.rs` is at the hygiene cap
+  (800 production lines). A later phase that adds production code there
+  needs a child module or an allowlist entry. Reviewer re-run: fmt,
+  build, clippy and `cargo test` all green (lib 4189). Leak check: no
+  test record reached the real `~/.daemoneye` event log. The files that
+  changed there were written by the live daemon (pid 60201). The `/tmp`
+  litter (`de_test_*.json`, `daemoneye_schedules_*.json`) comes from
+  `src/scheduler.rs` tests that predate this phase.

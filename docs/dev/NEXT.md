@@ -18,7 +18,8 @@ M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
 **Active phase:** M48 phase 01 script-write-event
 ([`phase-01-script-write-event.md`](milestones/M48-backlog/phase-01-script-write-event.md)),
-drafted 2026-12-12, todo. Dispatch with `/rexymcp:dispatch`.
+done 2026-12-12 (approved first try). Phase 02 agent-merge is next
+(`/rexymcp:architect next`).
 
 M47 history:
 - 13 skills-live-close — done 2026-12-10 (architect takeover; the PE
