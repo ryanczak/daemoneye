@@ -1,7 +1,7 @@
 # Bug 2 on phase-07c: the reuse rule runs even when a live-sudo shell was picked
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-12)
 **Filed:** 2026-12-12
 
 ## What's wrong
@@ -38,9 +38,9 @@ evaluated only on the `None` path.
 
 ## Definition of done
 
-- [ ] `grep -nE '\.or\(' src/daemon/executor/dispatch_foreground.rs`
+- [x] `grep -nE '\.or\(' src/daemon/executor/dispatch_foreground.rs`
       prints nothing. Against f01a250f it prints
       `94:                    .or(crate::shell::reusable_shell_for_owner(shells, owner, host.clone()).await),`.
-- [ ] `reusable_shell_for_owner` is awaited only when the live-sudo pick
+- [x] `reusable_shell_for_owner` is awaited only when the live-sudo pick
       is `None` (read the diff). The picks themselves do not change.
-- [ ] The four gates pass.
+- [x] The four gates pass.

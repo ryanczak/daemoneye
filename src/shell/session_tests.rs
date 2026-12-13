@@ -1405,6 +1405,51 @@ async fn live_sudo_shell_prefers_the_shell_holding_sudo() {
     );
 }
 
+/// Both shells hold an in-window sudo record; the **lower**-numbered one's
+/// is the more recent. The rule orders by the record, most recent first,
+/// never by index: the lower shell is handed back.
+#[tokio::test]
+async fn live_sudo_shell_prefers_the_most_recent_sudo() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("sudo-recent".into());
+    let now = now_unix();
+
+    for (index, age) in [(0u32, 10u64), (1, 600)] {
+        let id = ShellId::from_index(index);
+        spawn_in_process_host(id.clone())
+            .await
+            .unwrap_or_else(|e| panic!("shell s{index} spawns: {e:#}"));
+        with_shells(&reg, |store| {
+            store.insert(
+                id.as_str().to_string(),
+                ShellRecord {
+                    id: id.clone(),
+                    owner: owner.clone(),
+                    host: crate::host::HostId::Local,
+                    sandbox: None,
+                    started_unix: 0,
+                    dedicated: false,
+                    exited_unix: None,
+                    last_foreground: None,
+                    in_flight: None,
+                    last_programs: Vec::new(),
+                    sudo_ok_unix: Some(now - age),
+                },
+            );
+        });
+    }
+
+    let picked = live_sudo_shell_for_owner(&reg, owner, crate::host::HostId::Local, now, 900)
+        .await
+        .expect("an in-window sudo shell is handed back");
+    assert_eq!(
+        picked.as_str(),
+        "s0",
+        "the most recent sudo decides, not the index: {picked}"
+    );
+}
+
 /// A sudo record older than the window is not a live sudo session: the
 /// rule returns `None` rather than route to a shell whose credential may
 /// have expired.

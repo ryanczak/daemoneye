@@ -89,10 +89,14 @@ async fn pick_shell_for_run(
             } else {
                 None
             };
-            Ok(
-                picked
-                    .or(crate::shell::reusable_shell_for_owner(shells, owner, host.clone()).await),
-            )
+            // The reuse rule is the fallback only: it probes every candidate,
+            // so it runs when the live-sudo pick found nothing.
+            match picked {
+                Some(id) => Ok(Some(id)),
+                None => {
+                    Ok(crate::shell::reusable_shell_for_owner(shells, owner, host.clone()).await)
+                }
+            }
         }
     }
 }

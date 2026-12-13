@@ -1,7 +1,7 @@
 # Bug 1 on phase-07c: the live-sudo shells are ordered by index, not by most recent sudo
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-12)
 **Filed:** 2026-12-12
 
 ## What's wrong
@@ -53,7 +53,7 @@ descending.
 
 ## Definition of done
 
-- [ ] A new test, `live_sudo_shell_prefers_the_most_recent_sudo`, in
+- [x] A new test, `live_sudo_shell_prefers_the_most_recent_sudo`, in
       `src/shell/session_tests.rs`. One owner holds two idle shells. The
       **lower**-numbered one has the **more recent** record. Both records
       are inside the window. The test asserts that the lower-numbered
@@ -61,8 +61,8 @@ descending.
       `missing: live_sudo_shell_prefers_the_most_recent_sudo`. After the
       fix it prints nothing:
       `for t in live_sudo_shell_prefers_the_most_recent_sudo; do grep -rqE "fn $t\\b" src || echo "missing: $t"; done`
-- [ ] That test is red against the reversal and green after the fix. Paste
+- [x] That test is red against the reversal and green after the fix. Paste
       both `test result:` lines from your own tool output.
-- [ ] `grep -n 'candidates.reverse' src/shell/session.rs` prints nothing.
+- [x] `grep -n 'candidates.reverse' src/shell/session.rs` prints nothing.
       Against f01a250f it prints `608:    candidates.reverse();`.
-- [ ] The four gates pass.
+- [x] The four gates pass.

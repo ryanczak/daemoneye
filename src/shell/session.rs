@@ -580,10 +580,6 @@ where
     Ok((id, socket))
 }
 
-#[cfg(test)]
-#[path = "session_tests.rs"]
-mod tests;
-
 /// This session's shell whose sudo session is still live — sudo last
 /// completed there inside `window_secs` — and which is now idle at a
 /// prompt, so the next sudo command can ride the cached credential. The
@@ -596,20 +592,30 @@ pub async fn live_sudo_shell_for_owner(
     now_unix: u64,
     window_secs: u64,
 ) -> Option<ShellId> {
-    let mut candidates = reuse_candidates(reg, owner, host);
-    candidates.retain(|id| {
-        with_shells(reg, |store| {
-            store
-                .get(id.as_str())
-                .and_then(|record| record.sudo_ok_unix)
-                .is_some_and(|t| now_unix.saturating_sub(t) < window_secs)
-        })
+    // The reuse rule's candidates that hold an in-window record, with the
+    // record's time, most recent sudo first; the index order the candidates
+    // arrive in breaks a tie (the sort is stable).
+    let candidates = reuse_candidates(reg, owner, host);
+    let mut live: Vec<(ShellId, u64)> = with_shells(reg, |store| {
+        candidates
+            .into_iter()
+            .filter_map(|id| {
+                let t = store
+                    .get(id.as_str())
+                    .and_then(|record| record.sudo_ok_unix)?;
+                (now_unix.saturating_sub(t) < window_secs).then_some((id, t))
+            })
+            .collect()
     });
-    candidates.reverse();
-    for id in candidates {
+    live.sort_by_key(|(_, t)| std::cmp::Reverse(*t));
+    for (id, _) in live {
         if probe_foreground(reg, &id, PROBE_TIMEOUT).await == crate::shell::Foreground::Prompt {
             return Some(id);
         }
     }
     None
 }
+
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod tests;

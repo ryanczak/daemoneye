@@ -1,7 +1,7 @@
 # Phase 07c — sudo-shell-route: a sudo command goes where sudo already is
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress (bounced: [bug-07c-1](bugs/bug-07c-1.md), [bug-07c-2](bugs/bug-07c-2.md))
+**Status:** done
 **Drafted:** 2026-12-12
 **Depends on:** phase 07b (done)
 **Estimated diff:** about +260 / −15 lines (half of it tests)
@@ -13,6 +13,7 @@
   adds the probe at the window's edge and shows the live-sudo shell.
 - 2026-12-12 — bounced (in-progress): [bug-07c-1](bugs/bug-07c-1.md)
   (major), [bug-07c-2](bugs/bug-07c-2.md) (minor).
+- 2026-12-12 — bug-07c-1 and bug-07c-2 taken over by the architect (assist 1): in-window shells ordered by the most recent sudo; the reuse fallback runs only on `None`; done (escalated).
 
 ## Goal
 
@@ -524,3 +525,63 @@ kill: (-1451675): No such process
   - A sudo that fails three password attempts still returns `Ok` with a
     non-zero exit, so it records. Required behaviour 2 accepts this, and
     the only effect is a routing preference.
+
+### Takeover — bug-07c-1 and bug-07c-2, 2026-12-12 (Claude Code, direct)
+
+- **bug-07c-1, in `src/shell/session.rs`.** `live_sudo_shell_for_owner`
+  now keeps the reuse rule's candidates that hold an in-window record,
+  with the record's time, and sorts them with
+  `sort_by_key(|(_, t)| Reverse(*t))`: most recent sudo first, and a
+  stable sort keeps index order on a tie. `candidates.reverse()` is gone.
+  The function now sits above `mod tests;` (a review nit).
+- **bug-07c-2, in `src/daemon/executor/dispatch_foreground.rs`.** The
+  eager `picked.or(reusable_shell_for_owner(…).await)` is now a `match`.
+  The reuse rule's probes run only when the live-sudo pick is `None`.
+- **The new test** `live_sudo_shell_prefers_the_most_recent_sudo` has
+  two in-window shells. s0's record is 10 s old and s1's is 600 s old,
+  with a 900 s window. The test expects `s0`.
+
+Red against the reversal, then green after the fix:
+
+```
+RED (against the reversal):
+assertion `left == right` failed: the most recent sudo decides, not the index: s1
+  left: "s1"
+ right: "s0"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4309 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4309 filtered out; finished in 0.01s
+```
+
+**Criterion 6.**
+- The name loop prints nothing.
+- `grep -n 'candidates.reverse' src/shell/session.rs` prints nothing.
+- `grep -nE '\.or\(' src/daemon/executor/dispatch_foreground.rs` prints
+  nothing.
+
+**Gates.** fmt, build and clippy are clean. `cargo test` passed 4478 and
+failed 0, across 16 binaries. Hygiene, layering and doc_truth pass (14,
+16 and 13 passed). The criterion-4 preservation stat is empty.
+
+**Leak check.** `find ~/.daemoneye -newer /tmp/de-m48-07c-marker -not
+-path '*/var/*'` prints nothing.
+
+### Review verdict — 2026-12-12
+
+- **Verdict:** escalated
+- **Bounces:** 1, with two bugs:
+  - bug-07c-1, major: the in-window shells were ordered by index, not by
+    recency;
+  - bug-07c-2, minor: the eager `Option::or` made the fallback probe run
+    every time.
+- **Executor:**
+  - GLM-5.3-Flash, complete in 244 turns.
+  - Both bugs were fixed by Claude Code (direct).
+- **Scope deviations, accepted:**
+  - `src/shell/mod.rs` re-exports;
+  - `sudo_ok_unix: None` in `foreground.rs` test literals.
+- **Calibration:**
+  - A "most recent first" order needs a test where recency and index
+    disagree. The spec's own "prefers" test let index order pass.
+  - Watch for `Option::or(x.await)`: it awaits eagerly. Name `match` or
+    `or_else` in any spec where the fallback has side effects.
+
