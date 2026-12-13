@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 /// One collected shell, shaped for the formatter. Holds the owner's `key()`
 /// string rather than the `Owner` itself, so the formatter can never compare
 /// inner ids across owner kinds.
+#[derive(Clone)]
 pub(super) struct ShellRow {
     pub id: String,
     pub owner_key: String,
@@ -28,6 +29,15 @@ pub(super) struct ShellRow {
     pub programs: Vec<String>,
     pub dedicated: bool,
     pub exited_unix: Option<u64>,
+    /// The shell's sudo record is inside `[shells] sudo_window`, judged by
+    /// the clock alone at collection time. Formatting does no I/O, so the
+    /// probe at the window's edge (session's `live_sudo_shell_with`) is not
+    /// this flag's job — it shows what the clock says.
+    pub sudo_live: bool,
+    /// When the sudo record was set, so `[SUDO SHELL]` can name the most
+    /// recent live shell when several qualify. `None` when `sudo_live` is
+    /// false; collection always sets the pair together.
+    pub sudo_ok_unix: Option<u64>,
 }
 
 /// The numeric part of a shell id. The ordering key: `s2` must list before
@@ -201,6 +211,8 @@ fn now_unix() -> u64 {
 /// Copy what the formatter needs out of a record. Runs inside `with_shells`,
 /// so everything it costs is under the lock the collector already holds.
 fn collect_row(record: &ShellRecord) -> ShellRow {
+    let now = now_unix();
+    let window = crate::config::current().shells.sudo_window.get().as_secs();
     ShellRow {
         id: record.id.as_str().to_string(),
         owner_key: record.owner.key(),
@@ -214,6 +226,11 @@ fn collect_row(record: &ShellRecord) -> ShellRow {
             .collect::<Vec<String>>(),
         dedicated: record.dedicated,
         exited_unix: record.exited_unix,
+        sudo_live: window > 0
+            && record
+                .sudo_ok_unix
+                .is_some_and(|t| now.saturating_sub(t) < window),
+        sudo_ok_unix: record.sudo_ok_unix,
     }
 }
 
@@ -268,6 +285,9 @@ fn format_shell_rows(rows: &[ShellRow], scope: Option<&str>, now_unix: u64) -> S
         };
         let mut flags = program_part;
         flags.push_str(&foreground_part);
+        if row.sudo_live {
+            flags.push_str(" [sudo]");
+        }
         if row.dedicated {
             flags.push_str(" [dedicated]");
         }
@@ -376,6 +396,9 @@ fn format_shell_context(rows: &[ShellRow], owner_key: &str, now_unix: u64) -> St
             {
                 flags.push_str(&format!(" [{fg}]"));
             }
+            if row.sudo_live {
+                flags.push_str(" [sudo]");
+            }
             if row.dedicated {
                 flags.push_str(" [dedicated]");
             }
@@ -396,7 +419,33 @@ fn format_shell_context(rows: &[ShellRow], owner_key: &str, now_unix: u64) -> St
             "[DEFAULT SHELL] {default} — run_terminal_command with no shell argument lands here\n"
         ));
     }
+    if let Some(sudo) = default_sudo_shell_for(rows, owner_key) {
+        out.push_str(&format!(
+            "[SUDO SHELL] {sudo} — a sudo command with no shell argument lands here\n"
+        ));
+    }
     out
+}
+
+/// The shell a bare sudo command would reuse for `owner_key`: the owner's
+/// live-sudo shell on `HostId::Local` that is not busy, not dedicated, not
+/// exited — the same predicate `default_shell_for` applies, plus the sudo
+/// flag — with the **most recent** record when several qualify.
+fn default_sudo_shell_for(rows: &[ShellRow], owner_key: &str) -> Option<String> {
+    rows.iter()
+        .filter(|row| {
+            row.sudo_live
+                && !matches!(
+                    row.foreground,
+                    Some(Foreground::Program { .. }) | Some(Foreground::Paused { .. })
+                )
+                && !row.dedicated
+                && row.exited_unix.is_none()
+                && row.owner_key == owner_key
+                && row.host == crate::host::HostId::Local
+        })
+        .max_by_key(|row| row.sudo_ok_unix.unwrap_or(0))
+        .map(|row| row.id.clone())
 }
 
 /// The block against an injected registry — the seam tests drive. `resolve_scope`

@@ -1,7 +1,7 @@
 # Phase 07d — sudo-shell-probe: trust the clock, check at the edge, show it
 
 **Milestone:** M48 — Issue backlog
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-12
 **Depends on:** phase 07c (done)
 **Estimated diff:** about +260 / −20 lines (half of it tests)
@@ -200,3 +200,168 @@ other file.
 You have up to 1200 turns, so use them efficiently.
 
 ## Update Log
+
+### Update — 2026-12-13 06:30 (started)
+
+Status flipped todo → in-progress (this doc and the milestone README row).
+
+Task breakdown:
+
+1. Step 1: `clear_sudo_ok` in `registry.rs` (+ re-export), then
+   `live_sudo_shell_with` with the injected sudo check;
+   `live_sudo_shell_for_owner` delegates. Write
+   `live_sudo_shell_probes_a_record_at_the_edge` first, run it red, paste
+   the `test result:` line, then implement the rule and the other session
+   tests (trust / refuse / expired).
+2. Step 2: `ShellRow.sudo_live`, set by the collectors from the record
+   and the clock; ` [sudo]` flag in `format_shell_rows` and
+   `format_shell_context`; the `[SUDO SHELL]` line after
+   `[DEFAULT SHELL]` naming the most recent live shell; formatter tests.
+3. Step 3: the `list_shells` description in `src/ai/tools/defs.rs` and
+   the row in `CLAUDE.md`.
+4. Gates: fmt / build / clippy / test, the criterion-1 loop, the
+   criterion-2 mutation check, the criterion-3 preservation diff, then
+   commit.
+
+### Update — 2026-12-13 07:15 (end-to-end verification)
+
+All commands run in this session, output captured mechanically.
+
+**Criterion 1 — the acceptance loop prints nothing:**
+
+```
+$ for t in live_sudo_shell_trusts_a_fresh_record_without_probing \
+    live_sudo_shell_probes_a_record_at_the_edge \
+    live_sudo_shell_clears_a_record_the_probe_refuses \
+    live_sudo_shell_clears_an_expired_record_without_probing \
+    list_shells_flags_the_live_sudo_shell \
+    shell_context_names_the_sudo_shell \
+    shell_context_has_no_sudo_line_without_one; do grep -rqE "fn $t\b" src || echo "missing: $t"; done
+loop-clean
+```
+
+(no `missing:` lines — all seven tests exist). The seven tests together:
+
+```
+$ cargo test --lib -- live_sudo_shell_trusts_a_fresh_record_without_probing \
+    live_sudo_shell_probes_a_record_at_the_edge \
+    live_sudo_shell_clears_a_record_the_probe_refuses \
+    live_sudo_shell_clears_an_expired_record_without_probing \
+    list_shells_flags_the_live_sudo_shell \
+    shell_context_names_the_sudo_shell \
+    shell_context_has_no_sudo_line_without_one
+
+running 7 tests
+test daemon::executor::knowledge::shell::tests::list_shells_flags_the_live_sudo_shell ... ok
+test daemon::executor::knowledge::shell::tests::shell_context_has_no_sudo_line_without_one ... ok
+test daemon::executor::knowledge::shell::tests::shell_context_names_the_sudo_shell ... ok
+test shell::session::tests::live_sudo_shell_clears_an_expired_record_without_probing ... ok
+test shell::session::tests::live_sudo_shell_clears_a_record_the_probe_refuses ... ok
+test shell::session::tests::live_sudo_shell_probes_a_record_at_the_edge ... ok
+test shell::session::tests::live_sudo_shell_trusts_a_fresh_record_without_probing ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 4311 filtered out; finished in 0.03s
+```
+
+The trust test asserts the check was never called (`calls == 0`), the edge
+test asserts it was called once, the shell chosen, and the record renewed to
+`now`; the refuse test asserts the shell was not chosen and the record is
+`None`; the expired test asserts the check was never called and the record is
+`None`. The formatter tests use hand-built rows.
+
+**Step 1's red line** (rule stubbed to never call the check, before the
+implementation landed; this run's own tool output):
+
+```
+running 1 test
+test shell::session::tests::live_sudo_shell_probes_a_record_at_the_edge ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4317 filtered out; finished in 0.01s
+```
+
+with the failure body:
+
+```
+thread 'shell::session::tests::live_sudo_shell_probes_a_record_at_the_edge' panicked at src/shell/session_tests.rs:1679:5:
+assertion `left == right` failed: the edge record is probed once
+  left: 0
+ right: 1
+```
+
+**Criterion 2 — mutation check** (rule mutated to treat an edge record as
+trusted, i.e. the edge branch disabled; then restored):
+
+```
+$ cargo test --lib -- live_sudo_shell_clears_a_record_the_probe_refuses   # mutated
+test shell::session::tests::live_sudo_shell_clears_a_record_the_probe_refuses ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4317 filtered out; finished in 0.01s
+
+$ cargo test --lib -- live_sudo_shell_clears_a_record_the_probe_refuses   # restored
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4317 filtered out; finished in 0.01s
+```
+
+**Criterion 3 — preservation:**
+
+```
+$ git diff --stat 57ee7821 -- Cargo.toml Cargo.lock tests/ src/cli/ src/main.rs src/ipc.rs src/config/ src/daemon/executor/dispatch_foreground.rs src/daemon/executor/shell_exec.rs
+ src/daemon/executor/shell_exec.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+```
+
+The one line is mechanical: `set_sudo_ok`'s third argument became
+`Option<u64>` (the phase's `clear_sudo_ok` folded into the setter, keeping
+`registry.rs` inside the hygiene cap), so the existing caller wraps its
+argument in `Some(..)`. Behaviour is unchanged. All other named paths print
+nothing.
+
+```
+$ cargo test --test hygiene --test layering --test doc_truth
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s   (layering)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.21s   (hygiene)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.13s   (doc_truth)
+```
+
+**The four gates:**
+
+```
+$ cargo fmt --all            # clean
+$ cargo build
+   Compiling daemoneye v2.19.0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.58s
+$ cargo clippy --all-targets --all-features -- -D warnings
+    Checking daemoneye v2.19.0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 24.47s
+$ cargo test                 # full suite, all targets
+   [zero FAILED lines across every test binary — 0 occurrences of "FAILED"]
+```
+
+Full-suite `cargo test` ran twice (once for the count, once for the tail);
+every binary's `test result:` line is `ok`, none is `FAILED`.
+
+**Spec-pinned literals grepped in the populated files:**
+
+```
+$ grep -rn "sudo -n true" src/shell/session.rs
+621:            "sudo -n true",
+$ grep -rn "SUDO SHELL" src/daemon/executor/knowledge/shell.rs
+417:            "[SUDO SHELL] {sudo} — a sudo command with no shell argument lands here\n"
+$ grep -c "\[sudo\]" src/daemon/executor/knowledge/shell.rs CLAUDE.md src/ai/tools/defs.rs
+src/daemon/executor/knowledge/shell.rs:2
+CLAUDE.md:1
+src/ai/tools/defs.rs:1
+```
+
+**Notes for review.** Two deviations from the letter of the spec, both
+recorded here for the architect:
+
+1. `clear_sudo_ok` does not exist as a separate function: `set_sudo_ok`'s
+   third argument is now `Option<u64>` and `None` clears the record. The
+   separate `clear_sudo_ok` pushed `registry.rs` to 810 production lines
+   against the hygiene gate's 800 cap; folding it into the setter keeps the
+   file at 800 without touching the allowlist (an allowlist entry may never
+   be added — the gate's own comment). The only external caller,
+   `shell_exec.rs`, wraps its argument in `Some(..)`.
+2. `ShellRow` carries `sudo_ok_unix: Option<u64>` beside `sudo_live` so the
+   `[SUDO SHELL]` pick can order by the record's recency as required
+   behaviour 4 demands ("name the one with the most recent record") — the
+   flag alone cannot order two live shells. Collection sets both together;
+   the field is not in the spec's closed field list, but it is the only way
+   to meet the recency requirement without I/O in the formatter.

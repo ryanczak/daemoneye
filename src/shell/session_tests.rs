@@ -1562,3 +1562,198 @@ async fn live_sudo_shell_skips_a_dedicated_shell() {
         "a dedicated shell is never offered: {picked:?}"
     );
 }
+
+// ── live_sudo_shell_with (M48 phase-07d) ────────────────────────────────
+
+/// A counting check closure that answers `ok` every time it is called and
+/// remembers how many times that was. No test runs a real `sudo`.
+fn counting_check(
+    ok: bool,
+) -> (
+    impl FnMut(&ShellId) -> std::future::Ready<bool> + 'static,
+    Arc<AtomicUsize>,
+) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let check = move |_: &ShellId| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        std::future::ready(ok)
+    };
+    (check, calls)
+}
+
+fn seed_sudo_shell(reg: &ShellRegistry, owner: &Owner, index: u32, age: u64) -> ShellId {
+    let id = ShellId::from_index(index);
+    with_shells(reg, |store| {
+        store.insert(
+            id.as_str().to_string(),
+            ShellRecord {
+                id: id.clone(),
+                owner: owner.clone(),
+                host: crate::host::HostId::Local,
+                sandbox: None,
+                started_unix: 0,
+                dedicated: false,
+                exited_unix: None,
+                last_foreground: None,
+                in_flight: None,
+                last_programs: Vec::new(),
+                sudo_ok_unix: Some(now_unix() - age),
+            },
+        );
+    });
+    id
+}
+
+fn sudo_record(reg: &ShellRegistry, id: &ShellId) -> Option<u64> {
+    with_shells(reg, |store| {
+        store.get(id.as_str()).and_then(|r| r.sudo_ok_unix)
+    })
+}
+
+/// A record well inside the window is trusted on the clock alone: the check
+/// is never called, and the shell is chosen.
+#[tokio::test]
+async fn live_sudo_shell_trusts_a_fresh_record_without_probing() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("sudo-trust".into());
+    let id = ShellId::from_index(0);
+    spawn_in_process_host(id.clone())
+        .await
+        .expect("the shell spawns");
+    seed_sudo_shell(&reg, &owner, 0, 10);
+    let (mut check, calls) = counting_check(true);
+
+    let picked = live_sudo_shell_with(
+        &reg,
+        owner,
+        crate::host::HostId::Local,
+        now_unix(),
+        900,
+        &mut check,
+    )
+    .await
+    .expect("a fresh record is chosen on the clock");
+
+    assert_eq!(picked.as_str(), "s0", "the trusted shell is handed back");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "a trusted record must not be probed"
+    );
+}
+
+/// A record at the window's edge — sudo's own timeout may differ — is
+/// checked with the injected probe before it is trusted. A passing probe
+/// renews the record to `now` and the shell is chosen.
+#[tokio::test]
+async fn live_sudo_shell_probes_a_record_at_the_edge() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("sudo-edge".into());
+    let id = ShellId::from_index(0);
+    spawn_in_process_host(id.clone())
+        .await
+        .expect("the shell spawns");
+    let now = now_unix();
+    seed_sudo_shell(&reg, &owner, 0, 860);
+    let (mut check, calls) = counting_check(true);
+
+    let picked = live_sudo_shell_with(
+        &reg,
+        owner,
+        crate::host::HostId::Local,
+        now,
+        900,
+        &mut check,
+    )
+    .await
+    .expect("a probe-passed record is chosen");
+
+    assert_eq!(
+        picked.as_str(),
+        "s0",
+        "the edge shell is handed back: {picked}"
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "the edge record is probed once"
+    );
+    assert_eq!(
+        sudo_record(&reg, &id),
+        Some(now),
+        "a passing probe renews the record to now"
+    );
+}
+
+/// A probe that refuses — sudo no longer live, or the check erroring or
+/// timing out — drops the record and the shell is not chosen.
+#[tokio::test]
+async fn live_sudo_shell_clears_a_record_the_probe_refuses() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("sudo-refuse".into());
+    let id = ShellId::from_index(0);
+    spawn_in_process_host(id.clone())
+        .await
+        .expect("the shell spawns");
+    seed_sudo_shell(&reg, &owner, 0, 860);
+    let (mut check, calls) = counting_check(false);
+
+    let picked = live_sudo_shell_with(
+        &reg,
+        owner,
+        crate::host::HostId::Local,
+        now_unix(),
+        900,
+        &mut check,
+    )
+    .await;
+
+    assert!(picked.is_none(), "a refused probe is not handed back");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "the edge record was probed"
+    );
+    assert_eq!(
+        sudo_record(&reg, &id),
+        None,
+        "a refused probe clears the record"
+    );
+}
+
+/// A record double the window old is expired: the record is cleared and the
+/// shell skipped without spending a probe on it.
+#[tokio::test]
+async fn live_sudo_shell_clears_an_expired_record_without_probing() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("sudo-expired-2x".into());
+    let id = ShellId::from_index(0);
+    spawn_in_process_host(id.clone())
+        .await
+        .expect("the shell spawns");
+    seed_sudo_shell(&reg, &owner, 0, 1800);
+    let (mut check, calls) = counting_check(true);
+
+    let picked = live_sudo_shell_with(
+        &reg,
+        owner,
+        crate::host::HostId::Local,
+        now_unix(),
+        900,
+        &mut check,
+    )
+    .await;
+
+    assert!(picked.is_none(), "an expired record is not handed back");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "an expired record is dropped without a probe"
+    );
+    assert_eq!(sudo_record(&reg, &id), None, "an expired record is cleared");
+}

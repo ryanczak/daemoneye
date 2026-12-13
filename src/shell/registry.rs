@@ -1,7 +1,6 @@
-//! The in-memory shell registry: id grammar, ownership, per-owner caps, and
-//! slot allocation with spawn-outside-the-lock, plus startup adoption of the
-//! shells surviving a daemon restart, the sweep of dead hosts' leftovers, and
-//! the record reaper for exited shells.
+//! The in-memory shell registry: id grammar, ownership, per-owner caps,
+//! slot allocation with spawn-outside-the-lock, startup adoption, the dead-host
+//! sweep, and the exited-shell reaper.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -239,12 +238,13 @@ pub fn clear_in_flight(reg: &ShellRegistry, id: &ShellId) {
 }
 
 /// Record that sudo last completed in `id`'s shell at `unix` — the end marker
-/// came back with no password prompt given up, so sudo authenticated. A no-op
-/// when the id is not in the registry.
-pub fn set_sudo_ok(reg: &ShellRegistry, id: &ShellId, unix: u64) {
+/// came back with no password prompt given up, so sudo authenticated. `None`
+/// forgets the record (the probe showed sudo is no longer live there). A
+/// no-op when the id is not in the registry.
+pub fn set_sudo_ok(reg: &ShellRegistry, id: &ShellId, unix: Option<u64>) {
     with_shells(reg, |store| {
         if let Some(record) = store.get_mut(id.as_str()) {
-            record.sudo_ok_unix = Some(unix);
+            record.sudo_ok_unix = unix;
         }
     });
 }

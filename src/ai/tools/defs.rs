@@ -892,11 +892,11 @@ pub static TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "list_shells",
         description: "List the PTY shells the daemon is running on the daemon host, with \
-                      each shell's id (like \"s3\"), owner, age, and flags (`dedicated` / \
-                      `exited`) plus what held the shell when last observed (`running <cmd>`, \
-                      `running <cmd> (TUI)`, `paused <cmd>`; exited shells are omitted). \
-                      An observability tool: use it to see which shells exist and what \
-                      state they are in.",
+                      each shell's id (like \"s3\"), owner, age, and flags (`sudo` / \
+                      `dedicated` / `exited`) plus what held the shell when last observed \
+                      (`running <cmd>`, `running <cmd> (TUI)`, `paused <cmd>`; exited shells \
+                      are omitted). An observability tool: use it to see which shells exist \
+                      and what state they are in.",
         params: &[ParamDef {
             name: "scope",
             ty: ParamTy::Str,

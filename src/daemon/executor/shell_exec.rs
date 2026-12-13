@@ -588,7 +588,7 @@ where
             // The end marker came back with no prompt given up, so sudo
             // authenticated (the command's own exit code is irrelevant):
             // this shell's tty now holds sudo's cached credential.
-            crate::shell::set_sudo_ok(reg, &id, now_unix());
+            crate::shell::set_sudo_ok(reg, &id, Some(now_unix()));
             finish_run(reg, cmd, &id, &outcome, before).await
         }
         Err(e) => {

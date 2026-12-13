@@ -64,6 +64,8 @@ fn row(
         programs: Vec::new(),
         dedicated,
         exited_unix,
+        sudo_live: false,
+        sudo_ok_unix: None,
     }
 }
 
@@ -77,6 +79,8 @@ fn row_on(id: &str, owner_key: &str, host: crate::host::HostId, started_unix: u6
         programs: Vec::new(),
         dedicated: false,
         exited_unix: None,
+        sudo_live: false,
+        sudo_ok_unix: None,
     }
 }
 
@@ -1052,6 +1056,8 @@ fn a_named_host_is_shown() {
         programs: Vec::new(),
         dedicated: false,
         exited_unix: None,
+        sudo_live: false,
+        sudo_ok_unix: None,
     }];
     let out = format_shell_rows(&rows, None, NOW);
     assert!(
@@ -1555,3 +1561,110 @@ fn read_shell_lines_clamps_to_the_tail() {
 mod lifecycle;
 #[path = "shell_observer_tests.rs"]
 mod observers;
+
+// -- the sudo flag (M48 phase-07d) ---------------------------------------
+
+#[test]
+fn list_shells_flags_the_live_sudo_shell() {
+    let rows = vec![
+        row("s0", "chat:a", NOW - 100, None, false, None),
+        row("s1", "chat:a", NOW - 60, None, false, None),
+    ];
+    let mut live = rows.clone();
+    live[1].sudo_live = true;
+    let out = format_shell_rows(&live, None, NOW);
+    let line = out.lines().find(|l| l.contains("s1 ")).expect("s1's line");
+    assert!(
+        line.contains(" [sudo]"),
+        "a live-sudo row carries the flag: {line:?}"
+    );
+    let plain = out.lines().find(|l| l.contains("s0 ")).expect("s0's line");
+    assert!(
+        !plain.contains("[sudo]"),
+        "a row without the record carries no flag: {plain:?}"
+    );
+    let without = format_shell_rows(&rows, None, NOW);
+    assert!(
+        !without.contains("[sudo]"),
+        "no flag when no row is sudo-live: {without}"
+    );
+}
+
+#[test]
+fn shell_context_names_the_sudo_shell() {
+    let rows = vec![
+        row("s0", "chat:a", NOW - 100, None, false, None),
+        row("s1", "chat:a", NOW - 60, None, false, None),
+    ];
+    let mut live = rows.clone();
+    live[1].sudo_live = true;
+    let out = format_shell_context(&live, "chat:a", NOW);
+    assert!(
+        out.contains("s1 age:1m [sudo]"),
+        "the live-sudo shell carries the flag in the block: {out}"
+    );
+    assert!(
+        out.contains("[SUDO SHELL] s1 — a sudo command with no shell argument lands here"),
+        "the sudo line follows the default line: {out}"
+    );
+    assert!(
+        out.find("[DEFAULT SHELL]")
+            .is_some_and(|d| out.find("[SUDO SHELL]").is_some_and(|s| s > d)),
+        "[SUDO SHELL] comes after [DEFAULT SHELL]: {out}"
+    );
+
+    // No live-sudo shell — no sudo line at all.
+    let none = format_shell_context(&rows, "chat:a", NOW);
+    assert!(
+        !none.contains("[SUDO SHELL]"),
+        "no sudo line when no shell is sudo-live: {none}"
+    );
+
+    // A busy sudo shell is not named: the command would not land there.
+    let mut busy = rows.clone();
+    busy[1].sudo_live = true;
+    busy[1].foreground = Some(Foreground::Program {
+        cmd: "make".to_string(),
+        tui: false,
+    });
+    let busy_out = format_shell_context(&busy, "chat:a", NOW);
+    assert!(
+        !busy_out.contains("[SUDO SHELL]"),
+        "a busy sudo shell is not named: {busy_out}"
+    );
+
+    // Another owner's live-sudo shell is not this owner's line.
+    let mut foreign = rows.clone();
+    foreign[1].sudo_live = true;
+    foreign[1].owner_key = "chat:b".to_string();
+    let foreign_out = format_shell_context(&foreign, "chat:a", NOW);
+    assert!(
+        !foreign_out.contains("[SUDO SHELL]"),
+        "another owner's sudo shell is not named: {foreign_out}"
+    );
+}
+
+#[test]
+fn shell_context_has_no_sudo_line_without_one() {
+    let rows = vec![row("s0", "chat:a", NOW - 100, None, false, None)];
+    let out = format_shell_context(&rows, "chat:a", NOW);
+    assert!(
+        !out.contains("[SUDO SHELL]"),
+        "no live-sudo shell means no sudo line: {out}"
+    );
+}
+
+#[test]
+fn shell_context_names_the_most_recent_sudo_shell_when_several_are_live() {
+    let mut s0 = row("s0", "chat:a", NOW - 100, None, false, None);
+    s0.sudo_live = true;
+    s0.sudo_ok_unix = Some(NOW - 1200);
+    let mut s3 = row("s3", "chat:a", NOW - 90, None, false, None);
+    s3.sudo_live = true;
+    s3.sudo_ok_unix = Some(NOW - 60);
+    let out = format_shell_context(&[s0, s3], "chat:a", NOW);
+    assert!(
+        out.contains("[SUDO SHELL] s3"),
+        "the most recent record's shell is named, not the lowest index: {out}"
+    );
+}

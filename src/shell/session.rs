@@ -11,8 +11,8 @@ use crate::host::ssh_argv;
 use crate::shell::foreground::Foreground;
 use crate::shell::launch;
 use crate::shell::registry::{
-    Owner, ShellId, ShellRecord, ShellRegistry, host_is_alive, sandbox_sidecar_path, spawn_for,
-    spawn_for_on_host, with_shells, write_sandbox_sidecar,
+    Owner, ShellId, ShellRecord, ShellRegistry, host_is_alive, sandbox_sidecar_path, set_sudo_ok,
+    spawn_for, spawn_for_on_host, with_shells, write_sandbox_sidecar,
 };
 
 /// How long `probe_foreground` waits for one `Status`/`Screen` round-trip.
@@ -585,6 +585,13 @@ where
 /// prompt, so the next sudo command can ride the cached credential. The
 /// candidates are the reuse rule's (`reusable_shell_for_owner`), ordered
 /// most recent sudo first; a busy shell is skipped, never removed.
+///
+/// A record near or past the window's end is a guess — sudo's own timeout
+/// may differ from the configured window — so such a candidate is checked
+/// with a non-interactive `sudo -n true` before it is trusted (M48 07d):
+/// the production [`sudo_ok_probe`]. A passing probe renews the record;
+/// any other answer clears it and the walk moves on. A record double the
+/// window old is dropped without a probe.
 pub async fn live_sudo_shell_for_owner(
     reg: &ShellRegistry,
     owner: Owner,
@@ -592,9 +599,80 @@ pub async fn live_sudo_shell_for_owner(
     now_unix: u64,
     window_secs: u64,
 ) -> Option<ShellId> {
-    // The reuse rule's candidates that hold an in-window record, with the
-    // record's time, most recent sudo first; the index order the candidates
-    // arrive in breaks a tie (the sort is stable).
+    // The clone keeps the probe's future from borrowing the candidate's
+    // id, so the closure keeps the plain `FnMut(&ShellId) -> Fut` shape —
+    // a future borrowing the argument has no single `Fut` type.
+    live_sudo_shell_with(
+        reg,
+        owner,
+        host,
+        now_unix,
+        window_secs,
+        move |id: &ShellId| {
+            let id = id.clone();
+            async move { sudo_ok_probe(reg, &id).await }
+        },
+    )
+    .await
+}
+
+/// The production sudo check [`live_sudo_shell_with`] injects:
+/// `sudo -n true` run in the shell's own socket with the shell's marker
+/// protocol. `sudo -n` never prompts. True only on a real exit 0; a
+/// timeout, an error, any other exit — false.
+async fn sudo_ok_probe(reg: &ShellRegistry, id: &ShellId) -> bool {
+    let marker = with_shells(reg, |store| store.get(id.as_str()).map(shell_marker_name));
+    let Some(marker) = marker else {
+        return false;
+    };
+    matches!(
+        crate::shell::run_command(
+            &launch::socket_path(id.as_str()),
+            "sudo -n true",
+            &marker,
+            SUDO_PROBE_TIMEOUT,
+        )
+        .await,
+        Ok(outcome) if outcome.exit_code == 0
+    )
+}
+
+/// How long the `sudo -n true` probe waits. Shorter than a command
+/// timeout: the probe runs while a chat turn waits before the approval
+/// prompt, and a non-interactive sudo answers at once when it will answer
+/// at all.
+const SUDO_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The window fraction that counts as "at the edge": inside this distance
+/// from the window's end (or past it, up to double the window) the record
+/// is a guess and the sudo check decides. `min(60, window / 2)` — a long
+/// window never widens the checked band past a minute.
+const SUDO_EDGE_SECS: u64 = 60;
+
+fn sudo_edge(window_secs: u64) -> u64 {
+    SUDO_EDGE_SECS.min(window_secs / 2)
+}
+
+/// [`live_sudo_shell_for_owner`] with the sudo check injected, so tests can
+/// drive the edge without a real `sudo`. `sudo_ok` is called once per
+/// candidate classified at the edge, with the candidate's id.
+pub async fn live_sudo_shell_with<F, Fut>(
+    reg: &ShellRegistry,
+    owner: Owner,
+    host: crate::host::HostId,
+    now: u64,
+    window_secs: u64,
+    mut sudo_ok: F,
+) -> Option<ShellId>
+where
+    F: FnMut(&ShellId) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let edge = sudo_edge(window_secs);
+    // The reuse rule's candidates that hold a record, with the record's
+    // time, most recent sudo first; the index order the candidates arrive
+    // in breaks a tie (the sort is stable). Records double the window old
+    // are dropped here without a probe.
     let candidates = reuse_candidates(reg, owner, host);
     let mut live: Vec<(ShellId, u64)> = with_shells(reg, |store| {
         candidates
@@ -603,12 +681,24 @@ pub async fn live_sudo_shell_for_owner(
                 let t = store
                     .get(id.as_str())
                     .and_then(|record| record.sudo_ok_unix)?;
-                (now_unix.saturating_sub(t) < window_secs).then_some((id, t))
+                let age = now.saturating_sub(t);
+                if age >= 2 * window_secs {
+                    store.get_mut(id.as_str())?.sudo_ok_unix = None;
+                    return None;
+                }
+                (age < 2 * window_secs).then_some((id, t))
             })
             .collect()
     });
     live.sort_by_key(|(_, t)| std::cmp::Reverse(*t));
-    for (id, _) in live {
+    for (id, t) in live {
+        if now.saturating_sub(t) >= window_secs - edge {
+            if !sudo_ok(&id).await {
+                set_sudo_ok(reg, &id, None);
+                continue;
+            }
+            set_sudo_ok(reg, &id, Some(now));
+        }
         if probe_foreground(reg, &id, PROBE_TIMEOUT).await == crate::shell::Foreground::Prompt {
             return Some(id);
         }
