@@ -271,9 +271,9 @@ commitment to thirteen.
 - Architecture § 2.1 / § 2.2.
 - No new dependencies.
 
-**Phases (18):**
+**Phases (19):**
 - 01, 07a, 08 and 11 were approved first try.
-- 9 phases bounced, with 17 bug reports, and the architect took over
+- 11 phases bounced, with 17 bug reports, and the architect took over
   each bounce: 03, 04, 05, 06a, 06b, 06c, 07b, 07c, 07d, 10a and 10b.
 - 3 ended in an executor stall with the work mostly written, and the
   architect finished them:
