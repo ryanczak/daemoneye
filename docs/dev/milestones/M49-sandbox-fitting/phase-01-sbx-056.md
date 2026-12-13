@@ -1,7 +1,7 @@
 # Phase 01 — sbx-056: DaemonEye on sbx v0.56.0
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-13
 **Depends on:** none
 **Estimated diff:** about +200 / −10 lines (mostly tests)
@@ -186,3 +186,135 @@ cargo test --test hygiene --test layering --test doc_truth:
 **Gates:** `cargo fmt --all` clean; `cargo build` zero warnings; `cargo clippy --all-targets --all-features -- -D warnings` clean; full `cargo test` green (4354 lib + all integration suites).
 
 **Note on the hygiene allowlist:** the six v0.56.0 parser tests grew `src/daemon/executor/sbx_tests.rs` to 2181 test lines, past its allowlisted 2054, so `test_files_fit_the_cap` failed. The allowlist entry (`tests/hygiene_allowlist.txt`) is raised to 2181 with a phase note; production line counts are unchanged. That file is outside the closed list — logged here as the required reason: the hygiene gate itself demanded it, and the spec forbids masking the diagnostic any other way.
+
+### Update — 2026-12-13 22:41 (complete, server-authored)
+
+**Summary:** Phase 01 is implemented and committed (`d0cc003f`). The live contract's pin moved to `"v0.56.0"` (nothing else in `tests/sbx_live.rs` changed), six fixture-backed parser tests now feed the `tests/fixtures/sbx/v0.56.0/` captures through the real parsers — `classify_preflight` (returns `v0.56.0`), `parse_ls_json` (one sandbox `m49-probe-a` / empty), `parse_policy_log` (both blocked hosts `example.org:443` and `example.com:443` for `m49-probe-a`), `parse_kit_validate` in both `sbx_tests.rs` and `sbx_kit.rs` (valid/invalid verdicts matching the v0.55.0 twins), `parse_secret_ls` (one `github` service secret plus one custom `DE_TEST_KEY`→`httpbin.org` entry scoped `m49-probe-orphan`, parsed despite the new `header_binding` key, and the empty capture as none), and `parse_diagnose` (no failed check, summary 17/0/0/4) — and the two known-limit notes (README § Sandbox, `assets/prompts/sre.toml`) now name v0.55.0 and v0.56.0. Every parser passed the v0.56.0 captures with no production change, as the spec predicted.
+
+**Notes for review:**
+- **Adaptation (hygiene allowlist):** the new tests grew `src/daemon/executor/sbx_tests.rs` to 2181 test lines, past its allowlisted 2054, failing `test_files_fit_the_cap`. I raised the entry in `tests/hygiene_allowlist.txt` to 2181 with a phase note. That file is outside the closed list; the reason is logged in the Update Log — the gate itself demanded it and no other fix exists. No production line count changed.
+- **Adaptation (kit-validate test shape):** `include_str!` cannot be built from a runtime name, so the invalid cases are matched per-file rather than read by path; all five captures are still read by `include_str!`.
+- The mid-run syntax error the verifier caught (a dropped `);` in `sbx_secret.rs`) was fixed before commit; both mutation-check `test result:` lines are pasted in the Update Log.
+- Preservation holds: no diff on `Cargo.toml`/`Cargo.lock`/`tests/fixtures/` from `1a7861ad`, no `src` line removed, `--test hygiene --test layering --test doc_truth` green. Full `cargo test` green (4354 lib + all suites), fmt/build/clippy clean. Live contracts on v0.56.0 left for the architect at review, per the test plan.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+ ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.29s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-0e36f5998d8cdd7e)
+kill: (64317): No such process
+kill: (-65002): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-0079646fae3c3e8d)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae0cc3ee389208ab)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-0877d604e5414e2e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-7f708cbf8d7d6c58)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-06a1b4777a488eb4)
+     Running tests/integration.rs (target/debug/deps/integration-ba6e6ae9d0066c76)
+     Running tests/isolation.rs (target/debug/deps/isolation-01f22c17fbe8caaf)
+     Running tests/layering.rs (target/debug/deps/layering-6ef2fb41de485501)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-c453a9950a51c26e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-578f401994b1c648)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-35736a58feb0abee)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-a2e48419c8314727)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-7e3bd7f7a6ff746d)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-239034f17280cac9)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `README.md` — +1 -1
+- `assets/prompts/sre.toml` — +2 -2
+- `docs/dev/milestones/M49-sandbox-fitting/README.md` — +1 -1
+- `docs/dev/milestones/M49-sandbox-fitting/phase-01-sbx-056.md` — +63 -1
+- `src/cli/doctor_diagnose.rs` — +20 -0
+- `src/daemon/executor/sbx_tests.rs` — +139 -0
+- `src/shell/sbx_kit.rs` — +28 -0
+- `src/shell/sbx_secret.rs` — +35 -0
+- `tests/hygiene_allowlist.txt` — +3 -1
+- `tests/sbx_live.rs` — +1 -1
+
+**Commit:** d0cc003fabff092313a0c6e84fd86fbfe4bb841a
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
