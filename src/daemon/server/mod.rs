@@ -9,6 +9,7 @@ mod handlers;
 mod ingress;
 mod mcp;
 mod notices;
+mod schedules;
 mod sessions;
 mod shells;
 
@@ -178,6 +179,9 @@ where
         Request::ListSavedSessions => handle_list_saved_sessions(tx).await?,
         Request::McpList => {
             mcp::handle_mcp_list(tx, state).await?;
+        }
+        Request::ScheduleSetSandbox { job_id, sandbox } => {
+            schedules::handle_schedule_set_sandbox(tx, state, job_id, sandbox).await?;
         }
         Request::ShellList => {
             shells::handle_shell_list(tx, &state.shells).await?;

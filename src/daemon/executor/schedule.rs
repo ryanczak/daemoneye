@@ -439,6 +439,33 @@ where
     .await
 }
 
+/// The three checks `update_schedule` and the CLI's `set` request share,
+/// after the job lookup: a script job only, a resolvable sandbox value, and
+/// a value that actually differs from the job's current one.
+pub(crate) fn plan_sandbox_change(
+    job: &ScheduledJob,
+    sandbox: &str,
+    config: &crate::config::Config,
+) -> Result<JobSandbox, String> {
+    if !matches!(job.action, ActionOn::Script(_)) {
+        return Err(format!(
+            "Error: job '{}' is not a script job ({}). Only a script job takes a sandbox: \
+             a ghost job's sandbox comes from its agent.",
+            job.name,
+            job.action.describe()
+        ));
+    }
+    let new_sandbox = resolve_sandbox_placement(Some(sandbox), &job.action, config)?;
+    if job.sandbox == new_sandbox {
+        return Err(format!(
+            "Job '{}' already runs with sandbox '{}'; nothing to change.",
+            job.name,
+            job.sandbox.as_str()
+        ));
+    }
+    Ok(new_sandbox)
+}
+
 /// The `update_schedule` tool: change one script job's sandbox, and nothing
 /// else. Refused to ghosts, for an unknown id, a non-script job (a ghost
 /// job's sandbox comes from its agent), an unknown profile, or a value
@@ -464,26 +491,11 @@ where
     let Some(job) = schedule_store.list().into_iter().find(|j| j.id == job_id) else {
         return Ok(ToolCallOutcome::Result(format!("Job {} not found", job_id)));
     };
-    if !matches!(job.action, ActionOn::Script(_)) {
-        return Ok(ToolCallOutcome::Result(format!(
-            "Error: job '{}' is not a script job ({}). Only a script job takes a sandbox: \
-             a ghost job's sandbox comes from its agent.",
-            job.name,
-            job.action.describe()
-        )));
-    }
     let config = crate::config::current();
-    let new_sandbox = match resolve_sandbox_placement(Some(sandbox), &job.action, &config) {
+    let new_sandbox = match plan_sandbox_change(&job, sandbox, &config) {
         Ok(s) => s,
         Err(msg) => return Ok(ToolCallOutcome::Result(msg)),
     };
-    if job.sandbox == new_sandbox {
-        return Ok(ToolCallOutcome::Result(format!(
-            "Job '{}' already runs with sandbox '{}'; nothing to change.",
-            job.name,
-            job.sandbox.as_str()
-        )));
-    }
 
     let action_text = format!(
         "{}; sandbox: {} → {}{}",

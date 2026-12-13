@@ -148,7 +148,7 @@ on the daemoneye github issue backlog". Every issue was checked against
 | 05 | job-sandbox-field ([phase-05-job-sandbox-field.md](phase-05-job-sandbox-field.md)) — #25: `ScheduledJob.sandbox` (`inherit` / `host` / profile), the run routing, `schedule_command` argument and panel line, old stores load as `inherit` | done |
 | 06a | update-schedule-tool ([phase-06a-update-schedule-tool.md](phase-06a-update-schedule-tool.md)) — #25: the approval-gated `update_schedule` tool (a script job's `sandbox`, nothing else) | done |
 | 06b | schedule-set-warning ([phase-06b-schedule-set-warning.md](phase-06b-schedule-set-warning.md)) — #25: the start / reload / `doctor` no-network job warning (workspace check); a job's profile counts as used | done |
-| 06c | schedule-set-ipc ([phase-06c-schedule-set-ipc.md](phase-06c-schedule-set-ipc.md)) — #25: one sandbox-change rule shared with `update_schedule`; `Request::ScheduleSetSandbox` and its daemon handler | todo |
+| 06c | schedule-set-ipc ([phase-06c-schedule-set-ipc.md](phase-06c-schedule-set-ipc.md)) — #25: one sandbox-change rule shared with `update_schedule`; `Request::ScheduleSetSandbox` and its daemon handler | in-progress |
 | 06d | schedule-set-cli — #25: `daemoneye schedule set <id> --sandbox …` (IPC to a running daemon, the file when stopped) | todo |
 | 07 | prompt-conffile — #20: the seed hash, auto-upgrade of an unmodified copy, modified / unparseable flagged, `prompts diff` / `prompts export`, `setup --overwrite-all` diff | todo |
 | 08 | prompt-discipline — #20: the narration block and Problem C wording in `sre.toml` | todo |

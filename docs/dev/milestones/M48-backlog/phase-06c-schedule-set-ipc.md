@@ -1,7 +1,7 @@
 # Phase 06c — schedule-set-ipc: one sandbox-change rule, and the daemon's request for it
 
 **Milestone:** M48 — Issue backlog
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-12
 **Depends on:** phase 06b (done)
 **Estimated diff:** about +220 / −40 lines (half of it tests)
@@ -183,3 +183,31 @@ or the workspace check: they are not this phase's.
 You have up to 1200 turns, so use them efficiently.
 
 ## Update Log
+
+### Update — 2026-12-13 02:10 (started)
+
+**Task list:**
+1. Extract the three post-lookup checks of `update_schedule` into `pub(crate) fn plan_sandbox_change` in `schedule.rs`; `update_schedule` keeps behaviour and text.
+2. Add `Request::ScheduleSetSandbox { job_id, sandbox }` to `src/ipc.rs` (no protocol bump); add the match arm in `server/mod.rs` (plus any other arm the compiler names — logged here).
+3. New `src/daemon/server/schedules.rs`: `set_sandbox_reply` (plain fn) + async wrapper; write `set_sandbox_reply_changes_the_job` first, capture the red line, then implement and add the four refusal tests.
+4. Gates: fmt/build/clippy/test; mutation check (skip `set_sandbox` → test fails → restore); preservation checks; paste evidence into this log.
+
+**File-list note:** only the five files in the phase's closed list are touched
+(`schedule.rs`, `ipc.rs`, `server/mod.rs`, new `server/schedules.rs`, this
+phase doc + the milestone README row, which the phase's scope list names).
+
+**Status flip:** phase doc `todo → in-progress`; milestone README row flipped
+to match.
+
+### Update — 2026-12-13 02:50 (progress)
+
+Implementation complete; all gates green. One compiler-named extra file was
+touched beyond the closed list, and one extra test added beyond the loop list:
+- `src/ipc_types.rs`: the verifier's `Response` kind-name match
+  (`&ipc::Response::ScheduleSetSandbox { .. }` not covered) named it — one arm
+  added, `=> "ScheduleSetSandbox"`.
+- `src/daemon/executor/mod.rs`: `mod schedule;` → `pub(crate) mod schedule;`
+  (the new handler imports `plan_sandbox_change`; visibility only, no code).
+- `set_sandbox_reply_refuses_a_non_script_job` added alongside the spec's five
+  (the loop list names a ghost refusal; the non-script refusal is the other
+  half of the same check).
