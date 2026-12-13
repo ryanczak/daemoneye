@@ -1,7 +1,7 @@
 # Phase 06b — schedule-set-warning: the no-network job warning
 
 **Milestone:** M48 — Issue backlog
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-12
 **Depends on:** phase 06a (done)
 **Estimated diff:** about +200 / −5 lines (most of it tests)
@@ -11,6 +11,11 @@
 
 - 2026-12-12 — drafted (todo).
 - 2026-12-12 — run 1 hard_fail (NoProgressStall, 110 turns, no code edit). Narrowed to the workspace-check warning (two files). `schedule set`, its IPC request and the shared sandbox-change rule move to phase 06c.
+- 2026-12-12 — run 2 complete → review; bounced (in-progress) on
+  [bug-06b-1](bugs/bug-06b-1.md): the short id is a byte slice of an id
+  read from the file, so a multibyte id panics the check (and the
+  daemon's start); the parse-failure path has no test; the default
+  profile is looked up under its display string. Criteria 5–6 added.
 
 ## Goal
 
@@ -155,6 +160,34 @@ the server or the CLI: they are phase 06c's, not this phase's.
    - the red line from step 2 of the edit order;
    - the lines from criterion 2;
    - the green lines for criteria 1 and 3.
+5. **Bounce — bug-06b-1 (multibyte id).** The warning names a job by
+   the first 8 *characters* of its id, and no id can make the check
+   panic. The test `workspace_survives_a_multibyte_job_id` writes to
+   `Config::schedules_path()` a store holding one pending, `inherit`
+   script job whose `id` is `aéééé` (build it with `ScheduledJob::new`,
+   set `id`, write `serde_json::to_string(&vec![job])`; create the
+   parent directory first). With `sandbox_cfg()` it asserts exactly one
+   schedules-file `Warning`, whose message contains `aéééé`. These
+   print nothing and `0` (today: `missing: workspace_survives_a_multibyte_job_id`
+   and `1`):
+   - `for t in workspace_survives_a_multibyte_job_id; do grep -rqE "fn $t\b" src || echo "missing: $t"; done`
+   - `grep -c '\[\.\.8\.min' src/daemon/workspace_check.rs`
+
+   Mutation: put the byte slice back, run the test once, and paste its
+   red `test result:` line and the green restore in a fenced block in a
+   new Update Log entry, as your own tool output printed them.
+6. **Bounce — bug-06b-1 (minor).**
+   - The test `workspace_warns_once_on_an_unparseable_schedules_file`
+     writes text that is not JSON to `Config::schedules_path()`. With
+     `sandbox_cfg()` it asserts exactly one schedules-file `Warning`,
+     and that the `web` profile's unused-profile `Warning`
+     (`is named by no agent`) is still reported. This loop prints
+     nothing (today it prints `missing: workspace_warns_once_on_an_unparseable_schedules_file`):
+     `for t in workspace_warns_once_on_an_unparseable_schedules_file; do grep -rqE "fn $t\b" src || echo "missing: $t"; done`
+   - The profile lookup takes the placement's own name (`None` for the
+     default). `the default sandbox` is used only in the message.
+     `grep -c 'Some(&profile_name)' src/daemon/workspace_check.rs`
+     prints `0` (today `1`).
 
 ## Test plan
 
