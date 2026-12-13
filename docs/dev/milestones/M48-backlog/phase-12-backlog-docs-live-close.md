@@ -399,3 +399,19 @@ Same harness. The PE was attached to the chat in a real terminal.
   `issue-close-comments.md`. They are posted, and the issues closed,
   only after the release push.
 
+### Update — 2026-12-13 (follow-ups filed)
+
+The PE agreed the dispositions, and the follow-ups were filed from
+`follow-up-issues.md`:
+- **#27** — background host shells hold the per-owner cap (F2 + F3).
+  For an early M49 phase or a 2.20.1 patch.
+- **#28** — the `schedule cancel` / `delete` CLI loses to a running
+  daemon (F1).
+- **#29** — a sandbox-unavailable refusal is recorded as a failed run,
+  not `not_started`.
+- **#30** — the three escape-parser text-residue gaps.
+- **#31** — `restart` into a binary that cannot load the config leaves
+  no daemon (F4).
+- **#32** — the `update_schedule` panel wording and its empty `⚙`
+  line.
+
