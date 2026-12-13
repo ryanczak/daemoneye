@@ -204,6 +204,47 @@ pub(super) fn wait_note(outcome: &WaitOutcome, pattern: Option<&regex::Regex>) -
     }
 }
 
+/// `read_shell_screen`'s refusals that come before any read or wait: an id
+/// the registry does not hold, then an invalid `pattern` or `wait_for`
+/// regex. `Ok` carries the two compiled expressions; `Err` is the refusal
+/// text. The foreground read and a `background: true` read both run it.
+pub(crate) fn read_shell_screen_precheck(
+    reg: &ShellRegistry,
+    shell: &str,
+    pattern: Option<&str>,
+    wait_for: Option<&str>,
+) -> Result<(Option<regex::Regex>, Option<regex::Regex>), String> {
+    if !with_shells(reg, |store| store.contains_key(shell)) {
+        return Err(unknown_shell_error(reg, shell));
+    }
+    let pattern_re = match pattern {
+        Some(p) => match shell_tool_regex(p) {
+            Ok(re) => Some(re),
+            Err(e) => {
+                return Err(format!(
+                    "Error: invalid pattern regex {p:?}: {e}. Fix the expression and \
+                     call again; the pattern is applied as a regex, not a literal."
+                ));
+            }
+        },
+        None => None,
+    };
+    let wait_re = match wait_for {
+        Some(p) => match shell_tool_regex(p) {
+            Ok(re) => Some(re),
+            Err(e) => {
+                return Err(format!(
+                    "Error: invalid wait_for regex {p:?}: {e}. Fix the expression and \
+                     call again; wait_for is applied as a regex to the rendered screen, \
+                     not a literal."
+                ));
+            }
+        },
+        None => None,
+    };
+    Ok((pattern_re, wait_re))
+}
+
 /// `read_shell_screen` against an injected registry and timeout.
 ///
 /// `pub(crate)` rather than `pub(super)`: `shell_exec.rs`'s interactive
@@ -233,33 +274,9 @@ pub(crate) async fn read_shell_screen_in(
     timeout_secs: Option<u64>,
     timeout: Duration,
 ) -> String {
-    if !with_shells(reg, |store| store.contains_key(shell)) {
-        return unknown_shell_error(reg, shell);
-    }
-    let pattern_re = match pattern {
-        Some(p) => match shell_tool_regex(p) {
-            Ok(re) => Some(re),
-            Err(e) => {
-                return format!(
-                    "Error: invalid pattern regex {p:?}: {e}. Fix the expression and \
-                     call again; the pattern is applied as a regex, not a literal."
-                );
-            }
-        },
-        None => None,
-    };
-    let wait_re = match wait_for {
-        Some(p) => match shell_tool_regex(p) {
-            Ok(re) => Some(re),
-            Err(e) => {
-                return format!(
-                    "Error: invalid wait_for regex {p:?}: {e}. Fix the expression and \
-                     call again; wait_for is applied as a regex to the rendered screen, \
-                     not a literal."
-                );
-            }
-        },
-        None => None,
+    let (pattern_re, wait_re) = match read_shell_screen_precheck(reg, shell, pattern, wait_for) {
+        Ok(checked) => checked,
+        Err(msg) => return msg,
     };
     let (wait_timeout, settle) = wait_bounds(timeout_secs, settle_ms);
     let wait_outcome = if wait_re.is_none() && settle.is_none() {

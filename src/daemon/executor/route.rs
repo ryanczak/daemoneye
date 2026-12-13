@@ -185,9 +185,7 @@ where
         CallKind::GetShellContext { .. } => {
             dispatch_context::dispatch(call, session_id, ctx.shells, is_ghost)
         }
-        CallKind::Shell(c) => {
-            dispatch_shells::dispatch(c, client, session_id, ctx.shells, is_ghost).await
-        }
+        CallKind::Shell(c) => dispatch_shells::dispatch(c, client, session_id, ctx, is_ghost).await,
         CallKind::OpenShell { .. } => {
             dispatch_open_shell::dispatch(call, client, ctx, &snap.ghost_policy, is_ghost).await
         }

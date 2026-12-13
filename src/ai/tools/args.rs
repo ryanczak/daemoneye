@@ -15,6 +15,14 @@ pub(super) trait ToolArgs: serde::de::DeserializeOwned {
     fn to_event(self, id: &str, ts: Option<String>) -> AiEvent;
 }
 
+/// [`lenient_bool`] for a flag whose absence means false.
+pub(super) fn lenient_flag<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(lenient_bool(deserializer)?.unwrap_or(false))
+}
+
 /// Lenient boolean deserialization: providers (GLM in rehearsal 1) send
 /// `"true"`/`"false"` as JSON strings despite the schema's `boolean` type.
 /// A real boolean, a string boolean (case-insensitive, whitespace-trimmed)
@@ -138,8 +146,8 @@ pub(super) struct UpdateSkillArgs {
     name: String,
     #[serde(rename = "ref")]
     r#ref: Option<String>,
-    #[serde(default, deserialize_with = "lenient_bool")]
-    force: Option<bool>,
+    #[serde(default, deserialize_with = "lenient_flag")]
+    force: bool,
 }
 
 #[derive(Deserialize)]
@@ -219,8 +227,8 @@ pub(super) struct ReadShellScreenArgs {
     settle_ms: Option<u64>,
     #[serde(default)]
     timeout_secs: Option<u64>,
-    #[serde(default, deserialize_with = "lenient_bool")]
-    background: Option<bool>,
+    #[serde(default, deserialize_with = "lenient_flag")]
+    background: bool,
 }
 
 #[derive(Deserialize)]
@@ -260,23 +268,8 @@ pub(super) struct WatchShellArgs {
     #[serde(default = "default_300")]
     timeout_secs: u64,
     pattern: Option<String>,
-    #[serde(default, deserialize_with = "lenient_bool")]
-    background: Option<bool>,
-}
-
-impl ToolArgs for WatchShellArgs {
-    fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
-        AiEvent::Tool(PendingCall {
-            id: id.to_string(),
-            thought_signature: ts,
-            kind: CallKind::Shell(ShellCall::WatchShell {
-                shell: self.shell,
-                timeout_secs: self.timeout_secs,
-                pattern: self.pattern,
-                background: self.background.unwrap_or(false),
-            }),
-        })
-    }
+    #[serde(default, deserialize_with = "lenient_flag")]
+    background: bool,
 }
 
 #[derive(Deserialize)]
@@ -374,8 +367,8 @@ pub(super) struct UnsetConfigArgs {
 #[derive(Deserialize)]
 pub(super) struct SetConfigSecretArgs {
     key: String,
-    #[serde(default, deserialize_with = "lenient_bool")]
-    move_literal: Option<bool>,
+    #[serde(default, deserialize_with = "lenient_flag")]
+    move_literal: bool,
 }
 
 #[derive(Deserialize)]
@@ -605,19 +598,7 @@ impl ToolArgs for ActivateSkillArgs {
     }
 }
 
-impl ToolArgs for UpdateSkillArgs {
-    fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
-        AiEvent::Tool(PendingCall {
-            id: id.to_string(),
-            thought_signature: ts,
-            kind: CallKind::Skill(SkillCall::Update {
-                name: self.name,
-                r#ref: self.r#ref,
-                force: self.force.unwrap_or(false),
-            }),
-        })
-    }
-}
+impl_tool_args!(UpdateSkillArgs => Skill(SkillCall::Update) { name, r#ref, force });
 
 /// Build CancelSchedule or DeleteSchedule from the shared arg shape.
 pub(super) fn schedule_id_event<T>(args: Value, ts: Option<String>, mk: T) -> Option<AiEvent>
@@ -744,31 +725,23 @@ impl_tool_args!(DeleteScriptArgs => Artifact(ArtifactCall::DeleteScript) { scrip
 impl_tool_args!(ReadFileArgs => File(FileCall::ReadFile) { path, offset, limit, pattern, host });
 impl_tool_args!(ReadShellArgs => Shell(ShellCall::ReadShell) { shell, lines, since_command, filter });
 
-impl ToolArgs for ReadShellScreenArgs {
-    fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
-        AiEvent::Tool(PendingCall {
-            id: id.to_string(),
-            thought_signature: ts,
-            kind: CallKind::Shell(ShellCall::ReadShellScreen {
-                shell: self.shell,
-                lines: self.lines,
-                scrollback: self.scrollback,
-                pattern: self.pattern,
-                annotated: self.annotated,
-                wait_for: self.wait_for,
-                settle_ms: self.settle_ms,
-                timeout_secs: self.timeout_secs,
-                background: self.background.unwrap_or(false),
-            }),
-        })
-    }
-}
-
+impl_tool_args!(ReadShellScreenArgs => Shell(ShellCall::ReadShellScreen) {
+    shell,
+    lines,
+    scrollback,
+    pattern,
+    annotated,
+    wait_for,
+    settle_ms,
+    timeout_secs,
+    background,
+});
 impl_tool_args!(GetShellContextArgs => GetShellContext {});
 impl_tool_args!(ListShellsArgs => Shell(ShellCall::ListShells) { scope });
 impl_tool_args!(FindInShellsArgs => Shell(ShellCall::FindInShells) { pattern, scope });
 impl_tool_args!(OpenShellArgs => OpenShell { host, rows, cols });
 impl_tool_args!(CloseShellArgs => Shell(ShellCall::CloseShell) { shell });
+impl_tool_args!(WatchShellArgs => Shell(ShellCall::WatchShell) { shell, timeout_secs, pattern, background });
 impl_tool_args!(ListShellLogsArgs => Shell(ShellCall::ListShellLogs) { since, limit });
 impl_tool_args!(ReadShellLogArgs => Shell(ShellCall::ReadShellLog) { log, command_index, lines, filter });
 impl_tool_args!(EditFileArgs => File(FileCall::EditFile) {
@@ -790,18 +763,7 @@ impl_tool_args!(FindConfigKeysArgs => Config(ConfigCall::FindConfigKeys) { query
 impl_tool_args!(ExplainConfigKeyArgs => Config(ConfigCall::ExplainConfigKey) { key });
 impl_tool_args!(SetConfigArgs => Config(ConfigCall::SetConfig) { key, value });
 impl_tool_args!(UnsetConfigArgs => Config(ConfigCall::UnsetConfig) { key });
-impl ToolArgs for SetConfigSecretArgs {
-    fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
-        AiEvent::Tool(PendingCall {
-            id: id.to_string(),
-            thought_signature: ts,
-            kind: CallKind::Config(ConfigCall::SetConfigSecret {
-                key: self.key,
-                move_literal: self.move_literal.unwrap_or(false),
-            }),
-        })
-    }
-}
+impl_tool_args!(SetConfigSecretArgs => Config(ConfigCall::SetConfigSecret) { key, move_literal });
 
 impl_tool_args!(RestartDaemonArgs => Config(ConfigCall::RestartDaemon) { cancel_running });
 impl_tool_args!(RunLogTailArgs => RunLog(RunLogCall::RunLogTail) { run_id, limit });

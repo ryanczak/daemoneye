@@ -1,7 +1,7 @@
 # Phase 09 — background-readers: `background: true` on `watch_shell` and `read_shell_screen`
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-13
 **Depends on:** phase 08
 **Estimated diff:** about +420 / −40 lines (more than half tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-13 — drafted (todo).
+- 2026-12-13 — two executor runs stalled (NoProgressStall): the first after step 1, the second with no edits. Architect takeover (assist 2); done (escalated).
 
 ## Goal
 
@@ -345,4 +346,114 @@ below.
   and `pub(crate) fn read_shell_screen_precheck(reg, shell, pattern, wait_for) -> Option<String>`,
   which return the refusal text. Each reader calls its own precheck
   first, so the foreground behaviour is unchanged.
+
+### Takeover — steps 2 and 3, 2026-12-13 (Claude Code, direct)
+
+**What I kept.** The executor's step-1 plumbing (`4efa4c1b`): the
+parameter in the two `ToolDef`s, the `ShellCall` fields, and the wire
+and summary arms. The re-dispatch made no edits.
+
+**What I added.**
+- **`watch_shell_precheck` and `read_shell_screen_precheck`**
+  (`knowledge/shell_watch.rs`, `shell_screen.rs`). Each holds the
+  reader's up-front refusals, moved out unchanged, and returns the
+  compiled regexes or the refusal text. Each foreground reader now
+  calls its own precheck, so its behaviour is unchanged.
+- **`src/daemon/executor/bg_reader.rs`**, a child of
+  `dispatch_shells.rs` (its only caller), which holds:
+  - `background_session`: the ghost and no-session refusals;
+  - `start`: the read-needs-a-wait refusal, the precheck, the spawn, and
+    the at-once answer;
+  - `background_read_notice`: `Source::Background`, name
+    `<tool>:<shell>`, title `[Background Watch Completed]`, origin
+    session only, the result as the body, `Error` on an `Error:`
+    result;
+  - `deliver_background_read`: no publish for a gone session, and the
+    publish happens after the lock is released;
+  - `spawn_background_read`.
+- **`dispatch_shells::dispatch`** takes `ctx: SessionCtx` in place of
+  `shells`. Its first arm, `background: true` on either tool, hands off
+  to `bg_reader::start`, and the foreground arms are untouched. In
+  `route.rs` the call stays one line.
+
+**Line caps.** Four hygiene failures, each fixed at its own seam:
+- `args.rs` was 822 lines. The step-1 commit had hand-written two
+  `ToolArgs` impls only to unwrap an `Option<bool>`. A new
+  `lenient_flag` (lenient, absent means false) lets `impl_tool_args!`
+  cover both tools again. `update_skill`'s `force` and
+  `set_config_secret`'s `move_literal`, which had the same hand-written
+  unwrap, now use it too.
+- `executor/mod.rs` was 801. `bg_reader` is declared from
+  `dispatch_shells.rs` instead.
+- The `dispatch` function was 221 lines and `route` was 157. The
+  background branches moved into `bg_reader::start`, and the arm takes
+  `ctx`.
+
+The allowlist is unchanged.
+
+**Deviations.**
+- The refusal and accept tests call `bg_reader::start`, which is the
+  whole of the `background: true` arm, rather than `dispatch`. Building
+  a `SessionCtx` in a test needs the sandbox, MCP and run registries,
+  and those add nothing here.
+- The shell-gone test holds the per-id lock as a guard and drops it.
+
+**Red line.** `watch_shell_background_is_refused_to_a_ghost`, against
+the arm that ignored `background`:
+
+```
+a ghost's background call is refused by name: Error: no shell with id "s9" is in the registry. …
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4319 filtered out; finished in 0.01s
+```
+
+**Criterion 2.** The session-exists check was replaced with `true ||`,
+then restored:
+
+```
+MUTATED:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4326 filtered out; finished in 0.04s
+RESTORED:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4326 filtered out; finished in 0.01s
+```
+
+**Criterion 1.**
+- The name loop prints nothing.
+- `cargo test --lib bg_reader` gives
+  `test result: ok. 8 passed; 0 failed; … finished in 3.34s`.
+
+**Criterion 3.**
+- The preservation `git diff --stat 23773959 -- …` prints nothing.
+- Hygiene, layering and doc_truth pass (16, 14 and 13 passed).
+
+**Gates.** fmt, build and clippy are clean. `cargo test` passed 4495
+and failed 0, across 16 binaries.
+
+**Leak check.** `find ~/.daemoneye -newer /tmp/de-m48-09t-marker -not
+-path '*/var/*'` prints nothing. Two files that the dispatch-time
+marker lists are real chat use from 2026-12-12 (`bender-zfs-check.py`
+and its knowledge note), and are not test leaks.
+
+### Review verdict — 2026-12-13
+
+- **Verdict:** escalated
+- **Bounces:** none. There were two `hard_fail`s (NoProgressStall at
+  100 read-only turns), the second after a refined re-dispatch.
+- **Executor:**
+  - GLM-5.3-Flash did step 1 (`4efa4c1b`), and that commit broke the
+    hygiene line cap on `args.rs` without noticing.
+  - Steps 2 and 3, and the cap fixes, were done by Claude Code
+    (direct).
+- **Scope deviations, accepted:**
+  - `bg_reader.rs` is declared from `dispatch_shells.rs`, not
+    `executor/mod.rs`.
+  - `lenient_flag` also covers `force` and `move_literal`.
+  - The refusal tests go through `bg_reader::start`.
+- **Calibration:**
+  - **Fact sheets don't stop the stall.** The refined re-dispatch
+    re-read every file the notes had already answered (100 turns, 0
+    edits). On a phase that adds a module plus a detached task plus bus
+    delivery, take over after the first stall rather than refining.
+  - **Plumbing near a line cap.** A plumbing step that adds fields to a
+    file near the cap should name the cap. The step-1 commit left
+    hygiene red, with no gate run before it committed.
 

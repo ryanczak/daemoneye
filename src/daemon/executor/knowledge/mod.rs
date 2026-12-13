@@ -39,6 +39,7 @@ pub(crate) use shell::SCREEN_TIMEOUT;
 pub(crate) use shell::read_shell;
 pub(crate) use shell::read_shell_screen_in;
 pub(crate) use shell::watch_shell_with;
+pub(crate) use shell::{read_shell_screen_precheck, watch_shell_precheck};
 // The launch's change-wait prefix (`wait_screen_change`) and its baseline
 // read (`screen_text`) are the same caller's, for the same reason.
 pub(crate) use shell::{screen_text, wait_screen_change};

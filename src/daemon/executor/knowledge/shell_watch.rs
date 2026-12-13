@@ -228,6 +228,34 @@ pub(crate) fn unknown_shell_error(reg: &ShellRegistry, id: &str) -> String {
     }
 }
 
+/// `watch_shell`'s refusals that come before any wait, cheapest first: an
+/// invalid pattern, then an id the registry does not hold. `Ok` carries the
+/// compiled pattern and the record's start time; `Err` is the refusal text.
+/// The foreground watch and a `background: true` watch both run it, so a
+/// background call is refused with exactly the foreground's words.
+pub(crate) fn watch_shell_precheck(
+    reg: &ShellRegistry,
+    shell: &str,
+    pattern: Option<&str>,
+) -> Result<(Option<regex::Regex>, u64), String> {
+    let re = match pattern.map(shell_tool_regex) {
+        Some(Ok(re)) => Some(re),
+        Some(Err(e)) => {
+            return Err(format!(
+                "Error: invalid watch_shell pattern /{pattern:?}/: {e}. The pattern \
+                 is a Rust `regex`-crate regular expression applied to the shell's \
+                 new output, not a literal substring."
+            ));
+        }
+        None => None,
+    };
+    let started_unix = with_shells(reg, |store| store.get(shell).map(|r| r.started_unix));
+    match started_unix {
+        Some(started) => Ok((re, started)),
+        None => Err(unknown_shell_error(reg, shell)),
+    }
+}
+
 /// Wait on a live shell's arriving output: with a `pattern`, until the (ANSI-
 /// and carriage-return-normalised) output written **after this call** matches
 /// it; without one, until the shell's running command finishes, the shell
@@ -241,23 +269,10 @@ pub(crate) async fn watch_shell_with(
     poll: Duration,
     grace: Duration,
 ) -> String {
-    // 1. Refusals first, cheapest first: an invalid pattern costs nothing.
-    let re = match pattern.map(shell_tool_regex) {
-        Some(Ok(re)) => Some(re),
-        Some(Err(e)) => {
-            return format!(
-                "Error: invalid watch_shell pattern /{pattern:?}/: {e}. The pattern \
-                 is a Rust `regex`-crate regular expression applied to the shell's \
-                 new output, not a literal substring."
-            );
-        }
-        None => None,
-    };
-
-    // 2. The id must be in the registry.
-    let started_unix = with_shells(reg, |store| store.get(shell).map(|r| r.started_unix));
-    let Some(record_started_unix) = started_unix else {
-        return unknown_shell_error(reg, shell);
+    // 1–2. The refusals that come before any wait.
+    let (re, record_started_unix) = match watch_shell_precheck(reg, shell, pattern) {
+        Ok(checked) => checked,
+        Err(msg) => return msg,
     };
 
     // 3. Resolve the cast by name, never by the record's `started_unix`: the
