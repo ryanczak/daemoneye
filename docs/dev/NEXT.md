@@ -3,7 +3,7 @@
 2026-12-13, release 2.21.0. DaemonEye as an MCP server follows it.
 M48 Issue backlog
 ([`README.md`](milestones/M48-backlog/README.md)) closed 2026-12-13 as
-`2.20.0`, not yet pushed.
+`2.20.0`, pushed 2026-12-13.
 M47 Knowledge: Agent Skills
 ([`README.md`](milestones/M47-knowledge/README.md)) closed 2026-12-10 as
 `2.19.0`, pushed 2026-12-10.
