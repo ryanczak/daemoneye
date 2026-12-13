@@ -206,3 +206,136 @@ commitment to thirteen.
 - The auto-turn is the one new capability in M48. Its turn is an
   ordinary `Request::Ask` from the client, so it is subject to every
   existing budget and approval. It adds no daemon-initiated turn path.
+
+## Retrospective (2026-12-13)
+
+**Exit criteria:**
+- **#25 — job sandbox.** With `[sandbox] enabled`:
+  - a `host` job ran on the host, and an `inherit` job ran in a sandbox
+    (`host=de-ghost-…`, `harness_root=absent`);
+  - `doctor` named the no-network job;
+  - `schedule set` and `update_schedule` (behind its approval) both
+    changed a job;
+  - the live sbx contract passed (12).
+- **#22 — replaced binary.**
+  - With the binary replaced under the daemon, jobs kept running.
+  - The daemon logged the replacement once, and `doctor` warned
+    `running a replaced binary`.
+  - Busy, cap and spawn failures are recorded `not_started` (04).
+  - **Not met in one case:** a job refused because its sandbox is
+    unavailable is still recorded as a failed run. Filed as #29.
+- **#24 — `create_agent`.** It kept the omitted fields and the file's
+  comment, with a one-line diff (02, 12).
+- **#23 — events.** `write_script` logs `script_write` and
+  `create_agent` logs `agent_write`. The table test covers every
+  artifact mutation (01).
+- **#20 — the prompt.**
+  - A 2.19.0 copy upgraded at start.
+  - An edited copy was kept, and `doctor`, `config check`, the start log
+    and `prompts diff` reported it (07a, 07b, 12).
+  - The narration wording is in (08).
+- **#14 — auto-turns.**
+  - Live, `wait: false` completions woke the idle chat. A chain paused
+    at `[chat] max_auto_turns`, and a typed turn resumed it (10a, 10b,
+    12).
+  - **Not run live:** a `background: true` watch on a long TUI task.
+    The background-watch producer (09) is covered by unit tests only;
+    the wake sink it feeds is the one exercised live.
+- **#19 — escapes.** A stub model streamed hostile escapes into the
+  chat. SGR rendered as colour and every other escape was inert. The PE
+  confirmed in a real terminal that the title, the clipboard and the
+  screen were untouched (11, 12).
+- **#26 — sudo routing.** A sudo command with no `shell` named ran in
+  the live-sudo shell s3, not the default s2, with no second password
+  prompt (07c, 07d, 12).
+- **Gates.** fmt, clippy and `cargo test` pass (lib 4347), as do
+  hygiene, layering and doc_truth. doc_truth holds `update_schedule`
+  (60 tools: 33 core + 27 deferred).
+- **Issues.** The closing comments are drafted in
+  `issue-close-comments.md` and held until 2.20.0 is pushed (PE).
+
+**What shipped:**
+- The `script_write` and `agent_write` events.
+- The `create_agent` merge through `toml_edit`.
+- Shell hosts spawned from `/proc/self/exe`, the replaced-binary
+  warning, and `not_started`.
+- The per-job `sandbox` field, `update_schedule`, `schedule set`, and
+  the no-network job warning.
+- The prompt seed record and its auto-upgrade, `prompts diff` /
+  `export`, and the narration wording.
+- Sudo routing and the edge probe.
+- `background: true` on `watch_shell` / `read_shell_screen`.
+- Auto-turns: the `wake` sink, `[chat] max_auto_turns` and the client
+  turn.
+- The chat escape hardening.
+- Architecture § 2.1 / § 2.2.
+- No new dependencies.
+
+**Phases (18):**
+- 01, 07a, 08 and 11 were approved first try.
+- 9 phases bounced, with 17 bug reports, and the architect took over
+  each bounce: 03, 04, 05, 06a, 06b, 06c, 07b, 07c, 07d, 10a and 10b.
+- 3 ended in an executor stall with the work mostly written, and the
+  architect finished them:
+  - 02 (`NoProgressStall` at turn 315, after the code was complete);
+  - 06d (hard_fail);
+  - 09 (two `NoProgressStall`s, the second after a refined
+    re-dispatch).
+- 12 was architect work with the PE.
+- The `/rexymcp:auto` loop ran 08 through 11 (4 assists) and stopped at
+  12's human gate as designed.
+
+**Lessons:**
+- **Order rules need a test where the wrong order shows.** Four of the
+  17 bugs were a precedence or order rule that the spec stated and no
+  test could catch:
+  - 07c-1: "most recent" passed on index order;
+  - 07d-1: the probe was typed into a busy shell before the busy check;
+  - 10a-2: the cap refusal ran after the compaction ladder;
+  - 10a-3: the "ghost" test used an unknown id, so it passed either
+    way.
+  In each case the spec named the rule but not a case where the wrong
+  order gives a different result. Four occurrences in one milestone is
+  a fold (proposed below).
+- **Fact sheets don't stop the stall.** 09's refined re-dispatch
+  pre-injected the facts and still re-read every file for 100
+  read-only turns. 02 stalled after its code was complete, on docs the
+  spec never asked for. Noted, not folded: the remedy is still a
+  closed file list and an early first edit, which 09 already had.
+- **The file caps shape the phase.** Three times the 800-line or
+  150-line cap forced a split partway through:
+  - 06d: `src/main.rs` reached 800, so `SchedCommands` moved;
+  - 10b: `chat_loop.rs` reached 820, so `chat_turn.rs` was split out;
+  - 10a: `handle_ask` reached 155.
+  Specs that add to a file near its cap should name the split up front.
+- **The live close again found older bugs, not M48 bugs.** Every M48
+  behaviour held live. Auto-turns made two old shell-lifecycle limits
+  reachable (#27), and the harness found #28, #31 and #32.
+- **Harness discipline.**
+  - One `doctor` call ran without `HOME=$R`, and its `ensure_dirs`
+    rewrote the generated `~/.daemoneye/etc/config.schema.json`. Now in
+    the harness notes: every CLI call carries `HOME=$R`.
+  - GLM drops ESC bytes from its own output, so render checks need a
+    stub model. That stub is reusable.
+- **A review subagent hand-edited `phase_runs.jsonl`** (10a): it
+  removed a line it had just appended with a wrong failure class. The
+  file still parses. Reported to the PE at the time.
+
+**Fold (proposed, needs PE sign-off):** WORKFLOW.md § "Acceptance
+criteria". A spec rule that states an order or a precedence
+("before", "only once", "prefers", "most recent") must name a test
+case in which the wrong order produces a different observable result.
+The pre-dispatch check confirms that test would fail with the order
+reversed.
+
+**Follow-ups (not in M48), filed 2026-12-13:**
+- #27 — background host shells hold the per-owner shell cap. For early
+  M49 or a 2.20.1 patch.
+- #28 — `schedule cancel` / `delete` from the CLI lose to a running
+  daemon.
+- #29 — a sandbox-unavailable refusal is recorded as a failed run, not
+  `not_started`.
+- #30 — three escape-parser text-residue gaps.
+- #31 — `restart` into a binary that cannot load the config leaves no
+  daemon.
+- #32 — the `update_schedule` panel wording.
