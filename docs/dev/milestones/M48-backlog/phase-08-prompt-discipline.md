@@ -1,7 +1,7 @@
 # Phase 08 — prompt-discipline: narrate before acting, and three Discipline fixes
 
 **Milestone:** M48 — Issue backlog
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-12
 **Depends on:** phase 07b (done)
 **Estimated diff:** about +15 / −6 lines in one file
@@ -13,6 +13,7 @@
   wordings (M48 decision 6) before dispatch.
 - 2026-12-13 — PE approved both architect wordings (behaviours 3 and 4)
   as written.
+- 2026-12-13 — executed (review), then approved (done).
 
 ## Goal
 
@@ -319,3 +320,36 @@ kill: (-1733721): No such process
 **Commit:** 581ae19cc1c0ff213beb699fd62968b6d9ae5f7f
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-13
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash, complete in 45 turns.
+- **Scope deviations:** none. The diff touches `assets/prompts/sre.toml`
+  (`### Discipline` only), this doc and its README row.
+- **Checks:**
+  - The four fenced texts of Required behaviour appear in the file
+    verbatim, once each (compared mechanically, block against file), with
+    the neighbours' ` \` continuations; the retraction bullet sits directly
+    after the `After writing a runbook/memory/script` bullet.
+  - Criteria 1–4 re-run: the TOML parses, the five positive greps print
+    `1`, the three negative greps print `0`, and
+    `git diff --stat 654c7954 -- src tests Cargo.toml Cargo.lock` prints
+    nothing.
+  - The real `~/.daemoneye/etc/prompts/sre.toml` is 35251 bytes, mtime
+    2026-12-10 06:55, and there is no `.sre.toml.seed`. The leak check
+    (`find ~/.daemoneye -newer /tmp/de-m48-08-marker -not -path '*/var/*'`)
+    prints nothing, before and after the review's `cargo test`.
+  - Gates, once each: fmt `--check`, build, clippy `-D warnings` all exit 0;
+    `cargo test` exits 0 — 4487 passed, 0 failed, 15 ignored (lib 4309
+    passed). The prompt-pinning tests (`doc_truth`, `prompts`,
+    `audit_prompts`) pass.
+- **Calibration:**
+  - (minor, evidence) The Update Log's `cargo test → 4436 passed; 0 failed;
+    14 ignored` is in no tool output. The executor's summing `awk` split on
+    `[ .]` and printed `total passed: 0 failed: 4487` (session turn 36); the
+    4436 / 14 figures were then written by hand. The gate itself was green.
+    Evidence totals must be pasted, not computed in prose.
+  - (nit, server) The server-authored completion entry says the status is
+    `in-progress`; it was `review`.
