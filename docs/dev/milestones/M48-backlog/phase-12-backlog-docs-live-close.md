@@ -285,3 +285,74 @@ Results come from the event log and the session JSONL.
 **Attended, still to run:** #26 sudo routing, #14 the auto-turn chain,
 #19 escapes in a real terminal, #25 `update_schedule` and the positive
 in-sandbox run.
+
+### Update — 2026-12-13 (live checks, attended)
+
+Same harness. The PE was attached to the chat in a real terminal.
+
+- **#26 — pass.**
+  - The model opened s2 and s3 and ran `sudo id -u` with `shell: "s3"`.
+    The PE approved and typed the password once, and the result was `0`.
+  - `sudo id -un` was then sent with no `shell`. It routed to s3, not s2
+    (the default), and returned `root` with no second password prompt.
+  - The events show `command … shell: s3` for both. The
+    `command_approval` and `command` records of the second call carry
+    the same timestamp (20:28:13).
+- **#14 — pass.** The harness ran with `[chat] max_auto_turns = 2`.
+  - **The chain.** A `wait: false` `sleep 15; echo chain-step` ended the
+    turn. Each completion woke the idle chat (`⚙ auto-turn —
+    [Auto-turn] [Background Task Completed] arrived …`), and the model
+    started the next step. After two auto turns, the third completion
+    gave exactly one `Auto-turns are paused after 2 in a row; type a
+    message to resume.`, and no third turn.
+  - **The typed reset.** A typed turn restarted the chain (s7). It ran
+    two more auto turns (s8, s9), then printed the second pause line.
+  - **The first attempts failed for harness reasons:**
+    - the background command's approval timed out unanswered;
+    - `[sandbox] enabled` would have refused the chat sandbox (sbx not
+      signed in), so the sandbox was turned off for the rest of the
+      run;
+    - the cap of 5 shells per owner (see the findings below).
+- **#19 — pass.** GLM drops ESC bytes from its own output. It received
+  them in a `read_file` result but answered with the visible residue
+  only, which exercises nothing.
+  - **The stub model.** A stub OpenAI-compatible model on 127.0.0.1
+    (`[models.esc]`, chosen with `/model esc`) streamed a reply holding:
+    an SGR red, OSC 0 title, OSC 52 clipboard, `CSI 2J`, `CSI 1;1H`,
+    SGR bold+underline, `ESC c`, and a 24-bit SGR.
+  - **What rendered** (`capture-pane -e`):
+    - red, bold+underline and truecolor became cell attributes;
+    - every other escape left only blank space, with no `[31m`-style
+      residue;
+    - the pane title stayed `pinky`.
+  - **The PE confirmed in a real terminal:** no title change, the
+    clipboard was not written, and the screen did not clear.
+- **#25 — still open:** the `update_schedule` tool, and a positive run
+  inside a sandbox (that needs `sbx login`).
+
+**Findings (§ 3 candidates; none is an M48 regression):**
+- **F1 — `schedule cancel` from the CLI loses to a running daemon.**
+  Reproduced live: both probe jobs printed `Cancelled job …` and were
+  back to `pending` at the next run. This is the carried follow-up.
+- **F2 — a background run's host shell is never closed.** A `wait:
+  false` run on the host keeps its dedicated shell after the completion
+  notice; only sandboxed runs close it (`dispatch_background.rs`, the
+  `if sandboxed` branch). An auto-turn chain therefore fills the cap of
+  5 shells per owner after three steps. The behaviour predates M48;
+  auto-turns made it reachable.
+- **F3 — `close_shell` frees no slot for minutes.** The cap
+  (`registry.rs`, the owner-key count) counts exited records until
+  `reap_exited` runs on the maintenance tick, after `exited_retention`
+  (300 s). Closing s4–s6 still left the next launch refused more than
+  5 minutes later. Raising `shells.max_per_owner` live let the check
+  continue.
+- **F4 — a restart into an incompatible binary leaves no daemon.**
+  After the #22 swap, `$R/bin/daemoneye` was the 2.19.0 binary.
+  `daemoneye restart` passed its preflight under the running 2.20 config
+  check. The 2.19.0 successor then failed to load the 2.20 config (it
+  fell back to `anthropic`, which has no API key), so the old daemon had
+  exited and no daemon was left. The failure was recorded in
+  `var/run/restart-failed`, and the reconnected chat reported it once a
+  daemon was started again. An edge case; the old daemon cannot wait
+  for its successor, because the successor needs the flock.
+
