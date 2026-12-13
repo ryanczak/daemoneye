@@ -1,7 +1,7 @@
 # Bug 1 on phase-06b: a multibyte job id panics the workspace check, and so the daemon's start
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-12)
 **Filed:** 2026-12-12
 
 ## What's wrong
@@ -67,7 +67,7 @@ lookup key share one variable.
 
 ## Definition of done
 
-- [ ] A test `workspace_survives_a_multibyte_job_id` in
+- [x] A test `workspace_survives_a_multibyte_job_id` in
       `workspace_check.rs`'s `mod tests`. It writes to
       `Config::schedules_path()` a store holding one pending, `inherit`
       script job whose `id` is `aéééé`. `ScheduledJob` is `Serialize`:
@@ -76,14 +76,14 @@ lookup key share one variable.
       first. With `sandbox_cfg()` it asserts exactly one schedules-file
       `Warning`, whose message contains `aéééé`. With the byte slice
       restored, it must fail. Its red line goes in the Update Log.
-- [ ] `grep -c '\[\.\.8\.min' src/daemon/workspace_check.rs` prints `0`
+- [x] `grep -c '\[\.\.8\.min' src/daemon/workspace_check.rs` prints `0`
       (today `1`).
-- [ ] A test `workspace_warns_once_on_an_unparseable_schedules_file`
+- [x] A test `workspace_warns_once_on_an_unparseable_schedules_file`
       writes text that is not JSON to `Config::schedules_path()`. With
       `sandbox_cfg()` it asserts exactly one schedules-file `Warning`.
       It also asserts that the other rules still reported: the `web`
       profile's unused-profile `Warning` (`is named by no agent`) is
       present.
-- [ ] `grep -c 'Some(&profile_name)' src/daemon/workspace_check.rs`
+- [x] `grep -c 'Some(&profile_name)' src/daemon/workspace_check.rs`
       prints `0` (today `1`).
-- [ ] The four gates pass.
+- [x] The four gates pass.

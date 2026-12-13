@@ -1,7 +1,7 @@
 # Phase 06b — schedule-set-warning: the no-network job warning
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-12
 **Depends on:** phase 06a (done)
 **Estimated diff:** about +200 / −5 lines (most of it tests)
@@ -16,6 +16,7 @@
   read from the file, so a multibyte id panics the check (and the
   daemon's start); the parse-failure path has no test; the default
   profile is looked up under its display string. Criteria 5–6 added.
+- 2026-12-12 — bug-06b-1 taken over by the architect (assist 2): the short id is cut by characters, the default profile is looked up by its real name, and the unparseable-file path is tested; done (escalated).
 
 ## Goal
 
@@ -300,3 +301,68 @@ Status set to `review` here and in the milestone README.
 - `cargo clippy --all-targets --all-features -- -D warnings`:
   `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 20.56s`.
 - `cargo test`: all suites green, no failures.
+
+### Takeover — bug-06b-1, 2026-12-12 (Claude Code, direct)
+
+- `src/daemon/workspace_check.rs`, `no_network_job_diagnostics`:
+  - **The short id.** It is now `job.id.chars().take(8).collect()`. The
+    old byte slice panicked on a multibyte id in a hand-edited
+    `schedules.json`, which would stop the daemon's start, against the
+    "workspace check never gates" rule.
+  - **The profile lookup.** `profile_for` is called with the job's own
+    `name.as_deref()`. The display string "the default sandbox" is now
+    used only in the message.
+- **New tests:**
+  - `workspace_survives_a_multibyte_job_id`: id `aéééé`, one Warning that
+    names the whole id;
+  - `workspace_warns_once_on_an_unparseable_schedules_file`: one
+    schedules Warning, and the unused-profile rule still reports.
+- **Not filed, left as is:** the rule parses the file itself rather than
+  through `ScheduleStore::load_or_create`, so `patch_invalid_jobs` is
+  skipped and the file is read twice per check. This is harmless for a
+  report-only check.
+
+Mutation: the byte slice restored.
+
+```
+M (byte slice restored):
+thread 'daemon::workspace_check::tests::workspace_survives_a_multibyte_job_id' (946481) panicked at src/daemon/workspace_check.rs:336:26:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4275 filtered out; finished in 0.01s
+M restored:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4275 filtered out; finished in 0.01s
+```
+
+**Criteria.**
+- Criteria 1, 5 and 6: the name loops print nothing, and the
+  `[..8.min` and `Some(&profile_name)` greps both print `0`.
+- Criterion 3:
+  - The preservation stat since e22a3ed1 is empty.
+  - The `scheduled.rs` diff is exactly the two visibility changes
+    (count `4`).
+  - Hygiene, layering and doc_truth pass:
+
+```
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.18s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.11s
+```
+
+**Gates.** fmt, build and clippy are clean. `cargo test` passed 4444 and
+failed 0, across 16 binaries.
+
+**Real-HOME leak check.** `find ~/.daemoneye -newer /tmp/de-m48-06b-marker
+-not -path '*/var/*'` prints nothing. The live `schedules.json` holds only
+the user's own jobs (checked at review).
+
+### Review verdict — 2026-12-12
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-06b-1, major: a byte-slice panic on a multibyte job id from a user-editable file)
+- **Executor:**
+  - GLM-5.3-Flash. Run 1 stalled with no edit. Run 2 completed after the phase was narrowed.
+  - bug-06b-1 was fixed by Claude Code (direct).
+- **Scope deviations:** none. `schedule set` moved to phases 06c and 06d at the refinement.
+- **Calibration:**
+  - Any slice of an id or name read from a user-editable file goes by characters. bug-10-1 was the same mistake. Name it as a gotcha in every spec that formats a short id.
+  - The narrowed re-dispatch (two files, facts pre-injected, "do not read X") completed in 102 turns where the 8-file version stalled at 110.
+

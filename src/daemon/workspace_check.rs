@@ -316,20 +316,24 @@ fn no_network_job_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) {
         if !matches!(job.action, ActionOn::Script(_)) || job.status == JobStatus::Cancelled {
             continue;
         }
-        let (profile_name, configured) = match script_job_placement(&job.sandbox, cfg) {
-            ScriptPlacement::Host => continue,
-            ScriptPlacement::Sandbox(name) => match name {
-                Some(name) => {
-                    let configured = cfg.sandbox.profile.contains_key(&name);
-                    (name, configured)
-                }
-                None => ("the default sandbox".to_string(), true),
-            },
+        let ScriptPlacement::Sandbox(name) = script_job_placement(&job.sandbox, cfg) else {
+            continue;
         };
-        if profile_for(&cfg.sandbox, Some(&profile_name)).network != SandboxNetwork::None {
+        // The lookup takes the job's own profile name (`None` = the
+        // default); the display string is only for the message.
+        if profile_for(&cfg.sandbox, name.as_deref()).network != SandboxNetwork::None {
             continue;
         }
-        let id8 = &job.id[..8.min(job.id.len())];
+        let (profile_name, configured) = match name {
+            Some(name) => {
+                let configured = cfg.sandbox.profile.contains_key(&name);
+                (name, configured)
+            }
+            None => ("the default sandbox".to_string(), true),
+        };
+        // `schedules.json` is user-editable: an id is not known to be ASCII,
+        // so it is cut by characters, never by bytes.
+        let id8: String = job.id.chars().take(8).collect();
         let configured_note = if configured {
             String::new()
         } else {
@@ -724,6 +728,51 @@ mod tests {
                 .iter()
                 .any(|d| d.message.contains("is named by no agent")),
             "a scheduled job uses the profile: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn workspace_survives_a_multibyte_job_id() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        // A hand-edited store: the id is not ASCII, so a byte cut at 8 would
+        // land inside a character and panic the check (and the daemon's start).
+        let mut job = ScheduledJob::new(
+            "uni".into(),
+            ScheduleKind::Once {
+                at: chrono::Utc::now(),
+            },
+            ActionOn::Script("u.sh".into()),
+            None,
+        );
+        job.id = "aéééé".to_string();
+        write(
+            Config::schedules_path(),
+            &serde_json::to_string(&vec![job]).expect("the job serialises"),
+        );
+
+        let diags = check_workspace(&sandbox_cfg());
+        let warned = schedule_warnings(&diags);
+        assert_eq!(warned.len(), 1, "{diags:#?}");
+        assert!(
+            warned[0].message.contains("aéééé"),
+            "the short id is the whole id, cut by characters: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn workspace_warns_once_on_an_unparseable_schedules_file() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        write(Config::schedules_path(), "this is not json");
+
+        let diags = check_workspace(&sandbox_cfg());
+        assert_eq!(schedule_warnings(&diags).len(), 1, "{diags:#?}");
+        assert!(
+            of(&diags, Severity::Warning)
+                .iter()
+                .any(|d| d.message.contains("is named by no agent")),
+            "the other rules still report: {diags:#?}"
         );
     }
 
