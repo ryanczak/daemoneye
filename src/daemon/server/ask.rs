@@ -2,6 +2,7 @@ use crate::ai::Message;
 use crate::ai::filter::mask_sensitive;
 use crate::config::{Config, load_named_prompt};
 use crate::cost::CostAttribution;
+use crate::daemon::auto_turn::{TurnDecision, count_ask_turn, refusal_message};
 use crate::daemon::prompt::PromptCtx;
 use crate::daemon::session::*;
 use crate::daemon::stream;
@@ -56,29 +57,17 @@ fn resolve_skill_outcome(req: &AskRequest, sessions: &SessionStore) -> Option<As
         .map(|invocation| resolve_ask_skill(invocation, req.session_id.as_deref(), sessions))
 }
 
-/// Read the turn counters for one incoming ask: the bump of the session's
-/// turn count plus the auto-turn decision against `cap`. Returns the new
-/// turn count and whether the cap refused the turn — a refused turn stops
-/// before any model call, with both counters unchanged.
-fn ask_turn_counters(
-    sessions: &SessionStore,
-    session_id: &str,
-    auto: bool,
-    cap: u32,
-) -> (usize, bool) {
-    let decision = crate::daemon::auto_turn::count_ask_turn(sessions, session_id, auto, cap);
-    if decision == crate::daemon::auto_turn::TurnDecision::Refuse {
-        return (0, true);
-    }
-    let bumped = with_sessions(sessions, |store| {
+/// Bump the session's turn count for one incoming ask and return it (1
+/// when the session is not in the store).
+fn bump_turn_count(sessions: &SessionStore, session_id: &str) -> usize {
+    with_sessions(sessions, |store| {
         if let Some(entry) = store.get_mut(session_id) {
             entry.history.turn_count += 1;
             entry.history.turn_count
         } else {
             1
         }
-    });
-    (bumped, false)
+    })
 }
 
 /// The cap the counter decision applies, read at run time so a live
@@ -112,6 +101,15 @@ where
         }
     }
 
+    // A capped auto turn is refused before any state is touched too: no
+    // upsert, no compaction, no model call (M48 10a, bug-10a-2).
+    if let Some(id) = req.session_id.as_deref()
+        && count_ask_turn(sessions, id, req.auto, auto_turn_cap()) == TurnDecision::Refuse
+    {
+        send_response_split(tx, Response::Error(refusal_message())).await?;
+        return Ok(());
+    }
+
     let AskSessionState {
         mut messages,
         session_cost_usd,
@@ -137,20 +135,11 @@ where
 
     let is_first_turn = messages.is_empty();
 
-    let (this_turn_count, auto_refused) = req
+    let this_turn_count = req
         .session_id
         .as_ref()
-        .map(|id| ask_turn_counters(sessions, id, req.auto, auto_turn_cap()))
-        .unwrap_or((1, false));
-
-    if auto_refused {
-        send_response_split(
-            tx,
-            Response::Error(crate::daemon::auto_turn::refusal_message()),
-        )
-        .await?;
-        return Ok(());
-    }
+        .map(|id| bump_turn_count(sessions, id))
+        .unwrap_or(1);
 
     let is_ghost_session = req
         .session_id

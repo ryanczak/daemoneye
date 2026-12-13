@@ -1115,7 +1115,7 @@ mod tests {
         .body("done")
     }
 
-    async fn next_frame(mut rx: tokio::sync::mpsc::Receiver<String>) -> crate::ipc::Response {
+    async fn next_frame(rx: &mut tokio::sync::mpsc::Receiver<String>) -> crate::ipc::Response {
         let line = rx.recv().await.expect("a frame arrives");
         serde_json::from_str(&line).expect("a valid Response line")
     }
@@ -1123,7 +1123,7 @@ mod tests {
     #[tokio::test]
     async fn background_notice_wakes_only_its_session() {
         let _guard = crate::test_home();
-        let (bus, sessions, rx_a, mut rx_b) = wake_test_bus();
+        let (bus, sessions, mut rx_a, mut rx_b) = wake_test_bus();
 
         bus.publish(background_notice_for("a"));
 
@@ -1134,13 +1134,17 @@ mod tests {
             1,
             "session a's history holds the notice"
         );
-        match next_frame(rx_a).await {
+        match next_frame(&mut rx_a).await {
             crate::ipc::Response::Wake { query } => assert!(
                 query.starts_with("[Auto-turn] [Background Task Completed]"),
                 "session a is woken with the automatic-turn query: {query}"
             ),
             other => panic!("session a expected a Wake frame, got {other:?}"),
         }
+        assert!(
+            rx_a.try_recv().is_err(),
+            "session a gets exactly one frame for one notice"
+        );
         assert!(
             rx_b.try_recv().is_err(),
             "session b is not woken by session a's notice"
@@ -1181,17 +1185,15 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_ghost_session_is_not_woken_by_the_sink() {
-        let _guard = crate::test_home();
-        let sessions = SessionStore::new();
-        insert_resident(&sessions, "a");
+    /// A bus with the default sinks over `sessions`, and one presence
+    /// sender registered under `id` before anything publishes.
+    fn bus_with_presence_for(
+        sessions: &SessionStore,
+        id: &str,
+    ) -> (Bus, tokio::sync::mpsc::Receiver<String>) {
         let presence = crate::daemon::session::PresenceRegistry::new();
-        let (tx_a, mut rx_a) = tokio::sync::mpsc::channel(crate::daemon::session::PRESENCE_QUEUE);
-        presence.register(
-            "a",
-            crate::daemon::session::PresenceConnection { push: tx_a },
-        );
+        let (tx, rx) = tokio::sync::mpsc::channel(crate::daemon::session::PRESENCE_QUEUE);
+        presence.register(id, crate::daemon::session::PresenceConnection { push: tx });
         let bus = Bus::with_journal(|_| {});
         register_default_sinks(
             &bus,
@@ -1200,21 +1202,69 @@ mod tests {
             presence,
             default_routes(Severity::Warning),
         );
+        (bus, rx)
+    }
 
-        // Session "a" is interactive; a ghost session id gets no frame.
-        let ghost_notice = Notice::new(
-            Severity::Info,
-            Source::Background,
-            "n",
-            "[Background Watch Completed]",
-        )
-        .session("ghost-1");
-        bus.publish(ghost_notice);
+    #[tokio::test]
+    async fn a_ghost_session_entry_is_not_woken_through_the_sink() {
+        let _guard = crate::test_home();
+        let sessions = SessionStore::new();
+        with_sessions(&sessions, |store| {
+            store.insert(
+                "ghost-1".to_string(),
+                SessionEntry::new_ghost(
+                    "rb",
+                    crate::ipc::GhostConfig::default(),
+                    crate::daemon::session::GhostTrigger::Webhook,
+                    Vec::new(),
+                ),
+            );
+        });
+        let (bus, mut rx_ghost) = bus_with_presence_for(&sessions, "ghost-1");
+
+        bus.publish(background_notice_for("ghost-1"));
 
         assert!(
-            rx_a.try_recv().is_err(),
-            "an unknown session id wakes nothing"
+            rx_ghost.try_recv().is_err(),
+            "a ghost session entry is never woken, even with presence registered"
         );
+    }
+
+    #[tokio::test]
+    async fn a_session_at_the_cap_gets_one_pause_notice_through_the_sink() {
+        let _guard = crate::test_home();
+        let sessions = SessionStore::new();
+        insert_resident(&sessions, "a");
+        // Far past any configured cap (the default is 5; 0 would wake
+        // nothing at all and fail the frame assertion below).
+        with_sessions(&sessions, |store| {
+            if let Some(i) = store.get_mut("a").and_then(|e| e.as_interactive_mut()) {
+                i.auto_turns = 1000;
+            }
+        });
+        let (bus, mut rx_a) = bus_with_presence_for(&sessions, "a");
+
+        bus.publish(background_notice_for("a"));
+        bus.publish(background_notice_for("a"));
+
+        match next_frame(&mut rx_a).await {
+            crate::ipc::Response::SystemMsg(msg) => assert!(
+                msg.contains("paused"),
+                "the one frame is the pause notice: {msg}"
+            ),
+            other => panic!("expected the pause SystemMsg, got {other:?}"),
+        }
+        assert!(
+            rx_a.try_recv().is_err(),
+            "the second notice sends no second pause notice and no Wake"
+        );
+        let paused = with_sessions(&sessions, |store| {
+            store
+                .get("a")
+                .and_then(|e| e.as_interactive())
+                .map(|i| i.auto_paused)
+        });
+        assert_eq!(paused, Some(true), "the session is marked paused");
     }
 
     #[tokio::test]

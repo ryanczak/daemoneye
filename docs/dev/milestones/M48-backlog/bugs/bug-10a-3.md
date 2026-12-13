@@ -1,7 +1,7 @@
 # Bug 3 on phase-10a: the sink's "ghost" test uses an unknown id and cannot fail; "exactly one Wake" is not asserted
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-13)
 **Filed:** 2026-12-13
 
 ## What's wrong
@@ -42,11 +42,11 @@ a receiver the code under test never writes to.
 
 ## Definition of done
 
-- [ ] This prints nothing (on the current tree it prints `missing:` and
+- [x] This prints nothing (on the current tree it prints `missing:` and
       then the old test's line):
       `grep -rqE "fn a_ghost_session_entry_is_not_woken_through_the_sink\b" src || echo missing; grep -rn "fn a_ghost_session_is_not_woken_by_the_sink" src`
-- [ ] `a_ghost_session_entry_is_not_woken_through_the_sink` builds its
+- [x] `a_ghost_session_entry_is_not_woken_through_the_sink` builds its
       entry with `SessionEntry::new_ghost` and registers presence under
       the ghost's id.
-- [ ] `background_notice_wakes_only_its_session` asserts that no second
+- [x] `background_notice_wakes_only_its_session` asserts that no second
       frame reaches `a`.

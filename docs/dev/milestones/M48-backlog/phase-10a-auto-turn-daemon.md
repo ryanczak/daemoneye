@@ -1,7 +1,7 @@
 # Phase 10a — auto-turn-daemon: wake the chat that started a background task
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress (bounced: bug-10a-1, bug-10a-2, bug-10a-3)
+**Status:** done
 **Drafted:** 2026-12-13
 **Depends on:** phase 09 (done)
 **Estimated diff:** about +420 / −40 lines (more than half tests)
@@ -11,6 +11,7 @@
 
 - 2026-12-13 — drafted (todo).
 - 2026-12-13 — executor run complete (review); bounced at review: bug-10a-1 (major), bug-10a-2 (major), bug-10a-3 (minor) → in-progress.
+- 2026-12-13 — bounce fixed by architect takeover (done, escalated).
 
 ## Goal
 
@@ -584,3 +585,70 @@ kill: (-1911171): No such process
   - "Pure decision + test" leaves untested the glue that writes the
     decision back. The spec should name a store-level test for each
     write-back.
+
+### Update — 2026-12-13 (architect takeover: bug-10a-1..3)
+
+The bounce was taken over directly instead of re-dispatched: three small
+fixes, and GLM has stalled on small bounces before.
+
+- **bug-10a-1.** Two new tests:
+  - `count_ask_turn_counts_auto_turns_and_resets_on_a_typed_turn`
+    (`auto_turn.rs`) runs against a real `SessionStore` entry. Auto turns
+    raise the stored counter, a turn at the cap is refused with the
+    stored state unchanged, and a typed turn resets both fields.
+  - `a_session_at_the_cap_gets_one_pause_notice_through_the_sink`
+    (`notice_sinks.rs`) goes through `register_default_sinks`. Two
+    notices to a capped session give exactly one pause `SystemMsg`, no
+    `Wake`, and a stored `auto_paused == true`.
+- **bug-10a-2.** The cap check moved to the top of `handle_ask`, right
+  after the `/skill` resolution. A refused auto turn now runs no upsert,
+  no compaction ladder and no model call, and leaves `turn_count` and
+  the auto-turn counter unchanged.
+  - `ask_turn_counters` became `bump_turn_count`, which only bumps
+    `turn_count`.
+  - `handle_ask` imports the auto-turn names so it stays within the
+    150-line cap. The first try was 155 lines and failed hygiene.
+- **bug-10a-3.**
+  - `a_ghost_session_is_not_woken_by_the_sink` is replaced by
+    `a_ghost_session_entry_is_not_woken_through_the_sink`. That test
+    builds a `SessionEntry::new_ghost` entry with presence registered
+    under its id.
+  - `background_notice_wakes_only_its_session` now asserts that no
+    second frame reaches `a`.
+
+Mutations, each restored from a scratchpad copy:
+
+```
+== mutation A (no auto_paused write)
+thread 'daemon::notice_sinks::tests::a_session_at_the_cap_gets_one_pause_notice_through_the_sink' (1931430) panicked at src/daemon/notice_sinks.rs:1257:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4342 filtered out; finished in 0.04s
+== mutation B (no auto_turns write-back)
+thread 'daemon::auto_turn::tests::count_ask_turn_counts_auto_turns_and_resets_on_a_typed_turn' (1931731) panicked at src/daemon/auto_turn.rs:331:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4342 filtered out; finished in 0.00s
+== restored
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 4341 filtered out; finished in 0.04s
+```
+
+Criterion 6: the awk printed `compaction first` before the move and
+`decision first` after it. Criteria 5 and 7, and criterion 1's loop,
+print nothing.
+
+Gates:
+- `cargo fmt --all -- --check` is clean.
+- `cargo build` and `cargo clippy --all-targets --all-features -- -D
+  warnings` finish with no warnings.
+- `cargo test`: lib `4333 passed; 0 failed; 10 ignored`, integration
+  `45 passed; 0 failed; 2 ignored`. hygiene 16, layering 13 and
+  doc_truth 14 all pass, and no target fails.
+- The leak check (`find ~/.daemoneye -newer /tmp/de-m48-10a-marker -not
+  -path '*/var/*'`) prints nothing. The real `sre.toml` is still 35251
+  bytes.
+
+### Review verdict — 2026-12-13
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-10a-1, bug-10a-2, bug-10a-3), fixed by architect takeover
+- **Executor:** GLM-5.3-Flash (phase); Claude Opus 5.5 (bounce takeover)
+- **Scope deviations:** none beyond the two accepted `auto: false`
+  literals
+- **Calibration:** see the bounce verdict above

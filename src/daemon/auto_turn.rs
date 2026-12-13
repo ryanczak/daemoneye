@@ -111,11 +111,11 @@ pub fn refusal_message() -> String {
     "Auto-turns are paused until you type a message.".to_string()
 }
 
-/// The ask handler's one call per turn: bump the turn count and apply
-/// the auto-turn counter over `session_id`'s interactive state. Returns
-/// the decision — [`TurnDecision::Refuse`] means the turn must stop
-/// before any model call, with the counter unchanged and the turn count
-/// not bumped.
+/// The ask handler's auto-turn check, made before it touches any other
+/// session state: apply the auto-turn counter over `session_id`'s
+/// interactive state. Returns the decision — [`TurnDecision::Refuse`]
+/// means the turn must stop at once, before the upsert, the compaction
+/// ladder and any model call, with the counter unchanged.
 pub fn count_ask_turn(
     sessions: &crate::daemon::session::SessionStore,
     session_id: &str,
@@ -303,6 +303,63 @@ mod tests {
             decide_wake(Some(state), 5, false, "[Background Task Completed]"),
             WakeDecision::Nothing,
             "the wake only follows a notice the session's history holds"
+        );
+    }
+
+    fn stored_state(sessions: &crate::daemon::session::SessionStore, id: &str) -> AutoTurnState {
+        crate::daemon::session::with_sessions(sessions, |store| {
+            let i = store
+                .get(id)
+                .and_then(|e| e.as_interactive())
+                .expect("an interactive entry");
+            AutoTurnState {
+                auto_turns: i.auto_turns,
+                auto_paused: i.auto_paused,
+            }
+        })
+    }
+
+    #[test]
+    fn count_ask_turn_counts_auto_turns_and_resets_on_a_typed_turn() {
+        use crate::daemon::session::{SessionEntry, SessionStore, with_sessions};
+        let sessions = SessionStore::new();
+        with_sessions(&sessions, |store| {
+            store.insert("a".to_string(), SessionEntry::new_interactive());
+        });
+
+        assert_eq!(count_ask_turn(&sessions, "a", true, 2), TurnDecision::Run);
+        assert_eq!(count_ask_turn(&sessions, "a", true, 2), TurnDecision::Run);
+        assert_eq!(
+            stored_state(&sessions, "a").auto_turns,
+            2,
+            "each auto turn raises the stored counter"
+        );
+
+        // At the cap: refused, stored state unchanged.
+        assert_eq!(
+            count_ask_turn(&sessions, "a", true, 2),
+            TurnDecision::Refuse
+        );
+        assert_eq!(
+            stored_state(&sessions, "a"),
+            AutoTurnState {
+                auto_turns: 2,
+                auto_paused: false
+            },
+            "a refused auto turn leaves the stored state unchanged"
+        );
+
+        // A typed turn resets the counter and the pause flag.
+        with_sessions(&sessions, |store| {
+            if let Some(i) = store.get_mut("a").and_then(|e| e.as_interactive_mut()) {
+                i.auto_paused = true;
+            }
+        });
+        assert_eq!(count_ask_turn(&sessions, "a", false, 2), TurnDecision::Run);
+        assert_eq!(
+            stored_state(&sessions, "a"),
+            AutoTurnState::default(),
+            "a typed turn resets auto_turns and auto_paused"
         );
     }
 

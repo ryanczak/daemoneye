@@ -1,7 +1,7 @@
 # Bug 2 on phase-10a: a refused auto turn runs the compaction ladder first, which can make a model call
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-13)
 **Filed:** 2026-12-13
 
 ## What's wrong
@@ -52,8 +52,8 @@ upsert and the compaction ladder.
 
 ## Definition of done
 
-- [ ] This prints `decision first` (it prints `compaction first` on the current tree):
+- [x] This prints `decision first` (it prints `compaction first` on the current tree):
       `awk '/async fn handle_ask/{f=1} f && /ask_turn_counters\(|count_ask_turn\(|decide_turn\(/{print "decision first"; exit} f && /apply_turn_compaction_ladder\(/{print "compaction first"; exit}' src/daemon/server/ask.rs`
-- [ ] A refused auto turn still leaves `turn_count` and the auto-turn
+- [x] A refused auto turn still leaves `turn_count` and the auto-turn
       counter unchanged. The bug-10a-1 test covers the counter.
-- [ ] `cargo test --lib` passes.
+- [x] `cargo test --lib` passes.

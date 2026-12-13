@@ -1,7 +1,7 @@
 # Bug 1 on phase-10a: the counter write-back and the pause flag have no test that fails without them
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-13)
 **Filed:** 2026-12-13
 
 ## What's wrong
@@ -55,11 +55,11 @@ the pure functions, though, and the code that copies a decision into the
 
 ## Definition of done
 
-- [ ] This prints nothing (it prints two `missing:` lines on the current tree):
+- [x] This prints nothing (it prints two `missing:` lines on the current tree):
       `for t in a_session_at_the_cap_gets_one_pause_notice_through_the_sink count_ask_turn_counts_auto_turns_and_resets_on_a_typed_turn; do grep -rqE "fn $t\\b" src || echo "missing: $t"; done`
-- [ ] Deleting `interactive.auto_paused = true;` from `deliver_wake` makes
+- [x] Deleting `interactive.auto_paused = true;` from `deliver_wake` makes
       `a_session_at_the_cap_gets_one_pause_notice_through_the_sink` fail.
       Restore it and paste both `test result:` lines.
-- [ ] Deleting the `auto_turns` write-back from `count_ask_turn` makes
+- [x] Deleting the `auto_turns` write-back from `count_ask_turn` makes
       `count_ask_turn_counts_auto_turns_and_resets_on_a_typed_turn` fail.
       Restore it and paste both `test result:` lines.
