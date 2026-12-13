@@ -1,7 +1,7 @@
 # Phase 07b — prompts-diff: see what a seeded prompt holds, before it goes
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress (bounced: [bug-07b-1](bugs/bug-07b-1.md))
+**Status:** done (bounced: [bug-07b-1](bugs/bug-07b-1.md))
 **Drafted:** 2026-12-12
 **Depends on:** phase 07a (done)
 **Estimated diff:** about +230 / −10 lines (half of it tests)
@@ -15,6 +15,7 @@
 - 2026-12-12 — bounced (in-progress): [bug-07b-1](bugs/bug-07b-1.md).
   `setup --overwrite-all` prints `Kept: …` after the diff, then replaces
   the copy. Acceptance criterion 6 is new.
+- 2026-12-12 — bug-07b-1 taken over by the architect (assist 1): `setup --overwrite-all`'s text comes from `overwrite_notice`, which is tested; done (escalated).
 
 ## Goal
 
@@ -475,3 +476,62 @@ kill: (-1354572): No such process
   missing-file branch of `prompts_diff_report` cannot be reached from the
   CLI, because the startup `ensure_dirs` (`src/main.rs:371`) re-seeds the
   file first.
+
+### Takeover — bug-07b-1, 2026-12-12 (Claude Code, direct)
+
+- **`overwrite_notice(path, on_disk, record) -> Option<String>`** is new in
+  `prompts.rs`.
+  - For a `Modified` or `Unrecorded` copy it returns the replace line and
+    the diff.
+  - For `Missing`, `Current` or `Stale` it returns `None`.
+  - `run_setup` prints only what it returns, so the `Kept:` / `Stale:`
+    lines and the inline `match` are gone from `setup.rs`.
+- **The nit.** `prompts diff` now names the state as `Modified:` or
+  `Unrecorded:` instead of `Kept:`.
+- **New tests:**
+  - `overwrite_notice_shows_the_diff_for_a_modified_copy`;
+  - `overwrite_notice_shows_the_diff_for_an_unrecorded_copy`;
+  - `overwrite_notice_is_none_for_a_stale_copy`, which also covers the
+    built-in.
+  - The unrecorded report test also asserts `Unrecorded:`.
+
+Mutation: `Stale` is given the notice.
+
+```
+M (Stale gets the notice):
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4302 filtered out; finished in 0.00s
+M restored:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4302 filtered out; finished in 0.00s
+```
+
+Criterion 6: the setup run in a temp HOME, the grep, and the name loop.
+The grep and the loop print nothing:
+
+```
+state-lines=0 headers=1 replacing=1
+```
+
+**Gates.** fmt, build and clippy are clean. `cargo test` passed 4471 and
+failed 0, across 16 binaries. Hygiene, layering and doc_truth pass (14,
+16 and 13 passed). The criterion-4 preservation stat is empty.
+
+**Real HOME.** `~/.daemoneye/etc/prompts/sre.toml` is unchanged (35251
+bytes, Dec 10 06:55), and no `.sre.toml.seed` is beside it. The only
+files newer than the marker are a script and its `.pyc` from real chat
+use.
+
+### Review verdict — 2026-12-12
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-07b-1, major: `setup --overwrite-all` printed
+  `Kept:` while it replaced the copy)
+- **Executor:**
+  - GLM-5.3-Flash, complete in 87 turns.
+  - bug-07b-1 was fixed by Claude Code (direct).
+- **Scope deviations:** none.
+- **Calibration:**
+  - When two callers share a text, the spec should name the shared
+    function they both call. Behaviour 3 said that `setup.rs` "calls the
+    same diff function", so the executor copied the state-line `match`
+    into setup with the wrong wording.
+

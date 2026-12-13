@@ -60,16 +60,39 @@ pub fn prompts_diff_report() -> Result<(), (String, i32)> {
         let mut text = diff;
         match state {
             SeedState::Stale => text.push_str(
-                "Stale: the unmodified copy upgrades to the built-in at the next start.\n",
+                "Stale: this unmodified copy upgrades to the built-in at the next start.\n",
             ),
-            SeedState::Modified | SeedState::Unrecorded => text.push_str(
-                "Kept: daemoneye setup --overwrite-all replaces your copy with the built-in.\n",
+            SeedState::Modified => text.push_str(
+                "Modified: your edited copy is kept; `daemoneye setup --overwrite-all` \
+                 replaces it with the built-in.\n",
             ),
-            _ => {}
+            SeedState::Unrecorded => text.push_str(
+                "Unrecorded: this copy predates the seed record, so it is kept; \
+                 `daemoneye setup --overwrite-all` replaces it with the built-in.\n",
+            ),
+            SeedState::Missing | SeedState::Current => {}
         }
         return Err((text, 1));
     }
     Ok(())
+}
+
+/// What `setup --overwrite-all` prints before it replaces `sre.toml`: the
+/// replace line and the diff of what is discarded, for a copy the user may
+/// have edited (`Modified` or `Unrecorded`). `None` for a copy that is the
+/// built-in, or an unmodified `Stale` one: replacing those discards nothing.
+pub fn overwrite_notice(
+    path: &std::path::Path,
+    on_disk: &str,
+    record: Option<&str>,
+) -> Option<String> {
+    match seed_state(Some(on_disk), record, SRE_PROMPT_TOML) {
+        SeedState::Modified | SeedState::Unrecorded => {
+            let diff = prompt_diff(on_disk, SRE_PROMPT_TOML)?;
+            Some(format!("Replacing your edited {}:\n{diff}", path.display()))
+        }
+        SeedState::Missing | SeedState::Current | SeedState::Stale => None,
+    }
 }
 
 /// `daemoneye prompts …` — dispatch the group's subcommands. The only place
@@ -149,5 +172,44 @@ mod tests {
             prompts_diff_report().expect_err("an unrecorded copy must fail the report");
         assert_eq!(code, 1, "{text}");
         assert!(text.contains("setup --overwrite-all"), "{text}");
+        assert!(text.contains("Unrecorded:"), "the state is named: {text}");
+    }
+
+    fn sre() -> std::path::PathBuf {
+        crate::config::prompts_dir().join("sre.toml")
+    }
+
+    #[test]
+    fn overwrite_notice_shows_the_diff_for_a_modified_copy() {
+        let edited = "the user's edit\n";
+        let record = crate::config::prompt_seed::sha256_hex(SRE_PROMPT_TOML.as_bytes());
+        let notice = overwrite_notice(&sre(), edited, Some(&record))
+            .expect("a modified copy gets the notice");
+        assert!(notice.starts_with("Replacing your edited "), "{notice}");
+        assert!(notice.contains("--- sre.toml (yours)"), "{notice}");
+        assert!(notice.contains("-the user's edit"), "{notice}");
+        assert!(
+            !notice.contains("Kept:") && !notice.contains("Stale:"),
+            "no state line: the copy is being replaced, not kept: {notice}"
+        );
+    }
+
+    #[test]
+    fn overwrite_notice_shows_the_diff_for_an_unrecorded_copy() {
+        let notice = overwrite_notice(&sre(), "a pre-record copy\n", None)
+            .expect("an unrecorded copy gets the notice");
+        assert!(notice.contains("-a pre-record copy"), "{notice}");
+    }
+
+    #[test]
+    fn overwrite_notice_is_none_for_a_stale_copy() {
+        let old = "an older built-in\n";
+        let record = crate::config::prompt_seed::sha256_hex(old.as_bytes());
+        assert_eq!(overwrite_notice(&sre(), old, Some(&record)), None);
+        assert_eq!(
+            overwrite_notice(&sre(), SRE_PROMPT_TOML, None),
+            None,
+            "the built-in itself discards nothing"
+        );
     }
 }

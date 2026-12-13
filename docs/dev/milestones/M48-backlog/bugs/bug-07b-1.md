@@ -1,7 +1,7 @@
 # Bug 1 on phase-07b: `setup --overwrite-all` says "Kept:" while it replaces the copy
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-12)
 **Filed:** 2026-12-12
 
 ## What's wrong
@@ -62,17 +62,17 @@ this.
 
 ## Definition of done
 
-- [ ] In a temp HOME, `setup --overwrite-all` on a modified copy prints the
+- [x] In a temp HOME, `setup --overwrite-all` on a modified copy prints the
       replace line and the diff headers, and no `Kept:` or `Stale:` line.
       The command below prints `state-lines=0 headers=1 replacing=1`. It
       prints `state-lines=1 headers=1 replacing=1` against the current tree:
       `cd /home/matt/src/daemoneye && cargo build -q && H=$(mktemp -d -p target) && HOME=$PWD/$H ./target/debug/daemoneye setup >/dev/null 2>&1 && echo '# my edit' >> $H/.daemoneye/etc/prompts/sre.toml && HOME=$PWD/$H ./target/debug/daemoneye setup --overwrite-all > $H/out.txt 2>&1; echo "state-lines=$(grep -cE '^(Kept|Stale):' $H/out.txt) headers=$(grep -c '^--- sre.toml (yours)' $H/out.txt) replacing=$(grep -c '^Replacing' $H/out.txt)"; rm -rf $H`
-- [ ] `grep -nE 'Kept:|Stale:' src/cli/commands/setup.rs` prints nothing.
+- [x] `grep -nE 'Kept:|Stale:' src/cli/commands/setup.rs` prints nothing.
       It prints lines 268 and 271 today.
-- [ ] `run_setup` gets the text it prints before the overwrite from a plain
+- [x] `run_setup` gets the text it prints before the overwrite from a plain
       function in `src/cli/commands/prompts.rs`. The function returns `None`
       for a `Current`, `Stale` or missing copy. Tests in that file's
       `mod tests` call it, and this loop prints nothing. It prints three
       `missing:` lines today:
       `for t in overwrite_notice_shows_the_diff_for_a_modified_copy overwrite_notice_shows_the_diff_for_an_unrecorded_copy overwrite_notice_is_none_for_a_stale_copy; do grep -rqE "fn $t\\b" src || echo "missing: $t"; done`
-- [ ] The four gates pass, and the phase's original criteria 1–4 still hold.
+- [x] The four gates pass, and the phase's original criteria 1–4 still hold.
