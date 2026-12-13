@@ -41,9 +41,94 @@ The cloud set (`../v0.55.0/cloud-*`) was not re-captured: the cloud live contrac
   - A mixin with `credential@1` (`service`, `phase: runtime`, `apiKey{name, proxyManaged: true, inject[{domain, header, format}]}`) validates; `phase` is required.
   - With a value stored by `sbx secret set <service>`, the create succeeds but prints `WARN: credential not sent: no binding authorizes this service` and `Note: no binding authorizes <service> — the credential was not injected. Create a binding (re-run interactively, or edit ~/.config/sbx/credentials.yaml) to use it.`
   - The sandbox gets `SBX_CRED_<SERVICE>_MODE` and the `apiKey.name` variable.
-  - No bindings file existed on this host. Writing one was not tried.
+  - No bindings file existed on this host. Writing one was not tried at capture; the phase 01 review measured it (below).
 - **Volumes.** `sbx volume ls --json` is a bare array (`[]`).
 - **Not measured yet:**
   - `volume@1` surviving `sbx rm`;
   - a failing startup hook (HTTP 422);
   - install-phase kit allows under `--deny-network '**'`.
+
+## `credential@1` binding, measured at the phase 01 review (2026-12-13)
+
+Local sandboxes, sbx v0.56.0, signed in, dummy values only. Probe sandboxes were `m49-probe-cred1`–`4`. Afterwards the sandboxes, their scoped secrets, the probe kit and `~/.config/sbx/` (which did not exist before) were removed. `sbx ls --json` and `sbx secret ls --json` both read `[]`. Header values were compared inside a script and never printed.
+
+**The probe kit** validates (`sbx kit validate <dir> --json` → `"valid": true`):
+
+```yaml
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: M49 credential probe
+capabilities:
+  - type: com.docker.sandbox/credential@1
+    config:
+      service: m49probe
+      phase: runtime
+      apiKey:
+        name: M49_PROBE_KEY
+        proxyManaged: true
+        inject:
+          - domain: httpbin.org
+            header: X-Probe
+            format: "%s"
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow: ["httpbin.org:443"]
+```
+
+- **An inject domain must be in the kit's runtime network allow list.** Without the `network-policy@1` capability, validation fails with: `capabilities[0].config.apiKey.inject[0].domain: capabilities[0] (m49probe): inject domain "httpbin.org" is not in the network policy's runtime allow list`.
+- **Any service name works.** The secret is stored with `printf … | sbx --no-input secret set m49probe --sandbox <name>`, even though `m49probe` is not in sbx's list of built-in services. It lists as `{"scope": "<name>", "type": "service", "name": "m49probe"}`.
+
+**Unbound at create.** Ran `sbx --no-input create --name m49-probe-cred1 --no-progress --pull missing --memory 1g --cpus 1 shell --kit ./kits/m49cred`, with no binding file. With no secret stored, it exits **0** and stderr reads:
+
+```
+WARN: required credential has no binding; sandbox will start without it
+WARN: no credential resolved for required service; sandbox will start without it
+WARN: required credential not found for service
+Note: no binding authorizes m49probe — the credential was not injected. Create a binding (re-run interactively, or edit ~/.config/sbx/credentials.yaml) to use it.
+```
+
+Nothing refuses the create; the sandbox starts without the credential. Inside the sandbox:
+- `M49_PROBE_KEY=proxy-managed` and `SBX_CRED_M49PROBE_MODE=none`;
+- `curl https://httpbin.org/headers` carries no `X-Probe`.
+
+**The binding format.** An interactive `sbx create` (in a tty, no `--no-input`) with the scoped secret stored first prompts:
+
+```
+  This kit wants to use these credentials:
+    m49probe:  API key sent to httpbin.org (stored)
+  Approve these credentials?
+    1. Approve all
+    2. Review each
+    3. No   start without them
+  Choice [1-3, default 3]: 1
+  ✓ Binding saved to /home/user/.config/sbx/credentials.yaml
+```
+
+sbx then wrote `~/.config/sbx/credentials.yaml` with mode `0600` in a `0700` directory. The whole file, which holds no value:
+
+```yaml
+bindings:
+    m49probe:
+        apiKey:
+            domains:
+                - httpbin.org
+```
+
+The binding is per service and per host, not per sandbox. It names the service and the domains its API key may be sent to.
+
+**Injection with a binding: yes, locally.**
+- `m49-probe-cred2` (the interactive create):
+  - `SBX_CRED_M49PROBE_MODE=apikey`, and `M49_PROBE_KEY=proxy-managed`;
+  - `curl https://httpbin.org/headers` reached the server with `X-Probe` equal to the dummy value, so the proxy substitutes it.
+- `m49-probe-cred3` was created with `--no-input` while the binding file existed, its scoped secret set first:
+  - the create exited 0 with no `WARN` or `Note` lines;
+  - `MODE=apikey`, and the header was injected.
+
+  So an unattended create works once the binding exists.
+- `m49-probe-cred1`, created before the binding existed, also got the header once the binding was written. Its `MODE` variable stayed `none`, which is set at create. The proxy reads the binding per request.
+
+**Unanswered:**
+- **File permissions.** The sbx binary carries a `credentials file %q has unsafe permissions %#o; refusing to read (… chmod 600 …)` refusal. It did not appear on this create path with the file at `0644`: the create printed no binding warning, only the no-secret ones. Write the file `0600` anyway.
+- **Malformed or hand-edited files.** A hand-written file with extra keys, and a malformed one, were not tried.
