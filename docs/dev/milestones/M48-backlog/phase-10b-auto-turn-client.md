@@ -1,7 +1,7 @@
 # Phase 10b — auto-turn-client: an idle chat submits the woken turn
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-13
 **Depends on:** phase 10a (done)
 **Estimated diff:** about +220 / −30 lines (about half tests)
@@ -267,3 +267,132 @@ Notes:
 - The deferred line is emitted through `renderer.commit` as
   `⚙ a background result arrived — your next message will see it`.
 - The live auto-turn chain is phase 12's check on pinky, per the test plan.
+
+### Update — 2026-12-13 18:21 (complete, server-authored)
+
+**Summary:** Phase 10b (auto-turn-client) is implemented and committed (`d97d8b3e`, working tree clean; status left `in-progress` with no `(complete)` entry, per the lifecycle split). The presence reader now forwards `Response::Wake { query }` as `PresencePush::Wake` (hermetic test through `park_with_daemon_held`); `read_input_line_inner_ratatui` returns a new `SubmittedLine` enum (`Typed`/`Auto`) and its `Wake` arm consults the pure `wake_action(input_is_empty)` decision — an empty prompt ends the wait with an automatic turn, mid-typing drops the wake after printing the deferral line; the main loop skips history and slash dispatch for auto turns, shows `⚙ auto-turn — <query>`, and passes `QueryArgs.auto` into `Request::Ask` via the new pure `initial_ask_request` builder (`auto: false` everywhere a human drives). All acceptance criteria verified with evidence pasted into the Update Log: red stub line, mutation check (decision forced to `Submit` → `wake_while_typing_is_deferred` fails; restored → green), the missing-test grep loop printing nothing, `cargo test --lib` 4338 passed/0 failed, preservation diff vs `88d5de9c` over the closed files empty, and hygiene/layering/doc_truth all ok. All four gates ran clean (fmt, build, clippy `-D warnings`, full `cargo test` 15 suites, 0 failures).
+
+**Notes for review:**
+- One structural adaptation to satisfy the hygiene function cap: the main loop's turn tail (echo, ask, typeahead settle, status-bar end) was extracted into `run_chat_turn`, keeping `run_chat_ratatui` under 150 lines; behavior is unchanged. Also extracted `next_turn_from_submitted` for the trim/empty check.
+- The deferral notice is emitted via `renderer.commit` as `⚙ a background result arrived — your next message will see it`, matching the spec's wording.
+- Wake queries are submitted as-is (no trim), since the daemon's `[Auto-turn] ` prefix is already part of the text; typed lines keep the existing trim-and-discard-empty behavior.
+- The clippy hook and verifier iterations mid-run (missing enum arm, `auto` field literals, function cap) were all resolved; final build has zero warnings and no new `#[allow]` beyond the pre-existing `too_many_arguments` on the extracted helper.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.28s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-347930ae2dec15d4)
+kill: (2070610): No such process
+kill: (-2071279): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-469a35b959ee11ce)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-47afa0c75851a92d)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-537425107c4affd8)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-4aad92c6a153f9c1)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-b55d94ab253ee89a)
+     Running tests/integration.rs (target/debug/deps/integration-dabbfde6b1287bf1)
+     Running tests/isolation.rs (target/debug/deps/isolation-4d2097aeb9cb45bf)
+     Running tests/layering.rs (target/debug/deps/layering-eaaaf92d8cf8b254)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-fd1bbc2e604701e9)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-7b96aec5980a4c82)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d93c028ac0e77eff)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-0c044ea363227023)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1a3bd84d006814e6)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-6a806e059bd8323b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M48-backlog/README.md` — +1 -1
+- `docs/dev/milestones/M48-backlog/phase-10b-auto-turn-client.md` — +94 -1
+- `src/cli/commands/ask.rs` — +1 -0
+- `src/cli/commands/chat_loop.rs` — +196 -74
+- `src/cli/commands/chat_presence.rs` — +31 -0
+- `src/cli/commands/stream.rs` — +4 -0
+- `src/cli/commands/stream_ask.rs` — +59 -13
+
+**Commit:** d97d8b3eb98541ab32560983df49e3dd03df72fb
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
