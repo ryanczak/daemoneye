@@ -1,7 +1,7 @@
 # Phase 07a — prompt-seed: the seeded prompt knows what it was seeded from
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-12
 **Depends on:** phase 06d (done)
 **Estimated diff:** about +260 / −10 lines (half of it tests)
@@ -216,3 +216,138 @@ Tasks:
 2. Wire `sync_sre_prompt()` into `ensure_dirs` and the record write into `overwrite_sre_prompt` in `seeds.rs`.
 3. Add the workspace-check rule beside `prompt_diagnostics` in `workspace_check.rs`, with its tests.
 4. Run the gates, the mutation check, the preservation checks; paste the evidence.
+
+### Update — 2026-12-13 04:34 (complete, server-authored)
+
+**Summary:** Implemented phase 07a (prompt-seed, issue #20):
+
+- **`src/config/prompt_seed.rs`** (new, re-exported from `config`): the `SeedState` enum with the five states, the pure `seed_state(on_disk, record, builtin)` classifier (record whitespace-trimmed, hashes compared), and `sha256_hex` (lowercase hex SHA-256, same hashing style as `skills/store.rs`). The stub-first step produced a genuine red line: `test result: FAILED. 0 passed; 1 failed; ... seed_state_classifies_each_case` (asserted `Current` vs `Missing`), then went green after the real classifier.
+- **`src/config/seeds.rs`**: the write-if-missing block in `ensure_dirs` is now `sync_sre_prompt()` — `Missing` writes built-in + record; `Current` adopts (writes the record only when missing/wrong); `Stale` writes both and logs `upgraded the unmodified seeded prompt at <path>` at info; `Modified`/`Unrecorded` write nothing. `overwrite_sre_prompt` also writes the record. `SRE_PROMPT_TOML` widened from `pub(crate)` to `pub` (the workspace check needs it — noted as an API-widening deviation).
+- **`src/daemon/workspace_check.rs`**: new `prompt_seed_diagnostics` rule beside `prompt_diagnostics` — one `Warning` on the `sre.toml` path when `[ai] prompt` is `sre`, the file parses, and the state is `Modified` or `Unrecorded`, hinting `daemoneye prompts diff` and `daemoneye setup --overwrite-all` as text. Unparseable files stay `prompt_diagnostics`' warning only.
+- **Tests** (all 8 required names present; the grep loop prints nothing): the classifier's five-state table test (including stale record + modified file → `Modified`), six `ensure_dirs`/`overwrite` tests on a `test_home()` HOME asserting byte-for-byte preservation for keep cases, and two workspace tests (exactly one warning naming `sre.toml`; quiet for the built-in and for a stale-but-recorded copy). **Mutation check:** temporarily made the sync treat `Unrecorded` like `Stale` — `test result: FAILED. 6 passed; 1 failed; ...` on `ensure_dirs_keeps_an_unrecorded_copy` (asserted `"a pre-seed-record copy\n"` vs the built-in text) — then restored: `test result: ok. 1 passed; 0 failed`.
+- **Gates:** `cargo fmt --all`, `cargo build` (zero warnings), `cargo clippy --all-targets --all-features -- -D warnings`, and full `cargo test` (4285 lib + all integration suites) all pass; `cargo test --test hygiene --test layering --test doc_truth` passes; `git diff --stat 1183fba3 -- Cargo.toml Cargo.lock tests/ src/ai/ src/cli/ src/main.rs assets/` prints nothing.
+
+**Notes for review**
+
+- Phase status left at `in-progress` with no `(complete)` entry, per the lifecycle split. Status flipped at start (phase doc + milestone README row) and committed together with the code in `feat: the seeded sre.toml knows what it was seeded from` (`23722807`); working tree is clean.
+- One deviation from the spec sketch: `SRE_PROMPT_TOML` had to become `pub` (was `pub(crate)`) so `workspace_check.rs` could pass it to the classifier without a private-module access error. The classifier stays `pub` via the `config` re-export as specified; no other surface widened.
+- Adaptation: `format!("{h:x}")` from the spec's fact sheet does not compile against `sha2 0.11` (the digest type no longer implements `LowerHex`); used the byte-formatting loop `skills/store.rs` uses instead, which still yields lowercase hex.
+- The `.sre.toml.seed` record is only proven at unit level on a temp HOME here; no live end-to-end run of the daemon binary was made — the phase's acceptance criteria are all test-and-gate criteria, and criterion 4's evidence (red line, mutation pair, green gate lines) is quoted above verbatim from tool output.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.26s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-347930ae2dec15d4)
+kill: (1270171): No such process
+kill: (-1270846): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-469a35b959ee11ce)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-47afa0c75851a92d)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-537425107c4affd8)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-4aad92c6a153f9c1)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-b55d94ab253ee89a)
+     Running tests/integration.rs (target/debug/deps/integration-dabbfde6b1287bf1)
+     Running tests/isolation.rs (target/debug/deps/isolation-4d2097aeb9cb45bf)
+     Running tests/layering.rs (target/debug/deps/layering-eaaaf92d8cf8b254)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-fd1bbc2e604701e9)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-7b96aec5980a4c82)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d93c028ac0e77eff)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-0c044ea363227023)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1a3bd84d006814e6)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-6a806e059bd8323b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M48-backlog/README.md` — +1 -1
+- `docs/dev/milestones/M48-backlog/phase-07a-prompt-seed.md` — +8 -1
+- `src/config/mod.rs` — +2 -0
+- `src/config/prompt_seed.rs` — +213 -0
+- `src/config/seeds.rs` — +60 -8
+- `src/daemon/workspace_check.rs` — +98 -1
+
+**Commit:** 23722807eaeef3c70342b1ee2cf6e52220210417
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
