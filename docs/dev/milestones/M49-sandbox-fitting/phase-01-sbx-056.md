@@ -1,7 +1,7 @@
 # Phase 01 — sbx-056: DaemonEye on sbx v0.56.0
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-13
 **Depends on:** none
 **Estimated diff:** about +200 / −10 lines (mostly tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-13 — drafted (todo).
+- 2026-12-13 — executor run complete (review); approved at review (done, approved_first_try). Both live contracts passed on v0.56.0.
 
 ## Goal
 
@@ -318,3 +319,18 @@ kill: (-65002): No such process
 **Commit:** d0cc003fabff092313a0c6e84fd86fbfe4bb841a
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-13
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** `tests/hygiene_allowlist.txt` was outside the closed file list. The executor raised the `sbx_tests.rs` test cap from 2054 to 2181 and logged the reason, which is true: the six new tests are the only growth, and that file holds tests only. The PE's rule accepts it.
+- **Live:**
+  - the local contract (`sbx_live`) passed on v0.56.0 in 20 s;
+  - the cloud contract (`sbx_cloud_live`, PE go-ahead) passed in 168 s, leaving no `de-cloud-*` sandbox or cloud secret behind.
+- **`credential@1` binding measured** (`tests/fixtures/sbx/v0.56.0/README.md`):
+  - the format is `bindings: {<service>: {apiKey: {domains: [...]}}}` in `~/.config/sbx/credentials.yaml`;
+  - with a binding, injection works in a local sandbox, including a `--no-input` create;
+  - with no binding, the create warns and exits 0.
+- **Calibration:** none
