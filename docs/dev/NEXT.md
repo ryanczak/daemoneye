@@ -16,7 +16,7 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M48 phase 06b schedule-set-warning (below). Phase 01 script-write-event
+**Active phase:** M48 phase 06c schedule-set-ipc (below). Phase 01 script-write-event
 ([`phase-01-script-write-event.md`](milestones/M48-backlog/phase-01-script-write-event.md)),
 done 2026-12-12 (approved first try).
 Phase 02 agent-merge
@@ -41,6 +41,12 @@ done 2026-12-12 (escalated: bug-06a-1, the history call named `id`, not
 `job_id`; fixed by architect takeover).
 Phase 06b schedule-set-warning
 ([`phase-06b-schedule-set-warning.md`](milestones/M48-backlog/phase-06b-schedule-set-warning.md)),
+done 2026-12-12 (escalated: run 1 stalled; narrowed to the no-network
+warning, run 2 bounced on bug-06b-1, a byte-slice panic on a multibyte
+job id, fixed by architect takeover). `schedule set` split into 06c
+(daemon) and 06d (CLI).
+Phase 06c schedule-set-ipc
+([`phase-06c-schedule-set-ipc.md`](milestones/M48-backlog/phase-06c-schedule-set-ipc.md)),
 drafted 2026-12-12, todo.
 
 M47 history:
