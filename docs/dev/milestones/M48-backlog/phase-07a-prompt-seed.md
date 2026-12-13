@@ -1,7 +1,7 @@
 # Phase 07a — prompt-seed: the seeded prompt knows what it was seeded from
 
 **Milestone:** M48 — Issue backlog
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-12
 **Depends on:** phase 06d (done)
 **Estimated diff:** about +260 / −10 lines (half of it tests)
@@ -351,3 +351,65 @@ kill: (-1270846): No such process
 **Commit:** 23722807eaeef3c70342b1ee2cf6e52220210417
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-12
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (run 244468e7, 142 turns)
+- **Scope deviations:**
+  - `SRE_PROMPT_TOML` widened from `pub(crate)` to `pub`
+    (`src/config/seeds.rs:316-318`). It was not needed. With the
+    constant reverted to `pub(crate)`, `cargo check --all-targets` is
+    clean: `workspace_check.rs` reaches it through `config`'s
+    `pub use seeds::*`, as `load.rs` does. The E0603 the executor hit
+    (turns 92 and 96) was `module seeds is private`. It came from a
+    `crate::config::seeds::…` path, not from the constant's
+    visibility. The new doc comment states the wrong reason. This is
+    harmless: the lib has no consumer outside this repo. Not bounced.
+  - `pub mod prompt_seed` (`src/config/mod.rs:17`) where the spec said
+    `mod prompt_seed`. `seeds.rs` and the workspace tests call
+    `crate::config::prompt_seed::sha256_hex`. Harmless.
+  - One extra test, `overwrite_sre_prompt_rewrites_the_prompt_and_the_record`.
+    It covers the `overwrite_sre_prompt` half of behaviour 1.
+- **Evidence:** every pasted red line appears in a tool result in
+  the session log:
+  - the step-1 red: turn 47, `test result: FAILED. 0 passed; 1 failed; … 4286 filtered out`;
+  - the mutation red: turn 123, `test result: FAILED. 6 passed; 1 failed; … 4288 filtered out`,
+    from the edit at turn 122 that made `Unrecorded` take the `Stale` arm;
+  - the restore green: turn 130, `test result: ok. 1 passed; 0 failed`.
+
+  The evidence is only in the server-authored entry, quoted inline
+  with `...` elisions. The executor's own log has only the started
+  entry.
+- **Behaviour:** the sync writes nothing for `Modified` or
+  `Unrecorded` (`seeds.rs` `sync_sre_prompt`). For `Current` it writes
+  only the record, and only when the record is missing or wrong. The
+  workspace rule returns early for a non-`sre` prompt, an unreadable
+  file and an unparseable file. Those quiet paths, and `Unrecorded` at
+  the workspace level, are not tested. The classifier test covers
+  `Unrecorded`. Not required.
+- **Tests and HOME:** each new test takes `crate::test_home()` once.
+  The `ensure_dirs` tests remove the seeded file first, and they rely
+  on `test_home()` running `Config::ensure_dirs()`. It does: `lib.rs`
+  line 92 calls it, and its documentation says so. The `.expect(…)`
+  on that removal would fail loudly if it ever stopped.
+- **Leak check:** `find ~/.daemoneye -newer /tmp/de-m48-07a-marker -not -path '*/var/*'`
+  shows only `memory/knowledge/bender-zfs-disk-health-20261212.md`.
+  That is a real chat's memory (created 04:40Z, real host content),
+  not a test write. The real `etc/prompts/sre.toml` is unchanged
+  (35251 bytes, mtime 2026-12-10 06:55), and no `.sre.toml.seed`
+  appeared beside it. As `Unrecorded`, it is left alone, as specified.
+- **Gates (reviewer re-run):** all four pass:
+  - fmt `--check` exits 0;
+  - build is clean;
+  - clippy with `-D warnings` exits 0;
+  - `cargo test` exits 0, with 4285 lib tests passing and hygiene,
+    layering and doc_truth green.
+
+  The criterion-1 name loop prints nothing. The criterion-3
+  preservation diff is empty.
+- **Calibration:** the spec's "verified" hashing fact was wrong:
+  `format!("{h:x}")` does not compile against `sha2 0.11` (E0277
+  `LowerHex`, turn 44). The executor used the byte loop from
+  `skills/store.rs`. When a fact sheet carries a snippet, compile it.
