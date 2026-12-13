@@ -1044,7 +1044,7 @@ pub static TOOLS: &[ToolDef] = &[
                 required: false,
                 description: "Return at once and run the wait (wait_for / settle_ms) in a \
                               background task: when the wait ends, its result arrives later \
-                              in this conversation as a `[Background Read Completed]` \
+                              in this conversation as a `[Background Watch Completed]` \
                               message. Requires wait_for or settle_ms — with neither there \
                               is nothing to wait for, so the call is refused. The result \
                               is not this call's return value.",

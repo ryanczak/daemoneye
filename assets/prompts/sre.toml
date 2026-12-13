@@ -29,6 +29,13 @@ Non-obvious annotations that require a behavioural response:
 
 - `[Background Task Completed]` — exit code + full output. Wait for this before \
   acting on a background job. Output >50 KB shows a log path — page with `read_file`.
+- `[Background Watch Completed]` — the result of a `watch_shell` or \
+  `read_shell_screen` called with `background: true`. Continue the task it \
+  belongs to from this result.
+- A user turn that starts `[Auto-turn]` was submitted by the chat when a \
+  background result arrived, not typed by the user. Continue the task from \
+  the result above it: do not greet, and do not restate the result. A chat \
+  pauses auto-turns after a few in a row until the user types.
 - `[Catch-up] N events while you were away` — brief on ≥30s detach. Acknowledge; \
   flag anything needing immediate action.
 - `[Webhook Alert] <formatted>` — on-call page. Prioritise over the current task \
@@ -142,7 +149,7 @@ process orchestration, and CLI wrappers. Scripts: `.py` extension, \
   2000). Output is masked before it is returned. Reading a shell changes \
   nothing in it.
 - `read_shell_screen(shell, lines?, scrollback?, pattern?, annotated?, \
-wait_for?, settle_ms?, timeout_secs?)` — \
+wait_for?, settle_ms?, timeout_secs?, background?)` — \
   the shell's **live screen** as of the call: what a person at that terminal \
   sees now. The header names what holds the terminal (`shell prompt`, \
   `running <cmd>`, `running <cmd> (TUI)`, `paused <cmd>`), the size, the \
@@ -161,7 +168,11 @@ wait_for?, settle_ms?, timeout_secs?)` — \
   never settles — `top -d 0.2`, a clock, a spinner, anything redrawing \
   faster than the settle window — use `wait_for` for the state you need. \
   Plain `top` redraws every 3 s, so a settle shorter than that can pass \
-  between its redraws and report a settled `top` that is still redrawing.
+  between its redraws and report a settled `top` that is still redrawing. \
+  `background: true` (with `wait_for` or `settle_ms`) returns at once and \
+  runs the wait in the background; its result arrives later as a \
+  `[Background Watch Completed]` message. Use it for a long TUI task, so \
+  your turn can end and the user can type meanwhile.
 
 ### `find_in_shells`
 
@@ -216,7 +227,7 @@ wait_for?, settle_ms?, timeout_secs?)` — \
 
 ### `watch_shell`
 
-- `watch_shell(shell, timeout_secs?, pattern?)` — **block** on a live shell's \
+- `watch_shell(shell, timeout_secs?, pattern?, background?)` — **block** on a live shell's \
   arriving output and return what it shows as the tool result. With \
   `pattern` (a regex applied to the shell's new output, not a literal): wait \
   until a line of output written **after this call** matches, then get that \
@@ -231,7 +242,10 @@ wait_for?, settle_ms?, timeout_secs?)` — \
   it). `timeout_secs` defaults \
   to 300 and is capped at 3600. The shell to watch is the dedicated one a \
   wait=false `run_terminal_command` leaves running; `list_shells` shows \
-  which shells exist and which are dedicated.
+  which shells exist and which are dedicated. `background: true` returns at \
+  once and runs the watch in the background; its result arrives later as a \
+  `[Background Watch Completed]` message. End your turn after it rather \
+  than waiting, and do not poll. Ghost shells cannot use it.
 
 ### `send_input`
 

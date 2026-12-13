@@ -124,7 +124,7 @@ pub enum ShellCall {
         settle_ms: Option<u64>,
         timeout_secs: Option<u64>,
         /// `background: true` returns at once and delivers the wait's result
-        /// later as a `[Background Read Completed]` notice (M48 phase 09).
+        /// later as a `[Background Watch Completed]` notice (M48 phase 09).
         background: bool,
     },
     /// Search every in-scope shell's recorded output for a regex (M22

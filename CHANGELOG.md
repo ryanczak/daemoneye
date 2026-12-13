@@ -8,6 +8,98 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
 
 ## [Unreleased]
 
+M48 Issue backlog closes the eight open GitHub issues (#14, #19, #20,
+#22–#26). Long interactive work no longer holds the chat: the agent can
+watch a TUI task in the background, end its turn, and pick up again by
+itself when the result arrives. Scheduled jobs choose where they run.
+The seeded prompt no longer drifts from the release. A sudo command goes
+to the shell that already holds a live sudo session. A replaced binary
+no longer breaks new shells. The retrospective is in
+`docs/dev/milestones/M48-backlog/README.md`.
+
+### Added
+- **Auto-turns** (#14). When a background result arrives for a chat that
+  is idle, the chat takes its turn by itself (`⚙ auto-turn — …`), and
+  the agent carries on from the result.
+  - The results that wake a chat: a `wait: false` completion, or a
+    `background: true` watch or screen read.
+  - If you are mid-typing, nothing is submitted. A note says your next
+    message will see the result.
+  - `[chat] max_auto_turns` (default 5; `0` turns auto-turns off) caps
+    the chain. At the cap the chat shows one pause notice, and typing
+    any message resets the count.
+  - Each auto-turn is an ordinary `Request::Ask` (`auto: true`), with
+    every budget and approval. A ghost session is never woken.
+- **`background: true` on `watch_shell` and `read_shell_screen`** (#14).
+  The call returns at once, and the result reaches only the asking
+  session later, as a `[Background Watch Completed]` message.
+  - `read_shell_screen` needs `wait_for` or `settle_ms` with it.
+  - Ghosts are refused.
+  - An unknown shell or an invalid pattern is refused at once.
+  - A shell that goes away ends the watch with an `Error` notice.
+- **A per-job `sandbox` field** for scheduled script jobs (#25):
+  `inherit` (the default, today's behaviour), `host`, or a profile name.
+  - `schedule_command` takes it, and its approval panel says where the
+    job will run, naming the host case as unsandboxed.
+  - The new approval-gated `update_schedule` tool, and `daemoneye
+    schedule set <id> --sandbox …`, change an existing job's sandbox and
+    nothing else. The CLI goes through a running daemon when there is
+    one.
+  - A warning at start, at reload and in `doctor` names the jobs that
+    will run in a sandbox with no network.
+- **`daemoneye prompts diff`** (non-zero exit when the copy differs) and
+  **`prompts export`** (#20). `setup --overwrite-all` now shows the diff
+  before it discards a modified prompt.
+- **Sudo-session routing** (#26). sudo caches a credential per tty, and
+  each PTY shell is its own tty, so DaemonEye records when sudo last
+  succeeded in each shell.
+  - A sudo command with no `shell` goes to this session's shell on that
+    host whose sudo session is still live, so it asks for the password
+    only once.
+  - `[shells] sudo_window` (default 15 min) sets how long a session
+    counts as live. Near the window's end, `sudo -n true` is probed
+    first.
+  - A busy or dedicated shell is never chosen.
+  - `list_shells` and `[SHELLS]` show the live-sudo shell.
+- **`script_write` and `agent_write` events** (#23). `write_script` and
+  `create_agent` now leave an event like every other artifact write. A
+  table test makes every artifact-mutating tool name its event.
+
+### Changed
+- **`create_agent` merges into an existing agent** (#24).
+  - `read_namespaces`, `skills` and `tools` are now arguments, and an
+    omitted field keeps its value.
+  - The file is edited through `toml_edit`, so comments and key order
+    survive.
+  - The panel shows the real diff, and the result names the changed
+    fields.
+- **The seeded `etc/prompts/sre.toml` follows releases** (#20). The copy
+  records the hash of the built-in prompt it was written from.
+  - An unmodified copy upgrades itself at start.
+  - A modified copy is kept, and flagged at start, at reload, in
+    `doctor` and in `config check`.
+- **The prompt's Discipline section** (#20). The agent says what it is
+  about to do before it acts, and does not echo command output. It does
+  not repeat an identical call in one turn. It retracts a wrong
+  statement at once when evidence contradicts it. It asks the user once
+  a reasonable search has not found a fact.
+
+### Fixed
+- **A replaced binary no longer breaks new shells** (#22).
+  - Shell hosts are spawned from `/proc/self/exe`, the daemon's own
+    binary, even after `cargo install` or an upgrade replaces the file.
+  - The daemon logs a warning, and `doctor` warns: restart to pick up
+    the new binary.
+  - A scheduled job whose shell never started is recorded as
+    `not_started` (a `Warning` carrying the whole error chain), not as a
+    failed script, and stays out of the job-health accounting.
+- **Hostile escapes in chat are inert** (#19). In model text, an OSC
+  (window title, hyperlink), a non-SGR CSI such as `\e[?1049h` or
+  `\e[2J`, and any other escape leave no residue and change nothing.
+  SGR renders as cell colour, now including the standard and bright
+  foregrounds, backgrounds, 256-colour and truecolor backgrounds,
+  underline and reverse.
+
 ## [2.19.0] — 2026-12-10 — M47 Knowledge: Agent Skills
 
 DaemonEye uses Agent Skills written for Claude Code, Hermes, OpenClaw and

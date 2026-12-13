@@ -1,7 +1,7 @@
 # Phase 12 — backlog-docs-live-close: the docs, the live checks on pinky, the issues closed
 
 **Milestone:** M48 — Issue backlog
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-13
 **Depends on:** phases 01–11 (done)
 **Estimated diff:** docs only, about +150 / −20 lines
@@ -12,6 +12,7 @@ It is not an executor phase.
 ## Status history
 
 - 2026-12-13 — drafted (todo). The PE added the CHANGELOG entry to the phase.
+- 2026-12-13 — docs pass started on the PE's go-ahead (in-progress).
 
 ## Goal
 
@@ -171,3 +172,41 @@ the comment text. Each comment names the phase(s) and `2.20.0`.
    issue comments) recorded, and the issues closed.
 
 ## Update Log
+
+### Update — 2026-12-13 (docs pass)
+
+- **`assets/prompts/sre.toml`:**
+  - context annotations for `[Background Watch Completed]` and for a
+    turn that starts `[Auto-turn]`;
+  - `background?` on the `read_shell_screen` and `watch_shell`
+    signatures and in their prose.
+- **`CLAUDE.md`:**
+  - the `read_shell_screen` and `watch_shell` rows name `background`;
+  - lifecycle step 6 covers auto-turns;
+  - Key files rows for `daemon/auto_turn.rs`, `executor/bg_reader.rs`
+    and `cli/commands/chat_turn.rs`;
+  - `config/chat.rs` is named in the `src/config/` row.
+- **`README.md`:** the two tool rows, and an "Auto-turns" bullet in the
+  chat section.
+- **`CHANGELOG.md`:** the M48 entry under `## [Unreleased]`, with
+  Added, Changed and Fixed sections, each bullet naming its issue.
+- **A fix found on the way.** Phase 09's takeover wrote the
+  `read_shell_screen` `background` schema text and a `ShellCall` doc
+  comment as `[Background Read Completed]`. Both tools send
+  `[Background Watch Completed]` (`bg_reader::BACKGROUND_READ_TITLE`).
+  The text in `src/ai/tools/defs.rs` and `src/ai/types/pending.rs` now
+  matches.
+- **`docs/architecture.md`** is drafted, not applied, until the PE
+  approves the wording:
+  - an Auto-turns paragraph in § 2.1;
+  - a Wake bullet in § 2.2;
+  - no change to § 2.7, which describes the mechanism and lists no keys.
+
+Gates:
+- `cargo fmt --all -- --check` is clean.
+- `cargo build` and `cargo clippy --all-targets --all-features -- -D
+  warnings` finish with no warnings.
+- `cargo test`: lib `4347 passed; 0 failed; 10 ignored`, and doc_truth
+  14, hygiene 16 and layering 13 pass.
+- The leak check prints nothing, and the real `sre.toml` is still 35251
+  bytes.
