@@ -1,7 +1,7 @@
 # M48 — Issue backlog
 
-**Goal:** Close the seven open GitHub issues (#14, #19, #20, #22, #23,
-#24, #25). Each one leaves behaviour that is honest, audited and safe by
+**Goal:** Close the eight open GitHub issues (#14, #19, #20, #22, #23,
+#24, #25, #26; #26 added 2026-12-12 mid-milestone). Each one leaves behaviour that is honest, audited and safe by
 default, and long interactive work no longer holds the chat.
 
 **Status:** planning. Scoped 2026-12-12 against `6a976990` (2.19.0).
@@ -78,6 +78,21 @@ on the daemoneye github issue backlog". Every issue was checked against
    posts a notice that auto-turns are paused until the user types.
 9. **#19 chat colour:** a hardening phase, then close the issue with an
    explanation.
+10. **#26 sudo-session routing** (added 2026-12-12, during the run):
+    sudo caches a credential per tty, and each daemon PTY shell is its own
+    tty.
+    - **Record:** a shell's registry record stores when sudo last
+      succeeded in it.
+    - **Routing:** a sudo `run_terminal_command` with no `shell` goes to
+      this session's shell on that host whose sudo session is live,
+      falling back to today's choice. The pick happens before the
+      approval prompt, so the panel's label names that shell.
+    - **Expiry:** by clock, a configured window that defaults to 15 min.
+      Near or past the end of the window, `sudo -n true` is probed in the
+      shell first. There is no probe on the common path.
+    - **Never chosen:** dedicated shells, other sessions' shells and busy
+      shells.
+    - **Visible:** `list_shells` and `[SHELLS]` show the live-sudo shell.
 
 ## Findings at scoping (2026-12-12)
 
@@ -126,6 +141,9 @@ on the daemoneye github issue backlog". Every issue was checked against
   The auto-turn cap stops a chain of wakes.
 - In chat, a hostile escape in model text renders inert and SGR colour
   renders as cell colour.
+- A sudo command with no `shell` lands in the session's shell on that
+  host that already holds a live sudo session, and asks for no password
+  again.
 - All four gates pass, and `doc_truth` holds `update_schedule` and the
   new arguments. Each issue is closed with a comment naming its phase
   and the release.
@@ -151,7 +169,9 @@ on the daemoneye github issue backlog". Every issue was checked against
 | 06c | schedule-set-ipc ([phase-06c-schedule-set-ipc.md](phase-06c-schedule-set-ipc.md)) — #25: one sandbox-change rule shared with `update_schedule`; `Request::ScheduleSetSandbox` and its daemon handler | done |
 | 06d | schedule-set-cli ([phase-06d-schedule-set-cli.md](phase-06d-schedule-set-cli.md)) — #25: `daemoneye schedule set <id> --sandbox …` (IPC to a running daemon, the file when stopped) | done |
 | 07a | prompt-seed ([phase-07a-prompt-seed.md](phase-07a-prompt-seed.md)) — #20: the seed record, auto-upgrade of an unmodified copy, a modified / unrecorded copy flagged by the workspace check | done        |
-| 07b | prompts-diff — #20: `prompts diff` (non-zero on divergence), `prompts export`, `setup --overwrite-all` shows the diff first | todo |
+| 07b | prompts-diff ([phase-07b-prompts-diff.md](phase-07b-prompts-diff.md)) — #20: `prompts diff` (non-zero on divergence), `prompts export`, `setup --overwrite-all` shows the diff first | todo |
+| 07c | sudo-shell-route — #26: the sudo record on a shell, the `[shells]` window, sudo commands routed to the live-sudo shell | todo |
+| 07d | sudo-shell-probe — #26: `sudo -n true` at the window's edge; the live-sudo shell shown in `list_shells` / `[SHELLS]` | todo |
 | 08 | prompt-discipline — #20: the narration block and Problem C wording in `sre.toml` | todo |
 | 09 | background-readers — #14: `background: true` on `watch_shell` / `read_shell_screen`, the origin-session notice, shell-gone and session-gone handling, ghost refusal | todo |
 | 10a | auto-turn-daemon — #14: the wake push on presence for background watches and `wait: false` completions, `[chat] max_auto_turns` and its counter | todo |
