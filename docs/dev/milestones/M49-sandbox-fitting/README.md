@@ -52,7 +52,11 @@ sbx enforces every grant; DaemonEye only drafts, trials and binds.
 - **Mounts.**
   - Read-only by default; read-write only when a trial shows the target writing there.
   - Never mountable: `~/.daemoneye`, its secrets directory, `/`, `$HOME` itself, and sbx's own state. Such a target gets `host`, with the reason.
-- **Secrets.** `credential@1` is used where proxy injection works (cloud, or local once it is measured working on v0.56). Otherwise a local fit falls back to the profile's existing env secrets (`[[sandbox.profile.<name>.secrets]]`, by reference).
+- **Secrets: kit credentials plus a binding** (PE, 2026-12-13, revised after the v0.56 measurements).
+  - A fitted kit grants a secret with `credential@1` (service, `phase: runtime`, `apiKey{name, proxyManaged: true, inject[{domain, header, format}]}`). The value is stored with `sbx secret set <service>`, by reference.
+  - sbx injects nothing until a **binding** authorizes the service (`~/.config/sbx/credentials.yaml`). `apply_sandbox_fit` writes that binding behind its always-asked panel, so unattended runs work.
+  - The earlier env-secret fallback is dropped. Local `set-custom` injection still fails on v0.56.0 (`tests/fixtures/sbx/v0.56.0/README.md`), and the profile's env secrets use that same mechanism.
+  - The binding file's format, and whether injection then works locally, are measured at the phase 01 review with dummy values. Until then this is the plan, not a measured fact.
 - **Binding.**
   - One always-asked tool, `apply_sandbox_fit`, writes the kit, the profile and the binding, all-or-nothing.
   - Its plain-language panel names every grant.

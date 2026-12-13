@@ -95,6 +95,12 @@ No production behaviour changes, and the v0.54.1 and v0.55.0 tests stay.
 - At review, the architect runs both live contracts on v0.56.0:
   - `DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live -- --ignored --nocapture`;
   - `DAEMONEYE_SBX_CLOUD_LIVE=1 cargo test --test sbx_cloud_live -- --ignored --nocapture`, which bills, with the PE's go-ahead.
+- **Also at review (the architect, not the executor):** measure the `credential@1` binding with dummy values. Record the findings in `tests/fixtures/sbx/v0.56.0/README.md`:
+  - the `~/.config/sbx/credentials.yaml` format;
+  - whether a bound credential is injected in a local sandbox;
+  - how an unbound required credential is reported at create.
+
+  Remove every probe binding, secret and sandbox afterwards.
 
 ## Authorizations
 
