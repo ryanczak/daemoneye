@@ -516,6 +516,8 @@ Built-in rates cover Anthropic (Sonnet, Opus, Haiku), OpenAI (GPT-4o, o1, o3-min
 | `daemoneye setup --overwrite-memory` | Refresh the built-in knowledge memory files from the current binary |
 | `daemoneye setup --overwrite-all` | Refresh binary, memories, and the built-in SRE prompt (your `config.toml` is never touched) |
 | `daemoneye prompts` | List available prompts in `~/.daemoneye/etc/prompts/` |
+| `daemoneye prompts diff` | Compare your `etc/prompts/sre.toml` with the built-in prompt; prints a unified diff and the seed state, exits 1 when they differ |
+| `daemoneye prompts export` | Print the built-in SRE prompt to stdout, byte for byte |
 | `daemoneye scripts` | List scripts in `~/.daemoneye/scripts/` |
 | `daemoneye agent list` | List all named agents |
 | `daemoneye agent show <name>` | Show the full config for a named agent |

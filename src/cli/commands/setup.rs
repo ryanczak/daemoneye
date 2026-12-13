@@ -5,6 +5,8 @@
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
+use super::prompts::prompt_diff;
+
 fn print_directory_layout(dir: &Path) {
     println!("Initialised ~/.daemoneye/ layout:");
     println!(
@@ -249,6 +251,27 @@ pub fn run_setup(
     println!();
 
     if overwrite_prompt {
+        let sre_path = crate::config::prompts_dir().join("sre.toml");
+        if let Ok(user_copy) = std::fs::read_to_string(&sre_path)
+            && let Some(diff) = prompt_diff(&user_copy, crate::config::SRE_PROMPT_TOML)
+        {
+            let record = std::fs::read_to_string(crate::config::sre_seed_path()).ok();
+            let state = crate::config::seed_state(
+                Some(&user_copy),
+                record.as_deref(),
+                crate::config::SRE_PROMPT_TOML,
+            );
+            println!("Replacing your edited {}:", sre_path.display());
+            print!("{diff}");
+            match state {
+                crate::config::SeedState::Stale => println!(
+                    "Stale: the unmodified copy upgrades to the built-in at the next start."
+                ),
+                _ => println!(
+                    "Kept: daemoneye setup --overwrite-all replaces your copy with the built-in."
+                ),
+            }
+        }
         match crate::config::overwrite_sre_prompt() {
             Ok(()) => println!(
                 "Refreshed built-in SRE prompt → {}/etc/prompts/sre.toml",

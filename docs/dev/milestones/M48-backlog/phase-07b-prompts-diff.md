@@ -1,7 +1,7 @@
 # Phase 07b — prompts-diff: see what a seeded prompt holds, before it goes
 
 **Milestone:** M48 — Issue backlog
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-12
 **Depends on:** phase 07a (done)
 **Estimated diff:** about +230 / −10 lines (half of it tests)
@@ -192,3 +192,107 @@ the executor: they are not this phase's.
 You have up to 1200 turns, so use them efficiently.
 
 ## Update Log
+### Update — 2026-12-13 04:50 (started)
+
+Tasks:
+1. `src/cli/commands/prompts.rs`: stub `prompt_diff` returning `Some(String::new())` for everything, with the red test `prompt_diff_shows_an_edited_line`; run it red, then the real `similar`-based diff and the remaining tests.
+2. The report core (`prompts_diff_report` over the on-disk file + built-in), `run_prompts_cmd` (the only `process::exit`), the `PromptsCommands` enum, `mod.rs` re-export, and the `main.rs` `Prompts { cmd }` variant + its arm.
+3. `setup.rs`'s `overwrite_prompt` branch prints the same diff for a `Modified`/`Unrecorded` copy; README rows for `prompts diff` / `prompts export`.
+4. Gates, mutation check, preservation checks; paste the evidence.
+
+### Update — 2026-12-13 05:07 (evidence)
+
+**Step 1 red line** (stub `prompt_diff` returning `Some(String::new())` for
+everything, before the real `similar`-based diff):
+
+```
+test result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 4271 filtered out; finished in 0.37s
+```
+
+(`cli::commands::prompts::tests::prompt_diff_shows_an_edited_line` panicked —
+the stub's empty string held neither header nor any `-`/`+` line.)
+
+**Criterion 2 — mutation check.** Made `prompts_diff_report` return exit
+code 0 when the texts differ:
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4299 filtered out; finished in 0.01s
+```
+
+(`prompts_diff_report_fails_on_a_modified_copy` asserted `code == 1`.) Restored:
+
+```
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 4297 filtered out; finished in 0.02s
+```
+
+**Criterion 1 — green lines.** The missing-name loop printed nothing.
+`cargo test --lib`:
+
+```
+test result: ok. 4290 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 163.86s
+```
+
+**Criterion 3 — the commands run.**
+
+`cargo run --quiet -- prompts export | cmp - assets/prompts/sre.toml`
+(equivalent `cmp` of the captured stdout): exit 0, `EXPORT-MATCHES`,
+stderr empty.
+
+`cargo run --quiet -- prompts --help`:
+
+```
+Work with the seeded prompts (list, diff against the built-in, export)
+
+Usage: daemoneye prompts [COMMAND]
+
+Commands:
+  list    List available prompts in ~/.daemoneye/prompts/
+  diff    Compare etc/prompts/sre.toml with the built-in prompt. Prints a unified diff and exits 1 when they differ; says so and exits 0 when they match
+  export  Print the built-in SRE prompt to stdout, byte for byte
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+**Criterion 4 — preservation.** `git diff --stat 71b6fac9 -- Cargo.toml
+Cargo.lock tests/ src/ai/ src/daemon/ src/config/ assets/` printed nothing.
+`cargo test --test hygiene --test layering --test doc_truth`:
+
+```
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.19s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.15s
+```
+
+**Gates.** `cargo fmt --all` clean; `cargo build` zero warnings;
+`cargo clippy --all-targets --all-features -- -D warnings` clean;
+full `cargo test` green (lib 4290 passed; every integration suite `ok.`,
+no failures).
+
+**End-to-end verification** against the real binary and this host's real
+`~/.daemoneye/etc/prompts/sre.toml`, which genuinely diverges from the
+current built-in (phase 06c's `update_schedule` text is missing from the
+user's copy) — a positive control: the report *must* flag a file known to
+differ, and it did:
+
+```
+$ cargo run --quiet -- prompts diff; echo "exit=$?"
+exit=1
+--- sre.toml (yours)
++++ built-in
+@@ -410,7 +410,10 @@
+   (`ghost_runbook`), or plain commands. `command` and `ghost_runbook` are \
+   mutually exclusive.
+ - `list_schedules` / `cancel_schedule` (keeps history) / `delete_schedule` \
+-  (permanent removal).
++  (permanent removal) / `update_schedule(job_id, sandbox)` — change an existing \
++  script job's sandbox to `inherit`, `host` or a profile name; nothing else \
++  changes. Approval-gated; refused to ghosts, for a non-script job, an unknown \
++  profile, or a value equal to the current one.
+ - `interval`: ISO 8601 duration (`PT30S`, `PT5M`, `PT1H`, `P1D`).
+ - `cron`: 5-field expression (`0 9 * * 1-5`). Mutually exclusive with `interval` \
+   / `run_at`.
+Kept: daemoneye setup --overwrite-all replaces your copy with the built-in.
+```
+

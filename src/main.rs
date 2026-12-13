@@ -96,8 +96,11 @@ enum Commands {
         #[arg(long)]
         overwrite_all: bool,
     },
-    /// List available prompts in ~/.daemoneye/prompts/
-    Prompts,
+    /// Work with the seeded prompts (list, diff against the built-in, export)
+    Prompts {
+        #[command(subcommand)]
+        cmd: Option<cli::PromptsCommands>,
+    },
     /// List scripts in ~/.daemoneye/scripts/
     Scripts,
     /// Manage scheduled jobs
@@ -506,7 +509,7 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
                 overwrite_all,
             )?;
         }
-        Commands::Prompts => cli::run_prompts()?,
+        Commands::Prompts { cmd } => cli::run_prompts_cmd(cmd)?,
         Commands::Scripts => cli::run_scripts()?,
         other => dispatch_subcommand_group(other).await?,
     }
