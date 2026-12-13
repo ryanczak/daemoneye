@@ -1,7 +1,7 @@
 # Bug 1 on phase-06a: `update_schedule`'s history call names `id`, so it never re-dispatches
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-12)
 **Filed:** 2026-12-12
 
 ## What's wrong
@@ -78,19 +78,19 @@ test serializes an `update_schedule` call back to the wire.
 
 ## Definition of done
 
-- [ ] A test `update_schedule_history_round_trips` in
+- [x] A test `update_schedule_history_round_trips` in
       `src/ai/tools/dispatch_schedule_tests.rs`. It parses an
       `update_schedule` call, takes `to_tool_call()`, dispatches those
       arguments again, and asserts the same `job_id` and `sandbox`
       come back. With the `"id"` key restored, it must fail, and the
       red line goes in the Update Log as the run printed it.
-- [ ] `grep -c '"id": job_id, "sandbox"' src/ai/types/pending_wire.rs`
+- [x] `grep -c '"id": job_id, "sandbox"' src/ai/types/pending_wire.rs`
       prints `0` (today `1`).
-- [ ] `grep -rn eq_describe src` prints nothing (today 3 lines).
-- [ ] Each of `update_schedule_refuses_a_non_script_job`,
+- [x] `grep -rn eq_describe src` prints nothing (today 3 lines).
+- [x] Each of `update_schedule_refuses_a_non_script_job`,
       `update_schedule_refuses_a_ghost_job` and
       `update_schedule_refuses_from_a_ghost_session` asserts the stored
       job's `sandbox` is unchanged (criterion 6 in the phase doc).
-- [ ] An Update Log line gives the reason for the `args.rs` edit.
-- [ ] The four gates pass, and `src/ai/tools/dispatch_tests.rs` stays
+- [x] An Update Log line gives the reason for the `args.rs` edit.
+- [x] The four gates pass, and `src/ai/tools/dispatch_tests.rs` stays
       at its allowlisted 2034 test lines.

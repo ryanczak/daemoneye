@@ -1,7 +1,7 @@
 # Phase 06a — update-schedule-tool: change an existing job's sandbox
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-12
 **Depends on:** phase 05 (done)
 **Estimated diff:** about +350 / −10 lines (half of it tests)
@@ -18,6 +18,7 @@
   `ActionOn::eq_describe` on the production surface; three refusal
   tests that don't check the stored job; no logged reason for the
   `args.rs` edit. Criteria 5–6 added.
+- 2026-12-12 — bug-06a-1 taken over by the architect (assist 1): the history call's `job_id` key, the test-only `eq_describe` removed, the refusal tests check the stored sandbox; done (escalated).
 
 ## Goal
 
@@ -493,3 +494,64 @@ kill: (-820558): No such process
 **Commit:** d458193bc044d1f97e3aacf69a583f74d84eda98
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Takeover — bug-06a-1, 2026-12-12 (Claude Code, direct)
+
+- `src/ai/types/pending_wire.rs`: the `UpdateSchedule` arm writes
+  `job_id`, the schema's name. It no longer copies cancel/delete's `id`.
+- `src/ai/tools/dispatch_schedule_tests.rs`: new test
+  `update_schedule_history_round_trips`. It parses a call, takes
+  `to_tool_call()`, and dispatches those arguments again.
+- `ActionOn::eq_describe` is gone. The two tests compare `describe()`
+  with `assert_eq!` instead.
+- The three refusal tests (non-script job, ghost job, ghost session)
+  each assert that `store.list()[0].sandbox` is still `Inherit`.
+- **Why the `src/ai/tools/args.rs` edit (the executor's, unlogged):**
+  `dispatch::<T>` deserialises each tool's arguments into an args
+  struct, and those structs live in `args.rs`. `UpdateScheduleArgs`
+  cannot go anywhere else, so the file belonged in the closed list. That
+  omission is the architect's spec gap.
+
+Mutation: the history key put back to `"id"`.
+
+```
+M (history key back to "id"):
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4265 filtered out; finished in 0.00s
+M restored:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4265 filtered out; finished in 0.00s
+```
+
+**Criteria.**
+- Criteria 5 and 6 print nothing, and the `"id": job_id` grep prints
+  `0`.
+- Criterion 3:
+  - The preservation diff since 9c13aff8 is empty.
+  - `dispatch_tests.rs` stays at 2034 test lines, and hygiene passes.
+  - The `PROTOCOL_VERSION` grep prints `1`.
+  - Hygiene, layering and doc_truth pass:
+
+```
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.21s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.11s
+```
+
+**Gates.** fmt, build and clippy are clean. `cargo test` passed 4434 and
+failed 0, across 16 binaries.
+
+**Real-HOME leak check.** `find ~/.daemoneye -newer /tmp/de-m48-06a-marker
+-not -path '*/var/*'` prints nothing.
+
+### Review verdict — 2026-12-12
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-06a-1, major: the history call named `id`, which the tool's own schema refuses)
+- **Executor:** GLM-5.3-Flash. bug-06a-1 was fixed by Claude Code (direct).
+- **Scope deviations:**
+  - `dispatch_tests.rs` (count bumps, one `minimal_args` row, still 2034 lines), `mutation_events_tests.rs` (one row) and `args.rs`.
+  - All three were forced by existing tests or by the dispatch shape the architect's closed list missed. Accepted.
+- **Calibration:**
+  - A new-tool phase's spec must name the round trip (`to_tool_call` → dispatch) as a test. No existing test catches an argument name copied from a sibling tool.
+  - The closed list for a new tool must include `args.rs` and every count-pinning test file.
+  - This time the executor's red evidence was genuine.
+

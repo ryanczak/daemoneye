@@ -163,10 +163,6 @@ impl ActionOn {
             ActionOn::Ghost { runbook } => format!("ghost: {}", runbook),
         }
     }
-
-    pub fn eq_describe(&self, other: &ActionOn) -> bool {
-        self.describe() == other.describe()
-    }
 }
 
 /// Where a scheduled script job runs when the sandbox is enabled:
@@ -936,11 +932,10 @@ mod tests {
         assert_eq!(after.sandbox, JobSandbox::Host, "sandbox changed to host");
         assert_eq!(after.status, before.status, "status unchanged");
         assert_eq!(after.kind, before.kind, "kind unchanged");
-        assert!(
-            after.action.eq_describe(&before.action),
-            "action unchanged: {} vs {}",
+        assert_eq!(
             after.action.describe(),
-            before.action.describe()
+            before.action.describe(),
+            "action unchanged"
         );
         assert_eq!(after.name, before.name, "name unchanged");
         assert_eq!(after.runbook, before.runbook, "runbook unchanged");

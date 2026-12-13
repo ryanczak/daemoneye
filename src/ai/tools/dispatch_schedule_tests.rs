@@ -34,3 +34,30 @@ fn update_schedule_parses_its_arguments() {
     );
     assert!(ev.is_none(), "a missing sandbox must not parse");
 }
+
+/// The call written back into history (`to_tool_call`) must parse again
+/// under the tool's own schema: the model copies what it sees there.
+#[test]
+fn update_schedule_history_round_trips() {
+    let ev = dispatch_tool_event(
+        "tc_3",
+        "update_schedule",
+        &json!({"job_id": "00000000-0000-0000-0000-000000000002", "sandbox": "nightly"}),
+        None,
+    );
+    let Some(AiEvent::Tool(call)) = ev else {
+        panic!("expected a Tool event");
+    };
+    let history = call.to_tool_call();
+    let args: serde_json::Value =
+        serde_json::from_str(&history.arguments).expect("history arguments are JSON");
+    let again = dispatch_tool_event("tc_3", &history.name, &args, None);
+    let Some(AiEvent::Tool(again)) = again else {
+        panic!("the history call must parse again: {}", history.arguments);
+    };
+    let CallKind::Schedule(ScheduleCall::UpdateSchedule { job_id, sandbox }) = again.kind else {
+        panic!("expected the UpdateSchedule variant, got: {:?}", again.kind);
+    };
+    assert_eq!(job_id, "00000000-0000-0000-0000-000000000002");
+    assert_eq!(sandbox, "nightly");
+}

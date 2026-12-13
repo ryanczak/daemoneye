@@ -1403,7 +1403,11 @@ mod tests {
         assert_eq!(after.sandbox, JobSandbox::Host, "sandbox changed to host");
         assert_eq!(after.status, before.status, "status unchanged");
         assert_eq!(after.kind, before.kind, "kind unchanged");
-        assert!(after.action.eq_describe(&before.action), "action unchanged");
+        assert_eq!(
+            after.action.describe(),
+            before.action.describe(),
+            "action unchanged"
+        );
     }
 
     #[tokio::test]
@@ -1503,6 +1507,11 @@ mod tests {
             "the refusal names the reason: {msg}"
         );
         assert!(out.is_empty(), "no prompt sent for a non-script job");
+        assert_eq!(
+            store.list()[0].sandbox,
+            JobSandbox::Inherit,
+            "the stored job's sandbox is unchanged"
+        );
     }
 
     #[tokio::test]
@@ -1543,6 +1552,11 @@ mod tests {
             "the refusal names the reason: {msg}"
         );
         assert!(out.is_empty(), "no prompt sent for a ghost job");
+        assert_eq!(
+            store.list()[0].sandbox,
+            JobSandbox::Inherit,
+            "the stored job's sandbox is unchanged"
+        );
     }
 
     #[tokio::test]
@@ -1610,6 +1624,11 @@ mod tests {
         assert!(msg.contains("Ghost Shell"), "ghost refusal text: {msg}");
         assert!(out.is_empty(), "no prompt sent to a ghost");
         assert_eq!(store.list().len(), 1, "job unchanged after ghost refusal");
+        assert_eq!(
+            store.list()[0].sandbox,
+            JobSandbox::Inherit,
+            "the stored job's sandbox is unchanged"
+        );
     }
 
     #[tokio::test]
