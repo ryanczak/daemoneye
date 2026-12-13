@@ -217,3 +217,71 @@ The PE approved the drafted wording as written, and it is applied:
 - § 2.1 gains the Auto-turns paragraph;
 - § 2.2 gains the Wake bullet;
 - § 2.7 is unchanged.
+
+### Update — 2026-12-13 (live checks, unattended)
+
+**Harness:**
+- throwaway `HOME=/tmp/de48-live`, with the daemon run from
+  `/tmp/de48-live/bin/daemoneye` (the 2.20 release build);
+- private tmux on `/tmp/de48-emu.sock`;
+- GLM-5.3-Flash at brain:8000, `[sandbox] enabled`.
+
+Results come from the event log and the session JSONL.
+
+- **#20 — pass.**
+  - **Unmodified copy upgrades.** A 2.19.0 `sre.toml`, with a matching
+    `.sre.toml.seed`, upgraded at daemon start. Its hash and the record
+    both became the built-in's (`5d9069cb…`).
+  - **Modified copy is kept and flagged.**
+    - It survived a restart.
+    - `prompts diff` exited 1 and showed the edit, with "Modified: your
+      edited copy is kept".
+    - `doctor`, `config check` and `daemon.log` each give the
+      `ai.prompt … differs from the built-in prompt` warning and hint.
+- **#25 — pass, with one part waiting on sbx.**
+  - **Host job runs on the host.** A seeded `sandbox = "host"` script
+    job ran there with the sandbox enabled:
+    `WHEREAMI host=pinky harness_root=visible`.
+  - **`doctor` names the no-network job.** Its hint was
+    `run daemoneye schedule set 01339d2c --sandbox host`.
+  - **`schedule set` works through the running daemon.** It printed
+    `sandbox inherit → host`, and the job's next run was on the host.
+  - **An `inherit` job never touches the host.** It took the sandbox
+    path and was refused fail-closed: `sandbox unavailable: the sbx
+    daemon is not running`. The harness HOME cannot see sbx, and the
+    real sbx reports `not signed in to Docker`. A positive in-sandbox
+    run waits on the PE's `sbx login` (attended).
+  - **`update_schedule`** (the AI tool) has not been run yet (attended).
+- **#22 — pass.**
+  - Replacing `$R/bin/daemoneye` with the 2.19.0 binary (`cp` + `mv`)
+    left the daemon's `/proc/<pid>/exe` as `… (deleted)`.
+  - Both jobs kept succeeding afterwards (19:48:05, 19:48:10), each
+    spawning a new shell host.
+  - `daemon.log` logged the warning once: `the daemon binary at
+    /tmp/de48-live/bin/daemoneye has been replaced on disk; new shell
+    hosts still run the old one — restart to pick up the new one`.
+  - `doctor` showed `WARN daemon: running a replaced binary`, fix
+    `daemoneye restart`.
+  - A forced shell-spawn failure (`not_started`) was not provoked live;
+    the unit tests cover it.
+- **Carried follow-up, reproduced live.** The `inherit` job's
+  sandbox-unavailable refusal was recorded as
+  `scheduled_job_finished … outcome: failed`, not `not_started`. This is
+  the sandbox shell-open follow-up in § 3.
+- **#24 — pass.** `create_agent` on the existing `m48probe`, with
+  `description` only:
+  - the panel diff was `+1 -1`;
+  - the file kept its leading comment and `read_namespaces`;
+  - the result was `Agent 'm48probe' updated: description`;
+  - `agent_write` (`op: update`) was logged.
+- **#23 — pass.** `write_script` for `m48-probe.sh` logged
+  `script_write` (`session`, `script`, `run_with_sudo: false`).
+- **The real HOME.** One harness `doctor` call ran without `HOME=$R`,
+  and its `ensure_dirs` rewrote the generated
+  `~/.daemoneye/etc/config.schema.json` with the 2.20 schema. Nothing
+  else changed: `config.toml`, and `sre.toml` (35251 bytes, mtime
+  2026-12-10), are untouched, and there is no seed file.
+
+**Attended, still to run:** #26 sudo routing, #14 the auto-turn chain,
+#19 escapes in a real terminal, #25 `update_schedule` and the positive
+in-sandbox run.
