@@ -1,7 +1,7 @@
 # Phase 11 — chat-escape-hardening: hostile escapes are inert and SGR is colour on the chat turn path
 
 **Milestone:** M48 — Issue backlog
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-13
 **Depends on:** none (independent of 10a/10b)
 **Estimated diff:** about +260 / −30 lines (mostly tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-13 — drafted (todo).
+- 2026-12-13 — review → done (approved_first_try).
 
 ## Goal
 
@@ -370,3 +371,45 @@ kill: (-2155067): No such process
 **Commit:** 7d0b6baad52a8d99675d1b5ac2c59eddbee83b83
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-13
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (112 turns)
+- **Gates (reviewer re-run):** `cargo fmt --all -- --check`, `cargo build`,
+  `cargo clippy --all-targets --all-features -- -D warnings` clean;
+  `cargo test` 4525 passed, 0 failed, 15 ignored (lib 4347 / 0 / 10, matching
+  the executor's line); hygiene / layering / doc_truth 14 / 16 / 13 passed.
+  Criterion 1's loop prints nothing; criterion 4's preservation diff is empty;
+  no allowlist growth, no new `#[allow]`, `unwrap` / `panic!` only in tests.
+  The step-1 red line and criterion 3's mutation lines are tool output in the
+  session log.
+- **Colours:** every code mapped at fd1e7011 keeps its colour; the new codes
+  map as Required behaviour 4 says.
+- **Scope deviations, accepted:**
+  - `sgr_in_model_text_becomes_cell_colour_on_the_chat_path` does not call
+    `flush_to_lines` (criterion 2 names it). The line ends in `\n`, so
+    `feed_to_lines` already emits it; the flush would add nothing.
+- **Observations (minor, outside Required behaviours 1–3; for phase 12's
+  live check or a follow-up):**
+  - An ESC inside a CSI is taken as the CSI's final byte
+    (`render_ratatui.rs:57`, the `Some(_) | None` arm consumes it), so
+    `\x1b[1\x1b[31mred` renders `[31mred` uncoloured. That arm's flush is also
+    dead: `current_text` is always empty there.
+  - `ESC ESC` drops both (behaviour 3 as written), so `\x1b\x1b[31m` leaves
+    `[31m` visible.
+  - A non-ASCII char inside a CSI drops that one char only; the rest of the
+    line survives.
+  - The 8-bit CSI `\u{9b}5m` is not parsed: ratatui drops U+009B, but `5m`
+    shows.
+- **Calibration (architect):**
+  - The chat-path residue check named the introducers (`]0;`), not the
+    payload. With the OSC branch removed, the generic two-char drop eats
+    `ESC ]`, `0;pwned` shows, and `hostile_escapes_render_inert_on_the_chat_path`
+    still passes (probed in a scratch worktree). The unit test
+    `osc_in_model_text_is_dropped_whole` catches it. Name the payload in
+    residue checks.
+  - On the chat path the markdown layer restyles `ok` as Gray, so the
+    "the `o` is not Red" assertion holds even with SGR `0` turned into a no-op
+    (probed). Only the `E` assertion bites there.
