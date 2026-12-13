@@ -651,7 +651,7 @@ you typed into it.
 
 ## AI tools
 
-The model has **59 tools**. The 32 **core** tools are sent with every request; the 27 **deferred** tools are omitted by default and pulled in on demand with a single `load_tools` call — a context-budget optimisation independent of the policy gates that restrict tools at execution time.
+The model has **60 tools**. The 33 **core** tools are sent with every request; the 27 **deferred** tools are omitted by default and pulled in on demand with a single `load_tools` call — a context-budget optimisation independent of the policy gates that restrict tools at execution time.
 
 Tools marked **⚠** require explicit user approval before they execute.
 
@@ -686,6 +686,7 @@ Tools marked **⚠** require explicit user approval before they execute.
 | `schedule_command` **⚠** | Schedule a one-shot, interval, or cron job — command, script, or ghost shell |
 | `list_schedules` | List scheduled jobs with status and next fire time |
 | `cancel_schedule` **⚠** | Cancel a scheduled job |
+| `update_schedule` **⚠** | Change an existing scheduled script job's sandbox (`inherit` / `host` / a profile name) and nothing else — the schedule, action and history stay |
 | `delete_schedule` **⚠** | Permanently delete a scheduled job |
 | `spawn_ghost_shell` **⚠** | Delegate a task to an autonomous background Ghost Shell; approval-gated from chat; `host?` runs the specialist on a configured host or "local", fenced by both the runbook's and your own `hosts:` lists |
 | `await_agent_result` | Wait for a spawned agent ghost shell and return its result |

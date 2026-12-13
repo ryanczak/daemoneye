@@ -44,6 +44,7 @@ pub static APPROVAL_GATED_TOOLS: &[&str] = &[
     "restart_daemon",
     "spawn_ghost_shell",
     "unset_config",
+    "update_schedule",
     "update_skill",
     "write_kit",
     "write_runbook",
@@ -239,6 +240,32 @@ pub static TOOLS: &[ToolDef] = &[
             required: true,
             description: "UUID of the scheduled job to cancel.",
         }],
+        deferred_group: None,
+        category: Category::Write,
+    },
+    ToolDef {
+        name: "update_schedule",
+        description: "Change where an existing scheduled script job runs when the sandbox is \
+                      enabled: \"inherit\" (the daemon-wide decision), \"host\", or a configured \
+                      [sandbox.profile.*] name. Changes the job's sandbox and nothing else — its \
+                      schedule, action and history are kept. The user is always asked; refused \
+                      to ghosts, for an unknown job id, a non-script job, an unknown profile, or \
+                      a value equal to the job's current one.",
+        params: &[
+            ParamDef {
+                name: "job_id",
+                ty: ParamTy::Str,
+                required: true,
+                description: "UUID of the scheduled job to update.",
+            },
+            ParamDef {
+                name: "sandbox",
+                ty: ParamTy::Str,
+                required: true,
+                description: "Where the script runs when the sandbox is enabled: \"inherit\", \
+                              \"host\", or a configured [sandbox.profile.*] profile name.",
+            },
+        ],
         deferred_group: None,
         category: Category::Write,
     },

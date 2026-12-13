@@ -109,6 +109,9 @@ impl PendingCall {
             | CallKind::Schedule(ScheduleCall::DeleteSchedule { job_id, .. }) => {
                 json!({ "id": job_id })
             }
+            CallKind::Schedule(ScheduleCall::UpdateSchedule { job_id, sandbox }) => {
+                json!({ "id": job_id, "sandbox": sandbox })
+            }
             CallKind::Artifact(ArtifactCall::WriteScript {
                 script_name,
                 content,

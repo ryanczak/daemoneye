@@ -76,5 +76,18 @@ where
             )
             .await
         }
+
+        ScheduleCall::UpdateSchedule { job_id, sandbox } => {
+            schedule::update_schedule(
+                call_id,
+                job_id,
+                sandbox,
+                is_ghost,
+                schedule_store,
+                session_id,
+                client,
+            )
+            .await
+        }
     }
 }

@@ -12,6 +12,9 @@ impl PendingCall {
         match &self.kind {
             CallKind::Schedule(ScheduleCall::CancelSchedule { job_id, .. })
             | CallKind::Schedule(ScheduleCall::DeleteSchedule { job_id, .. }) => job_id.clone(),
+            CallKind::Schedule(ScheduleCall::UpdateSchedule { job_id, sandbox }) => {
+                format!("{job_id} sandbox={sandbox}")
+            }
             CallKind::Artifact(ArtifactCall::ReadScript { script_name, .. })
             | CallKind::Artifact(ArtifactCall::DeleteScript { script_name, .. }) => {
                 script_name.clone()

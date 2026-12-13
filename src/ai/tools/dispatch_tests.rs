@@ -10,11 +10,11 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 #[test]
-fn tool_table_counts_are_53_31_22() {
-    assert_eq!(TOOLS.len(), 59, "total tools");
+fn tool_table_counts_are_current() {
+    assert_eq!(TOOLS.len(), 60, "total tools");
     assert_eq!(
         TOOLS.iter().filter(|t| t.deferred_group.is_none()).count(),
-        32,
+        33,
         "core tools"
     );
     assert_eq!(
@@ -174,11 +174,11 @@ fn e2e_shell_context_tool_surface() {
     );
     assert_eq!(
         TOOLS.len(),
-        59,
+        60,
         "the three skill writers joined in M47 phase 07b, write_skill in phase 08"
     );
     let core = TOOLS.iter().filter(|t| t.deferred_group.is_none()).count();
-    assert_eq!(core, 32, "the skill writers are all deferred");
+    assert_eq!(core, 33, "the skill writers are all deferred");
     let rendered = render_gemini(&TOOLS.iter().collect::<Vec<_>>());
     let blob = serde_json::to_string(&rendered).expect("render must serialize");
     assert!(
@@ -252,14 +252,14 @@ fn minimal_args(name: &str) -> Value {
         "activate_skill" => json!({"name": "probe"}),
         "list_skills" => json!({}),
         "install_skill" => json!({"source": "/tmp/skills/probe"}),
-        "update_skill" => json!({"name": "probe"}),
-        "remove_skill" => json!({"name": "probe"}),
+        "update_skill" | "remove_skill" => json!({"name": "probe"}),
         "write_skill" => json!({"name": "probe", "content": "body"}),
         "find_config_keys" => json!({"query": "webhook port"}),
         "explain_config_key" | "unset_config" => json!({"key": "webhook.port"}),
         "set_config_secret" => json!({"key": "models.default.api_key"}),
         "restart_daemon" => json!({"cancel_running": false}),
         "set_config" => json!({"key": "webhook.port", "value": "9501"}),
+        "update_schedule" => json!({"job_id": "…", "sandbox": "host"}),
         _ => json!({}),
     }
 }
@@ -936,8 +936,8 @@ fn loaded_group_names_render_their_schemas() {
 fn every_tool_has_a_category() {
     assert_eq!(
         TOOLS.len(),
-        59,
-        "tool count should match the 32 core + 27 deferred claim"
+        60,
+        "tool count should match the 33 core + 27 deferred claim"
     );
     for t in TOOLS {
         assert!(
@@ -955,7 +955,7 @@ fn category_counts_match_the_assignment() {
         *counts.entry(t.category).or_insert(0) += 1;
     }
     assert_eq!(counts.get(&Category::Read), Some(&26), "Read count");
-    assert_eq!(counts.get(&Category::Write), Some(&23), "Write count");
+    assert_eq!(counts.get(&Category::Write), Some(&24), "Write count");
     assert_eq!(counts.get(&Category::Search), Some(&4), "Search count");
     assert_eq!(counts.get(&Category::Run), Some(&5), "Run count");
     assert_eq!(counts.get(&Category::Meta), Some(&1), "Meta count");

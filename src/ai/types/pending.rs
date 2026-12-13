@@ -84,6 +84,11 @@ pub enum ScheduleCall {
     DeleteSchedule {
         job_id: String,
     },
+    /// Change an existing script job's sandbox — nothing else. Approval-gated.
+    UpdateSchedule {
+        job_id: String,
+        sandbox: String,
+    },
 }
 
 /// The shell readers and observers: `list_shells`, `read_shell`,
@@ -511,6 +516,7 @@ impl PendingCall {
             CallKind::Schedule(ScheduleCall::ListSchedules { .. }) => "list_schedules",
             CallKind::Schedule(ScheduleCall::CancelSchedule { .. }) => "cancel_schedule",
             CallKind::Schedule(ScheduleCall::DeleteSchedule { .. }) => "delete_schedule",
+            CallKind::Schedule(ScheduleCall::UpdateSchedule { .. }) => "update_schedule",
             CallKind::LoadTools { .. } => "load_tools",
             CallKind::ActivateSkill { .. } => "activate_skill",
             CallKind::Skill(SkillCall::List {}) => "list_skills",

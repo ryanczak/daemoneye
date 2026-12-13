@@ -4,6 +4,10 @@ use crate::ai::tools::defs::TOOLS;
 use crate::ai::types::{AiEvent, ArtifactCall, CallKind, PendingCall, ScheduleCall, SkillCall};
 use serde_json::Value;
 
+#[cfg(test)]
+#[path = "dispatch_schedule_tests.rs"]
+mod schedule_tests;
+
 // ---------------------------------------------------------------------------
 // Tool event dispatcher (shared by all three provider backends)
 // ---------------------------------------------------------------------------
@@ -63,6 +67,7 @@ pub fn dispatch_tool_event(
             thought_signature: t,
             kind: CallKind::Schedule(ScheduleCall::DeleteSchedule { job_id: jid }),
         }),
+        "update_schedule" => dispatch::<UpdateScheduleArgs>(id, args, ts),
         "write_script" => dispatch::<WriteScriptArgs>(id, args, ts),
         "read_script" => dispatch::<ReadScriptArgs>(id, args, ts),
         "delete_script" => dispatch::<DeleteScriptArgs>(id, args, ts),

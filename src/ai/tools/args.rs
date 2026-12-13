@@ -161,6 +161,12 @@ pub(super) struct CancelDeleteScheduleArgs {
 }
 
 #[derive(Deserialize)]
+pub(super) struct UpdateScheduleArgs {
+    job_id: String,
+    sandbox: String,
+}
+
+#[derive(Deserialize)]
 pub(super) struct WriteScriptArgs {
     script_name: String,
     content: String,
@@ -713,6 +719,7 @@ impl_tool_args!(ScheduleCommandArgs => Schedule(ScheduleCall::ScheduleCommand) {
     sandbox,
 });
 impl_tool_args!(WriteScriptArgs => Artifact(ArtifactCall::WriteScript) { script_name, content });
+impl_tool_args!(UpdateScheduleArgs => Schedule(ScheduleCall::UpdateSchedule) { job_id, sandbox });
 impl_tool_args!(ReadScriptArgs => Artifact(ArtifactCall::ReadScript) { script_name });
 impl_tool_args!(DeleteScriptArgs => Artifact(ArtifactCall::DeleteScript) { script_name });
 impl_tool_args!(ReadFileArgs => File(FileCall::ReadFile) { path, offset, limit, pattern, host });

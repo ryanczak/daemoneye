@@ -439,6 +439,130 @@ where
     .await
 }
 
+/// The `update_schedule` tool: change one script job's sandbox, and nothing
+/// else. Refused to ghosts, for an unknown id, a non-script job (a ghost
+/// job's sandbox comes from its agent), an unknown profile, or a value
+/// equal to the job's current one — each before any prompt.
+pub(super) async fn update_schedule<C>(
+    call_id: &str,
+    job_id: &str,
+    sandbox: &str,
+    is_ghost: bool,
+    schedule_store: &Arc<ScheduleStore>,
+    session_id: Option<&str>,
+    client: &mut C,
+) -> anyhow::Result<ToolCallOutcome>
+where
+    C: crate::daemon::executor::client::ToolClient,
+{
+    if is_ghost {
+        return Ok(ToolCallOutcome::Result(
+            "Error: cannot update scheduled jobs in a Ghost Shell (requires user approval)."
+                .to_string(),
+        ));
+    }
+    let Some(job) = schedule_store.list().into_iter().find(|j| j.id == job_id) else {
+        return Ok(ToolCallOutcome::Result(format!("Job {} not found", job_id)));
+    };
+    if !matches!(job.action, ActionOn::Script(_)) {
+        return Ok(ToolCallOutcome::Result(format!(
+            "Error: job '{}' is not a script job ({}). Only a script job takes a sandbox: \
+             a ghost job's sandbox comes from its agent.",
+            job.name,
+            job.action.describe()
+        )));
+    }
+    let config = crate::config::current();
+    let new_sandbox = match resolve_sandbox_placement(Some(sandbox), &job.action, &config) {
+        Ok(s) => s,
+        Err(msg) => return Ok(ToolCallOutcome::Result(msg)),
+    };
+    if job.sandbox == new_sandbox {
+        return Ok(ToolCallOutcome::Result(format!(
+            "Job '{}' already runs with sandbox '{}'; nothing to change.",
+            job.name,
+            job.sandbox.as_str()
+        )));
+    }
+
+    let action_text = format!(
+        "{}; sandbox: {} → {}{}",
+        job.action.describe(),
+        job.sandbox.as_str(),
+        new_sandbox.as_str(),
+        sandbox_clause(&job.action, &new_sandbox, &config).unwrap_or_default()
+    );
+    client
+        .send(Response::ScheduleWritePrompt {
+            id: call_id.to_string(),
+            name: job.name.clone(),
+            kind: job.kind.describe(),
+            action: action_text,
+        })
+        .await?;
+
+    let mut line = Vec::new();
+    let read_result = tokio::time::timeout(USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
+    if matches!(read_result, Ok(Ok(0))) {
+        return Err(anyhow::anyhow!("EOF"));
+    }
+    let approved = match read_result {
+        Ok(Ok(_)) => reply_approval(call_id, &line, "schedule write"),
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => {
+            return Err(anyhow::anyhow!(
+                "schedule reply line too large ({e}); refusing the prompt and ending the turn"
+            ));
+        }
+        _ => false,
+    };
+
+    if !approved {
+        log_event(
+            "command_approval",
+            serde_json::json!({
+                "session": session_id.unwrap_or("-"),
+                "mode": "schedule_update",
+                "job_id": job_id,
+                "decision": "denied",
+            }),
+        );
+        return Ok(ToolCallOutcome::Result(
+            "Schedule update denied by user; the job is unchanged.".to_string(),
+        ));
+    }
+
+    match schedule_store.set_sandbox(job_id, new_sandbox.clone()) {
+        Ok(true) => {
+            log::info!(
+                "Job sandbox updated: '{}' {} → {}",
+                job.name,
+                job.sandbox.as_str(),
+                new_sandbox.as_str()
+            );
+            log_event(
+                "schedule_updated",
+                serde_json::json!({
+                    "session": session_id.unwrap_or("-"),
+                    "job_id": job_id,
+                    "old": job.sandbox.as_str(),
+                    "new": new_sandbox.as_str(),
+                }),
+            );
+            Ok(ToolCallOutcome::Result(format!(
+                "Updated job '{}': sandbox {} → {}",
+                job.name,
+                job.sandbox.as_str(),
+                new_sandbox.as_str()
+            )))
+        }
+        Ok(false) => Ok(ToolCallOutcome::Result(format!("Job {} not found", job_id))),
+        Err(e) => Ok(ToolCallOutcome::Result(format!(
+            "Failed to update job: {}",
+            e
+        ))),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn remove_schedule<C>(
     call_id: &str,
@@ -1234,6 +1358,340 @@ mod tests {
         assert!(out.is_empty(), "no prompt sent to a ghost");
         assert_eq!(store.list().len(), 1, "job unchanged after ghost refusal");
         assert_eq!(store.list()[0].status, JobStatus::Pending, "job unchanged");
+    }
+
+    #[tokio::test]
+    async fn update_schedule_changes_the_sandbox_on_approval() {
+        let (_home, _dir) = home_with_sandbox_profiles();
+        let store = Arc::new(ScheduleStore::new_empty());
+        let mut job = ScheduledJob::new(
+            "nightly".to_string(),
+            ScheduleKind::Once {
+                at: chrono::Utc::now(),
+            },
+            ActionOn::Script("check.sh".to_string()),
+            None,
+        );
+        job.sandbox = JobSandbox::Inherit;
+        let job_id = store.add(job).unwrap();
+        let before = store.list()[0].clone();
+
+        let mut out: Vec<u8> = Vec::new();
+        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+            id: "c1".to_string(),
+            approved: true,
+        });
+        let outcome = update_schedule(
+            "c1",
+            &job_id,
+            "host",
+            false,
+            &store,
+            Some("sess-1"),
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
+        )
+        .await
+        .expect("approval returns Ok");
+        let ToolCallOutcome::Result(msg) = outcome else {
+            panic!("expected Result");
+        };
+        assert!(
+            msg.contains("host") && msg.contains("inherit"),
+            "the result names the old and new values: {msg}"
+        );
+        let after = &store.list()[0];
+        assert_eq!(after.sandbox, JobSandbox::Host, "sandbox changed to host");
+        assert_eq!(after.status, before.status, "status unchanged");
+        assert_eq!(after.kind, before.kind, "kind unchanged");
+        assert!(after.action.eq_describe(&before.action), "action unchanged");
+    }
+
+    #[tokio::test]
+    async fn update_schedule_denied_changes_nothing() {
+        let (_home, _dir) = home_with_sandbox_profiles();
+        let store = Arc::new(ScheduleStore::new_empty());
+        let job_id = store
+            .add(ScheduledJob::new(
+                "nightly".to_string(),
+                ScheduleKind::Once {
+                    at: chrono::Utc::now(),
+                },
+                ActionOn::Script("check.sh".to_string()),
+                None,
+            ))
+            .unwrap();
+        let mut out: Vec<u8> = Vec::new();
+        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+            id: "c1".to_string(),
+            approved: false,
+        });
+        let outcome = update_schedule(
+            "c1",
+            &job_id,
+            "host",
+            false,
+            &store,
+            Some("sess-1"),
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
+        )
+        .await
+        .expect("denial returns Ok");
+        let ToolCallOutcome::Result(msg) = outcome else {
+            panic!("expected Result");
+        };
+        assert!(msg.contains("denied"), "denial text: {msg}");
+        assert_eq!(store.list()[0].sandbox, JobSandbox::Inherit, "unchanged");
+    }
+
+    #[tokio::test]
+    async fn update_schedule_refuses_an_unknown_job() {
+        let (_home, _dir) = home_with_sandbox_profiles();
+        let store = Arc::new(ScheduleStore::new_empty());
+        let mut out: Vec<u8> = Vec::new();
+        let mut empty_rx = tokio::io::BufReader::new(tokio::io::empty());
+        let outcome = update_schedule(
+            "u1",
+            "no-such-job",
+            "host",
+            false,
+            &store,
+            Some("sess-1"),
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
+        )
+        .await
+        .expect("unknown id returns Ok");
+        let ToolCallOutcome::Result(msg) = outcome else {
+            panic!("expected Result");
+        };
+        assert!(msg.contains("not found"), "not-found text: {msg}");
+        assert!(out.is_empty(), "no prompt sent for an unknown id");
+        assert!(store.list().is_empty(), "store unchanged");
+    }
+
+    #[tokio::test]
+    async fn update_schedule_refuses_a_non_script_job() {
+        let (_home, _dir) = home_with_sandbox_profiles();
+        let store = Arc::new(ScheduleStore::new_empty());
+        let job_id = store
+            .add(ScheduledJob::new(
+                "alert-job".to_string(),
+                ScheduleKind::Once {
+                    at: chrono::Utc::now(),
+                },
+                ActionOn::Alert,
+                None,
+            ))
+            .unwrap();
+        let mut out: Vec<u8> = Vec::new();
+        let mut empty_rx = tokio::io::BufReader::new(tokio::io::empty());
+        let outcome = update_schedule(
+            "c1",
+            &job_id,
+            "host",
+            false,
+            &store,
+            Some("sess-1"),
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
+        )
+        .await
+        .expect("non-script refusal returns Ok");
+        let ToolCallOutcome::Result(msg) = outcome else {
+            panic!("expected Result");
+        };
+        assert!(
+            msg.contains("not a script job"),
+            "the refusal names the reason: {msg}"
+        );
+        assert!(out.is_empty(), "no prompt sent for a non-script job");
+    }
+
+    #[tokio::test]
+    async fn update_schedule_refuses_a_ghost_job() {
+        // A ghost job takes no sandbox: its sandbox comes from its agent.
+        let (_home, _dir) = home_with_sandbox_profiles();
+        let store = Arc::new(ScheduleStore::new_empty());
+        let job_id = store
+            .add(ScheduledJob::new(
+                "ghost-job".to_string(),
+                ScheduleKind::Once {
+                    at: chrono::Utc::now(),
+                },
+                ActionOn::Ghost {
+                    runbook: "watchdog".to_string(),
+                },
+                None,
+            ))
+            .unwrap();
+        let mut out: Vec<u8> = Vec::new();
+        let mut empty_rx = tokio::io::BufReader::new(tokio::io::empty());
+        let outcome = update_schedule(
+            "c1",
+            &job_id,
+            "host",
+            false,
+            &store,
+            Some("sess-1"),
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
+        )
+        .await
+        .expect("ghost-job refusal returns Ok");
+        let ToolCallOutcome::Result(msg) = outcome else {
+            panic!("expected Result");
+        };
+        assert!(
+            msg.contains("not a script job") && msg.contains("agent"),
+            "the refusal names the reason: {msg}"
+        );
+        assert!(out.is_empty(), "no prompt sent for a ghost job");
+    }
+
+    #[tokio::test]
+    async fn update_schedule_refuses_an_unknown_profile() {
+        let (_home, _dir) = home_with_sandbox_profiles();
+        let store = Arc::new(ScheduleStore::new_empty());
+        let job_id = store
+            .add(ScheduledJob::new(
+                "nightly".to_string(),
+                ScheduleKind::Once {
+                    at: chrono::Utc::now(),
+                },
+                ActionOn::Script("check.sh".to_string()),
+                None,
+            ))
+            .unwrap();
+        let mut out: Vec<u8> = Vec::new();
+        let mut empty_rx = tokio::io::BufReader::new(tokio::io::empty());
+        let outcome = update_schedule(
+            "c1",
+            &job_id,
+            "nosuch",
+            false,
+            &store,
+            Some("sess-1"),
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
+        )
+        .await
+        .expect("unknown profile returns Ok");
+        let ToolCallOutcome::Result(msg) = outcome else {
+            panic!("expected Result");
+        };
+        assert!(
+            msg.contains("unknown sandbox profile 'nosuch'")
+                && msg.contains("configured profiles: ci, nightly"),
+            "the refusal names the reason and the configured names: {msg}"
+        );
+        assert!(out.is_empty(), "no prompt sent for an unknown profile");
+        assert_eq!(
+            store.list()[0].sandbox,
+            JobSandbox::Inherit,
+            "store unchanged"
+        );
+    }
+
+    #[tokio::test]
+    async fn update_schedule_refuses_from_a_ghost_session() {
+        let (store, job_id) = test_store();
+        let mut out: Vec<u8> = Vec::new();
+        let mut empty_rx = tokio::io::BufReader::new(tokio::io::empty());
+        let outcome = update_schedule(
+            "g1",
+            &job_id,
+            "host",
+            true,
+            &store,
+            Some("sess-1"),
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
+        )
+        .await
+        .expect("ghost refusal returns Ok");
+        let ToolCallOutcome::Result(msg) = outcome else {
+            panic!("expected Result");
+        };
+        assert!(msg.contains("Ghost Shell"), "ghost refusal text: {msg}");
+        assert!(out.is_empty(), "no prompt sent to a ghost");
+        assert_eq!(store.list().len(), 1, "job unchanged after ghost refusal");
+    }
+
+    #[tokio::test]
+    async fn update_schedule_refuses_an_already_set_value() {
+        let (_home, _dir) = home_with_sandbox_profiles();
+        let store = Arc::new(ScheduleStore::new_empty());
+        let mut job = ScheduledJob::new(
+            "nightly".to_string(),
+            ScheduleKind::Once {
+                at: chrono::Utc::now(),
+            },
+            ActionOn::Script("check.sh".to_string()),
+            None,
+        );
+        job.sandbox = JobSandbox::Host;
+        let job_id = store.add(job).unwrap();
+        let mut out: Vec<u8> = Vec::new();
+        let mut empty_rx = tokio::io::BufReader::new(tokio::io::empty());
+        let outcome = update_schedule(
+            "c1",
+            &job_id,
+            "host",
+            false,
+            &store,
+            Some("sess-1"),
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut empty_rx),
+        )
+        .await
+        .expect("no-change returns Ok");
+        let ToolCallOutcome::Result(msg) = outcome else {
+            panic!("expected Result");
+        };
+        assert!(
+            msg.contains("already"),
+            "the no-change result says so: {msg}"
+        );
+        assert!(out.is_empty(), "no prompt sent when nothing changes");
+        assert_eq!(store.list()[0].sandbox, JobSandbox::Host, "unchanged");
+    }
+
+    #[tokio::test]
+    async fn update_schedule_panel_names_old_and_new() {
+        let (_home, _dir) = home_with_sandbox_profiles();
+        let store = Arc::new(ScheduleStore::new_empty());
+        let job_id = store
+            .add(ScheduledJob::new(
+                "nightly".to_string(),
+                ScheduleKind::Once {
+                    at: chrono::Utc::now(),
+                },
+                ActionOn::Script("check.sh".to_string()),
+                None,
+            ))
+            .unwrap();
+        let mut out: Vec<u8> = Vec::new();
+        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+            id: "c1".to_string(),
+            approved: false,
+        });
+        let _ = update_schedule(
+            "c1",
+            &job_id,
+            "host",
+            false,
+            &store,
+            Some("sess-1"),
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
+        )
+        .await
+        .expect("panel leg returns Ok");
+        let Response::ScheduleWritePrompt { action, name, .. } = parse_first_frame(&out) else {
+            panic!("expected a ScheduleWritePrompt frame");
+        };
+        assert_eq!(name, "nightly", "the panel names the job");
+        assert!(
+            action.contains("inherit") && action.contains("host"),
+            "the panel names old and new: {action}"
+        );
+        assert!(
+            action.contains("unsandboxed"),
+            "the where-it-runs clause follows: {action}"
+        );
     }
 
     #[tokio::test]

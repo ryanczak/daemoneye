@@ -410,7 +410,10 @@ returns a short already-active note instead of the body again.
   (`ghost_runbook`), or plain commands. `command` and `ghost_runbook` are \
   mutually exclusive.
 - `list_schedules` / `cancel_schedule` (keeps history) / `delete_schedule` \
-  (permanent removal).
+  (permanent removal) / `update_schedule(job_id, sandbox)` — change an existing \
+  script job's sandbox to `inherit`, `host` or a profile name; nothing else \
+  changes. Approval-gated; refused to ghosts, for a non-script job, an unknown \
+  profile, or a value equal to the current one.
 - `interval`: ISO 8601 duration (`PT30S`, `PT5M`, `PT1H`, `P1D`).
 - `cron`: 5-field expression (`0 9 * * 1-5`). Mutually exclusive with `interval` \
   / `run_at`.

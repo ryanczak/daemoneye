@@ -176,7 +176,7 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It fo
 
 ### Current AI tools
 
-**59 tools: 32 core + 27 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
+**60 tools: 33 core + 27 deferred.** `Loaded` mirrors `ToolDef.deferred_group` in
 `src/ai/tools/defs.rs` — `core` means `None` (rendered on every request); a group
 name means the tool is omitted until `load_tools` pulls the group in. **Note the
 asymmetry**: for scripts, runbooks and memory the *write* side is core while the
@@ -228,6 +228,7 @@ asymmetry**: for scripts, runbooks and memory the *write* side is core while the
 | `schedule_command` | core | One-shot, interval, or cron job — command, script, or ghost shell (`ghost_runbook`) |
 | `list_schedules` | core | List jobs with status and next fire time |
 | `cancel_schedule` | core | Cancel a job by UUID (kept in the store); approval-gated from chat; refused to ghosts |
+| `update_schedule` | core | Change an existing script job's sandbox (`inherit` / `host` / a profile name) and nothing else — the schedule, action and history stay; approval-gated from chat; refused to ghosts, a non-script job, an unknown profile, or a value equal to the current one |
 | `delete_schedule` | core | Permanently delete a job by UUID; approval-gated from chat; refused to ghosts |
 | `spawn_ghost_shell` | core | Delegate a task to an autonomous background Ghost Shell that follows a named runbook; approval-gated from chat; `host?` runs the specialist on a configured host or "local"; the child is narrowed to the caller's hosts, pre-approved scripts, sudo/command/TUI flags and tool policy — it never holds more than its caller, and disjoint `hosts:` lists refuse the spawn |
 | `await_agent_result` | core | Block on a spawned agent's mailbox for the `job_id` returned by `spawn_ghost_shell`, until the result lands or the timeout expires |

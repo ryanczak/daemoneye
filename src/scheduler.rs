@@ -163,6 +163,10 @@ impl ActionOn {
             ActionOn::Ghost { runbook } => format!("ghost: {}", runbook),
         }
     }
+
+    pub fn eq_describe(&self, other: &ActionOn) -> bool {
+        self.describe() == other.describe()
+    }
 }
 
 /// Where a scheduled script job runs when the sandbox is enabled:
@@ -531,6 +535,32 @@ impl ScheduleStore {
         Ok(found)
     }
 
+    /// Set one job's sandbox by its full ID. Returns `true` if the job was
+    /// found. No other field changes.
+    pub fn set_sandbox(&self, id: &str, sandbox: JobSandbox) -> Result<bool> {
+        let mut name = String::new();
+        let found;
+        {
+            let mut jobs = self.jobs.write().unwrap_or_log();
+            if let Some(j) = jobs.iter_mut().find(|j| j.id == id) {
+                j.sandbox = sandbox;
+                name = j.name.clone();
+                found = true;
+            } else {
+                found = false;
+            }
+        }
+        if found {
+            self.save()?;
+            log::info!(
+                "Updated scheduled job '{}' sandbox (ID: {})",
+                name,
+                crate::util::truncate_chars(id, 8)
+            );
+        }
+        Ok(found)
+    }
+
     /// Return a snapshot of all jobs for listing.
     pub fn list(&self) -> Vec<ScheduledJob> {
         self.jobs.read().unwrap_or_log().clone()
@@ -881,6 +911,54 @@ mod tests {
         // File should be persisted
         let store2 = ScheduleStore::load_or_create(path).unwrap();
         assert_eq!(store2.list()[0].status, JobStatus::Cancelled);
+    }
+
+    #[test]
+    fn set_sandbox_changes_only_the_sandbox() {
+        let (store, path) = tmp_store();
+        let job = ScheduledJob::new(
+            "nightly-scan".to_string(),
+            ScheduleKind::Every {
+                interval_secs: 300,
+                next_run: Utc::now(),
+            },
+            ActionOn::Script("scan.sh".to_string()),
+            None,
+        );
+        let id = store.add(job).unwrap();
+        let before = store.list().remove(0);
+
+        assert!(
+            store.set_sandbox(&id, JobSandbox::Host).unwrap(),
+            "an existing job id is found"
+        );
+        let after = &store.list()[0];
+        assert_eq!(after.sandbox, JobSandbox::Host, "sandbox changed to host");
+        assert_eq!(after.status, before.status, "status unchanged");
+        assert_eq!(after.kind, before.kind, "kind unchanged");
+        assert!(
+            after.action.eq_describe(&before.action),
+            "action unchanged: {} vs {}",
+            after.action.describe(),
+            before.action.describe()
+        );
+        assert_eq!(after.name, before.name, "name unchanged");
+        assert_eq!(after.runbook, before.runbook, "runbook unchanged");
+        assert_eq!(after.created_at, before.created_at, "created_at unchanged");
+        assert_eq!(after.last_run, before.last_run, "last_run unchanged");
+        assert_eq!(after.last_error, before.last_error, "last_error unchanged");
+
+        let reloaded = ScheduleStore::load_or_create(path).unwrap();
+        assert_eq!(
+            reloaded.list()[0].sandbox,
+            JobSandbox::Host,
+            "the change is persisted"
+        );
+
+        assert!(
+            !store.set_sandbox("no-such-job", JobSandbox::Host).unwrap(),
+            "an unknown id reports not found"
+        );
     }
 
     #[test]

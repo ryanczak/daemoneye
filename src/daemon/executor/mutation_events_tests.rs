@@ -15,8 +15,18 @@ struct Row {
 
 const TABLE: &[Row] = &[
     Row {
-        tools: &["schedule_command", "cancel_schedule", "delete_schedule"],
-        events: Some(&["job_scheduled", "job_canceled", "job_deleted"]),
+        tools: &[
+            "schedule_command",
+            "update_schedule",
+            "cancel_schedule",
+            "delete_schedule",
+        ],
+        events: Some(&[
+            "job_scheduled",
+            "schedule_updated",
+            "job_canceled",
+            "job_deleted",
+        ]),
         exemption: None,
     },
     Row {
