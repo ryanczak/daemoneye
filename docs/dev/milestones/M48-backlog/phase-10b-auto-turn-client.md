@@ -1,7 +1,7 @@
 # Phase 10b — auto-turn-client: an idle chat submits the woken turn
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress (bounced: bug-10b-1, bug-10b-2)
+**Status:** done
 **Drafted:** 2026-12-13
 **Depends on:** phase 10a (done)
 **Estimated diff:** about +220 / −30 lines (about half tests)
@@ -11,6 +11,7 @@
 
 - 2026-12-13 — drafted (todo). The PE confirmed the mid-typing rule (behaviour 3).
 - 2026-12-13 — executor run complete (review); bounced at review: bug-10b-1 (major), bug-10b-2 (minor) → in-progress.
+- 2026-12-13 — bounce fixed by architect takeover (done, escalated).
 
 ## Goal
 
@@ -514,3 +515,61 @@ kill: (-2071279): No such process
   - A spec that tells the executor to replace a call "in place of" it
     must list that call's side effects. Here `echo_user_turn` also opened
     the status-bar turn.
+
+### Update — 2026-12-13 (architect takeover: bug-10b-1, bug-10b-2)
+
+- **bug-10b-1.** A new `start_auto_turn` begins an automatic turn the way
+  `echo_user_turn` begins a typed one: `sb.turn += 1`, then
+  `sb.begin_turn(now)`. It also records one `UserTurn` block, labelled
+  `auto-turn`, in the transcript, and returns the one line `run_chat_turn`
+  shows. The test is `auto_turn_begins_the_status_bar_turn`. Written first
+  against a stub that only returned the line, it failed:
+  ```
+  assertion `left == right` failed: the turn counter moves with the daemon's
+    left: 0
+   right: 1
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4348 filtered out; finished in 0.00s
+  ```
+  Mutation: deleting `sb.begin_turn(..)` from the auto path made it fail,
+  and restoring it made it pass:
+  ```
+    left: Idle
+   right: Working
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4348 filtered out; finished in 0.00s
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4348 filtered out; finished in 0.00s
+  ```
+- **bug-10b-2.** `run_chat_turn` now takes two structs instead of 16
+  arguments, so the `#[allow(clippy::too_many_arguments)]` is gone:
+  - `ChatTurn` holds what to send;
+  - `ChatTurnIo` holds what the turn draws on.
+
+  With them, `chat_loop.rs` reached 820 production lines, over the
+  800-line cap. One chat turn is a real seam, so it moved into a new
+  child module, `src/cli/commands/chat_turn.rs` (`start_auto_turn`, the
+  two structs, `run_chat_turn` and its test). That is a file outside the
+  closed list, logged here.
+  - Criterion 6 prints `0`.
+  - `git diff 88d5de9c -- tests/hygiene_allowlist.txt` prints nothing.
+- Criterion 5 prints nothing.
+
+Gates:
+- `cargo fmt --all -- --check` is clean.
+- `cargo build` and `cargo clippy --all-targets --all-features -- -D
+  warnings` finish with no warnings.
+- `cargo test`: lib `4339 passed; 0 failed; 10 ignored`, integration
+  `45 passed; 0 failed; 2 ignored`. hygiene 16, layering 13 and
+  doc_truth 14 pass, and no target fails.
+- The leak check (`find ~/.daemoneye -newer /tmp/de-m48-10b-marker -not
+  -path '*/var/*'`) prints nothing. `sre.toml` is still 35251 bytes.
+
+### Review verdict — 2026-12-13
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-10b-1, bug-10b-2), fixed by architect takeover
+- **Executor:** GLM-5.3-Flash (phase); Claude Opus 5.5 (bounce takeover)
+- **Scope deviations:** the new `chat_turn.rs` child module, for the
+  file cap
+- **Calibration:** a spec that replaces a call ("in place of
+  `echo_user_turn`") must name everything that call does besides the
+  part being replaced. Here the replaced call also started the status
+  bar's turn.

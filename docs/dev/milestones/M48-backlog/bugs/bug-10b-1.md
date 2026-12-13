@@ -1,7 +1,7 @@
 # Bug 1 on phase-10b: an auto turn never begins on the status bar
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-13)
 **Filed:** 2026-12-13
 
 ## What's wrong
@@ -68,15 +68,15 @@ wording literally.
 
 ## Definition of done
 
-- [ ] This prints nothing. Today it prints `missing: auto_turn_begins_the_status_bar_turn`:
+- [x] This prints nothing. Today it prints `missing: auto_turn_begins_the_status_bar_turn`:
       `for t in auto_turn_begins_the_status_bar_turn; do grep -rqE "fn $t\\b" src || echo "missing: $t"; done`
-- [ ] The test exercises the code the auto path itself runs before the
+- [x] The test exercises the code the auto path itself runs before the
       ask, not a helper that only the typed path calls. Starting from a
       fresh `StatusModel`, it asserts all of these:
       - `sb.turn` went up by one;
       - `sb.state == ChatState::Working`;
       - `sb.turn_started_at.is_some()`;
       - the transcript holds one block for the auto turn.
-- [ ] **Mutation:** delete the status-bar begin from the auto-turn path
+- [x] **Mutation:** delete the status-bar begin from the auto-turn path
       only, and `auto_turn_begins_the_status_bar_turn` fails. Restore it,
       and paste both `test result:` lines as your tool printed them.

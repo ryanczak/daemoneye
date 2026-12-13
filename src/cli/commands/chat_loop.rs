@@ -3,6 +3,10 @@
 
 use super::*;
 
+#[path = "chat_turn.rs"]
+mod chat_turn;
+use chat_turn::{ChatTurn, ChatTurnIo, run_chat_turn};
+
 fn redraw_chat(
     renderer: &mut RatatuiRendererStdout,
     input_state: &InputState,
@@ -463,25 +467,27 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
                 QueryDispatch::SendSkill(invocation) => Some(invocation),
             }
         };
-        run_chat_turn(
-            &query,
+        let turn = ChatTurn {
+            query: &query,
             is_auto,
-            &user_host,
-            &session_id,
-            current_prompt.as_deref(),
+            user_host: &user_host,
+            session_id: &session_id,
+            prompt_override: current_prompt.as_deref(),
             skill,
             chat_width,
-            &mut renderer,
+            context_window,
+        };
+        let io = ChatTurnIo {
+            renderer: &mut renderer,
             stdin,
             approval,
-            &emit_status,
-            context_window,
-            &mut transcript,
-            &mut sb,
+            emit_status: &emit_status,
+            transcript: &mut transcript,
+            sb: &mut sb,
             input_state,
-            &mut queued_message,
-        )
-        .await;
+            queued_message: &mut queued_message,
+        };
+        run_chat_turn(turn, io).await;
     }
 
     renderer.restore();
@@ -500,66 +506,6 @@ fn next_turn_from_submitted(line: SubmittedLine) -> Option<(String, bool)> {
         }
         SubmittedLine::Auto(q) => Some((q, true)),
     }
-}
-
-/// Echo the turn (auto or typed), run it through the daemon, then settle
-/// typeahead and the status bar.
-#[allow(clippy::too_many_arguments)]
-async fn run_chat_turn(
-    query: &str,
-    is_auto: bool,
-    user_host: &str,
-    session_id: &str,
-    prompt_override: Option<&str>,
-    skill: Option<crate::ipc::SkillInvocation>,
-    chat_width: usize,
-    renderer: &mut RatatuiRendererStdout,
-    stdin: &AsyncStdin,
-    approval: &mut SessionApproval,
-    emit_status: &crate::cli::program_status_emit::Emitter,
-    context_window: u32,
-    transcript: &mut crate::cli::transcript::Transcript,
-    sb: &mut crate::cli::status_bar::StatusModel,
-    input_state: &mut InputState,
-    queued_message: &mut Option<String>,
-) {
-    if is_auto {
-        let _ = renderer.commit(&format!("\n⚙ auto-turn — {query}\n"));
-    } else {
-        echo_user_turn(query, user_host, context_window, renderer, transcript, sb);
-    }
-    let mut typeahead = Typeahead::default();
-    let result = ask_with_session_ratatui(
-        QueryArgs {
-            query: query.to_string(),
-            prompt_override,
-            skill,
-            auto: is_auto,
-        },
-        Some(session_id),
-        approval,
-        RatatuiQueryCtx {
-            chat_width: Some(chat_width),
-            renderer,
-            stdin,
-            transcript,
-            typeahead: &mut typeahead,
-            status: emit_status,
-            sb,
-        },
-    )
-    .await;
-    let reached_daemon = match result {
-        Ok(()) => true,
-        Err(e) => {
-            eprintln!("\x1b[31m✗\x1b[0m {}", e);
-            false
-        }
-    };
-
-    settle_typeahead(&typeahead, queued_message, input_state);
-    sb.end_turn(std::time::Instant::now(), reached_daemon);
-    redraw_chat(renderer, input_state, approval, sb);
 }
 
 // Read one line of input using the ratatui renderer for display.

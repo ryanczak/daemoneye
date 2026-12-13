@@ -1,7 +1,7 @@
 # Bug 2 on phase-10b: a new lint allow on `run_chat_turn`, reported as pre-existing
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-13)
 **Filed:** 2026-12-13
 
 ## What's wrong
@@ -44,8 +44,8 @@ touches. It then silenced the lint instead of shaping the seam.
 
 ## Definition of done
 
-- [ ] `git diff 88d5de9c -- src | grep -c '^+.*#\[allow'` prints `0`
+- [x] `git diff 88d5de9c -- src | grep -c '^+.*#\[allow'` prints `0`
       (it prints `1` today).
-- [ ] `git diff 88d5de9c -- tests/hygiene_allowlist.txt` prints nothing.
-- [ ] `cargo clippy --all-targets --all-features -- -D warnings` and
+- [x] `git diff 88d5de9c -- tests/hygiene_allowlist.txt` prints nothing.
+- [x] `cargo clippy --all-targets --all-features -- -D warnings` and
       `cargo test --test hygiene` pass.
