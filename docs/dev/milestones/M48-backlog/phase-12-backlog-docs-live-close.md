@@ -385,3 +385,17 @@ Same harness. The PE was attached to the chat in a real terminal.
   - **Teardown.** The sandbox was gone afterwards (`sbx ls`: no
     sandboxes).
 
+### Update — 2026-12-13 (harness torn down; issue comments held)
+
+- **Harness torn down.**
+  - Stopped: the harness daemon, its five shell hosts (s2, s3, s7–s9),
+    the private tmux and the stub model.
+  - Removed: `/tmp/de48-live`. No `HOME=/tmp/de48-live` process is
+    left, and `sbx ls` is empty.
+  - The real HOME: only `etc/config.schema.json` changed (see above),
+    and `sre.toml` is 35251 bytes with no seed record.
+- **Issue comments are held until 2.20.0 is pushed** (PE). The drafted
+  closing comments for #14, #19, #20 and #22–#26 are in
+  `issue-close-comments.md`. They are posted, and the issues closed,
+  only after the release push.
+
