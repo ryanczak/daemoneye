@@ -1,7 +1,7 @@
 # Phase 07d — sudo-shell-probe: trust the clock, check at the edge, show it
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-12
 **Depends on:** phase 07c (done)
 **Estimated diff:** about +260 / −20 lines (half of it tests)
@@ -365,3 +365,137 @@ recorded here for the architect:
    flag alone cannot order two live shells. Collection sets both together;
    the field is not in the spec's closed field list, but it is the only way
    to meet the recency requirement without I/O in the formatter.
+
+### Update — 2026-12-13 07:35 (complete, server-authored)
+
+**Summary:** **Summary + Notes for review**
+
+Implemented phase 07d: `live_sudo_shell_for_owner` now delegates to a testable `live_sudo_shell_with` that classifies each candidate record by age against `edge = min(60, window/2)` — trusted (chosen on the clock, no probe), at the edge (probed with non-interactive `sudo -n true` via `run_command` on the shell's socket and marker; a pass renews the record to `now`, anything else clears it and moves on), expired at `2 * window` (dropped without a probe) — keeping the most-recent-first order; the sudo check is injected as a parameter (`sudo_ok_probe` is the production impl), and the live-sudo shell is shown via `ShellRow.sudo_live` + ` [sudo]` in both `format_shell_rows` and `format_shell_context`, plus a `[SUDO SHELL]` line after `[DEFAULT SHELL]` naming the qualifying shell with the most recent record. All four gates pass (`fmt`, `build`, `clippy -D warnings`, full `cargo test` — zero failures), the criterion-1 test loop is clean, criterion 2's mutation check failed-then-passed as required, and criterion 3's preservation diff shows only the one mechanical `set_sudo_ok(.., Some(..))` line in `shell_exec.rs` (see the end-to-end Update Log entry for all pasted outputs).
+
+**Notes for review (two deviations, both reasoned in the Update Log):**
+1. `clear_sudo_ok` does not exist as a separate function — `set_sudo_ok` now takes `Option<u64>` and `None` clears. A separate function pushed `registry.rs` to 810 production lines against the hygiene gate's hard 800 cap, and the gate forbids raising the allowlist; folding clearing into the setter keeps the file in cap with no behaviour change.
+2. `ShellRow` also carries `sudo_ok_unix: Option<u64>` beside `sudo_live` — the flag alone cannot satisfy required behaviour 4's "name the one with the most recent record" ordering without I/O in the formatter; collection sets both together.
+3. Per the executor contract I left the phase doc and README status at `in-progress` rather than flipping to `review` myself (the spec's task 4 says to set `review`, but the server authors the completion tail and status flip — flagging the conflict here).
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.19.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.97s
+
+
+LINT
+    Checking daemoneye v2.19.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 18.71s
+
+
+TEST
+ a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.28s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.19.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.71s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-347930ae2dec15d4)
+kill: (1615313): No such process
+kill: (-1615987): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-469a35b959ee11ce)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-47afa0c75851a92d)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-537425107c4affd8)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-4aad92c6a153f9c1)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-b55d94ab253ee89a)
+     Running tests/integration.rs (target/debug/deps/integration-dabbfde6b1287bf1)
+     Running tests/isolation.rs (target/debug/deps/isolation-4d2097aeb9cb45bf)
+     Running tests/layering.rs (target/debug/deps/layering-eaaaf92d8cf8b254)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-fd1bbc2e604701e9)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-7b96aec5980a4c82)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d93c028ac0e77eff)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-0c044ea363227023)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1a3bd84d006814e6)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-6a806e059bd8323b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +1 -1
+- `docs/dev/milestones/M48-backlog/README.md` — +1 -1
+- `docs/dev/milestones/M48-backlog/phase-07d-sudo-shell-probe.md` — +166 -1
+- `src/ai/tools/defs.rs` — +5 -5
+- `src/daemon/executor/knowledge/shell.rs` — +49 -0
+- `src/daemon/executor/knowledge/shell_tests.rs` — +113 -0
+- `src/daemon/executor/shell_exec.rs` — +1 -1
+- `src/shell/registry.rs` — +8 -8
+- `src/shell/session.rs` — +97 -7
+- `src/shell/session_tests.rs` — +195 -0
+
+**Commit:** 6e7113ae5ff378f381d4aa4fc440702618d02380
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
