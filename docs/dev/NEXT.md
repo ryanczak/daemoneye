@@ -16,7 +16,7 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M48 phase 06d schedule-set-cli (below). Phase 01 script-write-event
+**Active phase:** M48 phase 07a prompt-seed (below). Phase 01 script-write-event
 ([`phase-01-script-write-event.md`](milestones/M48-backlog/phase-01-script-write-event.md)),
 done 2026-12-12 (approved first try).
 Phase 02 agent-merge
@@ -51,6 +51,12 @@ done 2026-12-12 (escalated: bug-06c-1, a dead `Response` variant, fixed by
 architect takeover).
 Phase 06d schedule-set-cli
 ([`phase-06d-schedule-set-cli.md`](milestones/M48-backlog/phase-06d-schedule-set-cli.md)),
+done 2026-12-12 (escalated: run 1 stalled at turn 274 with the code in;
+the architect finished it and moved `SchedCommands` out of `main.rs`,
+which is at its line cap). #25 complete.
+Phase 07 split into 07a prompt-seed and 07b prompts-diff.
+Phase 07a prompt-seed
+([`phase-07a-prompt-seed.md`](milestones/M48-backlog/phase-07a-prompt-seed.md)),
 drafted 2026-12-12, todo.
 
 M47 history:

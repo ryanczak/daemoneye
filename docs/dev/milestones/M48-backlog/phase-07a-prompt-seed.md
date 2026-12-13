@@ -1,0 +1,211 @@
+# Phase 07a — prompt-seed: the seeded prompt knows what it was seeded from
+
+**Milestone:** M48 — Issue backlog
+**Status:** todo
+**Drafted:** 2026-12-12
+**Depends on:** phase 06d (done)
+**Estimated diff:** about +260 / −10 lines (half of it tests)
+**Tags:** language=rust, kind=feature, size=s
+
+## Status history
+
+- 2026-12-12 — drafted (todo). Phase 07 was split: 07a is the seed record,
+  the upgrade and the drift warning. 07b adds `prompts diff`,
+  `prompts export`, and the diff `setup --overwrite-all` shows.
+
+## Goal
+
+This is GitHub issue #20 (M48 decision 5).
+`~/.daemoneye/etc/prompts/sre.toml` is written once, from the prompt
+built into the binary, and never touched again. That fails two ways:
+- A user's edit can be silently lost (this happened on 2026-12-10).
+- An unedited copy never picks up the tool documentation each release
+  adds.
+
+Handle the file the way a package manager handles a config file:
+- Record the hash of the built-in text the copy was written from.
+- An **unmodified** copy (its hash equals the record) upgrades itself
+  when the built-in changes.
+- A **modified** copy is kept, and reported as a workspace-check
+  `Warning`, which shows up at start, at reload, in `doctor` and in
+  `config check`.
+
+## Architecture references
+
+- `src/config/seeds.rs`:
+  - `Config::ensure_dirs`, which every process runs at start. It
+    writes `sre.toml` when it is missing.
+  - `overwrite_sre_prompt`, which `setup --overwrite-all` calls.
+  - `SRE_PROMPT_TOML`, the built-in text.
+- `src/daemon/workspace_check.rs`: `check_workspace` and its rules, for
+  example `prompt_diagnostics`, which already warns when the configured
+  prompt is missing or does not parse.
+
+## Required behaviour
+
+1. **The record.**
+   - It is a file named `.sre.toml.seed` beside `sre.toml` in
+     `prompts_dir()`.
+   - It holds one line: the lowercase hex SHA-256 of the built-in text
+     that was written.
+   - It is written whenever DaemonEye writes `sre.toml`, by both
+     `ensure_dirs` and `overwrite_sre_prompt`.
+   - The leading dot and the `.seed` extension keep it out of the
+     `prompts` listing, which takes `*.toml` only.
+2. **The state.** Put this in a new module, `src/config/prompt_seed.rs`,
+   re-exported from `config`. It has:
+   - a pure classifier,
+     `seed_state(on_disk: Option<&str>, record: Option<&str>, builtin: &str) -> SeedState`;
+   - a wrapper that reads the two files.
+
+   | `SeedState` | When |
+   |---|---|
+   | `Missing` | no `sre.toml` |
+   | `Current` | the file equals the built-in |
+   | `Stale` | the file's hash equals the record, and the file is not the built-in |
+   | `Modified` | there is a record, and the file's hash is neither the record nor the built-in's |
+   | `Unrecorded` | there is no record, and the file is not the built-in (a copy from before this phase) |
+
+   Compare hashes, and trim the record's whitespace.
+3. **The sync.** In `ensure_dirs`, a `sync_sre_prompt()` call replaces the
+   write-if-missing block:
+   - `Missing` → write the built-in and the record.
+   - `Current` → write the record if it is missing or wrong, which adopts
+     an existing identical copy; leave `sre.toml` itself alone.
+   - `Stale` → write the built-in and the record, and log at `info`
+     `upgraded the unmodified seeded prompt at <path>`.
+   - `Modified` or `Unrecorded` → write nothing.
+4. **The warning.** Add a workspace-check rule beside
+   `prompt_diagnostics`. It applies when `cfg.ai.prompt` is `sre`, the
+   file parses, and the state is `Modified` or `Unrecorded`. It raises
+   one `Warning` for the file `sre.toml`'s path, with:
+   - a message saying the copy differs from the built-in prompt, so it
+     does not receive the built-in's updates;
+   - a hint naming `daemoneye prompts diff` and
+     `daemoneye setup --overwrite-all`. Name them as text: 07b adds the
+     diff command.
+
+   A file that does not parse is `prompt_diagnostics`' warning already,
+   so do not add a second one.
+
+## Scope
+
+**Closed file list.** Log a reason in the Update Log before touching any
+other file.
+- New: `src/config/prompt_seed.rs`, with its tests in `mod tests`.
+- `src/config/mod.rs`: `mod prompt_seed;` and its re-export.
+- `src/config/seeds.rs`: the `ensure_dirs` block and `overwrite_sre_prompt`.
+- `src/daemon/workspace_check.rs`: the new rule and its tests.
+- This phase doc, and its row in the milestone README.
+
+**Edit order. Your first file edit is step 1, by turn 10.** Every fact
+you need is below. Do **not** read the CLI, `setup.rs` or `doctor.rs`:
+they are not this phase's.
+1. `prompt_seed.rs` with `SeedState`, `seed_state` returning `Missing`
+   for everything, and the test `seed_state_classifies_each_case`. Run
+   it, and paste its red `test result:` line **as your own tool output
+   printed it**. Then the real classifier.
+2. The sync and the record write, then `seeds.rs`.
+3. The workspace-check rule.
+
+**Facts (verified at 1183fba3).**
+- **Hashing.** `sha2 = "0.11"` is a dependency already:
+  `use sha2::{Digest, Sha256}; let h = Sha256::digest(text.as_bytes());`
+  then `format!("{h:x}")` gives the lowercase hex. (`src/skills/store.rs`
+  hashes the same way.)
+- **Paths.** `crate::config::prompts_dir()` is `etc/prompts/` under the
+  HOME-derived config dir. `SRE_PROMPT_TOML` is `pub(crate)` in
+  `seeds.rs`, and `config/mod.rs` re-exports `seeds::*`.
+- **`ensure_dirs`** (`impl Config` in `seeds.rs`). Today it does:
+  ```
+  let sre_path = pd.join("sre.toml");
+  if !sre_path.exists() { std::fs::write(&sre_path, SRE_PROMPT_TOML)?; }
+  ```
+  Its model tests in `seeds.rs`'s `mod tests` are
+  `ensure_dirs_writes_the_config_schema` and
+  `ensure_dirs_writes_the_daemoneye_kit`.
+- **The workspace check.**
+  - `check_workspace(cfg)` calls each rule in turn with `&mut out`.
+  - The helper `warning(file, KeyPath, message)` builds a `Warning`;
+    `.hint(&str)` adds the hint.
+  - `prompt_diagnostics` reads the prompt as
+    `toml::from_str::<crate::config::PromptDef>`.
+  - In `workspace_check.rs`'s tests, the helpers `config(&str)`, `BASE`,
+    `no_agents()` and `of(&diags, Severity::Warning)` build a config and
+    filter its warnings.
+- **Test setup.** `crate::test_home()` returns `(guard, dir)`; take it
+  once per test. It points the config dir at a temp HOME, so
+  `ensure_dirs` and `prompts_dir()` write there.
+
+**Gotchas.**
+- **Never write the real HOME.** Every test that calls `ensure_dirs` or
+  writes a prompt takes `crate::test_home()` first. A test once
+  overwrote the real `~/.daemoneye/etc/config.toml`.
+- **`Unrecorded` is not `Stale`.** A copy from before this phase has no
+  record. It must never be overwritten, because nothing proves it was
+  unedited.
+- **A red line must come from your own tool output.** Earlier phases
+  pasted red lines that no tool run printed.
+- **The `clippy --fix` hook** deletes imports that only tests use. Put
+  test-only imports inside `mod tests`.
+- **Editing.** Do not use `sed -i`; the executor refuses it. Add no new
+  `#[allow]`.
+
+## Acceptance criteria
+
+1. `cargo test --lib` passes, and this loop prints nothing:
+   `for t in seed_state_classifies_each_case ensure_dirs_records_the_seed ensure_dirs_upgrades_an_unmodified_copy ensure_dirs_keeps_a_modified_copy ensure_dirs_keeps_an_unrecorded_copy ensure_dirs_adopts_an_identical_copy workspace_warns_on_a_modified_prompt workspace_is_quiet_for_an_unmodified_prompt; do grep -rqE "fn $t\\b" src || echo "missing: $t"; done`
+   - `seed_state_classifies_each_case` covers all five states,
+     including a stale record with a modified file (`Modified`).
+   - The upgrade test writes an old text and its matching record, runs
+     `ensure_dirs`, and asserts `sre.toml` equals `SRE_PROMPT_TOML` and
+     the record equals its hash.
+   - The keep tests assert the file is byte-for-byte unchanged.
+   - The adopt test starts with the built-in text and no record, and
+     asserts the record is written.
+   - The workspace tests assert exactly one warning naming `sre.toml`
+     (modified) and none (unmodified).
+2. **Mutation check.** Make the sync treat `Unrecorded` like `Stale`.
+   `ensure_dirs_keeps_an_unrecorded_copy` then fails. Restore it, and
+   paste both `test result:` lines as your tool output printed them.
+3. **Preservation:**
+   - `git diff --stat 1183fba3 -- Cargo.toml Cargo.lock tests/ src/ai/ src/cli/ src/main.rs assets/`
+     prints nothing.
+   - `cargo test --test hygiene --test layering --test doc_truth`
+     passes.
+4. **Evidence:** paste into the Update Log:
+   - the red line from step 1 of the edit order;
+   - the lines from criterion 2;
+   - the green lines for criteria 1 and 3.
+
+## Test plan
+
+- The classifier's table test, in `prompt_seed.rs`.
+- `ensure_dirs` tests on a test HOME, in `prompt_seed.rs` or `seeds.rs`.
+- The workspace-check rule's tests, in `workspace_check.rs`.
+
+## Authorizations
+
+- A new file under `etc/prompts/`, `.sre.toml.seed`.
+- A new module, `src/config/prompt_seed.rs`.
+- No new dependency, no config key, no IPC change, no AI tool change.
+
+## Out of scope
+
+- `prompts diff`, `prompts export`, and `setup --overwrite-all` showing a
+  diff (phase 07b).
+- The prompt's wording (phase 08).
+- Prompts other than `sre.toml`.
+
+## Spec
+
+1. **Break down** — record a short task list in the Update Log.
+2. **Implement** — Required behaviours 1–4, in the edit order above.
+3. **Definition of done** — the four gates pass, and acceptance
+   criteria 1–3 hold.
+4. **Evidence** — criterion 4: paste the outputs into the Update Log,
+   then set Status to `review` here and in the milestone README.
+
+You have up to 1200 turns, so use them efficiently.
+
+## Update Log
