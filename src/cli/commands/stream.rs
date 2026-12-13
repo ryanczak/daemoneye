@@ -157,6 +157,10 @@ pub(super) struct QueryArgs<'a> {
     /// injects the activation text as the turn's user message. `None` for
     /// every other path (`daemoneye ask`, the greeting turn, typed text).
     pub(super) skill: Option<crate::ipc::SkillInvocation>,
+    /// The turn is automatic: the client is submitting a wake the daemon
+    /// sent after a background task finished (M48 10b). `false` for every
+    /// path a human drives.
+    pub(super) auto: bool,
 }
 
 /// Context for the ratatui-path query function.

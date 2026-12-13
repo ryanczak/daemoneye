@@ -36,6 +36,25 @@ fn skill_dispatch(query: &str) -> Option<QueryDispatch> {
     })
 }
 
+/// What the input wait does with a `PresencePush::Wake`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum WakeAction {
+    /// The prompt is empty: end the wait and submit the wake's query as an
+    /// automatic turn.
+    Submit,
+    /// The user is mid-typing: drop the wake and tell them a background
+    /// result arrived — their next turn already has its notice in history.
+    Defer,
+}
+
+fn wake_action(input_is_empty: bool) -> WakeAction {
+    if input_is_empty {
+        WakeAction::Submit
+    } else {
+        WakeAction::Defer
+    }
+}
+
 /// Reset every per-session field of the status bar for a fresh session:
 /// the new id, turn 0, zero tokens and cost, no previous prompt, no last
 /// turn, a session start of now, and zeroed tool/background/shell counters
@@ -287,6 +306,7 @@ async fn run_greeting_turn(
             query: "Hello!".to_string(),
             prompt_override: current_prompt,
             skill: None,
+            auto: false,
         },
         Some(session_id),
         approval,
@@ -381,8 +401,8 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
     redraw_chat(&mut renderer, input_state, approval, &mut sb);
     let user_host = local_user_host();
     loop {
-        let query = if let Some(q) = queued_message.take() {
-            q
+        let (query, is_auto) = if let Some(q) = queued_message.take() {
+            (q, false)
         } else {
             let line_opt = read_input_line_inner_ratatui(RatatuiInputCtx {
                 state: input_state,
@@ -398,91 +418,148 @@ pub(super) async fn run_chat_ratatui(ctx: RatatuiCtx<'_>) -> Result<()> {
             })
             .await?;
             let Some(line) = line_opt else { break };
-            let q = line.trim().to_string();
-            if q.is_empty() {
-                continue;
+            match next_turn_from_submitted(line) {
+                None => continue,
+                Some(turn) => turn,
             }
-            q
         };
-        input_state.push_history(query.clone());
-        let skill = match dispatch_local_or_slash(
-            &query,
-            stdin,
-            sigwinch,
-            &mut renderer,
-            &mut session_id,
-            approval,
-            &mut model,
-            &mut context_window,
-            &mut current_prompt,
-            &mut transcript,
-            &mut sb,
-        )
-        .await
-        {
-            QueryDispatch::Exit => break,
-            QueryDispatch::Handled => {
-                redraw_chat(&mut renderer, input_state, approval, &mut sb);
-                continue;
-            }
-            QueryDispatch::ResetSession => {
-                held_presence = reattach_presence(&session_id, &mut renderer).await;
-                redraw_chat(&mut renderer, input_state, approval, &mut sb);
-                continue;
-            }
-            QueryDispatch::Note(text) => {
-                let _ = renderer.commit(&format!("  {text}\n"));
-                redraw_chat(&mut renderer, input_state, approval, &mut sb);
-                continue;
-            }
-            QueryDispatch::SendToModel => None,
-            QueryDispatch::SendSkill(invocation) => Some(invocation),
-        };
-        echo_user_turn(
-            &query,
-            &user_host,
-            context_window,
-            &mut renderer,
-            &mut transcript,
-            &mut sb,
-        );
-        let mut typeahead = Typeahead::default();
-        let result = ask_with_session_ratatui(
-            QueryArgs {
-                query,
-                prompt_override: current_prompt.as_deref(),
-                skill,
-            },
-            Some(&session_id),
-            approval,
-            RatatuiQueryCtx {
-                chat_width: Some(chat_width),
-                renderer: &mut renderer,
+        if !is_auto {
+            input_state.push_history(query.clone());
+        }
+        let skill = if is_auto {
+            None
+        } else {
+            match dispatch_local_or_slash(
+                &query,
                 stdin,
-                transcript: &mut transcript,
-                typeahead: &mut typeahead,
-                status: &emit_status,
-                sb: &mut sb,
-            },
+                sigwinch,
+                &mut renderer,
+                &mut session_id,
+                approval,
+                &mut model,
+                &mut context_window,
+                &mut current_prompt,
+                &mut transcript,
+                &mut sb,
+            )
+            .await
+            {
+                QueryDispatch::Exit => break,
+                QueryDispatch::Handled => {
+                    redraw_chat(&mut renderer, input_state, approval, &mut sb);
+                    continue;
+                }
+                QueryDispatch::ResetSession => {
+                    held_presence = reattach_presence(&session_id, &mut renderer).await;
+                    redraw_chat(&mut renderer, input_state, approval, &mut sb);
+                    continue;
+                }
+                QueryDispatch::Note(text) => {
+                    let _ = renderer.commit(&format!("  {text}\n"));
+                    redraw_chat(&mut renderer, input_state, approval, &mut sb);
+                    continue;
+                }
+                QueryDispatch::SendToModel => None,
+                QueryDispatch::SendSkill(invocation) => Some(invocation),
+            }
+        };
+        run_chat_turn(
+            &query,
+            is_auto,
+            &user_host,
+            &session_id,
+            current_prompt.as_deref(),
+            skill,
+            chat_width,
+            &mut renderer,
+            stdin,
+            approval,
+            &emit_status,
+            context_window,
+            &mut transcript,
+            &mut sb,
+            input_state,
+            &mut queued_message,
         )
         .await;
-        let reached_daemon = match result {
-            Ok(()) => true,
-            Err(e) => {
-                eprintln!("\x1b[31m✗\x1b[0m {}", e);
-                false
-            }
-        };
-
-        settle_typeahead(&typeahead, &mut queued_message, input_state);
-        sb.end_turn(std::time::Instant::now(), reached_daemon);
-        redraw_chat(&mut renderer, input_state, approval, &mut sb);
     }
 
     renderer.restore();
     println!("\n\x1b[2mGoodbye.\x1b[0m");
     println!("{}", super::resume_hint(&session_id));
     Ok(())
+}
+
+/// A submitted line becomes a turn: typed text is trimmed and an empty trim
+/// is no turn at all; a wake's query runs as-is.
+fn next_turn_from_submitted(line: SubmittedLine) -> Option<(String, bool)> {
+    match line {
+        SubmittedLine::Typed(typed) => {
+            let q = typed.trim().to_string();
+            if q.is_empty() { None } else { Some((q, false)) }
+        }
+        SubmittedLine::Auto(q) => Some((q, true)),
+    }
+}
+
+/// Echo the turn (auto or typed), run it through the daemon, then settle
+/// typeahead and the status bar.
+#[allow(clippy::too_many_arguments)]
+async fn run_chat_turn(
+    query: &str,
+    is_auto: bool,
+    user_host: &str,
+    session_id: &str,
+    prompt_override: Option<&str>,
+    skill: Option<crate::ipc::SkillInvocation>,
+    chat_width: usize,
+    renderer: &mut RatatuiRendererStdout,
+    stdin: &AsyncStdin,
+    approval: &mut SessionApproval,
+    emit_status: &crate::cli::program_status_emit::Emitter,
+    context_window: u32,
+    transcript: &mut crate::cli::transcript::Transcript,
+    sb: &mut crate::cli::status_bar::StatusModel,
+    input_state: &mut InputState,
+    queued_message: &mut Option<String>,
+) {
+    if is_auto {
+        let _ = renderer.commit(&format!("\n⚙ auto-turn — {query}\n"));
+    } else {
+        echo_user_turn(query, user_host, context_window, renderer, transcript, sb);
+    }
+    let mut typeahead = Typeahead::default();
+    let result = ask_with_session_ratatui(
+        QueryArgs {
+            query: query.to_string(),
+            prompt_override,
+            skill,
+            auto: is_auto,
+        },
+        Some(session_id),
+        approval,
+        RatatuiQueryCtx {
+            chat_width: Some(chat_width),
+            renderer,
+            stdin,
+            transcript,
+            typeahead: &mut typeahead,
+            status: emit_status,
+            sb,
+        },
+    )
+    .await;
+    let reached_daemon = match result {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("\x1b[31m✗\x1b[0m {}", e);
+            false
+        }
+    };
+
+    settle_typeahead(&typeahead, queued_message, input_state);
+    sb.end_turn(std::time::Instant::now(), reached_daemon);
+    redraw_chat(renderer, input_state, approval, sb);
 }
 
 // Read one line of input using the ratatui renderer for display.
@@ -510,9 +587,13 @@ async fn handle_input_key(
     sb: &mut crate::cli::status_bar::StatusModel,
     last_ctrl_c: &mut Option<std::time::Instant>,
     transcript: &crate::cli::transcript::Transcript,
-) -> Option<Option<String>> {
+) -> Option<Option<SubmittedLine>> {
     match key {
-        Key::Enter => return Some(Some(state.current_line().as_str())),
+        Key::Enter => {
+            return Some(Some(SubmittedLine::Typed(
+                state.current_line().as_str().to_string(),
+            )));
+        }
         Key::CtrlJ => state.current_line_mut().insert_newline(),
         Key::CtrlD => {
             if state.current_line().as_str().is_empty() {
@@ -584,7 +665,17 @@ async fn handle_input_key(
     None
 }
 
-async fn read_input_line_inner_ratatui(ctx: RatatuiInputCtx<'_>) -> anyhow::Result<Option<String>> {
+/// What the input wait ends with: a line the user typed, or an automatic
+/// turn a wake submitted (M48 10b).
+#[derive(Debug, PartialEq, Eq)]
+enum SubmittedLine {
+    Typed(String),
+    Auto(String),
+}
+
+async fn read_input_line_inner_ratatui(
+    ctx: RatatuiInputCtx<'_>,
+) -> anyhow::Result<Option<SubmittedLine>> {
     let RatatuiInputCtx {
         state,
         stdin,
@@ -613,6 +704,15 @@ async fn read_input_line_inner_ratatui(ctx: RatatuiInputCtx<'_>) -> anyhow::Resu
                         ghosts,
                         shells,
                     } => sb.set_session_counters(background, ghosts, shells),
+                    super::chat_presence::PresencePush::Wake(query) => {
+                        let empty = state.current_line().as_str().is_empty();
+                        match wake_action(empty) {
+                            WakeAction::Submit => return Ok(Some(SubmittedLine::Auto(query))),
+                            WakeAction::Defer => {
+                                let _ = renderer.commit("\n⚙ a background result arrived — your next message will see it\n");
+                            }
+                        }
+                    }
                 }
                 redraw_chat(renderer, state, approval, sb);
             }
@@ -674,10 +774,32 @@ fn settle_typeahead(typeahead: &Typeahead, queued: &mut Option<String>, input: &
 
 #[cfg(test)]
 mod tests {
-    use super::{QueryDispatch, resumed_turn, settle_typeahead, skill_dispatch};
+    use super::{
+        QueryDispatch, WakeAction, resumed_turn, settle_typeahead, skill_dispatch, wake_action,
+    };
     use crate::cli::commands::stream::Typeahead;
     use crate::cli::input::{InputState, Key};
     use crate::ipc::{LimitsSummary, Response};
+
+    /// The user is mid-typing: the wake is deferred, not submitted.
+    #[test]
+    fn wake_while_typing_is_deferred() {
+        assert_eq!(
+            wake_action(false),
+            WakeAction::Defer,
+            "a non-empty input line defers the wake"
+        );
+    }
+
+    /// The prompt is empty: the wake becomes the automatic turn.
+    #[test]
+    fn wake_on_an_empty_prompt_submits() {
+        assert_eq!(
+            wake_action(true),
+            WakeAction::Submit,
+            "an empty input line submits the wake as an auto turn"
+        );
+    }
 
     /// `/skill` is decided before the slash dispatcher as a model turn, so
     /// it gets the echo, the status-bar turn and the typeahead of typed text.

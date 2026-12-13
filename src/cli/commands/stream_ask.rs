@@ -586,25 +586,32 @@ fn deadline_error(response_started: bool) -> anyhow::Error {
     anyhow::anyhow!("Connection error: {}", msg)
 }
 
+/// The `Request::Ask` a chat turn opens with, built from the turn's
+/// arguments. Pure, so the auto flag's wiring is testable without a socket.
+fn initial_ask_request(
+    qa: &QueryArgs<'_>,
+    session_id: Option<&str>,
+    chat_width: Option<usize>,
+) -> Request {
+    Request::Ask {
+        query: qa.query.clone(),
+        session_id: session_id.map(|s| s.to_string()),
+        prompt: qa.prompt_override.map(|s| s.to_string()),
+        chat_width,
+        skill: qa.skill.clone(),
+        protocol: crate::ipc::PROTOCOL_VERSION,
+        auto: qa.auto,
+    }
+}
+
 async fn send_initial_ask_request(
     tx: &mut OwnedWriteHalf,
     qa: QueryArgs<'_>,
     session_id: Option<&str>,
     chat_width: Option<usize>,
 ) -> Result<()> {
-    send_request(
-        tx,
-        Request::Ask {
-            query: qa.query,
-            session_id: session_id.map(|s| s.to_string()),
-            prompt: qa.prompt_override.map(|s| s.to_string()),
-            chat_width,
-            skill: qa.skill,
-            protocol: crate::ipc::PROTOCOL_VERSION,
-            auto: false,
-        },
-    )
-    .await
+    let request = initial_ask_request(&qa, session_id, chat_width);
+    send_request(tx, request).await
 }
 
 /// Stream the AI response through the ratatui renderer.
@@ -738,4 +745,43 @@ pub(in super::super) async fn ask_with_session_ratatui(
 
     interrupt_state.reset();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An auto turn's request carries `auto: true` on the wire (M48 10b).
+    #[test]
+    fn auto_turn_request_carries_the_auto_flag() {
+        let qa = QueryArgs {
+            query: "[Auto-turn] watch: disk ok".to_string(),
+            prompt_override: None,
+            skill: None,
+            auto: true,
+        };
+        let request = initial_ask_request(&qa, Some("sess-1"), Some(80));
+        let Request::Ask { query, auto, .. } = request else {
+            panic!("an Ask request");
+        };
+        assert!(auto, "the auto flag reaches Request::Ask");
+        assert_eq!(query, "[Auto-turn] watch: disk ok");
+    }
+
+    /// A typed turn's request is not auto (M48 10b): every path a human
+    /// drives keeps `auto: false`.
+    #[test]
+    fn typed_turn_request_is_not_auto() {
+        let qa = QueryArgs {
+            query: "check the disk".to_string(),
+            prompt_override: None,
+            skill: None,
+            auto: false,
+        };
+        let request = initial_ask_request(&qa, Some("sess-1"), Some(80));
+        let Request::Ask { auto, .. } = request else {
+            panic!("an Ask request");
+        };
+        assert!(!auto, "a typed turn keeps auto: false");
+    }
 }

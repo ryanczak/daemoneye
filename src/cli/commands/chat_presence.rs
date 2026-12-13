@@ -27,6 +27,9 @@ pub(crate) enum PresencePush {
         ghosts: u32,
         shells: u32,
     },
+    /// A background task this chat started finished (M48 10b): the wake's
+    /// `query` is the automatic turn to submit at an empty prompt.
+    Wake(String),
 }
 
 /// The channel the parked task forwards [`PresencePush`]es onto.
@@ -176,6 +179,9 @@ impl HeldPresence {
                                 ghosts,
                                 shells,
                             });
+                        }
+                        Ok(Response::Wake { query }) => {
+                            let _ = push_tx.send(PresencePush::Wake(query));
                         }
                         _ => {}
                     }
@@ -617,6 +623,31 @@ mod tests {
                 shells: 3
             },
             "a SessionCounters frame forwards as Counters"
+        );
+        assert!(
+            parked.holds_presence(),
+            "the guard is still live after the frame"
+        );
+    }
+
+    /// A `Wake` frame the fake daemon pushes arrives on the channel as
+    /// `PresencePush::Wake` (M48 10b) — the arm the chat loop's input wait
+    /// consumes.
+    #[tokio::test]
+    async fn presence_reader_forwards_wake_frames() {
+        let mut parked = park_with_daemon_held(vec![
+            "{\"Wake\":{\"query\":\"[Auto-turn] watch: disk ok\"}}\n".to_string(),
+        ])
+        .await;
+        let pushes = parked.pushes();
+        let push = tokio::time::timeout(std::time::Duration::from_secs(5), pushes.recv())
+            .await
+            .expect("the wake frame within 5 s")
+            .expect("a push");
+        assert_eq!(
+            push,
+            PresencePush::Wake("[Auto-turn] watch: disk ok".to_string()),
+            "a Wake frame forwards as Wake with its query"
         );
         assert!(
             parked.holds_presence(),

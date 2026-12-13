@@ -1,7 +1,7 @@
 # Phase 10b — auto-turn-client: an idle chat submits the woken turn
 
 **Milestone:** M48 — Issue backlog
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-13
 **Depends on:** phase 10a (done)
 **Estimated diff:** about +220 / −30 lines (about half tests)
@@ -174,3 +174,96 @@ other file.
 You have up to 1200 turns, so use them efficiently.
 
 ## Update Log
+
+### Update — 2026-12-13 17:35 (started)
+
+Status flipped to `in-progress` here and in the milestone README.
+
+Task breakdown:
+1. Break down — this entry.
+2. Implement, in the spec's edit order:
+   a. `wake_action` pure decision in `chat_loop.rs`, with the deferred test
+      written first against a stub that always returns `Submit` (red line
+      captured), then the real implementation and the submit test.
+   b. `PresencePush::Wake` + reader arm in `chat_presence.rs`, with a reader
+      test through `park_with_daemon_held`.
+   c. `QueryArgs.auto` in `stream.rs`; extract request building in
+      `send_initial_ask_request` into a pure function returning the
+      `Request`; `ask.rs` literal gets `auto: false`.
+   d. Input wait's `Wake` arm (return type enum `Typed`/`Auto`) and the main
+      loop's auto turn in `chat_loop.rs`.
+3. Definition of done — fmt/build/clippy/test, mutation check, preservation diff.
+4. Evidence — paste red line, mutation lines, green lines into the Update Log.
+
+### Update — 2026-12-13 18:05 (evidence, acceptance criteria 1–4)
+
+**Criterion 4 — the red line from step 1 of the edit order** (stub
+`wake_action(_input_is_empty) -> Submit`, `wake_while_typing_is_deferred`
+written first):
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4344 filtered out; finished in 0.00s
+thread 'cli::commands::chat::chat_loop::tests::wake_while_typing_is_deferred' panicked at src/cli/commands/chat_loop.rs:702:9:
+assertion `left == right` failed: a non-empty input line defers the wake
+  left: Submit
+ right: Defer
+```
+
+**Criterion 2 — mutation check.** The decision made to return `Submit`
+whatever the input holds (`if true { Submit } else { Defer }`):
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4347 filtered out; finished in 0.00s
+thread 'cli::commands::chat::chat_loop::tests::wake_while_typing_is_deferred' panicked at src/cli/commands/chat_loop.rs:787:9:
+assertion `left == right` failed: a non-empty input line defers the wake
+  left: Submit
+ right: Defer
+```
+
+Decision restored; the phase's tests are green again:
+
+```
+running 6 tests
+test cli::commands::chat::chat_loop::tests::wake_on_an_empty_prompt_submits ... ok
+test cli::commands::chat::chat_loop::tests::wake_while_typing_is_deferred ... ok
+test cli::commands::stream::ask::tests::auto_turn_request_carries_the_auto_flag ... ok
+test cli::commands::stream::ask::tests::typed_turn_request_is_not_auto ... ok
+test ipc::tests::wake_frame_round_trips ... ok
+test cli::commands::chat_presence::tests::presence_reader_forwards_wake_frames ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 4342 filtered out; finished in 0.00s
+```
+
+**Criterion 1 — the missing-test loop prints nothing, and `cargo test --lib`:**
+
+```
+$ for t in wake_on_an_empty_prompt_submits wake_while_typing_is_deferred presence_reader_forwards_wake_frames auto_turn_request_carries_the_auto_flag typed_turn_request_is_not_auto; do grep -rqE "fn $t\b" src || echo "missing: $t"; done
+(no output)
+test result: ok. 4338 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 167.08s
+```
+
+**Criterion 3 — preservation.** The diff against 88d5de9c over the closed
+files prints nothing, and the three hygiene suites pass:
+
+```
+$ git diff --stat 88d5de9c -- Cargo.toml Cargo.lock tests/ src/daemon/ src/config/ src/ipc.rs src/ipc_types.rs assets/
+(no output)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s   (layering)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.20s   (hygiene)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.16s   (doc_truth)
+```
+
+**Gates.** `cargo fmt --all` clean; `cargo build` zero warnings;
+`cargo clippy --all-targets --all-features -- -D warnings` clean;
+`cargo test` 15/15 suites ok, 4493 passed, 0 failed.
+
+Notes:
+- Files touched, all on the closed list: `chat_loop.rs` (the pure decision,
+  the input wait's return-type enum `SubmittedLine`, the wake arm, the auto
+  turn in the main loop — the turn tail extracted into `run_chat_turn` to
+  keep `run_chat_ratatui` under the hygiene function cap), `chat_presence.rs`
+  (`PresencePush::Wake` + reader arm + test), `stream.rs` (`QueryArgs.auto`),
+  `stream_ask.rs` (`initial_ask_request` pure builder + two tests),
+  `ask.rs` (`auto: false`). This phase doc and the milestone README row.
+- The deferred line is emitted through `renderer.commit` as
+  `⚙ a background result arrived — your next message will see it`.
+- The live auto-turn chain is phase 12's check on pinky, per the test plan.

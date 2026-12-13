@@ -45,6 +45,7 @@ pub async fn run_ask(query: String, raw: bool) -> Result<()> {
             query: query.clone(),
             prompt_override: None,
             skill: None,
+            auto: false,
         },
         None,
         &mut approval,
