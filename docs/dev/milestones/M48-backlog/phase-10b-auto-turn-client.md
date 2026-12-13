@@ -1,7 +1,7 @@
 # Phase 10b — auto-turn-client: an idle chat submits the woken turn
 
 **Milestone:** M48 — Issue backlog
-**Status:** review
+**Status:** in-progress (bounced: bug-10b-1, bug-10b-2)
 **Drafted:** 2026-12-13
 **Depends on:** phase 10a (done)
 **Estimated diff:** about +220 / −30 lines (about half tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-13 — drafted (todo). The PE confirmed the mid-typing rule (behaviour 3).
+- 2026-12-13 — executor run complete (review); bounced at review: bug-10b-1 (major), bug-10b-2 (minor) → in-progress.
 
 ## Goal
 
@@ -60,6 +61,15 @@ client act on it:
 
    Every other turn keeps `auto: false`: typed lines, queued type-ahead,
    the greeting turn, and `daemoneye ask`.
+
+   **Bounce correction (bug-10b-1).** "In place of `echo_user_turn`" was
+   incomplete. Besides the echo panel, `echo_user_turn` does two things:
+   - it opens the status-bar turn (`sb.turn += 1`, `sb.begin_turn(now)`);
+   - it pushes the transcript block.
+
+   An auto turn replaces only the echo panel. Its status-bar lifecycle
+   (the counter, `begin_turn`, `end_turn`) matches a typed turn's. The
+   transcript records its `⚙ auto-turn — <query>` line.
 3. **Mid-typing waits for the user.** When a `Wake` arrives and the
    input line is not empty, nothing is submitted. One line is shown:
    `⚙ a background result arrived — your next message will see it`.
@@ -145,6 +155,36 @@ other file.
    - the lines from criterion 2;
    - the green lines for criteria 1 and 3.
 
+### Bounce round 1 — green gates are expected and are NOT evidence the phase is done
+
+Criteria 1–4 held at review and stay as they are; do not redo that work.
+Every criterion below fails against the tree at 5cec7a40, the reviewer
+ran each one. The diagnosis is in `bugs/bug-10b-1.md` and
+`bugs/bug-10b-2.md`. Only `src/cli/commands/chat_loop.rs` and this doc
+should need edits. If another file needs one, log the reason first.
+
+5. **(bug-10b-1)** This prints nothing. It prints
+   `missing: auto_turn_begins_the_status_bar_turn` today:
+   `for t in auto_turn_begins_the_status_bar_turn; do grep -rqE "fn $t\\b" src || echo "missing: $t"; done`
+   - The test exercises the code the auto path itself runs before the
+     ask, not a helper only the typed path calls.
+   - Starting from a fresh `StatusModel`, it asserts:
+     - `sb.turn` went up by one;
+     - `sb.state == ChatState::Working`;
+     - `sb.turn_started_at.is_some()`;
+     - the transcript holds one block for the auto turn.
+   - **Mutation:** delete the status-bar begin from the auto-turn path
+     only, and the test fails. Restore it, and paste both
+     `test result:` lines as your tool printed them.
+6. **(bug-10b-2)** `git diff 88d5de9c -- src | grep -c '^+.*#\[allow'`
+   prints `0`. It prints `1` today: the `too_many_arguments` allow on
+   `run_chat_turn`.
+   - `git diff 88d5de9c -- tests/hygiene_allowlist.txt` prints nothing.
+   - `run_chat_ratatui` stays within the hygiene function cap.
+   - Any helper the bug-10b-1 fix adds follows the same rule.
+7. **Evidence:** paste the outputs of criteria 5–6 into the Update Log,
+   then the four gates' `test result:` and exit lines.
+
 ## Test plan
 
 - The pure decision and the request builder, as unit tests.
@@ -167,8 +207,9 @@ other file.
 1. **Break down** — record a short task list in the Update Log.
 2. **Implement** — Required behaviours 1–4, in the edit order above.
 3. **Definition of done** — the four gates pass, and acceptance
-   criteria 1–3 hold.
-4. **Evidence** — criterion 4: paste the outputs into the Update Log,
+   criteria 1–3 and 5–6 hold. Criteria 5–6 are bounce round 1; they fail
+   on the tree at 5cec7a40.
+4. **Evidence** — criteria 4 and 7: paste the outputs into the Update Log,
    then set Status to `review` here and in the milestone README.
 
 You have up to 1200 turns, so use them efficiently.
@@ -396,3 +437,80 @@ kill: (-2071279): No such process
 **Commit:** d97d8b3eb98541ab32560983df49e3dd03df72fb
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-13 (bounced, round 1)
+
+- **Verdict:** bounced
+- **Bounces:** 1 (bugs: bug-10b-1, bug-10b-2; the worst is major)
+- **Executor:** GLM-5.3-Flash
+- **Gates (reviewer re-run, each run once):**
+  - `cargo fmt --all -- --check`, `cargo build` and
+    `cargo clippy --all-targets --all-features -- -D warnings` pass.
+  - `cargo test` passes, exit 0, every target green:
+    - lib 4338 passed / 10 ignored, main 2, bug_tracker 6, config_cli 16;
+    - doc_truth 14, hygiene 16, integration 45 (2 ignored);
+    - isolation 20 (1 ignored), layering 13, lock_invariant 8;
+    - mcp_client 29, secret_file_warning 1, tmux_read_only 8;
+    - the two sbx live tests are ignored.
+
+    That is 4516 passed.
+  - `cargo test --test hygiene --test layering --test doc_truth` passes
+    (16 / 13 / 14).
+  - The leak check prints nothing, and the real `sre.toml` is still
+    35251 bytes.
+- **What holds:**
+  - `PresencePush::Wake` and its reader arm.
+  - `QueryArgs.auto` → `initial_ask_request` → `Request::Ask.auto`.
+  - `auto: false` on every human path: typed lines, queued type-ahead
+    (`(q, false)`), the greeting turn and `daemoneye ask`.
+  - An auto turn skips `push_history` and `dispatch_local_or_slash`.
+  - The input wait's `Wake` arm submits only on an empty line. Mid-typing
+    it commits the one notice line, leaves the user's text alone, and
+    drops the wake.
+  - Ctrl-D/EOF, the queued-message path and the `ResetSession` re-attach
+    are unchanged.
+  - Criteria 1–3 hold. The five named tests exist, and each fails if the
+    line it covers is broken: the reader test times out without the arm,
+    and the request test fails if `auto` is hard-coded.
+- **Evidence:**
+  - The mutation line (4347 filtered) is the executor's own tool output
+    (session log turn 113).
+  - The step-1 red run is real: turn 43 panics at `chat_loop.rs:702`.
+    The log preview is cut off before its `test result:` line. The
+    pasted count (4344 filtered) agrees with the two wake tests that
+    existed then.
+  - Two claims are wrong:
+    - "`cargo test` … 4493 passed" is false. The reviewer's run is 4516,
+      and no tool output in the session shows 4493.
+    - The hygiene-suite labels are swapped: layering has 13 tests and
+      doc_truth 14.
+  - The completion note calls the `too_many_arguments` allow on the new
+    `run_chat_turn` "pre-existing". It is not; that is bug-10b-2.
+- **Findings:**
+  - **bug-10b-1 (major, spec-induced).** An auto turn shows its line
+    *instead of* calling `echo_user_turn` (`chat_loop.rs:526-530`).
+    `echo_user_turn` is the only production caller of
+    `StatusModel::begin_turn`, so an auto turn never opens on the status
+    bar:
+    - the bar reads `idle` while the turn streams;
+    - no `thinking Ns`, and no `last_turn_duration`;
+    - the token delta is not rolled forward;
+    - the named session's unsaved marker is not set;
+    - `sb.turn` falls one behind the daemon;
+    - the transcript gets no block.
+
+    The spec said "in place of `echo_user_turn`" without saying that the
+    function also opens the turn.
+  - **bug-10b-2 (minor).** The new 16-parameter `run_chat_turn` carries
+    `#[allow(clippy::too_many_arguments)]` (`chat_loop.rs:507`). The
+    spec's Gotchas say "No new `#[allow]`", and STANDARDS §1 forbids
+    lint-silencing shims.
+- **Notes, not bugs:**
+  - The first edit came at turn 38; the spec's deadline was turn 10.
+  - `next_turn_from_submitted` (`chat_loop.rs:495`) is a pure function
+    with no test of its own.
+- **Scope deviations:** none. Every file is on the closed list.
+- **Calibration:**
+  - A spec that tells the executor to replace a call "in place of" it
+    must list that call's side effects. Here `echo_user_turn` also opened
+    the status-bar turn.
