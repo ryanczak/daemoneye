@@ -1,7 +1,7 @@
 # Phase 10a — auto-turn-daemon: wake the chat that started a background task
 
 **Milestone:** M48 — Issue backlog
-**Status:** review
+**Status:** in-progress (bounced: bug-10a-1, bug-10a-2, bug-10a-3)
 **Drafted:** 2026-12-13
 **Depends on:** phase 09 (done)
 **Estimated diff:** about +420 / −40 lines (more than half tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-13 — drafted (todo).
+- 2026-12-13 — executor run complete (review); bounced at review: bug-10a-1 (major), bug-10a-2 (major), bug-10a-3 (minor) → in-progress.
 
 ## Goal
 
@@ -89,6 +90,14 @@ it, and a client that does not know the frame ignores it.
 
    Put the decision in one pure function that the handler calls, so it
    can be tested without a daemon.
+
+   **Bounce correction (bug-10a-2).** "In the same `with_sessions` that
+   bumps `turn_count`" was wrong: that bump comes after
+   `apply_turn_compaction_ladder`, which can append an epoch, clear
+   `active_skills` and make a model call (`maybe_rollup`). The refusal
+   must come before `apply_turn_compaction_ladder`. The rule that holds
+   is "no model call and no session change on a refusal". The
+   `turn_count` bump itself does not move.
 4. **The wake sink.** Register an inline sink named `wake`, after
    `history`, filtered to `Source::Background`. For a notice with
    `session: Some(id)` that the history sink routed, it reads that
@@ -185,7 +194,8 @@ other file.
    paste both `test result:` lines as your tool output printed them.
 3. **Preservation:**
    - `git diff --stat 363f32cb -- Cargo.toml Cargo.lock tests/ src/shell/ src/daemon/executor/ assets/prompts/`
-     prints nothing.
+     prints only `tests/integration.rs | 1 +` (the compiler-named
+     `Request::Ask` literal's `auto: false`; accepted at review).
    - `cargo test --test hygiene --test layering --test doc_truth`
      passes.
    - `cargo test --lib config_reference_is_generated` passes.
@@ -193,6 +203,49 @@ other file.
    - the red line from step 1 of the edit order;
    - the lines from criterion 2;
    - the green lines for criteria 1 and 3.
+
+### Bounce round 1 — green gates are expected and are NOT evidence the phase is done
+
+Criteria 1–4 held at review and stay as they are; do not redo that work.
+Every criterion below fails against the tree at d2132437, the reviewer
+ran each one. The diagnosis is in `bugs/bug-10a-1.md`,
+`bugs/bug-10a-2.md` and `bugs/bug-10a-3.md`. Only `src/daemon/auto_turn.rs`,
+`src/daemon/notice_sinks.rs`, `src/daemon/server/ask.rs` and this doc
+should need edits. If another file needs one, log the reason first.
+
+5. **(bug-10a-1)** This prints nothing. It prints two `missing:` lines today:
+   `for t in a_session_at_the_cap_gets_one_pause_notice_through_the_sink count_ask_turn_counts_auto_turns_and_resets_on_a_typed_turn; do grep -rqE "fn $t\\b" src || echo "missing: $t"; done`
+   - The pause test runs through `register_default_sinks`. The stored
+     session starts with `auto_turns` at the cap and has a presence
+     sender registered. Two background notices then produce exactly one
+     `SystemMsg` frame and no `Wake`, and the stored `auto_paused` is
+     true afterwards.
+   - The counter test runs against a real `SessionStore` entry:
+     - auto turns raise the stored `auto_turns`;
+     - a typed turn resets `auto_turns` and `auto_paused`;
+     - an auto turn at the cap is refused with the stored state
+       unchanged.
+   - **Mutations:** delete `interactive.auto_paused = true;` from
+     `deliver_wake`, and the pause test fails. Delete the `auto_turns`
+     write-back from `count_ask_turn`, and the counter test fails.
+     Restore each one, and paste all four `test result:` lines as your
+     tool printed them.
+6. **(bug-10a-2)** This prints `decision first`. It prints
+   `compaction first` today:
+   `awk '/async fn handle_ask/{f=1} f && /ask_turn_counters\(|count_ask_turn\(|decide_turn\(/{print "decision first"; exit} f && /apply_turn_compaction_ladder\(/{print "compaction first"; exit}' src/daemon/server/ask.rs`
+   A refused auto turn still sends `Response::Error`, and leaves
+   `turn_count` and the auto-turn counter unchanged.
+7. **(bug-10a-3)** This prints nothing. Today it prints `missing` and
+   then the old test's line:
+   `grep -rqE "fn a_ghost_session_entry_is_not_woken_through_the_sink\b" src || echo missing; grep -rn "fn a_ghost_session_is_not_woken_by_the_sink" src`
+   - The new test inserts a `SessionEntry::new_ghost(..)` entry and
+     registers a presence sender under the ghost's id. It publishes a
+     `Source::Background` notice addressed to that id, and asserts that
+     the ghost's sender receives nothing.
+   - `background_notice_wakes_only_its_session` also asserts that no
+     second frame reaches `a` after the one `Wake`.
+8. **Evidence:** paste the outputs of criteria 5–7 into the Update Log,
+   then the four gates' `test result:` and exit lines.
 
 ## Test plan
 
@@ -218,8 +271,9 @@ other file.
 1. **Break down** — record a short task list in the Update Log.
 2. **Implement** — Required behaviours 1–4, in the edit order above.
 3. **Definition of done** — the four gates pass, and acceptance
-   criteria 1–3 hold.
-4. **Evidence** — criterion 4: paste the outputs into the Update Log,
+   criteria 1–3 and 5–7 hold. Criteria 5–7 are bounce round 1; they fail
+   on the tree at d2132437.
+4. **Evidence** — criteria 4 and 8: paste the outputs into the Update Log,
    then set Status to `review` here and in the milestone README.
 
 You have up to 1200 turns, so use them efficiently.
@@ -484,3 +538,49 @@ kill: (-1911171): No such process
 **Commit:** 0676c413b5f12ca35d58471f9a468cc08ac33d90
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-13 (bounced, round 1)
+
+- **Verdict:** bounced
+- **Bounces:** 1 (bugs: bug-10a-1, bug-10a-2, bug-10a-3 — max major)
+- **Executor:** GLM-5.3-Flash
+- **Gates (reviewer re-run):**
+  - `cargo fmt --all -- --check` passes, and so do `cargo build` and
+    `cargo clippy --all-targets --all-features -- -D warnings`.
+  - `cargo test` passes: lib 4331 passed / 10 ignored, integration 45,
+    and every target is green.
+  - hygiene 16, layering 13 and doc_truth 14 pass, and so does
+    `config_reference_is_generated`.
+  - The leak check is clean, and the real `sre.toml` is still 35251
+    bytes.
+- **Evidence:** the pasted red, mutation and `cargo test --lib` lines
+  match the executor's own tool output in the session log. Its prose
+  labels the three gate counts out of order (doc_truth has 14, hygiene
+  16, layering 13), but the numbers are real.
+- **Findings:**
+  - **bug-10a-1 (major).** No test fails when either of these lines is
+    deleted: the counter write-back in `count_ask_turn`
+    (`auto_turn.rs:141`) and the pause flag in `deliver_wake`
+    (`auto_turn.rs:184`). The reviewer deleted both together, and 283
+    tests in the touched modules still passed.
+  - **bug-10a-2 (major).** The auto-turn refusal comes after the session
+    upsert and `apply_turn_compaction_ladder`. At the emergency
+    threshold, that ladder appends an epoch, can make a model call
+    (`maybe_rollup`) and clears `active_skills`. This was
+    spec-induced: the spec placed the counter at the `turn_count` bump.
+  - **bug-10a-3 (minor).** `a_ghost_session_is_not_woken_by_the_sink`
+    uses an unknown id and asserts on a receiver the code never writes
+    to. "Exactly one `Wake`" is never asserted.
+- **Scope deviations:** the executor logged two files outside the closed
+  list, `ask_helpers.rs` (an `AskRequest` literal) and
+  `tests/integration.rs` (a `Request::Ask` literal). Both are
+  `auto: false` and nothing else, and both fall within "the literals the
+  compiler names", so both are accepted. Criterion 3's preservation diff
+  was updated to match.
+- **Calibration:** two architect lessons.
+  - A spec that pins where a check goes must check that placement
+    against the check's own "no side effect" rule. Here the `turn_count`
+    bump site comes after compaction.
+  - "Pure decision + test" leaves untested the glue that writes the
+    decision back. The spec should name a store-level test for each
+    write-back.
