@@ -1,0 +1,1 @@
+info: "shell" now ships as a kit; resolving docker.io/sbx/shell:latest

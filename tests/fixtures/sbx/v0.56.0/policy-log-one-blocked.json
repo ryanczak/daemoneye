@@ -1,0 +1,25 @@
+{
+  "allowed": [],
+  "blocked": [
+    {
+      "sandbox_id": "m49-probe-a",
+      "host": "example.org:443",
+      "proxy_type": "forward",
+      "rule": "no applicable policies for op(action=net:connect:tcp, resource=net:domain:example.org:443)",
+      "reason": "No matching allow rule (default deny)",
+      "count": 1,
+      "first_seen": "2026-12-13T14:02:59.011470121-08:00",
+      "last_seen": "2026-12-13T14:02:59.011470121-08:00"
+    },
+    {
+      "sandbox_id": "m49-probe-a",
+      "host": "example.com:443",
+      "proxy_type": "forward",
+      "rule": "denied: rule \"local:f9bf6118-d966-4258-adce-29683c1d203c\" matched op(action=net:connect:tcp, resource=net:domain:example.com:443)",
+      "reason": "Denied by local rule",
+      "count": 1,
+      "first_seen": "2026-12-13T14:02:58.877698158-08:00",
+      "last_seen": "2026-12-13T14:02:58.877698158-08:00"
+    }
+  ]
+}

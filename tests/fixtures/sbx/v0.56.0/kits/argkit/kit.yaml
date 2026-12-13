@@ -1,0 +1,14 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+args:
+  scripts_dir:
+    default: /de/scripts
+    pattern: '^/[A-Za-z0-9_/.-]+$'
+    description: Where DaemonEye stages scripts
+capabilities:
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - command: [sh, -c, "mkdir -p ${{ kit.args.scripts_dir }} && chown agent:agent ${{ kit.args.scripts_dir }}"]
+          user: "0"
