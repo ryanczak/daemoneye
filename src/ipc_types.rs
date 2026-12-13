@@ -441,6 +441,7 @@ impl Response {
             Response::SessionInfo { .. } => "SessionInfo",
             Response::Token(_) => "Token",
             Response::SystemMsg(_) => "SystemMsg",
+            Response::Wake { .. } => "Wake",
             Response::ToolCallPrompt { .. } => "ToolCallPrompt",
             Response::CredentialPrompt { .. } => "CredentialPrompt",
             Response::ToolResult { .. } => "ToolResult",

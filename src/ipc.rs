@@ -126,6 +126,12 @@ pub enum Request {
         /// client from before protocol versioning.
         #[serde(default)]
         protocol: u32,
+        /// The turn is automatic: the client is submitting a wake the
+        /// daemon sent after a background task finished, not a typed
+        /// message. Defaulted so an older client — which only ever
+        /// sends typed turns — still deserialises as `false`.
+        #[serde(default)]
+        auto: bool,
     },
     /// Approve or deny a tool call.  When `approved` is false and `user_message`
     /// is `Some`, the daemon discards the pending tool chain and injects the
@@ -442,6 +448,15 @@ pub enum Response {
     /// A system-level notification from the daemon (sudo alerts, pane-switch
     /// notices, etc.).  Displayed with a distinct amber prefix.
     SystemMsg(String),
+    /// A wake (M48 phase 10a): a background task this chat started finished,
+    /// and its notice is already in this session's history. `query` is the
+    /// text the client submits as the automatic turn. A client that does
+    /// not know this frame ignores it.
+    Wake {
+        /// The automatic turn's text: it names the notice's title and asks
+        /// the model to continue from the result above.
+        query: String,
+    },
     /// A prompt for the user to approve a tool call.
     ToolCallPrompt {
         id: String,

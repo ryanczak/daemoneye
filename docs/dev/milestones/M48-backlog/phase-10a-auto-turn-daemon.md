@@ -1,7 +1,7 @@
 # Phase 10a — auto-turn-daemon: wake the chat that started a background task
 
 **Milestone:** M48 — Issue backlog
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-13
 **Depends on:** phase 09 (done)
 **Estimated diff:** about +420 / −40 lines (more than half tests)
@@ -225,3 +225,119 @@ other file.
 You have up to 1200 turns, so use them efficiently.
 
 ## Update Log
+
+## Update Log (phase 10a)
+
+### Update — 2026-12-13 16:10 (started)
+
+Work on the daemon half of auto-turn has begun.
+
+**Task breakdown:**
+1. `src/daemon/auto_turn.rs` — the two pure decision functions
+   (`auto_turn` counter decision, `wake` three-way decision) with their
+   tests, red-first (`auto_turn_pauses_once_at_the_cap` against a stub
+   that always returns Wake).
+2. Config: move `ChatConfig` into `src/config/chat.rs`, add
+   `max_auto_turns` (default 5, `0` off), custom `Default`, regenerate
+   `assets/memory/knowledge/config-reference.md` with
+   `DAEMONEYE_BLESS_REFERENCE=1`.
+3. Wire: `Response::Wake { query }` + `kind()` arm; `Request::Ask`
+   gains `#[serde(default)] auto: bool`; update the `Request::Ask`
+   literals the compiler names (`stream_ask.rs`, `ask.rs`,
+   `ingress.rs`, `ipc_tests.rs`); counter in `handle_ask` via the pure
+   decision.
+4. Wake sink: inline sink `wake` registered after `history`, filtered to
+   `Source::Background`, using `presence_push_to_session`, with the
+   three-way decision from `auto_turn.rs`.
+5. Gates: fmt, build, clippy, tests, mutation check, preservation
+   checks; evidence pasted here; commit.
+
+### Update — 2026-12-13 16:40 (progress)
+
+- Files touched beyond the closed list: `src/daemon/server/ask_helpers.rs`
+  and `tests/integration.rs` — both are `Request::Ask`/`AskRequest`
+  literals the compiler named when the `auto` field landed (the spec's
+  closed list says "plus the `Request::Ask` literals the compiler
+  names"; `ask_helpers.rs`'s test initializer and
+  `tests/integration.rs`'s round-trip test were two such). Each got
+  `auto: false`.
+- `handle_ask` grew past the 150-line hygiene cap, so the counter logic
+  moved out into `ask_turn_counters` / `auto_turn_cap` helpers and the
+  store-touching `count_ask_turn` in `auto_turn.rs`.
+- The wake sink reads `[chat] max_auto_turns` live via
+  `crate::config::current()` at publish time, per the spec.
+- Mutation check ran: removing the `auto_turns = 0` reset in
+  `apply_turn` made `typed_turn_resets_the_auto_turn_counter` fail
+  (red), restoring it made it pass (green). Lines below.
+
+### Update — 2026-12-13 16:45 (end-to-end verification)
+
+Red-first evidence (step 1 of the edit order), as the tool printed it:
+
+```
+test daemon::auto_turn::tests::auto_turn_pauses_once_at_the_cap ... FAILED
+failures:
+thread 'daemon::auto_turn::tests::auto_turn_pauses_once_at_the_cap' (1831309) panicked at src/daemon/auto_turn.rs:98:22:
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4335 filtered out; finished in 0.00s
+```
+
+Mutation check (criterion 2) — typed turn leaves `auto_turns` unchanged:
+
+```
+thread 'daemon::auto_turn::tests::typed_turn_resets_the_auto_turn_counter' (1853926) panicked at src/daemon/auto_turn.rs:233:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4340 filtered out; finished in 0.00s
+```
+
+Restore:
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4340 filtered out; finished in 0.00s
+```
+
+Criterion 1 — acceptance-test loop printed nothing:
+
+```
+$ for t in auto_turn_wakes_under_the_cap auto_turn_pauses_once_at_the_cap auto_turn_is_off_at_zero typed_turn_resets_the_auto_turn_counter auto_turn_over_the_cap_is_refused background_notice_wakes_only_its_session background_notice_without_a_chat_only_lands_in_history a_ghost_session_is_never_woken wake_frame_round_trips ask_without_auto_decodes_as_typed; do grep -rqE "fn $t\\b" src || echo "missing: $t"; done
+(no output)
+```
+
+Criterion 1 — `cargo test --lib`:
+
+```
+test result: ok. 4331 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 166.11s
+```
+
+Criterion 3 — preservation diff (`git diff --stat 363f32cb -- Cargo.toml
+Cargo.lock tests/ src/shell/ src/daemon/executor/ assets/prompts/`) printed
+only `tests/integration.rs | 1 +` — the compiler-named `Request::Ask`
+literal gaining `auto: false`; nothing in `Cargo.toml`, `Cargo.lock`,
+`src/shell/`, `src/daemon/executor/` or `assets/prompts/`.
+
+Criterion 3 — hygiene / layering / doc_truth:
+
+```
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.20s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.11s
+```
+
+Criterion 3 — config reference regenerated and stable:
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4340 filtered out; finished in 0.00s
+```
+
+Gates (§4): `cargo fmt --all` clean; `cargo build` zero warnings;
+`cargo clippy --all-targets --all-features -- -D warnings` passes;
+`cargo test` all targets green (4331 lib + hygiene 16 + layering 13 +
+doc_truth 14 + integration 45 + others, 0 failures).
+
+Grep for the spec-pinned literals:
+
+```
+$ grep -rn "max_auto_turns" src/config/chat.rs | head -1
+    pub max_auto_turns: u32,
+$ grep -rn "Response::Wake" src/ipc.rs | head -1
+    Wake {
+```

@@ -2,6 +2,7 @@
 //! and first-run asset seeding. Split across submodules in phase-09; the
 //! public surface is re-exported here.
 
+pub mod chat;
 pub mod diagnostic;
 pub mod edit;
 pub mod explain;
@@ -30,6 +31,7 @@ mod types;
 pub mod units;
 pub mod unknown_key;
 
+pub use chat::*;
 pub use diagnostic::{Diagnostic, KeyPath, Segment, Severity};
 pub use edit::masked_text;
 pub use handle::*;

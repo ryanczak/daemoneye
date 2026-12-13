@@ -139,6 +139,7 @@ async fn run_ask_raw(query: String) -> Result<()> {
             chat_width: None,
             skill: None,
             protocol: PROTOCOL_VERSION,
+            auto: false,
         },
     )
     .await?;

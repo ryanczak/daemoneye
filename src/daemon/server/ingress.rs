@@ -75,6 +75,7 @@ mod tests {
             chat_width: None,
             skill: None,
             protocol: crate::ipc::PROTOCOL_VERSION,
+            auto: false,
         }
     }
 
@@ -131,6 +132,7 @@ mod tests {
             chat_width: None,
             skill: None,
             protocol: 99,
+            auto: false,
         };
         let msg =
             ingress_protocol_error(&ask_bad).expect("an Ask with protocol 99 must be refused");
@@ -197,6 +199,7 @@ mod tests {
             chat_width: None,
             skill: None,
             protocol,
+            auto: false,
         }
     }
 }

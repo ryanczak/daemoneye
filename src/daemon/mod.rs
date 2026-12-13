@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 pub mod auto_name;
+pub mod auto_turn;
 pub mod away_digest;
 pub mod briefing;
 pub mod context;

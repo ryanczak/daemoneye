@@ -41,6 +41,11 @@ pub struct InteractiveSession {
     pub messages_at_detach: usize,
     /// True after the auto-name suggestion has been sent once this session.
     pub auto_name_suggested: bool,
+    /// Consecutive automatic turns since the last typed turn (M48 10a).
+    pub auto_turns: u32,
+    /// True after the cap stopped a wake and the pause notice went out;
+    /// cleared when the user types.
+    pub auto_paused: bool,
 }
 
 /// Mode-specific state for an autonomous Ghost Shell session.

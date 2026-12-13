@@ -74,6 +74,7 @@ fn ipc_ask_round_trip() {
         chat_width: Some(120),
         skill: None,
         protocol: daemoneye::ipc::PROTOCOL_VERSION,
+        auto: false,
     };
 
     let json = serde_json::to_string(&req).expect("serialize Ask");

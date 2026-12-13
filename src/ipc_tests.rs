@@ -105,6 +105,7 @@ fn request_ask_roundtrip() {
         chat_width: Some(54),
         skill: None,
         protocol: crate::ipc::PROTOCOL_VERSION,
+        auto: false,
     };
     match roundtrip_req(&req) {
         Request::Ask {
@@ -132,6 +133,7 @@ fn request_ask_optional_fields_none() {
         chat_width: None,
         skill: None,
         protocol: crate::ipc::PROTOCOL_VERSION,
+        auto: false,
     };
     match roundtrip_req(&req) {
         Request::Ask {
@@ -1904,6 +1906,49 @@ fn restart_prompt_and_response_carry_kind_names() {
 }
 
 #[test]
+fn ask_without_auto_decodes_as_typed() {
+    // An Ask with no `auto` key — an older client, or any typed turn —
+    // decodes as `auto: false`, the typed turn.
+    let parsed: Request = serde_json::from_str(r#"{"Ask":{"query":"hi","session_id":null}}"#)
+        .expect("an Ask without an auto key parses");
+    match parsed {
+        Request::Ask { auto, .. } => assert!(!auto, "missing auto reads as a typed turn"),
+        _ => panic!("wrong variant"),
+    }
+    // And an auto Ask carries `auto: true` through the round trip.
+    let req = Request::Ask {
+        query: "[Auto-turn] test".to_string(),
+        session_id: Some("deadbeef".to_string()),
+        prompt: None,
+        chat_width: None,
+        skill: None,
+        protocol: crate::ipc::PROTOCOL_VERSION,
+        auto: true,
+    };
+    let line = serde_json::to_string(&req).expect("serialize");
+    match serde_json::from_str::<Request>(&line).expect("deserialize") {
+        Request::Ask { auto, .. } => assert!(auto, "auto: true survives the round trip"),
+        _ => panic!("wrong variant"),
+    }
+}
+
+#[test]
+fn wake_frame_round_trips() {
+    let frame = Response::Wake {
+        query: "[Auto-turn] [Background Task Completed] arrived".to_string(),
+    };
+    let line = serde_json::to_string(&frame).expect("serialize");
+    match serde_json::from_str::<Response>(&line).expect("deserialize") {
+        Response::Wake { query } => assert_eq!(
+            query, "[Auto-turn] [Background Task Completed] arrived",
+            "the wake query survives the round trip"
+        ),
+        other => panic!("wrong variant: {other:?}"),
+    }
+    assert_eq!(frame.kind(), "Wake");
+}
+
+#[test]
 fn ask_with_skill_round_trips_and_defaults_to_none() {
     let req = Request::Ask {
         query: "/skill probe hello".to_string(),
@@ -1915,6 +1960,7 @@ fn ask_with_skill_round_trips_and_defaults_to_none() {
             arguments: "hello".to_string(),
         }),
         protocol: crate::ipc::PROTOCOL_VERSION,
+        auto: false,
     };
     let line = serde_json::to_string(&req).expect("serialize");
     match serde_json::from_str::<Request>(&line).expect("deserialize") {

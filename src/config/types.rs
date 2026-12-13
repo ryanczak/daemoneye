@@ -159,28 +159,6 @@ impl GlyphDialect {
     }
 }
 
-/// Chat-surface configuration (`[chat]` in config.toml).
-///
-/// The status bar's glyph dialect. When the locale (`LANG`, `LC_ALL`,
-/// `LC_CTYPE`) is not UTF-8 the bar speaks `ascii` whatever `glyphs` says.
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(Default)]
-pub struct ChatConfig {
-    /// The status bar's glyph dialect: `emoji`, `symbols` or `ascii`. Any
-    /// other value is a load error naming the three. Default: `emoji`. When
-    /// the locale is not UTF-8 the bar speaks ASCII whatever this says.
-    #[serde(default)]
-    pub glyphs: GlyphDialect,
-}
-
-impl ChatConfig {
-    /// The configured dialect.
-    pub fn glyph_set(&self) -> &'static super::glyphs::GlyphSet {
-        super::glyphs::glyph_set_for(self.glyphs)
-    }
-}
-
 /// Daily spend budget (`[budget]` in config.toml).
 ///
 /// The cap is compared against the ledger's *local*-day total

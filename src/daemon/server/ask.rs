@@ -29,6 +29,10 @@ pub(super) struct AskRequest {
     pub prompt_override: Option<String>,
     pub chat_width: Option<usize>,
     pub skill: Option<crate::ipc::SkillInvocation>,
+    /// The turn is automatic: a wake the daemon sent after a background
+    /// task finished, submitted by the client (M48 phase 10a). An older
+    /// client leaves it false, which reads as a typed turn.
+    pub auto: bool,
 }
 
 pub(super) struct AskContext<'a> {
@@ -50,6 +54,37 @@ fn resolve_skill_outcome(req: &AskRequest, sessions: &SessionStore) -> Option<As
     req.skill
         .as_ref()
         .map(|invocation| resolve_ask_skill(invocation, req.session_id.as_deref(), sessions))
+}
+
+/// Read the turn counters for one incoming ask: the bump of the session's
+/// turn count plus the auto-turn decision against `cap`. Returns the new
+/// turn count and whether the cap refused the turn — a refused turn stops
+/// before any model call, with both counters unchanged.
+fn ask_turn_counters(
+    sessions: &SessionStore,
+    session_id: &str,
+    auto: bool,
+    cap: u32,
+) -> (usize, bool) {
+    let decision = crate::daemon::auto_turn::count_ask_turn(sessions, session_id, auto, cap);
+    if decision == crate::daemon::auto_turn::TurnDecision::Refuse {
+        return (0, true);
+    }
+    let bumped = with_sessions(sessions, |store| {
+        if let Some(entry) = store.get_mut(session_id) {
+            entry.history.turn_count += 1;
+            entry.history.turn_count
+        } else {
+            1
+        }
+    });
+    (bumped, false)
+}
+
+/// The cap the counter decision applies, read at run time so a live
+/// `[chat] max_auto_turns` change lands on the next turn.
+fn auto_turn_cap() -> u32 {
+    crate::config::current().chat.max_auto_turns
 }
 
 pub(super) async fn handle_ask<W, R>(
@@ -102,20 +137,20 @@ where
 
     let is_first_turn = messages.is_empty();
 
-    let this_turn_count = req
+    let (this_turn_count, auto_refused) = req
         .session_id
         .as_ref()
-        .map(|id| {
-            with_sessions(sessions, |store| {
-                if let Some(entry) = store.get_mut(id) {
-                    entry.history.turn_count += 1;
-                    entry.history.turn_count
-                } else {
-                    1
-                }
-            })
-        })
-        .unwrap_or(1);
+        .map(|id| ask_turn_counters(sessions, id, req.auto, auto_turn_cap()))
+        .unwrap_or((1, false));
+
+    if auto_refused {
+        send_response_split(
+            tx,
+            Response::Error(crate::daemon::auto_turn::refusal_message()),
+        )
+        .await?;
+        return Ok(());
+    }
 
     let is_ghost_session = req
         .session_id

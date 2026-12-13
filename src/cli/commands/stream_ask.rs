@@ -601,6 +601,7 @@ async fn send_initial_ask_request(
             chat_width,
             skill: qa.skill,
             protocol: crate::ipc::PROTOCOL_VERSION,
+            auto: false,
         },
     )
     .await

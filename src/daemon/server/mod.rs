@@ -290,6 +290,7 @@ where
             prompt,
             chat_width,
             skill,
+            auto,
             ..
         } => {
             let req = ask::AskRequest {
@@ -298,6 +299,7 @@ where
                 prompt_override: prompt,
                 chat_width,
                 skill,
+                auto,
             };
             let ctx = ask::AskContext { state, config };
             handle_ask(req, ctx, tx, rx).await?;

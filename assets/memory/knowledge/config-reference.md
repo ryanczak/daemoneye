@@ -87,6 +87,7 @@ The status bar's glyph dialect. When the locale (`LANG`, `LC_ALL`,
 | Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
 | `chat.glyphs` | `GlyphDialect` | `emoji` | reload | The status bar's glyph dialect: `emoji`, `symbols` or `ascii`. Any other value is a load error naming the three. Default: `emoji`. When the locale is not UTF-8 the bar speaks ASCII whatever this says. |
+| `chat.max_auto_turns` | integer ≥ 0 | `5` | reload | How many consecutive automatic turns (woken by a background task's completion notice) run without a typed turn: `5` by default, `0` turns auto-turns off entirely. When the cap stops a wake the chat gets one pause notice; typing any message resets the count. |
 
 ## `[compaction]`
 

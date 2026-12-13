@@ -364,12 +364,36 @@ pub fn register_default_sinks(
     let sessions_history = sessions.clone();
     let history_presence = presence.clone();
     let alert_presence = presence.clone();
+    let wake_sessions = sessions.clone();
+    let wake_presence = presence.clone();
     let history_routes = routes.history.clone();
     bus.subscribe_inline("history", Filter::default(), move |n| {
         let cfg = crate::config::current().notifications.clone();
         if sink_routed(&cfg, &history_routes, crate::config::RouteSink::History, n) {
             deliver_history(&sessions_history, &history_presence, n);
         }
+    });
+
+    let background_routes = routes.history.clone();
+    bus.subscribe_inline("wake", Filter::default(), move |n| {
+        if n.source != Source::Background {
+            return;
+        }
+        let cfg = crate::config::current().notifications.clone();
+        if !sink_routed(
+            &cfg,
+            &background_routes,
+            crate::config::RouteSink::History,
+            n,
+        ) {
+            return;
+        }
+        crate::daemon::auto_turn::deliver_wake(
+            &wake_sessions,
+            &wake_presence,
+            n,
+            crate::config::current().chat.max_auto_turns,
+        );
     });
 
     let registry_routes = routes.alert_registry.clone();
@@ -1043,6 +1067,153 @@ mod tests {
         assert!(
             text.contains("ghost note"),
             "the JSONL file holds the injected message"
+        );
+    }
+
+    /// Build a bus with the default sinks, a store holding interactive
+    /// sessions `a` and `b`, and presence senders registered for each
+    /// before anything publishes.
+    fn wake_test_bus() -> (
+        std::sync::Arc<Bus>,
+        SessionStore,
+        tokio::sync::mpsc::Receiver<String>,
+        tokio::sync::mpsc::Receiver<String>,
+    ) {
+        let sessions = SessionStore::new();
+        insert_resident(&sessions, "a");
+        insert_resident(&sessions, "b");
+        let presence = crate::daemon::session::PresenceRegistry::new();
+        let (tx_a, rx_a) = tokio::sync::mpsc::channel(crate::daemon::session::PRESENCE_QUEUE);
+        let (tx_b, rx_b) = tokio::sync::mpsc::channel(crate::daemon::session::PRESENCE_QUEUE);
+        presence.register(
+            "a",
+            crate::daemon::session::PresenceConnection { push: tx_a },
+        );
+        presence.register(
+            "b",
+            crate::daemon::session::PresenceConnection { push: tx_b },
+        );
+        let bus = std::sync::Arc::new(Bus::with_journal(|_| {}));
+        register_default_sinks(
+            &bus,
+            sessions.clone(),
+            crate::webhook::AlertRegistry::new(),
+            presence,
+            default_routes(Severity::Warning),
+        );
+        (bus, sessions, rx_a, rx_b)
+    }
+
+    fn background_notice_for(id: &str) -> Notice {
+        Notice::new(
+            Severity::Info,
+            Source::Background,
+            "n",
+            "[Background Task Completed]",
+        )
+        .session(id)
+        .body("done")
+    }
+
+    async fn next_frame(mut rx: tokio::sync::mpsc::Receiver<String>) -> crate::ipc::Response {
+        let line = rx.recv().await.expect("a frame arrives");
+        serde_json::from_str(&line).expect("a valid Response line")
+    }
+
+    #[tokio::test]
+    async fn background_notice_wakes_only_its_session() {
+        let _guard = crate::test_home();
+        let (bus, sessions, rx_a, mut rx_b) = wake_test_bus();
+
+        bus.publish(background_notice_for("a"));
+
+        // Inline sinks run in registration order, so the history sink has
+        // already appended the notice when the wake sink runs.
+        assert_eq!(
+            message_count(&sessions, "a"),
+            1,
+            "session a's history holds the notice"
+        );
+        match next_frame(rx_a).await {
+            crate::ipc::Response::Wake { query } => assert!(
+                query.starts_with("[Auto-turn] [Background Task Completed]"),
+                "session a is woken with the automatic-turn query: {query}"
+            ),
+            other => panic!("session a expected a Wake frame, got {other:?}"),
+        }
+        assert!(
+            rx_b.try_recv().is_err(),
+            "session b is not woken by session a's notice"
+        );
+        assert_eq!(
+            message_count(&sessions, "b"),
+            0,
+            "session b's history holds nothing"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_notice_without_a_chat_only_lands_in_history() {
+        let _guard = crate::test_home();
+        let sessions = SessionStore::new();
+        insert_resident(&sessions, "a");
+        let bus = Bus::with_journal(|_| {});
+        register_default_sinks(
+            &bus,
+            sessions.clone(),
+            crate::webhook::AlertRegistry::new(),
+            crate::daemon::session::PresenceRegistry::new(),
+            default_routes(Severity::Warning),
+        );
+
+        bus.publish(background_notice_for("a"));
+
+        assert_eq!(
+            message_count(&sessions, "a"),
+            1,
+            "the notice still lands in the session's history"
+        );
+        let file = crate::daemon::session::session_file("a");
+        let text = std::fs::read_to_string(&file).expect("session a's JSONL exists");
+        assert!(
+            text.contains("[Background Task Completed]"),
+            "the JSONL file holds the notice"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_ghost_session_is_not_woken_by_the_sink() {
+        let _guard = crate::test_home();
+        let sessions = SessionStore::new();
+        insert_resident(&sessions, "a");
+        let presence = crate::daemon::session::PresenceRegistry::new();
+        let (tx_a, mut rx_a) = tokio::sync::mpsc::channel(crate::daemon::session::PRESENCE_QUEUE);
+        presence.register(
+            "a",
+            crate::daemon::session::PresenceConnection { push: tx_a },
+        );
+        let bus = Bus::with_journal(|_| {});
+        register_default_sinks(
+            &bus,
+            sessions.clone(),
+            crate::webhook::AlertRegistry::new(),
+            presence,
+            default_routes(Severity::Warning),
+        );
+
+        // Session "a" is interactive; a ghost session id gets no frame.
+        let ghost_notice = Notice::new(
+            Severity::Info,
+            Source::Background,
+            "n",
+            "[Background Watch Completed]",
+        )
+        .session("ghost-1");
+        bus.publish(ghost_notice);
+
+        assert!(
+            rx_a.try_recv().is_err(),
+            "an unknown session id wakes nothing"
         );
     }
 
