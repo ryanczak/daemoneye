@@ -368,3 +368,20 @@ Same harness. The PE was attached to the chat in a real terminal.
   - Cosmetic nit: the heading says "schedule" for an update, and an
     empty `⚙` label line sits above `Approve?`.
 
+- **#25, in-sandbox run — pass.** The PE ran `sbx login`.
+  - **The sbx contract:** `DAEMONEYE_SBX_LIVE=1 cargo test --test
+    sbx_live -- --ignored` passed (`1 passed … 28.27s`), with no
+    sandboxes left over.
+  - **The harness.** The daemon was restarted with `[sandbox] enabled`
+    and an `sbx` PATH wrapper using the real HOME. The real daemon has
+    no `[sandbox]` and `sbx ls` was empty, so the startup sweep had
+    nothing else to touch.
+  - **The `inherit` job** (`m48-host-job`, after `update_schedule`) ran
+    in the sandbox: `WHEREAMI
+    host=de-ghost-d8073caa-d33a-4f75-a3d0-1c75db718833
+    harness_root=absent`.
+  - **The `host` job** (`m48-inherit-job`, after `schedule set`) ran on
+    the host in the same minute: `host=pinky harness_root=visible`.
+  - **Teardown.** The sandbox was gone afterwards (`sbx ls`: no
+    sandboxes).
+
