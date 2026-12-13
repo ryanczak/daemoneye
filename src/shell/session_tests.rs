@@ -2,6 +2,7 @@ use super::*;
 use crate::shell::PtyBackend;
 use crate::shell::client;
 use crate::shell::host;
+use crate::shell::now_unix;
 use crate::shell::registry::ShellRecord;
 use crate::shell::registry::spawn_for_in_sandbox;
 use std::sync::Arc;
@@ -1341,5 +1342,178 @@ fn clear_sandbox_sidecar_removes_only_that_ids_sidecar() {
     assert!(
         sandbox_sidecar_path(dir.path(), "s2").exists(),
         "clearing a missing sidecar must not touch the others"
+    );
+}
+
+// ── live_sudo_shell_for_owner (M48 phase-07c) ───────────────────────────
+
+/// The owner holds two idle shells; only the higher-numbered one carries a
+/// fresh sudo record. The live-sudo rule hands back that shell, while the
+/// reuse rule — lowest index first — hands back the lower one.
+#[tokio::test]
+async fn live_sudo_shell_prefers_the_shell_holding_sudo() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("sudo-route".into());
+
+    for index in [0u32, 1] {
+        let id = ShellId::from_index(index);
+        spawn_in_process_host(id.clone())
+            .await
+            .unwrap_or_else(|e| panic!("shell s{index} spawns: {e:#}"));
+        with_shells(&reg, |store| {
+            store.insert(
+                id.as_str().to_string(),
+                ShellRecord {
+                    id: id.clone(),
+                    owner: owner.clone(),
+                    host: crate::host::HostId::Local,
+                    sandbox: None,
+                    started_unix: 0,
+                    dedicated: false,
+                    exited_unix: None,
+                    last_foreground: None,
+                    in_flight: None,
+                    last_programs: Vec::new(),
+                    sudo_ok_unix: if index == 1 { Some(now_unix()) } else { None },
+                },
+            );
+        });
+    }
+
+    let picked = live_sudo_shell_for_owner(
+        &reg,
+        owner.clone(),
+        crate::host::HostId::Local,
+        now_unix(),
+        900,
+    )
+    .await
+    .expect("the shell holding sudo is handed back");
+    assert_eq!(
+        picked.as_str(),
+        "s1",
+        "the fresh sudo record decides, not the index order: {picked}"
+    );
+    let reused = reusable_shell_for_owner(&reg, owner, crate::host::HostId::Local)
+        .await
+        .expect("an idle shell is reused");
+    assert_eq!(
+        reused.as_str(),
+        "s0",
+        "the reuse rule still prefers the lowest idle shell: {reused}"
+    );
+}
+
+/// A sudo record older than the window is not a live sudo session: the
+/// rule returns `None` rather than route to a shell whose credential may
+/// have expired.
+#[tokio::test]
+async fn live_sudo_shell_ignores_an_expired_record() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("sudo-expired".into());
+    let id = ShellId::from_index(0);
+    spawn_in_process_host(id.clone())
+        .await
+        .expect("the shell spawns");
+    with_shells(&reg, |store| {
+        store.insert(
+            id.as_str().to_string(),
+            ShellRecord {
+                id: id.clone(),
+                owner: owner.clone(),
+                host: crate::host::HostId::Local,
+                sandbox: None,
+                started_unix: 0,
+                dedicated: false,
+                exited_unix: None,
+                last_foreground: None,
+                in_flight: None,
+                last_programs: Vec::new(),
+                sudo_ok_unix: Some(now_unix() - 901),
+            },
+        );
+    });
+    let picked =
+        live_sudo_shell_for_owner(&reg, owner, crate::host::HostId::Local, now_unix(), 900).await;
+    assert!(
+        picked.is_none(),
+        "a record outside the window is not a live sudo session: {picked:?}"
+    );
+}
+
+/// Another owner's shell is never a candidate, however fresh its sudo
+/// record: sudo's credential belongs to the session that entered it.
+#[tokio::test]
+async fn live_sudo_shell_skips_another_owners_shell() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("sudo-mine".into());
+    let other = Owner::Chat("sudo-theirs".into());
+    let id = ShellId::from_index(0);
+    spawn_in_process_host(id.clone())
+        .await
+        .expect("the shell spawns");
+    with_shells(&reg, |store| {
+        store.insert(
+            id.as_str().to_string(),
+            ShellRecord {
+                id: id.clone(),
+                owner: other,
+                host: crate::host::HostId::Local,
+                sandbox: None,
+                started_unix: 0,
+                dedicated: false,
+                exited_unix: None,
+                last_foreground: None,
+                in_flight: None,
+                last_programs: Vec::new(),
+                sudo_ok_unix: Some(now_unix()),
+            },
+        );
+    });
+    let picked =
+        live_sudo_shell_for_owner(&reg, owner, crate::host::HostId::Local, now_unix(), 900).await;
+    assert!(
+        picked.is_none(),
+        "another owner's shell is never routed to: {picked:?}"
+    );
+}
+
+/// A dedicated shell is excluded from the candidates exactly as the reuse
+/// rule excludes it: it belongs to exactly one command.
+#[tokio::test]
+async fn live_sudo_shell_skips_a_dedicated_shell() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("sudo-dedicated".into());
+    let id = ShellId::from_index(0);
+    spawn_in_process_host(id.clone())
+        .await
+        .expect("the shell spawns");
+    with_shells(&reg, |store| {
+        store.insert(
+            id.as_str().to_string(),
+            ShellRecord {
+                id: id.clone(),
+                owner: owner.clone(),
+                host: crate::host::HostId::Local,
+                sandbox: None,
+                started_unix: 0,
+                dedicated: true,
+                exited_unix: None,
+                last_foreground: None,
+                in_flight: None,
+                last_programs: Vec::new(),
+                sudo_ok_unix: Some(now_unix()),
+            },
+        );
+    });
+    let picked =
+        live_sudo_shell_for_owner(&reg, owner, crate::host::HostId::Local, now_unix(), 900).await;
+    assert!(
+        picked.is_none(),
+        "a dedicated shell is never offered: {picked:?}"
     );
 }

@@ -1592,3 +1592,63 @@ fn refused_before_write_names_its_cause() {
 
 #[path = "shell_exec_hosted_tests.rs"]
 mod hosted;
+
+/// A sudo run whose end marker comes back with no prompt given up — sudo
+/// authenticated, whatever the command's own exit code — records the unix
+/// second on the shell, so the router can later send the next sudo
+/// command to the tty that holds the cached credential.
+#[tokio::test]
+async fn a_completed_sudo_run_records_the_shell() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("sudo-record".into());
+    let (id, _result, _cast) = run_with_transport(
+        &reg,
+        owner,
+        SILENT,
+        "sudo true",
+        &mut tokio::io::sink(),
+        &mut tokio::io::empty(),
+    )
+    .await
+    .expect("the never-prompting sudo command resolves");
+    let recorded = with_shells(&reg, |store| {
+        store.get(id.as_str()).and_then(|r| r.sudo_ok_unix)
+    });
+    assert!(
+        recorded.is_some(),
+        "a completed sudo run must record the shell's sudo_ok_unix: {recorded:?}"
+    );
+    let now = crate::shell::now_unix();
+    let at = recorded.expect("checked above");
+    assert!(
+        at <= now && now - at < 60,
+        "the recorded second is this run's, not a stale one: {at} vs now {now}"
+    );
+}
+
+/// A run that never names the privilege tool takes the plain path, which
+/// touches no sudo session — the shell's record stays empty.
+#[tokio::test]
+async fn a_plain_run_records_no_sudo() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("plain-record".into());
+    let (id, _result, _cast) = run_with_transport(
+        &reg,
+        owner,
+        SILENT,
+        "echo NO_SUDO_HERE",
+        &mut tokio::io::sink(),
+        &mut tokio::io::empty(),
+    )
+    .await
+    .expect("the plain command resolves");
+    let recorded = with_shells(&reg, |store| {
+        store.get(id.as_str()).and_then(|r| r.sudo_ok_unix)
+    });
+    assert_eq!(
+        recorded, None,
+        "a run without sudo must not record a sudo session"
+    );
+}

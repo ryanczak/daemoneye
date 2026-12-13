@@ -102,13 +102,27 @@ pub async fn reusable_shell_for_owner(
     owner: Owner,
     host: crate::host::HostId,
 ) -> Option<ShellId> {
-    // (1) The owner's live shells on `host`, lowest index first — the reuse
-    // order. A match whose host is dead is removed here so it is not handed
-    // to the next caller as a live shell; the rest are candidates the probe
-    // below walks in order. A busy candidate is **skipped, never removed**:
-    // the program holding it is mid-run and the shell stays addressable.
+    // The first candidate whose live foreground is a prompt — a busy
+    // shell is skipped, never removed, so the program holding it is
+    // untouched. D4: the decision probes live, never the cached
+    // `last_foreground`.
+    for id in reuse_candidates(reg, owner, host) {
+        if probe_foreground(reg, &id, PROBE_TIMEOUT).await == crate::shell::Foreground::Prompt {
+            return Some(id);
+        }
+    }
+    None
+}
+
+/// The reuse rule's candidate set: the owner's non-dedicated, non-sandbox
+/// shells on `host`, lowest index first, dead hosts removed. A dead-host
+/// record is removed here so it is not handed to the next caller as a live
+/// shell. `reusable_shell_for_owner` walks these in order;
+/// `live_sudo_shell_for_owner` filters and reorders the same set, so the
+/// two rules can never disagree on what qualifies.
+fn reuse_candidates(reg: &ShellRegistry, owner: Owner, host: crate::host::HostId) -> Vec<ShellId> {
     let owner_key = owner.key();
-    let candidates: Vec<ShellId> = with_shells(reg, |store| {
+    with_shells(reg, |store| {
         let mut matches: Vec<ShellId> = store
             .values()
             .filter(|record| {
@@ -137,18 +151,7 @@ pub async fn reusable_shell_for_owner(
             }
         });
         matches
-    });
-
-    // (2) The first candidate whose live foreground is a prompt — a busy
-    // shell is skipped, never removed, so the program holding it is
-    // untouched. D4: the decision probes live, never the cached
-    // `last_foreground`.
-    for id in candidates {
-        if probe_foreground(reg, &id, PROBE_TIMEOUT).await == crate::shell::Foreground::Prompt {
-            return Some(id);
-        }
-    }
-    None
+    })
 }
 
 pub async fn shell_for_owner<F, Fut>(
@@ -580,3 +583,33 @@ where
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;
+
+/// This session's shell whose sudo session is still live — sudo last
+/// completed there inside `window_secs` — and which is now idle at a
+/// prompt, so the next sudo command can ride the cached credential. The
+/// candidates are the reuse rule's (`reusable_shell_for_owner`), ordered
+/// most recent sudo first; a busy shell is skipped, never removed.
+pub async fn live_sudo_shell_for_owner(
+    reg: &ShellRegistry,
+    owner: Owner,
+    host: crate::host::HostId,
+    now_unix: u64,
+    window_secs: u64,
+) -> Option<ShellId> {
+    let mut candidates = reuse_candidates(reg, owner, host);
+    candidates.retain(|id| {
+        with_shells(reg, |store| {
+            store
+                .get(id.as_str())
+                .and_then(|record| record.sudo_ok_unix)
+                .is_some_and(|t| now_unix.saturating_sub(t) < window_secs)
+        })
+    });
+    candidates.reverse();
+    for id in candidates {
+        if probe_foreground(reg, &id, PROBE_TIMEOUT).await == crate::shell::Foreground::Prompt {
+            return Some(id);
+        }
+    }
+    None
+}
