@@ -450,7 +450,6 @@ impl Response {
             Response::ScriptWritePrompt { .. } => "ScriptWritePrompt",
             Response::ScheduleWritePrompt { .. } => "ScheduleWritePrompt",
             Response::ScheduleRemovePrompt { .. } => "ScheduleRemovePrompt",
-            Response::ScheduleSetSandbox { .. } => "ScheduleSetSandbox",
             Response::GhostSpawnPrompt { .. } => "GhostSpawnPrompt",
             Response::RestartPrompt { .. } => "RestartPrompt",
             Response::McpCallPrompt { .. } => "McpCallPrompt",

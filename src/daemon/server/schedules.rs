@@ -103,13 +103,19 @@ mod tests {
     fn set_sandbox_reply_refuses_an_unknown_job() {
         let (_guard, _dir) = crate::test_home();
         let store = ScheduleStore::new_empty();
-        store.add(script_job("nightly")).expect("add");
+        let id = store.add(script_job("nightly")).expect("add");
+        let before = stored_sandbox(&store, &id);
         let config = sandbox_enabled_config();
         let reply = set_sandbox_reply(&store, "no-such-id", "host", &config);
         let Response::Error(text) = reply else {
             panic!("expected Error, got {reply:?}")
         };
         assert_eq!(text, "Job no-such-id not found");
+        assert_eq!(
+            stored_sandbox(&store, &id),
+            before,
+            "an unknown id leaves the other jobs alone"
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # Phase 06c — schedule-set-ipc: one sandbox-change rule, and the daemon's request for it
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-12
 **Depends on:** phase 06b (done)
 **Estimated diff:** about +220 / −40 lines (half of it tests)
@@ -16,6 +16,7 @@
   the `Response` enum, where nothing sends or matches it (only the
   kind-name arm in `src/ipc_types.rs` that the compiler then asked for).
   Criterion 5 added.
+- 2026-12-12 — bug-06c-1 taken over by the architect (assist 1): the dead `Response::ScheduleSetSandbox` variant and its kind-name arm removed; done (escalated).
 
 ## Goal
 
@@ -455,3 +456,51 @@ kill: (-1117458): No such process
   `var/run/schedules.json` changed after the marker (the live daemon),
   but it holds only the user's own seven jobs and no test jobs. Each new
   test calls `crate::test_home()` once.
+
+### Takeover — bug-06c-1, 2026-12-12 (Claude Code, direct)
+
+- **The dead variant.** I removed `Response::ScheduleSetSandbox` from
+  `src/ipc.rs`, and with it the kind-name arm in `src/ipc_types.rs` that
+  existed only because of it. Nothing constructed, sent or matched it.
+  The `Request` variant stays, and the handler answers `Response::Ok` or
+  `Response::Error`.
+- **The nit.** `set_sandbox_reply_refuses_an_unknown_job` now also checks
+  that the stored job's sandbox is unchanged.
+
+Criterion 5. Its three checks print `1`, nothing and nothing:
+
+```
+1
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 4276 filtered out; finished in 0.06s
+```
+
+**Criterion 3.**
+- The forbidden-path stat is empty.
+- `PROTOCOL_VERSION: u32 = 1;` prints `1`.
+- Hygiene, layering and doc_truth pass: 14, 16 and 13 passed.
+
+**Gates.** fmt, build and clippy are clean. `cargo test` passed 4450 and
+failed 0, across 16 binaries.
+
+**Leak check.** `find ~/.daemoneye -newer /tmp/de-m48-06c-marker -not
+-path '*/var/*'` prints nothing.
+
+### Review verdict — 2026-12-12
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-06c-1, major: a `Response` variant mirrored from the
+  `Request` one, which nothing sends)
+- **Executor:**
+  - GLM-5.3-Flash, complete in 182 turns.
+  - bug-06c-1 was fixed by Claude Code (direct).
+- **Scope deviations, accepted:**
+  - `src/daemon/executor/mod.rs`: `pub(crate) mod schedule`, so the
+    server reaches `plan_sandbox_change`.
+  - The extra test `set_sandbox_reply_refuses_a_non_script_job`.
+- **Calibration:**
+  - When a phase adds a `Request` variant, the spec should say "no
+    `Response` variant: the handler answers `Ok` / `Error`". GLM mirrored
+    the request into both enums.
+  - The step-3 red line was reported missing rather than fabricated: an
+    improvement on 04, 05 and 06b.
+

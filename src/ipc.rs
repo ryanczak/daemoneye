@@ -549,11 +549,6 @@ pub enum Response {
         action: String,
         delete: bool,
     },
-    /// Change one scheduled job's sandbox by its full id (`daemoneye schedule
-    /// set <id> --sandbox …`, M48 06d). The daemon applies the same rule as
-    /// the `update_schedule` tool and answers `Response::Ok` or
-    /// `Response::Error`.
-    ScheduleSetSandbox { job_id: String, sandbox: String },
     /// The AI wants to spawn a ghost shell; the client MUST prompt the user
     /// for approval, then return `Request::GhostSpawnResponse`.
     GhostSpawnPrompt {

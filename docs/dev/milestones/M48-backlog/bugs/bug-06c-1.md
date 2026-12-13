@@ -1,7 +1,7 @@
 # Bug 1 on phase-06c: a `Response::ScheduleSetSandbox` variant nothing sends
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-12)
 **Filed:** 2026-12-12
 
 ## What's wrong
@@ -45,13 +45,13 @@ enum, at `src/ipc.rs:552-556`. The exhaustive kind-name match in
 
 ## Definition of done
 
-- [ ] `grep -cE '^\s+ScheduleSetSandbox' src/ipc.rs` prints `1` (it prints
+- [x] `grep -cE '^\s+ScheduleSetSandbox' src/ipc.rs` prints `1` (it prints
       `2` against `2e093fb7`).
-- [ ] `grep -rn "Response::ScheduleSetSandbox" src` prints nothing (it
+- [x] `grep -rn "Response::ScheduleSetSandbox" src` prints nothing (it
       prints the `src/ipc_types.rs:453` line against `2e093fb7`).
-- [ ] `git diff f2ec3826 -- src/ipc_types.rs` prints nothing.
-- [ ] `cargo test --lib set_sandbox_reply` passes, with 6 tests.
-- [ ] The four gates pass.
+- [x] `git diff f2ec3826 -- src/ipc_types.rs` prints nothing.
+- [x] `cargo test --lib set_sandbox_reply` passes, with 6 tests.
+- [x] The four gates pass.
 
 ## Also noted (nit, optional)
 
