@@ -584,7 +584,13 @@ where
     )
     .await;
     match outcome {
-        Ok(outcome) => finish_run(reg, cmd, &id, &outcome, before).await,
+        Ok(outcome) => {
+            // The end marker came back with no prompt given up, so sudo
+            // authenticated (the command's own exit code is irrelevant):
+            // this shell's tty now holds sudo's cached credential.
+            crate::shell::set_sudo_ok(reg, &id, now_unix());
+            finish_run(reg, cmd, &id, &outcome, before).await
+        }
         Err(e) => {
             // The give-up reason must reach the AI: surface it through the same
             // structured error the command's own timeout takes.
