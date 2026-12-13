@@ -496,7 +496,7 @@ async fn run_script_job(
 ///
 /// With the sandbox disabled every job runs on the host, whatever its
 /// field says.
-fn script_job_placement(sandbox: &JobSandbox, config: &Config) -> ScriptPlacement {
+pub(crate) fn script_job_placement(sandbox: &JobSandbox, config: &Config) -> ScriptPlacement {
     if !config.sandbox.enabled {
         return ScriptPlacement::Host;
     }
@@ -508,7 +508,7 @@ fn script_job_placement(sandbox: &JobSandbox, config: &Config) -> ScriptPlacemen
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum ScriptPlacement {
+pub(crate) enum ScriptPlacement {
     Host,
     /// `None` = the daemon-wide default profile.
     Sandbox(Option<String>),

@@ -1,7 +1,7 @@
 # Phase 06b — schedule-set-warning: the no-network job warning
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-12
 **Depends on:** phase 06a (done)
 **Estimated diff:** about +200 / −5 lines (most of it tests)
@@ -214,3 +214,56 @@ milestone README.
    other-liveness refusal) with the testable core separated from `exit(1)`.
 8. Gates: fmt / build / clippy / test, acceptance-criteria loop, mutation
    check, preservation checks; evidence into this Update Log.
+
+### Update — 2026-12-13 02:05 (evidence)
+
+**Criterion 1** — `cargo test --lib workspace_` (all 16 workspace-check tests):
+
+```
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 4258 filtered out; finished in 0.10s
+```
+
+The name loop prints nothing (all eight tests exist).
+
+**Criterion 2 — mutation check** (rule forced to skip every job, then restored):
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4273 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4273 filtered out; finished in 0.01s
+```
+
+**Criterion 3 — preservation**:
+
+- `git diff --stat e22a3ed1 -- Cargo.toml Cargo.lock tests/ src/ai/ src/ipc.rs src/daemon/executor/` prints nothing.
+- `git diff e22a3ed1 -- src/daemon/scheduled.rs | grep -c '^[-+][^-+]'` prints `4`.
+- `cargo test --test hygiene --test layering --test doc_truth`:
+
+```
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.17s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.12s
+```
+
+**End-to-end verification.** The warning is carried by `check_workspace`,
+which `doctor`, start and reload already call unchanged; the real-artifact
+transcript is the failing-then-passing loop above against the real
+`ScheduleStore::load_or_create` + `Config::schedules_path()` files under a
+temp HOME, not a fake. Positive control: the mutation run shows the
+measurement can fail.
+
+### Update — 2026-12-13 02:05 (complete)
+
+Status set to `review` here and in the milestone README.
+
+**What shipped:** the no-network job rule in `workspace_check.rs`
+(`no_network_job_diagnostics`, called from `check_workspace` after
+`unused_profile_diagnostics`) plus `pub(crate)` on
+`script_job_placement` / `ScriptPlacement` in `scheduled.rs`.
+
+**Command output tails:**
+
+- `cargo fmt --all`: clean.
+- `cargo build`: `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 5.91s`.
+- `cargo clippy --all-targets --all-features -- -D warnings`:
+  `Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 20.56s`.
+- `cargo test`: all suites green, no failures.

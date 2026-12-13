@@ -8,7 +8,10 @@
 //! start, carried in the reload reply and shown by `doctor`; it gates
 //! nothing.
 
-use crate::config::{Config, Diagnostic, KeyPath, Severity};
+use crate::config::{Config, Diagnostic, KeyPath, SandboxNetwork, Severity};
+use crate::daemon::executor::sbx_lifecycle::profile_for;
+use crate::daemon::scheduled::{ScriptPlacement, script_job_placement};
+use crate::scheduler::{ActionOn, JobSandbox, JobStatus, ScheduledJob};
 
 /// Every workspace diagnostic for `cfg`, agents first, then runbooks, the
 /// prompt and the unused profiles. Reads the files under the current HOME;
@@ -19,6 +22,7 @@ pub fn check_workspace(cfg: &Config) -> Vec<Diagnostic> {
     runbook_diagnostics(cfg, &agents, &mut out);
     prompt_diagnostics(cfg, &mut out);
     unused_profile_diagnostics(cfg, &agents, &mut out);
+    no_network_job_diagnostics(cfg, &mut out);
     out
 }
 
@@ -245,7 +249,10 @@ fn unused_profile_diagnostics(cfg: &Config, agents: &[AgentRefs], out: &mut Vec<
                 .hosts
                 .values()
                 .any(|h| h.sandbox_profile.as_ref() == Some(profile))
-            || cfg.sandbox.script_profile.as_ref() == Some(profile);
+            || cfg.sandbox.script_profile.as_ref() == Some(profile)
+            || schedule_jobs()
+                .iter()
+                .any(|j| j.sandbox == JobSandbox::Profile(profile.clone()));
         if !named {
             out.push(Diagnostic::new(
                 Severity::Warning,
@@ -261,9 +268,96 @@ fn unused_profile_diagnostics(cfg: &Config, agents: &[AgentRefs], out: &mut Vec<
     }
 }
 
+/// The jobs in `schedules.json`, or an empty list when the file is missing
+/// or does not parse; `no_network_job_diagnostics` reports the parse
+/// failure itself, this shared read is only an over-approximation.
+fn schedule_jobs() -> Vec<ScheduledJob> {
+    let path = Config::schedules_path();
+    if !path.exists() {
+        return Vec::new();
+    }
+    match crate::scheduler::ScheduleStore::load_or_create(path) {
+        Ok(store) => store.list(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// With the sandbox enabled, every non-cancelled script job whose sandbox
+/// profile has no network is a `Warning` naming the fix. A missing
+/// `schedules.json` says nothing; one that does not parse gets a single
+/// `Warning` and the rest of the check carries on.
+fn no_network_job_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) {
+    if !cfg.sandbox.enabled {
+        return;
+    }
+    let path = Config::schedules_path();
+    let file = path.display().to_string();
+    if !path.exists() {
+        return;
+    }
+    let jobs = match std::fs::read_to_string(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|text| {
+            serde_json::from_str::<Vec<crate::scheduler::ScheduledJob>>(&text)
+                .map_err(|e| e.to_string())
+        }) {
+        Ok(jobs) => jobs,
+        Err(e) => {
+            out.push(Diagnostic::new(
+                Severity::Warning,
+                KeyPath::new(),
+                &file,
+                format!("{file} does not parse as a schedules store: {e}"),
+            ));
+            return;
+        }
+    };
+    for job in jobs {
+        if !matches!(job.action, ActionOn::Script(_)) || job.status == JobStatus::Cancelled {
+            continue;
+        }
+        let (profile_name, configured) = match script_job_placement(&job.sandbox, cfg) {
+            ScriptPlacement::Host => continue,
+            ScriptPlacement::Sandbox(name) => match name {
+                Some(name) => {
+                    let configured = cfg.sandbox.profile.contains_key(&name);
+                    (name, configured)
+                }
+                None => ("the default sandbox".to_string(), true),
+            },
+        };
+        if profile_for(&cfg.sandbox, Some(&profile_name)).network != SandboxNetwork::None {
+            continue;
+        }
+        let id8 = &job.id[..8.min(job.id.len())];
+        let configured_note = if configured {
+            String::new()
+        } else {
+            format!(" (not configured; {profile_name} falls back to the default)")
+        };
+        out.push(
+            Diagnostic::new(
+                Severity::Warning,
+                KeyPath::new(),
+                &file,
+                format!(
+                    "script job \"{}\" ({id8}) runs in {profile_name}{configured_note}, \
+                     which has no network, so it fails if it needs egress",
+                    job.name
+                ),
+            )
+            .hint(&format!(
+                "run `daemoneye schedule set {id8} --sandbox host`, or give \
+                 {profile_name} a network (`network = {{ proxy = {{ allow = [...] }} }}`)"
+            )),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scheduler::{ScheduleKind, ScheduleStore};
 
     fn write(path: std::path::PathBuf, text: &str) {
         std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
@@ -480,5 +574,173 @@ mod tests {
         let disabled = format!("{BASE}[skills]\nenabled = false\n");
         let diags = check_workspace(&config(&disabled));
         assert!(diags.is_empty(), "{diags:#?}");
+    }
+
+    /// Add a scheduled job with the given name and sandbox to the store.
+    fn add_job(name: &str, sandbox: JobSandbox) -> String {
+        let store =
+            ScheduleStore::load_or_create(Config::schedules_path()).expect("the store loads");
+        let mut job = ScheduledJob::new(
+            name.into(),
+            ScheduleKind::Once {
+                at: chrono::Utc::now(),
+            },
+            ActionOn::Script("backup.sh".into()),
+            None,
+        );
+        job.sandbox = sandbox;
+        store.add(job).expect("the job is added")
+    }
+
+    fn sandbox_cfg() -> Config {
+        config(&format!(
+            "{BASE}[sandbox]\nenabled = true\n[sandbox.profile.web]\nnetwork = \
+             {{ proxy = {{ allow = [\"example.com\"] }} }}\n"
+        ))
+    }
+
+    fn schedule_warnings(diags: &[Diagnostic]) -> Vec<&Diagnostic> {
+        of(diags, Severity::Warning)
+            .into_iter()
+            .filter(|d| d.file.contains("schedules.json"))
+            .collect()
+    }
+
+    #[test]
+    fn workspace_warns_on_a_no_network_job() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        let cfg = sandbox_cfg();
+        let id = add_job("nightly", JobSandbox::Inherit);
+
+        let diags = check_workspace(&cfg);
+        let warns = schedule_warnings(&diags);
+        assert_eq!(warns.len(), 1, "exactly one schedules warning: {diags:#?}");
+        assert!(warns[0].message.contains("nightly"), "{:#?}", warns[0]);
+        assert!(
+            warns[0].message.contains(&id[..8]),
+            "names the job's id: {:#?}",
+            warns[0]
+        );
+        assert!(
+            warns[0].message.contains("the default sandbox"),
+            "the job inherits, so it lands on the default profile: {:#?}",
+            warns[0]
+        );
+        assert!(warns[0].message.contains("no network"), "{:#?}", warns[0]);
+        assert!(
+            warns[0]
+                .hint
+                .as_deref()
+                .is_some_and(|h| h.contains("schedule set")),
+            "names the fix: {:#?}",
+            warns[0]
+        );
+    }
+
+    #[test]
+    fn workspace_is_quiet_for_a_host_job() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        add_job("nightly", JobSandbox::Host);
+
+        let diags = check_workspace(&sandbox_cfg());
+        assert!(
+            schedule_warnings(&diags).is_empty(),
+            "a host job needs no egress: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn workspace_is_quiet_with_the_sandbox_disabled() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        add_job("nightly", JobSandbox::Inherit);
+
+        let diags = check_workspace(&config(BASE));
+        assert!(
+            schedule_warnings(&diags).is_empty(),
+            "jobs run on the host with the sandbox disabled: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn workspace_is_quiet_for_a_proxy_profile() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        add_job("nightly", JobSandbox::Profile("web".into()));
+
+        let diags = check_workspace(&sandbox_cfg());
+        assert!(
+            schedule_warnings(&diags).is_empty(),
+            "a profile with network has egress: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn workspace_skips_a_cancelled_job() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        let id = add_job("nightly", JobSandbox::Inherit);
+        let store =
+            ScheduleStore::load_or_create(Config::schedules_path()).expect("the store loads");
+        store.cancel(&id).expect("the job is cancelled");
+
+        let diags = check_workspace(&sandbox_cfg());
+        assert!(
+            schedule_warnings(&diags).is_empty(),
+            "a cancelled job never runs: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn workspace_names_an_unconfigured_job_profile() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        add_job("nightly", JobSandbox::Profile("ghost".into()));
+
+        let diags = check_workspace(&sandbox_cfg());
+        let warns = schedule_warnings(&diags);
+        assert_eq!(warns.len(), 1, "the job still has no egress: {diags:#?}");
+        assert!(
+            warns[0].message.contains("ghost") && warns[0].message.contains("not configured"),
+            "{:#?}",
+            warns[0]
+        );
+    }
+
+    #[test]
+    fn workspace_counts_a_job_profile_as_used() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        add_job("nightly", JobSandbox::Profile("web".into()));
+
+        let cfg = config(&format!(
+            "{BASE}[sandbox]\nenabled = true\n[sandbox.profile.web]\n"
+        ));
+        let diags = check_workspace(&cfg);
+        assert!(
+            !of(&diags, Severity::Warning)
+                .iter()
+                .any(|d| d.message.contains("is named by no agent")),
+            "a scheduled job uses the profile: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn workspace_check_leaves_a_missing_schedules_file_absent() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        assert!(!Config::schedules_path().exists());
+
+        let diags = check_workspace(&sandbox_cfg());
+        assert!(
+            schedule_warnings(&diags).is_empty(),
+            "no jobs, no warning: {diags:#?}"
+        );
+        assert!(
+            !Config::schedules_path().exists(),
+            "the check must not create the store"
+        );
     }
 }

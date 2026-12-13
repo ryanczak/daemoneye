@@ -147,7 +147,7 @@ on the daemoneye github issue backlog". Every issue was checked against
 | 04 | spawn-failure-class ([phase-04-spawn-failure-class.md](phase-04-spawn-failure-class.md)) — #22: `RefusedBeforeWrite` split into busy / cap / spawn failure; `not_started` failure class (`Warning`), the error chain in the notice | done |
 | 05 | job-sandbox-field ([phase-05-job-sandbox-field.md](phase-05-job-sandbox-field.md)) — #25: `ScheduledJob.sandbox` (`inherit` / `host` / profile), the run routing, `schedule_command` argument and panel line, old stores load as `inherit` | done |
 | 06a | update-schedule-tool ([phase-06a-update-schedule-tool.md](phase-06a-update-schedule-tool.md)) — #25: the approval-gated `update_schedule` tool (a script job's `sandbox`, nothing else) | done |
-| 06b | schedule-set-warning ([phase-06b-schedule-set-warning.md](phase-06b-schedule-set-warning.md)) — #25: the start / reload / `doctor` no-network job warning (workspace check); a job's profile counts as used | in-progress |
+| 06b | schedule-set-warning ([phase-06b-schedule-set-warning.md](phase-06b-schedule-set-warning.md)) — #25: the start / reload / `doctor` no-network job warning (workspace check); a job's profile counts as used | review |
 | 06c | schedule-set — #25: `daemoneye schedule set <id> --sandbox …` (IPC to a running daemon, the file when stopped), one sandbox-change rule shared with `update_schedule` | todo |
 | 07 | prompt-conffile — #20: the seed hash, auto-upgrade of an unmodified copy, modified / unparseable flagged, `prompts diff` / `prompts export`, `setup --overwrite-all` diff | todo |
 | 08 | prompt-discipline — #20: the narration block and Problem C wording in `sre.toml` | todo |
