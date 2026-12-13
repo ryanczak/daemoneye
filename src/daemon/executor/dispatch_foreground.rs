@@ -55,23 +55,44 @@ struct ApprovedRun<'a> {
 /// pinned for the run. An explicit `shell` id names itself; `"new"` picks
 /// none; otherwise the reuse rule picks the session's idle shell on `host`
 /// — the same rule `shell_for_owner` runs, so the label can never be a
-/// guess the run contradicts. The pick never creates a shell and never
-/// connects to a host: a denied prompt leaves the registry as it found it.
-/// A value that can never be a shell is `Err` with `resolve_shell_target`'s
-/// own wording: it is refused before the prompt, as a malformed host is,
-/// never put to the user and never run.
+/// guess the run contradicts. A sudo command with no `shell` argument is
+/// first offered the session's shell whose sudo session is still live
+/// (`[shells] sudo_window`): sudo caches the credential per tty, so the
+/// shell that just authenticated is the one that will not ask again. The
+/// pick never creates a shell and never connects to a host: a denied
+/// prompt leaves the registry as it found it. A value that can never be a
+/// shell is `Err` with `resolve_shell_target`'s own wording: it is refused
+/// before the prompt, as a malformed host is, never put to the user and
+/// never run.
 async fn pick_shell_for_run(
     shells: &crate::shell::ShellRegistry,
     host: &crate::host::HostId,
     shell_arg: Option<&str>,
     session_id: Option<&str>,
+    cmd: &str,
 ) -> Result<Option<crate::shell::ShellId>, String> {
     match shell_exec::resolve_shell_target(shell_arg)? {
         shell_exec::ShellTarget::New => Ok(None),
         shell_exec::ShellTarget::Existing(id) => Ok(Some(id)),
         shell_exec::ShellTarget::Reuse => {
             let owner = chat_owner(session_id);
-            Ok(crate::shell::reusable_shell_for_owner(shells, owner, host.clone()).await)
+            let window = crate::config::current().shells.sudo_window.get().as_secs();
+            let picked = if window > 0 && crate::daemon::utils::command_has_sudo(cmd) {
+                crate::shell::live_sudo_shell_for_owner(
+                    shells,
+                    owner.clone(),
+                    host.clone(),
+                    crate::shell::now_unix(),
+                    window,
+                )
+                .await
+            } else {
+                None
+            };
+            Ok(
+                picked
+                    .or(crate::shell::reusable_shell_for_owner(shells, owner, host.clone()).await),
+            )
         }
     }
 }
@@ -186,11 +207,18 @@ where
                 // explicit id names itself, "new" picks none, and the reuse
                 // rule picks the owner's idle shell on this host. The run is
                 // then pinned to exactly this id (or "new").
-                let picked =
-                    match pick_shell_for_run(shells, &host, shell.as_deref(), session_id).await {
-                        Ok(picked) => picked,
-                        Err(msg) => return refuse_before_prompt(client, id, msg).await,
-                    };
+                let picked = match pick_shell_for_run(
+                    shells,
+                    &host,
+                    shell.as_deref(),
+                    session_id,
+                    cmd,
+                )
+                .await
+                {
+                    Ok(picked) => picked,
+                    Err(msg) => return refuse_before_prompt(client, id, msg).await,
+                };
                 let shell_label = build_shell_label(&host, picked.as_ref());
                 let run_shell = Some(pinned_shell(picked.as_ref()));
                 match prompt_and_await_approval(
