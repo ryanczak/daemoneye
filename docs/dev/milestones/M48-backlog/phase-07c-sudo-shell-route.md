@@ -1,7 +1,7 @@
 # Phase 07c — sudo-shell-route: a sudo command goes where sudo already is
 
 **Milestone:** M48 — Issue backlog
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-12
 **Depends on:** phase 07b (done)
 **Estimated diff:** about +260 / −15 lines (half of it tests)
@@ -235,3 +235,78 @@ you need is below.
 You have up to 1200 turns, so use them efficiently.
 
 ## Update Log
+
+### Update — 2026-12-13 05:30 (started)
+
+Work has begun on the sudo-shell routing phase.
+
+Task breakdown:
+1. Add `sudo_ok_unix: Option<u64>` to `ShellRecord`; fix all literals the compiler names.
+2. Add `set_sudo_ok` setter, `[shells] sudo_window` config key (default `"15m"`, `"0s"` off), regenerate the config reference.
+3. Write `live_sudo_shell_prefers_the_shell_holding_sudo` (red first), then `live_sudo_shell_for_owner` sharing the candidate filter with `reusable_shell_for_owner`, plus the other session tests.
+4. Record `sudo_ok_unix` in `run_in_shell_core`'s sudo arm (`Ok` path only), with its two tests in `shell_exec_tests.rs`.
+5. Wire `pick_shell_for_run` to try the live-sudo shell first for sudo commands with no explicit shell.
+6. Run the four gates, mutation check, preservation diff, evidence; leave status `in-progress`.
+
+### Update — 2026-12-13 06:10 (end-to-end verification)
+
+**Edit-order step 3 red line** — the stub `live_sudo_shell_for_owner` returning
+`None`, from my own tool output:
+
+```
+test shell::session::tests::live_sudo_shell_prefers_the_shell_holding_sudo ... FAILED
+thread 'shell::session::tests::live_sudo_shell_prefers_the_shell_holding_sudo' (1407577) panicked at src/shell/session_tests.rs:1392:6:
+the shell holding sudo is handed back
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4308 filtered out; finished in 0.01s
+```
+
+**Criterion 2 mutation check** — the `set_sudo_ok` call in `run_in_shell_core`'s
+`Ok` arm commented out, then restored; both `test result:` lines from my tool
+output:
+
+```
+mutated:
+test daemon::executor::shell_exec::tests::a_completed_sudo_run_records_the_shell ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4308 filtered out; finished in 0.05s
+
+restored:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4308 filtered out; finished in 0.05s
+```
+
+**Criterion 1** — the missing-test loop printed nothing (all six test functions
+present in `src`), and the full lib suite:
+
+```
+test result: ok. 4299 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 163.35s
+```
+
+**Criterion 3** — the generated reference carries the key and the bless round
+trip passes:
+
+```
+$ grep -c 'sudo_window' assets/memory/knowledge/config-reference.md
+1
+$ cargo test --lib config_reference_is_generated
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4308 filtered out; finished in 0.00s
+```
+
+The generated line (config-reference.md:369):
+
+```
+| `shells.sudo_window` | `ConfigDuration` | `15m` | reload | How long after a shell last completed a sudo command it counts as holding a live sudo session — … `"0s"` turns the routing off. Default: `"15m"`. |
+```
+
+**Criterion 4** — preservation diff prints nothing:
+
+```
+$ git diff --stat 78f18d1e -- Cargo.toml Cargo.lock tests/ src/ai/ src/cli/ src/main.rs src/ipc.rs
+(no output)
+$ cargo test --test hygiene --test layering --test doc_truth
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.18s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.17s
+```
+
+**Gates** — `cargo fmt --all -- --check` clean (exit 0); `cargo build` zero
+warnings; `cargo clippy --all-targets --all-features -- -D warnings` clean
+(exit 0); `cargo test --lib` 4299 passed / 0 failed.
