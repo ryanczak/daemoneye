@@ -1,0 +1,237 @@
+# Phase 07c — sudo-shell-route: a sudo command goes where sudo already is
+
+**Milestone:** M48 — Issue backlog
+**Status:** todo
+**Drafted:** 2026-12-12
+**Depends on:** phase 07b (done)
+**Estimated diff:** about +260 / −15 lines (half of it tests)
+**Tags:** language=rust, kind=feature, size=m
+
+## Status history
+
+- 2026-12-12 — drafted (todo). This is the first half of #26. Phase 07d
+  adds the probe at the window's edge and shows the live-sudo shell.
+
+## Goal
+
+GitHub issue #26 (M48 decision 10). sudo caches a credential per tty,
+and every daemon PTY shell is its own tty. Today a sudo command with no
+`shell` argument lands in the session's lowest-numbered idle shell. If
+that shell is not the one that just authenticated, the user is asked for
+the password again.
+
+This phase records when sudo last succeeded in each shell. A sudo
+command with no `shell` argument is then routed to this session's shell
+whose sudo session is still inside a configured window.
+
+## Architecture references
+
+- `src/shell/registry.rs`:
+  - `ShellRecord`, the per-shell registry entry;
+  - `set_in_flight`, the model setter;
+  - `with_shells`.
+- `src/shell/session.rs`: `reusable_shell_for_owner`, the reuse rule.
+  Its candidates are the owner's non-dedicated, non-sandbox shells on
+  the host, lowest index first, dead hosts removed. It returns the first
+  candidate whose live foreground is `Foreground::Prompt`.
+- `src/daemon/executor/shell_exec.rs`: `run_in_shell_core`, whose sudo arm
+  calls `run_sudo_command` and matches its result.
+- `src/daemon/executor/dispatch_foreground.rs`: `pick_shell_for_run`, which
+  picks the shell **before** the approval prompt and pins the run to it.
+- `src/config/shells.rs`: `ShellsConfig` (`[shells]`).
+
+## Required behaviour
+
+1. **The record.**
+   - `ShellRecord` gains `sudo_ok_unix: Option<u64>`: the unix second
+     sudo last completed in this shell.
+   - It is `None` when the shell is spawned and when it is adopted at
+     startup.
+   - A setter beside `set_in_flight`, for example
+     `set_sudo_ok(reg, id, unix)`, writes it. It is a no-op for an id the
+     registry no longer holds.
+2. **When it is set.** In `run_in_shell_core`'s sudo arm, when
+   `run_sudo_command` returns `Ok(outcome)`, call the setter with the
+   current time. That means the end marker came back and no prompt was
+   given up. The command's own exit code does not matter: sudo
+   authenticated either way. The `Err` path (prompt given up, shell
+   exited, timeout) records nothing.
+3. **The window.**
+   - `[shells] sudo_window`, a `ConfigDuration`, default `"15m"`: how long
+     after a sudo the shell counts as holding a live sudo session.
+   - `"0s"` turns the routing off.
+   - Document it as the other `ShellsConfig` keys are, and regenerate
+     the config reference (see Facts).
+4. **The routing.**
+   - Add a function in `session.rs` beside `reusable_shell_for_owner`,
+     for example `live_sudo_shell_for_owner(reg, owner, host, now_unix,
+     window_secs) -> Option<ShellId>`.
+   - It takes the same candidates as the reuse rule, keeps those whose
+     `sudo_ok_unix` is within the window (`now - t < window`), and orders
+     them most recent first.
+   - It returns the first whose live foreground is a prompt, or `None`.
+     A busy shell is skipped, never removed.
+   - Share the candidate filter with `reusable_shell_for_owner` rather
+     than copy it.
+5. **The pick.** `pick_shell_for_run`'s reuse case only (no `shell`
+   argument):
+   - When `command_has_sudo(cmd)` and the window is not zero, try
+     `live_sudo_shell_for_owner` first.
+   - When it returns `None`, use today's `reusable_shell_for_owner`.
+   - An explicit shell id, and `"new"`, are unchanged.
+   - Because the pick comes before the prompt, the panel's
+     `user@host:sN` label names the sudo shell with no further change.
+
+## Scope
+
+**Closed file list.** Log a reason in the Update Log before touching any
+other file.
+- `src/shell/registry.rs`: the field and its setter.
+- `src/shell/session.rs`: the new function and the shared filter.
+- `src/daemon/executor/shell_exec.rs`: the record call in the sudo arm.
+- `src/daemon/executor/dispatch_foreground.rs`: `pick_shell_for_run` and
+  its one call site.
+- `src/config/shells.rs`: the key.
+- `assets/memory/knowledge/config-reference.md`: regenerated, never
+  edited by hand.
+- **The `ShellRecord` literals the compiler names** once the field
+  exists. There are 21 of them, in `registry.rs`, `foreground.rs`,
+  `src/daemon/counters.rs`, `src/daemon/prompt.rs`,
+  `src/daemon/executor/mod.rs`, `dispatch_send_input.rs`, and the test
+  files `session_tests.rs`, `registry_tests.rs`,
+  `knowledge/shell_tests.rs` and `knowledge/shell_observer_tests.rs`.
+  Each gets `sudo_ok_unix: None`, and nothing else changes in them.
+- Tests: `src/shell/session_tests.rs` and
+  `src/daemon/executor/shell_exec_tests.rs`.
+- This phase doc, and its row in the milestone README.
+
+**Edit order. Your first file edit is step 1, by turn 10.** Every fact
+you need is below.
+1. Add the field. Run `cargo build`, and add `sudo_ok_unix: None` at
+   every literal it names. Run `cargo build` again until it is clean.
+   This step is mechanical: do not read the files beyond the lines the
+   compiler names.
+2. The setter, the key, and the reference regeneration.
+3. `live_sudo_shell_for_owner`. Write
+   `live_sudo_shell_prefers_the_shell_holding_sudo` first, with a stub
+   that returns `None`. Run it, and paste its red `test result:` line
+   **as your own tool output printed it**. Then the function and the
+   other session tests.
+4. The record call in `shell_exec.rs`, and its tests.
+5. `pick_shell_for_run`.
+
+**Facts (verified at 78f18d1e).**
+- **`reusable_shell_for_owner(reg, owner, host)`** builds its candidates
+  in a `with_shells` block, filtering on four conditions: `!dedicated`,
+  the same `host`, `sandbox.is_none()`, and the same `owner.key()`. It
+  sorts by `id.index()` and drops dead hosts. It then calls
+  `probe_foreground(reg, &id, PROBE_TIMEOUT).await ==
+  Foreground::Prompt` on each in turn.
+- **`set_in_flight(reg, id, cmd, started_unix)`** in `registry.rs` is
+  `with_shells(reg, |store| if let Some(record) =
+  store.get_mut(id.as_str()) { … })`. Copy that shape.
+- **`run_in_shell_core`'s sudo arm:**
+  `let outcome = run_sudo_command(…).await; match outcome { Ok(outcome)
+  => finish_run(reg, cmd, &id, &outcome, before).await, Err(e) => … }`.
+  The record goes in the `Ok` arm, before `finish_run`.
+- **The pick.**
+  `pick_shell_for_run(shells, &host, shell.as_deref(), session_id)` is
+  called once in `dispatch_foreground.rs`'s `dispatch`, where `cmd` is
+  in scope. `crate::daemon::utils::command_has_sudo(cmd)` is the
+  detector. The config is `crate::config::current()`.
+- **The config.**
+  - `ShellsConfig` fields use `#[serde(default = "default_shells_…")]`
+    with a `super::units::ConfigDuration`; `exited_retention` (`"5m"`) is
+    the model.
+  - `ConfigDuration::get()` returns the `std::time::Duration`, so
+    `.get().as_secs()` gives seconds.
+  - Regenerate the reference with
+    `DAEMONEYE_BLESS_REFERENCE=1 cargo test --lib config_reference_is_generated`,
+    then run the same test without the variable; it must pass.
+- **Tests.**
+  - `session_tests.rs` builds `ShellRecord` literals directly. Its tests
+    probe shells, so look at how its existing tests spawn a host that
+    sits at a prompt.
+  - `shell_exec_tests.rs` has the fixtures this phase needs:
+    - `SILENT`, a shell-defined fake `sudo` that never prompts;
+    - `PROMPTING`, one that prompts;
+    - `run_with_transport(reg, owner, seed_cmd, cmd, writer, reader)`,
+      which defines the fake with the seed command and then runs `cmd`
+      in the same shell with a transport.
+  - `crate::test_home()` returns `(guard, dir)`; take it once per test.
+
+**Gotchas.**
+- **Never edit the reference asset by hand.** The bless variable writes
+  it.
+- **No new `#[allow]`**, `too_many_arguments` included. If a signature
+  grows too long, pass the window in as one value.
+- **A red line must come from your own tool output.** Earlier phases
+  pasted red lines that no tool run printed.
+- **The `clippy --fix` hook** deletes imports that only tests use. Put
+  test-only imports inside `mod tests`.
+- **Editing.** Do not use `sed -i`; the executor refuses it.
+
+## Acceptance criteria
+
+1. `cargo test --lib` passes, and this loop prints nothing:
+   `for t in live_sudo_shell_prefers_the_shell_holding_sudo live_sudo_shell_ignores_an_expired_record live_sudo_shell_skips_another_owners_shell live_sudo_shell_skips_a_dedicated_shell a_completed_sudo_run_records_the_shell a_plain_run_records_no_sudo; do grep -rqE "fn $t\\b" src || echo "missing: $t"; done`
+   - The prefers test has two idle shells for one owner, with only the
+     higher-numbered one holding a fresh record. It asserts the new
+     function returns that one while `reusable_shell_for_owner` returns
+     the lower.
+   - The expired test's record is older than the window, and the result
+     is `None`.
+   - The two skip tests put a fresh record on another owner's shell and
+     on a dedicated shell. Each result is `None`.
+   - The completed-run test seeds `SILENT`, runs a sudo command, and
+     asserts the shell's `sudo_ok_unix` is `Some`. The plain-run test
+     runs a command without sudo and asserts it stays `None`.
+2. **Mutation check.** Make the record call in `run_in_shell_core` a
+   no-op. `a_completed_sudo_run_records_the_shell` then fails. Restore
+   it, and paste both `test result:` lines as your tool output printed
+   them.
+3. `grep -c 'sudo_window' assets/memory/knowledge/config-reference.md`
+   prints at least `1`, and `cargo test --lib config_reference_is_generated`
+   passes.
+4. **Preservation:**
+   - `git diff --stat 78f18d1e -- Cargo.toml Cargo.lock tests/ src/ai/ src/cli/ src/main.rs src/ipc.rs`
+     prints nothing.
+   - `cargo test --test hygiene --test layering --test doc_truth`
+     passes.
+5. **Evidence:** paste into the Update Log:
+   - the red line from step 3 of the edit order;
+   - the lines from criterion 2;
+   - the green lines for criteria 1, 3 and 4.
+
+## Test plan
+
+- The routing function's tests, in `session_tests.rs`.
+- The record's tests, in `shell_exec_tests.rs`, with the fake-sudo
+  fixtures.
+- `pick_shell_for_run` is a thin branch over the tested function.
+
+## Authorizations
+
+- A new `ShellRecord` field and setter.
+- A new config key, `[shells] sudo_window`.
+- No new dependency, no IPC change, no AI tool change.
+
+## Out of scope
+
+- Probing `sudo -n true` at the window's edge, and showing the live-sudo
+  shell in `list_shells` and `[SHELLS]` (phase 07d).
+- Background (`wait: false`) runs, ghosts and named-host connect flows:
+  their shell choice does not change.
+
+## Spec
+
+1. **Break down** — record a short task list in the Update Log.
+2. **Implement** — Required behaviours 1–5, in the edit order above.
+3. **Definition of done** — the four gates pass, and acceptance
+   criteria 1–4 hold.
+4. **Evidence** — criterion 5: paste the outputs into the Update Log,
+   then set Status to `review` here and in the milestone README.
+
+You have up to 1200 turns, so use them efficiently.
+
+## Update Log
