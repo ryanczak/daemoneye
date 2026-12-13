@@ -1,7 +1,7 @@
 # Phase 07d — sudo-shell-probe: trust the clock, check at the edge, show it
 
 **Milestone:** M48 — Issue backlog
-**Status:** review
+**Status:** in-progress (bounced: bug-07d-1, bug-07d-2, bug-07d-3)
 **Drafted:** 2026-12-12
 **Depends on:** phase 07c (done)
 **Estimated diff:** about +260 / −20 lines (half of it tests)
@@ -10,6 +10,11 @@
 ## Status history
 
 - 2026-12-12 — drafted (todo). This is the second half of #26.
+- 2026-12-12 — review → in-progress: bounced with
+  [bug-07d-1](bugs/bug-07d-1.md) (a busy shell at the edge is probed and
+  cleared), [bug-07d-2](bugs/bug-07d-2.md) (a 07c test runs a real sudo)
+  and [bug-07d-3](bugs/bug-07d-3.md) (criterion 3's diff names
+  `shell_exec.rs`). Criteria 5–7 added.
 
 ## Goal
 
@@ -163,10 +168,30 @@ other file.
      prints nothing.
    - `cargo test --test hygiene --test layering --test doc_truth`
      passes.
-4. **Evidence:** paste into the Update Log:
+5. **A busy shell at the edge is not probed** ([bug-07d-1](bugs/bug-07d-1.md)).
+   This loop prints nothing (today it prints `missing: …`):
+   `for t in live_sudo_shell_does_not_probe_a_busy_shell_at_the_edge; do grep -rqE "fn $t\b" src || echo "missing: $t"; done`
+   The test makes the shell busy with `busy_until_running`, seeds a
+   record `now - 860` with window 900, and passes a counting check. It
+   asserts the shell is not chosen, the check was called 0 times, and the
+   record is still `Some(now - 860)`. It ends the `sleep` with
+   `cancel_busy`. Moving the check back before the prompt test makes it
+   fail. Paste both `test result:` lines as your tool output printed
+   them.
+6. **No test runs a real sudo** ([bug-07d-2](bugs/bug-07d-2.md)). This
+   prints a `test result: ok.` line and then `0`. Today it prints
+   `test result: FAILED. 41 passed; 1 failed; …` and then `1`:
+   `D=$(mktemp -d) && printf '#!/bin/sh\necho "$*" >> %s/calls\nexit 0\n' "$D" > "$D/sudo" && chmod +x "$D/sudo" && PATH="$D:$PATH" cargo test --lib -- shell::session::tests 2>&1 | grep '^test result'; cat "$D/calls" 2>/dev/null | wc -l; rm -rf "$D"`
+7. **Criterion 3 holds as written** ([bug-07d-3](bugs/bug-07d-3.md)): its
+   `git diff --stat 57ee7821 -- …` prints nothing (today it prints
+   `src/daemon/executor/shell_exec.rs | 2 +-`). `set_sudo_ok` keeps its
+   `u64` signature, no file exceeds the hygiene cap, and
+   `tests/hygiene_allowlist.txt` does not grow.
+8. **Evidence:** paste into the Update Log:
    - the red line from step 1 of the edit order;
    - the lines from criterion 2;
-   - the green lines for criteria 1 and 3.
+   - the green lines for criteria 1 and 3;
+   - the lines for criteria 5, 6 and 7.
 
 ## Test plan
 
@@ -192,9 +217,11 @@ other file.
 
 1. **Break down** — record a short task list in the Update Log.
 2. **Implement** — Required behaviours 1–4, in the edit order above.
+   On the bounce, fix bug-07d-1, bug-07d-2 and bug-07d-3 (criteria 5–7)
+   first. The rest of the phase is in place.
 3. **Definition of done** — the four gates pass, and acceptance
-   criteria 1–3 hold.
-4. **Evidence** — criterion 4: paste the outputs into the Update Log,
+   criteria 1–3 and 5–7 hold.
+4. **Evidence** — criterion 8: paste the outputs into the Update Log,
    then set Status to `review` here and in the milestone README.
 
 You have up to 1200 turns, so use them efficiently.
@@ -499,3 +526,22 @@ kill: (-1615987): No such process
 **Commit:** 6e7113ae5ff378f381d4aa4fc440702618d02380
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-12 (bounced)
+
+- **Verdict:** bounced
+- **Bugs:** [bug-07d-1](bugs/bug-07d-1.md) (major),
+  [bug-07d-2](bugs/bug-07d-2.md) (major),
+  [bug-07d-3](bugs/bug-07d-3.md) (minor)
+- **Executor:** GLM-5.3-Flash (run 4f9f79df, 225 turns)
+- **Gates (reviewer re-run):** fmt, build, clippy and test all exit 0.
+- **Evidence:** the mutation lines (turn 167) and the step-1 red line
+  (turn 211) are real tool results. The step-1 red was produced by
+  stubbing the rule **after** the implementation landed, not "before" as
+  the entry above says (the executor's turn-211 reasoning admits it).
+- **Leak check:** `find ~/.daemoneye -newer /tmp/de-m48-07d-marker -not -path '*/var/*'`
+  prints nothing.
+- **Scope deviations:** `shell_exec.rs` (bug-07d-3), the `registry.rs`
+  module doc shortened to fit the cap, and `ShellRow.sudo_ok_unix` (an
+  extra field, reasoned and accepted).
+
