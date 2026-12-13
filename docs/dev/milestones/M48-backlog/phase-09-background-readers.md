@@ -294,3 +294,55 @@ nothing.
 Notable: `WatchShell` had no summary or wire test literal of its own, so the
 compiler named only `ReadShellScreen` literals; both variants were updated
 anyway.
+
+### Notes for executor — re-dispatch 1 (architect, 2026-12-13)
+
+The first run committed step 1 (`4efa4c1b`, the parameter plumbing), then
+read for 100 turns without an edit and was stopped. **Step 1 is done. Do
+not re-read the plumbing. Start at step 2, and make your first file edit
+by turn 5.** Everything the first run went looking for is answered
+below.
+
+- **A "ghost caller" is just `is_ghost: true`.** It is the last argument
+  of `dispatch_shells::dispatch`. No ghost session, `GhostSession`,
+  `GhostConfig` or `Owner::Ghost` set-up is needed. `session_id` can be
+  any string, such as `Some("bg-test")`.
+- **Where the tests live.** Create `src/daemon/executor/bg_reader.rs`
+  holding only a `#[cfg(test)] mod tests` at first, and add
+  `mod bg_reader;` to `src/daemon/executor/mod.rs` beside `mod bg_shell;`.
+  `dispatch_shells::dispatch` is `pub(super)`, so it is visible from
+  `bg_reader`'s tests as `crate::daemon::executor::dispatch_shells::dispatch`.
+  The client is `crate::daemon::executor::client::NoClient`.
+- **The first red test, in shape.** It calls `dispatch` with:
+  - `&ShellCall::WatchShell { shell: "s9".into(), pattern: None, timeout_secs: 1, background: true }`;
+  - `&mut NoClient`, `Some("bg-test")`, `&ShellRegistry::default()`, `true`.
+
+  It takes `crate::test_home()` once, matches
+  `ToolCallOutcome::Result(text)`, and asserts `text` starts with
+  `Error:` and mentions `background`. Against today's arm it returns the
+  unknown-shell error, which never mentions `background`, so it is red.
+  Paste that `test result:` line.
+- **Threading the handles.** Add two parameters to
+  `dispatch_shells::dispatch`:
+  - `bus: &std::sync::Arc<crate::bus::Bus>`;
+  - `sessions: &crate::daemon::session::SessionStore`.
+
+  `route.rs` passes `ctx.bus, ctx.sessions`. `SessionCtx` already has
+  both fields with exactly those types. Update the red test's call when
+  the signature changes.
+- **The publish lock.** Do not investigate `Bus::publish` further.
+  Follow `bg_shell::await_and_notify`: take a bool from
+  `with_sessions(&sessions, |store| store.contains_key(&session_id))`,
+  return it, and only then call `bus.publish(notice)` outside that
+  closure.
+- **The notice title** is `[Background Watch Completed]` for both tools.
+  The `tool` label says which tool it was.
+- **The up-front checks.** Each reader starts with the shell lookup and
+  then the regex compiles: `unknown_shell_error(reg, shell)` in
+  `shell_watch.rs`, and the `pattern` / `wait_for` compiles at the top
+  of `read_shell_screen_in`. Move those lines into
+  `pub(crate) fn watch_shell_precheck(reg, shell, pattern) -> Option<String>`
+  and `pub(crate) fn read_shell_screen_precheck(reg, shell, pattern, wait_for) -> Option<String>`,
+  which return the refusal text. Each reader calls its own precheck
+  first, so the foreground behaviour is unchanged.
+
