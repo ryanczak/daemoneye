@@ -18,8 +18,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M49 phase 01 sbx-056, not yet drafted. It starts
-once the PE has restarted the sbx daemon onto v0.56.0.
+**Active phase:** M49 phase 01 sbx-056
+([`phase-01-sbx-056.md`](milestones/M49-sandbox-fitting/phase-01-sbx-056.md)),
+drafted 2026-12-13, todo. The v0.56.0 fixtures and measurements are in
+`tests/fixtures/sbx/v0.56.0/`.
 
 M48 closed: the retrospective is in the milestone
 README; the PE signed off on M48 and on the WORKFLOW.md order-rule fold
