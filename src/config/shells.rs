@@ -34,6 +34,14 @@ pub struct ShellsConfig {
     /// to whole days). `"0s"` = keep forever. Default: `"7d"`.
     #[serde(default = "default_shells_log_retention")]
     pub log_retention: super::units::ConfigDuration,
+    /// How long after a shell last completed a sudo command it counts as
+    /// holding a live sudo session — sudo caches the credential per tty and
+    /// every PTY shell is its own tty, so a sudo command with no `shell`
+    /// argument is routed to this session's shell whose sudo is still inside
+    /// this window. `"0s"` turns the routing off.
+    /// Default: `"15m"`.
+    #[serde(default = "default_shells_sudo_window")]
+    pub sudo_window: super::units::ConfigDuration,
     /// Rows of scrollback the screen model retains per shell.
     /// Default: 5000.
     #[serde(default = "default_shells_scrollback_lines")]
@@ -71,6 +79,11 @@ fn default_shells_log_retention() -> super::units::ConfigDuration {
     super::units::ConfigDuration::from_secs(7 * 86_400)
 }
 
+/// Default live-sudo routing window (900 s = 15 min).
+fn default_shells_sudo_window() -> super::units::ConfigDuration {
+    super::units::ConfigDuration::from_secs(900)
+}
+
 /// Default scrollback depth (5000 rows per shell).
 fn default_shells_scrollback_lines() -> u32 {
     5000
@@ -94,6 +107,7 @@ impl Default for ShellsConfig {
             detach_close: default_shells_detach_close(),
             idle_reap: default_shells_idle_reap(),
             log_retention: default_shells_log_retention(),
+            sudo_window: default_shells_sudo_window(),
             scrollback_lines: default_shells_scrollback_lines(),
             rows: default_shells_rows(),
             cols: default_shells_cols(),

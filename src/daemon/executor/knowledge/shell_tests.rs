@@ -163,6 +163,7 @@ fn insert(reg: &ShellRegistry, index: u32, owner: Owner, started_unix: u64) {
                 last_foreground: None,
                 in_flight: None,
                 last_programs: Vec::new(),
+                sudo_ok_unix: None,
             },
         );
     });

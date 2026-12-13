@@ -162,6 +162,12 @@ pub struct ShellRecord {
     /// `Status` probe carried, as a bounded live refresh stored them.
     /// Formatting reads only what is stored, never the socket.
     pub last_programs: Vec<crate::shell::program_status::Record>,
+    /// Unix second sudo last completed in this shell — the end marker came
+    /// back and no password prompt was given up, so sudo authenticated
+    /// regardless of the command's own exit code. sudo caches the credential
+    /// per tty, and every PTY shell is its own tty, so this marks the shell
+    /// whose sudo session may still be live (see `[shells] sudo_window`).
+    pub sudo_ok_unix: Option<u64>,
 }
 
 /// A wrapped command the daemon has outstanding on a shell: what it is and
@@ -228,6 +234,17 @@ pub fn clear_in_flight(reg: &ShellRegistry, id: &ShellId) {
     with_shells(reg, |store| {
         if let Some(record) = store.get_mut(id.as_str()) {
             record.in_flight = None;
+        }
+    });
+}
+
+/// Record that sudo last completed in `id`'s shell at `unix` — the end marker
+/// came back with no password prompt given up, so sudo authenticated. A no-op
+/// when the id is not in the registry.
+pub fn set_sudo_ok(reg: &ShellRegistry, id: &ShellId, unix: u64) {
+    with_shells(reg, |store| {
+        if let Some(record) = store.get_mut(id.as_str()) {
+            record.sudo_ok_unix = Some(unix);
         }
     });
 }
@@ -431,6 +448,7 @@ where
                 last_foreground: None,
                 in_flight: None,
                 last_programs: Vec::new(),
+                sudo_ok_unix: None,
             },
         );
         Ok(id)
@@ -617,6 +635,7 @@ pub fn adopt_at_startup(reg: &ShellRegistry, dir: &Path, logs: &Path) -> Vec<She
                     last_foreground: None,
                     in_flight: None,
                     last_programs: Vec::new(),
+                    sudo_ok_unix: None,
                 },
             );
         }

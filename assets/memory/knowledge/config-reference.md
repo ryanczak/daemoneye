@@ -366,6 +366,7 @@ via `spawn_size`), and the screen model reads `scrollback_lines`.
 | `shells.max_per_owner` | integer ≥ 0 | `5` | reload | Max concurrent shells one owner (a chat session, a ghost) may hold. 0 = unlimited. Default: 5. |
 | `shells.rows` | integer 0–65535 | `40` | reload | Rows of the PTY every production spawn opens. Default: 40. |
 | `shells.scrollback_lines` | integer ≥ 0 | `5000` | reload | Rows of scrollback the screen model retains per shell. Default: 5000. |
+| `shells.sudo_window` | `ConfigDuration` | `15m` | reload | How long after a shell last completed a sudo command it counts as holding a live sudo session — sudo caches the credential per tty and every PTY shell is its own tty, so a sudo command with no `shell` argument is routed to this session's shell whose sudo is still inside this window. `"0s"` turns the routing off. Default: `"15m"`. |
 
 ## `[skills]`
 

@@ -216,6 +216,7 @@ mod tests {
             last_foreground: None,
             in_flight: None,
             last_programs: Vec::new(),
+            sudo_ok_unix: None,
         }
     }
 

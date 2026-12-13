@@ -2202,6 +2202,7 @@ async fn program_status_surface_list_shells_survives_a_host_that_does_not_answer
                     title: None,
                     msg: None,
                 }],
+                sudo_ok_unix: None,
             },
         );
     });

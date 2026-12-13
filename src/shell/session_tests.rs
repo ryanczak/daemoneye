@@ -174,6 +174,7 @@ async fn a_remote_shell_is_never_reused_for_a_local_command() {
                 last_foreground: None,
                 in_flight: None,
                 last_programs: Vec::new(),
+                sudo_ok_unix: None,
             },
         );
     });
@@ -228,6 +229,7 @@ async fn session_replaces_a_shell_whose_host_is_dead() {
                 last_foreground: None,
                 in_flight: None,
                 last_programs: Vec::new(),
+                sudo_ok_unix: None,
             },
         );
     });
@@ -282,6 +284,7 @@ async fn session_honours_the_per_owner_cap() {
                 last_foreground: None,
                 in_flight: None,
                 last_programs: Vec::new(),
+                sudo_ok_unix: None,
             },
         );
         store.insert(
@@ -297,6 +300,7 @@ async fn session_honours_the_per_owner_cap() {
                 last_foreground: None,
                 in_flight: None,
                 last_programs: Vec::new(),
+                sudo_ok_unix: None,
             },
         );
     });
@@ -369,6 +373,7 @@ async fn session_dedicated_shell_is_never_reused_by_shell_for_owner() {
                 last_foreground: None,
                 in_flight: None,
                 last_programs: Vec::new(),
+                sudo_ok_unix: None,
             },
         );
     });
@@ -592,6 +597,7 @@ fn shell_marker_name_is_posix_inside_a_sandbox() {
         last_foreground: None,
         in_flight: None,
         last_programs: Vec::new(),
+        sudo_ok_unix: None,
     };
     let plain = ShellRecord {
         id: ShellId::from_index(10),
@@ -604,6 +610,7 @@ fn shell_marker_name_is_posix_inside_a_sandbox() {
         last_foreground: None,
         in_flight: None,
         last_programs: Vec::new(),
+        sudo_ok_unix: None,
     };
     with_fish_shell(|| {
         assert_eq!(
