@@ -16,7 +16,7 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M48 phase 07c sudo-shell-route (below). Phase 01 script-write-event
+**Active phase:** M48 phase 07d sudo-shell-probe (below). Phase 01 script-write-event
 ([`phase-01-script-write-event.md`](milestones/M48-backlog/phase-01-script-write-event.md)),
 done 2026-12-12 (approved first try).
 Phase 02 agent-merge
@@ -66,6 +66,11 @@ done 2026-12-12 (escalated: bug-07b-1, `setup --overwrite-all` printed
 `Kept:` while it replaced the copy; fixed by architect takeover).
 Phase 07c sudo-shell-route
 ([`phase-07c-sudo-shell-route.md`](milestones/M48-backlog/phase-07c-sudo-shell-route.md)),
+done 2026-12-12 (escalated: bug-07c-1, shells ordered by index rather than
+by sudo recency, and bug-07c-2, an eager fallback probe; both fixed by
+architect takeover).
+Phase 07d sudo-shell-probe
+([`phase-07d-sudo-shell-probe.md`](milestones/M48-backlog/phase-07d-sudo-shell-probe.md)),
 drafted 2026-12-12, todo.
 
 M47 history:
