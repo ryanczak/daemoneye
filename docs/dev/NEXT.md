@@ -1,10 +1,12 @@
-**Active milestone:** M48 Issue backlog
-([`README.md`](milestones/M48-backlog/README.md)), scoped 2026-12-12,
-release 2.20.0. M49 Sandbox fitting follows it, then DaemonEye as an
-MCP server.
+**Active milestone:** none. M49 Sandbox fitting is next (not yet
+scoped; issue #27 is a candidate for its first phase), then DaemonEye as
+an MCP server; the PE starts it.
+M48 Issue backlog
+([`README.md`](milestones/M48-backlog/README.md)) closed 2026-12-13 as
+`2.20.0`, not yet pushed.
 M47 Knowledge: Agent Skills
 ([`README.md`](milestones/M47-knowledge/README.md)) closed 2026-12-10 as
-`2.19.0`, not yet pushed.
+`2.19.0`, pushed 2026-12-10.
 M46 Configuration management
 ([`README.md`](milestones/M46-config/README.md)) closed 2026-12-07 as
 `2.18.0`, pushed 2026-12-07.
@@ -16,7 +18,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M48 phase 12 backlog-docs-live-close (below). Phase 01 script-write-event
+**Active phase:** none. The M48 retrospective is in the milestone
+README; the PE signed off on M48 and on the WORKFLOW.md order-rule fold
+(pre-dispatch check, rule 9).
+
+M48 history: Phase 01 script-write-event
 ([`phase-01-script-write-event.md`](milestones/M48-backlog/phase-01-script-write-event.md)),
 done 2026-12-12 (approved first try).
 Phase 02 agent-merge
@@ -92,9 +98,9 @@ Phase 11 chat-escape-hardening
 done 2026-12-13 (approved first try).
 Phase 12 backlog-docs-live-close
 ([`phase-12-backlog-docs-live-close.md`](milestones/M48-backlog/phase-12-backlog-docs-live-close.md)),
-drafted 2026-12-13, todo. Run by the architect with the PE: the
-architecture.md wording, the live checks and closing the issues each
-wait for the PE.
+done 2026-12-13 (architect with the PE: the docs pass, architecture
+§ 2.1 / § 2.2, the live checks, follow-ups filed as #27–#32; the
+issue-closing comments are held until the 2.20.0 push).
 
 M47 history:
 - 13 skills-live-close — done 2026-12-10 (architect takeover; the PE

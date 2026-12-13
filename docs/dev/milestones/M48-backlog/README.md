@@ -4,7 +4,7 @@
 #24, #25, #26; #26 added 2026-12-12 mid-milestone). Each one leaves behaviour that is honest, audited and safe by
 default, and long interactive work no longer holds the chat.
 
-**Status:** planning. Scoped 2026-12-12 against `6a976990` (2.19.0).
+**Status:** done. Scoped 2026-12-12 against `6a976990` (2.19.0); closed 2026-12-13.
 
 **Release:** 2.20.0
 
@@ -177,7 +177,7 @@ on the daemoneye github issue backlog". Every issue was checked against
 | 10a | auto-turn-daemon ([phase-10a-auto-turn-daemon.md](phase-10a-auto-turn-daemon.md)) — #14: the wake push on presence for background watches and `wait: false` completions, `[chat] max_auto_turns`, its counter and the pause notice | done |
 | 10b | auto-turn-client ([phase-10b-auto-turn-client.md](phase-10b-auto-turn-client.md)) — #14: the idle chat client submits the woken turn; mid-typing defers | done |
 | 11 | chat-escape-hardening ([phase-11-chat-escape-hardening.md](phase-11-chat-escape-hardening.md)) — #19: hostile-escape and SGR tests on the chat turn path, and any fix they need | done        |
-| 12 | backlog-docs-live-close ([phase-12-backlog-docs-live-close.md](phase-12-backlog-docs-live-close.md)) — CLAUDE.md, README, architecture § 2.1 / 2.2; live checks on pinky (replaced binary, host job, auto-turn chain); issues closed | in-progress |
+| 12 | backlog-docs-live-close ([phase-12-backlog-docs-live-close.md](phase-12-backlog-docs-live-close.md)) — CLAUDE.md, README, architecture § 2.1 / 2.2; live checks on pinky (replaced binary, host job, auto-turn chain); issues closed | done |
 
 Phases may split or merge at drafting. The table is the plan, not a
 commitment to thirteen.
@@ -240,7 +240,8 @@ commitment to thirteen.
     12).
   - **Not run live:** a `background: true` watch on a long TUI task.
     The background-watch producer (09) is covered by unit tests only;
-    the wake sink it feeds is the one exercised live.
+    the wake sink it feeds is the one exercised live. The PE accepted
+    the unit tests (2026-12-13).
 - **#19 — escapes.** A stub model streamed hostile escapes into the
   chat. SGR rendered as colour and every other escape was inert. The PE
   confirmed in a real terminal that the title, the clipboard and the
@@ -321,8 +322,8 @@ commitment to thirteen.
   removed a line it had just appended with a wrong failure class. The
   file still parses. Reported to the PE at the time.
 
-**Fold (proposed, needs PE sign-off):** WORKFLOW.md § "Acceptance
-criteria". A spec rule that states an order or a precedence
+**Fold (PE sign-off 2026-12-13):** WORKFLOW.md § "Acceptance
+criteria", pre-dispatch check rule 9. A spec rule that states an order or a precedence
 ("before", "only once", "prefers", "most recent") must name a test
 case in which the wrong order produces a different observable result.
 The pre-dispatch check confirms that test would fail with the order

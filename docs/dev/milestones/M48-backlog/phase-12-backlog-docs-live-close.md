@@ -1,7 +1,7 @@
 # Phase 12 — backlog-docs-live-close: the docs, the live checks on pinky, the issues closed
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-13
 **Depends on:** phases 01–11 (done)
 **Estimated diff:** docs only, about +150 / −20 lines
@@ -415,3 +415,13 @@ The PE agreed the dispositions, and the follow-ups were filed from
 - **#32** — the `update_schedule` panel wording and its empty `⚙`
   line.
 
+### Review verdict — 2026-12-13
+
+- **Verdict:** escalated
+- **Bounces:** none
+- **Executor:** Claude Code (direct), with the PE at the keyboard for
+  the attended live checks
+- **Scope deviations:** none. The #14 background-TUI-watch live check
+  was not run; the PE accepted its unit tests.
+- **Calibration:** the order-rule fold (WORKFLOW.md pre-dispatch check,
+  rule 9), signed off by the PE.

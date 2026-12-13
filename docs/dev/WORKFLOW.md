@@ -258,6 +258,17 @@ Before dispatch, with the finished Spec in front of you:
 
    Before the phase is dispatched, the stays column must be empty, or the
    criterion's expected output must name the lines that stay.
+9. **An order rule names a test where the wrong order shows.** A Spec
+   rule that states an order or a precedence ("before", "only once",
+   "prefers", "most recent", "refuse before …") must name a test case in
+   which the wrong order produces a different observable result:
+   - the recency differs from the index;
+   - the gate is false while the side effect would be visible;
+   - the refused input is one the later step would change.
+   At drafting, confirm that this test would fail with the order
+   reversed. A test whose fixture makes both orders agree, or whose
+   negative case uses an input that cannot reach the rule (an unknown
+   id, an empty list), cannot catch the bug.
 
 *(Rule 8 folded 2026-11-29 at the M42 close, on PE sign-off. There were
 five occurrences in one milestone, each a substring or word grep that also
@@ -284,6 +295,17 @@ test-code site or ran a grep over a directory that included test files:
   production code;
 - 09g: the layering gate's own self-test used the module being removed
   as sample data.)*
+
+*(Rule 9 folded 2026-12-13 at the M48 close, on PE sign-off. Four of
+M48's 17 bugs were an order or precedence rule the spec stated and no
+test could catch:
+- 07c-1: "most recent" passed on index order, because the "prefers" test
+  never made recency and index disagree;
+- 07d-1: the edge probe was typed into a busy shell, because the busy
+  check came after the side effect;
+- 10a-2: a refused auto turn ran the compaction ladder first;
+- 10a-3: the "ghost is not woken" test used an unknown id, so it passed
+  either way.)*
 
 *(Rules 6 and 7 folded 2026-10-25 at M30 close, on PE sign-off. Rule 6:
 four occurrences (bug-07-1, bug-09-1, phase 12's two bounces with seven

@@ -6,7 +6,7 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
 2.2.0, …); fixes between closes are patch releases. See `REXYMCP.md`
 § Versioning.
 
-## [Unreleased]
+## [2.20.0] — 2026-12-13 — M48 Issue backlog
 
 M48 Issue backlog closes the eight open GitHub issues (#14, #19, #20,
 #22–#26). Long interactive work no longer holds the chat: the agent can
