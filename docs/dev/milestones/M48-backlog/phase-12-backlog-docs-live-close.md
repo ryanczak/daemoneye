@@ -210,3 +210,10 @@ Gates:
   14, hygiene 16 and layering 13 pass.
 - The leak check prints nothing, and the real `sre.toml` is still 35251
   bytes.
+
+### Update — 2026-12-13 (architecture.md, PE-approved)
+
+The PE approved the drafted wording as written, and it is applied:
+- § 2.1 gains the Auto-turns paragraph;
+- § 2.2 gains the Wake bullet;
+- § 2.7 is unchanged.

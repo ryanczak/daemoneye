@@ -196,12 +196,34 @@ A typed message at the approval prompt aborts the pending tool chain and
 re-enters the loop with the text as a plain user turn (course-correction without
 a synthetic tool error).
 
+**Auto-turns.** A chat turn can also start without the user typing. A
+background result addressed to a session lands in its history as an
+ordinary notice: a `wait: false` completion, or a `background: true`
+`watch_shell` / `read_shell_screen`. The daemon then pushes
+`Response::Wake { query }` on that chat's presence connection.
+- **An idle chat** submits `query` as an ordinary `Request::Ask` with
+  `auto: true`. The daemon never starts a turn itself: an auto-turn
+  passes through every budget, limit and approval a typed turn does.
+- **A chat whose user is mid-typing** submits nothing. The user's next
+  turn already has the notice in its history.
+- **The cap.** `[chat] max_auto_turns` (default 5; `0` is off) limits
+  consecutive auto-turns. At the cap the chat gets one pause notice, and
+  `handle_ask` refuses a further auto-turn before it touches any session
+  state. A typed turn resets the count.
+- **Ghost sessions** are never woken.
+
 ### 2.2 Event-driven / asynchronous flows
 
 - **Catch-up brief**: after a chat client's presence connection has been gone
   ≥ 30 s and notices accumulate, the next attach emits a `Response::SystemMsg`
   summarizing what happened (built by `build_catchup_brief()` from the notice
   journal).
+- **Wake**: the notice bus's inline `wake` sink runs after `history`. It
+  takes `Source::Background` notices that the history sink routes to a
+  live interactive session, and sends that session's presence
+  connection a `Response::Wake`, or the one pause notice at the cap
+  (§ 2.1, Auto-turns). It pushes only after releasing the session lock,
+  and only to the notice's own session.
 - **Webhook → watchdog → ghost**: an inbound alert is parsed, masked, and run
   past an AI watchdog (`use_tools=false`) whose final-line `GHOST_TRIGGER: YES`
   routes it into an autonomous ghost shell.
