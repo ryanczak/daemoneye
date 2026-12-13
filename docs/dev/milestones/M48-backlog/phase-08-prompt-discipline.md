@@ -11,6 +11,8 @@
 
 - 2026-12-12 — drafted (todo). Awaiting PE approval of the two architect
   wordings (M48 decision 6) before dispatch.
+- 2026-12-13 — PE approved both architect wordings (behaviours 3 and 4)
+  as written.
 
 ## Goal
 
@@ -50,7 +52,7 @@ All edits are in `assets/prompts/sre.toml`, `### Discipline` only.
      turn; re-reading after a change is fine.
    ```
 
-3. **Lookups (architect wording; PE approval pending).** Replace
+3. **Lookups (architect wording, PE-approved 2026-12-13).** Replace
    `- If a fact isn't found after one lookup, ask the user.` with:
 
    ```
@@ -58,7 +60,7 @@ All edits are in `assets/prompts/sre.toml`, `### Discipline` only.
      once, on every host it could live on), ask the user.
    ```
 
-4. **Retraction (architect wording; PE approval pending).** Add this
+4. **Retraction (architect wording, PE-approved 2026-12-13).** Add this
    bullet directly after the `After writing a runbook/memory/script` bullet:
 
    ```

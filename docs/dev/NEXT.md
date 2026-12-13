@@ -16,7 +16,7 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M48 phase 08 prompt-discipline (below), awaiting PE approval of its two architect wordings before dispatch. Phase 01 script-write-event
+**Active phase:** M48 phase 08 prompt-discipline (below). Phase 01 script-write-event
 ([`phase-01-script-write-event.md`](milestones/M48-backlog/phase-01-script-write-event.md)),
 done 2026-12-12 (approved first try).
 Phase 02 agent-merge
@@ -76,8 +76,8 @@ bug-07d-2, a 07c test running a real sudo; bug-07d-3, a changed setter
 signature; all fixed by architect takeover). #26 is complete.
 Phase 08 prompt-discipline
 ([`phase-08-prompt-discipline.md`](milestones/M48-backlog/phase-08-prompt-discipline.md)),
-drafted 2026-12-12, todo; awaiting PE approval of the "reasonable search"
-and retraction wordings.
+drafted 2026-12-12, todo; the PE approved the "reasonable search" and
+retraction wordings on 2026-12-13.
 
 M47 history:
 - 13 skills-live-close — done 2026-12-10 (architect takeover; the PE
