@@ -1,8 +1,9 @@
 use anyhow::{Context, Result};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::load::*;
+use super::prompt_seed::{SeedState, seed_state};
 use super::schema::config_schema;
 use super::types::Config;
 
@@ -90,11 +91,9 @@ impl Config {
             std::fs::write(&schema_path, schema)?;
         }
 
-        // Write the built-in SRE prompt if it doesn't already exist.
-        let sre_path = pd.join("sre.toml");
-        if !sre_path.exists() {
-            std::fs::write(&sre_path, SRE_PROMPT_TOML)?;
-        }
+        // The built-in SRE prompt, upgraded when an unmodified copy is stale
+        // and kept when the user edited it (see `sync_sre_prompt`).
+        sync_sre_prompt()?;
 
         // Seed built-in knowledge memories if they don't already exist.
         // User edits are preserved — we only write on first run.
@@ -249,7 +248,58 @@ pub fn overwrite_knowledge_memories() -> Result<()> {
 pub fn overwrite_sre_prompt() -> Result<()> {
     let sre_path = prompts_dir().join("sre.toml");
     std::fs::write(&sre_path, SRE_PROMPT_TOML)
-        .with_context(|| format!("overwriting SRE prompt at {}", sre_path.display()))
+        .with_context(|| format!("overwriting SRE prompt at {}", sre_path.display()))?;
+    write_sre_seed_record(&sre_path)
+}
+
+/// `~/.daemoneye/etc/prompts/.sre.toml.seed` — the lowercase hex SHA-256 of
+/// the built-in text `sre.toml` was written from.
+pub fn sre_seed_path() -> PathBuf {
+    prompts_dir().join(".sre.toml.seed")
+}
+
+/// Write the seed record for the `sre.toml` at `sre_path`, hashing the
+/// built-in text (not the file — they are the same by every caller's
+/// invariant).
+fn write_sre_seed_record(sre_path: &Path) -> Result<()> {
+    let record = crate::config::prompt_seed::sha256_hex(SRE_PROMPT_TOML.as_bytes());
+    std::fs::write(sre_seed_path(), record)
+        .with_context(|| format!("writing the seed record for {}", sre_path.display()))
+}
+
+/// Bring the on-disk `sre.toml` in line with the built-in, the way a package
+/// manager treats a config file: a missing copy is written with its seed
+/// record, an identical copy is adopted (its record written if missing), an
+/// unmodified stale copy is upgraded, and a modified or unrecorded copy is
+/// left alone (flagged by the workspace check).
+fn sync_sre_prompt() -> Result<()> {
+    let sre_path = prompts_dir().join("sre.toml");
+    let on_disk = std::fs::read_to_string(&sre_path).ok();
+    let record = std::fs::read_to_string(sre_seed_path()).ok();
+    match seed_state(on_disk.as_deref(), record.as_deref(), SRE_PROMPT_TOML) {
+        SeedState::Missing => {
+            std::fs::write(&sre_path, SRE_PROMPT_TOML)
+                .with_context(|| format!("seeding the SRE prompt at {}", sre_path.display()))?;
+            write_sre_seed_record(&sre_path)
+        }
+        SeedState::Current => {
+            let expected = crate::config::prompt_seed::sha256_hex(SRE_PROMPT_TOML.as_bytes());
+            if record.as_deref().map(str::trim) != Some(expected.as_str()) {
+                write_sre_seed_record(&sre_path)?;
+            }
+            Ok(())
+        }
+        SeedState::Stale => {
+            log::info!(
+                "upgraded the unmodified seeded prompt at {}",
+                sre_path.display()
+            );
+            std::fs::write(&sre_path, SRE_PROMPT_TOML)
+                .with_context(|| format!("upgrading the SRE prompt at {}", sre_path.display()))?;
+            write_sre_seed_record(&sre_path)
+        }
+        SeedState::Modified | SeedState::Unrecorded => Ok(()),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -263,7 +313,9 @@ pub const DAEMONEYE_KIT_YAML: &str = include_str!("../../assets/kits/daemoneye/k
 // Built-in SRE prompt (also written to ~/.daemoneye/etc/prompts/sre.toml on startup)
 // ---------------------------------------------------------------------------
 
-pub(crate) const SRE_PROMPT_TOML: &str = include_str!("../../assets/prompts/sre.toml");
+/// The built-in SRE prompt. `pub` because the workspace check needs it to
+/// compare a user's copy against; hashed by the seed record.
+pub const SRE_PROMPT_TOML: &str = include_str!("../../assets/prompts/sre.toml");
 
 // ---------------------------------------------------------------------------
 // Seeded knowledge memories (written to ~/.daemoneye/memory/knowledge/ on first run)

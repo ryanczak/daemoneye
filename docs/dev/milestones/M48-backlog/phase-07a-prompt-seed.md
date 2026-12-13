@@ -1,7 +1,7 @@
 # Phase 07a — prompt-seed: the seeded prompt knows what it was seeded from
 
 **Milestone:** M48 — Issue backlog
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-12
 **Depends on:** phase 06d (done)
 **Estimated diff:** about +260 / −10 lines (half of it tests)
@@ -209,3 +209,10 @@ they are not this phase's.
 You have up to 1200 turns, so use them efficiently.
 
 ## Update Log
+### Update — 2026-12-13 04:00 (started)
+
+Tasks:
+1. Write `src/config/prompt_seed.rs` — stub classifier first, red test, then the real classifier and the file-reading wrapper.
+2. Wire `sync_sre_prompt()` into `ensure_dirs` and the record write into `overwrite_sre_prompt` in `seeds.rs`.
+3. Add the workspace-check rule beside `prompt_diagnostics` in `workspace_check.rs`, with its tests.
+4. Run the gates, the mutation check, the preservation checks; paste the evidence.

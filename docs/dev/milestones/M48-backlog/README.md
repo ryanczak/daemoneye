@@ -150,7 +150,7 @@ on the daemoneye github issue backlog". Every issue was checked against
 | 06b | schedule-set-warning ([phase-06b-schedule-set-warning.md](phase-06b-schedule-set-warning.md)) — #25: the start / reload / `doctor` no-network job warning (workspace check); a job's profile counts as used | done |
 | 06c | schedule-set-ipc ([phase-06c-schedule-set-ipc.md](phase-06c-schedule-set-ipc.md)) — #25: one sandbox-change rule shared with `update_schedule`; `Request::ScheduleSetSandbox` and its daemon handler | done |
 | 06d | schedule-set-cli ([phase-06d-schedule-set-cli.md](phase-06d-schedule-set-cli.md)) — #25: `daemoneye schedule set <id> --sandbox …` (IPC to a running daemon, the file when stopped) | done |
-| 07a | prompt-seed ([phase-07a-prompt-seed.md](phase-07a-prompt-seed.md)) — #20: the seed record, auto-upgrade of an unmodified copy, a modified / unrecorded copy flagged by the workspace check | todo |
+| 07a | prompt-seed ([phase-07a-prompt-seed.md](phase-07a-prompt-seed.md)) — #20: the seed record, auto-upgrade of an unmodified copy, a modified / unrecorded copy flagged by the workspace check | in-progress |
 | 07b | prompts-diff — #20: `prompts diff` (non-zero on divergence), `prompts export`, `setup --overwrite-all` shows the diff first | todo |
 | 08 | prompt-discipline — #20: the narration block and Problem C wording in `sre.toml` | todo |
 | 09 | background-readers — #14: `background: true` on `watch_shell` / `read_shell_screen`, the origin-session notice, shell-gone and session-gone handling, ghost refusal | todo |

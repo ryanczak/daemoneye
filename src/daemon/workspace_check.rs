@@ -8,7 +8,7 @@
 //! start, carried in the reload reply and shown by `doctor`; it gates
 //! nothing.
 
-use crate::config::{Config, Diagnostic, KeyPath, SandboxNetwork, Severity};
+use crate::config::{Config, Diagnostic, KeyPath, SRE_PROMPT_TOML, SandboxNetwork, Severity};
 use crate::daemon::executor::sbx_lifecycle::profile_for;
 use crate::daemon::scheduled::{ScriptPlacement, script_job_placement};
 use crate::scheduler::{ActionOn, JobSandbox, JobStatus, ScheduledJob};
@@ -21,6 +21,7 @@ pub fn check_workspace(cfg: &Config) -> Vec<Diagnostic> {
     let agents = agent_diagnostics(cfg, &mut out);
     runbook_diagnostics(cfg, &agents, &mut out);
     prompt_diagnostics(cfg, &mut out);
+    prompt_seed_diagnostics(cfg, &mut out);
     unused_profile_diagnostics(cfg, &agents, &mut out);
     no_network_job_diagnostics(cfg, &mut out);
     out
@@ -235,6 +236,47 @@ fn prompt_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) {
             ),
         ));
     }
+}
+
+/// With the configured prompt a `sre.toml` copy that parses, a copy that
+/// differs from the built-in without a matching seed record — user-edited,
+/// or from before the seed record existed — is a `Warning`: it does not
+/// receive the built-in's updates. A file that does not parse is
+/// [`prompt_diagnostics`]' warning already.
+fn prompt_seed_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) {
+    if cfg.ai.prompt != "sre" {
+        return;
+    }
+    let path = crate::config::prompts_dir().join("sre.toml");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    if toml::from_str::<crate::config::PromptDef>(&text).is_err() {
+        return;
+    }
+    let record = std::fs::read_to_string(crate::config::sre_seed_path()).ok();
+    let state = crate::config::seed_state(Some(&text), record.as_deref(), SRE_PROMPT_TOML);
+    if !matches!(
+        state,
+        crate::config::SeedState::Modified | crate::config::SeedState::Unrecorded
+    ) {
+        return;
+    }
+    out.push(
+        warning(
+            &path.display().to_string(),
+            KeyPath::new().key("ai").key("prompt"),
+            format!(
+                "{} differs from the built-in prompt, so it does not receive \
+                 the built-in's updates",
+                path.display()
+            ),
+        )
+        .hint(
+            "compare it with `daemoneye prompts diff`, or replace it with the \
+             built-in via `daemoneye setup --overwrite-all`",
+        ),
+    );
 }
 
 /// With the sandbox enabled, a profile no agent, no host and no
@@ -790,6 +832,61 @@ mod tests {
         assert!(
             !Config::schedules_path().exists(),
             "the check must not create the store"
+        );
+    }
+
+    #[test]
+    fn workspace_warns_on_a_modified_prompt() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        let path = crate::config::prompts_dir().join("sre.toml");
+        std::fs::write(&path, "name = \"sre\"\nsystem = \"the user's edits\"\n")
+            .expect("write an edited copy");
+        let cfg = config(BASE);
+        assert_eq!(cfg.ai.prompt, "sre");
+
+        let diags = check_workspace(&cfg);
+        let warns = of(&diags, Severity::Warning);
+        assert_eq!(warns.len(), 1, "{diags:#?}");
+        assert!(
+            warns[0].message.contains("sre.toml") && warns[0].message.contains("built-in"),
+            "{diags:#?}"
+        );
+        assert!(
+            warns[0]
+                .hint
+                .as_deref()
+                .unwrap_or("")
+                .contains("prompts diff"),
+            "{diags:#?}"
+        );
+    }
+
+    #[test]
+    fn workspace_is_quiet_for_an_unmodified_prompt() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        let cfg = config(BASE);
+        assert_eq!(cfg.ai.prompt, "sre");
+        assert!(
+            check_workspace(&cfg).is_empty(),
+            "the seeded copy is the built-in: no warning"
+        );
+
+        // A stale copy with a matching record also stays quiet: it upgrades
+        // itself at the next start.
+        let path = crate::config::prompts_dir().join("sre.toml");
+        let old = "name = \"sre\"\nsystem = \"an old built-in\"\n";
+        std::fs::write(&path, old).expect("write a stale copy");
+        let record = crate::config::sre_seed_path();
+        std::fs::write(
+            &record,
+            crate::config::prompt_seed::sha256_hex(old.as_bytes()),
+        )
+        .expect("write a matching record");
+        assert!(
+            check_workspace(&cfg).is_empty(),
+            "a stale-but-recorded copy is not user-edited"
         );
     }
 }
