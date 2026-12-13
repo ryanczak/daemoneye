@@ -16,7 +16,7 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M48 phase 10a auto-turn-daemon (below). Phase 01 script-write-event
+**Active phase:** M48 phase 10b auto-turn-client (below). Phase 01 script-write-event
 ([`phase-01-script-write-event.md`](milestones/M48-backlog/phase-01-script-write-event.md)),
 done 2026-12-12 (approved first try).
 Phase 02 agent-merge
@@ -83,6 +83,9 @@ Phase 09 background-readers
 done 2026-12-13 (escalated: two executor stalls, architect takeover).
 Phase 10a auto-turn-daemon
 ([`phase-10a-auto-turn-daemon.md`](milestones/M48-backlog/phase-10a-auto-turn-daemon.md)),
+done 2026-12-13 (escalated: one bounce, three bugs, architect takeover).
+Phase 10b auto-turn-client
+([`phase-10b-auto-turn-client.md`](milestones/M48-backlog/phase-10b-auto-turn-client.md)),
 drafted 2026-12-13, todo.
 
 M47 history:
