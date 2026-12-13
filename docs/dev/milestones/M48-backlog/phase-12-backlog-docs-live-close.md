@@ -356,3 +356,15 @@ Same harness. The PE was attached to the chat in a real terminal.
   daemon was started again. An edge case; the old daemon cannot wait
   for its successor, because the successor needs the flock.
 
+- **#25 `update_schedule` — pass.**
+  - Asked to set `m48-host-job` to `inherit`, the model called
+    `list_schedules` and then `update_schedule`.
+  - The approval panel read `⚙ AI wants to schedule: m48-host-job (every
+    1m)` / `Action: script: whereami.sh; sandbox: host → inherit`.
+  - On `y`, the store holds `m48-host-job inherit`.
+  - The event `schedule_updated` (`old: host`, `new: inherit`,
+    `session`) was logged. The CLI change earlier logged `via: cli`.
+  - The result was `Updated job 'm48-host-job': sandbox host → inherit`.
+  - Cosmetic nit: the heading says "schedule" for an update, and an
+    empty `⚙` label line sits above `Approve?`.
+
