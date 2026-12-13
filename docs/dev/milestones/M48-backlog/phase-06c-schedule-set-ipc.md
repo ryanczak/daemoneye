@@ -1,7 +1,7 @@
 # Phase 06c — schedule-set-ipc: one sandbox-change rule, and the daemon's request for it
 
 **Milestone:** M48 — Issue backlog
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-12
 **Depends on:** phase 06b (done)
 **Estimated diff:** about +220 / −40 lines (half of it tests)
@@ -11,6 +11,11 @@
 
 - 2026-12-12 — drafted (todo). This is the daemon half of
   `daemoneye schedule set`. The CLI half is phase 06d.
+- 2026-12-12 — run 1 complete → review; bounced (in-progress) on
+  [bug-06c-1](bugs/bug-06c-1.md): `ScheduleSetSandbox` was also added to
+  the `Response` enum, where nothing sends or matches it (only the
+  kind-name arm in `src/ipc_types.rs` that the compiler then asked for).
+  Criterion 5 added.
 
 ## Goal
 
@@ -154,6 +159,18 @@ or the workspace check: they are not this phase's.
    - the red line from step 3 of the edit order;
    - the lines from criterion 2;
    - the green lines for criteria 1 and 3.
+5. **Bounce — bug-06c-1 (the dead Response variant).** Only the
+   `Request` enum gets a `ScheduleSetSandbox` variant. The handler
+   already answers `Response::Ok` / `Response::Error`. These print `1`,
+   nothing, and nothing. Against `2e093fb7` they print `2`, the
+   `src/ipc_types.rs:453` line, and a diff:
+   - `grep -cE '^\s+ScheduleSetSandbox' src/ipc.rs`
+   - `grep -rn "Response::ScheduleSetSandbox" src`
+   - `git diff f2ec3826 -- src/ipc_types.rs`
+
+   `cargo test --lib set_sandbox_reply` still passes 6 tests. Paste its
+   `test result:` line and the three outputs above in a new Update Log
+   entry, as your own tool output printed them.
 
 ## Test plan
 
@@ -176,7 +193,7 @@ or the workspace check: they are not this phase's.
 1. **Break down** — record a short task list in the Update Log.
 2. **Implement** — Required behaviours 1–3, in the edit order above.
 3. **Definition of done** — the four gates pass, and acceptance
-   criteria 1–3 hold.
+   criteria 1–3 and 5 hold.
 4. **Evidence** — criterion 4: paste the outputs into the Update Log,
    then set Status to `review` here and in the milestone README.
 
@@ -407,3 +424,34 @@ kill: (-1117458): No such process
 **Commit:** 205ae47a5dfe374445e9cbd62bb056ef726f51c8
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-12 (bounced)
+
+- **Verdict:** bounced, [bug-06c-1](bugs/bug-06c-1.md) (major): a
+  `Response::ScheduleSetSandbox` variant (`src/ipc.rs:552-556`) that
+  nothing sends or matches. It was not authorized, and the
+  `src/ipc_types.rs` arm exists only because of it. See criterion 5.
+- **Gates (reviewer re-run, separately):** fmt, build, clippy
+  `-D warnings` and `cargo test` all pass (lib: 4272 passed, 0 failed,
+  10 ignored).
+- **Evidence:** the criterion-2 mutation red line is in the session log
+  as real tool output (turn 171; the mutation was at turns 169–170; the
+  restore was at turn 172). The test asserts `JobSandbox::Host`, so the
+  mutation does break it. The step-3 red line is missing, and the
+  executor said so instead of inventing one. Accepted.
+- **Scope deviations accepted:** `src/daemon/executor/mod.rs`
+  (`pub(crate) mod schedule`) is needed for the server module to reach
+  `plan_sandbox_change`. The extra test
+  `set_sandbox_reply_refuses_a_non_script_job` is accepted. The
+  `src/ipc_types.rs` arm goes away with the bug fix.
+- **Notes:** `set_sandbox_reply` looks the job up and then sets it
+  without holding a lock across the two steps. `ScheduleStore::set_sandbox`
+  is atomic under its write lock, so the only effect of the gap is that
+  a concurrent edit is missed, and `update_schedule` has the same gap.
+  No fix needed. The `schedule_updated` event has `job_id` / `old` /
+  `new`, as `update_schedule`'s does. It drops `session`, which a CLI
+  caller does not have, and adds `via: "cli"`.
+- **Leak check:** nothing new under `~/.daemoneye` outside `var/`.
+  `var/run/schedules.json` changed after the marker (the live daemon),
+  but it holds only the user's own seven jobs and no test jobs. Each new
+  test calls `crate::test_home()` once.
