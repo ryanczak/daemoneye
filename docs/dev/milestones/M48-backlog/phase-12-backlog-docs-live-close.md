@@ -11,7 +11,7 @@ It is not an executor phase.
 
 ## Status history
 
-- 2026-12-13 — drafted (todo).
+- 2026-12-13 — drafted (todo). The PE added the CHANGELOG entry to the phase.
 
 ## Goal
 
@@ -21,8 +21,12 @@ Close M48:
 3. Close the eight issues (#14, #19, #20, #22, #23, #24, #25, #26), each
    with a comment naming its phase and the release.
 
+4. Write the M48 entry in `CHANGELOG.md` (PE, 2026-12-13).
+
 The release itself (2.20.0) follows the retrospective and the PE's
-sign-off. It is not part of this phase.
+sign-off. It is not part of this phase. At release, the entry's heading
+`## [Unreleased]` becomes `## [2.20.0] — <date> — M48 Issue backlog`, and
+nothing else in it changes.
 
 ## Gates that need the PE
 
@@ -73,6 +77,37 @@ it is unmodified, so it should upgrade, and a `.bak` is not expected.
 - **§ 2.2:** the `wake` inline sink after `history`, for
   `Source::Background` notices addressed to a live interactive session.
 - **§ 2.7:** `[chat] max_auto_turns`.
+
+**`CHANGELOG.md`** (PE, 2026-12-13): write the M48 entry under
+`## [Unreleased]`, in the shape of the 2.19.0 entry.
+- **Opening paragraph:** what M48 delivers, drawn from the milestone
+  README's goal. It names `docs/dev/milestones/M48-backlog/README.md`
+  for the retrospective.
+- **`### Added`:**
+  - the auto-turn: a background completion wakes the idle chat that
+    started it, `[chat] max_auto_turns` caps the chain, and there is a
+    pause notice (#14);
+  - `background: true` on `watch_shell` / `read_shell_screen` (#14);
+  - the per-job `sandbox` field, `update_schedule` and `daemoneye
+    schedule set --sandbox` (#25);
+  - `daemoneye prompts diff` / `export` (#20);
+  - the `script_write` event (#23);
+  - sudo-session routing to the shell with a live sudo session, shown
+    in `list_shells` / `[SHELLS]` (#26).
+- **`### Changed`:**
+  - `create_agent` merges into an existing agent and keeps its comments
+    (#24);
+  - the seeded `sre.toml` upgrades itself when unmodified, and a
+    modified copy is kept and flagged (#20);
+  - the prompt's Discipline and narration wording (#20).
+- **`### Fixed`:**
+  - shell hosts spawn from the daemon's own binary after it is
+    replaced, a spawn failure is recorded `not_started`, and `doctor`
+    warns (#22);
+  - hostile escapes in model text render inert, and SGR colour renders
+    as cell colour in chat (#19).
+- Each bullet names its issue. Read the shipped behaviour from each
+  phase doc's Required behaviour, not from this list.
 
 Gate: `cargo test --test doc_truth` and the four gates.
 
@@ -128,7 +163,8 @@ the comment text. Each comment names the phase(s) and `2.20.0`.
 ## Spec
 
 1. **Break down** — record the task list in the Update Log.
-2. **Implement** — the docs in § 1, then the live checks in § 2.
+2. **Implement** — the docs in § 1, the `CHANGELOG.md` entry included,
+   then the live checks in § 2.
 3. **Definition of done** — the four gates pass, and every § 2 check has
    its result in the Update Log.
 4. **Evidence** — the PE's approvals (the architecture wording, the
