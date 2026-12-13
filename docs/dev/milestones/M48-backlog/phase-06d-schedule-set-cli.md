@@ -1,7 +1,7 @@
 # Phase 06d — schedule-set-cli: `daemoneye schedule set <id> --sandbox …`
 
 **Milestone:** M48 — Issue backlog
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-12
 **Depends on:** phase 06c (done)
 **Estimated diff:** about +200 / −5 lines (half of it tests)
@@ -11,6 +11,7 @@
 
 - 2026-12-12 — drafted (todo). This is the CLI half of
   `daemoneye schedule set`; phase 06c gave the daemon its request.
+- 2026-12-12 — run 1 hard-failed (NoProgressStall at turn 274) with the code and tests in place; the architect finished it (assist 1); done (escalated).
 
 ## Goal
 
@@ -195,3 +196,93 @@ workspace check: they are not this phase's.
 You have up to 1200 turns, so use them efficiently.
 
 ## Update Log
+
+### Update — 2026-12-13 03:17 (started)
+
+**Task breakdown:**
+1. Visibility: `server/mod.rs` `pub(crate) mod schedules;`, `set_sandbox_reply` `pub(crate)`; build.
+2. Red first: `sched_set_without_a_daemon_edits_the_store` with a stub body → paste red line.
+3. Core functions in `local_cmds.rs` (prefix helper + no-daemon path), then the refusal tests.
+4. `run_sched_set` wrapper, `SchedCommands::Set` in `main.rs`, README row.
+5. Gates, mutation check, evidence, commit.
+
+**File-list note:** the phase doc's Spec section names `docs/dev/milestones/M48-backlog/README.md`
+in the closed list (its own row); touching it and this doc is authorised by Scope.
+
+### Takeover — 2026-12-12 (Claude Code, direct)
+
+Run 1 ended `hard_fail` after 274 turns (`NoProgressStall`, 100 read-only
+turns), with the work nearly done. The commands, the core and the four
+tests were in the tree and green. No evidence had been pasted and nothing
+was committed.
+
+The architect then:
+- **Printed the success line on the running-daemon route as well.**
+  `run_sched_set` printed nothing after `Response::Ok`. Both routes now
+  share `sched_set_line(job, sandbox)`, which cuts the short id by
+  characters.
+- **Removed a production panic.** The refusal for a daemon that is
+  unresponsive or confused used `unreachable!`. It now names the state
+  with `{state:?}`.
+- **Moved `SchedCommands` from `src/main.rs` into `src/cli/local_cmds.rs`,**
+  beside `run_sched_*`, as `ConfigCommands` and `SkillCommands` already
+  sit beside their handlers. `main.rs` was at exactly the 800-line
+  production cap, and the new variant took it to 809. This is a scope
+  deviation, a move with no behaviour change.
+
+**Mutation (criterion 2).** The no-daemon core returns `Response::Ok`
+without calling `set_sandbox_reply`:
+
+```
+M (set_sandbox_reply skipped):
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4285 filtered out; finished in 0.01s
+M restored:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4285 filtered out; finished in 0.05s
+```
+
+**Step-2 red line.** It was not captured by run 1. The mutation above
+stands in for it.
+
+**Criterion 1.** The name loop prints nothing.
+`cargo test --lib sched_set` gives
+`test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 4282 filtered out`.
+
+**Criterion 3.** The usage line:
+
+```
+Usage: daemoneye schedule set --sandbox <SANDBOX> <ID>
+```
+
+**Criterion 4.**
+- The forbidden-path stat is empty.
+- The `schedules.rs` diff count is `2`.
+- Hygiene, layering and doc_truth pass:
+
+```
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.20s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.13s
+```
+
+**Gates.** fmt, build and clippy are clean. `cargo test` passed 4454 and
+failed 0, across 16 binaries.
+
+**Leak check.** `find ~/.daemoneye -newer /tmp/de-m48-06d-marker -not
+-path '*/var/*'` prints nothing.
+
+### Review verdict — 2026-12-12
+
+- **Verdict:** escalated
+- **Bounces:** none. Run 1 hard-failed and the architect finished it.
+- **Executor:**
+  - GLM-5.3-Flash wrote the code and the tests.
+  - Claude Code (direct) fixed the silent success line and the
+    `unreachable!`, moved the enum, and supplied the evidence.
+- **Scope deviations:** `SchedCommands` moved into `local_cmds.rs`
+  (the `main.rs` cap).
+- **Calibration:**
+  - `src/main.rs` sits at the 800-line cap. Any phase that adds a CLI
+    subcommand must place its enum beside its handler from the start.
+  - GLM stalled after finishing the code, during the evidence step, as
+    on M40 p03. Check the partial tree before choosing a lever.
+

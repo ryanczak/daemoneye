@@ -103,7 +103,7 @@ enum Commands {
     /// Manage scheduled jobs
     Schedule {
         #[command(subcommand)]
-        cmd: SchedCommands,
+        cmd: cli::SchedCommands,
     },
     /// Show the Docker Sandboxes (sbx) runtime and the daemon's sandboxes
     Sandbox {
@@ -351,16 +351,6 @@ enum McpCommands {
     List,
 }
 
-#[derive(Subcommand)]
-enum SchedCommands {
-    /// List all scheduled jobs
-    List,
-    /// Cancel a scheduled job by UUID
-    Cancel { id: String },
-    /// Permanently delete a scheduled job by UUID
-    Delete { id: String },
-}
-
 // main() is a plain synchronous function so we can fork() before the tokio
 // runtime starts.  Forking inside a live multi-threaded runtime is unsafe
 // (only the calling thread survives in the child but mutex state from other
@@ -527,9 +517,10 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
 async fn dispatch_subcommand_group(command: Commands) -> anyhow::Result<()> {
     match command {
         Commands::Schedule { cmd } => match cmd {
-            SchedCommands::List => cli::run_sched_list()?,
-            SchedCommands::Cancel { id } => cli::run_sched_cancel(id)?,
-            SchedCommands::Delete { id } => cli::run_sched_delete(id)?,
+            cli::SchedCommands::List => cli::run_sched_list()?,
+            cli::SchedCommands::Cancel { id } => cli::run_sched_cancel(id)?,
+            cli::SchedCommands::Delete { id } => cli::run_sched_delete(id)?,
+            cli::SchedCommands::Set { id, sandbox } => cli::run_sched_set(id, sandbox).await?,
         },
         Commands::Sandbox { cmd } => match cmd {
             SandboxCommands::Status => cli::run_sandbox_status().await?,

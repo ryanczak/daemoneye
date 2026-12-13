@@ -9,7 +9,7 @@ use crate::ipc::Response;
 use crate::scheduler::ScheduleStore;
 use anyhow::Result;
 
-pub(super) fn set_sandbox_reply(
+pub(crate) fn set_sandbox_reply(
     store: &ScheduleStore,
     job_id: &str,
     sandbox: &str,

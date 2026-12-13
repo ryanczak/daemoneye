@@ -9,7 +9,7 @@ mod handlers;
 mod ingress;
 mod mcp;
 mod notices;
-mod schedules;
+pub(crate) mod schedules;
 mod sessions;
 mod shells;
 

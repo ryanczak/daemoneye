@@ -524,6 +524,7 @@ Built-in rates cover Anthropic (Sonnet, Opus, Haiku), OpenAI (GPT-4o, o1, o3-min
 | `daemoneye agent briefing <name>` | Show or clear an agent's rolling briefing |
 | `daemoneye schedule list` | List scheduled jobs and their status |
 | `daemoneye schedule cancel <id>` | Cancel a scheduled job by UUID |
+| `daemoneye schedule set <id> --sandbox <value>` | Change a script job's sandbox: `inherit`, `host` or a profile name |
 | `daemoneye schedule delete <id>` | Permanently delete a scheduled job by UUID |
 | `daemoneye session import <id> --name <name>` | Import an orphaned ephemeral session log into the named session store (no daemon required) |
 | `daemoneye costs` | Show AI spend from the event log (no daemon required) |
