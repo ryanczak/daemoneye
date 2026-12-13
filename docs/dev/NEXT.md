@@ -18,10 +18,14 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M49 phase 01 sbx-056
+**Active phase:** M49 phase 02 bg-shell-close
+([`phase-02-bg-shell-close.md`](milestones/M49-sandbox-fitting/phase-02-bg-shell-close.md)),
+drafted 2026-12-13, todo (#27).
+
+M49 history: Phase 01 sbx-056
 ([`phase-01-sbx-056.md`](milestones/M49-sandbox-fitting/phase-01-sbx-056.md)),
-drafted 2026-12-13, todo. The v0.56.0 fixtures and measurements are in
-`tests/fixtures/sbx/v0.56.0/`.
+done 2026-12-13 (approved first try; both live contracts green on v0.56.0;
+the `credential@1` binding measured in `tests/fixtures/sbx/v0.56.0/README.md`).
 
 M48 closed: the retrospective is in the milestone
 README; the PE signed off on M48 and on the WORKFLOW.md order-rule fold
