@@ -299,10 +299,12 @@ impl PendingCall {
                 shell,
                 timeout_secs,
                 pattern,
+                background,
             }) => json!({
                 "shell": shell,
                 "timeout_secs": timeout_secs,
                 "pattern": pattern,
+                "background": background,
             }),
             CallKind::SendInput {
                 shell,
@@ -359,6 +361,7 @@ impl PendingCall {
                 wait_for,
                 settle_ms,
                 timeout_secs,
+                background,
             }) => json!({
                 "shell": shell,
                 "lines": lines,
@@ -368,6 +371,7 @@ impl PendingCall {
                 "wait_for": wait_for,
                 "settle_ms": settle_ms,
                 "timeout_secs": timeout_secs,
+                "background": background,
             }),
             CallKind::Shell(ShellCall::FindInShells { pattern, scope }) => json!({
                 "pattern": pattern,

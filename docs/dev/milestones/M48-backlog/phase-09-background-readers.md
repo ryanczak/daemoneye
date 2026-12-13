@@ -1,7 +1,7 @@
 # Phase 09 — background-readers: `background: true` on `watch_shell` and `read_shell_screen`
 
 **Milestone:** M48 — Issue backlog
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-13
 **Depends on:** phase 08
 **Estimated diff:** about +420 / −40 lines (more than half tests)
@@ -243,3 +243,54 @@ other file.
 You have up to 1200 turns, so use them efficiently.
 
 ## Update Log
+
+### Update — 2026-12-13 14:52 (started)
+
+Work begun on phase 09 (background-readers). Status flipped to `in-progress`
+here and in the milestone README.
+
+**Task breakdown:**
+1. The parameter: `background` on `watch_shell` / `read_shell_screen` across
+   `defs.rs` (ToolDef param), `args.rs` (arg structs + `impl_tool_args!`
+   field lists), and the three `pending*` files (`ShellCall` variants, wire
+   arms, summary arms). `cargo build` and fix every literal the compiler
+   names with `background: false`.
+2. Refusals: write `watch_shell_background_is_refused_to_a_ghost` first and
+   run it red against the arm that ignores `background`; extract each
+   reader's up-front checks into one function both callers use; implement
+   the ghost / no-session / no-wait / unknown-shell / bad-regex refusals.
+3. `bg_reader.rs`: the notice builder, the delivery function (session-exists
+   check under the lock, publish after release), the spawn; then the two
+   arms' background branches in `dispatch_shells.rs` (threading
+   `ctx.bus` / `ctx.sessions` in via `route.rs`).
+4. Verification: the eight named tests, the mutation check, the preservation
+   diff, the three integration tests, the four gates; evidence into this log.
+
+### Update — 2026-12-13 15:10 (progress: step 1 of the edit order done)
+
+The `background` parameter is threaded end to end:
+
+- `defs.rs`: a `background` `ParamDef` on both `read_shell_screen` and
+  `watch_shell`, describing the deferred `[Background …Completed]` delivery.
+- `args.rs`: `#[serde(default, deserialize_with = "lenient_bool")] background:
+  Option<bool>` on both arg structs; both now build their `ShellCall` variant
+  through hand-written `ToolArgs` impls (`WatchShellArgs` and
+  `ReadShellScreenArgs`) rather than the `impl_tool_args!` field-list macro,
+  so `self.background.unwrap_or(false)` resolves at one place per tool.
+- `pending.rs`: `background: bool` on `ShellCall::WatchShell` and
+  `ShellCall::ReadShellScreen`; the three test literals the compiler named
+  fixed with `background: false`.
+- `pending_wire.rs`: both wire arms now serialize `"background"`.
+- `pending_summary.rs`: both summary arms append `" background"` on a
+  background call.
+- `dispatch_shells.rs`: the two arms' patterns extended (foreground
+  behaviour unchanged so far).
+
+`cargo build` clean with zero warnings; `cargo clippy --all-targets
+--all-features -- -D warnings` passes; `cargo test --lib` passes (4309
+passed, 0 failed); `git diff --stat 23773959 -- <preservation paths>` prints
+nothing.
+
+Notable: `WatchShell` had no summary or wire test literal of its own, so the
+compiler named only `ReadShellScreen` literals; both variants were updated
+anyway.

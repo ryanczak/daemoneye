@@ -123,6 +123,9 @@ pub enum ShellCall {
         wait_for: Option<String>,
         settle_ms: Option<u64>,
         timeout_secs: Option<u64>,
+        /// `background: true` returns at once and delivers the wait's result
+        /// later as a `[Background Read Completed]` notice (M48 phase 09).
+        background: bool,
     },
     /// Search every in-scope shell's recorded output for a regex (M22
     /// phase-03c). Reads the **recordings**, like `read_shell` — not live
@@ -146,6 +149,10 @@ pub enum ShellCall {
         shell: String,
         timeout_secs: u64,
         pattern: Option<String>,
+        /// `background: true` returns at once and delivers the watch's
+        /// result later as a `[Background Watch Completed]` notice (M48
+        /// phase 09).
+        background: bool,
     },
     /// List the shell recordings on disk (M22 phase-06b) — the deferred
     /// `history` group — newest first, each row carrying the recording's
@@ -1037,6 +1044,7 @@ mod tests {
                 wait_for: wait_for.map(|s| s.to_string()),
                 settle_ms,
                 timeout_secs: None,
+                background: false,
             }),
         };
         assert_eq!(mk(None, None).summary(), "s3");
@@ -1114,6 +1122,7 @@ mod tests {
                 wait_for: Some("done".to_string()),
                 settle_ms: None,
                 timeout_secs: Some(120),
+                background: false,
             }),
         };
         let args = parsed_args(&screen);
@@ -1468,6 +1477,7 @@ mod tests {
                     wait_for: None,
                     settle_ms: None,
                     timeout_secs: None,
+                    background: false,
                 }),
             },
             PendingCall {

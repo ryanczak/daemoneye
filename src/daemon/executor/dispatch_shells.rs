@@ -79,6 +79,7 @@ where
             shell,
             pattern,
             timeout_secs,
+            ..
         } => Ok(ToolCallOutcome::Result(
             super::client::with_keepalive_client(
                 client,

@@ -135,11 +135,13 @@ impl PendingCall {
                 shell,
                 timeout_secs,
                 pattern,
+                background,
             }) => {
+                let bg = if *background { " background" } else { "" };
                 if let Some(pat) = pattern {
-                    format!("{shell} pattern=\"{pat}\"")
+                    format!("{shell} pattern=\"{pat}\"{bg}")
                 } else {
-                    format!("{shell} {timeout_secs}s")
+                    format!("{shell} {timeout_secs}s{bg}")
                 }
             }
             CallKind::GetShellContext { .. } => String::new(),
@@ -180,6 +182,7 @@ impl PendingCall {
                 pattern,
                 wait_for,
                 settle_ms,
+                background,
                 ..
             }) => {
                 let mut s = shell.clone();
@@ -197,6 +200,9 @@ impl PendingCall {
                 }
                 if let Some(n) = settle_ms {
                     s.push_str(&format!(" settle_ms={n}"));
+                }
+                if *background {
+                    s.push_str(" background");
                 }
                 s
             }

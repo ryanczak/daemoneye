@@ -219,6 +219,8 @@ pub(super) struct ReadShellScreenArgs {
     settle_ms: Option<u64>,
     #[serde(default)]
     timeout_secs: Option<u64>,
+    #[serde(default, deserialize_with = "lenient_bool")]
+    background: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -258,6 +260,23 @@ pub(super) struct WatchShellArgs {
     #[serde(default = "default_300")]
     timeout_secs: u64,
     pattern: Option<String>,
+    #[serde(default, deserialize_with = "lenient_bool")]
+    background: Option<bool>,
+}
+
+impl ToolArgs for WatchShellArgs {
+    fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
+        AiEvent::Tool(PendingCall {
+            id: id.to_string(),
+            thought_signature: ts,
+            kind: CallKind::Shell(ShellCall::WatchShell {
+                shell: self.shell,
+                timeout_secs: self.timeout_secs,
+                pattern: self.pattern,
+                background: self.background.unwrap_or(false),
+            }),
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -724,22 +743,32 @@ impl_tool_args!(ReadScriptArgs => Artifact(ArtifactCall::ReadScript) { script_na
 impl_tool_args!(DeleteScriptArgs => Artifact(ArtifactCall::DeleteScript) { script_name });
 impl_tool_args!(ReadFileArgs => File(FileCall::ReadFile) { path, offset, limit, pattern, host });
 impl_tool_args!(ReadShellArgs => Shell(ShellCall::ReadShell) { shell, lines, since_command, filter });
-impl_tool_args!(ReadShellScreenArgs => Shell(ShellCall::ReadShellScreen) {
-    shell,
-    lines,
-    scrollback,
-    pattern,
-    annotated,
-    wait_for,
-    settle_ms,
-    timeout_secs,
-});
+
+impl ToolArgs for ReadShellScreenArgs {
+    fn to_event(self, id: &str, ts: Option<String>) -> AiEvent {
+        AiEvent::Tool(PendingCall {
+            id: id.to_string(),
+            thought_signature: ts,
+            kind: CallKind::Shell(ShellCall::ReadShellScreen {
+                shell: self.shell,
+                lines: self.lines,
+                scrollback: self.scrollback,
+                pattern: self.pattern,
+                annotated: self.annotated,
+                wait_for: self.wait_for,
+                settle_ms: self.settle_ms,
+                timeout_secs: self.timeout_secs,
+                background: self.background.unwrap_or(false),
+            }),
+        })
+    }
+}
+
 impl_tool_args!(GetShellContextArgs => GetShellContext {});
 impl_tool_args!(ListShellsArgs => Shell(ShellCall::ListShells) { scope });
 impl_tool_args!(FindInShellsArgs => Shell(ShellCall::FindInShells) { pattern, scope });
 impl_tool_args!(OpenShellArgs => OpenShell { host, rows, cols });
 impl_tool_args!(CloseShellArgs => Shell(ShellCall::CloseShell) { shell });
-impl_tool_args!(WatchShellArgs => Shell(ShellCall::WatchShell) { shell, timeout_secs, pattern });
 impl_tool_args!(ListShellLogsArgs => Shell(ShellCall::ListShellLogs) { since, limit });
 impl_tool_args!(ReadShellLogArgs => Shell(ShellCall::ReadShellLog) { log, command_index, lines, filter });
 impl_tool_args!(EditFileArgs => File(FileCall::EditFile) {

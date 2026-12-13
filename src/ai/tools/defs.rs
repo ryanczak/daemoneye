@@ -1038,6 +1038,17 @@ pub static TOOLS: &[ToolDef] = &[
                               30, clamped to 1–300. With neither wait parameter set this \
                               is ignored and the call returns immediately.",
             },
+            ParamDef {
+                name: "background",
+                ty: ParamTy::Bool,
+                required: false,
+                description: "Return at once and run the wait (wait_for / settle_ms) in a \
+                              background task: when the wait ends, its result arrives later \
+                              in this conversation as a `[Background Read Completed]` \
+                              message. Requires wait_for or settle_ms — with neither there \
+                              is nothing to wait for, so the call is refused. The result \
+                              is not this call's return value.",
+            },
         ],
         deferred_group: None,
         category: Category::Read,
@@ -1171,6 +1182,16 @@ pub static TOOLS: &[ToolDef] = &[
                 description: "Optional regex matched against the shell's output written \
                               after the call. A syntactically invalid regex is an error, \
                               not a literal match.",
+            },
+            ParamDef {
+                name: "background",
+                ty: ParamTy::Bool,
+                required: false,
+                description: "Return at once and run the watch in a background task: when \
+                              the watch ends (match, timeout, or the shell's state \
+                              ending it), its result arrives later in this conversation \
+                              as a `[Background Watch Completed]` message. The result \
+                              is not this call's return value.",
             },
         ],
         deferred_group: None,
