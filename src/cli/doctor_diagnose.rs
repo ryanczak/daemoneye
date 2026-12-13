@@ -178,6 +178,26 @@ mod tests {
     }
 
     #[test]
+    fn parse_diagnose_reads_the_v0_56_0_capture() {
+        let report = parse_diagnose(include_str!(
+            "../../tests/fixtures/sbx/v0.56.0/diagnose-daemon-running.json"
+        ))
+        .expect("the v0.56.0 running capture parses");
+        assert_eq!(
+            (report.pass, report.warn, report.fail, report.skip),
+            (17, 0, 0, 4),
+            "the summary is the capture's own summary"
+        );
+        assert!(
+            !report
+                .checks
+                .iter()
+                .any(|c| c.status == "fail" || c.status == "warn"),
+            "the v0.56.0 running capture reports no failed check"
+        );
+    }
+
+    #[test]
     fn parse_diagnose_refuses_unreadable_output() {
         for junk in [
             "",

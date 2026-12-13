@@ -152,4 +152,32 @@ mod tests {
         );
         assert_eq!(error_summary("one line\n\n"), "one line");
     }
+
+    #[test]
+    fn parse_kit_validate_reads_the_v0_56_0_captures() {
+        let required = error_of(include_str!(
+            "../../tests/fixtures/sbx/v0.56.0/kit-validate-required-arg.json"
+        ));
+        assert_eq!(
+            missing_arg_value(&required),
+            Some("token_dir".to_string()),
+            "the v0.56.0 required-arg capture names its missing argument"
+        );
+        let invalid = error_of(include_str!(
+            "../../tests/fixtures/sbx/v0.56.0/kit-validate-invalid-arg.json"
+        ));
+        assert_eq!(
+            missing_arg_value(&invalid),
+            None,
+            "a bad value is not a missing one"
+        );
+        let schema = error_of(include_str!(
+            "../../tests/fixtures/sbx/v0.56.0/kit-validate-schema-error.json"
+        ));
+        assert_eq!(
+            error_summary(&schema),
+            "line 4: field dispalyName not found in type spec.Descriptor",
+            "the v0.56.0 schema-error capture takes the last line of the build log"
+        );
+    }
 }

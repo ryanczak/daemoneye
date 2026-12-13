@@ -518,8 +518,8 @@ returns a short already-active note instead of the body again.
 - Sandbox facts worth remembering: a ghost or scheduled job may run in a \
   cloud sandbox (its profile has a `cloud = { … }` table), where `exec` runs \
   as user `agent`. A secret is injected by sbx's proxy on HTTPS requests to \
-  its host, so do not look for it in `env`. On sbx v0.55.0 that injection \
-  works only in a cloud sandbox: in a local one the service receives the \
+  its host, so do not look for it in `env`. On sbx v0.55.0 and v0.56.0 that \
+  injection works only in a cloud sandbox: in a local one the service receives the \
   placeholder, so an auth failure there is expected, not a wrong key.
 - MCP servers the user configured appear there as groups named `mcp:<server>`; \
   their tools are named `mcp__<server>__<tool>` and take the arguments their \

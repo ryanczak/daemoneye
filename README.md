@@ -274,7 +274,7 @@ With it:
   injects it into HTTPS requests to the secret's host; the sandbox
   never holds it. Each sandbox gets only its own profile's secrets. Secrets you set globally in sbx
   itself reach *every* sandbox, so `daemoneye doctor` warns about them.
-  **Known limit (sbx v0.55.0):** a *local* sandbox's custom secret is
+  **Known limit (sbx v0.55.0, v0.56.0):** a *local* sandbox's custom secret is
   not injected: the service receives the placeholder, not the value
   (sbx marks custom secrets experimental).
   Cloud sandboxes inject it. Run work that needs a secret on a cloud

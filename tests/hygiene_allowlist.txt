@@ -26,7 +26,9 @@ test src/daemon/executor/knowledge/shell_observer_tests.rs 2233
 # the test growth; the production growth is cloud_plan, CloudPlan/CreateShape, the
 # per-builder cloud_first prefix and the cloud create branch.
 file src/shell/sbx.rs 953
-test src/daemon/executor/sbx_tests.rs 2054
+# M49 phase-01 — the six v0.56.0 fixture-backed parser tests grew the file
+# past its cap; production is untouched.
+test src/daemon/executor/sbx_tests.rs 2181
 
 # M48 phase-05 — the sandbox placement and serde tests grew
 # dispatch_tests.rs past the test cap.

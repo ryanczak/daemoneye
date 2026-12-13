@@ -119,6 +119,72 @@ fn parse_kit_validate_reads_the_captured_outputs() {
 }
 
 #[test]
+fn parse_kit_validate_reads_the_v0_56_0_captures() {
+    let valid = parse_kit_validate(
+        Some(0),
+        include_str!("../../../tests/fixtures/sbx/v0.56.0/kit-validate-valid.json"),
+        "",
+    );
+    assert_eq!(
+        valid,
+        KitValidation::Valid {
+            warnings: Vec::new()
+        },
+        "the v0.56.0 valid answer is Valid with no warnings"
+    );
+
+    let cases: &[(&str, Option<i32>)] = &[
+        ("kit-validate-invalid-arg.json", Some(1)),
+        ("kit-validate-required-arg.json", Some(1)),
+        ("kit-validate-schema-error.json", Some(1)),
+        ("kit-validate-undeclared-arg.json", Some(1)),
+    ];
+    for (name, code) in cases {
+        let (json, stderr) = match *name {
+            "kit-validate-invalid-arg.json" => (
+                include_str!("../../../tests/fixtures/sbx/v0.56.0/kit-validate-invalid-arg.json"),
+                "",
+            ),
+            "kit-validate-required-arg.json" => (
+                include_str!("../../../tests/fixtures/sbx/v0.56.0/kit-validate-required-arg.json"),
+                "",
+            ),
+            "kit-validate-schema-error.json" => (
+                include_str!("../../../tests/fixtures/sbx/v0.56.0/kit-validate-schema-error.json"),
+                "",
+            ),
+            "kit-validate-undeclared-arg.json" => (
+                include_str!(
+                    "../../../tests/fixtures/sbx/v0.56.0/kit-validate-undeclared-arg.json"
+                ),
+                "",
+            ),
+            other => panic!("unknown capture {other}"),
+        };
+        let invalid = parse_kit_validate(*code, json, stderr);
+        match &invalid {
+            KitValidation::Invalid { error } => {
+                assert!(
+                    !error.trim().is_empty(),
+                    "{name} is invalid with a non-empty reason"
+                );
+            }
+            other => panic!("{name} must read as Invalid, got {other:?}"),
+        }
+    }
+
+    let missing = parse_kit_validate(
+        Some(1),
+        "",
+        include_str!("../../../tests/fixtures/sbx/v0.56.0/kit-validate-missing-stderr.txt"),
+    );
+    assert!(
+        matches!(&missing, KitValidation::Invalid { error } if !error.trim().is_empty()),
+        "the missing-kit stderr reads as invalid with a reason: {missing:?}"
+    );
+}
+
+#[test]
 fn parse_kit_validate_reports_no_answer_as_unchecked() {
     let spawn_error = parse_kit_validate(None, "", "spawning sbx: No such file");
     assert_eq!(
@@ -641,6 +707,30 @@ fn parse_ls_json_reads_the_captured_empty_list() {
 }
 
 #[test]
+fn parse_ls_json_reads_the_v0_56_0_captures() {
+    let listed = parse_ls_json(include_str!(
+        "../../../tests/fixtures/sbx/v0.56.0/ls-one.json"
+    ))
+    .expect("the captured bare array parses");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        listed[0],
+        SandboxInfo {
+            name: "m49-probe-a".into(),
+            status: "running".into(),
+            id: Some("38239c37-7325-44dd-8bd5-a0b7fae887f4".into()),
+        }
+    );
+    assert_eq!(
+        parse_ls_json(include_str!(
+            "../../../tests/fixtures/sbx/v0.56.0/ls-empty.json"
+        )),
+        Some(vec![]),
+        "the empty capture reads as no sandboxes"
+    );
+}
+
+#[test]
 fn parse_ls_json_reads_the_measured_shape() {
     let text = r#"{"sandboxes": [
             {"name": "a", "id": "id-a", "agent": "shell", "status": "running",
@@ -744,6 +834,24 @@ fn classify_preflight_accepts_the_captured_v0_55_0_outputs() {
     assert_eq!(
         classify_preflight(&version, &daemon),
         Ok("v0.55.0".to_string())
+    );
+}
+
+#[test]
+fn classify_preflight_accepts_the_captured_v0_56_0_outputs() {
+    let version = probe(
+        true,
+        include_str!("../../../tests/fixtures/sbx/v0.56.0/version.txt"),
+        "",
+    );
+    let daemon = probe(
+        true,
+        include_str!("../../../tests/fixtures/sbx/v0.56.0/daemon-status-running.json"),
+        "",
+    );
+    assert_eq!(
+        classify_preflight(&version, &daemon),
+        Ok("v0.56.0".to_string())
     );
 }
 
@@ -1395,6 +1503,37 @@ fn parse_policy_log_reads_the_captured_v0_54_1_output() {
             count_since: 2,
         }],
         "the renamed fields (`sandbox_id`, `count`) read into the unchanged Rust names"
+    );
+}
+
+#[test]
+fn parse_policy_log_reads_the_v0_56_0_capture() {
+    let audit = parse_policy_log(
+        include_str!("../../../tests/fixtures/sbx/v0.56.0/policy-log-one-blocked.json"),
+        "m49-probe-a",
+    )
+    .expect("the captured v0.56.0 output parses");
+
+    assert!(
+        audit.allowed.is_empty(),
+        "the captured log allows nothing: {audit:?}"
+    );
+    let hosts = audit
+        .blocked
+        .iter()
+        .map(|e| e.host.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        hosts,
+        vec!["example.org:443", "example.com:443"],
+        "both blocked hosts read, in capture order: {hosts:?}"
+    );
+    assert!(
+        audit
+            .blocked
+            .iter()
+            .all(|e| e.vm_name == "m49-probe-a" && e.count_since == 1),
+        "each entry carries the sandbox and its count: {audit:?}"
     );
 }
 
