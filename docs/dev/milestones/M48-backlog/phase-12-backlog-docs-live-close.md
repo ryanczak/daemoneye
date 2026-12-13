@@ -1,0 +1,137 @@
+# Phase 12 — backlog-docs-live-close: the docs, the live checks on pinky, the issues closed
+
+**Milestone:** M48 — Issue backlog
+**Status:** todo
+**Drafted:** 2026-12-13
+**Depends on:** phases 01–11 (done)
+**Estimated diff:** docs only, about +150 / −20 lines
+**Tags:** language=markdown, kind=docs+live, size=s
+**Run by:** the architect, with the PE at the keyboard for the live checks.
+It is not an executor phase.
+
+## Status history
+
+- 2026-12-13 — drafted (todo).
+
+## Goal
+
+Close M48:
+1. Bring the prose docs level with what phases 01–11 shipped.
+2. Prove the milestone's exit criteria live on pinky.
+3. Close the eight issues (#14, #19, #20, #22, #23, #24, #25, #26), each
+   with a comment naming its phase and the release.
+
+The release itself (2.20.0) follows the retrospective and the PE's
+sign-off. It is not part of this phase.
+
+## Gates that need the PE
+
+- **architecture.md** § 2.1, § 2.2 and § 2.7 are a contract doc. The
+  edit below is applied only on the PE's approval of its wording.
+- **Closing each issue** is outward-facing. The comment text is shown
+  to the PE first.
+- **Nothing is pushed** without the PE's explicit go-ahead.
+
+## 1. Docs
+
+**`assets/prompts/sre.toml`**, the tool sections:
+- **The new parameter.** `watch_shell` and `read_shell_screen` take
+  `background: true`. The call returns at once, and the result arrives
+  later as a `[Background Watch Completed]` message. `read_shell_screen`
+  needs `wait_for` or `settle_ms` with it. Ghosts are refused.
+- **When to use it.** Use it for a long TUI task, so the turn can end
+  and the user can type.
+- **What a turn starting `[Auto-turn]` means.** The chat submitted it
+  when a background result arrived, and no human typed it. Continue the
+  task from the result above. Do not greet, and do not restate the
+  result.
+
+The seeded copy upgrades through phase 07a's conffile logic. Check the
+real `~/.daemoneye/etc/prompts/sre.toml` after the live daemon starts:
+it is unmodified, so it should upgrade, and a `.bak` is not expected.
+
+**`CLAUDE.md`:**
+- the `watch_shell` and `read_shell_screen` rows name `background`;
+- **Key files** rows for:
+  - `src/daemon/auto_turn.rs`;
+  - `src/daemon/executor/bg_reader.rs`;
+  - `src/cli/commands/chat_turn.rs`;
+  - `src/config/chat.rs`;
+- the Request/Response lifecycle gains a step: a background completion
+  wakes the idle chat that started it, through `Response::Wake`.
+  `[chat] max_auto_turns` caps that chain.
+
+**`README.md`:**
+- the same two tool rows, under AI tools;
+- a short "Auto-turns" paragraph near the chat section: what wakes a
+  chat, the cap, the pause notice, and that typing resets the count.
+
+**`docs/architecture.md`** (PE approval first):
+- **§ 2.1:** a chat turn can now be started by the client on a wake. It
+  is still an ordinary `Request::Ask`, so every budget and approval
+  applies. There is no daemon-initiated turn path.
+- **§ 2.2:** the `wake` inline sink after `history`, for
+  `Source::Background` notices addressed to a live interactive session.
+- **§ 2.7:** `[chat] max_auto_turns`.
+
+Gate: `cargo test --test doc_truth` and the four gates.
+
+## 2. Live checks on pinky
+
+Each check uses a throwaway HOME and a private tmux socket (memory:
+live-close harness). Record what each one showed in the Update Log, taken
+from the session JSONL or the event log, not from model prose.
+
+1. **#25 host job.** With `[sandbox] enabled`:
+   - a `sandbox = "host"` script job runs on the host;
+   - an `inherit` job runs in the sandbox;
+   - `doctor` names a job with no network;
+   - `update_schedule` changes a job's sandbox behind its approval.
+2. **#22 replaced binary.** Replace the binary under a running daemon.
+   A new shell and a scheduled job both still work, and `doctor` warns.
+   A forced spawn failure is recorded `not_started`.
+3. **#24 / #23.** `create_agent` on an existing agent keeps its other
+   fields and the file's comments. `write_script` leaves a
+   `script_write` event.
+4. **#20.** An unmodified seeded prompt upgrades at start. A modified
+   one is kept, and `doctor` and `prompts diff` report it.
+5. **#26.** A sudo command with no `shell` lands in the shell that
+   holds a live sudo session, and asks for no password a second time.
+6. **#14.** The agent starts a long TUI task and backgrounds the watch.
+   The turn ends and the user can type. The completion wakes a new turn
+   (`⚙ auto-turn — …`). A chain of wakes stops at the cap with one pause
+   notice, and typing resets it.
+7. **#19.** In a real terminal, model text holding an OSC title and
+   `\e[?1049h` changes neither the title nor the screen, and
+   `\e[31m…\e[0m` shows red.
+
+## 3. Carried follow-ups
+
+Decide each one with the PE: fix now, or file as an issue.
+- A sandbox shell-open failure is still recorded as a script failure,
+  not `not_started`.
+- The `schedule cancel` / `delete` CLI races a running daemon's store.
+- Phase 11's review found three minor gaps in the escape parser
+  (`src/cli/render_ratatui.rs`). None of them affects the terminal, only
+  the text on screen:
+  - an ESC inside an unfinished CSI is taken as its final byte, so
+    `\x1b[1\x1b[31mred` shows `[31mred` uncoloured;
+  - ESC ESC drops both characters, so `\x1b\x1b[31m` shows `[31m`;
+  - the 8-bit CSI `\u{9b}…m` is not parsed, so its parameters (`5m`)
+    show.
+
+## 4. Issues
+
+Close #14, #19, #20, #22, #23, #24, #25 and #26, after the PE confirms
+the comment text. Each comment names the phase(s) and `2.20.0`.
+
+## Spec
+
+1. **Break down** — record the task list in the Update Log.
+2. **Implement** — the docs in § 1, then the live checks in § 2.
+3. **Definition of done** — the four gates pass, and every § 2 check has
+   its result in the Update Log.
+4. **Evidence** — the PE's approvals (the architecture wording, the
+   issue comments) recorded, and the issues closed.
+
+## Update Log
