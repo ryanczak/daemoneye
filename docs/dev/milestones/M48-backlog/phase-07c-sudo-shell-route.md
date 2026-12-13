@@ -1,7 +1,7 @@
 # Phase 07c — sudo-shell-route: a sudo command goes where sudo already is
 
 **Milestone:** M48 — Issue backlog
-**Status:** review
+**Status:** in-progress (bounced: [bug-07c-1](bugs/bug-07c-1.md), [bug-07c-2](bugs/bug-07c-2.md))
 **Drafted:** 2026-12-12
 **Depends on:** phase 07b (done)
 **Estimated diff:** about +260 / −15 lines (half of it tests)
@@ -11,6 +11,8 @@
 
 - 2026-12-12 — drafted (todo). This is the first half of #26. Phase 07d
   adds the probe at the window's edge and shows the live-sudo shell.
+- 2026-12-12 — bounced (in-progress): [bug-07c-1](bugs/bug-07c-1.md)
+  (major), [bug-07c-2](bugs/bug-07c-2.md) (minor).
 
 ## Goal
 
@@ -202,6 +204,25 @@ you need is below.
    - the red line from step 3 of the edit order;
    - the lines from criterion 2;
    - the green lines for criteria 1, 3 and 4.
+6. **Bounce fix ([bug-07c-1](bugs/bug-07c-1.md), [bug-07c-2](bugs/bug-07c-2.md)).**
+   The bounce touches only `src/shell/session.rs`, `src/shell/session_tests.rs`,
+   `src/daemon/executor/dispatch_foreground.rs`, this phase doc and its
+   README row. All three checks fail against the bounced tree (f01a250f):
+   - `live_sudo_shell_for_owner` orders the in-window shells by
+     `sudo_ok_unix`, most recent first. It does not order them by index.
+     This loop prints nothing. Today it prints
+     `missing: live_sudo_shell_prefers_the_most_recent_sudo`:
+     `for t in live_sudo_shell_prefers_the_most_recent_sudo; do grep -rqE "fn $t\\b" src || echo "missing: $t"; done`
+     In that test, one owner holds two idle shells. The **lower**-numbered
+     one has the **more recent** record (for example 10 s against 600 s,
+     window 900). The test asserts the lower-numbered shell is returned.
+     Paste its red `test result:` line against the reversal, and its green
+     line after the fix, both as your own tool output printed them.
+   - `grep -n 'candidates.reverse' src/shell/session.rs` prints nothing.
+     Today it prints `608:    candidates.reverse();`.
+   - `pick_shell_for_run` awaits `reusable_shell_for_owner` only when the
+     live-sudo pick is `None`. `grep -nE '\.or\(' src/daemon/executor/dispatch_foreground.rs`
+     prints nothing. Today it prints line 94's eager `.or(…await)`.
 
 ## Test plan
 
@@ -450,3 +471,56 @@ kill: (-1451675): No such process
 **Commit:** be41f6a6244c1f52f1ba5eb5688a7b1b99be0c4f
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-12 (bounced)
+
+- **Verdict:** bounced: [bug-07c-1](bugs/bug-07c-1.md) (major),
+  [bug-07c-2](bugs/bug-07c-2.md) (minor).
+  - bug-07c-1: `live_sudo_shell_for_owner` orders its candidates with
+    `candidates.reverse()` (`src/shell/session.rs:608`). That is highest
+    index first, not most recent sudo first as Required behaviour 4 asks.
+    The doc comment at `session.rs:591` claims the latter. The reviewer
+    reproduced it with a scratch test: s0 at 10 s and s1 at 600 s gave
+    `left: "s1" right: "s0"`.
+  - bug-07c-2: `.or(reusable_shell_for_owner(…).await)`
+    (`src/daemon/executor/dispatch_foreground.rs:94`) awaits the reuse
+    rule's live probes even when a live-sudo shell was found.
+  - Acceptance criterion 6 is new.
+- **Gates (reviewer re-run, once each):** `cargo fmt --all -- --check`
+  exit 0; `cargo build` exit 0; `cargo clippy --all-targets
+  --all-features -- -D warnings` exit 0; `cargo test` exit 0, lib
+  `4299 passed; 0 failed; 10 ignored`, every suite `ok`.
+- **Evidence:** genuine, every line from a tool result in session
+  `6b1e2c2f`. The step-3 red (`FAILED. 0 passed; 1 failed … 4308 filtered
+  out`) is turn 188, from the stub. That stub was written *after* the real
+  function, by replacing its body, so the red came after the code rather
+  than before it. The mutation (the `set_sudo_ok` call commented out) went
+  red at turn 228 and green again after the restore at turn 229.
+- **Checked and fine:**
+  - `reuse_candidates` is one shared filter, not a copy.
+  - The window test is `now - t < window` (`saturating_sub`).
+  - A busy shell is skipped, never removed.
+  - A `0s` window skips the live-sudo branch, which is gated on
+    `window > 0`.
+  - An explicit id and `"new"` are unchanged.
+  - The record is set only in the sudo arm's `Ok`. Spawn and adoption set
+    it to `None`, and every other `ShellRecord` literal is test-only.
+  - `src/shell/mod.rs` changes only re-exports (`set_sudo_ok`,
+    `live_sudo_shell_for_owner`), and the executor declared them. The
+    `foreground.rs` lines are three `sudo_ok_unix: None` test literals.
+  - The `sudo_window` doc matches its siblings. The reference has 1 line
+    and `config_reference_is_generated` passes.
+  - The preservation diff is empty.
+  - Leak check: `find ~/.daemoneye -newer /tmp/de-m48-07c-marker -not
+    -path '*/var/*'` prints nothing, and the real `config.toml` is
+    unchanged (mtime 2026-12-10).
+- **Nits (not part of the bounce):**
+  - `a_completed_sudo_run_records_the_shell` cannot tell whether the
+    record came from `sudo true` or from the `SILENT` seed. The seed's
+    `eval "$f()…"` takes the sudo path too, as the executor found for
+    the plain-run test. The mutation still turns it red.
+  - `live_sudo_shell_for_owner` sits after the `mod tests;` declaration
+    at the end of `session.rs`.
+  - A sudo that fails three password attempts still returns `Ok` with a
+    non-zero exit, so it records. Required behaviour 2 accepts this, and
+    the only effect is a routing preference.
