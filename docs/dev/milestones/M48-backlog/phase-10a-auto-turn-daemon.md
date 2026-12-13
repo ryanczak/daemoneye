@@ -1,7 +1,7 @@
 # Phase 10a — auto-turn-daemon: wake the chat that started a background task
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-13
 **Depends on:** phase 09 (done)
 **Estimated diff:** about +420 / −40 lines (more than half tests)
@@ -341,3 +341,146 @@ $ grep -rn "max_auto_turns" src/config/chat.rs | head -1
 $ grep -rn "Response::Wake" src/ipc.rs | head -1
     Wake {
 ```
+
+### Update — 2026-12-13 17:12 (complete, server-authored)
+
+**Summary:** Phase 10a is implemented and committed (`0676c413`, 20 files, +778/−36). A `Source::Background` notice addressed to a session now pushes a `Response::Wake { query }` frame to that session's presence connections only, via a new inline `wake` sink registered after `history` in `register_default_sinks`; the three-way decision and the counter decision live as pure functions in the new `src/daemon/auto_turn.rs`. `[chat] max_auto_turns` (default 5, `0` off, live) landed with `ChatConfig` moved to `src/config/chat.rs`, and the config reference was regenerated with the blessing flow. `Request::Ask` gained `#[serde(default)] auto: bool` and `handle_ask` applies the counter through `count_ask_turn`, refusing an over-cap auto turn with a `Response::Error` before any model call; the session gains `auto_turns`/`auto_paused`, with a single pause `SystemMsg` at the cap.
+
+**Notes for review**
+
+- Two files outside the closed list were touched for `auto: false` initializers the compiler named after the closed list was drafted: `src/daemon/server/ask_helpers.rs` (test initializer) and `tests/integration.rs` (round-trip test). The spec's "plus the literals the compiler names" clause covers `Request::Ask` literals; these are logged in the Update Log.
+- `handle_ask` exceeded the 150-line hygiene cap, so the counter logic was extracted into `ask_turn_counters`/`auto_turn_cap` helpers plus `count_ask_turn` in `auto_turn.rs`; hygiene's `functions_fit_the_cap` passes with no allowlist change.
+- E2E verification: red-first line for `auto_turn_pauses_once_at_the_cap`, both mutation-check lines (typed-turn reset removed → FAIL, restored → pass), the acceptance-criteria loop printing nothing, `cargo test --lib` 4331 passed / 0 failed, hygiene+layering+doc_truth green, `config_reference_is_generated` green, and the preservation diff clean apart from the named `tests/integration.rs` literal — all quoted verbatim in the Update Log. Status left at `in-progress` per the lifecycle split; the server authors the completion entry.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.19.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.94s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.29s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-347930ae2dec15d4)
+kill: (1910486): No such process
+kill: (-1911171): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-469a35b959ee11ce)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-47afa0c75851a92d)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-537425107c4affd8)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-4aad92c6a153f9c1)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-b55d94ab253ee89a)
+     Running tests/integration.rs (target/debug/deps/integration-dabbfde6b1287bf1)
+     Running tests/isolation.rs (target/debug/deps/isolation-4d2097aeb9cb45bf)
+     Running tests/layering.rs (target/debug/deps/layering-eaaaf92d8cf8b254)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-fd1bbc2e604701e9)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-7b96aec5980a4c82)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d93c028ac0e77eff)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-0c044ea363227023)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1a3bd84d006814e6)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-6a806e059bd8323b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `assets/memory/knowledge/config-reference.md` — +1 -0
+- `docs/dev/milestones/M48-backlog/README.md` — +1 -1
+- `docs/dev/milestones/M48-backlog/phase-10a-auto-turn-daemon.md` — +117 -1
+- `src/cli/commands/ask.rs` — +1 -0
+- `src/cli/commands/stream_ask.rs` — +1 -0
+- `src/config/chat.rs` — +47 -0
+- `src/config/mod.rs` — +2 -0
+- `src/config/types.rs` — +0 -22
+- `src/daemon/auto_turn.rs` — +315 -0
+- `src/daemon/mod.rs` — +1 -0
+- `src/daemon/notice_sinks.rs` — +171 -0
+- `src/daemon/server/ask.rs` — +47 -12
+- `src/daemon/server/ask_helpers.rs` — +1 -0
+- `src/daemon/server/ingress.rs` — +3 -0
+- `src/daemon/server/mod.rs` — +2 -0
+- `src/daemon/session.rs` — +5 -0
+- `src/ipc.rs` — +15 -0
+- `src/ipc_tests.rs` — +46 -0
+- `src/ipc_types.rs` — +1 -0
+- `tests/integration.rs` — +1 -0
+
+**Commit:** 0676c413b5f12ca35d58471f9a468cc08ac33d90
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
