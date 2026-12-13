@@ -1637,7 +1637,7 @@ async fn a_plain_run_records_no_sudo() {
     let (id, _result, _cast) = run_with_transport(
         &reg,
         owner,
-        SILENT,
+        "echo SEED_DEFINED_NOTHING",
         "echo NO_SUDO_HERE",
         &mut tokio::io::sink(),
         &mut tokio::io::empty(),
