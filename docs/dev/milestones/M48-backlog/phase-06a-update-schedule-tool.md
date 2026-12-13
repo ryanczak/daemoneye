@@ -1,7 +1,7 @@
 # Phase 06a — update-schedule-tool: change an existing job's sandbox
 
 **Milestone:** M48 — Issue backlog
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-12
 **Depends on:** phase 05 (done)
 **Estimated diff:** about +350 / −10 lines (half of it tests)
@@ -12,6 +12,12 @@
 - 2026-12-12 — drafted (todo). Phase 06 was split in two: 06a is the
   `update_schedule` tool, and 06b is `daemoneye schedule set` plus the
   no-network warning.
+- 2026-12-12 — run 1 complete → review; bounced (in-progress) on
+  [bug-06a-1](bugs/bug-06a-1.md): the history call names `id` where the
+  schema names `job_id`, so it never re-dispatches; a test-only
+  `ActionOn::eq_describe` on the production surface; three refusal
+  tests that don't check the stored job; no logged reason for the
+  `args.rs` edit. Criteria 5–6 added.
 
 ## Goal
 
@@ -166,8 +172,11 @@ spare you the reading.
    reports found. `update_schedule_changes_the_sandbox_on_approval`
    then fails. Restore it, and paste both `test result:` lines.
 3. **Preservation:**
-   - `git diff --stat 9c13aff8 -- Cargo.toml Cargo.lock tests/ src/ai/tools/dispatch_tests.rs src/daemon/executor/sbx_lifecycle.rs`
-     prints nothing.
+   - `git diff --stat 9c13aff8 -- Cargo.toml Cargo.lock tests/ src/daemon/executor/sbx_lifecycle.rs`
+     prints nothing. (At the run-1 review the architect accepted the
+     `dispatch_tests.rs` and `mutation_events_tests.rs` edits as a spec
+     gap: the count bumps, the one `minimal_args` row and the one
+     event-table row. Keep them; do not revert them.)
    - `cargo test --test hygiene --test layering --test doc_truth`
      passes.
    - `grep -c "PROTOCOL_VERSION: u32 = 1;" src/ipc.rs` prints `1`.
@@ -175,6 +184,30 @@ spare you the reading.
    - the red line from step 1 of the edit order;
    - the lines from criterion 2;
    - the green lines for criteria 1 and 3.
+5. **Bounce — bug-06a-1 (history call).** `to_tool_call()` of an
+   `update_schedule` call carries `job_id` and `sandbox`, as the
+   schema names them, and its arguments dispatch again to the same
+   `UpdateSchedule` call. The test `update_schedule_history_round_trips`
+   in `src/ai/tools/dispatch_schedule_tests.rs` parses a call, takes
+   `to_tool_call()`, dispatches those arguments again, and asserts the
+   same `job_id` and `sandbox`. These print nothing and `0` (today:
+   `missing: update_schedule_history_round_trips` and `1`):
+   - `for t in update_schedule_history_round_trips; do grep -rqE "fn $t\b" src || echo "missing: $t"; done`
+   - `grep -c '"id": job_id, "sandbox"' src/ai/types/pending_wire.rs`
+
+   Mutation: put the `"id"` key back, run the test once, and paste its
+   red `test result:` line and the green restore in a fenced block in a
+   new Update Log entry. Paste them as your own tool output printed
+   them.
+6. **Bounce — bug-06a-1 (minor).** No production helper exists only
+   for a test: `grep -rn eq_describe src` prints nothing (today 3
+   lines). The three refusal tests check the stored job's `sandbox`.
+   This loop prints nothing (today it names all three):
+   `for t in update_schedule_refuses_a_non_script_job update_schedule_refuses_a_ghost_job update_schedule_refuses_from_a_ghost_session update_schedule_refuses_an_unknown_profile; do awk "/fn $t\(/{on=1} on&&/^    }\$/{exit} on" src/daemon/executor/schedule.rs | grep -q 'store.list()\[0\].sandbox' || echo "no sandbox check: $t"; done`
+   (`update_schedule_refuses_an_unknown_profile` is the positive
+   control: it passes today.) Then add an Update Log line that gives
+   the reason for the `src/ai/tools/args.rs` edit. Criterion 3 still
+   holds: `dispatch_tests.rs` stays at 2034 test lines.
 
 ## Test plan
 
