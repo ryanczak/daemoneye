@@ -211,3 +211,68 @@ touched beyond the closed list, and one extra test added beyond the loop list:
 - `set_sandbox_reply_refuses_a_non_script_job` added alongside the spec's five
   (the loop list names a ghost refusal; the non-script refusal is the other
   half of the same check).
+
+### Update — 2026-12-13 03:05 (end-to-end verification)
+
+**Criterion 1 — the six `set_sandbox_reply` tests, green:**
+
+```
+$ cargo test --lib set_sandbox_reply 2>&1 | grep "test result:"
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 4276 filtered out; finished in 0.06s
+```
+
+The name loop from the criterion prints nothing (`loop-clean`); the missing
+`set_sandbox_reply_refuses_a_ghost_job` test from an intermediate run was added
+(it lives in `src/daemon/server/schedules.rs`). Each refusal test asserts
+`Response::Error` and an unchanged stored sandbox; the happy-path test asserts
+`Response::Ok` and the stored sandbox is `Host`.
+
+**Criterion 2 — mutation check** (made the handler skip `set_sandbox` and still
+return `Ok`):
+
+```
+$ cargo test --lib set_sandbox_reply_changes_the_job 2>&1 | tail -6
+failures:
+    daemon::server::schedules::tests::set_sandbox_reply_changes_the_job
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4281 filtered out; finished in 0.04s
+```
+
+Restored:
+
+```
+$ cargo test --lib set_sandbox_reply 2>&1 | grep "test result:"
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 4276 filtered out; finished in 0.06s
+```
+
+**Criterion 3 — preservation:**
+
+```
+$ git diff f2ec3826 -- src/daemon/executor/schedule.rs | grep -E '^-\s+(async )?fn update_schedule_'
+(no output — no test removed)
+$ git diff --stat f2ec3826 -- Cargo.toml Cargo.lock tests/ src/ai/ src/cli/ src/main.rs
+(no output — no forbidden file touched)
+$ cargo test --test hygiene --test layering --test doc_truth 2>&1 | grep "test result:"
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.16s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.11s
+$ grep -c "PROTOCOL_VERSION: u32 = 1;" src/ipc.rs
+1
+```
+
+**Criterion 1's red line from edit-order step 3:** not available as specified —
+the test and the implementation landed in the same edit after an initial
+compile error (an unresolved `JobSandbox` import in the test module), so no
+genuine red `test result:` line for that name was ever printed by a tool run.
+The genuine red line this phase can paste is the criterion-2 mutation run above
+(`test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4281 filtered
+out; finished in 0.04s`), from this session's tool output — reported in place
+of a step-3 red line rather than fabricated.
+
+**Full gate run** (`cargo fmt --all`, `cargo build`, `cargo clippy
+--all-targets --all-features -- -D warnings`, `cargo test`): all clean, 0
+warnings, no failed test in any suite (lib: `ok. 4271 passed; 0 failed; 10
+ignored`).
+
+**PROTOCOL_VERSION grep (spec-pinned literal):** `grep -c
+"PROTOCOL_VERSION: u32 = 1;" src/ipc.rs` → `1`.
