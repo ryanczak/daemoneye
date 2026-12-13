@@ -176,7 +176,7 @@ on the daemoneye github issue backlog". Every issue was checked against
 | 09 | background-readers ([phase-09-background-readers.md](phase-09-background-readers.md)) — #14: `background: true` on `watch_shell` / `read_shell_screen`, the origin-session notice, shell-gone and session-gone handling, ghost refusal | done |
 | 10a | auto-turn-daemon ([phase-10a-auto-turn-daemon.md](phase-10a-auto-turn-daemon.md)) — #14: the wake push on presence for background watches and `wait: false` completions, `[chat] max_auto_turns`, its counter and the pause notice | done |
 | 10b | auto-turn-client ([phase-10b-auto-turn-client.md](phase-10b-auto-turn-client.md)) — #14: the idle chat client submits the woken turn; mid-typing defers | done |
-| 11 | chat-escape-hardening ([phase-11-chat-escape-hardening.md](phase-11-chat-escape-hardening.md)) — #19: hostile-escape and SGR tests on the chat turn path, and any fix they need | todo |
+| 11 | chat-escape-hardening ([phase-11-chat-escape-hardening.md](phase-11-chat-escape-hardening.md)) — #19: hostile-escape and SGR tests on the chat turn path, and any fix they need | in-progress |
 | 12 | backlog-docs-live-close — CLAUDE.md, README, architecture § 2.1 / 2.2; live checks on pinky (replaced binary, host job, auto-turn chain); issues closed | todo |
 
 Phases may split or merge at drafting. The table is the plan, not a

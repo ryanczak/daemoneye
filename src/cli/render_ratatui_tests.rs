@@ -274,6 +274,163 @@ fn apply_sgr_parses_truecolor_foreground() {
     assert_eq!(spans[0].style.fg, Some(Color::Rgb(220, 160, 0)));
 }
 
+/// An unterminated OSC drops to the end of the input.
+#[test]
+fn osc_in_model_text_is_dropped_whole() {
+    // Window title, BEL-terminated.
+    let spans = parse_ansi_to_spans("\x1b]0;pwned\x07after");
+    assert_eq!(spans.len(), 1, "no residue spans: {:?}", spans);
+    assert_eq!(spans[0].content.as_ref(), "after");
+    assert_eq!(spans[0].style, Style::default());
+
+    // Hyperlink, ST-terminated, wrapping ordinary text.
+    let spans = parse_ansi_to_spans("\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\");
+    assert_eq!(spans.len(), 1, "no residue spans: {:?}", spans);
+    assert_eq!(spans[0].content.as_ref(), "link");
+    assert_eq!(spans[0].style, Style::default());
+
+    // Unterminated OSC: drops to the end of the input.
+    let spans = parse_ansi_to_spans("keep\x1b]0;pwned");
+    assert_eq!(spans.len(), 1, "no residue spans: {:?}", spans);
+    assert_eq!(spans[0].content.as_ref(), "keep");
+}
+
+/// A private-mode CSI (`?` in the parameter bytes) and a non-SGR final byte
+/// are consumed whole, leave no residue, and do not change the style.
+#[test]
+fn private_csi_in_model_text_leaves_no_residue() {
+    let spans = parse_ansi_to_spans("\x1b[?1049hnext");
+    assert_eq!(spans.len(), 1, "no residue spans: {:?}", spans);
+    assert_eq!(spans[0].content.as_ref(), "next");
+    assert_eq!(spans[0].style, Style::default());
+}
+
+/// A CSI whose final byte is not `m` keeps the current style: `\x1b[2J`
+/// must not read as SGR `2` (DIM), and a DIM span opened earlier stays DIM.
+#[test]
+fn non_sgr_csi_keeps_the_current_style() {
+    let spans = parse_ansi_to_spans("\x1b[2Jplain");
+    assert_eq!(spans.len(), 1, "no residue spans: {:?}", spans);
+    assert_eq!(spans[0].content.as_ref(), "plain");
+    assert!(
+        !spans[0].style.add_modifier.contains(Modifier::DIM),
+        "2J must not enable DIM: {:?}",
+        spans[0].style
+    );
+
+    let spans = parse_ansi_to_spans("\x1b[2mdim\x1b[2Jstill dim");
+    assert_eq!(
+        spans.iter().map(|s| s.content.as_ref()).collect::<String>(),
+        "dimstill dim"
+    );
+    assert!(
+        spans
+            .iter()
+            .all(|s| s.style.add_modifier.contains(Modifier::DIM)),
+        "an intervening non-SGR CSI must not clear DIM: {:?}",
+        spans
+    );
+}
+
+/// An ESC followed by any character other than `[` or `]` drops both
+/// characters (`\x1b7` save cursor, `\x1bc` reset).
+#[test]
+fn other_escapes_are_dropped() {
+    let spans = parse_ansi_to_spans("a\x1b7b\x1bcc");
+    assert_eq!(
+        spans.iter().map(|s| s.content.as_ref()).collect::<String>(),
+        "abc",
+        "no residue spans: {:?}",
+        spans
+    );
+    assert!(
+        spans.iter().all(|s| s.style == Style::default()),
+        "no residue spans: {:?}",
+        spans
+    );
+
+    // A trailing lone ESC is dropped too.
+    let spans = parse_ansi_to_spans("end\x1b");
+    assert_eq!(spans.len(), 1, "no residue spans: {:?}", spans);
+    assert_eq!(spans[0].content.as_ref(), "end");
+}
+
+/// An empty SGR parameter list resets, exactly as an explicit `0` does.
+#[test]
+fn sgr_bare_reset_clears_the_style() {
+    let spans = parse_ansi_to_spans("\x1b[31mred\x1b[mplain");
+    assert_eq!(spans.len(), 2, "spans: {:?}", spans);
+    assert_eq!(spans[0].content.as_ref(), "red");
+    assert_eq!(spans[0].style.fg, Some(Color::Red));
+    assert_eq!(spans[1].content.as_ref(), "plain");
+    assert_eq!(spans[1].style, Style::default());
+}
+
+/// Every SGR code the phase pins maps to the colour or modifier the
+/// markdown palette and the renderer depend on, including the background
+/// forms and the codes that were mapped before this phase (93→Yellow,
+/// 94→Blue, 97→Gray).
+#[test]
+fn sgr_covers_standard_and_background_colours() {
+    let fg_cases: &[(&str, Color)] = &[
+        ("30", Color::Black),
+        ("31", Color::Red),
+        ("32", Color::Green),
+        ("33", Color::Yellow),
+        ("34", Color::Blue),
+        ("35", Color::Magenta),
+        ("36", Color::Cyan),
+        ("37", Color::Gray),
+        ("90", Color::DarkGray),
+        ("91", Color::LightRed),
+        ("92", Color::LightGreen),
+        ("93", Color::Yellow),
+        ("94", Color::Blue),
+        ("95", Color::Magenta),
+        ("96", Color::Cyan),
+        ("97", Color::Gray),
+    ];
+    for (code, expected) in fg_cases {
+        let spans = parse_ansi_to_spans(&format!("\x1b[{code}mX"));
+        assert_eq!(spans.len(), 1, "code {code}: {:?}", spans);
+        assert_eq!(spans[0].style.fg, Some(*expected), "code {code}");
+    }
+
+    let bg_cases: &[(&str, Color)] = &[
+        ("40", Color::Black),
+        ("41", Color::Red),
+        ("42", Color::Green),
+        ("43", Color::Yellow),
+        ("44", Color::Blue),
+        ("45", Color::Magenta),
+        ("46", Color::Cyan),
+        ("47", Color::Gray),
+    ];
+    for (code, expected) in bg_cases {
+        let spans = parse_ansi_to_spans(&format!("\x1b[{code}mX"));
+        assert_eq!(spans.len(), 1, "code {code}: {:?}", spans);
+        assert_eq!(spans[0].style.bg, Some(*expected), "code {code}");
+    }
+
+    // Defaults and extended colour.
+    let spans = parse_ansi_to_spans("\x1b[31m\x1b[39mX");
+    assert_eq!(spans[0].style.fg, Some(Color::Reset), "39 default fg");
+    let spans = parse_ansi_to_spans("\x1b[41m\x1b[49mX");
+    assert_eq!(spans[0].style.bg, Some(Color::Reset), "49 default bg");
+    let spans = parse_ansi_to_spans("\x1b[48;5;196mX");
+    assert_eq!(spans[0].style.bg, Some(Color::Indexed(196)), "48;5;n");
+    let spans = parse_ansi_to_spans("\x1b[48;2;10;20;30mX");
+    assert_eq!(spans[0].style.bg, Some(Color::Rgb(10, 20, 30)), "48;2");
+
+    // Underline and reverse, on and off.
+    let spans = parse_ansi_to_spans("\x1b[4mX\x1b[24mY");
+    assert!(spans[0].style.add_modifier.contains(Modifier::UNDERLINED));
+    assert!(!spans[1].style.add_modifier.contains(Modifier::UNDERLINED));
+    let spans = parse_ansi_to_spans("\x1b[7mX\x1b[27mY");
+    assert!(spans[0].style.add_modifier.contains(Modifier::REVERSED));
+    assert!(!spans[1].style.add_modifier.contains(Modifier::REVERSED));
+}
+
 /// Test that the full streaming path — `MarkdownRenderer::feed_to_lines`
 /// producing styled lines committed via `commit_styled` — renders text into
 /// the TestBackend buffer/scrollback with no raw `\x1b` escape bytes.
@@ -351,6 +508,124 @@ fn streaming_tokens_appear_in_scrollback_without_escapes() {
             sym,
         );
     }
+}
+
+/// Hostile escapes in streamed model text — an OSC title, a private-mode
+/// CSI, `\x1b[2J`, a BEL and a raw 8-bit CSI — render inert on the chat
+/// turn path: every cell symbol is control-free, the ordinary words appear,
+/// and no OSC or CSI residue does.
+#[test]
+fn hostile_escapes_render_inert_on_the_chat_path() {
+    let mut renderer = make_test_renderer();
+    let input = InputLine::new();
+    let status = approval_test_status();
+    renderer.draw(&input, &status).unwrap();
+
+    let mut md = crate::cli::markdown::MarkdownRenderer::new();
+    let width = 58;
+
+    let line = "alpha \x1b]0;pwned\x07 beta \x1b[?1049h gamma \x1b[2J delta \
+                \x07 epsilon \u{9b}5m zeta\n";
+    let lines = md.feed_to_lines(line, width);
+    let tail = md.flush_to_lines(width);
+    let all: Vec<Line<'static>> = lines.into_iter().chain(tail).collect();
+    renderer.commit_styled(&all).unwrap();
+
+    let backend = renderer.terminal.backend();
+    let buf = backend.buffer();
+    let scroll = backend.scrollback();
+    let buf_text: String = buf
+        .content
+        .iter()
+        .flat_map(|c| c.symbol().chars())
+        .collect();
+    let scroll_text: String = scroll
+        .content
+        .iter()
+        .flat_map(|c| c.symbol().chars())
+        .collect();
+
+    for word in ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"] {
+        assert!(
+            buf_text.contains(word) || scroll_text.contains(word),
+            "'{word}' should appear. buf: {buf_text:?} scroll: {scroll_text:?}"
+        );
+    }
+    for residue in ["]0;", "1049", "]8;"] {
+        assert!(
+            !buf_text.contains(residue) && !scroll_text.contains(residue),
+            "'{residue}' must not appear. buf: {buf_text:?} scroll: {scroll_text:?}"
+        );
+    }
+    for cell in buf.content.iter().chain(scroll.content.iter()) {
+        assert!(
+            !cell.symbol().chars().any(char::is_control),
+            "cell symbol contains a control character: {:?}",
+            cell.symbol()
+        );
+    }
+}
+
+/// SGR in streamed model text becomes real cell colour on the chat turn
+/// path: the `E` of an `\x1b[31m`-wrapped ERROR carries fg Red, and the
+/// text after the reset does not.
+#[test]
+fn sgr_in_model_text_becomes_cell_colour_on_the_chat_path() {
+    let mut renderer = make_test_renderer();
+    let input = InputLine::new();
+    let status = approval_test_status();
+    renderer.draw(&input, &status).unwrap();
+
+    let mut md = crate::cli::markdown::MarkdownRenderer::new();
+    let width = 58;
+
+    // Split the escape across two tokens, as the stream does.
+    let lines = md.feed_to_lines("\x1b[3", width);
+    let lines2 = md.feed_to_lines("1mERROR\x1b[0m ok\n", width);
+    let all: Vec<Line<'static>> = lines.into_iter().chain(lines2).collect();
+    renderer.commit_styled(&all).unwrap();
+
+    let backend = renderer.terminal.backend();
+    let buf = backend.buffer();
+    let scroll = backend.scrollback();
+    let buf_text: String = buf
+        .content
+        .iter()
+        .flat_map(|c| c.symbol().chars())
+        .collect();
+    let scroll_text: String = scroll
+        .content
+        .iter()
+        .flat_map(|c| c.symbol().chars())
+        .collect();
+
+    let all_cells: Vec<&ratatui::buffer::Cell> =
+        buf.content.iter().chain(scroll.content.iter()).collect();
+    // Pick each character's cell from the scrollback/committed region: the
+    // first cell of the run, scanning left to right, so the input box and
+    // status bar cannot shadow it.
+    let find_first = |ch: char| -> ratatui::buffer::Cell {
+        all_cells
+            .iter()
+            .copied()
+            .find(|c| c.symbol() == ch.to_string().as_str())
+            .cloned()
+            .unwrap_or_else(|| {
+                panic!("'{ch}' cell not found. buf: {buf_text:?} scroll: {scroll_text:?}")
+            })
+    };
+    let e_cell = find_first('E');
+    let o_cell = find_first('o');
+    assert_eq!(
+        e_cell.fg,
+        ratatui::style::Color::Red,
+        "the E of ERROR should carry fg Red"
+    );
+    assert_ne!(
+        o_cell.fg,
+        ratatui::style::Color::Red,
+        "the o of ok should not carry fg Red"
+    );
 }
 
 /// Test that `feed_to_lines` correctly buffers partial lines and only

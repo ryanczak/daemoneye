@@ -1,7 +1,7 @@
 # Phase 11 — chat-escape-hardening: hostile escapes are inert and SGR is colour on the chat turn path
 
 **Milestone:** M48 — Issue backlog
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-13
 **Depends on:** none (independent of 10a/10b)
 **Estimated diff:** about +260 / −30 lines (mostly tests)
@@ -168,3 +168,79 @@ other file.
 You have up to 1200 turns, so use them efficiently.
 
 ## Update Log
+
+### Update — 2026-12-13 18:40 (started)
+
+Work has begun. Task breakdown for the Spec:
+
+1. Break down — this list.
+2. Implement — write `osc_in_model_text_is_dropped_whole` first (red), then the parser changes for behaviours 1–3, then SGR coverage (behaviour 4), then the two chat-path tests.
+3. Definition of done — four gates, acceptance criteria 1–4 (including the mutation check of criterion 3).
+4. Evidence — paste the red line, the mutation lines, and the green lines into the Update Log. (The server flips the status to `review`; the executor leaves it `in-progress`.)
+
+### Update — 2026-12-13 18:55 (end-to-end verification)
+
+**Criterion 5 evidence.** (The first attempt at appending this entry was mangled
+by shell interpolation; the entry below was rewritten in place. All lines are
+pasted from the tool outputs as the run printed them.)
+
+**Step 1 red line** — edit order step 1, `osc_in_model_text_is_dropped_whole`
+written first, before the parser change. `cargo test --lib osc_in_model_text_is_dropped_whole`:
+
+```
+running 1 test
+test cli::render_ratatui::tests::osc_in_model_text_is_dropped_whole ... FAILED
+
+failures:
+
+---- cli::render_ratatui::tests::osc_in_model_text_is_dropped_whole stdout ----
+
+thread 'cli::render_ratatui::tests::osc_in_model_text_is_dropped_whole' (2111693) panicked at src/cli/render_ratatui_tests.rs:284:5:
+assertion `left == right` failed
+  left: "]0;pwned\u{7}after"
+ right: "after"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+ (x2)
+failures:
+    cli::render_ratatui::tests::osc_in_model_text_is_dropped_whole
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4349 filtered out; finished in 0.00s
+```
+
+**Criterion 3, mutation check** — the CSI branch mutated to
+`Some(_) => { current_style = apply_sgr(current_style, &seq); }` (apply the SGR
+for any final byte):
+
+```
+test cli::render_ratatui::tests::non_sgr_csi_keeps_the_current_style ... FAILED
+thread 'cli::render_ratatui::tests::non_sgr_csi_keeps_the_current_style' (2141231) panicked at src/cli/render_ratatui_tests.rs:315:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4356 filtered out; finished in 0.00s
+```
+
+Restored (`Some('m')` back in place):
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4356 filtered out; finished in 0.00s
+```
+
+**Criterion 1** — the grep loop over the eight named tests printed nothing:
+
+```
+loop exit=0
+```
+
+and `cargo test --lib` (full suite):
+
+```
+test result: ok. 4347 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 166.93s
+```
+
+**Criterion 4, preservation** — `git diff --stat fd1e7011 -- Cargo.toml
+Cargo.lock tests/ src/daemon/ src/cli/markdown/ src/cli/commands/` printed
+nothing (exit 0). `cargo test --test hygiene --test layering --test doc_truth`:
+
+```
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.25s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.17s
+```

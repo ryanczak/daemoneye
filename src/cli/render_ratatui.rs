@@ -17,36 +17,56 @@ pub fn parse_ansi_to_spans(input: &str) -> Vec<Span<'static>> {
     let mut chars = input.chars().peekable();
 
     while let Some(ch) = chars.next() {
-        if ch == '\x1b' {
-            // Flush accumulated text with current style.
-            if !current_text.is_empty() {
-                spans.push(Span::styled(current_text.clone(), current_style));
-                current_text.clear();
+        if ch != '\x1b' {
+            current_text.push(ch);
+            continue;
+        }
+        if !current_text.is_empty() {
+            spans.push(Span::styled(current_text.clone(), current_style));
+            current_text.clear();
+        }
+        match chars.peek() {
+            // OSC: ESC ] ... BEL or ST (ESC \). Dropped whole.
+            Some(']') => {
+                chars.next();
+                let mut prev = '\0';
+                for c in chars.by_ref() {
+                    if c == '\x07' || (prev == '\x1b' && c == '\\') {
+                        break;
+                    }
+                    prev = c;
+                }
             }
-            // Peek for '[' without consuming.
-            let is_csi = matches!(chars.peek(), Some(&'['));
-            if is_csi {
-                chars.next(); // consume '['
+            // CSI: ESC [ params intermediates final. Consumed whole; only a
+            // final `m` changes style.
+            Some('[') => {
+                chars.next();
                 let mut seq = String::new();
-                loop {
-                    let c = chars.peek().copied();
-                    match c {
-                        Some(c) if c.is_ascii_alphabetic() => {
-                            chars.next();
-                            seq.push(c);
-                            break;
+                while let Some(&c) = chars.peek() {
+                    if !matches!(c, '\x20'..='\x3f') {
+                        break;
+                    }
+                    chars.next();
+                    seq.push(c);
+                }
+                match chars.next() {
+                    Some('m') => {
+                        current_style = apply_sgr(current_style, &seq);
+                    }
+                    Some('\x40'..='\x7e') => {}
+                    Some(_) | None => {
+                        if !current_text.is_empty() {
+                            spans.push(Span::styled(current_text.clone(), current_style));
+                            current_text.clear();
                         }
-                        Some(c) if c.is_ascii_digit() || c == ';' => {
-                            chars.next();
-                            seq.push(c);
-                        }
-                        _ => break,
                     }
                 }
-                current_style = apply_sgr(current_style, &seq);
             }
-        } else {
-            current_text.push(ch);
+            // Any other escape: ESC plus the following byte, both dropped.
+            Some(_) => {
+                chars.next();
+            }
+            None => {}
         }
     }
     if !current_text.is_empty() {
@@ -55,9 +75,10 @@ pub fn parse_ansi_to_spans(input: &str) -> Vec<Span<'static>> {
     spans
 }
 
-/// Apply an SGR escape sequence to a `Style`.
+/// Apply an SGR escape sequence to a `Style`. `seq` is the parameter bytes
+/// between `ESC [` and the final `m` (possibly empty, meaning `0`).
 fn apply_sgr(mut style: Style, seq: &str) -> Style {
-    let params_str = seq.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let params_str = if seq.is_empty() { "0" } else { seq };
     let parts: Vec<&str> = params_str.split(';').collect();
     let mut i = 0;
     while i < parts.len() {
@@ -67,31 +88,61 @@ fn apply_sgr(mut style: Style, seq: &str) -> Style {
             "1" => style = style.add_modifier(Modifier::BOLD),
             "2" => style = style.add_modifier(Modifier::DIM),
             "3" => style = style.add_modifier(Modifier::ITALIC),
+            "4" => style = style.add_modifier(Modifier::UNDERLINED),
+            "7" => style = style.add_modifier(Modifier::REVERSED),
             "22" => style = style.remove_modifier(Modifier::BOLD | Modifier::DIM),
             "23" => style = style.remove_modifier(Modifier::ITALIC),
+            "24" => style = style.remove_modifier(Modifier::UNDERLINED),
+            "27" => style = style.remove_modifier(Modifier::REVERSED),
+            "30" => style = style.fg(Color::Black),
+            "31" => style = style.fg(Color::Red),
+            "32" => style = style.fg(Color::Green),
+            "33" => style = style.fg(Color::Yellow),
+            "34" => style = style.fg(Color::Blue),
+            "35" => style = style.fg(Color::Magenta),
+            "36" => style = style.fg(Color::Cyan),
+            "37" => style = style.fg(Color::Gray),
+            "39" => style = style.fg(Color::Reset),
+            "40" => style = style.bg(Color::Black),
+            "41" => style = style.bg(Color::Red),
+            "42" => style = style.bg(Color::Green),
+            "43" => style = style.bg(Color::Yellow),
+            "44" => style = style.bg(Color::Blue),
+            "45" => style = style.bg(Color::Magenta),
+            "46" => style = style.bg(Color::Cyan),
+            "47" => style = style.bg(Color::Gray),
+            "49" => style = style.bg(Color::Reset),
             "90" => style = style.fg(Color::DarkGray),
+            "91" => style = style.fg(Color::LightRed),
+            "92" => style = style.fg(Color::LightGreen),
             "93" => style = style.fg(Color::Yellow),
             "94" => style = style.fg(Color::Blue),
             "95" => style = style.fg(Color::Magenta),
             "96" => style = style.fg(Color::Cyan),
             "97" => style = style.fg(Color::Gray),
-            "31" => style = style.fg(Color::Red),
-            "32" => style = style.fg(Color::Green),
-            "33" => style = style.fg(Color::Yellow),
-            "36" => style = style.fg(Color::Cyan),
-            "38" if i + 2 < parts.len() && parts[i + 1] == "5" => {
+            "38" | "48" if i + 2 < parts.len() && parts[i + 1] == "5" => {
                 if let Ok(idx) = parts[i + 2].parse::<u8>() {
-                    style = style.fg(color_from_256(idx));
+                    let color = color_from_256(idx);
+                    style = if part == "38" {
+                        style.fg(color)
+                    } else {
+                        style.bg(color)
+                    };
                     i += 2;
                 }
             }
-            "38" if i + 4 < parts.len() && parts[i + 1] == "2" => {
+            "38" | "48" if i + 4 < parts.len() && parts[i + 1] == "2" => {
                 if let (Ok(r), Ok(g), Ok(b)) = (
                     parts[i + 2].parse::<u8>(),
                     parts[i + 3].parse::<u8>(),
                     parts[i + 4].parse::<u8>(),
                 ) {
-                    style = style.fg(Color::Rgb(r, g, b));
+                    let color = Color::Rgb(r, g, b);
+                    style = if part == "38" {
+                        style.fg(color)
+                    } else {
+                        style.bg(color)
+                    };
                     i += 4;
                 }
             }
