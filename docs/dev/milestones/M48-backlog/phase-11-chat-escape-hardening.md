@@ -1,7 +1,7 @@
 # Phase 11 — chat-escape-hardening: hostile escapes are inert and SGR is colour on the chat turn path
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-13
 **Depends on:** none (independent of 10a/10b)
 **Estimated diff:** about +260 / −30 lines (mostly tests)
@@ -244,3 +244,129 @@ test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.25s
 test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.17s
 ```
+
+### Update — 2026-12-13 19:05 (complete, server-authored)
+
+**Summary:** Implemented phase 11 (chat-escape-hardening, #19). `parse_ansi_to_spans` now drops an OSC whole (BEL- or ST-terminated, unterminated runs to end of input), consumes a CSI including parameter bytes (`0x30–3F`, so `?` is covered) and intermediates (`0x20–2F`) applying SGR only for a final `m`, and drops any other `ESC` + following character. `apply_sgr` gained the pinned codes: bare/`0` reset, fg 30–37 (incl. Black/Blue/Magenta/Gray), 91/92, 39 default fg, bg 40–47, 49, and `48;5;n` / `48;2;r;g;b`, plus underline 4/24 and reverse 7/27 — every previously mapped code keeps its colour (93→Yellow, 94→Blue, 97→Gray unchanged). Eight new tests in `render_ratatui_tests.rs`, including the two chat-path tests through `MarkdownRenderer::feed_to_lines` → `flush_to_lines` → `commit_styled` reading `TestBackend` buffer and scrollback cells.
+
+**Notes for review**
+- `render_ratatui.rs` is now 770 production lines, under the 800 cap — no child-module move was needed.
+- Criterion 3's mutation (CSI branch applies SGR for any final byte) made `non_sgr_csi_keeps_the_current_style` fail (red `test result: FAILED. 0 passed; 1 failed`), and it passed after restore; both lines are in the Update Log along with the step-1 red line and the green gate lines.
+- Acceptance criteria 1–4 hold: grep loop silent, `cargo test --lib` 4347 passed / 0 failed, `git diff fd1e7011` over the preservation paths empty, hygiene/layering/doc_truth green (14/16/13 passed), fmt/build/clippy clean.
+- One mishap to note: my first attempt to append the end-to-end Update Log entry went through shell interpolation and mangled the file; I rewrote that entry in place with `patch_lines` (content is correct now) — the only edits are to the phase doc, README row, and the two authorized source files.
+- Status left at `in-progress`; the server authors the completion entry and the `review` flip.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+TEST
+ a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.30s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.19.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.12s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-347930ae2dec15d4)
+kill: (2154344): No such process
+kill: (-2155067): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-469a35b959ee11ce)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-47afa0c75851a92d)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-537425107c4affd8)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-4aad92c6a153f9c1)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-b55d94ab253ee89a)
+     Running tests/integration.rs (target/debug/deps/integration-dabbfde6b1287bf1)
+     Running tests/isolation.rs (target/debug/deps/isolation-4d2097aeb9cb45bf)
+     Running tests/layering.rs (target/debug/deps/layering-eaaaf92d8cf8b254)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-fd1bbc2e604701e9)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-7b96aec5980a4c82)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d93c028ac0e77eff)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-0c044ea363227023)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1a3bd84d006814e6)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-6a806e059bd8323b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M48-backlog/README.md` — +1 -1
+- `docs/dev/milestones/M48-backlog/phase-11-chat-escape-hardening.md` — +77 -1
+- `src/cli/render_ratatui.rs` — +85 -34
+- `src/cli/render_ratatui_tests.rs` — +275 -0
+
+**Commit:** 7d0b6baad52a8d99675d1b5ac2c59eddbee83b83
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
