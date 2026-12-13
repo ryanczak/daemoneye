@@ -1,7 +1,7 @@
 # Bug 2 on phase-07d: a 07c test now runs a real `sudo -n true`, and fails where sudo needs no password
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-12)
 **Filed:** 2026-12-12
 
 ## What's wrong
@@ -52,10 +52,10 @@ such a record (901 s). The other 07c tests hold records younger than
 
 ## Definition of done
 
-- [ ] With a `sudo` on `PATH` that logs and exits 0, the session tests
+- [x] With a `sudo` on `PATH` that logs and exits 0, the session tests
       pass and the log is empty. Against the current tree this prints
       `test result: FAILED. 41 passed; 1 failed; …` and then `1`:
       `D=$(mktemp -d) && printf '#!/bin/sh\necho "$*" >> %s/calls\nexit 0\n' "$D" > "$D/sudo" && chmod +x "$D/sudo" && PATH="$D:$PATH" cargo test --lib -- shell::session::tests 2>&1 | grep '^test result'; cat "$D/calls" 2>/dev/null | wc -l; rm -rf "$D"`
       When it is fixed it prints `test result: ok. …` and then `0`.
-- [ ] The rule's tests still cover a record in the window's last stretch
+- [x] The rule's tests still cover a record in the window's last stretch
       through the injected check (the 07d edge and refuse tests do).

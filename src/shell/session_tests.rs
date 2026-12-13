@@ -1450,9 +1450,9 @@ async fn live_sudo_shell_prefers_the_most_recent_sudo() {
     );
 }
 
-/// A sudo record older than the window is not a live sudo session: the
+/// A sudo record double the window old is not a live sudo session: the
 /// rule returns `None` rather than route to a shell whose credential may
-/// have expired.
+/// have expired. The age is past the probed band, so no `sudo` runs.
 #[tokio::test]
 async fn live_sudo_shell_ignores_an_expired_record() {
     let (_home, _dir) = crate::test_home();
@@ -1476,7 +1476,7 @@ async fn live_sudo_shell_ignores_an_expired_record() {
                 last_foreground: None,
                 in_flight: None,
                 last_programs: Vec::new(),
-                sudo_ok_unix: Some(now_unix() - 901),
+                sudo_ok_unix: Some(now_unix() - 1801),
             },
         );
     });
@@ -1722,6 +1722,48 @@ async fn live_sudo_shell_clears_a_record_the_probe_refuses() {
         sudo_record(&reg, &id),
         None,
         "a refused probe clears the record"
+    );
+}
+
+/// A shell busy with a running program is never probed, even at the
+/// edge: the check would be typed into the program. It is skipped, and its
+/// record is left as it was for when the shell is idle again.
+#[tokio::test]
+async fn live_sudo_shell_does_not_probe_a_busy_shell_at_the_edge() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::Chat("sudo-busy-edge".into());
+    let id = ShellId::from_index(0);
+    spawn_in_process_host(id.clone())
+        .await
+        .expect("the shell spawns");
+    seed_sudo_shell(&reg, &owner, 0, 860);
+    busy_until_running(&reg, &id).await;
+    let before = sudo_record(&reg, &id);
+    let (mut check, calls) = counting_check(true);
+
+    let picked = live_sudo_shell_with(
+        &reg,
+        owner,
+        crate::host::HostId::Local,
+        now_unix(),
+        900,
+        &mut check,
+    )
+    .await;
+    cancel_busy(&id).await;
+
+    assert!(picked.is_none(), "a busy shell is not handed back");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "a busy shell at the edge must not be probed"
+    );
+    assert!(before.is_some(), "the seeded record is there");
+    assert_eq!(
+        sudo_record(&reg, &id),
+        before,
+        "a busy shell's record is left as it was"
     );
 }
 

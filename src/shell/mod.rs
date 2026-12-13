@@ -54,7 +54,7 @@ pub use registry::{
     InFlight, InFlightGuard, Owner, OwnerCapExceeded, OwnerSidecar, ShellId, ShellRecord,
     ShellRegistry, adopt_at_startup, allocate_index, check_owner_cap, clear_in_flight,
     host_is_alive, is_user_shell, now_unix, owner_sidecar_path, parse_cast_name,
-    read_owner_sidecar, reap_exited, scan_shell_ids, set_in_flight, set_sudo_ok, spawn_for,
+    read_owner_sidecar, reap_exited, scan_shell_ids, set_in_flight, spawn_for,
     spawn_for_in_sandbox, spawn_for_on_host, sweep_stale, with_shells, write_owner_sidecar,
 };
 pub use registry::{reap_and_sweep, sweep_orphaned};
@@ -63,11 +63,11 @@ pub use sbx_backend::{
 };
 pub use screen::ShellScreen;
 pub use session::{
-    PROBE_TIMEOUT, clear_sandbox_sidecar, host_entry, host_entry_or_bare,
+    PROBE_TIMEOUT, clear_sandbox_sidecar, clear_sudo_ok, host_entry, host_entry_or_bare,
     live_sudo_shell_for_owner, login_shell, marker_shell_name, master_running, probe_foreground,
-    reusable_shell_for_owner, shell_for_owner, shell_for_owner_in_sandbox, shell_marker_name,
-    spawn_dedicated_for, spawn_detached_host, spawn_ghost_ssh_host, spawn_sbx_host, spawn_size,
-    spawn_ssh_host, which_sbx, which_ssh,
+    reusable_shell_for_owner, set_sudo_ok, shell_for_owner, shell_for_owner_in_sandbox,
+    shell_marker_name, spawn_dedicated_for, spawn_detached_host, spawn_ghost_ssh_host,
+    spawn_sbx_host, spawn_size, spawn_ssh_host, which_sbx, which_ssh,
 };
 
 #[cfg(test)]

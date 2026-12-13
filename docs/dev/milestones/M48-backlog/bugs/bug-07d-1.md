@@ -1,7 +1,7 @@
 # Bug 1 on phase-07d: a busy shell at the window's edge gets `sudo -n true` typed into it, and its record is cleared
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-12)
 **Filed:** 2026-12-12
 
 ## What's wrong
@@ -63,7 +63,7 @@ probe or the record clear.
 
 ## Definition of done
 
-- [ ] A new test `live_sudo_shell_does_not_probe_a_busy_shell_at_the_edge`
+- [x] A new test `live_sudo_shell_does_not_probe_a_busy_shell_at_the_edge`
       in `src/shell/session_tests.rs`. A shell is made busy with
       `busy_until_running`. Its record is `now - 860` and the window is
       900. A counting check is used. The test asserts that the shell is
@@ -71,6 +71,6 @@ probe or the record clear.
       is still `Some(now - 860)`. End the `sleep` with `cancel_busy`.
       Against the current tree this loop prints `missing: …`:
       `for t in live_sudo_shell_does_not_probe_a_busy_shell_at_the_edge; do grep -rqE "fn $t\b" src || echo "missing: $t"; done`
-- [ ] Moving the check back before the prompt test makes that test fail.
+- [x] Moving the check back before the prompt test makes that test fail.
       Paste both `test result:` lines as your tool output printed them.
-- [ ] The four existing 07d session tests still pass.
+- [x] The four existing 07d session tests still pass.

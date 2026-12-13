@@ -171,7 +171,7 @@ on the daemoneye github issue backlog". Every issue was checked against
 | 07a | prompt-seed ([phase-07a-prompt-seed.md](phase-07a-prompt-seed.md)) — #20: the seed record, auto-upgrade of an unmodified copy, a modified / unrecorded copy flagged by the workspace check | done        |
 | 07b | prompts-diff ([phase-07b-prompts-diff.md](phase-07b-prompts-diff.md)) — #20: `prompts diff` (non-zero on divergence), `prompts export`, `setup --overwrite-all` shows the diff first | done |
 | 07c | sudo-shell-route ([phase-07c-sudo-shell-route.md](phase-07c-sudo-shell-route.md)) — #26: the sudo record on a shell, the `[shells]` window, sudo commands routed to the live-sudo shell | done |
-| 07d | sudo-shell-probe ([phase-07d-sudo-shell-probe.md](phase-07d-sudo-shell-probe.md)) — #26: `sudo -n true` at the window's edge; the live-sudo shell shown in `list_shells` / `[SHELLS]` | in-progress (bounced: bug-07d-1, bug-07d-2, bug-07d-3) |
+| 07d | sudo-shell-probe ([phase-07d-sudo-shell-probe.md](phase-07d-sudo-shell-probe.md)) — #26: `sudo -n true` at the window's edge; the live-sudo shell shown in `list_shells` / `[SHELLS]` | done |
 | 08 | prompt-discipline — #20: the narration block and Problem C wording in `sre.toml` | todo |
 | 09 | background-readers — #14: `background: true` on `watch_shell` / `read_shell_screen`, the origin-session notice, shell-gone and session-gone handling, ghost refusal | todo |
 | 10a | auto-turn-daemon — #14: the wake push on presence for background watches and `wait: false` completions, `[chat] max_auto_turns` and its counter | todo |

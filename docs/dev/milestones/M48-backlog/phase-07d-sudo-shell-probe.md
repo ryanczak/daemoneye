@@ -1,7 +1,7 @@
 # Phase 07d — sudo-shell-probe: trust the clock, check at the edge, show it
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress (bounced: bug-07d-1, bug-07d-2, bug-07d-3)
+**Status:** done
 **Drafted:** 2026-12-12
 **Depends on:** phase 07c (done)
 **Estimated diff:** about +260 / −20 lines (half of it tests)
@@ -15,6 +15,7 @@
   cleared), [bug-07d-2](bugs/bug-07d-2.md) (a 07c test runs a real sudo)
   and [bug-07d-3](bugs/bug-07d-3.md) (criterion 3's diff names
   `shell_exec.rs`). Criteria 5–7 added.
+- 2026-12-12 — bug-07d-1, bug-07d-2 and bug-07d-3 taken over by the architect (assist 1); done (escalated).
 
 ## Goal
 
@@ -544,4 +545,91 @@ kill: (-1615987): No such process
 - **Scope deviations:** `shell_exec.rs` (bug-07d-3), the `registry.rs`
   module doc shortened to fit the cap, and `ShellRow.sudo_ok_unix` (an
   extra field, reasoned and accepted).
+
+### Takeover — bug-07d-1, bug-07d-2 and bug-07d-3, 2026-12-12 (Claude Code, direct)
+
+- **bug-07d-1, in `src/shell/session.rs`.** `live_sudo_shell_with` now
+  asks `probe_foreground` before anything else. A shell that is not at a
+  prompt is skipped with its record untouched, so `sudo -n true` is never
+  typed into a running program. Only an idle shell at the edge is
+  checked. I also dropped a redundant `(age < 2 * window).then_some`.
+- **bug-07d-2, in `src/shell/session_tests.rs`.** The 07c test
+  `live_sudo_shell_ignores_an_expired_record` seeds `now - 1801`, past
+  the probed band (which ends at 2 × 900). It still calls the production
+  `live_sudo_shell_for_owner`, and no `sudo` runs.
+- **bug-07d-3.**
+  - `set_sudo_ok` keeps its `u64` signature. A new `clear_sudo_ok` sits
+    beside it, and both go through one private `store_sudo_ok`.
+  - `src/daemon/executor/shell_exec.rs` is restored to 57ee7821.
+  - `registry.rs` was at 808 lines against the 800 cap, so the two
+    setters moved to `session.rs`, beside the rule that is their only
+    reader apart from the run's record. `crate::shell` re-exports both
+    from `session`, so callers are unchanged.
+  - The registry's module doc, which the executor had shortened to fit,
+    is restored. The hygiene allowlist did not grow.
+- **The new test** `live_sudo_shell_does_not_probe_a_busy_shell_at_the_edge`
+  makes the shell busy with `busy_until_running` and seeds `now - 860`
+  with a 900 s window. It asserts:
+  - the shell is not chosen;
+  - the check ran 0 times;
+  - the record is unchanged.
+
+  It ends the `sleep` with `cancel_busy`.
+
+**Criterion 5.** The red line ran against the executor's order, with the
+check before the prompt test, which is exactly the mutation. The green
+line is after the fix:
+
+```
+assertion `left == right` failed: a busy shell at the edge must not be probed
+  left: 1
+ right: 0
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4318 filtered out; finished in 0.06s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4318 filtered out; finished in 0.06s
+```
+
+**Criterion 6.** The run with a fake `sudo` on PATH (exit 0, recording
+its calls):
+
+```
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 4276 filtered out; finished in 0.83s
+0
+```
+
+**Criteria 3 and 7.**
+- The preservation `git diff --stat 57ee7821 -- …` prints nothing.
+- Hygiene, layering and doc_truth pass (14, 16 and 13 passed), and
+  `tests/hygiene_allowlist.txt` is unchanged.
+
+**Gates.** fmt, build and clippy are clean. `cargo test` passed 4487
+and failed 0, across 16 binaries.
+
+**Leak check.** `find ~/.daemoneye -newer /tmp/de-m48-07d-marker -not
+-path '*/var/*'` prints nothing.
+
+### Review verdict — 2026-12-12
+
+- **Verdict:** escalated
+- **Bounces:** 1, with three bugs:
+  - bug-07d-1, major: a busy shell at the edge was probed;
+  - bug-07d-2, major: a 07c test ran a real `sudo`;
+  - bug-07d-3, minor: `set_sudo_ok`'s signature changed, which broke
+    criterion 3.
+- **Executor:** GLM-5.3-Flash, complete in 225 turns. All three bugs
+  were fixed by Claude Code (direct).
+- **Scope deviations, accepted:**
+  - `ShellRow.sudo_ok_unix`, which `[SUDO SHELL]` needs to name the most
+    recent record;
+  - the setters moved to `session.rs` to keep `registry.rs` under the
+    cap.
+- **Calibration:**
+  - **Gate before side effect.** When a spec says "only once X, do Y",
+    name the order (check X before Y) and require a test where X is
+    false. The executor ran the side effect before the gate.
+  - **Widened time bands.** A spec that widens a time band must list the
+    existing tests whose seeded ages fall into the new band. The 07c
+    901 s test silently became a real-sudo test.
+  - **Red line timing.** The step-1 red line was produced by re-stubbing
+    the rule after the implementation, not before it as the Update Log
+    claims.
 

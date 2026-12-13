@@ -1,7 +1,7 @@
 # Bug 3 on phase-07d: criterion 3's preservation diff names `shell_exec.rs`
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-12)
 **Filed:** 2026-12-12
 
 ## What's wrong
@@ -40,7 +40,7 @@ this by changing a shared signature instead of moving the new function.
 
 ## Definition of done
 
-- [ ] `git diff --stat 57ee7821 -- Cargo.toml Cargo.lock tests/ src/cli/ src/main.rs src/ipc.rs src/config/ src/daemon/executor/dispatch_foreground.rs src/daemon/executor/shell_exec.rs`
+- [x] `git diff --stat 57ee7821 -- Cargo.toml Cargo.lock tests/ src/cli/ src/main.rs src/ipc.rs src/config/ src/daemon/executor/dispatch_foreground.rs src/daemon/executor/shell_exec.rs`
       prints nothing. Against the current tree it prints the
       `shell_exec.rs | 2 +-` line.
-- [ ] `cargo test --test hygiene --test layering --test doc_truth` passes.
+- [x] `cargo test --test hygiene --test layering --test doc_truth` passes.

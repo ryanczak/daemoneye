@@ -11,8 +11,8 @@ use crate::host::ssh_argv;
 use crate::shell::foreground::Foreground;
 use crate::shell::launch;
 use crate::shell::registry::{
-    Owner, ShellId, ShellRecord, ShellRegistry, host_is_alive, sandbox_sidecar_path, set_sudo_ok,
-    spawn_for, spawn_for_on_host, with_shells, write_sandbox_sidecar,
+    Owner, ShellId, ShellRecord, ShellRegistry, host_is_alive, sandbox_sidecar_path, spawn_for,
+    spawn_for_on_host, with_shells, write_sandbox_sidecar,
 };
 
 /// How long `probe_foreground` waits for one `Status`/`Screen` round-trip.
@@ -616,6 +616,26 @@ pub async fn live_sudo_shell_for_owner(
     .await
 }
 
+/// Record that sudo last completed in `id`'s shell at `unix` — the end marker
+/// came back with no password prompt given up, so sudo authenticated. A
+/// no-op when the id is not in the registry.
+pub fn set_sudo_ok(reg: &ShellRegistry, id: &ShellId, unix: u64) {
+    store_sudo_ok(reg, id, Some(unix));
+}
+
+/// Forget `id`'s sudo record: the check showed sudo is no longer live there.
+pub fn clear_sudo_ok(reg: &ShellRegistry, id: &ShellId) {
+    store_sudo_ok(reg, id, None);
+}
+
+fn store_sudo_ok(reg: &ShellRegistry, id: &ShellId, unix: Option<u64>) {
+    with_shells(reg, |store| {
+        if let Some(record) = store.get_mut(id.as_str()) {
+            record.sudo_ok_unix = unix;
+        }
+    });
+}
+
 /// The production sudo check [`live_sudo_shell_with`] injects:
 /// `sudo -n true` run in the shell's own socket with the shell's marker
 /// protocol. `sudo -n` never prompts. True only on a real exit 0; a
@@ -686,22 +706,25 @@ where
                     store.get_mut(id.as_str())?.sudo_ok_unix = None;
                     return None;
                 }
-                (age < 2 * window_secs).then_some((id, t))
+                Some((id, t))
             })
             .collect()
     });
     live.sort_by_key(|(_, t)| std::cmp::Reverse(*t));
     for (id, t) in live {
+        // Idle first: a busy shell is skipped with its record untouched,
+        // because the check would be typed into the program holding it.
+        if probe_foreground(reg, &id, PROBE_TIMEOUT).await != crate::shell::Foreground::Prompt {
+            continue;
+        }
         if now.saturating_sub(t) >= window_secs - edge {
             if !sudo_ok(&id).await {
-                set_sudo_ok(reg, &id, None);
+                clear_sudo_ok(reg, &id);
                 continue;
             }
-            set_sudo_ok(reg, &id, Some(now));
+            set_sudo_ok(reg, &id, now);
         }
-        if probe_foreground(reg, &id, PROBE_TIMEOUT).await == crate::shell::Foreground::Prompt {
-            return Some(id);
-        }
+        return Some(id);
     }
     None
 }
