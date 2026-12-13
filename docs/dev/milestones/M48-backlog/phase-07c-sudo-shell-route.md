@@ -1,7 +1,7 @@
 # Phase 07c — sudo-shell-route: a sudo command goes where sudo already is
 
 **Milestone:** M48 — Issue backlog
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-12
 **Depends on:** phase 07b (done)
 **Estimated diff:** about +260 / −15 lines (half of it tests)
@@ -310,3 +310,143 @@ test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 **Gates** — `cargo fmt --all -- --check` clean (exit 0); `cargo build` zero
 warnings; `cargo clippy --all-targets --all-features -- -D warnings` clean
 (exit 0); `cargo test --lib` 4299 passed / 0 failed.
+
+### Update — 2026-12-13 06:09 (complete, server-authored)
+
+**Summary:** **Summary + Notes for review**
+
+Phase 07c is implemented and all four gates pass. `ShellRecord` gained `sudo_ok_unix: Option<u64>` (set to `None` at spawn and adoption) with a `set_sudo_ok` setter beside `set_in_flight`; `run_in_shell_core`'s sudo arm records the current unix second on the `Ok` path only; `ShellsConfig` gained `[shells] sudo_window` (default `"15m"`, `"0s"` off) and the config reference was regenerated via the bless variable (never hand-edited). `live_sudo_shell_for_owner` shares the candidate filter with `reusable_shell_for_owner` (extracted as `reuse_candidates`), keeps shells whose record is inside the window, orders most-recent first, and returns the first at a live prompt; `pick_shell_for_run` tries it for `command_has_sudo` commands with no explicit shell, falling back to the reuse rule. End-to-end verification: red-then-green on the stub (pasted from my own tool output), a mutation check on the record call (test fails with it disabled, passes restored), the full lib suite green at 4299 passed / 0 failed, hygiene/layering/doc_truth green, and the preservation diff against 78f18d1e empty.
+
+**Notes for review:** (1) The spec's sketch had `pick_shell_for_run(shells, &host, shell.as_deref(), session_id)` — the real call passes `&cmd` too, which was already in scope at the call site, so the sudo branch needed no plumbing beyond the extra parameter. (2) The plain-run test originally seeded `SILENT`, but that fake's `eval "$f()…"` operand fails closed in the sudo detector and the run took the sudo path — the seed was changed to an inert `echo` so the test pins the plain path it claims to; `SILENT` remains the seed for the sudo-record test as the spec intends. (3) `set_sudo_ok` is re-exported through `src/shell/mod.rs` since the registry module is private. Status is left at `in-progress` in both the phase doc and the README row, with no `(complete)` entry written, per the lifecycle split.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.19.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.55s
+
+
+LINT
+    Checking daemoneye v2.19.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 19.02s
+
+
+TEST
+ a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.28s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.19.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.96s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-347930ae2dec15d4)
+kill: (1450994): No such process
+kill: (-1451675): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-469a35b959ee11ce)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-47afa0c75851a92d)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-537425107c4affd8)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-4aad92c6a153f9c1)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-b55d94ab253ee89a)
+     Running tests/integration.rs (target/debug/deps/integration-dabbfde6b1287bf1)
+     Running tests/isolation.rs (target/debug/deps/isolation-4d2097aeb9cb45bf)
+     Running tests/layering.rs (target/debug/deps/layering-eaaaf92d8cf8b254)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-fd1bbc2e604701e9)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-7b96aec5980a4c82)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-d93c028ac0e77eff)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-0c044ea363227023)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-1a3bd84d006814e6)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-6a806e059bd8323b)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `assets/memory/knowledge/config-reference.md` — +1 -0
+- `docs/dev/milestones/M48-backlog/README.md` — +1 -1
+- `docs/dev/milestones/M48-backlog/phase-07c-sudo-shell-route.md` — +76 -1
+- `src/config/shells.rs` — +14 -0
+- `src/daemon/counters.rs` — +1 -0
+- `src/daemon/executor/dispatch_foreground.rs` — +39 -11
+- `src/daemon/executor/dispatch_send_input.rs` — +1 -0
+- `src/daemon/executor/knowledge/shell_observer_tests.rs` — +1 -0
+- `src/daemon/executor/knowledge/shell_tests.rs` — +1 -0
+- `src/daemon/executor/mod.rs` — +1 -0
+- `src/daemon/executor/shell_exec.rs` — +7 -1
+- `src/daemon/executor/shell_exec_tests.rs` — +60 -0
+- `src/daemon/prompt.rs` — +1 -0
+- `src/shell/foreground.rs` — +3 -0
+- `src/shell/mod.rs` — +6 -5
+- `src/shell/registry.rs` — +19 -0
+- `src/shell/registry_tests.rs` — +1 -0
+- `src/shell/session.rs` — +51 -18
+- `src/shell/session_tests.rs` — +181 -0
+
+**Commit:** be41f6a6244c1f52f1ba5eb5688a7b1b99be0c4f
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
