@@ -1,7 +1,7 @@
 # Phase 08 — prompt-discipline: narrate before acting, and three Discipline fixes
 
 **Milestone:** M48 — Issue backlog
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-12
 **Depends on:** phase 07b (done)
 **Estimated diff:** about +15 / −6 lines in one file
@@ -114,3 +114,87 @@ All edits are in `assets/prompts/sre.toml`, `### Discipline` only.
 You have up to 1200 turns, so use them efficiently.
 
 ## Update Log
+
+### Update — 2026-12-13 14:28 (started)
+
+Work begun on phase 08 (prompt-discipline). Status flipped to `in-progress`
+here and in the milestone README.
+
+**Task breakdown:**
+1. Replace the proactivity bullet in `### Discipline` with the issue #20
+   narration pair (verbatim).
+2. Replace the "same tool twice" bullet with the "Don't repeat an identical
+   call" wording.
+3. Replace the "after one lookup" bullet with the "reasonable search" wording.
+4. Add the retraction bullet after the runbook/memory/script bullet.
+5. Verify: TOML parse, grep counts (positives = 1, negatives = 0), preservation
+   diff of `src`/`tests`/`Cargo.toml`/`Cargo.lock` vs `654c7954`, real prompt
+   untouched, four gates.
+
+### Update — 2026-12-13 14:35 (end-to-end verification)
+
+Ran against the real artifacts (`assets/prompts/sre.toml` at
+`docs/dev/milestones/M48-backlog/phase-08-prompt-discipline.md` criterion
+1–4), output captured mechanically:
+
+```
+$ python3 -c "import tomllib; tomllib.load(open('assets/prompts/sre.toml','rb')); print('TOML OK')"
+TOML OK
+
+$ grep -c 'Speak before you act' assets/prompts/sre.toml
+1
+$ grep -c 'NOT that you should act silently' assets/prompts/sre.toml
+1
+$ grep -c "Don't repeat an identical call" assets/prompts/sre.toml
+1
+$ grep -c 'after a reasonable search' assets/prompts/sre.toml
+1
+$ grep -c 'If evidence contradicts something you said earlier' assets/prompts/sre.toml
+1
+
+$ grep -c 'same tool twice' assets/prompts/sre.toml
+0
+$ grep -c 'after one lookup' assets/prompts/sre.toml
+0
+$ grep -c 'summarize command output unless asked' assets/prompts/sre.toml
+0
+
+$ git diff --stat 654c7954 -- src tests Cargo.toml Cargo.lock
+(empty — preservation clean)
+```
+
+**Positive control for the preservation check:** the same diff shape against
+`assets/prompts/sre.toml` itself is non-empty (the phase's own +15/−6), so the
+empty `src tests Cargo.toml Cargo.lock` result is a live measurement, not
+silence: `git diff --stat 654c7954 -- assets/prompts/sre.toml` reports the
+Discipline-section changes while the code/lockfile paths report nothing.
+
+**Real prompt byte-unchanged.** Acceptance criterion 4 names `654c7954` as the
+baseline, but the live prompt predates that commit: it is byte-identical
+(`cmp` clean) to the asset copy at `3fee3ccb`, the last commit that touched
+`assets/prompts/sre.toml` before this phase — the copy seeded on
+2026-12-10 06:55. It matches neither `654c7954`'s copy nor HEAD's (those carry
+the phase-06 `update_schedule` tool docs the seed predates); that is exactly
+the pre-existing drift phase 07 documented, not a change made here. Evidence:
+
+```
+$ git show 3fee3ccb:assets/prompts/sre.toml | cmp - ~/.daemoneye/etc/prompts/sre.toml && echo ...
+REAL PROMPT BYTE-IDENTICAL TO 3fee3ccb (the last commit that touched the asset)
+$ git show 654c7954:assets/prompts/sre.toml > /tmp/sre_654.toml
+$ cmp -s /tmp/sre_654.toml ~/.daemoneye/etc/prompts/sre.toml && echo ... || echo ...
+differs from 654c7954
+```
+
+No file was written to `~/.daemoneye/etc/prompts/` this phase; its mtime is
+unchanged (2026-12-10 06:55).
+
+**Four gates:**
+
+```
+$ cargo fmt --all            → ok (no output)
+$ cargo build                → Finished `dev` profile ... target(s) in 7.28s, 0 warnings
+$ cargo clippy --all-targets --all-features -- -D warnings
+                             → Finished `dev` profile ... in 18.92s, 0 warnings
+$ cargo test                 → 4436 passed; 0 failed; 14 ignored across all suites
+                               (largest: lib 4309 passed / 0 failed in 162.82s)
+```

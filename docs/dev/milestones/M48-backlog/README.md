@@ -172,7 +172,7 @@ on the daemoneye github issue backlog". Every issue was checked against
 | 07b | prompts-diff ([phase-07b-prompts-diff.md](phase-07b-prompts-diff.md)) — #20: `prompts diff` (non-zero on divergence), `prompts export`, `setup --overwrite-all` shows the diff first | done |
 | 07c | sudo-shell-route ([phase-07c-sudo-shell-route.md](phase-07c-sudo-shell-route.md)) — #26: the sudo record on a shell, the `[shells]` window, sudo commands routed to the live-sudo shell | done |
 | 07d | sudo-shell-probe ([phase-07d-sudo-shell-probe.md](phase-07d-sudo-shell-probe.md)) — #26: `sudo -n true` at the window's edge; the live-sudo shell shown in `list_shells` / `[SHELLS]` | done |
-| 08 | prompt-discipline ([phase-08-prompt-discipline.md](phase-08-prompt-discipline.md)) — #20: the narration block and Problem C wording in `sre.toml` | todo |
+| 08 | prompt-discipline ([phase-08-prompt-discipline.md](phase-08-prompt-discipline.md)) — #20: the narration block and Problem C wording in `sre.toml` | in-progress |
 | 09 | background-readers — #14: `background: true` on `watch_shell` / `read_shell_screen`, the origin-session notice, shell-gone and session-gone handling, ghost refusal | todo |
 | 10a | auto-turn-daemon — #14: the wake push on presence for background watches and `wait: false` completions, `[chat] max_auto_turns` and its counter | todo |
 | 10b | auto-turn-client — #14: the idle chat client submits the woken turn; mid-typing defers; the pause notice | todo |
