@@ -40,13 +40,28 @@ sbx enforces every grant; DaemonEye only drafts, trials and binds.
 - **Grants are sbx's.**
   - Network, file and secret access are granted and denied by sbx policy and kit capabilities.
   - The fitted artifact is a mixin kit per target, plus a thin profile that names it.
-  - This replaces the 2026-12-12 rule that a target needing host files gets `host`. A file need is now a `host-mount@1` grant, unless the path is refused (see Open decisions).
+  - This replaces the 2026-12-12 rule that a target needing host files gets `host`. A file need is now a `host-mount@1` grant, unless the path is refused (see Mounts below).
 - **#27 and #29 are in M49.** #28, #30, #31 and #32 are not.
 - **Trials are asked once per target.**
   - The first trial of a target in a session asks, naming the target and the draft's grants.
   - Later trials of the same target in that session run without asking, and each one is reported.
 - **Full runbook fitting.** A runbook trial runs a ghost under the draft and reports what it needed. Runbooks gain a `profile:` frontmatter key.
 - **sbx v0.56 is phase 01.** It lands before anything is built on it.
+
+**From 2026-12-13 (the open decisions):**
+- **Mounts.**
+  - Read-only by default; read-write only when a trial shows the target writing there.
+  - Never mountable: `~/.daemoneye`, its secrets directory, `/`, `$HOME` itself, and sbx's own state. Such a target gets `host`, with the reason.
+- **Secrets.** `credential@1` is used where proxy injection works (cloud, or local once it is measured working on v0.56). Otherwise a local fit falls back to the profile's existing env secrets (`[[sandbox.profile.<name>.secrets]]`, by reference).
+- **Binding.**
+  - One always-asked tool, `apply_sandbox_fit`, writes the kit, the profile and the binding, all-or-nothing.
+  - Its plain-language panel names every grant.
+- **The runbook-trial ghost is sandbox only.**
+  - Its commands run in the draft sandbox.
+  - Refused and recorded as needs: `[hosts.*]` commands, MCP calls, broker-native tools, every approval-gated write, and nested spawns.
+  - Turns are capped.
+  - Trials are always local, never cloud; a cloud draft is trialled locally, with a note.
+  - There is a per-target trial cap per session.
 
 ## Findings at scoping (2026-12-13)
 
@@ -79,26 +94,6 @@ From [`kit-spec-research.md`](kit-spec-research.md):
   - sandboxes set `SANDBOX_NAME`, `SANDBOX_ID`, `IS_SANDBOX` and `WORKSPACE_DIR` themselves.
 - **pinky is mid-upgrade.** The client was upgraded to v0.56.0 by `apt-get dist-upgrade` on 2026-12-13, and the sbx daemon is still v0.55.0. Daemon-backed commands now ask for a daemon restart (`needs to restart; all running sandboxes will be stopped`). The PE restarts it; phase 01 starts there.
 
-## Open decisions (for the PE)
-
-1. **Which paths can a fit mount, and how?** Recommended:
-   - Read-only by default; read-write only when a trial shows the target writing there.
-   - Never mountable: `~/.daemoneye`, its secrets directory, `/`, the home directory itself, and sbx's own state. The target then gets `host`, with the reason.
-2. **What if credential injection still fails locally on v0.56?** Options:
-   - fit secrets only for cloud profiles;
-   - fall back to the profile's existing env-var secrets (`[[sandbox.profile.<name>.secrets]]`);
-   - wait for sbx to fix it.
-3. **How does the binding land?** Options:
-   - One composite always-asked tool, `apply_sandbox_fit`. It writes the kit, the profile and the binding, with one plain-language panel, all-or-nothing. *(Recommended.)*
-   - The model sequences the existing `write_kit`, `set_config` and `update_schedule` / `write_runbook`, with three panels.
-4. **What can a runbook-trial ghost do?** Recommended:
-   - Commands run in the draft sandbox.
-   - Refused and recorded as a need, never run: `[hosts.*]` commands, MCP calls, broker-native tools, approval-gated writes (scripts, runbooks, memory, schedules, config, kits) and nested spawns.
-   - Turns are capped at the smaller of the runbook's `max_ghost_turns` and a trial cap.
-5. **Where do trials run, and how many?** Recommended:
-   - Always local, never cloud; a cloud draft is trialled locally, with a note.
-   - A per-target trial cap per session.
-
 ## Exit criteria
 
 - **sbx v0.56.**
@@ -117,7 +112,7 @@ From [`kit-spec-research.md`](kit-spec-research.md):
   - A trial ghost runs under a draft.
   - Its report names the hosts it was blocked from, and any host/MCP needs it could not meet.
   - The fitted `profile:` is honoured by the runbook's next ghost run.
-- **A refused fit.** A target that needs a refused path (Open decision 1) is answered `host`, with the reason.
+- **A refused fit.** A target that needs a refused path (see Mounts) is answered `host`, with the reason.
 - **Gates.** All four gates pass, and `doc_truth` holds the new tools.
 
 ## Architecture references
@@ -127,7 +122,7 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 - The M45 sbx milestone: `docs/dev/milestones/M45-sbx/` (kits, profiles, secrets, cloud).
 - `src/shell/sbx.rs` (`create_args`, `network_plan`), `src/shell/sbx_kit.rs` (validate), `src/daemon/executor/sbx_lifecycle.rs`, `ghost_sandbox.rs`, `sbx_secrets.rs`, `src/config/sandbox.rs`.
 
-## Phases (proposed; final after the open decisions)
+## Phases
 
 | #  | Phase | Status |
 |----|-------|--------|
@@ -140,7 +135,7 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 | 07a | trial-engine — a throwaway `de-fit-*` sandbox from a draft; stage, run, report, teardown | todo |
 | 07b | trial-tool — `trial_sandbox` (asked once per target; ghosts refused) and its report | todo |
 | 08 | runbook-trial — the trial ghost under a draft, with its refused tools recorded as needs | todo |
-| 09 | apply-fit — the binding (per Open decision 3) | todo |
+| 09 | apply-fit — `apply_sandbox_fit`: the kit, the profile and the binding behind one plain-language always-asked panel | todo |
 | 10 | fit-docs-live-close — `sre.toml` fitting guidance, CLAUDE.md, README, architecture; the live fits | todo |
 
 ## Notes

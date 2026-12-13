@@ -1,6 +1,6 @@
-**Active milestone:** none. M49 Sandbox fitting is next (not yet
-scoped; issue #27 is a candidate for its first phase), then DaemonEye as
-an MCP server; the PE starts it.
+**Active milestone:** M49 Sandbox fitting
+([`README.md`](milestones/M49-sandbox-fitting/README.md)), scoped
+2026-12-13, release 2.21.0. DaemonEye as an MCP server follows it.
 M48 Issue backlog
 ([`README.md`](milestones/M48-backlog/README.md)) closed 2026-12-13 as
 `2.20.0`, not yet pushed.
@@ -18,7 +18,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none. The M48 retrospective is in the milestone
+**Active phase:** M49 phase 01 sbx-056, not yet drafted. It starts
+once the PE has restarted the sbx daemon onto v0.56.0.
+
+M48 closed: the retrospective is in the milestone
 README; the PE signed off on M48 and on the WORKFLOW.md order-rule fold
 (pre-dispatch check, rule 9).
 
