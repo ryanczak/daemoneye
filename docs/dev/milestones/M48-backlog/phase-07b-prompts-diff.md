@@ -1,7 +1,7 @@
 # Phase 07b — prompts-diff: see what a seeded prompt holds, before it goes
 
 **Milestone:** M48 — Issue backlog
-**Status:** review
+**Status:** in-progress (bounced: [bug-07b-1](bugs/bug-07b-1.md))
 **Drafted:** 2026-12-12
 **Depends on:** phase 07a (done)
 **Estimated diff:** about +230 / −10 lines (half of it tests)
@@ -12,6 +12,9 @@
 - 2026-12-12 — drafted (todo). This is the second half of phase 07. Phase
   07a records the seed and flags a modified copy. This phase adds the
   commands that flag points at.
+- 2026-12-12 — bounced (in-progress): [bug-07b-1](bugs/bug-07b-1.md).
+  `setup --overwrite-all` prints `Kept: …` after the diff, then replaces
+  the copy. Acceptance criterion 6 is new.
 
 ## Goal
 
@@ -160,6 +163,22 @@ the executor: they are not this phase's.
    - the lines from criterion 2;
    - the green lines for criteria 1 and 4;
    - criterion 3's two results.
+6. **Bounce fix ([bug-07b-1](bugs/bug-07b-1.md)).** `setup --overwrite-all`
+   prints only the replace line and the diff, and only for a `Modified` or
+   `Unrecorded` copy. The text it prints comes from a plain function in
+   `prompts.rs` that `run_setup` calls, and tests call that function. All
+   three checks fail against the bounced tree:
+   - This prints `state-lines=0 headers=1 replacing=1` (today it prints
+     `state-lines=1 headers=1 replacing=1`):
+     `cd /home/matt/src/daemoneye && cargo build -q && H=$(mktemp -d -p target) && HOME=$PWD/$H ./target/debug/daemoneye setup >/dev/null 2>&1 && echo '# my edit' >> $H/.daemoneye/etc/prompts/sre.toml && HOME=$PWD/$H ./target/debug/daemoneye setup --overwrite-all > $H/out.txt 2>&1; echo "state-lines=$(grep -cE '^(Kept|Stale):' $H/out.txt) headers=$(grep -c '^--- sre.toml (yours)' $H/out.txt) replacing=$(grep -c '^Replacing' $H/out.txt)"; rm -rf $H`
+     Run it once. It copies a ~400 MB binary into a temp HOME under
+     `target/` and then removes it. Never run `setup` without the
+     `HOME=` override.
+   - `grep -nE 'Kept:|Stale:' src/cli/commands/setup.rs` prints nothing.
+   - This loop prints nothing:
+     `for t in overwrite_notice_shows_the_diff_for_a_modified_copy overwrite_notice_shows_the_diff_for_an_unrecorded_copy overwrite_notice_is_none_for_a_stale_copy; do grep -rqE "fn $t\\b" src || echo "missing: $t"; done`
+   - Paste the outputs of all three into a new Update Log entry, as your
+     tool printed them, with the four gates' result lines.
 
 ## Test plan
 
@@ -185,7 +204,7 @@ the executor: they are not this phase's.
 1. **Break down** — record a short task list in the Update Log.
 2. **Implement** — Required behaviours 1–3, in the edit order above.
 3. **Definition of done** — the four gates pass, and acceptance
-   criteria 1–4 hold.
+   criteria 1–4 and 6 hold.
 4. **Evidence** — criterion 5: paste the outputs into the Update Log,
    then set Status to `review` here and in the milestone README.
 
@@ -422,3 +441,37 @@ kill: (-1354572): No such process
 **Commit:** d0c4485544d7cd3884f5b1f836a0151900536fc5
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-12 (bounced)
+
+- **Verdict:** bounced: [bug-07b-1](bugs/bug-07b-1.md) (major).
+  `setup --overwrite-all` prints `Kept: daemoneye setup --overwrite-all
+  replaces your copy with the built-in.` after the diff, then replaces the
+  copy (`src/cli/commands/setup.rs:254-274`). It would also print a diff
+  and a `Stale:` line for a `Stale` copy. Required behaviour 2 asks for
+  the replace line and the diff only, for `Modified` / `Unrecorded`
+  only. Acceptance criterion 6 is new.
+- **Gates (reviewer re-run, once each):** `cargo fmt --all -- --check`
+  exit 0; `cargo build` exit 0; `cargo clippy --all-targets
+  --all-features -- -D warnings` exit 0; `cargo test` exit 0, lib
+  `4290 passed; 0 failed; 10 ignored`, 16 suites `ok`.
+- **Evidence:** genuine. The step-1 red `FAILED. 24 passed; 1 failed`
+  is the turn-45 tool result, from the stub. The mutation
+  (`Err((text, 1))` → `Err((text, 0))`, turn 71) went red at turn 72
+  (`FAILED. 0 passed; 1 failed`) and green again after the restore at
+  turn 74.
+- **Checked and fine:** `main.rs` is +6/−3, a net 3 lines (hygiene
+  passes). `prompts` with no subcommand and `prompts list` list the same.
+  `prompts diff` exits 0 with `matches` on the built-in and 1 with the
+  diff on a modified copy. `prompts export | cmp - assets/prompts/sre.toml`
+  gives 0. `--help` names both. The preservation diff is empty. There is
+  no `process::exit` in the cores. The real `sre.toml` is unchanged
+  (35251 bytes, mtime 2026-12-10 06:55), with no `.sre.toml.seed` beside
+  it.
+- **Nits (not part of the bounce):** `prompts diff`'s state line for
+  `Modified` / `Unrecorded` reads `Kept: …`, not the state's name. The
+  executor declared this deviation, and criterion 1 holds. The evidence
+  entry is titled `(evidence)`, not `(end-to-end verification)`. The
+  missing-file branch of `prompts_diff_report` cannot be reached from the
+  CLI, because the startup `ensure_dirs` (`src/main.rs:371`) re-seeds the
+  file first.
