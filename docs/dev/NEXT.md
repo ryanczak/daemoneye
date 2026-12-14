@@ -18,12 +18,15 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M49 phase 09b1 apply-prompt
-([`phase-09b1-apply-prompt.md`](milestones/M49-sandbox-fitting/phase-09b1-apply-prompt.md)),
-drafted 2026-12-14, todo (09b split into 09b1, the prompt and its panel,
-09b2, the all-or-nothing write, and 09b3, the `apply_sandbox_fit` tool).
+**Active phase:** none drafted — M49 phase 09b2 apply-commit is next.
 
-M49 history: Phase 09a apply-plan
+M49 history: Phase 09b1 apply-prompt
+([`phase-09b1-apply-prompt.md`](milestones/M49-sandbox-fitting/phase-09b1-apply-prompt.md)),
+done 2026-12-14 (approved first try; `ApplyFitPrompt` / `ApplyFitResponse`,
+the yes/no apply-fit panel and the raw-mode auto-deny; nothing sends the
+prompt until 09b2). 09b was split into 09b1, the prompt and its panel,
+09b2, the all-or-nothing write, and 09b3, the `apply_sandbox_fit` tool.
+Phase 09a apply-plan
 ([`phase-09a-apply-plan.md`](milestones/M49-sandbox-fitting/phase-09a-apply-plan.md)),
 done 2026-12-14 (completed at turn 104; bounced on bug-09a-1, binding
 scalars quoted without escapes, and bug-09a-2, a production `expect`; the

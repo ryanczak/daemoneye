@@ -1,7 +1,7 @@
 # Phase 09b1 — apply-prompt: the wire pair and chat panel for applying a fit
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-14
 **Depends on:** phase 07b1 (the trial panel, the shape this copies)
 **Estimated diff:** about +250 lines: one new client panel file, two wire variants and their one-line plumbing (about half tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-14 — drafted (todo).
+- 2026-12-14 — review → done: approved first try.
 
 ## Goal
 
@@ -337,3 +338,16 @@ kill: (-1682848): No such process
 **Commit:** f0257917d2d14286ee3970309470a2317301f014
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-14
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none. The closed file list was held: seven source files (one new) plus this doc and the README row; no allowlist line was needed. The executor left Status at `in-progress` for the server's completion entry (contract), not a deviation. `Request::ApplyFitResponse`'s doc comment restates the prompt's contract ("the client must ask … then return `Request::ApplyFitResponse`") rather than describing the reply itself, as `TrialResponse`'s does — a wording nit, accepted.
+- **Calibration:** evidence was pasted verbatim this time: the criterion-1 green line, both criterion-3 reds and the three criterion-4 greens are all exact `test result:` lines, with no paraphrase. The criterion-1 block also carries the per-test `… ok` lines the command printed (more than asked, not invented). One mutation restore went through `patch` rather than `git checkout --` after the tooling refused the checkout; the tree at the commit was confirmed identical. The reviewer re-ran everything independently:
+  - Four gates green: fmt, build, clippy `-D warnings`, `cargo test` (16 result lines, all `ok.`; lib `4458 passed; 0 failed; 10 ignored`).
+  - Criteria 1, 2, 4 and 5 print exactly what the doc expects: nothing; `1`, `2`, `1`; an empty preservation diff-stat with `PROTOCOL_VERSION: u32 = 1` unchanged vs 78cc0b3b; `0`. hygiene/layering/doc_truth green (14, 16, 13).
+  - Both mutations re-run: `a` accepted in `apply_fit_approved` → `only_yes_applies_a_fit` FAILED; raw mode `approved: true` → `raw_mode_denies_an_apply_fit_prompt` FAILED; both restored with `git checkout --`, tree clean.
+  - `handle_apply_fit_prompt` mirrors `handle_trial_prompt` line for line; the four panel strings, the answer line and the three commit lines match the Spec exactly.
+  - No real-HOME writes (checked against the 09a marker, a wider window); `~/.config/sbx` absent; the shimmed `cargo test --lib` made 0 sbx calls and no `sbx daemon start` is running.
