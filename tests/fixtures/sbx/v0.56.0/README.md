@@ -183,3 +183,23 @@ are each `unknown field "<name>"`. The config fields are `path` and `mode` only.
 
 Every probe sandbox that was created (`de-probe-mount`, `de-probe-nomount`, `de-probe-ws`) was
 removed with `sbx rm -f`. The refused creates left no sandbox behind. Afterwards `sbx ls --json` and `sbx volume ls --json` were both `[]`.
+
+### Workspaces at a chosen path, measured for the PE's ruling (2026-12-13)
+
+The PE ruled that fitted mounts are sbx workspaces after a scratch primary. Two follow-up probes,
+local sbx daemon, dummy data, no kit at all (only `shell`):
+
+- `sbx create … shell <primary> <hostdir>:/mnt/data:ro` exited 0. `/proc/mounts`:
+  `none /mnt/data virtiofs ro,…` and `none <primary> virtiofs rw,…`. The file read back, and
+  `touch /mnt/data/w.txt` failed with `Read-only file system`. Nothing reached the host.
+- `sbx create … shell <primary> <hostdir>:/mnt/data` exited 0: `/mnt/data` is `virtiofs rw`, and a
+  write reached the host.
+- In both, the sandbox's working directory is the primary, at its own host path, and it is
+  writable. A write there reached the host directory.
+- `sbx create … shell <hostdir>:/mnt/data:ro` as the only workspace exited 1, the same refusal
+  as above: the primary must be read-write.
+
+So a workspace takes `HOST:SANDBOX_PATH[:ro]` (the `sbx create --help` example
+`/path/to/data:/workspace/data`), needs no kit declaration, and is the only form that can be
+read-only. Both probe sandboxes were removed; `sbx ls --json` and `sbx volume ls --json` were `[]`
+afterwards, and the sbx daemon was stopped again.

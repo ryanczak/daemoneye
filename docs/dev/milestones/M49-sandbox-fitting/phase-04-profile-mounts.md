@@ -1,18 +1,22 @@
-# Phase 04 — profile-mounts: a profile's host mounts, passed as `--mount` at create, and the refused paths
+# Phase 04 — profile-mounts: a profile's host mounts, passed as sbx workspaces at create, and the refused paths
 
 **Milestone:** M49 — Sandbox fitting
 **Status:** in-progress (bounced at review: bugs/bug-04-1.md, bugs/bug-04-2.md)
 **Drafted:** 2026-12-13
 **Depends on:** phase 03
-**Estimated diff:** about +350 / −5 lines (about half tests)
+**Estimated diff:** about +350 / −5 lines (about half tests); revision 1 about +300 / −60
 **Tags:** language=rust, kind=feature, size=m
 
 ## Status history
 
 - 2026-12-13 — drafted (todo).
 - 2026-12-13 — review → in-progress: bounced on bug-04-1 (`create_sandbox` resolves mounts against `~/.daemoneye`, not `$HOME`) and bug-04-2 (a warning whose text says " mounts" becomes an Error).
+- 2026-12-13 — revision 1: the PE ruled that mounts are sbx workspaces after a scratch primary, because a `--mount` is always read-write (measured at the review). See § Revision 1, which supersedes the `--mount` parts below.
 
 ## Goal
+
+> **Revision 1 supersedes this section's mechanism.** sbx makes every `--mount` read-write, so mounts are now positional workspaces. Read § Revision 1 first; the refused set below is unchanged.
+
 
 A fitted sandbox can read host files. It does so through a kit's `host-mount@1` capability, which names only the sandbox path and the mode: "There is no host-path field." sbx binds the host side at create time with `sbx create --mount HOST:SANDBOX_PATH`. From `sbx create --help` on v0.56.0: "Bind a host directory to a kit host-mount@1 path (can be repeated): HOST:SANDBOX_PATH. Can only be used when creating a new sandbox."
 
@@ -46,6 +50,9 @@ The mode, read-only or read-write, belongs to the kit's `host-mount@1`, not to t
 - `src/daemon/executor/ghost_sandbox.rs` `ensure_sandbox`. Its cloud and chat check runs "before any sbx call", and the new mount pre-check goes right after it. Its tests are in the inline `mod tests`, for example the one around `ensure_sandbox(` at line 1593.
 
 ## Required behaviour
+
+> **Done at `3a7f1430`, then amended by § Revision 1:** items 1 (the doc text and a new `writable` field), 3 (a `/de` path refusal), 4 (bug-04-2), 5 (workspaces, not `--mount`, and bug-04-1) and 7 (a scratch workspace and its cleanup).
+
 
 1. **The profile key.**
    - `SandboxProfile` gains `mounts: Vec<SandboxMount>`, `#[serde(default)]`, with a doc comment. The doc comments become the config reference.
@@ -142,13 +149,6 @@ Today the first four print `missing: …` or `0`.
    - `cargo test --lib create_sandbox` and `cargo test --lib ensure_sandbox` pass, with every existing test unchanged.
    - `git diff --stat HEAD -- src/shell/sbx.rs Cargo.toml Cargo.lock` prints nothing.
    - `cargo test --test hygiene --test layering --test doc_truth` passes.
-6. **Bounce 1 (bug-04-1, bug-04-2).** Read both bug docs first. Today this loop prints all three names:
-   `for t in create_sandbox_expands_a_tilde_mount_against_home create_sandbox_refuses_sbx_state_under_home sandbox_diagnostics_keep_a_warning_whose_text_says_mounts; do grep -rqE "fn $t\\b" src/ || echo "missing: $t"; done`
-   - It prints nothing, each test asserts what its bug's Definition of done says, and `cargo test` passes.
-   - Mutation, run once: put `&crate::config::config_dir()` back as `create_sandbox`'s `home` argument to `resolve_mounts`. `create_sandbox_expands_a_tilde_mount_against_home` and `create_sandbox_refuses_sbx_state_under_home` fail. Restore it. Paste the `test result:` line.
-   - The `resolve_mounts` verdict in `create_sandbox` and in the `ensure_sandbox` pre-check uses the same `home`.
-   - `profile_mount_problems_are_errors` and every phase-04 test above pass unchanged.
-
 5. **Evidence.** Paste into the Update Log:
    - the line from edit step 1;
    - the lines from criterion 3;
@@ -176,14 +176,177 @@ Today the first four print `missing: …` or `0`.
 
 - The kit side (`host-mount@1`, `volume@1`): phases 06–09.
 - `sandbox status`, `doctor` and the `sre.toml`, CLAUDE.md and README docs: phase 10.
-- Positional workspace paths (`sbx create … PATH[:ro]`): not used.
+- ~~Positional workspace paths: not used.~~ Revision 1 uses them.
+
+## Revision 1 — workspaces (PE ruling, 2026-12-13) and bounce 1
+
+**Why.** The review measured sbx v0.56.0 (`tests/fixtures/sbx/v0.56.0/README.md`, the `host-mount@1` section and the one after it):
+- A `--mount HOST:PATH` is always read-write. `host-mount@1`'s `mode` is only the octal permission of an empty placeholder directory. sbx refuses `--mount …:ro` with "must be read-write".
+- A positional **workspace** after the agent can be read-only: `sbx create … shell <primary> <host>:<path>:ro` mounts `<host>` at `<path>` as `virtiofs ro`, and a write fails. Without `:ro` it is read-write. No kit declares it.
+- The first workspace, the **primary**, must be read-write. It is the sandbox's working directory, at its own host path.
+
+The PE ruled (M49 README § Decisions, "Mounts are sbx workspaces"):
+- every profile mount is a workspace;
+- read-only unless the mount says `writable = true`;
+- the primary is an empty per-sandbox scratch directory.
+
+Also fix the two bugs, `bugs/bug-04-1.md` and `bugs/bug-04-2.md`; read both first.
+
+### Revision 1 — required behaviour
+
+R1. **`writable`.**
+- `SandboxMount` gains `writable: bool`, `#[serde(default)]`, false by default. Its doc comment says: false is read-only (`HOST:PATH:ro`), and true is read-write, which a fit sets only when a trial showed the target writing there.
+- Rewrite the doc comments that describe the mechanism. Every one of these must say that a mount is an sbx workspace on the local create, with no kit declaration:
+  - the `sandbox_mount.rs` module doc;
+  - the `SandboxMount` doc and its `path` field doc;
+  - the `SandboxProfile.mounts` doc in `sandbox.rs`;
+  - the `resolve_mounts` doc.
+- After the rewrite, those docs mention no `--mount`, `host-mount@1` or "the kit declares". The `check_mount` messages do the same: the `path` message no longer says "host-mount@1 declares" or "mount a directory the kit names".
+
+R2. **`/de` is refused as a sandbox path.**
+- `check_mount` refuses a `path` that is `/de` or inside it. DaemonEye stages scripts at `/de/scripts/` and skills at `/de/skills/`, and a mount there would shadow them.
+- Use `Path::starts_with`, which compares whole components, so `/del/x` and `/data` stay allowed.
+
+R3. **`resolve_mounts` returns workspace specs**, not flags. Its signature is unchanged. Each mount gives one string:
+- `"<canonical host>:<path>:ro"`;
+- or `"<canonical host>:<path>"` when `writable`.
+
+The order is the profile's. There is no `"--mount"` element.
+
+R4. **One `home` (bug-04-1).**
+- Add `pub fn mount_home() -> PathBuf` in `sbx_lifecycle.rs`: `crate::config::config_dir()`'s parent, falling back to `/`.
+- `create_sandbox` and the `ensure_sandbox` pre-check both call `resolve_mounts(&profile, &mount_home())`. That makes one verdict and one argv. Neither may compute `home` itself any more.
+
+R5. **The scratch primary.** In `sbx_lifecycle.rs`:
+- Add two functions:
+  - `pub fn workspace_root() -> PathBuf`, which is `crate::config::var_run_dir().join("sbx-workspaces")`;
+  - `pub fn workspace_dir(name: &str) -> PathBuf`, which is `workspace_root().join(name)`.
+- When `resolve_mounts` gives at least one spec, `create_sandbox`:
+  - creates `workspace_dir(&name)` with `create_dir_all`, then sets its mode to `0700`. A failure here is an `Err` before any sbx call;
+  - appends the primary's path, then the specs, **after** the workload. The workload is the argv's last element, and workspaces follow it. Replace the `argv.splice(…)` line with an `extend`, and say so in a one-line comment.
+- When the create fails, `create_sandbox` removes `workspace_dir(&name)` with `remove_dir_all`, ignoring the error, before it returns the `Err`.
+- With no mounts there is no directory and no extra argument: today's argv exactly.
+
+R6. **Teardown removes the primary.**
+- In `teardown_sandbox`, when the outcome is `Teardown::Removed`, remove `workspace_dir(name)` if it exists. A removal failure is a `log::warn!` and never changes the outcome.
+- `StoppedOnly` and `Failed` keep the directory, because the sandbox still exists. The next sweep's teardown removes it.
+- The allow-failure path in `create_sandbox` already goes through `teardown_sandbox`.
+
+R7. **The startup sweep removes orphaned primaries.**
+- Add `pub fn sweep_orphaned_workspaces(root: &Path, keep: &[String]) -> Vec<String>` in `sbx_lifecycle.rs`. For every entry directly under `root`, read it with `symlink_metadata`. Remove it with `remove_dir_all` only when:
+  - it is a real directory (not a symlink);
+  - its name starts with `de-`;
+  - its name is not in `keep`.
+- It returns the removed names, sorted. A missing `root` gives an empty list.
+- In `src/daemon/startup.rs`, right after `sweep_daemon_sandboxes`, and only when `report.list_error.is_none()`:
+  - call it with `workspace_root()` and `keep` = `live`, plus every name in `report.stopped`, plus every name in `report.failed`;
+  - add `"workspaces_removed"` to the `sbx_startup_sweep` event.
+
+  When the listing failed, nothing is known, so nothing is removed.
+
+R8. **Mount diagnostics without substring guessing (bug-04-2).**
+- In `sandbox.rs`, move the two mount messages out of `warnings()` into `fn mount_warnings(&self) -> Vec<(String, String)>`, which returns `(profile name, message)` pairs in the same order and text as today. `warnings()` appends them where they were.
+- `diagnostics()` builds each mount `Error` at `sandbox.profile.<name>.mounts` from `mount_warnings()` directly. It classifies every other message as before, skipping a message exactly equal to a mount message.
+- Delete the `" mounts"` substring checks and `mount_profile`. Every non-mount `[sandbox]` diagnostic keeps its pre-phase severity and key path.
+- The final order of `diagnostics()` may differ from `warnings()`. Keep `profile_mount_problems_are_errors` passing unchanged.
+
+### Revision 1 — scope
+
+**Closed file list.** Log a reason in the Update Log before touching any other file.
+- `src/config/sandbox_mount.rs`;
+- `src/config/sandbox.rs`;
+- `src/daemon/executor/sbx_lifecycle.rs`;
+- `src/daemon/executor/ghost_sandbox.rs`;
+- `src/daemon/startup.rs`;
+- `assets/memory/knowledge/config-reference.md`, re-blessed: `DAEMONEYE_BLESS_REFERENCE=1 cargo test --lib -- config::reference::` once, then the same command without the variable;
+- `tests/hygiene_allowlist.txt`, only if a gate requires it;
+- this phase doc, and its row in the milestone README.
+
+**Edit order. Your first file edit is R1, by turn 10.** The facts you need are below, so do not re-read the whole tree.
+1. R1 and R2 in `sandbox_mount.rs`, with their tests. Run `cargo test --lib sandbox_mount` once.
+2. R3, R4 and R5 in `sbx_lifecycle.rs`, and the `ensure_sandbox` call in `ghost_sandbox.rs` (lines 110–119 today). Rewrite `create_sandbox_passes_each_mount_before_the_workload` as described below.
+3. R6 and R7, with the `startup.rs` wiring. The sweep call is in `adopt_shells_and_sandboxes`, around line 262 today.
+4. R8 in `sandbox.rs`. The matcher is in `diagnostics()`, around lines 497–548, and the mount messages are in `warnings()`, around lines 604–619.
+5. Bless the reference, run the mutation checks, then the gates.
+
+**Facts.**
+- `crate::config::var_run_dir()` is `config_dir().join("var/run")`.
+- `crate::test_home()` returns `(guard, dir)` and moves `HOME`, so `config_dir()`, `var_run_dir()` and `mount_home()` follow it. Hold both values. It is not re-entrant, so take it once per test.
+- `tempfile::tempdir()` is outside any test `HOME`, so a host temp dir is never refused.
+
+**The tests.** Use these names. Each one is listed with what it must assert.
+- `sandbox_mount.rs`:
+  - `check_mount_refuses_a_path_under_de`: `/de` and `/de/scripts` are refused, each `Err` naming the path. `/del/x` and `/data` are `Ok`.
+  - `sandbox_mount_defaults_to_read_only`: `toml::from_str` of `host = "/srv/x"` and `path = "/mnt/x"` gives `writable == false`, and adding `writable = true` gives `true`.
+- `sbx_lifecycle.rs`:
+  - Rename `create_sandbox_passes_each_mount_before_the_workload` to `create_sandbox_passes_each_mount_as_a_workspace_after_the_workload`, and rewrite it.
+    - Under `crate::test_home()`, use two `tempfile::tempdir()` hosts: A mounted read-only at `/mnt/ro`, and B with `writable = true` at `/mnt/rw`.
+    - The recorded argv equals `create_args(…)` for the same profile, followed by `workspace_dir(name)`'s path, `"<canonical A>:/mnt/ro:ro"` and `"<canonical B>:/mnt/rw"`.
+    - No element is `"--mount"`.
+    - `workspace_dir(name)` is a directory with mode `0700`.
+  - `create_sandbox_without_mounts_makes_no_workspace`: under `crate::test_home()`, a profile without mounts gives an argv exactly equal to `create_args(…)`, and `workspace_root()` does not exist.
+  - `create_sandbox_removes_the_workspace_when_the_create_fails`: under `crate::test_home()`, a mount profile and a runner whose create exits non-zero give an `Err`, and `workspace_dir(name)` does not exist afterwards.
+  - `teardown_sandbox_removes_the_workspace`: under `crate::test_home()`, create `workspace_dir(name)` holding one file.
+    - A runner whose `rm` exits 0 gives `Removed`, and the directory is gone.
+    - A second name, with `rm` failing and `stop` exiting 0, gives `StoppedOnly`, and its directory is kept.
+  - `sweep_orphaned_workspaces_keeps_live_and_removes_the_rest`: in a `tempfile::tempdir()` root, create:
+    - directories `de-ghost-a` (in `keep`), `de-ghost-b` and `notours`;
+    - a regular file `de-file`.
+
+    The call returns `["de-ghost-b"]`, and `de-ghost-a`, `notours` and `de-file` remain. A missing root returns an empty list.
+  - `create_sandbox_expands_a_tilde_mount_against_home` (bug-04-1, adjusted to workspaces): under `crate::test_home()`, with `$HOME/etc` and `$HOME/.daemoneye/etc` both created, a mount with `host = "~/etc"` and `path = "/mnt/etc"` gives an argv holding `"<canonical $HOME>/etc:/mnt/etc:ro"`. No argument contains `.daemoneye/etc`.
+  - `create_sandbox_refuses_sbx_state_under_home` (bug-04-1): under `crate::test_home()`, with `$HOME/.sbx` created, a mount of its absolute path is an `Err` naming `.sbx`, and the runner recorded no call.
+- `sandbox.rs`: `sandbox_diagnostics_keep_a_warning_whose_text_says_mounts` (bug-04-2).
+  - `script_profile = "nightly mounts"` naming no profile gives a `Severity::Warning` at `sandbox.script_profile`.
+  - A profile named `"data mounts"` with a `proxy` network and no mounts gives a `Severity::Warning` at `sandbox`.
+- `create_sandbox_refuses_a_refused_mount_before_any_sbx_call`, `resolve_mounts_refuses_a_missing_host_and_a_cloud_profile`, `ensure_sandbox_refuses_a_refused_mount_before_any_sbx_call` and `profile_mount_problems_are_errors` pass **unchanged**.
+
+**Gotchas.**
+- **Caps.** Headroom today:
+  - production: `sbx_lifecycle.rs` about 110 lines, `sandbox.rs` about 130, `startup.rs` about 230;
+  - tests: `sbx_lifecycle.rs` about 500;
+  - functions: `adopt_shells_and_sandboxes` is about 90 of its 150.
+
+  Do not shrink code to fit. If a file goes over, add one allowlist line with the new count and log the reason.
+- **Real `HOME`.** Every test that makes `create_sandbox`, `teardown_sandbox` or `ensure_sandbox` touch a workspace directory takes `crate::test_home()`. `sweep_orphaned_workspaces` tests use a tempdir root, **never** `workspace_root()`. The architect runs a real-`HOME` leak check at review.
+- **No real `sbx`.** Use injected runners only, as before.
+- **The `clippy --fix` hook** deletes imports only tests use, so put test-only imports inside the test module. Do not use `sed -i`, and add no new `#[allow]`.
+
+### Revision 1 — acceptance criteria
+
+Today R-1 prints ten `missing:` lines. R-2 prints `2`, `2` and `8`, and R-3 prints `0` three times.
+
+R-1. **The tests exist.** This loop prints nothing, and `cargo test` passes:
+`for t in check_mount_refuses_a_path_under_de sandbox_mount_defaults_to_read_only create_sandbox_passes_each_mount_as_a_workspace_after_the_workload create_sandbox_without_mounts_makes_no_workspace create_sandbox_removes_the_workspace_when_the_create_fails teardown_sandbox_removes_the_workspace sweep_orphaned_workspaces_keeps_live_and_removes_the_rest create_sandbox_expands_a_tilde_mount_against_home create_sandbox_refuses_sbx_state_under_home sandbox_diagnostics_keep_a_warning_whose_text_says_mounts; do grep -rqE "fn $t\\b" src/ || echo "missing: $t"; done`
+
+R-2. **No `--mount`, no guessing.** Each of these prints `0`:
+- `grep -c 'argv.splice' src/daemon/executor/sbx_lifecycle.rs`;
+- `grep -c 'contains(" mounts")' src/config/sandbox.rs`;
+- `grep -cE 'host-mount@1|--mount' src/config/sandbox_mount.rs`.
+
+R-3. **Wired.** Each of these prints at least `1`:
+- `grep -c 'sweep_orphaned_workspaces' src/daemon/startup.rs`;
+- `grep -c 'mount_home()' src/daemon/executor/ghost_sandbox.rs`;
+- `grep -c 'writable' assets/memory/knowledge/config-reference.md`.
+
+R-4. **Mutation checks, run once each.** Paste the `test result:` lines.
+- Make `mount_home()` return `crate::config::config_dir()`. `create_sandbox_expands_a_tilde_mount_against_home` and `create_sandbox_refuses_sbx_state_under_home` fail. Restore it.
+- Drop the `:ro` suffix, so every mount is read-write. `create_sandbox_passes_each_mount_as_a_workspace_after_the_workload` fails. Restore it.
+- Delete the workspace removal in `teardown_sandbox`. `teardown_sandbox_removes_the_workspace` fails. Restore it.
+
+R-5. **Preservation.**
+- `git diff --stat HEAD -- src/shell/sbx.rs Cargo.toml Cargo.lock` prints nothing.
+- `cargo test --test hygiene --test layering --test doc_truth` passes.
+- `cargo test --lib -- create_sandbox ensure_sandbox teardown sweep` passes.
+
+R-6. **Evidence.** Paste the outputs of R-1 to R-5 into the Update Log. Then mark both bug docs' Definition-of-done boxes with `[x]`, set their Status to `fixed`, and set this doc's Status to `review`.
 
 ## Spec
 
 1. **Break down** — record a short task list in the Update Log.
-2. **Implement** — Required behaviours 1–7, in the edit order above.
-3. **Definition of done** — the four gates pass, and acceptance criteria 1–4 hold.
-4. **Evidence** — criterion 5: paste the outputs into the Update Log, then set Status to `review` here and in the milestone README.
+2. **Implement** — Revision 1's R1–R8, in its edit order. Behaviours 1–7 are already in the tree at `3a7f1430`.
+3. **Definition of done** — the four gates pass, and criteria R-1 to R-5 hold.
+4. **Evidence** — criterion R-6: paste the outputs into the Update Log, then set Status to `review` here and in the milestone README.
 
 You have up to 1200 turns, so use them efficiently.
 

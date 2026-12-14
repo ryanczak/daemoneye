@@ -6,7 +6,7 @@
 1. The agent reads the target.
 2. It drafts a **kit** that grants exactly what the target needs:
    - network hosts, through `network-policy@2`;
-   - files, through `host-mount@1` / `volume@1`;
+   - files, through the profile's `mounts` (sbx workspaces, read-only unless a trial shows a write);
    - secrets, through `credential@1`.
 3. It runs a **trial** of the target in a throwaway sandbox built from the draft.
 4. It reads the trial report: exit, output, blocked hosts, hook failures and missing tools.
@@ -52,6 +52,10 @@ sbx enforces every grant; DaemonEye only drafts, trials and binds.
 - **Mounts.**
   - Read-only by default; read-write only when a trial shows the target writing there.
   - Never mountable: `~/.daemoneye`, its secrets directory, `/`, `$HOME` itself, and sbx's own state. Such a target gets `host`, with the reason.
+- **Mounts are sbx workspaces** (PE, 2026-12-13, after the phase 04 review measured that a `host-mount@1` `--mount` is always read-write).
+  - Each profile mount is a positional workspace on the local create: `HOST:SANDBOX_PATH:ro`, or `HOST:SANDBOX_PATH` when the mount is writable. No kit declares it, and `--mount` / `host-mount@1` are not used.
+  - sbx needs a read-write primary workspace first. It is an empty per-sandbox scratch directory, `~/.daemoneye/var/run/sbx-workspaces/<sandbox>/`, created only for a profile with mounts and removed at teardown and by the startup sweep. It is the sandbox's working directory.
+  - Measured in `tests/fixtures/sbx/v0.56.0/README.md`.
 - **Secrets: kit credentials plus a binding** (PE, 2026-12-13, revised after the v0.56 measurements).
   - A fitted kit grants a secret with `credential@1` (service, `phase: runtime`, `apiKey{name, proxyManaged: true, inject[{domain, header, format}]}`). The value is stored with `sbx secret set <service>`, by reference.
   - sbx injects nothing until a **binding** authorizes the service (`~/.config/sbx/credentials.yaml`). `apply_sandbox_fit` writes that binding behind its always-asked panel, so unattended runs work.
@@ -74,7 +78,7 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 - **Kit rules and sbx policy combine.** A host is allowed if any rule allows it, and a deny from any source wins.
   - DaemonEye's `network = "none"` emits `--deny-network '**'`, which defeats every kit allow. So a fitted profile is `proxy` with no allow list of its own: the kit carries the allows.
   - `network-policy@2` can bound an allow by method and path (`{hosts, methods, paths}`). A bounded entry must name its hosts literally.
-- **Mounts are split between the kit and the create command.**
+- **Mounts are split between the kit and the create command.** (Superseded by the workspace ruling above: a `--mount` cannot be read-only.)
   - `host-mount@1` names the sandbox path and `mode` only: "There is no host-path field."
   - The host side is `sbx create --mount HOST:SANDBOX_PATH`, so DaemonEye must carry the host path (in the profile) and pass `--mount` at create.
   - `volume@1` gives scratch space, optionally `tmpfs`.
@@ -133,7 +137,7 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 | 01 | sbx-056 — the v0.56 upgrade: fixtures, parsers, volume teardown; measure the unconfirmed items (credential injection, install allows under a deny) | done |
 | 02 | bg-shell-close — #27: close a host `wait: false` shell after its completion; the cap counts live shells only | done |
 | 03 | sandbox-not-started — #29 | done |
-| 04 | profile-mounts — a profile's host mounts passed as `--mount` at create; the refused paths | in-progress |
+| 04 | profile-mounts — a profile's host mounts passed as sbx workspaces (`HOST:PATH[:ro]`) after a scratch primary; the refused paths | in-progress |
 | 05 | runbook-profile — the `profile:` frontmatter key, its precedence over the agent's `sandbox`, the workspace check | todo |
 | 06 | fit-drafts — the per-target draft store (kit dir + profile fragment) outside the config; validate | todo |
 | 07a | trial-engine — a throwaway `de-fit-*` sandbox from a draft; stage, run, report, teardown | todo |
