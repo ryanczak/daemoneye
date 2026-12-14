@@ -18,11 +18,15 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M49 phase 05 runbook-profile
-([`phase-05-runbook-profile.md`](milestones/M49-sandbox-fitting/phase-05-runbook-profile.md)),
-drafted 2026-12-13, todo.
+**Active phase:** M49 phase 06 fit-drafts
+([`phase-06-fit-drafts.md`](milestones/M49-sandbox-fitting/phase-06-fit-drafts.md)),
+drafted 2026-12-14, todo.
 
-M49 history: Phase 04 profile-mounts
+M49 history: Phase 05 runbook-profile
+([`phase-05-runbook-profile.md`](milestones/M49-sandbox-fitting/phase-05-runbook-profile.md)),
+done 2026-12-14 (bounced once on bug-05-1, a deleted doc line outside the
+phase; architect takeover).
+Phase 04 profile-mounts
 ([`phase-04-profile-mounts.md`](milestones/M49-sandbox-fitting/phase-04-profile-mounts.md)),
 done 2026-12-13 (approved after one bounce: bug-04-1, bug-04-2; revision 1 moved
 mounts to sbx workspaces after a scratch primary on the PE's ruling).
