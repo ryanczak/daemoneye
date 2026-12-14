@@ -140,13 +140,14 @@ pub struct SandboxProfile {
     /// Default: empty.
     #[serde(default)]
     pub secrets: Vec<SandboxSecret>,
-    /// Host directories this profile's sandbox reads, each bound at create
-    /// with `--mount <host>:<path>`. The sandbox path is the one the kit's
-    /// `host-mount@1` declares; the mode (read-only or read-write) belongs
-    /// to the kit, not here. A cloud sandbox takes no mounts. Never
-    /// mountable: the daemon's own state (`~/.daemoneye`, which holds
-    /// `etc/secrets/`), sbx's own state, `$HOME` itself, and `/`.
-    /// In TOML: `[[sandbox.profile.<name>.mounts]]`. Default: empty.
+    /// Host directories this profile's sandbox reads. Each mount is an sbx
+    /// workspace on the local create — sbx mounts the host directory at
+    /// `path` inside the sandbox, with no kit declaration anywhere —
+    /// read-only unless `writable = true` on the mount. A cloud sandbox
+    /// takes no mounts. Never mountable: the daemon's own state
+    /// (`~/.daemoneye`, which holds `etc/secrets/`), sbx's own state,
+    /// `$HOME` itself, and `/`. In TOML:
+    /// `[[sandbox.profile.<name>.mounts]]`. Default: empty.
     #[serde(default)]
     pub mounts: Vec<crate::config::sandbox_mount::SandboxMount>,
     /// The cloud workload: present means the profile's sandbox runs in the
@@ -496,9 +497,27 @@ impl SandboxConfig {
     /// names that key).
     pub fn diagnostics(&self, file: &str) -> Vec<super::diagnostic::Diagnostic> {
         use super::diagnostic::{Diagnostic, KeyPath, Severity};
+        let mount_problems = self.mount_warnings();
         self.warnings()
             .into_iter()
             .map(|message| {
+                // A mount problem is known where it is produced, not from
+                // the rendered text: the other `[sandbox]` messages
+                // interpolate operator text, and a message exactly equal to
+                // a mount message is a mount problem even when its text
+                // says "mounts".
+                if let Some((profile, _)) = mount_problems.iter().find(|(_, m)| *m == message) {
+                    return Diagnostic::new(
+                        Severity::Error,
+                        KeyPath::new()
+                            .key("sandbox")
+                            .key("profile")
+                            .key(profile)
+                            .key("mounts"),
+                        file,
+                        message,
+                    );
+                }
                 let path = if message.contains("script_profile") {
                     KeyPath::new().key("sandbox").key("script_profile")
                 } else if message.contains("limits.memory") {
@@ -511,23 +530,14 @@ impl SandboxConfig {
                         .key(&profile)
                         .key("cloud")
                         .key("ttl")
-                } else if message.contains("profile.") && message.contains(" mounts") {
-                    let profile = self.mount_profile(&message);
-                    KeyPath::new()
-                        .key("sandbox")
-                        .key("profile")
-                        .key(&profile)
-                        .key("mounts")
                 } else {
                     KeyPath::new().key("sandbox")
                 };
-                // The memory ceiling is not renderable by sbx, a zero cloud
-                // ttl would bill forever, and sbx would refuse the create,
-                // so a mount problem is never only a warning; every other
-                // `[sandbox]` problem is a Warning.
+                // The memory ceiling is not renderable by sbx and a zero
+                // cloud ttl would bill forever; every other `[sandbox]`
+                // problem is a Warning (mount problems were handled above).
                 let severity = if message.contains("limits.memory")
                     || message.contains("a cloud sandbox needs a deadline")
-                    || message.contains(" mounts")
                 {
                     Severity::Error
                 } else {
@@ -547,14 +557,46 @@ impl SandboxConfig {
             .unwrap_or_default()
     }
 
-    /// The profile name a `[sandbox] profile.<name> mounts…` warning
-    /// names.
-    fn mount_profile(&self, message: &str) -> String {
-        self.profile
-            .keys()
-            .find(|name| message.contains(&format!("profile.{name} mounts")))
-            .cloned()
-            .unwrap_or_default()
+    /// Every mount refusal of this section, as `(profile name, message)`
+    /// pairs in [`Self::warnings`] order and text. The classification of a
+    /// mount problem is decided here, never from the message's substrings.
+    fn mount_warnings(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let mut names: Vec<&String> = self.profile.keys().collect();
+        names.sort();
+        for name in names {
+            let profile = &self.profile[name];
+            out.extend(self.mount_warnings_matching(name, profile));
+        }
+        out
+    }
+
+    /// One profile's mount refusals, as `(profile name, message)` pairs.
+    fn mount_warnings_matching(
+        &self,
+        name: &str,
+        profile: &crate::config::SandboxProfile,
+    ) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let home = super::config_dir()
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| std::path::Path::new("/").to_path_buf());
+        for (index, mount) in profile.mounts.iter().enumerate() {
+            if let Err(reason) = crate::config::sandbox_mount::check_mount(mount, &home) {
+                out.push((
+                    name.to_string(),
+                    format!("[sandbox] profile.{name} mounts[{index}]: {reason}"),
+                ));
+            }
+        }
+        if profile.cloud.is_some() && !profile.mounts.is_empty() {
+            out.push((
+                name.to_string(),
+                format!("[sandbox] profile.{name} mounts: a cloud sandbox has no host mounts"),
+            ));
+        }
+        out
     }
 
     /// Every warning about this `[sandbox]` section, in a stable order. Pure:
@@ -601,22 +643,11 @@ impl SandboxConfig {
                     out.push(format!("[sandbox] profile.{name} {message}"));
                 }
             }
-            let home = super::config_dir()
-                .parent()
-                .map(std::path::Path::to_path_buf)
-                .unwrap_or_else(|| std::path::Path::new("/").to_path_buf());
-            for (index, mount) in profile.mounts.iter().enumerate() {
-                if let Err(reason) = crate::config::sandbox_mount::check_mount(mount, &home) {
-                    out.push(format!(
-                        "[sandbox] profile.{name} mounts[{index}]: {reason}"
-                    ));
-                }
-            }
-            if profile.cloud.is_some() && !profile.mounts.is_empty() {
-                out.push(format!(
-                    "[sandbox] profile.{name} mounts: a cloud sandbox has no host mounts"
-                ));
-            }
+            out.extend(
+                self.mount_warnings_matching(name, profile)
+                    .into_iter()
+                    .map(|(_, message)| message),
+            );
             if let Some(cloud) = &profile.cloud
                 && cloud.ttl.get().is_zero()
             {
@@ -1069,6 +1100,7 @@ fn profile_mount_problems_are_errors() {
         "researcher".into(),
         crate::config::SandboxProfile {
             mounts: vec![crate::config::sandbox_mount::SandboxMount {
+                writable: false,
                 host: "/".into(),
                 path: "/mnt/root".into(),
             }],
@@ -1103,6 +1135,7 @@ fn profile_mount_problems_are_errors() {
         "fit".into(),
         crate::config::SandboxProfile {
             mounts: vec![crate::config::sandbox_mount::SandboxMount {
+                writable: false,
                 host: "/srv/x".into(),
                 path: "/mnt/x".into(),
             }],
@@ -1138,6 +1171,59 @@ fn profile_mount_problems_are_errors() {
             .any(|w| w.contains("profile.researcher mounts[0]")),
         "the warning list carries the mount refusal too: {:?}",
         cfg.warnings()
+    );
+}
+
+#[test]
+fn sandbox_diagnostics_keep_a_warning_whose_text_says_mounts() {
+    // bug-04-2: the operator text of a non-mount `[sandbox]` warning may
+    // say "mounts"; its severity and key path must not change.
+    let mut cfg = crate::config::SandboxConfig {
+        script_profile: Some("nightly mounts".into()),
+        ..Default::default()
+    };
+    let got = cfg.diagnostics("config.toml");
+    let script = got
+        .iter()
+        .find(|d| d.path.to_string() == "sandbox.script_profile")
+        .unwrap_or_else(|| {
+            panic!(
+                "the script_profile warning keeps its key path: {:?}",
+                got.iter()
+                    .map(|d| (d.severity, d.path.to_string()))
+                    .collect::<Vec<_>>()
+            )
+        });
+    assert_eq!(
+        script.severity,
+        crate::config::Severity::Warning,
+        "an unknown script_profile stays a Warning even when its value says `mounts`: {got:?}"
+    );
+
+    cfg.profile.insert(
+        "data mounts".into(),
+        crate::config::SandboxProfile {
+            network: crate::config::SandboxNetwork::Proxy(Default::default()),
+            ..Default::default()
+        },
+    );
+    let got = cfg.diagnostics("config.toml");
+    let proxy = got
+        .iter()
+        .filter(|d| d.path.to_string() == "sandbox")
+        .find(|d| d.message.contains("data mounts"))
+        .unwrap_or_else(|| {
+            panic!(
+                "the proxy warning of a profile named `data mounts` is present: {:?}",
+                got.iter()
+                    .map(|d| (d.severity, d.path.to_string()))
+                    .collect::<Vec<_>>()
+            )
+        });
+    assert_eq!(
+        proxy.severity,
+        crate::config::Severity::Warning,
+        "a proxy warning whose profile name says `mounts` stays a Warning: {got:?}"
     );
 }
 

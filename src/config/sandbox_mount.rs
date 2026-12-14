@@ -1,29 +1,35 @@
-//! The `[sandbox.profile.<name>.mounts]` key: each mount is a host
-//! directory bound to the sandbox path a kit's `host-mount@1` declares.
-//! sbx carries the sandbox path and the mode; DaemonEye carries the host
-//! side and binds it with `sbx create --mount HOST:SANDBOX_PATH`. The
-//! refused set is the paths the PE ruled never mountable — the daemon's own
-//! state (which holds `etc/secrets/`), sbx's own state, `/` and `$HOME`.
+//! The `[sandbox.profile.<name>.mounts]` key: each mount is an **sbx
+//! workspace** on the local create — a host directory bound at a sandbox
+//! path, with no kit declaration anywhere. A workspace is read-only unless
+//! the mount says `writable = true`. The refused set is the paths the PE
+//! ruled never mountable — the daemon's own state (which holds
+//! `etc/secrets/`), sbx's own state, `/` and `$HOME`.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// One declared host mount (`[[sandbox.profile.<name>.mounts]]`): a host
-/// directory bound to the sandbox path the kit's `host-mount@1` declares.
-/// The host side is absolute (or `~/…`) and is passed as
-/// `--mount <host>:<path>` on the local create; the sandbox path is what
-/// the kit's capability names. The mode (read-only or read-write) belongs
-/// to the kit's `host-mount@1`, not to the profile. Default: empty.
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, PartialEq, Eq)]
+/// directory bound as an sbx workspace on the local create — sbx mounts the
+/// host directory at the sandbox path, with no kit declaration anywhere.
+/// The host side is absolute (or `~/…`); a workspace is read-only unless
+/// `writable` is true, which a fit sets only when a trial showed the target
+/// writing there. Default: read-only.
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxMount {
     /// The host directory to bind: absolute, or `~/…` expanded against the
     /// daemon's `$HOME`. Refused when it is the daemon's own state, sbx's
     /// own state, `$HOME` itself, or `/`.
     pub host: String,
-    /// The sandbox path the kit's `host-mount@1` declares — what the mount
-    /// appears as inside the sandbox. Absolute; never `/`.
+    /// The sandbox path the workspace appears as inside the sandbox.
+    /// Absolute; never `/`, never `/de` or inside it (DaemonEye stages its
+    /// own scripts and skills there, and a workspace would shadow them).
     pub path: String,
+    /// `true` makes the workspace read-write; `false` (the default) makes
+    /// it read-only. A fit sets `writable = true` only when a trial showed
+    /// the target writing there.
+    #[serde(default)]
+    pub writable: bool,
 }
 
 /// Is `candidate` inside `root` or an ancestor of it? A mount of a parent
@@ -81,7 +87,7 @@ pub fn refused_mount(host: &Path, home: &Path) -> Option<String> {
 /// a `~/…` host expands against `home`; everything else must already be
 /// absolute. Refused: a relative (non-`~/`) host, a sandbox path that is
 /// not absolute or is `/`, a `..` component in either, a `:` in either
-/// (which would break `HOST:SANDBOX_PATH`), and whatever
+/// (which would break the `HOST:SANDBOX_PATH` workspace spec), and whatever
 /// [`refused_mount`] refuses on the expanded host.
 pub fn check_mount(mount: &SandboxMount, home: &Path) -> Result<PathBuf, String> {
     let host = Path::new(&mount.host);
@@ -104,7 +110,7 @@ pub fn check_mount(mount: &SandboxMount, home: &Path) -> Result<PathBuf, String>
         if value.contains(':') {
             return Err(format!(
                 "{name} {value:?} contains a `:`, which would break the \
-                 `HOST:SANDBOX_PATH` form"
+                 `HOST:SANDBOX_PATH` workspace spec"
             ));
         }
         if Path::new(value)
@@ -117,13 +123,20 @@ pub fn check_mount(mount: &SandboxMount, home: &Path) -> Result<PathBuf, String>
     let path = Path::new(&mount.path);
     if path != Path::new("/") && !path.is_absolute() {
         return Err(format!(
-            "path {:?} is not absolute — the sandbox path is what the kit's \
-             host-mount@1 declares",
+            "path {:?} is not absolute — the sandbox path is the workspace's \
+             mount point inside the sandbox",
             mount.path
         ));
     }
     if path == Path::new("/") {
-        return Err("path \"/\" is the sandbox root — mount a directory the kit names".to_string());
+        return Err("path \"/\" is the sandbox root — mount a directory below it".to_string());
+    }
+    if path == Path::new("/de") || path.starts_with("/de/") {
+        return Err(format!(
+            "path {:?} is /de or inside it — DaemonEye stages its scripts and \
+             skills there, and a workspace would shadow them",
+            mount.path
+        ));
     }
     match refused_mount(&expanded, home) {
         Some(reason) => Err(format!("host {}: {reason}", mount.host)),
@@ -143,6 +156,7 @@ mod tests {
         SandboxMount {
             host: host.to_string(),
             path: path.to_string(),
+            writable: false,
         }
     }
 
@@ -205,15 +219,15 @@ mod tests {
         assert_eq!(
             check_mount(&mount("/srv/reports", "mnt/reports"), home).err(),
             Some(
-                "path \"mnt/reports\" is not absolute — the sandbox path is what the kit's \
-                 host-mount@1 declares"
+                "path \"mnt/reports\" is not absolute — the sandbox path is the \
+                 workspace's mount point inside the sandbox"
                     .to_string()
             )
         );
         // A `/` sandbox path.
         assert_eq!(
             check_mount(&mount("/srv/reports", "/"), home).err(),
-            Some("path \"/\" is the sandbox root — mount a directory the kit names".to_string())
+            Some("path \"/\" is the sandbox root — mount a directory below it".to_string())
         );
         // A `..` in the host and in the path.
         assert_eq!(
@@ -229,7 +243,7 @@ mod tests {
             check_mount(&mount("/srv/reports:x", "/mnt/x"), home).err(),
             Some(
                 "host \"/srv/reports:x\" contains a `:`, which would break the \
-                 `HOST:SANDBOX_PATH` form"
+                 `HOST:SANDBOX_PATH` workspace spec"
                     .to_string()
             )
         );
@@ -237,7 +251,7 @@ mod tests {
             check_mount(&mount("/srv/reports", "/mnt/x:y"), home).err(),
             Some(
                 "path \"/mnt/x:y\" contains a `:`, which would break the \
-                 `HOST:SANDBOX_PATH` form"
+                 `HOST:SANDBOX_PATH` workspace spec"
                     .to_string()
             )
         );
@@ -254,5 +268,35 @@ mod tests {
             check_mount(&mount("~/data", "/mnt/data"), home),
             Ok(PathBuf::from("/home/u/data"))
         );
+    }
+
+    #[test]
+    fn check_mount_refuses_a_path_under_de() {
+        let home = home();
+        for path in ["/de", "/de/scripts"] {
+            let got = check_mount(&mount("/srv/x", path), home)
+                .err()
+                .unwrap_or_else(|| format!("{path} must be refused"));
+            assert!(got.contains(path), "the refusal names the path: {got}");
+        }
+        assert_eq!(
+            check_mount(&mount("/srv/x", "/del/x"), home),
+            Ok(PathBuf::from("/srv/x")),
+            "/del/x is not /de"
+        );
+        assert_eq!(
+            check_mount(&mount("/srv/x", "/data"), home),
+            Ok(PathBuf::from("/srv/x")),
+            "/data is not /de"
+        );
+    }
+
+    #[test]
+    fn sandbox_mount_defaults_to_read_only() {
+        let got: SandboxMount = toml::from_str("host = \"/srv/x\"\npath = \"/mnt/x\"\n").unwrap();
+        assert!(!got.writable, "writable defaults to false");
+        let got: SandboxMount =
+            toml::from_str("host = \"/srv/x\"\npath = \"/mnt/x\"\nwritable = true\n").unwrap();
+        assert!(got.writable, "`writable = true` parses");
     }
 }

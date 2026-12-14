@@ -561,3 +561,86 @@ kill: (-481047): No such process
 - **bug-04-2 (minor):** the diagnostics severity matcher turns any `[sandbox]` warning whose operator text says " mounts" into an `Error`.
 - Reviewer nits fixed in 79961ce8: the duplicated pre-check comment, the dead `home` binding and `let _ = home;` in `profile_mount_problems_are_errors`, and `mount_profile`'s false "no space" doc sentence.
 - See acceptance criterion 6.
+
+### Update — 2026-12-14 05:33 (revision 1 implemented — R1–R8, both bugs fixed)
+
+**R1–R2** — `SandboxMount` gains `writable: bool` (`#[serde(default)]`, false);
+the module, struct, `path`-field and `SandboxProfile.mounts` docs and the
+`check_mount` messages all describe an sbx workspace with no kit declaration
+(no `--mount`, no `host-mount@1` anywhere in `sandbox_mount.rs`); `check_mount`
+refuses a `path` that is `/de` or inside it (`starts_with`, so `/del/x` and
+`/data` stay allowed). `cargo test --lib sandbox_mount`:
+```
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 4376 filtered out; finished in 0.00s
+```
+
+**R3–R5** — `resolve_mounts` returns workspace specs (`"<host>:<path>:ro"` /
+`"<host>:<path>"`); new `mount_home()` (config_dir's parent, `/` fallback) is
+the one `home` both `create_sandbox` and the `ensure_sandbox` pre-check pass
+(bug-04-1); `workspace_root()`/`workspace_dir()`; `create_sandbox` creates the
+scratch primary (0700) and appends it then the specs after the workload via
+`extend` (no `argv.splice` left); a failed create removes the primary.
+
+**R6–R7** — `teardown_sandbox` removes the primary on `Removed` (warn-only),
+keeps it on `StoppedOnly`/`Failed`; `sweep_orphaned_workspaces` (real dirs
+only, `de-` prefix, not in `keep`, sorted) wired into `adopt_shells_and_sandboxes`
+after `sweep_daemon_sandboxes` and only when `list_error.is_none()`, with
+`workspaces_removed` added to the `sbx_startup_sweep` event.
+
+**R8** — the two mount messages moved to `mount_warnings()` /
+`mount_warnings_matching()` returning `(profile, message)` pairs; `warnings()`
+appends them where they were; `diagnostics()` classifies each message by
+identity against the mount pairs (no `" mounts"` substring check, `mount_profile`
+deleted), so an unrelated warning whose text says " mounts" stays a `Warning`
+(bug-04-2).
+
+**R-1** — the loop printed nothing; `cargo test`: 4557 passed, 0 failed.
+
+**R-2** — all three print `0`: `argv.splice` in `sbx_lifecycle.rs`,
+`contains(" mounts")` in `sandbox.rs`, `host-mount@1|--mount` in
+`sandbox_mount.rs`.
+
+**R-3** — `sweep_orphaned_workspaces` in `startup.rs`: 1; `mount_home()` in
+`ghost_sandbox.rs`: 2; `writable` in the config reference: 1.
+
+**R-4** — mutation checks (each restored after):
+- `mount_home()` returning `config_dir()`:
+  ```
+  test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 4387 filtered out; finished in 0.01s
+  ```
+- `:ro` suffix dropped:
+  ```
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4388 filtered out; finished in 0.01s
+  ```
+- workspace removal deleted from `teardown_sandbox`:
+  ```
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4388 filtered out; finished in 0.01s
+  ```
+
+**R-5** — preservation: `git diff --stat HEAD -- src/shell/sbx.rs Cargo.toml
+Cargo.lock` prints nothing;
+`cargo test --lib -- create_sandbox ensure_sandbox teardown sweep`:
+```
+test result: ok. 86 passed; 0 failed; 0 ignored; 0 measured; 4303 filtered out; finished in 0.44s
+```
+`cargo test --test hygiene --test layering --test doc_truth`:
+```
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.27s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.20s
+```
+
+**Reference blessed** — `DAEMONEYE_BLESS_REFERENCE=1 cargo test --lib --
+config::reference::` then the same without the variable:
+```
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 4384 filtered out; finished in 0.01s
+```
+(the reference gains a `mounts[].writable` row and workspace-mechanism wording).
+
+**Gates** — `cargo fmt --all` clean; `cargo build` zero new warnings;
+`cargo clippy --all-targets --all-features -- -D warnings` clean; full
+`cargo test`: 4557 passed, 0 failed. No allowlist line needed; no cap crossed.
+
+**Bug docs** — bug-04-1 and bug-04-2 Definition-of-done boxes marked `[x]`,
+both Statuses `fixed`. This doc's Status and the milestone README row are
+left at `in-progress` for the server to finalize, per the executor contract.

@@ -331,7 +331,8 @@ a refused set refuses the sandbox.
 | `sandbox.profile.<name>.kit_args.<name>` | table of string | `{}` | reload | Kit arguments, as kit name → argument → value. In TOML: `[sandbox.profile.<name>.kit_args.<kit>]`. Default: empty. |
 | `sandbox.profile.<name>.mixins` | array of string | `[]` | reload | Extra mixin kit references this profile composes on top of the daemon's `daemoneye` mixin. Default: empty. |
 | `sandbox.profile.<name>.mounts[].host` | string | none | reload | The host directory to bind: absolute, or `~/…` expanded against the daemon's `$HOME`. Refused when it is the daemon's own state, sbx's own state, `$HOME` itself, or `/`. |
-| `sandbox.profile.<name>.mounts[].path` | string | none | reload | The sandbox path the kit's `host-mount@1` declares — what the mount appears as inside the sandbox. Absolute; never `/`. |
+| `sandbox.profile.<name>.mounts[].path` | string | none | reload | The sandbox path the workspace appears as inside the sandbox. Absolute; never `/`, never `/de` or inside it (DaemonEye stages its own scripts and skills there, and a workspace would shadow them). |
+| `sandbox.profile.<name>.mounts[].writable` | boolean | `false` | reload | `true` makes the workspace read-write; `false` (the default) makes it read-only. A fit sets `writable = true` only when a trial showed the target writing there. |
 | `sandbox.profile.<name>.network` | `SandboxNetwork` | `none` | reload | The network mode: `"none"` (default, no route out) or `{ proxy = { allow, deny } }` (egress via the containerized proxy on a shared user-defined network, narrowed by `deny` and widened by `allow`). |
 | `sandbox.profile.<name>.secrets[].env` | string | none | reload | A custom secret's environment variable name. Required for custom. |
 | `sandbox.profile.<name>.secrets[].header` | array of string | `[]` | reload | A custom secret's bound HTTP headers. |

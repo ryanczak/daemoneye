@@ -45,6 +45,7 @@ pub use prompt_seed::{SeedState, seed_state};
 pub use reference::config_reference;
 pub use runtime_tree::*;
 pub use sandbox::*;
+pub use sandbox_mount::*;
 pub use schema::config_schema;
 pub use secret::Secret;
 pub use seeds::*;

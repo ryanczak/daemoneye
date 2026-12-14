@@ -109,12 +109,11 @@ pub async fn ensure_sandbox(
     };
     // The mount pre-check sits right after the cloud/chat kind block and
     // before the `created` lookup: a refused mount makes no preflight, no
-    // secret set and no create.
+    // secret set and no create. The same `mount_home()` as `create_sandbox`,
+    // so the pre-check and the create give one verdict.
     if let Err(r) = crate::daemon::executor::sbx_lifecycle::resolve_mounts(
         &resolved,
-        crate::config::config_dir()
-            .parent()
-            .unwrap_or(std::path::Path::new("/")),
+        &crate::daemon::executor::sbx_lifecycle::mount_home(),
     ) {
         return Err(format!("sandbox unavailable: {r}"));
     }
@@ -1658,6 +1657,7 @@ mod secret_tests {
         let mut cfg = enabled_sbx();
         let profile = crate::config::SandboxProfile {
             mounts: vec![crate::config::sandbox_mount::SandboxMount {
+                writable: false,
                 host: "/".to_string(),
                 path: "/mnt/root".to_string(),
             }],

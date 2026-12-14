@@ -325,12 +325,38 @@ pub fn kits_to_validate(cfg: &SandboxConfig, kits_dir: &std::path::Path) -> Vec<
     out
 }
 
-/// The `--mount` flags for one profile's create: `["--mount",
-/// "<canonical>:<path>", …]` in the profile's order. A cloud profile with
-/// any mount is refused (cloud has no host mounts); each mount is checked
-/// with [`crate::config::sandbox_mount::check_mount`], then its expanded
-/// host is canonicalized (a missing path is refused, and symlinks are
-/// resolved so the refusal check sees the real path) and refused with
+/// The `$HOME` a mount resolves against: [`crate::config::config_dir()`]'s
+/// parent (config_dir is `$HOME/.daemoneye`), falling back to `/` when it
+/// has no parent. `create_sandbox` and the `ensure_sandbox` pre-check both
+/// pass this, so one profile gets one verdict and one argv.
+pub fn mount_home() -> std::path::PathBuf {
+    crate::config::config_dir()
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| std::path::PathBuf::from("/"))
+}
+
+/// The host directory holding every sandbox's scratch primary workspace:
+/// `~/.daemoneye/var/run/sbx-workspaces`.
+pub fn workspace_root() -> std::path::PathBuf {
+    crate::config::var_run_dir().join("sbx-workspaces")
+}
+
+/// The scratch primary workspace directory of sandbox `name`, created only
+/// when the profile has at least one mount.
+pub fn workspace_dir(name: &str) -> std::path::PathBuf {
+    workspace_root().join(name)
+}
+
+/// The workspace specs for one profile's create, in the profile's order:
+/// `"<canonical host>:<path>:ro"` when the mount is read-only, or
+/// `"<canonical host>:<path>"` when `writable`. These follow the workload
+/// as positional sbx workspaces — the first, the scratch primary, is added
+/// by [`create_sandbox`]. A cloud profile with any mount is refused (cloud
+/// has no host mounts); each mount is checked with
+/// [`crate::config::sandbox_mount::check_mount`], then its expanded host is
+/// canonicalized (a missing path is refused, and symlinks are resolved so
+/// the refusal check sees the real path) and refused with
 /// [`crate::config::sandbox_mount::refused_mount`] against the canonical
 /// `home` (falling back to `home` as given when it does not canonicalize).
 pub fn resolve_mounts(
@@ -355,8 +381,8 @@ pub fn resolve_mounts(
         {
             return Err(format!("host {}: {reason}", mount.host));
         }
-        out.push("--mount".to_string());
-        out.push(format!("{}:{}", canonical.display(), mount.path));
+        let ro = if mount.writable { "" } else { ":ro" };
+        out.push(format!("{}:{}{}", canonical.display(), mount.path, ro));
     }
     Ok(out)
 }
@@ -388,13 +414,33 @@ pub async fn create_sandbox(
     let workload = resolve_kit_ref(&profile.kit, kits_dir);
     let mut mixins = vec![resolve_kit_ref("daemoneye", kits_dir)];
     mixins.extend(profile.mixins.iter().map(|m| resolve_kit_ref(m, kits_dir)));
-    let mounts =
-        resolve_mounts(&profile, &crate::config::config_dir()).map_err(anyhow::Error::msg)?;
+    let mounts = resolve_mounts(&profile, &mount_home()).map_err(anyhow::Error::msg)?;
     let mut argv = sbx::create_args(&name, &plan, &shape, &workload, &mixins, &profile.kit_args);
-    // The workload is the argv's last element; the mount flags precede it.
-    argv.splice(argv.len() - 1..argv.len() - 1, mounts);
+    if !mounts.is_empty() {
+        // The scratch primary workspace: the first workspace must be
+        // read-write, and is the sandbox's working directory.
+        let primary = workspace_dir(&name);
+        std::fs::create_dir_all(&primary).map_err(|e| {
+            anyhow::anyhow!("creating scratch workspace {}: {e}", primary.display())
+        })?;
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(e) = std::fs::set_permissions(&primary, std::fs::Permissions::from_mode(0o700)) {
+            let _ = std::fs::remove_dir_all(&primary);
+            return Err(anyhow::anyhow!(
+                "setting the scratch workspace mode of {}: {e}",
+                primary.display()
+            ));
+        }
+        // The workload is the argv's last element, and workspaces follow
+        // it: the primary first, then the profile's mounts.
+        argv.push(primary.display().to_string());
+        argv.extend(mounts.clone());
+    }
     let created = run(argv).await;
     if created.code != Some(0) {
+        if !profile.mounts.is_empty() {
+            let _ = std::fs::remove_dir_all(workspace_dir(&name));
+        }
         return Err(anyhow::anyhow!(
             "creating sandbox {name}: {}",
             created.stderr.trim()
@@ -489,6 +535,14 @@ pub async fn teardown_sandbox(run: &SbxRunner, name: &str) -> Teardown {
     let rm_error = removed.stderr.trim().to_string();
     if removed.code == Some(0) || rm_error.contains("not found") {
         remove_cloud_secrets(run, name).await;
+        // The sandbox is gone; its scratch primary workspace would be an
+        // orphan. `StoppedOnly` and `Failed` keep it, because the sandbox
+        // still exists and the next sweep's teardown removes it.
+        if let Err(e) = std::fs::remove_dir_all(workspace_dir(name))
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("removing the scratch workspace of {name}: {e}");
+        }
         return Teardown::Removed;
     }
     let stopped = run(sbx::stop_args(&[name.to_string()])).await;
@@ -675,6 +729,33 @@ pub async fn startup_cloud_sweep(
     })
 }
 
+/// Remove the scratch primary workspaces of sandboxes that no longer exist:
+/// every real directory directly under `root` whose name starts with `de-`
+/// and is not in `keep`. A symlink is never removed, and a missing `root`
+/// removes nothing. Returns the removed names, sorted.
+pub fn sweep_orphaned_workspaces(root: &std::path::Path, keep: &[String]) -> Vec<String> {
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(_) => return Vec::new(),
+    };
+    let mut removed = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let meta = match entry.path().symlink_metadata() {
+            Ok(meta) => meta,
+            Err(_) => continue,
+        };
+        if !meta.is_dir() || !name.starts_with("de-") || keep.iter().any(|k| k == &name) {
+            continue;
+        }
+        if std::fs::remove_dir_all(entry.path()).is_ok() {
+            removed.push(name);
+        }
+    }
+    removed.sort();
+    removed
+}
+
 /// The operator-facing warning when the sandbox is unusable at daemon
 /// startup, or `None` when preflight succeeds. The startup task logs it and
 /// still sweeps: an sbx problem must not stop the daemon from starting.
@@ -749,6 +830,17 @@ mod tests {
 
     fn default_config() -> crate::config::SandboxConfig {
         crate::config::SandboxConfig::default()
+    }
+
+    /// A fake whose first call (the create) fails with the given stderr;
+    /// later calls (teardowns) succeed by default.
+    fn fake_failing_create() -> (SbxRunner, Arc<Mutex<Vec<Vec<String>>>>, CannedRuns) {
+        let (runner, calls, canned) = fake();
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(1), "", "create failed: no such image"));
+        (runner, calls, canned)
     }
 
     fn proxy_profile(allow: &[&str]) -> crate::config::SandboxProfile {
@@ -1057,15 +1149,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn create_sandbox_passes_each_mount_before_the_workload() {
+    async fn create_sandbox_passes_each_mount_as_a_workspace_after_the_workload() {
         let (_home, _dir) = crate::test_home();
-        let host = tempfile::tempdir().expect("a temp host directory outside any HOME");
-        let host_path = host.path().to_string_lossy().to_string();
+        let host_ro = tempfile::tempdir().expect("a temp host directory outside any HOME");
+        let host_rw = tempfile::tempdir().expect("a second temp host directory");
         let profile = crate::config::SandboxProfile {
-            mounts: vec![crate::config::sandbox_mount::SandboxMount {
-                host: host_path.clone(),
-                path: "/mnt/data".to_string(),
-            }],
+            mounts: vec![
+                crate::config::sandbox_mount::SandboxMount {
+                    writable: false,
+                    host: host_ro.path().display().to_string(),
+                    path: "/mnt/ro".to_string(),
+                },
+                crate::config::sandbox_mount::SandboxMount {
+                    writable: true,
+                    host: host_rw.path().display().to_string(),
+                    path: "/mnt/rw".to_string(),
+                },
+            ],
             ..Default::default()
         };
         let cfg = profiled_config("researcher", profile);
@@ -1085,8 +1185,56 @@ mod tests {
 
         assert_eq!(got, "de-ghost-r1");
         let argv = &calls.lock().unwrap()[0];
-        let expected = {
-            let mut argv = sbx::create_args(
+        assert!(
+            !argv.iter().any(|a| a == "--mount"),
+            "a mount is a positional workspace, never a `--mount` flag: {argv:?}"
+        );
+        let mut expected = sbx::create_args(
+            "de-ghost-r1",
+            &NetworkPlan::None,
+            &CreateShape::Local {
+                memory: "1g".to_string(),
+                cpus: 2.0,
+            },
+            "shell",
+            &["daemoneye".to_string()],
+            &Default::default(),
+        );
+        // The workload is the argv's last element, and workspaces follow
+        // it: the scratch primary first, then the profile's mounts.
+        let primary = workspace_dir("de-ghost-r1");
+        expected.push(primary.display().to_string());
+        expected.push(format!("{}:/mnt/ro:ro", host_ro.path().display()));
+        expected.push(format!("{}:/mnt/rw", host_rw.path().display()));
+        assert_eq!(
+            argv, &expected,
+            "the workspaces follow the workload: {argv:?}"
+        );
+        let meta = std::fs::metadata(&primary).expect("the scratch primary exists");
+        assert!(meta.is_dir(), "the scratch primary is a directory");
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            meta.permissions().mode() & 0o777,
+            0o700,
+            "the scratch primary is 0700: {:o}",
+            meta.permissions().mode()
+        );
+    }
+
+    #[tokio::test]
+    async fn create_sandbox_without_mounts_makes_no_workspace() {
+        let (_home, _dir) = crate::test_home();
+        let cfg = default_config();
+        let kits = std::path::Path::new("/nonexistent-kits");
+        let (runner, calls, _canned) = fake();
+
+        create_sandbox(&runner, &cfg, None, SandboxKind::Ghost, "r1", kits)
+            .await
+            .expect("a profile without mounts creates as before");
+
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![sbx::create_args(
                 "de-ghost-r1",
                 &NetworkPlan::None,
                 &CreateShape::Local {
@@ -1096,20 +1244,130 @@ mod tests {
                 "shell",
                 &["daemoneye".to_string()],
                 &Default::default(),
-            );
-            let last = argv.len() - 1;
-            argv.splice(
-                last..last,
-                [
-                    "--mount".to_string(),
-                    format!("{}:/mnt/data", host.path().display()),
-                ],
-            );
-            argv
+            )],
+            "no mount: today's argv exactly, no workspace argument"
+        );
+        assert!(
+            !workspace_root().exists(),
+            "no mounts: no workspace directory and no root"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_sandbox_removes_the_workspace_when_the_create_fails() {
+        let (_home, _dir) = crate::test_home();
+        let host = tempfile::tempdir().expect("a temp host directory outside any HOME");
+        let profile = crate::config::SandboxProfile {
+            mounts: vec![crate::config::sandbox_mount::SandboxMount {
+                writable: false,
+                host: host.path().display().to_string(),
+                path: "/mnt/data".to_string(),
+            }],
+            ..Default::default()
         };
-        assert_eq!(
-            argv, &expected,
-            "the mount flags sit immediately before the workload: {argv:?}"
+        let cfg = profiled_config("researcher", profile);
+        let kits = std::path::Path::new("/nonexistent-kits");
+        let (runner, calls, _canned) = fake_failing_create();
+
+        let err = create_sandbox(
+            &runner,
+            &cfg,
+            Some("researcher"),
+            SandboxKind::Ghost,
+            "r1",
+            kits,
+        )
+        .await
+        .expect_err("a failing create is an Err");
+
+        assert!(
+            err.to_string().contains("creating sandbox"),
+            "the create failure is reported: {err}"
+        );
+        assert!(
+            !workspace_dir("de-ghost-r1").exists(),
+            "the scratch primary is removed after a failed create"
+        );
+        assert_eq!(calls.lock().unwrap().len(), 1, "only the create ran");
+    }
+
+    #[tokio::test]
+    async fn create_sandbox_expands_a_tilde_mount_against_home() {
+        let (_guard, home) = crate::test_home();
+        std::fs::create_dir_all(home.path().join("etc")).expect("create $HOME/etc");
+        std::fs::create_dir_all(home.path().join(".daemoneye/etc"))
+            .expect("create $HOME/.daemoneye/etc");
+        let profile = crate::config::SandboxProfile {
+            mounts: vec![crate::config::sandbox_mount::SandboxMount {
+                writable: false,
+                host: "~/etc".to_string(),
+                path: "/mnt/etc".to_string(),
+            }],
+            ..Default::default()
+        };
+        let cfg = profiled_config("researcher", profile);
+        let kits = std::path::Path::new("/nonexistent-kits");
+        let (runner, calls, _canned) = fake();
+
+        create_sandbox(
+            &runner,
+            &cfg,
+            Some("researcher"),
+            SandboxKind::Ghost,
+            "r1",
+            kits,
+        )
+        .await
+        .expect("a `~/etc` mount of a real directory succeeds");
+
+        let argv = &calls.lock().unwrap()[0];
+        let canonical_home = home.path().canonicalize().expect("a canonical temp HOME");
+        let expected = format!("{}:/mnt/etc:ro", canonical_home.join("etc").display());
+        assert!(
+            argv.contains(&expected),
+            "the workspace spec binds `$HOME/etc`, canonicalized: {argv:?}"
+        );
+        assert!(
+            !argv.iter().any(|a| a.contains(".daemoneye/etc")),
+            "no argument binds anything under `.daemoneye/etc`: {argv:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_sandbox_refuses_sbx_state_under_home() {
+        let (_guard, home) = crate::test_home();
+        let sbx_dir = home.path().join(".sbx");
+        std::fs::create_dir_all(&sbx_dir).expect("create $HOME/.sbx");
+        let profile = crate::config::SandboxProfile {
+            mounts: vec![crate::config::sandbox_mount::SandboxMount {
+                writable: false,
+                host: sbx_dir.display().to_string(),
+                path: "/mnt/sbx".to_string(),
+            }],
+            ..Default::default()
+        };
+        let cfg = profiled_config("researcher", profile);
+        let kits = std::path::Path::new("/nonexistent-kits");
+        let (runner, calls, _canned) = fake();
+
+        let err = create_sandbox(
+            &runner,
+            &cfg,
+            Some("researcher"),
+            SandboxKind::Ghost,
+            "r1",
+            kits,
+        )
+        .await
+        .expect_err("a mount of sbx's own state is refused");
+
+        assert!(
+            err.to_string().contains(".sbx"),
+            "the refusal names `.sbx`: {err}"
+        );
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "a refused mount makes no sbx call at all"
         );
     }
 
@@ -1117,6 +1375,7 @@ mod tests {
     async fn create_sandbox_refuses_a_refused_mount_before_any_sbx_call() {
         let profile = crate::config::SandboxProfile {
             mounts: vec![crate::config::sandbox_mount::SandboxMount {
+                writable: false,
                 host: "/".to_string(),
                 path: "/mnt/root".to_string(),
             }],
@@ -1148,10 +1407,77 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn teardown_sandbox_removes_the_workspace() {
+        let (_home, _dir) = crate::test_home();
+        let (runner, calls, canned) = fake();
+        let name = "de-ghost-r1";
+        let dir = workspace_dir(name);
+        std::fs::create_dir_all(&dir).expect("create the scratch primary");
+        std::fs::write(dir.join("marker"), "x").expect("a file inside the primary");
+
+        let got = teardown_sandbox(&runner, name).await;
+        assert_eq!(
+            got,
+            Teardown::Removed,
+            "a successful rm removes the sandbox"
+        );
+        assert!(
+            !dir.exists(),
+            "the scratch primary is gone after a successful teardown"
+        );
+
+        let second = "de-ghost-r2";
+        let second_dir = workspace_dir(second);
+        std::fs::create_dir_all(&second_dir).expect("create the second primary");
+        canned
+            .lock()
+            .unwrap()
+            .push(run(Some(1), "", "rm failed: sandbox is running"));
+        canned.lock().unwrap().push(run(Some(0), "", ""));
+
+        let got = teardown_sandbox(&runner, second).await;
+        assert!(
+            matches!(got, Teardown::StoppedOnly { .. }),
+            "a failed rm with a successful stop leaves the sandbox stopped: {got:?}"
+        );
+        assert!(
+            second_dir.exists(),
+            "a stopped-only sandbox keeps its scratch primary for the next sweep"
+        );
+        assert_eq!(calls.lock().unwrap().len(), 3, "rm, rm, stop");
+    }
+
+    #[test]
+    fn sweep_orphaned_workspaces_keeps_live_and_removes_the_rest() {
+        let root = tempfile::tempdir().expect("a temp workspace root");
+        let root = root.path();
+        for name in ["de-ghost-a", "de-ghost-b", "notours"] {
+            std::fs::create_dir_all(root.join(name)).expect("create the workspace directory");
+        }
+        std::fs::write(root.join("de-file"), "x").expect("a regular file");
+
+        let got = sweep_orphaned_workspaces(root, &["de-ghost-a".to_string()]);
+        assert_eq!(got, vec!["de-ghost-b".to_string()]);
+        assert!(root.join("de-ghost-a").exists(), "the live workspace stays");
+        assert!(!root.join("de-ghost-b").exists(), "the orphan goes");
+        assert!(root.join("notours").exists(), "a non-`de-` name stays");
+        assert!(
+            root.join("de-file").is_file(),
+            "a regular file is never removed"
+        );
+        assert_eq!(
+            sweep_orphaned_workspaces(&root.join("missing"), &[]),
+            Vec::<String>::new(),
+            "a missing root removes nothing"
+        );
+    }
+
     #[test]
     fn resolve_mounts_refuses_a_missing_host_and_a_cloud_profile() {
         let missing = crate::config::SandboxProfile {
             mounts: vec![crate::config::sandbox_mount::SandboxMount {
+                writable: false,
                 host: "/nonexistent-mount-host-xyz".to_string(),
                 path: "/mnt/x".to_string(),
             }],
@@ -1166,6 +1492,7 @@ mod tests {
 
         let cloud = crate::config::SandboxProfile {
             mounts: vec![crate::config::sandbox_mount::SandboxMount {
+                writable: false,
                 host: "/srv/x".to_string(),
                 path: "/mnt/x".to_string(),
             }],

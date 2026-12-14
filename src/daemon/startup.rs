@@ -261,6 +261,20 @@ fn adopt_shells_and_sandboxes(sandbox_enabled: bool) -> crate::shell::ShellRegis
                 let report =
                     crate::daemon::executor::sbx_lifecycle::sweep_daemon_sandboxes(&runner, &live)
                         .await;
+                // Nothing is known when the listing failed, so nothing is
+                // removed: a workspace removal is only safe against a live
+                // listing.
+                let workspaces_removed = if report.list_error.is_none() {
+                    let mut keep = live.clone();
+                    keep.extend(report.stopped.iter().cloned());
+                    keep.extend(report.failed.iter().map(|(name, _)| name.clone()));
+                    crate::daemon::executor::sbx_lifecycle::sweep_orphaned_workspaces(
+                        &crate::daemon::executor::sbx_lifecycle::workspace_root(),
+                        &keep,
+                    )
+                } else {
+                    Vec::new()
+                };
                 crate::daemon::utils::log_event(
                     "sbx_startup_sweep",
                     serde_json::json!({
@@ -269,6 +283,7 @@ fn adopt_shells_and_sandboxes(sandbox_enabled: bool) -> crate::shell::ShellRegis
                         "failed": report.failed,
                         "list_error": report.list_error,
                         "secret_scopes_removed": report.secret_scopes_removed,
+                        "workspaces_removed": workspaces_removed,
                     }),
                 );
             } else {
