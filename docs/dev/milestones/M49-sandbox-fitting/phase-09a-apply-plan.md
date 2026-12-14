@@ -1,7 +1,7 @@
 # Phase 09a — apply-plan: plan a fit's kit, profile, target binding and credential binding
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-14
 **Depends on:** phase 06 (fit drafts), phase 07b1 (`draft_grants`), phase 05 (the runbook `profile:` key)
 **Estimated diff:** about +550 lines: one new pure config module (about half tests) and one `mod` line
@@ -289,3 +289,131 @@ $ git diff 7fe1c724 -- src/ | grep -c '^+.*#\[allow'
 **Gates** (all green): `cargo fmt --all`, `cargo build` (no warnings),
 `cargo clippy --all-targets --all-features -- -D warnings`,
 `cargo test` (4452 lib tests + all integration targets, 0 failed).
+
+### Update — 2026-12-14 18:30 (complete, server-authored)
+
+**Summary:** Phase 09a is implemented and committed (`feat: plan a fit apply as pure texts (M49 phase 09a)`, `4b11eadb`; evidence commit `78e28254`). New module `src/config/fit_apply.rs` (761 lines, ~half tests) plus the `pub mod fit_apply;` line in `src/config/mod.rs` delivers Required behaviours 1–5: `CredentialGrant`/`kit_credentials` with the service/domain name rules, `merge_bindings` with `deny_unknown_fields` parse-or-refuse and the hand-written sbx-shaped `render_bindings`, `set_runbook_profile` (replace/append/prepend, body preserved byte-for-byte), `profile_edits` (Unset-then-Sets via `toml_edit`), and `ApplyInputs`/`ApplyPlan`/`plan_apply` with the panel lines in order; `ApplyPlan`'s `Debug` prints lengths, never text.
+
+**End-to-end verification:** all four gates green — `cargo fmt --all`, `cargo build` (zero warnings), `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test` (`4452 passed; 0 failed` in the lib, all integration targets ok, including `--test hygiene --test layering --test doc_truth`). All 10 spec-named tests exist and pass; criteria 1, 2, 4, 5 verified exactly as written (mod-scope diff empty, `#[allow]` count 0); criterion 3's three mutations each flipped their named test red, with outputs pasted verbatim into the Update Log.
+
+**Notes for review:**
+- The spec's mutation-check protocol says to restore with `git checkout -- src/config/fit_apply.rs`, but the tooling here refuses checkout of a session-touched file; I restored via the inverse `patch` and confirmed with `git diff --stat` instead. Same effect, different mechanism — flagging so the next executor isn't surprised.
+- The first run of the `Skip the Unset` mutation did **not** fail its test, because that test's earlier form asserted only the final planned candidate, which the mutation's surviving `Set` reproduces by replacing the whole table. I strengthened the test to assert the edit list itself starts with `Unset` (the first-edit assertion the spec's test description already names), re-ran the mutation, and it now fails as required. The test change is in the committed module.
+- `replaced_profile` in `plan_apply` is derived from the `Unset` edit itself, so the panel's "(replacing the one there)" line stays honest when `profile_edits` is called directly.
+- No dependencies added, no `unsafe`, no `#[allow]`, layering untouched (criterion 4 diff empty). Status left at `in-progress` per the lifecycle contract; the server owns the `review` flip.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Checking daemoneye v2.20.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 19.80s
+
+
+TEST
+ a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.43s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.20.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.49s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-0e36f5998d8cdd7e)
+kill: (1560817): No such process
+kill: (-1561501): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-0079646fae3c3e8d)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae0cc3ee389208ab)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-0877d604e5414e2e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-7f708cbf8d7d6c58)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-06a1b4777a488eb4)
+     Running tests/integration.rs (target/debug/deps/integration-ba6e6ae9d0066c76)
+     Running tests/isolation.rs (target/debug/deps/isolation-01f22c17fbe8caaf)
+     Running tests/layering.rs (target/debug/deps/layering-6ef2fb41de485501)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-c453a9950a51c26e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-578f401994b1c648)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-35736a58feb0abee)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-a2e48419c8314727)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-7e3bd7f7a6ff746d)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-239034f17280cac9)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M49-sandbox-fitting/README.md` — +1 -1
+- `docs/dev/milestones/M49-sandbox-fitting/phase-09a-apply-plan.md` — +87 -1
+- `src/config/fit_apply.rs` — +761 -0
+- `src/config/mod.rs` — +1 -0
+
+**Commit:** 78e28254a6908365b2a117061e81b826ce5910dc
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
