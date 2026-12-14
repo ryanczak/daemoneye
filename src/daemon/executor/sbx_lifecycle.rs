@@ -1373,6 +1373,9 @@ mod tests {
 
     #[tokio::test]
     async fn create_sandbox_refuses_a_refused_mount_before_any_sbx_call() {
+        // A temp HOME: were the refusal to regress, the create would make
+        // its scratch workspace under `HOME`.
+        let (_home, _dir) = crate::test_home();
         let profile = crate::config::SandboxProfile {
             mounts: vec![crate::config::sandbox_mount::SandboxMount {
                 writable: false,
