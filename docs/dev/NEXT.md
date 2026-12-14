@@ -20,12 +20,10 @@ M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
 **Active phase:** M49 phase 04 profile-mounts
 ([`phase-04-profile-mounts.md`](milestones/M49-sandbox-fitting/phase-04-profile-mounts.md)),
-drafted 2026-12-13, in-progress: bounced at review (bug-04-1, bug-04-2), and
-blocked on a PE decision. On v0.56.0 `host-mount@1` + `--mount` is always
-read-write (the kit `mode` is an octal mode, and `--mount …:ro` is refused);
-only a positional `PATH:ro` workspace is read-only (measured in
-`tests/fixtures/sbx/v0.56.0/README.md`). The M49 decision "read-only by
-default" needs a ruling before the bounce is re-dispatched.
+drafted 2026-12-13, in-progress: bounced at review (bug-04-1, bug-04-2).
+The PE ruled (2026-12-13) that mounts are sbx workspaces (`HOST:PATH[:ro]`)
+after an empty per-sandbox scratch primary, since a `--mount` is always
+read-write; revision 1 of the phase doc carries the ruling and both bugs.
 
 M49 history: Phase 03 sandbox-not-started
 ([`phase-03-sandbox-not-started.md`](milestones/M49-sandbox-fitting/phase-03-sandbox-not-started.md)),
