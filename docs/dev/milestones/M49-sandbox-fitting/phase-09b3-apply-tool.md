@@ -233,3 +233,14 @@ You have up to 1200 turns, so use them efficiently.
 4. Behaviour 6: CLAUDE.md, README.md, `sre.toml`, `dispatch_tests.rs` counts.
 5. Allowlist lines (`executor/mod.rs`, `dispatch_tests.rs`, `route.rs`), hygiene run.
 6. Four gates, mutation checks (criterion 4), preservation checks, commit.
+
+### Update — 2026-12-14 21:05 (progress)
+
+All seven behaviours implemented; all six acceptance criteria checked. The
+one adaptation: `ResolvedTarget::Job` carries the job's id (the commit's
+`ApplyTarget::Job` binds by job id, not script name), and `trial_sandbox`'s
+pass-record runs after `log_event`, before the report is rendered. The
+blocked-second-trial test drives the missing-command path of the report
+(the fake's policy-log entries carry a random sandbox name, so the
+sandbox-filtered parse drops them) — same `fit: not yet`, same record
+removal.
