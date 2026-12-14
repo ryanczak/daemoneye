@@ -1,7 +1,7 @@
 # Phase 05 — runbook-profile: the `profile:` frontmatter key, its precedence over the agent's `sandbox`, and the workspace check
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** in-progress (bounced: [bug-05-1](bugs/bug-05-1.md))
 **Drafted:** 2026-12-13
 **Depends on:** phase 04
 **Estimated diff:** about +200 / −15 lines (mostly tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-13 — drafted (todo).
+- 2026-12-14 — review → in-progress: bounced on bug-05-1 (minor; the `runbook_diagnostics` edit deleted the first line of `skill_diagnostics`' doc comment).
 
 ## Goal
 
@@ -137,6 +138,11 @@ Today criterion 1 prints five `missing:` lines and criterion 2 prints `0`. In cr
    - the line from edit step 1;
    - the lines from criterion 4;
    - the green lines for criteria 1, 2, 3 and 5.
+
+7. **bug-05-1 (added at review).** Today the first command prints nothing and the second prints `1`.
+   - `grep -n -B1 "^/// The skills' workspace diagnostics: every name in" src/daemon/workspace_check.rs` prints two lines: an empty line (`N-`), then the doc line (`N+1:/// The skills' …`).
+   - `git diff a0465f7c HEAD -- src/daemon/workspace_check.rs | grep -c '^-/// The skills'` prints `0`.
+   - Criteria 1–5 still hold. Re-capture criterion 5's three `test result:` lines exactly as the command prints them, and paste them with this criterion's output in a new Update Log entry.
 
 ## Test plan
 
@@ -369,3 +375,27 @@ kill: (-727653): No such process
 **Commit:** 4dddc9c3f189789114a8bc6ac4822d74396b5a10
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-14 (bounced: bug-05-1)
+
+- **Gates (reviewer re-run):** `cargo fmt --all -- --check` exit 0; `cargo build` exit 0;
+  `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` exit 0, lib
+  `test result: ok. 4384 passed; 0 failed; 10 ignored; …`, every other suite 0 failed
+  (doc_truth 14, hygiene 16, integration 45, layering 13 passed).
+- **Criteria 1–3, 5** hold as the doc requires: the loop prints nothing; `1`; `1`, `src/agents/mod.rs:0`,
+  `src/ipc_types.rs:0`; the diff-stat prints nothing; `cargo test --lib -- agent_sandbox runbook_parses
+  workspace_check ghost_profile` `test result: ok. 34 passed; 0 failed; …`.
+- **Criterion 4, re-run by the reviewer** (each restored with `git checkout`, tree clean after):
+  the unconditional assignment gives `test result: FAILED. 0 passed; 2 failed; …` (both named tests);
+  `runbook_profiles` ignored gives `test result: FAILED. 0 passed; 1 failed; …`, at the first assertion
+  (line 576). Deleting the runbook file is a sound positive control: the same test's second assertion
+  needs the `sandbox.profile.fit` warning to appear without the runbook.
+- **Deviation accepted:** `merged_runbook_keeps_its_profile_over_the_agent` uses the agent module's
+  `temp_home()` + `with_home()` (the existing agent tests' pattern: `test_home_guard()` plus a temp `HOME`,
+  restored on exit) rather than `crate::test_home()`. The isolation is the same.
+- **Finding:** bug-05-1, minor. The edit deleted the first line of `skill_diagnostics`' doc comment and
+  the blank line before it. Criterion 7 added above. The criterion-5 evidence line was also hand-assembled,
+  with the suite labels in the wrong order.
+- **Leak and shim checks:** the real-`HOME` leak check prints nothing after every run and mutation. The lib suite
+  under the logging `sbx` shim prints `test result: ok. 4384 passed; 0 failed; 10 ignored; …`; the shim log has
+  0 lines before and 0 after, and `pgrep -fc '^/usr/bin/sbx daemon start'` prints `0`.
