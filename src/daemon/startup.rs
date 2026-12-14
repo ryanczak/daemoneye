@@ -565,6 +565,9 @@ async fn run_daemon_after_lock(
         started_at,
     );
     *crate::util::UnpoisonExt::unwrap_or_log(state.restart_notice.lock()) = pending_restart_notice;
+    state.sandboxes.set_trial_ghost_runner(
+        crate::daemon::executor::fit_trial_ghost::daemon_runner(std::sync::Arc::downgrade(&state)),
+    );
 
     state.mcp.reconcile(&state.config.current().mcp.servers);
 

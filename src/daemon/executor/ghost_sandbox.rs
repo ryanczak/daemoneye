@@ -34,9 +34,23 @@ pub struct SandboxState {
     /// each runs in and the needs it hit (`super::fit_ghost`).
     pub(super) fit_ghosts:
         std::sync::Mutex<std::collections::HashMap<String, super::fit_ghost::FitGhost>>,
+    /// The runner a runbook trial starts its ghost with (M49 08b1),
+    /// installed by `run_daemon`; `None` in tests and in CLI processes.
+    pub(crate) trial_ghost_runner:
+        std::sync::Mutex<Option<super::fit_trial_ghost::TrialGhostRunner>>,
 }
 
 impl SandboxState {
+    /// The trial-ghost runner the daemon installed, if any.
+    pub fn trial_ghost_runner(&self) -> Option<super::fit_trial_ghost::TrialGhostRunner> {
+        self.trial_ghost_runner.lock().unwrap_or_log().clone()
+    }
+
+    /// Install the trial-ghost runner `run`.
+    pub fn set_trial_ghost_runner(&self, run: super::fit_trial_ghost::TrialGhostRunner) {
+        *self.trial_ghost_runner.lock().unwrap_or_log() = Some(run);
+    }
+
     /// The `sbx` runner: the override when one is set, the real `sbx` on
     /// `PATH` otherwise.
     pub(crate) fn sbx_runner(&self) -> SbxRunner {

@@ -20,6 +20,7 @@ mod dispatch_skills;
 mod dispatch_skills_write;
 mod file_ops;
 pub mod fit_ghost;
+pub mod fit_trial_ghost;
 mod ghost_exec;
 pub(crate) mod ghost_remote;
 pub mod ghost_sandbox;

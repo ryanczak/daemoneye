@@ -6,6 +6,7 @@
 
 use crate::config::fit_drafts::FitDraft;
 use crate::config::{SandboxConfig, SandboxProfile};
+use crate::daemon::executor::fit_trial_ghost::{TrialGhostRunner, TrialGhostStart};
 use crate::daemon::executor::ghost_sandbox::stage_script;
 use crate::daemon::executor::sbx_fit::{DraftReport, validate_draft};
 use crate::daemon::executor::sbx_lifecycle::{
@@ -47,6 +48,10 @@ pub struct TrialReport {
     pub blocked: Vec<sbx::EgressEntry>,
     pub missing_commands: Vec<String>,
     pub missing_paths: Vec<String>,
+    /// What a runbook trial's ghost was refused (M49 08b1): the calls it
+    /// could not make inside the trial sandbox. Always empty for a script
+    /// trial.
+    pub needs: Vec<String>,
     pub teardown: Option<Teardown>,
 }
 
@@ -61,12 +66,15 @@ impl TrialReport {
     /// no host and the script missed no command or path. sbx's proxy
     /// answers a blocked HTTPS request with a body and `curl -sS` exits 0,
     /// so `succeeded()` alone can be true while the kit's allow list is
-    /// wrong — the three empty lists are what make a draft fitted.
+    /// wrong — the three empty lists are what make a draft fitted. A
+    /// runbook trial (M49 08b1) also needs nothing: its ghost must have
+    /// been refused nothing outside the trial sandbox.
     pub fn fit_works(&self) -> bool {
         self.succeeded()
             && self.blocked.is_empty()
             && self.missing_commands.is_empty()
             && self.missing_paths.is_empty()
+            && self.needs.is_empty()
     }
 
     /// The operator-facing plain-text report.
@@ -113,6 +121,12 @@ impl TrialReport {
             out.push_str(&format!(
                 "missing paths: {}\n",
                 self.missing_paths.join(", ")
+            ));
+        }
+        if !self.needs.is_empty() {
+            out.push_str(&format!(
+                "needs (refused in the trial): {}\n",
+                self.needs.join(", ")
             ));
         }
         for note in self.notes.iter().chain(self.create_notes.iter()) {
@@ -203,9 +217,31 @@ pub async fn run_trial(
     cfg: &SandboxConfig,
     input: &TrialInput<'_>,
 ) -> TrialReport {
-    let draft = input.draft;
+    let prepared = match prepare(run, input.draft, input.trial_id, input.kits_dir, input.home).await
+    {
+        Err(report) => return report,
+        Ok(prepared) => prepared,
+    };
+    let mut report = match create(run, cfg, &prepared).await {
+        Err(report) => return report,
+        Ok(report) => report,
+    };
+    stage_and_exec(run, input, &prepared.name, &mut report).await;
+    finish(run, &prepared.name, &mut report).await;
+    report
+}
+
+/// `run_trial`'s preparation: everything up to the create. `Err` is the
+/// finished refused report.
+async fn prepare(
+    run: &SbxRunner,
+    draft: &FitDraft,
+    trial_id: &str,
+    kits_dir: &Path,
+    home: &Path,
+) -> Result<Prepared, TrialReport> {
     let target = draft.target.to_string();
-    let validation = validate_draft(run, draft, input.home).await;
+    let validation = validate_draft(run, draft, home).await;
     let refused_only = |validation: DraftReport| TrialReport {
         target,
         sandbox: None,
@@ -221,15 +257,16 @@ pub async fn run_trial(
         blocked: Vec::new(),
         missing_commands: Vec::new(),
         missing_paths: Vec::new(),
+        needs: Vec::new(),
         teardown: None,
     };
     if !validation.is_valid() {
-        return refused_only(validation);
+        return Err(refused_only(validation));
     }
     if let Err(reason) = preflight(run).await {
         let mut report = refused_only(validation);
         report.refused = Some(sbx::describe_unavailable(&reason));
-        return report;
+        return Err(report);
     }
     // A validated draft's profile parses (P1); a failure here is refused,
     // never a panic.
@@ -238,7 +275,7 @@ pub async fn run_trial(
         Err(e) => {
             let mut report = refused_only(validation);
             report.refused = Some(format!("profile.toml: {e}"));
-            return report;
+            return Err(report);
         }
     };
     let mut notes = Vec::new();
@@ -247,14 +284,14 @@ pub async fn run_trial(
         notes
             .push("a cloud draft is trialled locally; its cloud settings are not used".to_string());
     }
-    let name = sbx::sandbox_name(SandboxKind::Fit, input.trial_id);
-    let workload = resolve_kit_ref(&profile.kit, input.kits_dir);
-    let mut mixins = vec![resolve_kit_ref("daemoneye", input.kits_dir)];
+    let name = sbx::sandbox_name(SandboxKind::Fit, trial_id);
+    let workload = resolve_kit_ref(&profile.kit, kits_dir);
+    let mut mixins = vec![resolve_kit_ref("daemoneye", kits_dir)];
     for mixin in &profile.mixins {
         if mixin == &draft.name {
             mixins.push(draft.kit_dir().to_string_lossy().to_string());
         } else {
-            mixins.push(resolve_kit_ref(mixin, input.kits_dir));
+            mixins.push(resolve_kit_ref(mixin, kits_dir));
         }
     }
 
@@ -262,64 +299,76 @@ pub async fn run_trial(
     report.refused = None;
     report.sandbox = Some(name.clone());
     report.notes = notes;
-    let planned = Planned {
-        profile: &profile,
-        name: &name,
-        workload: &workload,
-        mixins: &mixins,
-    };
-    run_after_create(run, cfg, input, &planned, report).await
+    Ok(Prepared {
+        profile,
+        name,
+        workload,
+        mixins,
+        report,
+    })
 }
 
-/// What `run_trial` resolved for the create: the trial profile, the sandbox
-/// name, and the workload and mixin references.
-struct Planned<'a> {
-    profile: &'a SandboxProfile,
-    name: &'a str,
-    workload: &'a str,
-    mixins: &'a [String],
+/// What `run_trial`'s preparation resolved and carries through the create
+/// and the finish: the trial profile, the sandbox name, the workload and
+/// mixin references, and the report so far.
+struct Prepared {
+    profile: SandboxProfile,
+    name: String,
+    workload: String,
+    mixins: Vec<String>,
+    report: TrialReport,
 }
 
-/// Everything after the create decision: create, stage, run, read, and the
-/// teardown that runs on every path once a create was attempted.
-async fn run_after_create(
+/// The create step (steps 1–2 of the trial's run): create the sandbox and
+/// collect its notes. On an `Err` the report is finished refused, with the
+/// teardown, and the caller returns at once.
+async fn create(
     run: &SbxRunner,
     cfg: &SandboxConfig,
-    input: &TrialInput<'_>,
-    planned: &Planned<'_>,
-    mut report: TrialReport,
-) -> TrialReport {
-    let name = planned.name;
-    let created = match create_with(
+    prepared: &Prepared,
+) -> Result<TrialReport, TrialReport> {
+    let name = &prepared.name;
+    let mut report = prepared.report.clone();
+    match create_with(
         run,
         cfg,
-        planned.profile,
+        &prepared.profile,
         name,
-        planned.workload,
-        planned.mixins,
+        &prepared.workload,
+        &prepared.mixins,
     )
     .await
     {
-        Ok(created) => created,
+        Ok(created) => {
+            report.create_notes = mask(&created.stderr)
+                .lines()
+                .filter(|l| {
+                    let t = l.trim_start();
+                    t.starts_with("WARN") || t.starts_with("Note") || t.starts_with("warning")
+                })
+                .map(str::to_string)
+                .collect();
+            Ok(report)
+        }
         Err(e) => {
             report.refused = Some(mask(&e.to_string()));
             report.teardown = Some(teardown_sandbox(run, name).await);
-            return report;
+            Err(report)
         }
-    };
-    report.create_notes = mask(&created.stderr)
-        .lines()
-        .filter(|l| {
-            let t = l.trim_start();
-            t.starts_with("WARN") || t.starts_with("Note") || t.starts_with("warning")
-        })
-        .map(str::to_string)
-        .collect();
+    }
+}
 
+/// The script step of a script trial: stage the script once and run it.
+async fn stage_and_exec(
+    run: &SbxRunner,
+    input: &TrialInput<'_>,
+    name: &str,
+    report: &mut TrialReport,
+) {
     if let Err(e) = stage_script(run, name, input.script_name, input.host_path).await {
         report.refused = Some(e);
         report.teardown = Some(teardown_sandbox(run, name).await);
-        return report;
+        return;
     }
 
     let script_cmd = sbx::staged_script_command(input.script_name, "");
@@ -330,7 +379,11 @@ async fn run_after_create(
     report.stderr = tail(&mask(&executed.stderr), 8192);
     report.missing_commands = missing_commands(&report.stderr);
     report.missing_paths = missing_paths(&report.stderr);
+}
 
+/// The finish step (steps 5–7 of the trial's run): read the kit startup
+/// log, read the egress log and tear the sandbox down.
+async fn finish(run: &SbxRunner, name: &str, report: &mut TrialReport) {
     let logged = run(sbx::exec_args(
         name,
         &["cat", "/var/log/sbx-kit-startup.log"],
@@ -345,6 +398,54 @@ async fn run_after_create(
     }
 
     report.teardown = Some(teardown_sandbox(run, name).await);
+}
+
+/// The input of a runbook trial: the same draft, trial id, kits directory
+/// and home a script trial takes, plus the runbook name the trial's ghost
+/// carries out.
+pub struct RunbookTrialInput<'a> {
+    pub draft: &'a FitDraft,
+    pub trial_id: &'a str,
+    pub runbook: &'a str,
+    pub kits_dir: &'a Path,
+    pub home: &'a Path,
+}
+
+/// Run one trial of a `runbook:` target: the same preparation, create and
+/// finish a script trial does, with the ghost step in place of staging and
+/// running a script. The ghost runs in the trial sandbox through the
+/// injected runner; its needs (the calls refused outside the sandbox) land
+/// in the report. A refused prepare or create never starts the ghost.
+pub async fn run_runbook_trial(
+    run: &SbxRunner,
+    cfg: &SandboxConfig,
+    input: &RunbookTrialInput<'_>,
+    ghost: &TrialGhostRunner,
+) -> TrialReport {
+    let prepared = match prepare(run, input.draft, input.trial_id, input.kits_dir, input.home).await
+    {
+        Err(report) => return report,
+        Ok(prepared) => prepared,
+    };
+    let mut report = match create(run, cfg, &prepared).await {
+        Err(report) => return report,
+        Ok(report) => report,
+    };
+    let outcome = ghost(TrialGhostStart {
+        runbook: input.runbook.to_string(),
+        sandbox: prepared.name.clone(),
+        message: crate::daemon::executor::fit_trial_ghost::trial_message(input.runbook),
+    })
+    .await;
+    report.exit_code = Some(if outcome.completed { 0 } else { 1 });
+    report.stdout = tail(&mask(&outcome.final_text), 8192);
+    report.stderr = outcome
+        .error
+        .as_deref()
+        .map(|e| mask(e).to_string())
+        .unwrap_or_default();
+    report.needs = outcome.needs.iter().map(|n| mask(n).to_string()).collect();
+    finish(run, &prepared.name, &mut report).await;
     report
 }
 
@@ -352,11 +453,13 @@ async fn run_after_create(
 mod tests {
     use super::*;
     use crate::config::fit_drafts::{FitTarget, write_draft};
+    use crate::daemon::executor::fit_trial_ghost::TrialGhostOutcome;
     use crate::daemon::executor::ghost_sandbox::test_support::{self, fake};
     use crate::shell::VmRun;
     use crate::shell::sbx::EgressEntry;
+    use futures_util::FutureExt;
     use std::path::PathBuf;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     const KIT_YAML: &str = r#"schemaVersion: "3"
 kind: mixin
@@ -589,6 +692,225 @@ capabilities:
         );
         assert_eq!(report.sandbox, None);
         assert_eq!(report.teardown, None);
+        assert!(!verbs(&calls).iter().any(|v| v == "create"));
+    }
+
+    /// A fake trial-ghost runner: records every `(runbook, sandbox)` it is
+    /// started with and hands back the queued outcome (or a clean one).
+    fn fake_ghost(
+        starts: Arc<Mutex<Vec<(String, String)>>>,
+        outcome: TrialGhostOutcome,
+    ) -> TrialGhostRunner {
+        Arc::new(move |start: TrialGhostStart| {
+            starts
+                .lock()
+                .expect("starts")
+                .push((start.runbook.clone(), start.sandbox.clone()));
+            let outcome = outcome.clone();
+            async move { outcome }.boxed()
+        })
+    }
+
+    /// The canned runs a runbook trial consumes: kit validate, push_ready,
+    /// the create, the startup log, a policy log and the rm.
+    fn queue_runbook_runs(canned: &test_support::CannedRuns, policy_log: &str) {
+        canned.lock().expect("canned").push(valid_json());
+        test_support::push_ready(canned);
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run("hook done\n"));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(policy_log));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+    }
+
+    #[tokio::test]
+    async fn a_runbook_trial_runs_the_ghost_in_the_trial_sandbox_and_reports_its_needs() {
+        let tmp = tempfile::tempdir().expect("temp root");
+        let draft = write_good_draft(tmp.path());
+        let kits_dir = write_kits(tmp.path());
+        let (run, calls, canned) = fake();
+        queue_runbook_runs(
+            &canned,
+            r#"{"allowed": [], "blocked": [{"sandbox_id": "de-fit-t1", "host": "api.example.com:443", "count": 2}]}"#,
+        );
+        let starts = Arc::new(Mutex::new(Vec::new()));
+        let ghost = fake_ghost(
+            Arc::clone(&starts),
+            TrialGhostOutcome {
+                completed: true,
+                final_text: "checked the disk".to_string(),
+                error: None,
+                needs: vec!["read_file /etc/app.conf".to_string()],
+            },
+        );
+        let report = run_runbook_trial(
+            &run,
+            &test_support::enabled_sbx(),
+            &RunbookTrialInput {
+                draft: &draft,
+                trial_id: "t1",
+                runbook: "Disk Check",
+                kits_dir: &kits_dir,
+                home: tmp.path(),
+            },
+            &ghost,
+        )
+        .await;
+        assert_eq!(
+            verbs(&calls),
+            vec![
+                "kit".to_string(),
+                "version".to_string(),
+                "daemon".to_string(),
+                "ls".to_string(),
+                "create".to_string(),
+                "exec".to_string(),
+                "policy".to_string(),
+                "rm".to_string(),
+            ],
+            "the ghost step makes no sbx call of its own"
+        );
+        assert_eq!(
+            starts.lock().expect("starts").clone(),
+            vec![("Disk Check".to_string(), "de-fit-t1".to_string())],
+            "the ghost started once, in the trial sandbox"
+        );
+        assert_eq!(report.exit_code, Some(0));
+        assert_eq!(report.stdout, "checked the disk");
+        assert_eq!(report.needs, vec!["read_file /etc/app.conf".to_string()]);
+        assert!(!report.fit_works(), "a blocked host is not a fit");
+        let rendered = report.render();
+        assert!(
+            rendered.contains("needs (refused in the trial): read_file /etc/app.conf"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("fit: not yet"), "{rendered}");
+        assert_eq!(report.teardown, Some(Teardown::Removed));
+        assert_eq!(report.startup_log.as_deref(), Some("hook done\n"));
+    }
+
+    #[tokio::test]
+    async fn a_runbook_trial_with_nothing_needed_or_blocked_fits() {
+        let tmp = tempfile::tempdir().expect("temp root");
+        let draft = write_good_draft(tmp.path());
+        let kits_dir = write_kits(tmp.path());
+        let (run, _calls, canned) = fake();
+        queue_runbook_runs(&canned, r#"{"allowed": [], "blocked": []}"#);
+        let starts = Arc::new(Mutex::new(Vec::new()));
+        let ghost = fake_ghost(
+            Arc::clone(&starts),
+            TrialGhostOutcome {
+                completed: true,
+                final_text: "all done".to_string(),
+                error: None,
+                needs: Vec::new(),
+            },
+        );
+        let report = run_runbook_trial(
+            &run,
+            &test_support::enabled_sbx(),
+            &RunbookTrialInput {
+                draft: &draft,
+                trial_id: "t1",
+                runbook: "Disk Check",
+                kits_dir: &kits_dir,
+                home: tmp.path(),
+            },
+            &ghost,
+        )
+        .await;
+        assert!(report.fit_works(), "{:?}", report.render());
+        let rendered = report.render();
+        assert!(rendered.contains("fit: works"), "{rendered}");
+        assert!(!rendered.contains("needs ("), "{rendered}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_trial_ghost_is_reported_not_fitted() {
+        let tmp = tempfile::tempdir().expect("temp root");
+        let draft = write_good_draft(tmp.path());
+        let kits_dir = write_kits(tmp.path());
+        let (run, _calls, canned) = fake();
+        queue_runbook_runs(&canned, r#"{"allowed": [], "blocked": []}"#);
+        let starts = Arc::new(Mutex::new(Vec::new()));
+        let ghost = fake_ghost(
+            Arc::clone(&starts),
+            TrialGhostOutcome {
+                completed: false,
+                final_text: String::new(),
+                error: Some("model unreachable".to_string()),
+                needs: Vec::new(),
+            },
+        );
+        let report = run_runbook_trial(
+            &run,
+            &test_support::enabled_sbx(),
+            &RunbookTrialInput {
+                draft: &draft,
+                trial_id: "t1",
+                runbook: "Disk Check",
+                kits_dir: &kits_dir,
+                home: tmp.path(),
+            },
+            &ghost,
+        )
+        .await;
+        assert_eq!(report.exit_code, Some(1));
+        assert!(report.stderr.contains("model unreachable"), "{report:?}");
+        assert!(!report.fit_works(), "{:?}", report.render());
+    }
+
+    #[tokio::test]
+    async fn a_refused_runbook_trial_never_starts_the_ghost() {
+        let tmp = tempfile::tempdir().expect("temp root");
+        let draft = write_draft(
+            tmp.path(),
+            &FitTarget::Runbook("Disk Check".into()),
+            KIT_YAML,
+            "network = \"proxy\"\nmixins = [\"other\"]\n",
+        )
+        .expect("write draft");
+        let kits_dir = write_kits(tmp.path());
+        let (run, calls, _canned) = fake();
+        let starts = Arc::new(Mutex::new(Vec::new()));
+        let ghost = fake_ghost(
+            Arc::clone(&starts),
+            TrialGhostOutcome {
+                completed: true,
+                final_text: "should never run".to_string(),
+                error: None,
+                needs: Vec::new(),
+            },
+        );
+        let report = run_runbook_trial(
+            &run,
+            &test_support::enabled_sbx(),
+            &RunbookTrialInput {
+                draft: &draft,
+                trial_id: "t1",
+                runbook: "Disk Check",
+                kits_dir: &kits_dir,
+                home: tmp.path(),
+            },
+            &ghost,
+        )
+        .await;
+        assert_eq!(
+            report.refused.as_deref(),
+            Some("the draft did not validate")
+        );
+        assert!(starts.lock().expect("starts").is_empty(), "no ghost ran");
         assert!(!verbs(&calls).iter().any(|v| v == "create"));
     }
 

@@ -1,7 +1,7 @@
 # Phase 08b1 — runbook-engine: a runbook trial runs its ghost in the trial sandbox and reports its needs
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-14
 **Depends on:** phase 07a (the trial engine) and phase 08a (the trial-ghost registry and gate)
 **Estimated diff:** about +500 lines: one new executor file, a refactor and a new entry point in `sbx_trial.rs`, one `SandboxState` slot, four lines in `startup.rs` (about half tests)
@@ -201,3 +201,17 @@ You have up to 1200 turns, so use them efficiently.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-14 15:22 (started)
+
+**Started** M49 phase-08b1 (runbook-engine). Task list:
+
+1. Flip phase doc + README row to `in-progress`.
+2. Create `fit_trial_ghost.rs` (const, structs, runner type, `trial_turn_cap`, `trial_message`, tests) + `mod` line; build + run its tests.
+3. Add `needs` to `TrialReport`, `fit_works`, `render` in `sbx_trial.rs`; keep 07a tests green.
+4. Refactor `run_trial` into prepare / create / finish; keep 07a tests green.
+5. Add `RunbookTrialInput`, `run_runbook_trial` + four tests.
+6. Add `SandboxState.trial_ghost_runner` slot, `daemon_runner` / `run_trial_ghost`, `startup.rs` install.
+7. Four gates, hygiene allowlist fix-ups, acceptance criteria 1–7, commit.
+
+**Status:** `todo` → `in-progress`.
