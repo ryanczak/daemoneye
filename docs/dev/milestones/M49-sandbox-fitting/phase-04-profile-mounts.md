@@ -54,7 +54,7 @@ The mode, read-only or read-write, belongs to the kit's `host-mount@1`, not to t
    - A host path is refused when it is `/`, or equals `home`.
    - It is also refused when it is **inside or an ancestor of** any of:
      - `home/.daemoneye`: the daemon's own state, which holds `etc/secrets/`;
-     - `home/.sbx`, `home/.local/share/sandboxes` and `home/.config/sbx`: sbx's own state and its credential binding.
+     - `home/.sbx`, `home/.local/share/sandboxes`, `home/.local/state/sandboxes` and `home/.config/sbx`: sbx's own state, its daemon socket and its credential binding.
    - "Ancestor" is what refuses `/home` or `~/.local`: mounting a parent exposes the child.
    - It is pure: no file system and no `HOME`. The caller passes `home`.
 3. **The lexical check**, in `sandbox_mount.rs`: `pub fn check_mount(mount: &SandboxMount, home: &Path) -> Result<PathBuf, String>`. It returns the host path with `~/` expanded against `home`. It refuses:
@@ -100,7 +100,7 @@ The mode, read-only or read-write, belongs to the kit's `host-mount@1`, not to t
 **The tests.** Use these names. Each one is listed with what it must assert.
 - `sandbox_mount.rs` inline tests, with a fake `home` such as `Path::new("/home/u")`, so they need no HOME guard:
   - `refused_mount_refuses_root_home_and_daemoneye`: `/`, `/home/u`, `/home/u/.daemoneye`, `/home/u/.daemoneye/etc/secrets` and `/home` are all refused.
-  - `refused_mount_refuses_sbx_state`: `/home/u/.sbx`, `/home/u/.local/share/sandboxes`, `/home/u/.config/sbx` and `/home/u/.local` are all refused.
+  - `refused_mount_refuses_sbx_state`: `/home/u/.sbx`, `/home/u/.local/share/sandboxes`, `/home/u/.local/state/sandboxes`, `/home/u/.config/sbx` and `/home/u/.local` are all refused.
   - `refused_mount_allows_an_unrelated_directory`: `/srv/reports` and `/home/u/projects/data` give `None`.
   - `check_mount_refuses_relative_dotdot_colon_and_root_path`: one case per refusal in behaviour 3. `~/data` expands to `/home/u/data`.
 - `src/config/sandbox.rs` tests: `profile_mount_problems_are_errors`.
@@ -120,7 +120,7 @@ The mode, read-only or read-write, belongs to the kit's `host-mount@1`, not to t
 
   **Do not shrink code to fit a cap.** Do not delete blank lines, rewrap comments or reformat existing code. If a file does go over, add one line to `tests/hygiene_allowlist.txt` in its format with the new count, log the reason in the Update Log, and move on. The PE accepts an allowlist line with a stated reason.
 - **Real `HOME`.** No test may write under the real `HOME`. The pure functions take `home` as a parameter for exactly this reason. Tests that need files use `tempfile::tempdir()`. If a test needs `HOME` moved, use `crate::test_home()`, which returns `(guard, dir)`; hold both. It is not re-entrant, so take it once per test.
-- **The fake runner must not depend on pinky's real sbx.** These tests never call the real `sbx` binary.
+- **No test may reach the real `sbx`.** Use only an injected runner: `fake()` in `sbx_lifecycle`, or the fake runner the `ensure_sandbox` tests use. Under a test's temp `HOME`, a real `sbx rm` or `sbx stop` starts an sbx daemon that never exits. The architect checks this at review with a logging `sbx` shim placed first on `PATH`.
 - **The `clippy --fix` hook** deletes imports only tests use, so put test-only imports inside the test module.
 - No new `#[allow]`, and no `unwrap`/`expect` outside tests. Do not use `sed -i`.
 - `create_args` doc says the workload is the last element. Insert with `argv.splice(argv.len() - 1..argv.len() - 1, mounts)` or equivalent, and say so in a one-line comment.
@@ -150,6 +150,7 @@ Today the first four print `missing: …` or `0`.
 
 - The unit tests above.
 - **At review (the architect)**, with the sbx daemon started for it and stopped after, as found:
+  - Run the lib suite with a logging `sbx` shim first on `PATH`: 0 calls. Afterwards, `pgrep -fc '^/usr/bin/sbx daemon start'` must print the same count as before the run.
   - Run the live contract (`DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live -- --ignored --nocapture`).
   - Measure `--mount` against a throwaway mixin kit that declares one `host-mount@1` with `mode: ro`. Record:
     - (a) a file in the mounted temp directory reads back in the sandbox;
