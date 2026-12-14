@@ -18,11 +18,17 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M49 phase 07a trial-engine
-([`phase-07a-trial-engine.md`](milestones/M49-sandbox-fitting/phase-07a-trial-engine.md)),
-drafted 2026-12-14, todo.
+**Active phase:** M49 phase 07b1 trial-prompt
+([`phase-07b1-trial-prompt.md`](milestones/M49-sandbox-fitting/phase-07b1-trial-prompt.md)),
+drafted 2026-12-14, todo. (07b was split: 07b1 the grants summary and the
+trial panel, 07b2 the `trial_sandbox` tool.)
 
-M49 history: Phase 06 fit-drafts
+M49 history: Phase 07a trial-engine
+([`phase-07a-trial-engine.md`](milestones/M49-sandbox-fitting/phase-07a-trial-engine.md)),
+done 2026-12-14 (bounced once on bug-07a-1..4: an `#[allow]` and an
+`unreachable!`, a stale allowlist count, an unpinned startup-log argv, a `Fit`
+arm in `ensure_sandbox`; architect takeover).
+Phase 06 fit-drafts
 ([`phase-06-fit-drafts.md`](milestones/M49-sandbox-fitting/phase-06-fit-drafts.md)),
 done 2026-12-14 (bounced once on bug-06-1 and bug-06-2: check order and one
 X1, the drafts root mode and a trailing-space target; architect takeover).
