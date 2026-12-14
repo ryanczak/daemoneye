@@ -1,7 +1,7 @@
 # Phase 03 — sandbox-not-started: a script job whose sandbox cannot be had is `not_started` (#29)
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-13
 **Depends on:** phase 02
 **Estimated diff:** about +120 / −15 lines (mostly tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-13 — drafted (todo).
+- 2026-12-13 — in-progress; hard_fail (NoProgressStall); architect takeover; done.
 
 ## Goal
 
@@ -123,3 +124,66 @@ You have up to 1200 turns, so use them efficiently.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-14 00:30 (started)
+
+Work on phase 03 has begun: status flipped to `in-progress`, README row updated.
+
+Task breakdown:
+
+1. Edit step 1 — write `scheduled_sandbox_unavailable_is_not_started` in `scheduled_tests.rs`, run it, expect a failure (test or compile), paste the result line.
+2. Make the runner injectable in `run_script_in_sandbox` (a `run_script_in_sandbox_with` seam, production still passing `real_runner`), add the shared refusal helper; the new test passes.
+3. Write `scheduled_sandbox_refusal_publishes_the_reason`, run the gates (`fmt`, `build`, `clippy`, `test`), then the acceptance-criteria checks (grep loop, `not_started: false` count, mutation check, preservation).
+4. Evidence into the Update Log; commit.
+
+### Update — 2026-12-13 (escalation)
+
+**Chosen lever:** session takeover
+**Rationale:** The run hard-failed on NoProgressStall after 606 calls (118 of them edits). The design on disk was right: the shared refusal helper, the injected `SbxRunner`, and both tests. Two things this doc did not foresee drove the stall. First, the new seam pushed `scheduled.rs` over the 800-line production cap, at 828; the executor then spent some 300 turns deleting blank lines between functions and rewrapping doc comments to squeeze under the cap. Second, the existing `run_scheduled_job_inner_propagates_watchdog_budget_refusal` reached the watchdog only through a refused sandbox, then counted as a failed run. That test pinned #29 itself and went red. The stalled-on work was the remaining work, so the architect took the phase over (WORKFLOW: prefer takeover when the executor loops with correct code on disk).
+
+### Update — 2026-12-13 (takeover)
+
+- **`scheduled.rs`.** Restored from HEAD, then only the substance was reapplied:
+  - `sandbox_refusal_outcome`, through which both refusals now return;
+  - the `run: SbxRunner` parameter on `run_script_in_sandbox` itself. That is the spec's "the parameter itself" option, chosen because a `_with` wrapper cost the lines the cap does not have. `run_script_job` builds `real_runner(which_sbx…)` exactly as the function did before;
+  - a `use` for `ShellRunOutcome`, which shortened its six existing full paths.
+
+  The executor's cosmetic churn was dropped. That includes its swap of `first_line` for `split_first_line(..).0` inside `script_job_bookkeeping`, which the spec froze. The file is now 794 production lines, so no allowlist entry is needed. `script_job_bookkeeping` and `not_started_notice` are unchanged.
+- **Tests.** The executor's two tests were kept unchanged: `scheduled_sandbox_unavailable_is_not_started` and `scheduled_sandbox_refusal_publishes_the_reason`. The test that pinned the bug is now `run_scheduled_job_inner_propagates_the_script_jobs_result`. It asserts that `run_scheduled_job_inner` hands back `run_script_job`'s tuple, which for a refused sandbox is `(None, true)`. Its old purpose, a watchdog budget refusal reaching the caller, is pinned on the bookkeeping by the new `script_job_watchdog_budget_refusal_is_returned`. That test uses a run that happened (exit 0, a runbook, the cap spent) and needs no host or sbx.
+- **Real-HOME leak.** An early draft of the executor's test ran at turns 41–44 with the real `HOME`. It wrote `~/.daemoneye/scripts/sbx-job.sh`, which the architect deleted, and upgraded an unmodified stale seeded `etc/prompts/sre.toml` plus its seed record. The seed rule leaves a modified copy alone, and the daemon would make the same upgrade at its next start, so nothing was lost. The final tests use `crate::test_home()`, and a `find -newer` marker taken before the architect's gate runs prints nothing.
+- **Note (not fixed, out of scope).** The rewritten inner test still goes through the real `which_sbx` runner, as its predecessor did. With the sbx daemon running, `ensure_sandbox` could get as far as a real create. A follow-up could inject the runner into `run_script_job` as well.
+
+### Update — 2026-12-13 (evidence)
+
+Edit step 1. The executor's first run of `scheduled_sandbox_unavailable_is_not_started` failed to compile, because the runner was not yet a parameter. Turn 37 of the session log.
+
+Criterion 3, the mutation (`sandbox_refusal_outcome` returns `not_started: false`), then the restore:
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4370 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4370 filtered out; finished in 1.36s
+```
+
+Criteria 1, 2 and 4 on the final tree:
+
+```
+$ for t in …; do grep -qE "fn $t\b" src/daemon/scheduled_tests.rs || echo "missing: $t"; done
+(nothing)
+$ grep -c 'not_started: false' src/daemon/scheduled.rs
+0
+$ git diff --stat HEAD -- Cargo.toml Cargo.lock
+(nothing)
+cargo fmt --all -- --check                                   → clean
+cargo build                                                  → Finished
+cargo clippy --all-targets --all-features -- -D warnings     → Finished
+cargo test (lib)  test result: ok. 4361 passed; 0 failed; 10 ignored
+cargo test (hygiene) test result: ok. 16 passed; 0 failed
+every other test binary: ok, 0 failed
+```
+
+`scheduled_spawn_failure_is_not_started` and `scheduled_not_started_publishes_a_warning_with_the_chain` pass unchanged; `cargo test --lib scheduled` gives 40 passed.
+
+The architect's Test plan items:
+- Production still passes `real_runner(which_sbx…)`; the call is now in `run_script_job`.
+- The bookkeeping is untouched.
+- The live throwaway-HOME check is folded into the milestone's live close.

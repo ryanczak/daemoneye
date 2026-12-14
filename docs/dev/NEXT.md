@@ -18,11 +18,14 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M49 phase 03 sandbox-not-started
-([`phase-03-sandbox-not-started.md`](milestones/M49-sandbox-fitting/phase-03-sandbox-not-started.md)),
-drafted 2026-12-13, todo (#29).
+**Active phase:** M49 phase 04 profile-mounts, to be drafted.
 
-M49 history: Phase 02 bg-shell-close
+M49 history: Phase 03 sandbox-not-started
+([`phase-03-sandbox-not-started.md`](milestones/M49-sandbox-fitting/phase-03-sandbox-not-started.md)),
+done 2026-12-13 (#29; architect takeover after a NoProgressStall: the new seam
+pushed `scheduled.rs` over the 800-line cap and an existing test pinned the
+bug, neither foreseen in the doc).
+Phase 02 bg-shell-close
 ([`phase-02-bg-shell-close.md`](milestones/M49-sandbox-fitting/phase-02-bg-shell-close.md)),
 done 2026-12-13 (approved first try after one resume: run 1 stalled with
 the registry half done).

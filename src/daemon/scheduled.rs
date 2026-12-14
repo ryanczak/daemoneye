@@ -1,4 +1,5 @@
 use crate::config::Config;
+use crate::daemon::executor::ghost_remote::ShellRunOutcome;
 use crate::daemon::ghost::spawn;
 use crate::daemon::run::{Briefing, RunId, RunKind, RunLogGuard, RunState};
 use crate::daemon::utils::*;
@@ -461,6 +462,9 @@ async fn run_script_job(
     let outcome = match &placement {
         ScriptPlacement::Host => run_script_on_host(reg, owner.clone(), host_path).await,
         ScriptPlacement::Sandbox(profile) => {
+            let sbx = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
+            let run = crate::shell::real_runner(sbx);
+            let profile = profile.as_deref();
             run_script_in_sandbox(
                 sandboxes,
                 reg,
@@ -468,7 +472,8 @@ async fn run_script_job(
                 host_path,
                 &script_name,
                 config,
-                profile.as_deref(),
+                profile,
+                run,
             )
             .await
         }
@@ -528,7 +533,7 @@ async fn script_job_bookkeeping(
     config: &Config,
     spend: &crate::daemon::spend::SpendLedger,
     cmd_id: usize,
-    outcome: crate::daemon::executor::ghost_remote::ShellRunOutcome,
+    outcome: ShellRunOutcome,
     sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
     placement: ScriptPlacement,
 ) -> (Option<String>, bool) {
@@ -656,7 +661,7 @@ async fn run_script_on_host_with<F, Fut>(
     owner: Owner,
     cmd: &str,
     spawn: F,
-) -> crate::daemon::executor::ghost_remote::ShellRunOutcome
+) -> ShellRunOutcome
 where
     F: FnOnce(crate::shell::ShellId) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<()>>,
@@ -676,11 +681,7 @@ where
 /// `run_background`'s local-ghost PTY branch passes) in the job's own shell.
 /// `spawn_detached_host` resolves `current_exe()`, so it cannot run under a
 /// test — the seam is what makes the host path testable at all.
-async fn run_script_on_host(
-    reg: &ShellRegistry,
-    owner: Owner,
-    cmd: &str,
-) -> crate::daemon::executor::ghost_remote::ShellRunOutcome {
+async fn run_script_on_host(reg: &ShellRegistry, owner: Owner, cmd: &str) -> ShellRunOutcome {
     run_script_on_host_with(reg, owner, cmd, |shell_id| {
         let (rows, cols) = crate::shell::spawn_size();
         crate::shell::spawn_detached_host(shell_id, &[], rows, cols)
@@ -688,12 +689,23 @@ async fn run_script_on_host(
     .await
 }
 
+/// A sandbox refusal (no sandbox, or the script not staged) as the outcome:
+/// nothing ran, so `not_started`, the reason its whole text. One builder.
+fn sandbox_refusal_outcome(reason: String) -> ShellRunOutcome {
+    ShellRunOutcome {
+        text: reason,
+        exit_code: 1,
+        not_started: true,
+    }
+}
+
 /// The sandboxed run: the ghost sandbox lifecycle, keyed by the job id, with
-/// the resolved script staged in and the reason carried on failure. The spawn
-/// step is the test seam, as [`run_script_on_host_with`]'s is. `profile`
+/// the resolved script staged in and the reason carried on failure. `run` is
+/// the `sbx` runner every sbx call goes through (the test seam). `profile`
 /// names the `[sandbox.profile.*]` the sandbox is created from; `None`
 /// means the daemon-wide default (the fail-closed `profile_for` fallback
 /// applies to an unknown name, as to an unset one).
+#[allow(clippy::too_many_arguments)]
 async fn run_script_in_sandbox(
     sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
     reg: &ShellRegistry,
@@ -702,9 +714,8 @@ async fn run_script_in_sandbox(
     script_name: &str,
     config: &Config,
     profile: Option<&str>,
-) -> crate::daemon::executor::ghost_remote::ShellRunOutcome {
-    let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
-    let run = crate::shell::real_runner(program);
+    run: crate::shell::SbxRunner,
+) -> ShellRunOutcome {
     let ensured = crate::daemon::executor::ghost_sandbox::ensure_sandbox(
         sandboxes,
         &run,
@@ -716,23 +727,13 @@ async fn run_script_in_sandbox(
     .await;
     let sandbox = match ensured {
         Ok(name) => name,
-        Err(reason) => {
-            return crate::daemon::executor::ghost_remote::ShellRunOutcome {
-                text: reason,
-                exit_code: 1,
-                not_started: false,
-            };
-        }
+        Err(reason) => return sandbox_refusal_outcome(reason),
     };
     if let Err(reason) =
         crate::daemon::executor::ghost_sandbox::stage_script(&run, &sandbox, script_name, host_path)
             .await
     {
-        return crate::daemon::executor::ghost_remote::ShellRunOutcome {
-            text: reason,
-            exit_code: 1,
-            not_started: false,
-        };
+        return sandbox_refusal_outcome(reason);
     }
     let cmd_to_run = crate::daemon::executor::sbx::staged_script_command(script_name, "");
     crate::daemon::executor::ghost_sandbox::run_ghost_in_sandbox(

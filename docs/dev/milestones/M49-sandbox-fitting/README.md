@@ -132,7 +132,7 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 |----|-------|--------|
 | 01 | sbx-056 — the v0.56 upgrade: fixtures, parsers, volume teardown; measure the unconfirmed items (credential injection, install allows under a deny) | done |
 | 02 | bg-shell-close — #27: close a host `wait: false` shell after its completion; the cap counts live shells only | done |
-| 03 | sandbox-not-started — #29 | todo |
+| 03 | sandbox-not-started — #29 | done |
 | 04 | profile-mounts — a profile's host mounts passed as `--mount` at create; the refused paths | todo |
 | 05 | runbook-profile — the `profile:` frontmatter key, its precedence over the agent's `sandbox`, the workspace check | todo |
 | 06 | fit-drafts — the per-target draft store (kit dir + profile fragment) outside the config; validate | todo |

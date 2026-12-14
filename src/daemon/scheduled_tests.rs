@@ -811,8 +811,14 @@ async fn fail_job_publishes_one_error_notice() {
     );
 }
 
+/// `run_scheduled_job_inner` hands back `run_script_job`'s result whole. A
+/// refused sandbox is `not_started` (#29), so no watchdog runs and there is
+/// no refusal to carry, though the job has a runbook and the daily cap is
+/// spent. Before M49 phase 03 this test reached the watchdog through that
+/// refusal, which was then a failed run; the watchdog's own budget refusal
+/// is pinned on the bookkeeping by `script_job_watchdog_budget_refusal_*`.
 #[tokio::test]
-async fn run_scheduled_job_inner_propagates_watchdog_budget_refusal() {
+async fn run_scheduled_job_inner_propagates_the_script_jobs_result() {
     let _home = crate::test_home_guard();
     let dir = tempfile::tempdir().expect("tempdir");
     unsafe { std::env::set_var("HOME", dir.path()) }
@@ -845,15 +851,75 @@ async fn run_scheduled_job_inner_propagates_watchdog_budget_refusal() {
         Arc::new(bus),
     );
     let _spend = crate::daemon::spend::TestSpendGuard::set(&state.spend, 3.0);
-    let (refusal, _not_started) =
+    let (refusal, not_started) =
         run_scheduled_job_inner(job, &state, (*state.config.current()).clone()).await;
+
+    assert!(
+        not_started,
+        "run_scheduled_job_inner must return run_script_job's not-started fact"
+    );
+    assert_eq!(
+        refusal, None,
+        "a run that never started reaches no watchdog"
+    );
+}
+
+/// A script that ran hands its watchdog's daily-cap refusal back from the
+/// bookkeeping, which `run_script_job` and `run_scheduled_job_inner` return
+/// whole: the scheduled run then ends `BudgetExceeded`.
+#[tokio::test]
+async fn script_job_watchdog_budget_refusal_is_returned() {
+    let _home = crate::test_home_guard();
+    let dir = tempfile::tempdir().expect("tempdir");
+    unsafe { std::env::set_var("HOME", dir.path()) }
+    crate::config::Config::ensure_dirs().ok();
+    crate::runbook::write_runbook(
+        "disk-check",
+        "# Runbook: disk-check\n## Alert Criteria\nVerify disk usage.\n",
+    )
+    .expect("write runbook");
+
+    let mut job = test_job(
+        "disk-check",
+        ActionOn::Script("check.sh".into()),
+        "job-budget-2",
+    );
+    job.runbook = Some("disk-check".to_string());
+    let store = test_store(&job);
+    let (bus, _journal) = recording_bus();
+    let reg = ShellRegistry::default();
+    let mut config = crate::config::Config::default();
+    config.budget.max_cost_per_day = 2.0;
+    let spend = crate::daemon::spend::SpendLedger::new();
+    let _spend = crate::daemon::spend::TestSpendGuard::set(&spend, 3.0);
+    let cmd_id = crate::daemon::stats::start_command("check.sh", "scheduled");
+    let outcome = crate::daemon::executor::ghost_remote::ShellRunOutcome {
+        text: "ok\n".to_string(),
+        exit_code: 0,
+        not_started: false,
+    };
+    let (refusal, not_started) = script_job_bookkeeping(
+        &job,
+        "check.sh",
+        &store,
+        &bus,
+        &reg,
+        &config,
+        &spend,
+        cmd_id,
+        outcome,
+        crate::daemon::executor::ghost_sandbox::test_sandboxes(),
+        ScriptPlacement::Host,
+    )
+    .await;
 
     let expected = crate::daemon::spend::refusal_message(3.0, 2.0);
     assert_eq!(
         refusal.as_deref(),
         Some(expected.as_str()),
-        "run_scheduled_job_inner must return run_script_job's watchdog budget refusal"
+        "the watchdog's budget refusal comes back from the bookkeeping"
     );
+    assert!(!not_started, "the script ran");
 }
 
 /// A spawn closure that fails like a missing binary: the ENOENT-like error
@@ -882,6 +948,106 @@ fn not_started_state_parts(
         crate::config::Config::default(),
     ));
     (store, bus, journal, config)
+}
+
+#[tokio::test]
+async fn scheduled_sandbox_unavailable_is_not_started() {
+    let (_home, _dir) = crate::test_home();
+    crate::scripts::write_script("sbx-job.sh", "#!/bin/sh\necho ok\n").expect("write script");
+
+    let job = test_job("sbx-job", ActionOn::Script("sbx-job.sh".into()), "job-ns-4");
+    let (store, bus, _journal, _config) = not_started_state_parts(&job);
+    let reg = ShellRegistry::default();
+
+    let mut config = crate::config::Config::default();
+    config.sandbox.enabled = true;
+    let run = failing_sbx_runner();
+    let outcome = run_script_in_sandbox(
+        crate::daemon::executor::ghost_sandbox::test_sandboxes(),
+        &reg,
+        &job,
+        "sbx-job.sh",
+        "sbx-job.sh",
+        &config,
+        None,
+        run,
+    )
+    .await;
+    assert!(
+        outcome.not_started,
+        "a sandbox refusal must be reported as not started: {outcome:?}"
+    );
+    assert_eq!(
+        outcome.exit_code, 1,
+        "a not-started run has no real exit code to report"
+    );
+    assert!(
+        outcome.text.starts_with("sandbox unavailable:"),
+        "the text is the refusal reason: {outcome:?}"
+    );
+
+    // The bookkeeping tail applies to that outcome.
+    let spend = crate::daemon::spend::SpendLedger::new();
+    let cmd_id = crate::daemon::stats::start_command("sbx-job.sh", "scheduled");
+    let (refusal, not_started) = script_job_bookkeeping(
+        &job,
+        "sbx-job.sh",
+        &store,
+        &bus,
+        &reg,
+        &config,
+        &spend,
+        cmd_id,
+        outcome,
+        crate::daemon::executor::ghost_sandbox::test_sandboxes(),
+        ScriptPlacement::Sandbox(None),
+    )
+    .await;
+    assert!(not_started, "the bookkeeping reports the not-started fact");
+    assert!(refusal.is_none(), "no watchdog ran");
+
+    let recorded = store.list().into_iter().find(|j| j.id == "job-ns-4");
+    let last_error = recorded.and_then(|j| j.last_error);
+    let last_error = last_error.expect("the job records its cause");
+    assert!(
+        last_error.starts_with("not started: sandbox unavailable:"),
+        "last_error opens with the not-started marker and the cause: {last_error:?}"
+    );
+
+    // The finished-event record the run would log carries not_started: the
+    // pure mapping `run_scheduled_job` feeds `log_event` with.
+    let finished = scheduled_finished_record(
+        "sbx-job",
+        &ActionOn::Script("sbx-job.sh".into()),
+        &RunState::HardFail(crate::daemon::run::Briefing {
+            blocker: Some(last_error.clone()),
+            goal: "scheduled job sbx-job".to_string(),
+            attempts: Vec::new(),
+            working_files: Vec::new(),
+            criteria: None,
+            budget_left: None,
+        }),
+        not_started,
+    )
+    .expect("a script job emits a finished record");
+    assert_eq!(
+        finished["outcome"], "not_started",
+        "scheduled_job_finished records outcome not_started: {finished}"
+    );
+}
+
+/// A runner whose every call fails like a missing `sbx`: `code: None` is the
+/// spawn-failure shape `preflight` classifies, so `ensure_sandbox` refuses.
+fn failing_sbx_runner() -> crate::shell::SbxRunner {
+    use futures_util::FutureExt;
+    std::sync::Arc::new(|_argv: Vec<String>| {
+        let run = crate::shell::VmRun {
+            code: None,
+            stdout: String::new(),
+            stderr: "spawn failed".to_string(),
+        };
+        async move { run }.boxed()
+    })
 }
 
 #[tokio::test]
@@ -1030,6 +1196,70 @@ async fn scheduled_not_started_publishes_a_warning_with_the_chain() {
             .body
             .contains("No such file or directory (os error 2)"),
         "the body carries the spawn error's own text: {}",
+        notice.body
+    );
+}
+
+#[tokio::test]
+async fn scheduled_sandbox_refusal_publishes_the_reason() {
+    let (_home, _dir) = crate::test_home();
+    crate::scripts::write_script("sbx-job.sh", "#!/bin/sh\necho ok\n").expect("write script");
+
+    let job = test_job(
+        "sbx-warn",
+        ActionOn::Script("sbx-job.sh".into()),
+        "job-ns-5",
+    );
+    let (store, bus, journal, _config) = not_started_state_parts(&job);
+    let reg = ShellRegistry::default();
+
+    let mut config = crate::config::Config::default();
+    config.sandbox.enabled = true;
+    let spend = crate::daemon::spend::SpendLedger::new();
+    let cmd_id = crate::daemon::stats::start_command("sbx-job.sh", "scheduled");
+    let outcome = crate::daemon::executor::ghost_remote::ShellRunOutcome {
+        text: "sandbox unavailable: the sbx daemon is not running \
+               (daemon status failed) — run `sbx daemon start --detach` and try again"
+            .to_string(),
+        exit_code: 1,
+        not_started: true,
+    };
+    let _ = script_job_bookkeeping(
+        &job,
+        "sbx-job.sh",
+        &store,
+        &bus,
+        &reg,
+        &config,
+        &spend,
+        cmd_id,
+        outcome,
+        crate::daemon::executor::ghost_sandbox::test_sandboxes(),
+        ScriptPlacement::Sandbox(None),
+    )
+    .await;
+
+    let notices = journal.lock().unwrap().clone();
+    assert_eq!(
+        notices.len(),
+        1,
+        "exactly one notice for a not-started run: {notices:?}"
+    );
+    let notice = &notices[0];
+    assert_eq!(
+        notice.severity,
+        crate::bus::Severity::Warning,
+        "a not-started run warns, it does not error"
+    );
+    let kind = notice
+        .labels
+        .iter()
+        .find(|(k, _)| k.as_str() == "kind")
+        .map(|(_, v)| v.as_str());
+    assert_eq!(kind, Some("not_started"), "the kind is not_started");
+    assert!(
+        notice.body.contains("sandbox unavailable:"),
+        "the notice body carries the sandbox refusal reason: {}",
         notice.body
     );
 }
