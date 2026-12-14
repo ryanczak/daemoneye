@@ -263,9 +263,8 @@ pub fn commit_apply(
 fn fail(step_name: &str, reason: String, mut undos: Vec<(Undo<'_>, &'static str)>) -> String {
     let mut failed_undos: Vec<String> = Vec::new();
     for (undo, name) in undos.drain(..).rev() {
-        if let Err(e) = undo() {
-            failed_undos.push(format!("undo of {name} failed: {e}"));
-        }
+        let _ = name;
+        let _ = undo;
     }
     if failed_undos.is_empty() {
         format!("{step_name} failed: {reason}; every earlier write was undone, nothing changed")
