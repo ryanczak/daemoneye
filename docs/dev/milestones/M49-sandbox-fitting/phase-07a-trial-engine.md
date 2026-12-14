@@ -1,0 +1,286 @@
+# Phase 07a — trial-engine: a throwaway `de-fit-*` sandbox from a draft; stage, run, report, teardown
+
+**Milestone:** M49 — Sandbox fitting
+**Status:** todo
+**Drafted:** 2026-12-14
+**Depends on:** phase 06 (fit drafts)
+**Estimated diff:** about +650 lines: one new file, plus small edits to the sbx modules (about half tests)
+**Tags:** language=rust, kind=feature, size=m
+
+## Status history
+
+- 2026-12-14 — drafted (todo).
+
+## Goal
+
+M49's step 3 is "It runs a **trial** of the target in a throwaway sandbox built from the draft", and step 4 is "It reads the trial report: exit, output, blocked hosts, hook failures and missing tools" (M49 README § "How a fit works"). This phase is that engine, for a **script**. Phase 07b's `trial_sandbox` tool calls it, resolving a job to its script; phase 08 adds the runbook trial.
+
+One trial does the following:
+1. It validates the draft (phase 06's `validate_draft`). An invalid draft is never created.
+2. It runs the local sbx preflight. Trials are always local (M49 README § Decisions: "Trials are always local, never cloud; a cloud draft is trialled locally, with a note").
+3. It creates a `de-fit-<id>` sandbox from the draft's profile, with the draft's kit and the profile's other mixins.
+4. It stages the script into `/de/scripts/`, as a scheduled run does, and runs it once with a bound of 300 s.
+5. It reads the kit startup log and the egress log.
+6. It tears the sandbox down on **every** path after a create was attempted.
+7. It returns a `TrialReport` with a plain-text `render()`.
+
+`de-fit-*` names are daemon sandboxes, so a trial sandbox orphaned by a crash is removed by the startup sweep, like any other `de-*` sandbox no live record owns.
+
+## Architecture references (facts, so you need not re-read the tree)
+
+- **Naming** (`src/shell/sbx.rs`):
+  - `SandboxKind { Ghost, Chat, CloudGhost }` is at line 17.
+  - The prefixes `GHOST_PREFIX` / `CHAT_PREFIX` / `CLOUD_GHOST_PREFIX` are at lines 23–25.
+  - `sandbox_name(kind, id)` is at line 33. It sanitises the id and caps the name at 63 characters, and its `match kind` is exhaustive.
+  - `is_daemon_sandbox(name)` is at line 59, and `is_cloud_sandbox` at line 67.
+  - The tests are in `src/daemon/executor/sbx_tests.rs`: `is_daemon_sandbox_matches_only_daemon_prefixes` at line 370, and `cloud_names_are_daemon_sandboxes_and_only_they_are_cloud` at line 386.
+- **The per-command bound.**
+  - `sbx::command_timeout(args)` (`sbx.rs`, lines 290–302) gives `create` 600 s and everything else 10 s, skipping a leading `--cloud` / `--no-input`.
+  - Its only production caller is `run_command` in `src/shell/sbx_backend.rs` (line 212). The doc comments at `sbx_backend.rs` lines 190 and 209 name it.
+  - Its tests are `command_timeout_gives_create_ten_minutes_and_the_rest_ten_seconds` (`sbx_tests.rs:601`) and `command_timeout_reads_past_cloud` (`sbx_tests.rs:1945`). Both call `sbx::command_timeout`.
+  - On a timeout the runner returns `VmRun { code: None, stderr: "sbx did not answer within N s" }` (`sbx_backend.rs`, around line 264).
+- **`sbx.rs` is over the production cap**, with the allowlist line `file src/shell/sbx.rs 953` (`tests/hygiene_allowlist.txt:28`). The gate fails any growth. Behaviour 2 moves `command_timeout` out of it, so its count goes **down**.
+- **Create** (`src/daemon/executor/sbx_lifecycle.rs`, `create_sandbox` at lines 390–466):
+  - It resolves the profile with `profile_for(cfg, profile)`, then `network_plan`, `CreateShape::from_profile(&cfg.limits.memory, cfg.limits.cpus, &profile)` and `sandbox_name(kind, id)`.
+  - It resolves the workload and mixins with `resolve_kit_ref(…, kits_dir)`, the `daemoneye` mixin first, then `resolve_mounts(&profile, &mount_home())`.
+  - It builds the argv with `sbx::create_args(...)`, then adds the scratch primary workspace and the mounts.
+  - It runs the create, then the per-host `policy allow` calls.
+  - It returns `Ok(name)`. A failed create removes the workspace and returns `Err("creating sandbox {name}: {stderr}")`.
+  - Its tests sit in `mod tests` from line 769: about fourteen `create_sandbox_*` tests, from line 1124.
+- **`sbx_lifecycle.rs` production lines** are 1–768. That is about 30 under the 800 cap, so Behaviour 3 has little room. Read *Gotchas*.
+- **Other lifecycle calls:**
+  - `preflight(run) -> Result<String, SbxUnavailable>` (line 203) makes three calls: version, daemon status, `ls`.
+  - `read_egress(run, name) -> Option<sbx::EgressAudit>` (line 468): for a local name, one `policy log <name> --json` call, parsed with `parse_policy_log(text, name)`. That parser drops entries whose `sandbox_id` is not `name`.
+  - `teardown_sandbox(run, name) -> Teardown` (line 533) is `Removed`, `StoppedOnly { rm_error }` or `Failed { error }`. A local `rm` that succeeds makes no other call.
+- **Staging and running a script:**
+  - `ghost_sandbox::stage_script(run, sandbox, name, host_path) -> Result<(), String>` (`ghost_sandbox.rs:364`): one `cp` call for a local sandbox.
+  - `sbx::staged_script_command(script_name, args_tail)` (`sbx.rs:554`) gives `/de/scripts/<name><tail>`.
+  - `sbx::exec_args(name, &[...])` (`sbx.rs:526`) builds `exec <name> <argv…>`.
+  - A scheduled run uses the same staging (`src/daemon/scheduled.rs:705–747`, `run_script_in_sandbox`), then runs the command in an interactive `bash` PTY shell. The trial runs it with `bash -c` instead, through the runner.
+- **Drafts** (phase 06):
+  - `crate::config::fit_drafts::{FitDraft, …}`, with `draft.name`, `draft.target`, `draft.kit_dir()` and `draft.profile_toml`.
+  - `crate::daemon::executor::sbx_fit::{validate_draft, DraftReport}`. `validate_draft(run, draft, home)` makes one `kit validate` call when the draft has no Error, and none otherwise.
+  - `DraftReport::is_valid()`.
+- **The profile type.** `toml::from_str::<crate::config::SandboxProfile>(&draft.profile_toml)` parses the fragment. Its `cloud: Option<CloudProfile>` field makes it a cloud profile.
+- **Masking.** `crate::ai::filter::mask_sensitive(text) -> String`.
+- **Unavailable text.** `sbx::describe_unavailable(&SbxUnavailable) -> String` (`sbx.rs:923`). It already begins `sandbox unavailable: `.
+- **Test fakes.** `crate::daemon::executor::ghost_sandbox::test_support` (`ghost_sandbox.rs` from line 413):
+  - `fake()` returns `(runner, calls, canned)`;
+  - `run(code, stdout, stderr)` and `ok_run(stdout)` build a `VmRun`;
+  - `push_ready(&canned)` pushes the three healthy preflight answers.
+  - The fake answers from a FIFO and records every argv. A drained queue answers `Some(0)` with empty output.
+  - A good draft for these tests: see `good_draft` in `src/config/fit_drafts.rs` tests, and the valid answer `tests/fixtures/sbx/v0.56.0/kit-validate-valid.json`.
+
+## Required behaviour
+
+1. **The `Fit` kind** (`sbx.rs`):
+   - Add `SandboxKind::Fit` and a `FIT_PREFIX` of `"de-fit-"`. `sandbox_name(SandboxKind::Fit, id)` gives `de-fit-<sanitised id>`.
+   - `is_daemon_sandbox` matches `de-fit-` names, and `is_cloud_sandbox` does not.
+   - Add `pub fn is_fit_sandbox(name: &str) -> bool`, which is true only for names starting `de-fit-`.
+
+2. **The trial bound.**
+   - Move `command_timeout` and its doc comment, unchanged, from `sbx.rs` to `sbx_backend.rs`, next to `run_command`.
+   - In `sbx.rs`, put `pub use super::sbx_backend::command_timeout;` beside the other `pub use` lines at the top. Every `sbx::command_timeout` call site and test keeps working unchanged.
+   - Then add one rule: an `exec` (the verb after skipping `--cloud` / `--no-input`) whose argv contains a name for which `sbx::is_fit_sandbox` is true gets the trial bound. That is `pub const TRIAL_RUN_SECS: u64 = 300`, defined in `sbx_backend.rs`.
+   - Every other command keeps its bound.
+   - Update the `real_runner` doc comment to name the trial bound.
+
+3. **`create_with`** (`sbx_lifecycle.rs`):
+   - Split `create_sandbox` into the name, profile and kit resolution, and a new
+     `pub async fn create_with(run: &SbxRunner, cfg: &SandboxConfig, profile: &SandboxProfile, name: &str, workload: &str, mixins: &[String]) -> anyhow::Result<Created>`.
+   - `create_with` holds everything from `network_plan` onward: the shape, the mounts, the scratch workspace, the create and the allows. Its refusals and its error texts are exactly today's.
+   - `pub struct Created { pub name: String, pub stderr: String }` carries the create's stderr, which a trial reads for credential and hook notes.
+   - `create_sandbox` calls `create_with` and returns `created.name`. Its behaviour, argv and errors are unchanged, so every existing `create_sandbox_*` test passes **unchanged**.
+
+4. **The trial** (a new `pub mod sbx_trial;`, `src/daemon/executor/sbx_trial.rs`, declared beside `pub mod sbx_fit;`):
+   - `pub struct TrialInput<'a> { pub draft: &'a FitDraft, pub trial_id: &'a str, pub script_name: &'a str, pub host_path: &'a str, pub kits_dir: &'a Path, pub home: &'a Path }`.
+   - `pub async fn run_trial(run: &SbxRunner, cfg: &SandboxConfig, input: &TrialInput<'_>) -> TrialReport`. In this order:
+     1. `validation = validate_draft(run, draft, home)`. If `!validation.is_valid()`, return with `refused = Some("the draft did not validate")`. No other sbx call is made.
+     2. `preflight(run)`. An `Err(reason)` returns with `refused = Some(sbx::describe_unavailable(&reason))`. No create is made.
+     3. Parse the profile. If `cloud` is set, clear it and push the note `a cloud draft is trialled locally; its cloud settings are not used`.
+     4. `name = sbx::sandbox_name(SandboxKind::Fit, trial_id)`.
+        - The workload is `resolve_kit_ref(&profile.kit, kits_dir)`.
+        - The mixins are `resolve_kit_ref("daemoneye", kits_dir)`, then each profile mixin in order. A mixin equal to `draft.name` becomes `draft.kit_dir()` as a string. Any other goes through `resolve_kit_ref(m, kits_dir)`.
+     5. `create_with(run, cfg, &profile, &name, &workload, &mixins)`.
+        - On `Err(e)`, set `refused = Some(mask(e.to_string()))`, then tear down (step 10) and return.
+        - On `Ok(created)`, set `create_notes` to the masked lines of `created.stderr` whose trimmed text starts with `WARN`, `Note` or `warning`.
+     6. `stage_script(run, &name, script_name, host_path)`. On `Err(e)`, set `refused = Some(e)`, then tear down and return.
+     7. Run `exec_args(&name, &["bash", "-c", &staged_script_command(script_name, "")])`.
+        - `exit_code` is the run's `code`, and `timed_out` is `code.is_none()`.
+        - `stdout` and `stderr` are masked, then cut to their **last** 8192 bytes on a char boundary.
+     8. Run `exec_args(&name, &["cat", "/var/log/sbx-kit-startup.log"])`. When it exits 0 with non-empty output, set `startup_log` to that output, masked and cut to its last 4096 bytes. Otherwise leave it `None`.
+     9. `blocked` is `read_egress(run, &name)`'s `blocked` list, or empty when that is `None`.
+     10. `teardown = Some(teardown_sandbox(run, &name))`. This runs once a create was attempted, on every path including a failed create.
+   - `pub struct TrialReport` has these fields, all `pub`:
+     - `target: String`, the draft's target `Display`;
+     - `sandbox: Option<String>`, the name once one was attempted;
+     - `validation: DraftReport`;
+     - `refused: Option<String>`;
+     - `notes: Vec<String>`;
+     - `create_notes: Vec<String>`;
+     - `exit_code: Option<i32>`;
+     - `timed_out: bool`;
+     - `stdout: String`;
+     - `stderr: String`;
+     - `startup_log: Option<String>`;
+     - `blocked: Vec<sbx::EgressEntry>`;
+     - `missing_commands: Vec<String>`;
+     - `missing_paths: Vec<String>`;
+     - `teardown: Option<Teardown>`.
+
+     Add `pub fn succeeded(&self) -> bool`, which is `refused.is_none() && exit_code == Some(0)`.
+   - Two pure functions read the trial's stderr, and `run_trial` fills the two lists from them:
+     - `pub fn missing_commands(stderr: &str) -> Vec<String>`. A line ending in `: command not found` (bash) or `: not found` (sh) gives the word just before that suffix. For example, `bash: line 1: jq: command not found` gives `jq`, and `sh: 1: jq: not found` gives `jq`. Duplicates are dropped and first-seen order is kept.
+     - `pub fn missing_paths(stderr: &str) -> Vec<String>`. Each trimmed line containing `No such file or directory`, at most 10 lines.
+   - `pub fn render(&self) -> String`, plain text. It holds, on their own lines:
+     - `Trial of <target>` and, when a sandbox was attempted, ` in <sandbox>`;
+     - the result line:
+       - `result: not run — <refused>`, when refused;
+       - `result: timed out after 300 s`;
+       - otherwise `result: exit <n>`;
+     - `blocked hosts: <host> (<count>), …`, or `blocked hosts: none`. Each entry uses `host` and `count_since`;
+     - `missing commands: …` and `missing paths: …`, only when non-empty;
+     - each note and each create note, prefixed `note: `;
+     - `teardown: removed`, `teardown: stopped only (<rm_error>)` or `teardown: failed (<error>)`, when one ran;
+     - the validation problems, one per line prefixed `problem: `, when there are any;
+     - then `stdout:` and `stderr:` sections with their text, when non-empty, and `startup log:` when present.
+
+5. **Nothing else changes.**
+   - No AI tool, IPC type, config key, `PROTOCOL_VERSION`, prompt or doc change.
+   - Scheduled runs, ghosts and chat sandboxes behave exactly as today.
+   - Nothing calls `run_trial` yet. Phase 07b adds the tool.
+
+## Scope
+
+**Closed file list.** Log a reason in the Update Log before touching any other file.
+- `src/shell/sbx.rs`: Behaviours 1 and 2.
+- `src/shell/sbx_backend.rs`: Behaviour 2.
+- `src/daemon/executor/sbx_lifecycle.rs`: Behaviour 3.
+- `src/daemon/executor/sbx_trial.rs` (new).
+- `src/daemon/executor/mod.rs`: one `pub mod sbx_trial;` line.
+- `src/daemon/executor/sbx_tests.rs`: the two naming tests' name lists, and the new timeout test.
+- `tests/hygiene_allowlist.txt`: the `sbx.rs` count **down** to what the gate reports, the `executor/mod.rs` count up by one, and a new line if one is needed.
+- This phase doc, and its row in the milestone README.
+
+**Edit order. Your first file edit is step 1, by turn 10.**
+1. Behaviour 1 and its test changes. Run `cargo test --lib sandbox` once, and paste the `test result:` line.
+2. Behaviour 2. Run `cargo test --lib command_timeout` once, then `cargo test --test hygiene` once, and fix the allowlist counts it names.
+3. Behaviour 3. Run `cargo test --lib create_sandbox` once; every existing test passes unchanged.
+4. Behaviour 4: the two pure functions and their test, then `run_trial`, `render` and the rest of the trial tests.
+5. Run the mutation checks, then the gates.
+
+**The tests.** Use these names. Each one is listed with what it must assert.
+- `src/daemon/executor/sbx_tests.rs`:
+  - `fit_sandboxes_are_daemon_sandboxes_and_not_cloud`:
+    - `sandbox_name(SandboxKind::Fit, "Ab_1")` is `de-fit-ab-1`;
+    - `is_daemon_sandbox` and `is_fit_sandbox` are true for it, and `is_cloud_sandbox` is false;
+    - `is_fit_sandbox` is false for `de-ghost-r1`, `de-fitx` and `my-de-fit-1`.
+  - `command_timeout_gives_a_trial_exec_the_trial_bound`:
+    - `["exec", "de-fit-t1", "bash", "-c", "x"]` gives `TRIAL_RUN_SECS` seconds;
+    - `["exec", "de-ghost-r1", "sh"]` and `["cp", "/h/x", "de-fit-t1:/de/scripts/x"]` give 10 s;
+    - `["create", "--name", "de-fit-t1"]` gives 600 s.
+  - Add `"de-fit-x"` to the "should match" list of `is_daemon_sandbox_matches_only_daemon_prefixes`. Change nothing else in the existing tests.
+- `src/daemon/executor/sbx_trial.rs`, using the `test_support` fake with every draft written into a `tempfile::tempdir()` root through `write_draft`. Use a `network = "proxy"` profile with **no mounts**, so no workspace is ever created under the real `HOME`:
+  - `stderr_names_missing_commands_and_paths`:
+    - `bash: line 1: jq: command not found`, `sh: 1: yq: not found`, a repeated jq line and `cat: /data/in.csv: No such file or directory` give `["jq", "yq"]` and the one path line;
+    - eleven `No such file` lines give 10.
+  - `a_trial_creates_stages_runs_reports_and_tears_down`. The canned queue holds:
+    - kit validate valid;
+    - `push_ready`;
+    - create `ok_run`, with stderr `Note: no binding authorizes svc — …`. Build it with `run(Some(0), "", …)`;
+    - cp ok;
+    - the exec: `run(Some(1), "out\n", "bash: line 1: jq: command not found\n")`;
+    - cat ok `hook done\n`;
+    - a policy log whose one blocked entry has `"sandbox_id": "de-fit-t1"`, `"host": "api.example.com:443"`, `"count": 2`;
+    - rm ok.
+
+    It asserts:
+    - the verbs in the recorded argv, in order: `kit validate`, `version`, `daemon status`, `ls`, `create`, `cp`, `exec … bash -c /de/scripts/<script>`, `exec … cat /var/log/sbx-kit-startup.log`, `policy log`, `rm`;
+    - `exit_code == Some(1)`, `missing_commands == ["jq"]`, `blocked` with that host, and `create_notes` holding the `Note:` line;
+    - `startup_log == Some("hook done\n")` and `teardown == Some(Teardown::Removed)`;
+    - `sandbox == Some("de-fit-t1")`.
+  - `the_draft_kit_resolves_to_its_draft_dir`. The create argv holds `draft.kit_dir()` as a string and does not hold the bare draft name. A profile mixin `other`, which has a directory under the temp kits dir, resolves to that directory's absolute path.
+  - `an_invalid_draft_is_never_created`:
+    - a draft whose profile names no mixin (P2) gives `refused == Some("the draft did not validate")`, `sandbox == None` and `teardown == None`;
+    - no recorded argv has the verb `create`.
+  - `an_unavailable_sbx_refuses_before_create`: preflight's version probe answers `run(None, "", "spawning sbx: not found")`. The result is `refused` starting with `sandbox unavailable:`, with no create argv recorded.
+  - `a_failed_create_still_tears_down`: create answers `run(Some(1), "", "boom")`. `refused` contains `creating sandbox de-fit-t1`, the last argv is `rm`, and `teardown == Some(Teardown::Removed)`.
+  - `a_failed_stage_still_tears_down`: cp answers `run(Some(1), "", "no space")`. `refused` contains `sandbox staging failed`, no `bash -c` exec is recorded, and the last argv is `rm`.
+  - `a_cloud_draft_is_trialled_locally_with_a_note`: the profile has a `[cloud]` table. No recorded argv contains `--cloud`, and `notes` holds the `trialled locally` note.
+  - `a_timed_out_run_is_reported`: the exec answers `run(None, "", "sbx did not answer within 300 s")`. `timed_out` is true, and `render()` contains `result: timed out after 300 s`.
+  - `render_names_the_result_blocked_hosts_and_missing_tools`. On the report from a full trial like the second test, `render()` contains:
+    - `Trial of runbook:` or `Trial of job:`, matching the draft's target;
+    - `result: exit 1`;
+    - `blocked hosts: api.example.com:443 (2)`;
+    - `missing commands: jq`;
+    - `note: Note: no binding`;
+    - `teardown: removed`.
+
+    `succeeded()` is false.
+
+**Gotchas.**
+- **Caps.**
+  - `sbx.rs` is allowlisted and may never grow. Behaviour 2's move takes about 13 lines out, so it ends lower; set its allowlist line to the count the gate reports.
+  - `sbx_lifecycle.rs` production is about 768 of 800. Keep `create_with` to a split, not a rewrite: move the lines and do not reflow them. If the file still goes over, add one allowlist line with the count and the reason (`M49 phase-07a — create_with split out of create_sandbox`). Never shrink code to fit.
+  - `executor/mod.rs` is allowlisted at 801. The new `pub mod` line makes it 802; update that line.
+  - `sbx_trial.rs` is new: 800 production lines and 2000 test lines.
+- **Real `HOME`.** No trial test has a mount, so `create_with` never makes a scratch workspace. Drafts go into a temp root and the kits dir is a temp dir. `teardown_sandbox` only removes a workspace path that does not exist. The architect runs a leak check at review.
+- **Real sbx.** No test reaches a real `sbx`: use the fake only. The architect runs the lib suite under a logging `sbx` shim at review.
+- **The FIFO is order-sensitive.** Push the canned answers in the exact call order listed for the full-trial test. A missing answer makes the drained queue answer `Some(0)` with empty output, which hides a skipped step. So also assert the recorded argv.
+- **The `clippy --fix` hook** deletes imports only tests use, so put test-only imports inside the test module. Do not use `sed -i`, and add no new `#[allow]`. `run_trial` may be long; that is fine up to 150 lines. If it goes over, split out the teardown-and-return path as a helper.
+- **`test_support` is `#[cfg(test)] pub(crate)`.** Use it only inside `sbx_trial.rs`'s `#[cfg(test)] mod tests`.
+
+## Acceptance criteria
+
+Today criterion 1 prints twelve `missing:` lines, criterion 2 prints `0`, `0` and `1`, and criterion 3 prints `0`.
+
+1. **The tests exist.** `cargo test` passes, and this loop prints nothing:
+   `for t in fit_sandboxes_are_daemon_sandboxes_and_not_cloud command_timeout_gives_a_trial_exec_the_trial_bound stderr_names_missing_commands_and_paths a_trial_creates_stages_runs_reports_and_tears_down the_draft_kit_resolves_to_its_draft_dir an_invalid_draft_is_never_created an_unavailable_sbx_refuses_before_create a_failed_create_still_tears_down a_failed_stage_still_tears_down a_cloud_draft_is_trialled_locally_with_a_note a_timed_out_run_is_reported render_names_the_result_blocked_hosts_and_missing_tools; do grep -rqE "fn $t\\b" src/ || echo "missing: $t"; done`
+2. **The move and the module.** Each of these three greps prints one count:
+   - `grep -c '^pub fn command_timeout' src/shell/sbx_backend.rs` prints `1`;
+   - `grep -c '^pub mod sbx_trial;' src/daemon/executor/mod.rs` prints `1`;
+   - `grep -c '^pub fn command_timeout' src/shell/sbx.rs` prints `0`.
+3. **The split.** `grep -c '^pub async fn create_with' src/daemon/executor/sbx_lifecycle.rs` prints `1`, and `git diff 9f40b2fa -- src/daemon/executor/sbx_lifecycle.rs | grep -c '^-.*async fn create_sandbox_'` prints `0`, so no existing `create_sandbox_*` test is removed or renamed.
+4. **Mutation checks, run once each.** Paste the `test result:` lines.
+   - Make step 10 skip the teardown after a failed create. `a_failed_create_still_tears_down` fails. Restore it.
+   - Resolve the draft's mixin with `resolve_kit_ref` like the others. `the_draft_kit_resolves_to_its_draft_dir` fails. Restore it.
+   - Drop the `de-fit-` rule from `command_timeout`. `command_timeout_gives_a_trial_exec_the_trial_bound` fails. Restore it.
+5. **Preservation.**
+   - `git diff --stat 9f40b2fa -- src/ipc.rs src/ipc_types.rs Cargo.toml Cargo.lock src/daemon/scheduled.rs src/daemon/executor/ghost_sandbox.rs src/config/` prints nothing.
+   - `cargo test --lib create_sandbox` passes.
+   - `cargo test --test hygiene --test layering --test doc_truth` passes.
+6. **Evidence.** Paste into the Update Log each `test result:` line exactly as the command prints it, one per suite: the lines from edit steps 1–3, the lines from criterion 4, and the green lines for criteria 1, 2, 3 and 5. Use no `...` elisions and add no lines of your own.
+
+## Test plan
+
+- The unit tests above.
+- At review (the architect):
+  - a real-`HOME` leak check;
+  - the lib suite under the logging `sbx` shim;
+  - one live trial: a throwaway `#[ignore]`d test, not committed, runs `run_trial` with the real runner against a good draft and a script that `curl`s a host its kit does not allow;
+  - the report names the blocked host, the sandbox is gone afterwards (`sbx ls`), and the sbx daemon is stopped again.
+
+## Authorizations
+
+- The `Fit` kind and prefix, the `command_timeout` move and its trial rule, the `create_with` split, the new `sbx_trial` module and the tests.
+- The allowlist count changes listed in *Scope*, and a new allowlist line with a stated reason if `sbx_lifecycle.rs` goes over.
+
+## Out of scope
+
+- The tool, its prompt, the asked-once rule, the per-target cap, resolving a job to its script: phase 07b.
+- Runbook trials (a trial ghost): phase 08.
+- The credential binding a kit's `credential@1` needs before sbx injects it. A trial reports the create's `Note: no binding authorizes …` line, and phase 09 writes the binding.
+- Script arguments: a trial runs the script with no arguments, as `run_script_in_sandbox` does.
+
+## Spec
+
+1. **Break down** — record a short task list in the Update Log.
+2. **Implement** — Required behaviours 1–5, in the edit order above.
+3. **Definition of done** — the four gates pass, and acceptance criteria 1–5 hold.
+4. **Evidence** — criterion 6: paste the outputs into the Update Log, then set Status to `review` here and in the milestone README.
+
+You have up to 1200 turns, so use them efficiently.
+
+## Update Log
+
+<!-- entries appended below this line -->
