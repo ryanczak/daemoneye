@@ -226,8 +226,9 @@ pub async fn run_trial(
         Err(report) => return report,
         Ok(report) => report,
     };
-    stage_and_exec(run, input, &prepared.name, &mut report).await;
-    finish(run, &prepared.name, &mut report).await;
+    if stage_and_exec(run, input, &prepared.name, &mut report).await {
+        finish(run, &prepared.name, &mut report).await;
+    }
     report
 }
 
@@ -359,16 +360,18 @@ async fn create(
 }
 
 /// The script step of a script trial: stage the script once and run it.
+/// `false` when the stage failed: the report is refused and the sandbox
+/// already torn down, so the caller must not run the finish step.
 async fn stage_and_exec(
     run: &SbxRunner,
     input: &TrialInput<'_>,
     name: &str,
     report: &mut TrialReport,
-) {
+) -> bool {
     if let Err(e) = stage_script(run, name, input.script_name, input.host_path).await {
         report.refused = Some(e);
         report.teardown = Some(teardown_sandbox(run, name).await);
-        return;
+        return false;
     }
 
     let script_cmd = sbx::staged_script_command(input.script_name, "");
@@ -379,6 +382,7 @@ async fn stage_and_exec(
     report.stderr = tail(&mask(&executed.stderr), 8192);
     report.missing_commands = missing_commands(&report.stderr);
     report.missing_paths = missing_paths(&report.stderr);
+    true
 }
 
 /// The finish step (steps 5–7 of the trial's run): read the kit startup
@@ -1009,6 +1013,11 @@ capabilities:
                 .as_deref()
                 .is_some_and(|r| r.contains("sandbox staging failed")),
             "{report:?}"
+        );
+        assert_eq!(
+            verbs(&calls),
+            ["kit", "version", "daemon", "ls", "create", "cp", "rm"],
+            "nothing runs after the failed stage's teardown"
         );
         let calls = calls.lock().expect("calls");
         assert!(
