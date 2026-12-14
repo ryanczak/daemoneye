@@ -138,7 +138,7 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 | 02 | bg-shell-close — #27: close a host `wait: false` shell after its completion; the cap counts live shells only | done |
 | 03 | sandbox-not-started — #29 | done |
 | 04 | profile-mounts — a profile's host mounts passed as sbx workspaces (`HOST:PATH[:ro]`) after a scratch primary; the refused paths | done |
-| 05 | runbook-profile — the `profile:` frontmatter key, its precedence over the agent's `sandbox`, the workspace check | todo |
+| 05 | runbook-profile — the `profile:` frontmatter key, its precedence over the agent's `sandbox`, the workspace check | in-progress |
 | 06 | fit-drafts — the per-target draft store (kit dir + profile fragment) outside the config; validate | todo |
 | 07a | trial-engine — a throwaway `de-fit-*` sandbox from a draft; stage, run, report, teardown | todo |
 | 07b | trial-tool — `trial_sandbox` (asked once per target; ghosts refused) and its report | todo |

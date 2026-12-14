@@ -178,3 +178,68 @@ Work begun: parsing `profile:` frontmatter, its precedence over the agent's `san
 3. `ghost_profile` refusal text naming both sources + its test string.
 4. Workspace check: runbook `profile:` error, `runbook_profiles` passed to `unused_profile_diagnostics`, two tests.
 5. Mutation checks, gates, evidence.
+
+### Update — 2026-12-14 07:20 (end-to-end verification)
+
+**Edit step 1** (`cargo test --lib runbook_parses_profile`):
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4389 filtered out; finished in 0.00s
+```
+
+**Criterion 1 — the tests exist** (the loop printed nothing, so no `missing:` lines):
+```
+for t in runbook_parses_profile runbook_profile_wins_over_agent_sandbox merged_runbook_keeps_its_profile_over_the_agent runbook_profile_naming_no_profile_is_an_error a_profile_named_only_by_a_runbook_is_not_unused; do grep -rqE "fn $t\\b" src/ || echo "missing: $t"; done
+(loop done — no output)
+cargo test: passed: 4562 failed: 0 across all suites
+```
+
+**Criterion 2 — parsed:**
+```
+$ grep -c 'parse_string_field(frontmatter, "profile")' src/runbook.rs
+1
+```
+
+**Criterion 3 — the new refusal text:**
+```
+$ grep -c "is not configured (named by the runbook's profile:" src/daemon/executor/ghost_sandbox.rs
+1
+$ grep -c 'a runbook cannot set it' src/agents/mod.rs src/ipc_types.rs
+src/agents/mod.rs:0
+src/ipc_types.rs:0
+```
+
+**Criterion 4 — mutation checks, run once each:**
+```
+Mutation 1 — unconditional `ghost_config.sandbox_profile = agent.sandbox.clone();` restored:
+test agents::tests::runbook_profile_wins_over_agent_sandbox ... FAILED
+test agents::tests::merged_runbook_keeps_its_profile_over_the_agent ... FAILED
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 4392 filtered out
+(then restored; both tests pass again)
+
+Mutation 2 — `unused_profile_diagnostics` ignoring `runbook_profiles`:
+test daemon::workspace_check::tests::a_profile_named_only_by_a_runbook_is_not_unused ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4393 filtered out
+(then restored; the test passes again)
+```
+
+**Criterion 5 — preservation:**
+```
+$ git diff --stat HEAD -- src/ipc.rs Cargo.toml Cargo.lock
+(no output)
+$ cargo test --lib -- agent_sandbox runbook_parses workspace_check ghost_profile
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 4360 filtered out
+$ cargo test --test hygiene --test layering --test doc_truth
+test result: ok. 14 passed (hygiene); 16 passed (layering); 13 passed (doc_truth); 0 failed
+```
+
+**Gates:**
+```
+cargo fmt --all: clean
+cargo build: Finished `dev` profile, zero warnings
+cargo clippy --all-targets --all-features -- -D warnings: Finished, zero warnings
+cargo test: 4562 passed, 0 failed
+```
+
+**Caps:** no file over its cap — `agents/mod.rs` 808 and `workspace_check.rs` 968 lines include their test modules under the 800/2000-line production/test caps; `cargo test --test hygiene` passes with no new allowlist line needed.
+
+**Notes:** One deviation from the spec's test sketch: `a_profile_named_only_by_a_runbook_is_not_unused` deletes the runbook file for the positive control instead of taking a second `test_home()` — the test-HOME lock is held for the test body, so a second `test_home()` inside it deadlocked (observed: the workspace_check suite hung >60 s per test). The positive control still runs in the same session with the same config. Also fixed a stale read the edit tool flagged in `agents/mod.rs` mid-phase (the verifier caught a mismatched brace left by an interrupted patch; repaired and re-verified).
