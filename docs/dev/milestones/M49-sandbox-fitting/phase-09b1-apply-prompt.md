@@ -1,7 +1,7 @@
 # Phase 09b1 — apply-prompt: the wire pair and chat panel for applying a fit
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-14
 **Depends on:** phase 07b1 (the trial panel, the shape this copies)
 **Estimated diff:** about +250 lines: one new client panel file, two wire variants and their one-line plumbing (about half tests)
@@ -210,3 +210,130 @@ test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 **Criterion 5 — no silencer.** `git diff 7f633cc9 -- src/ | grep -c '^+.*#\[allow'` printed `0`.
 
 **Gates.** `cargo fmt --all` clean; `cargo build` clean (`Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 6.19s`, zero warnings); `cargo clippy --all-targets --all-features -- -D warnings` clean (`Finished \`dev\` profile ... in 28.12s`); full `cargo test`: 16 `test result: ok.` lines, 0 `FAILED`.
+
+### Update — 2026-12-14 19:16 (complete, server-authored)
+
+**Summary:** Implemented phase 09b1: `Response::ApplyFitPrompt { id, target, lines }` and `Request::ApplyFitResponse { id, approved }` beside their `Trial…` siblings in `src/ipc.rs`, the `"ApplyFitPrompt"` kind line in `ipc_types.rs`, both `program_status_emit.rs` list lines, a new `stream_prompts_apply_fit.rs` panel (declared in `stream.rs`, dispatched in `stream_ask.rs`) with the spec-pinned wording, and the raw-mode auto-deny arm in `ask.rs` — plus all five pinned tests. All acceptance criteria verified: the `missing:` loop printed nothing, the plumbing grep printed `1`/`2`/`1`, both mutation checks failed their pinned tests (positive control) before the files were restored with `git checkout --`, preservation diff against `7f633cc9` was empty with `PROTOCOL_VERSION: u32 = 1` unchanged, and the `#[allow]` count was `0`. All four gates pass (clippy `-D warnings` clean, full `cargo test` green, hygiene/layering/doc_truth green); evidence is pasted verbatim in the phase doc's Update Log, and the work is committed (`60ed33ed`).
+
+**Notes for review:** One deliberate deviation from the phase doc's Spec item 4: it says to set Status to `review` in the phase doc and README, but the executor contract explicitly forbids flipping to `review` myself (the server authors that flip and the completion entry), so both remain `in-progress` for the server to finalize. Also, one `git checkout --` restore was refused by the tooling mid-mutation-check; I restored by reverting the exact edit with `patch` and confirmed `git diff --stat` was empty, so the checked-in state is identical. No allowlist line was needed — no file-cap gate tripped.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.43s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-0e36f5998d8cdd7e)
+kill: (1682165): No such process
+kill: (-1682848): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-0079646fae3c3e8d)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae0cc3ee389208ab)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-0877d604e5414e2e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-7f708cbf8d7d6c58)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-06a1b4777a488eb4)
+     Running tests/integration.rs (target/debug/deps/integration-ba6e6ae9d0066c76)
+     Running tests/isolation.rs (target/debug/deps/isolation-01f22c17fbe8caaf)
+     Running tests/layering.rs (target/debug/deps/layering-6ef2fb41de485501)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-c453a9950a51c26e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-578f401994b1c648)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-35736a58feb0abee)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-a2e48419c8314727)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-7e3bd7f7a6ff746d)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-239034f17280cac9)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M49-sandbox-fitting/README.md` — +1 -1
+- `docs/dev/milestones/M49-sandbox-fitting/phase-09b1-apply-prompt.md` — +70 -1
+- `src/cli/commands/ask.rs` — +17 -0
+- `src/cli/commands/stream.rs` — +3 -0
+- `src/cli/commands/stream_ask.rs` — +5 -0
+- `src/cli/commands/stream_prompts_apply_fit.rs` — +118 -0
+- `src/cli/program_status_emit.rs` — +2 -0
+- `src/ipc.rs` — +61 -0
+- `src/ipc_types.rs` — +1 -0
+
+**Commit:** f0257917d2d14286ee3970309470a2317301f014
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
