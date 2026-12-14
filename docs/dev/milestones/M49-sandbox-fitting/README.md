@@ -148,7 +148,7 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 | 07b2 | trial-tool ([phase-07b2-trial-tool.md](phase-07b2-trial-tool.md)) — `trial_sandbox` (asked once per target; ghosts refused; a per-target cap) and its report | done |
 | 08a | trial-ghost ([phase-08a-trial-ghost.md](phase-08a-trial-ghost.md)) — a registered ghost runs in the trial sandbox; calls outside it are refused and recorded as needs | done |
 | 08b1 | runbook-engine ([phase-08b1-runbook-engine.md](phase-08b1-runbook-engine.md)) — `needs` in the trial report; `run_runbook_trial` runs a turn-capped trial ghost in the trial sandbox through the daemon's installed runner | done |
-| 08b2 | runbook-tool ([phase-08b2-runbook-tool.md](phase-08b2-runbook-tool.md)) — `trial_sandbox` on a `runbook:<name>` target, through `run_runbook_trial` | in-progress |
+| 08b2 | runbook-tool ([phase-08b2-runbook-tool.md](phase-08b2-runbook-tool.md)) — `trial_sandbox` on a `runbook:<name>` target, through `run_runbook_trial` | review      |
 | 09 | apply-fit — `apply_sandbox_fit`: the kit, the profile and the binding behind one plain-language always-asked panel | todo |
 | 10 | fit-docs-live-close — `sre.toml` fitting guidance, CLAUDE.md, README, architecture; the live fits | todo |
 
