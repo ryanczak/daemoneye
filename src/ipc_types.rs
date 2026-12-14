@@ -454,6 +454,7 @@ impl Response {
             Response::GhostSpawnPrompt { .. } => "GhostSpawnPrompt",
             Response::RestartPrompt { .. } => "RestartPrompt",
             Response::TrialPrompt { .. } => "TrialPrompt",
+            Response::ApplyFitPrompt { .. } => "ApplyFitPrompt",
             Response::McpCallPrompt { .. } => "McpCallPrompt",
             Response::RunbookWritePrompt { .. } => "RunbookWritePrompt",
             Response::RunbookDeletePrompt { .. } => "RunbookDeletePrompt",

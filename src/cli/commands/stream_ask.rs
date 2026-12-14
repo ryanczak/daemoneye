@@ -556,6 +556,11 @@ async fn handle_stream_frame(
             super::prompts_trial::handle_trial_prompt(msg, tx, renderer, stdin, sb, status).await?;
             Ok(false)
         }
+        Response::ApplyFitPrompt { .. } => {
+            super::prompts_apply_fit::handle_apply_fit_prompt(msg, tx, renderer, stdin, sb, status)
+                .await?;
+            Ok(false)
+        }
         Response::RunbookWritePrompt { .. }
         | Response::RunbookDeletePrompt { .. }
         | Response::EditFilePrompt { .. } => {

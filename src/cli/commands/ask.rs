@@ -121,6 +121,10 @@ fn auto_deny_raw_prompt(msg: &Response) -> Option<Request> {
             id: id.clone(),
             approved: false,
         }),
+        Response::ApplyFitPrompt { id, .. } => Some(Request::ApplyFitResponse {
+            id: id.clone(),
+            approved: false,
+        }),
         _ => None,
     }
 }
@@ -208,6 +212,19 @@ mod tests {
         assert!(
             matches!(reply, Some(Request::TrialResponse { ref id, approved: false }) if id == "t9"),
             "raw mode denies a trial prompt: {reply:?}"
+        );
+    }
+
+    #[test]
+    fn raw_mode_denies_an_apply_fit_prompt() {
+        let reply = auto_deny_raw_prompt(&Response::ApplyFitPrompt {
+            id: "t9".to_string(),
+            target: "job:a1".to_string(),
+            lines: vec!["profile fit-job-a1: written to config.toml".to_string()],
+        });
+        assert!(
+            matches!(reply, Some(Request::ApplyFitResponse { ref id, approved: false }) if id == "t9"),
+            "raw mode denies an apply-fit prompt: {reply:?}"
         );
     }
 

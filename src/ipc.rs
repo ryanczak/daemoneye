@@ -202,6 +202,13 @@ pub enum Request {
         id: String,
         approved: bool,
     },
+    /// Approve or deny applying a sandbox fit (M49 09b). The client must ask
+    /// yes or no — never a session approval — then return
+    /// `Request::ApplyFitResponse`.
+    ApplyFitResponse {
+        id: String,
+        approved: bool,
+    },
     /// Approve or deny a runbook write proposed by the AI.
     RunbookWriteResponse {
         id: String,
@@ -601,6 +608,15 @@ pub enum Response {
         target: String,
         grants: Vec<String>,
     },
+    /// The AI asks to apply a sandbox fit (M49 09b); the client MUST ask
+    /// yes or no — never a session approval — then return
+    /// `Request::ApplyFitResponse`. `lines` name every write and every
+    /// grant, one plain-language line each.
+    ApplyFitPrompt {
+        id: String,
+        target: String,
+        lines: Vec<String>,
+    },
     /// The AI wants to call an MCP server's tool (M44); the client MUST
     /// prompt the user, then return `Request::McpCallResponse`. `arguments` is
     /// pretty JSON, masked and cut; the hints are the server's own and
@@ -876,6 +892,51 @@ mod trial_wire_tests {
         let back: Request = serde_json::from_str(&wire).expect("the request round-trips");
         assert!(
             matches!(back, Request::TrialResponse { ref id, approved: true } if id == "c1"),
+            "{back:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod apply_fit_wire_tests {
+    use super::{Request, Response};
+
+    /// An `ApplyFitPrompt` serialises and deserialises with its target and
+    /// lines intact (M49 09b1).
+    #[test]
+    fn apply_fit_prompt_and_response_round_trip() {
+        let frame = Response::ApplyFitPrompt {
+            id: "a1".to_string(),
+            target: "job:a1".to_string(),
+            lines: vec![
+                "profile fit-job-a1: written to config.toml".to_string(),
+                "grant: host: api.example.com".to_string(),
+            ],
+        };
+        assert_eq!(frame.kind(), "ApplyFitPrompt");
+        let wire = serde_json::to_string(&frame).expect("the frame serializes");
+        let back: Response = serde_json::from_str(&wire).expect("the frame round-trips");
+        let Response::ApplyFitPrompt { id, target, lines } = back else {
+            panic!("expected ApplyFitPrompt, got {back:?}");
+        };
+        assert_eq!(id, "a1");
+        assert_eq!(target, "job:a1");
+        assert_eq!(
+            lines,
+            vec![
+                "profile fit-job-a1: written to config.toml".to_string(),
+                "grant: host: api.example.com".to_string()
+            ]
+        );
+
+        let reply = Request::ApplyFitResponse {
+            id: "c1".to_string(),
+            approved: true,
+        };
+        let wire = serde_json::to_string(&reply).expect("the request serializes");
+        let back: Request = serde_json::from_str(&wire).expect("the request round-trips");
+        assert!(
+            matches!(back, Request::ApplyFitResponse { ref id, approved: true } if id == "c1"),
             "{back:?}"
         );
     }

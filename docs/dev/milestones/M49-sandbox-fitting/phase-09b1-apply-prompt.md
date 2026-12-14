@@ -1,7 +1,7 @@
 # Phase 09b1 — apply-prompt: the wire pair and chat panel for applying a fit
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-14
 **Depends on:** phase 07b1 (the trial panel, the shape this copies)
 **Estimated diff:** about +250 lines: one new client panel file, two wire variants and their one-line plumbing (about half tests)
@@ -141,3 +141,11 @@ You have up to 1200 turns, so use them efficiently.
 4. **Evidence** — criterion 6: paste the outputs into the Update Log, then set Status to `review` here and in the milestone README.
 
 ## Update Log
+### Update — 2026-12-14 18:52 (started)
+
+Work has begun on phase 09b1. Task breakdown:
+
+1. Wire pair: `Response::ApplyFitPrompt` + `Request::ApplyFitResponse` in `src/ipc.rs`, the `kind()` line in `src/ipc_types.rs`, the two `program_status_emit.rs` list lines, and the round-trip test.
+2. Panel: new `src/cli/commands/stream_prompts_apply_fit.rs` (prompt lines, approval predicate, handler, three tests), the `mod` line in `stream.rs`, the dispatch arm in `stream_ask.rs`.
+3. Raw mode: the auto-deny arm in `ask.rs`'s `auto_deny_raw_prompt` and its test.
+4. Gates: fmt, build, clippy, test; mutation checks; preservation checks; evidence pasted here.
