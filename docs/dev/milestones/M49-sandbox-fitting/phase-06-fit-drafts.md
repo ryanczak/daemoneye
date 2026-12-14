@@ -1,7 +1,7 @@
 # Phase 06 — fit-drafts: the per-target draft store (kit dir + profile fragment) outside the config, and its validation
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-14
 **Depends on:** phase 04 (profile mounts), phase 05 (runbook `profile:`)
 **Estimated diff:** about +700 lines, two new files (about half tests)
@@ -250,3 +250,75 @@ You have up to 1200 turns, so use them efficiently.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-14 08:10 (started)
+
+**Task breakdown:**
+1. `FitTarget` (parse, Display, draft_name) + `fit_target_parses_both_forms_and_refuses_others`, `draft_names_are_kit_names`.
+2. `fit_drafts_dir` in `config/load.rs`; `pub mod fit_drafts;` in `config/mod.rs`.
+3. Store: `write_draft`, `read_draft`, `list_drafts`, `remove_draft` + four store tests.
+4. `check_draft` (P1–P5, K1–K3, X1) + `check_draft_passes_a_good_draft`, `check_draft_names_each_problem`.
+5. `sbx_fit::validate_draft`, `DraftReport` + four `sbx_fit` tests.
+6. Mutation checks, gates, evidence, commit.
+
+**Executor:** work has begun. Status flipped to `in-progress`.
+
+### Update — 2026-12-14 08:30 (end-to-end verification)
+
+**Edit step 1 (`cargo test --lib fit_target_parses`, first run):**
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4395 filtered out; finished in 0.00s
+```
+
+**Criterion 1 — the tests exist, the loop prints nothing:**
+```
+$ for t in fit_target_parses_both_forms_and_refuses_others draft_names_are_kit_names \
+    write_read_round_trip_and_modes a_draft_name_taken_by_another_target_is_refused \
+    a_symlinked_draft_dir_is_refused list_and_remove check_draft_passes_a_good_draft \
+    check_draft_names_each_problem a_draft_with_an_error_never_calls_sbx \
+    a_clean_draft_is_validated_by_sbx_at_its_kit_dir kit_args_for_the_draft_kit_reach_sbx \
+    an_sbx_refusal_is_not_valid; do grep -rqE "fn $t\b" src/ || echo "missing: $t"; done
+loop done
+```
+`cargo test` passes: `test result: ok. 4396 passed; 0 failed; 10 ignored; ... finished in 166.31s`
+(plus all integration suites green).
+
+**Criterion 2 — the modules:**
+```
+$ grep -c '^pub mod fit_drafts;' src/config/mod.rs
+1
+$ grep -c '^pub mod sbx_fit;' src/daemon/executor/mod.rs
+1
+```
+
+**Criterion 3 — mutation checks, run once each, `test result:` lines:**
+- Delete the `host-mount@1` arm of K3:
+  `test result: FAILED. 0 passed; 1 failed; ... (check_draft_names_each_problem)` — restored.
+- Make `validate_draft` call sbx even when a problem is an Error:
+  `test result: FAILED. 0 passed; 1 failed; ... (a_draft_with_an_error_never_calls_sbx)` — restored.
+- Delete the different-target refusal in `write_draft`:
+  `test result: FAILED. 0 passed; 1 failed; ... (a_draft_name_taken_by_another_target_is_refused)`
+  — restored.
+
+**Criterion 4 — preservation:** `git diff --stat HEAD -- src/ipc.rs src/ipc_types.rs
+Cargo.toml Cargo.lock src/config/kits.rs src/daemon/executor/sbx_lifecycle.rs
+src/daemon/executor/knowledge/` prints nothing. `cargo test --test hygiene --test layering
+--test doc_truth`: `ok. 14 passed`, `ok. 16 passed`, `ok. 13 passed`.
+
+**Gates:** `cargo fmt --all` clean; `cargo build` zero warnings; `cargo clippy --all-targets
+--all-features -- -D warnings` clean; `cargo test` green (4396 lib + all integration suites).
+
+**End-to-end notes:** The phase ships library modules with no caller (phase 07a/07b add
+consumers), so there is no runnable binary surface to exercise live; the acceptance
+criteria are the tests, the grep loop and the mutation checks above, all run against the
+real sources on disk. No test touches `fit_drafts_dir()` or the real `HOME`: every store
+test passes a `tempfile::tempdir()` root, and every sbx interaction goes through the
+`test_support` fake runner (fixtures `kit-validate-valid.json` / `kit-validate-schema-error.json`),
+so no test reaches a real `sbx`.
+
+**Allowlist:** one line added to `tests/hygiene_allowlist.txt`
+(`file src/daemon/executor/mod.rs 801`) — the single `pub mod sbx_fit;` line pushed the
+file one line over its 800-line cap; production code otherwise untouched. Reason logged
+here per the gotcha.
+
+

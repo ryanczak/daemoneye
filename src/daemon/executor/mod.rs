@@ -33,6 +33,7 @@ mod mutation_events_tests;
 mod route;
 pub mod sbx;
 pub mod sbx_cloud_ledger;
+pub mod sbx_fit;
 pub mod sbx_lifecycle;
 pub mod sbx_secrets;
 pub(crate) mod schedule;

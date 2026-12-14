@@ -33,3 +33,7 @@ test src/daemon/executor/sbx_tests.rs 2181
 # M48 phase-05 — the sandbox placement and serde tests grew
 # dispatch_tests.rs past the test cap.
 test src/ai/tools/dispatch_tests.rs 2034
+
+# M49 phase-06 — the `pub mod sbx_fit;` line pushed executor/mod.rs one line
+# over its cap; production is otherwise untouched.
+file src/daemon/executor/mod.rs 801

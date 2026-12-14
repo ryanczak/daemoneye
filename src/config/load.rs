@@ -18,6 +18,14 @@ pub fn var_run_dir() -> PathBuf {
     config_dir().join("var/run")
 }
 
+/// `~/.daemoneye/var/fit-drafts/` — the per-target fit-draft store (M49
+/// phase 06): one mixin kit plus one profile fragment per target, outside
+/// the config and the kits dir, written by the fitting loop and applied
+/// only by phase 09.
+pub fn fit_drafts_dir() -> PathBuf {
+    config_dir().join("var/fit-drafts")
+}
+
 /// `~/.daemoneye/var/log/pipe/` — per-pane capture logs left by an older
 /// daemon's tmux pipe; swept for leftovers only (M27 installs no pipe).
 pub fn pipe_log_dir() -> PathBuf {

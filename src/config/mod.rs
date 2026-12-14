@@ -6,6 +6,7 @@ pub mod chat;
 pub mod diagnostic;
 pub mod edit;
 pub mod explain;
+pub mod fit_drafts;
 pub mod glyphs;
 mod handle;
 mod key_changes;
