@@ -1,0 +1,183 @@
+# Phase 04 — profile-mounts: a profile's host mounts, passed as `--mount` at create, and the refused paths
+
+**Milestone:** M49 — Sandbox fitting
+**Status:** todo
+**Drafted:** 2026-12-13
+**Depends on:** phase 03
+**Estimated diff:** about +350 / −5 lines (about half tests)
+**Tags:** language=rust, kind=feature, size=m
+
+## Status history
+
+- 2026-12-13 — drafted (todo).
+
+## Goal
+
+A fitted sandbox can read host files. It does so through a kit's `host-mount@1` capability, which names only the sandbox path and the mode: "There is no host-path field." sbx binds the host side at create time with `sbx create --mount HOST:SANDBOX_PATH`. From `sbx create --help` on v0.56.0: "Bind a host directory to a kit host-mount@1 path (can be repeated): HOST:SANDBOX_PATH. Can only be used when creating a new sandbox."
+
+So DaemonEye must carry the host path, and it does so in the profile. This phase adds:
+
+```toml
+[[sandbox.profile.<name>.mounts]]
+host = "/srv/reports"   # absolute, or ~/…
+path = "/mnt/reports"   # the sandbox path a kit's host-mount@1 declares
+```
+
+It passes each mount as `--mount <canonical host>:<path>` on the local create. It also refuses the paths the PE ruled never mountable (M49 README § Decisions, Mounts):
+- `~/.daemoneye`, and its secrets directory inside it;
+- `/`;
+- `$HOME` itself;
+- sbx's own state.
+
+The mode, read-only or read-write, belongs to the kit's `host-mount@1`, not to the profile. Phases 06–09 write the kit; this phase is only the profile key and the create.
+
+## Architecture references
+
+- `src/config/sandbox.rs`:
+  - `SandboxProfile`, its `Default` impl (the only literal that spells out every field; every other site uses `..Default::default()`);
+  - `SandboxConfig::warnings` and `diagnostics`. `diagnostics` picks each message's severity and key path from its text.
+- `src/config/mod.rs`: `mod sandbox; pub use sandbox::*;`. Add the new module beside it the same way.
+- `src/paths.rs`: `config_dir()` is `$HOME/.daemoneye`, so its `parent()` is `$HOME`.
+- `src/daemon/executor/sbx_lifecycle.rs`:
+  - `create_sandbox` builds the argv through `sbx::create_args`, whose **last element is the workload**, the positional argument;
+  - `profile_for`;
+  - the tests use `fake()` and `default_config()`, as in `create_sandbox_runs_create_with_limits_and_no_egress`.
+- `src/daemon/executor/ghost_sandbox.rs` `ensure_sandbox`. Its cloud and chat check runs "before any sbx call", and the new mount pre-check goes right after it. Its tests are in the inline `mod tests`, for example the one around `ensure_sandbox(` at line 1593.
+
+## Required behaviour
+
+1. **The profile key.**
+   - `SandboxProfile` gains `mounts: Vec<SandboxMount>`, `#[serde(default)]`, with a doc comment. The doc comments become the config reference.
+   - `SandboxMount { host: String, path: String }` lives in a new `src/config/sandbox_mount.rs` with `#[serde(deny_unknown_fields)]`, deriving what `SandboxSecret` derives.
+   - The `Default` impl gets `mounts: Vec::new()`.
+2. **The refused set is one pure function**, in `sandbox_mount.rs`: `pub fn refused_mount(host: &Path, home: &Path) -> Option<String>`. It returns the reason, naming the host path and what it would expose.
+   - A host path is refused when it is `/`, or equals `home`.
+   - It is also refused when it is **inside or an ancestor of** any of:
+     - `home/.daemoneye`: the daemon's own state, which holds `etc/secrets/`;
+     - `home/.sbx`, `home/.local/share/sandboxes` and `home/.config/sbx`: sbx's own state and its credential binding.
+   - "Ancestor" is what refuses `/home` or `~/.local`: mounting a parent exposes the child.
+   - It is pure: no file system and no `HOME`. The caller passes `home`.
+3. **The lexical check**, in `sandbox_mount.rs`: `pub fn check_mount(mount: &SandboxMount, home: &Path) -> Result<PathBuf, String>`. It returns the host path with `~/` expanded against `home`. It refuses:
+   - a `host` that is neither absolute nor `~/…`;
+   - a `path` that is not absolute, or is `/`;
+   - a `..` component in either;
+   - a `:` in either, which would break `HOST:SANDBOX_PATH`;
+   - and then whatever `refused_mount` refuses on the expanded host.
+4. **The config check.** In `SandboxConfig::warnings`, each profile mount that `check_mount` refuses gives `[sandbox] profile.<name> mounts[<i>]: <reason>`, with `home` from `super::config_dir().parent()`.
+   - A profile with a `cloud` table and any mount gives `[sandbox] profile.<name> mounts: a cloud sandbox has no host mounts`.
+   - In `diagnostics`, every such message is a `Severity::Error` at key path `sandbox.profile.<name>.mounts`. sbx would refuse the create, so a mount problem is never only a warning.
+5. **The create.** In `sbx_lifecycle.rs`, add `pub fn resolve_mounts(profile: &SandboxProfile, home: &Path) -> Result<Vec<String>, String>`:
+   - a cloud profile with any mount → `Err`;
+   - for each mount: `check_mount`, then `std::fs::canonicalize` the expanded host. A missing path is an `Err` that names the path and says it does not exist. Symlinks are resolved, so `refused_mount` sees the real path;
+   - then `refused_mount` on the canonical path, against the canonical `home` (falling back to `home` as given if it does not canonicalize);
+   - the result is `["--mount", "<canonical>:<path>", …]` in the profile's order.
+
+   `create_sandbox` calls it before the create. A refusal returns `Err` before `run` is ever called. Otherwise the flags are inserted **immediately before the workload**, the argv's last element.
+6. **Fail before any sbx call.** In `ensure_sandbox`, right after the cloud/chat `kind` block and before the `created` lookup, call the same `resolve_mounts`. On `Err(r)`, return `sandbox unavailable: {r}`.
+   - A refused mount then makes no preflight, no secret set and no create.
+   - `create_sandbox` still calls `resolve_mounts` itself, since it has callers other than `ensure_sandbox`.
+7. **Nothing else changes.**
+   - A profile without mounts produces exactly today's argv.
+   - `sbx::create_args` is untouched, and so is `src/shell/sbx.rs`: it sits at its allowlist count, 953 lines.
+
+## Scope
+
+**Closed file list.** Log a reason in the Update Log before touching any other file.
+- `src/config/sandbox_mount.rs` (new) and `src/config/mod.rs`.
+- `src/config/sandbox.rs`.
+- `src/daemon/executor/sbx_lifecycle.rs` and `src/daemon/executor/ghost_sandbox.rs`.
+- `assets/memory/knowledge/config-reference.md`. This is generated, never hand-edited: run `DAEMONEYE_BLESS_REFERENCE=1 cargo test --lib -- config::reference::` once, then the same command without the variable.
+- `tests/hygiene_allowlist.txt`, only if a gate requires it; see the gotcha on caps.
+- This phase doc, and its row in the milestone README.
+
+**Edit order. Your first file edit is step 1, by turn 10.**
+1. Create `src/config/sandbox_mount.rs` with the `SandboxMount` struct, `refused_mount`, `check_mount` and their inline tests, and add its `mod` / `pub use` lines to `src/config/mod.rs`. Run `cargo test --lib sandbox_mount` once, and paste the `test result:` line.
+2. Add the `mounts` field, its `Default` entry and the config check (behaviours 1 and 4). Run the config test.
+3. Add `resolve_mounts` and the `create_sandbox` wiring, with their tests.
+4. Add the `ensure_sandbox` pre-check and its test.
+5. Bless the config reference, then run the gates.
+
+**The tests.** Use these names. Each one is listed with what it must assert.
+- `sandbox_mount.rs` inline tests, with a fake `home` such as `Path::new("/home/u")`, so they need no HOME guard:
+  - `refused_mount_refuses_root_home_and_daemoneye`: `/`, `/home/u`, `/home/u/.daemoneye`, `/home/u/.daemoneye/etc/secrets` and `/home` are all refused.
+  - `refused_mount_refuses_sbx_state`: `/home/u/.sbx`, `/home/u/.local/share/sandboxes`, `/home/u/.config/sbx` and `/home/u/.local` are all refused.
+  - `refused_mount_allows_an_unrelated_directory`: `/srv/reports` and `/home/u/projects/data` give `None`.
+  - `check_mount_refuses_relative_dotdot_colon_and_root_path`: one case per refusal in behaviour 3. `~/data` expands to `/home/u/data`.
+- `src/config/sandbox.rs` tests: `profile_mount_problems_are_errors`.
+  - A profile with a `/` mount gives an `Error` diagnostic at `sandbox.profile.<name>.mounts`.
+  - A cloud profile with a good mount gives one too.
+  - This test reads the real `HOME` through `config_dir()`, so pick mounts whose verdict does not depend on it: `/` and `/srv/x`.
+- `sbx_lifecycle.rs` tests:
+  - `create_sandbox_passes_each_mount_before_the_workload`. The host is a `tempfile::tempdir()`, which is outside any `HOME`. The recorded argv equals `create_args(…)` for the same profile, with `--mount`, `<canonical tempdir>:/mnt/data` inserted before the last element.
+  - `create_sandbox_refuses_a_refused_mount_before_any_sbx_call`: host `/`. The `Err` names `/`, and `calls` is empty.
+  - `resolve_mounts_refuses_a_missing_host_and_a_cloud_profile`: two `Err`s.
+- `ghost_sandbox.rs` tests: `ensure_sandbox_refuses_a_refused_mount_before_any_sbx_call`. A profile with a `/` mount gives an `Err` starting `sandbox unavailable:`, and the fake runner recorded no call at all, not even a preflight.
+
+**Gotchas.**
+- **The caps** (`tests/hygiene.rs`): at most 800 production lines per file, 2000 test lines and 150 lines per function. Headroom today:
+  - production: `config/sandbox.rs` about 180, `sbx_lifecycle.rs` about 150, `ghost_sandbox.rs` about 250;
+  - tests: `sbx_lifecycle.rs` about 640, `ghost_sandbox.rs` about 870.
+
+  **Do not shrink code to fit a cap.** Do not delete blank lines, rewrap comments or reformat existing code. If a file does go over, add one line to `tests/hygiene_allowlist.txt` in its format with the new count, log the reason in the Update Log, and move on. The PE accepts an allowlist line with a stated reason.
+- **Real `HOME`.** No test may write under the real `HOME`. The pure functions take `home` as a parameter for exactly this reason. Tests that need files use `tempfile::tempdir()`. If a test needs `HOME` moved, use `crate::test_home()`, which returns `(guard, dir)`; hold both. It is not re-entrant, so take it once per test.
+- **The fake runner must not depend on pinky's real sbx.** These tests never call the real `sbx` binary.
+- **The `clippy --fix` hook** deletes imports only tests use, so put test-only imports inside the test module.
+- No new `#[allow]`, and no `unwrap`/`expect` outside tests. Do not use `sed -i`.
+- `create_args` doc says the workload is the last element. Insert with `argv.splice(argv.len() - 1..argv.len() - 1, mounts)` or equivalent, and say so in a one-line comment.
+
+## Acceptance criteria
+
+Today the first four print `missing: …` or `0`.
+
+1. **The tests exist.** `cargo test` passes, and this loop prints nothing:
+   `for t in refused_mount_refuses_root_home_and_daemoneye refused_mount_refuses_sbx_state refused_mount_allows_an_unrelated_directory check_mount_refuses_relative_dotdot_colon_and_root_path profile_mount_problems_are_errors create_sandbox_passes_each_mount_before_the_workload create_sandbox_refuses_a_refused_mount_before_any_sbx_call resolve_mounts_refuses_a_missing_host_and_a_cloud_profile ensure_sandbox_refuses_a_refused_mount_before_any_sbx_call; do grep -rqE "fn $t\\b" src/ || echo "missing: $t"; done`
+2. **The key is documented.** `grep -c 'mounts' assets/memory/knowledge/config-reference.md` prints at least `1`, and `cargo test --lib -- config::reference::` passes.
+3. **Mutation check, run once each.**
+   - Make `refused_mount` return `None` always. `refused_mount_refuses_root_home_and_daemoneye` and `create_sandbox_refuses_a_refused_mount_before_any_sbx_call` fail. Restore it.
+   - Delete the `ensure_sandbox` pre-check. `ensure_sandbox_refuses_a_refused_mount_before_any_sbx_call` fails. Restore it.
+
+   Paste the `test result:` lines as your tool output printed them.
+4. **Preservation.**
+   - `cargo test --lib create_sandbox` and `cargo test --lib ensure_sandbox` pass, with every existing test unchanged.
+   - `git diff --stat HEAD -- src/shell/sbx.rs Cargo.toml Cargo.lock` prints nothing.
+   - `cargo test --test hygiene --test layering --test doc_truth` passes.
+5. **Evidence.** Paste into the Update Log:
+   - the line from edit step 1;
+   - the lines from criterion 3;
+   - the green lines for criteria 1, 2 and 4.
+
+## Test plan
+
+- The unit tests above.
+- **At review (the architect)**, with the sbx daemon started for it and stopped after, as found:
+  - Run the live contract (`DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live -- --ignored --nocapture`).
+  - Measure `--mount` against a throwaway mixin kit that declares one `host-mount@1` with `mode: ro`. Record:
+    - (a) a file in the mounted temp directory reads back in the sandbox;
+    - (b) a write there fails;
+    - (c) what sbx says to a `--mount` whose sandbox path no kit declares.
+
+    Record the result in `tests/fixtures/sbx/v0.56.0/README.md`, and remove the probe sandbox and kit.
+
+## Authorizations
+
+- The `mounts` key, the two pure functions, `resolve_mounts`, the two wiring points and the tests.
+- An allowlist line with a stated reason, if a cap needs it.
+
+## Out of scope
+
+- The kit side (`host-mount@1`, `volume@1`): phases 06–09.
+- `sandbox status`, `doctor` and the `sre.toml`, CLAUDE.md and README docs: phase 10.
+- Positional workspace paths (`sbx create … PATH[:ro]`): not used.
+
+## Spec
+
+1. **Break down** — record a short task list in the Update Log.
+2. **Implement** — Required behaviours 1–7, in the edit order above.
+3. **Definition of done** — the four gates pass, and acceptance criteria 1–4 hold.
+4. **Evidence** — criterion 5: paste the outputs into the Update Log, then set Status to `review` here and in the milestone README.
+
+You have up to 1200 turns, so use them efficiently.
+
+## Update Log
+
+<!-- entries appended below this line -->

@@ -18,7 +18,9 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M49 phase 04 profile-mounts, to be drafted.
+**Active phase:** M49 phase 04 profile-mounts
+([`phase-04-profile-mounts.md`](milestones/M49-sandbox-fitting/phase-04-profile-mounts.md)),
+drafted 2026-12-13, todo.
 
 M49 history: Phase 03 sandbox-not-started
 ([`phase-03-sandbox-not-started.md`](milestones/M49-sandbox-fitting/phase-03-sandbox-not-started.md)),
