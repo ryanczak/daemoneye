@@ -1,7 +1,7 @@
 # Phase 09a — apply-plan: plan a fit's kit, profile, target binding and credential binding
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-14
 **Depends on:** phase 06 (fit drafts), phase 07b1 (`draft_grants`), phase 05 (the runbook `profile:` key)
 **Estimated diff:** about +550 lines: one new pure config module (about half tests) and one `mod` line
@@ -203,3 +203,14 @@ You have up to 1200 turns, so use them efficiently.
 4. **Evidence** — criterion 6: paste the outputs into the Update Log, then set Status to `review` here and in the milestone README.
 
 ## Update Log
+
+### Update — 2026-12-14 17:58 (started)
+
+Work on phase 09a has begun. Task breakdown:
+
+1. Create `src/config/fit_apply.rs` with `CredentialGrant`, `kit_credentials` and its two tests; add the `mod` line; `cargo test --lib fit_apply`.
+2. Add `merge_bindings`, `render_bindings` and their three tests.
+3. Add `set_runbook_profile` and its test.
+4. Add `profile_edits` and its test.
+5. Add `ApplyInputs`, `ApplyPlan`, `plan_apply` and their three tests.
+6. Run the four gates and the mutation checks (criterion 3), then commit.
