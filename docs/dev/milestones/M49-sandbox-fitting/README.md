@@ -73,6 +73,12 @@ sbx enforces every grant; DaemonEye only drafts, trials and binds.
 
 **From 2026-12-14:**
 - **A trial only reports a missing binding.** sbx's `Note: no binding authorizes <service>` shows in the trial report's notes. The trial never writes `~/.config/sbx/credentials.yaml`: phase 09's `apply_sandbox_fit` writes the binding, together with the kit and the profile.
+- **`profile: host` means an unsandboxed ghost.** A runbook whose frontmatter says `profile: host` runs its ghost on the host even when `[sandbox] enabled`, as a job's `sandbox = "host"` does. sbx on remote hosts is a future improvement. (Phase 10b.)
+- **Fix the startup sweep race.** The startup sweep must not remove a sandbox, secret scope or scratch workspace that a run created after the sweep's snapshot. (Phase 10c.)
+- **The isolation tests' sbx preflight probes may run under a temp HOME.**
+- **Apply needs a passed trial of the unchanged draft in the same session.** This confirms phase 09b3 as built.
+- **Secrets are global.** The user stores a fitted kit's secret with `sbx secret set <service>`, without `--sandbox`. doctor must not warn about a global secret that a fitted kit's binding names. (Phase 10d.)
+- **Writable mounts: workspaces or `--mount`.** Under discussion with the PE.
 
 ## Findings at scoping (2026-12-13)
 
@@ -154,7 +160,10 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 | 09b2 | apply-commit ([phase-09b2-apply-commit.md](phase-09b2-apply-commit.md)) — write the plan all-or-nothing: each write undone in reverse on the first failure | done |
 | 09b3 | apply-tool ([phase-09b3-apply-tool.md](phase-09b3-apply-tool.md)) — `apply_sandbox_fit`: a passed trial required, the plan, the panel, the commit and the reload; its docs | done |
 | 10a | fit-docs ([phase-10a-fit-docs.md](phase-10a-fit-docs.md)) — `sre.toml` fitting guidance, CLAUDE.md and README: mounts, fitting, the binding | done |
-| 10b | fit-live-close — the architecture § 2.6 update, the live script and runbook fits, the milestone close (PE gates) | todo |
+| 10b | runbook-host-profile — a runbook's `profile: host` runs its ghost unsandboxed | todo |
+| 10c | startup-sweep-race — the startup sweep spares what a run created after its snapshot | todo |
+| 10d | doctor-fitted-secrets — doctor's secrets row accepts a global secret a fitted kit's binding names | todo |
+| 10e | fit-live-close — the architecture § 2.6 update, the live script and runbook fits, the milestone close (PE gates) | todo |
 
 ## Notes
 
