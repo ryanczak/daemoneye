@@ -489,8 +489,10 @@ mod tests {
         let mut with_one = agent.clone();
         with_one.sandbox = Some("from-agent".to_string());
 
-        let mut gc_runbook = GhostConfig::default();
-        gc_runbook.sandbox_profile = Some("from-runbook".to_string());
+        let mut gc_runbook = GhostConfig {
+            sandbox_profile: Some("from-runbook".to_string()),
+            ..GhostConfig::default()
+        };
         apply_agent_to_ghost_config(&with_one, &mut gc_runbook);
         assert_eq!(
             gc_runbook.sandbox_profile,

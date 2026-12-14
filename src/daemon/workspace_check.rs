@@ -578,7 +578,8 @@ mod tests {
             "a runbook's profile: names it, so it is not unused"
         );
 
-        let (_home2, _dir2) = crate::test_home();
+        std::fs::remove_file(crate::runbook::runbooks_dir().join("fitted.md"))
+            .expect("remove the runbook");
         no_agents();
         assert_eq!(
             fit_warnings(&config(&enabled)),
