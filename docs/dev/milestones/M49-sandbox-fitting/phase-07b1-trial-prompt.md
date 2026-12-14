@@ -1,7 +1,7 @@
 # Phase 07b1 — trial-prompt: the draft's grants in plain words, and the trial panel
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-14
 **Depends on:** phase 07a (the trial engine)
 **Estimated diff:** about +400 lines: two new files, plus small edits to the wire types and the chat client (about half tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-14 — drafted (todo). The 07b row was split in two. 07b1 is the grants summary and the panel. 07b2 is the `trial_sandbox` tool, which sends the panel.
+- 2026-12-14 — executor run complete (review); approved first try (done).
 
 ## Goal
 
@@ -463,3 +464,11 @@ kill: (-1052780): No such process
 **Commit:** 9f81d652c4a5d8831816d860abc3b05dffc02946
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-14
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none. The closed file list was held exactly (11 files, no allowlist change).
+- **Calibration:** none. The reviewer re-ran each item independently. The four gates are green (lib `4420 passed; 0 failed; 10 ignored`). Criteria 1–3 and 5 hold. All three mutations go red (`test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4429 filtered out`), each restored with `git checkout`. The `draft_grants_names_every_grant_in_order` literal matches the doc's 13-line list line for line. The panel strings match the doc verbatim, and `handle_trial_prompt` follows `handle_restart_prompt` call for call. No production `unwrap`/`expect`/`panic!` and no `#[allow]`. The executor used no `sed -i`. `PROTOCOL_VERSION` is still 1. The real-`HOME` leak check prints nothing. Under the logging `sbx` shim the lib suite logged 0 → 0 lines, with 0 `sbx daemon start` processes. Evidence nit (no bounce): criterion 6 said to add no lines of its own, but the executor added parenthetical notes beside the pasted `test result:` lines.
