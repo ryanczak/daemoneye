@@ -1,7 +1,7 @@
 # Phase 08b2 — runbook-tool: `trial_sandbox` trials a runbook
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-14
 **Depends on:** phase 07b2 (the `trial_sandbox` tool) and phase 08b1 (`run_runbook_trial` and the installed trial-ghost runner)
 **Estimated diff:** about +250 lines in `dispatch_fit.rs` (about two-thirds tests), two lines in `route.rs`, text in `defs.rs`, `CLAUDE.md`, `assets/prompts/sre.toml`
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-14 — drafted (todo).
+- 2026-12-14 — review (executor complete, `bbe8024f`).
+- 2026-12-14 — done (approved first try).
 
 ## Goal
 
@@ -337,3 +339,17 @@ kill: (-1471502): No such process
 **Commit:** bbe8024fd178dce865b103d0c5a11a000479dda2
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-14
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none in files: the closed file list was held (six source and doc files plus this doc and the README row). Two small departures from the doc's wording, accepted without a bounce. (1) `run_call` passes `ghost: Some(&self.ghost)` rather than `None`. `a_job_trial_never_calls_the_ghost_runner` needs that, because the spec runs the full job trial with `ghost: Some(&fake)`; the other two literal `TrialEnv`s pass `None`. (2) **Wording nit:** Required behaviour 5 asks the `defs.rs` description to contain `the runbook's ghost runs in the trial sandbox`, but it reads `a runbook's ghost runs in the trial sandbox`. The meaning is the same. The other three required substrings, `fit-job-<id>`, the cap of 10 and the `target` parameter's `runbook:<name>` are all present.
+- **Calibration:** evidence. Criterion 8 asked for every `test result:` line to be pasted exactly as printed. The server-authored entry paraphrases the three mutation reds as `FAILED. 0 passed; 1 failed`, and it pastes neither the hygiene/layering/doc_truth green lines nor a criterion-1 green line. So the reviewer re-ran everything independently:
+  - Four gates are green: fmt, build, clippy `-D warnings` and `cargo test`. All 16 result lines are `ok.`; lib is `4442 passed; 0 failed; 10 ignored`. A first full run had one unrelated load flake, `file_ops::ops::config_tests::an_unanswered_root_edit_leaves_the_file_unedited` ("shell s6 never became ready … within 15s"). It passed alone and on the full re-run.
+  - Criteria 1–4, 6 and 7 print exactly what the doc expects: nothing, `0`, `1`, `0` with `:1` on each of the three files, an empty preservation diff-stat, and `0`.
+  - All three mutations go red (`test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4451 filtered out`), and each was restored with `git checkout`. `run_trial` for a runbook target fails the runbook trial test at the ghost-call assertion. Dropping the `env.ghost` check runs past resolution into the prompt. Dropping the file check makes the bad-target loop see `needs the running daemon` instead of `no runbook x`.
+  - `hygiene`, `layering` and `doc_truth` pass. The allowlist diff is the one `route` line, moved from 174 to 176 with the `M49 phase-08b2` reason.
+  - The sre.toml bullet parses as TOML into the intended sentence (`needs (refused in the trial):` joined across the continuation). The `CLAUDE.md` row matches the doc's sentence word for word.
+  - There is no production `unwrap`/`expect`/`panic!` and no `#[allow]`. The real-`HOME` leak check prints nothing. Under the logging `sbx` shim, the lib suite wrote 0 log lines, and there are 0 `sbx daemon start` processes.
