@@ -1,7 +1,7 @@
 # Phase 07a — trial-engine: a throwaway `de-fit-*` sandbox from a draft; stage, run, report, teardown
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-14
 **Depends on:** phase 06 (fit drafts)
 **Estimated diff:** about +650 lines: one new file, plus small edits to the sbx modules (about half tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-14 — drafted (todo).
+- 2026-12-14 — review → in-progress: bounced on bug-07a-1 (minor; a new `#[allow]` and an `unreachable!` in `sbx_trial.rs` production), bug-07a-2 (minor; the `sbx.rs` allowlist line left at 953, the gate counts 947), bug-07a-3 (minor; the full-trial test does not pin the startup-log argv) and bug-07a-4 (nit; `ensure_sandbox` accepts a `Fit` kind).
 
 ## Goal
 
@@ -246,10 +247,14 @@ Today criterion 1 prints twelve `missing:` lines, criterion 2 prints `0`, `0` an
    - Resolve the draft's mixin with `resolve_kit_ref` like the others. `the_draft_kit_resolves_to_its_draft_dir` fails. Restore it.
    - Drop the `de-fit-` rule from `command_timeout`. `command_timeout_gives_a_trial_exec_the_trial_bound` fails. Restore it.
 5. **Preservation.**
-   - `git diff --stat 9f40b2fa -- src/ipc.rs src/ipc_types.rs Cargo.toml Cargo.lock src/daemon/scheduled.rs src/daemon/executor/ghost_sandbox.rs src/config/` prints nothing.
+   - `git diff --stat 9f40b2fa -- src/ipc.rs src/ipc_types.rs Cargo.toml Cargo.lock src/daemon/scheduled.rs src/config/` prints nothing. (Review, 2026-12-14: `ghost_sandbox.rs` was dropped from this list. Its compiler-required `SandboxKind::Fit` arm is accepted; see bug-07a-4.)
    - `cargo test --lib create_sandbox` passes.
    - `cargo test --test hygiene --test layering --test doc_truth` passes.
 6. **Evidence.** Paste into the Update Log each `test result:` line exactly as the command prints it, one per suite: the lines from edit steps 1–3, the lines from criterion 4, and the green lines for criteria 1, 2, 3 and 5. Use no `...` elisions and add no lines of your own.
+7. **No silencer, no panic** (bug-07a-1). `sed -n '1,/^#\[cfg(test)\]/p' src/daemon/executor/sbx_trial.rs | grep -cE '#\[allow|unreachable!|panic!|\.unwrap\(|\.expect\('` prints `0`. It prints `2` today. Clippy passes with no new `#[allow]` anywhere.
+8. **The exact `sbx.rs` count** (bug-07a-2). `grep -c '^file src/shell/sbx.rs 947$' tests/hygiene_allowlist.txt` prints `1`. It prints `0` today. `cargo test --test hygiene` passes.
+9. **The startup-log argv is pinned** (bug-07a-3). Change `"/var/log/sbx-kit-startup.log"` in `sbx_trial.rs`'s production half to another path. `cargo test --lib a_trial_creates_stages_runs_reports_and_tears_down` then fails. Today it passes. Paste the red `test result:` line, then restore the file with `git checkout -- <file>` or by re-editing, never from a backup copy.
+10. **Bounce evidence.** In a new Update Log entry, paste the outputs of criteria 7, 8 and 9 and the four gates' `test result:` lines, captured mechanically.
 
 ## Test plan
 
@@ -276,8 +281,8 @@ Today criterion 1 prints twelve `missing:` lines, criterion 2 prints `0`, `0` an
 
 1. **Break down** — record a short task list in the Update Log.
 2. **Implement** — Required behaviours 1–5, in the edit order above.
-3. **Definition of done** — the four gates pass, and acceptance criteria 1–5 hold.
-4. **Evidence** — criterion 6: paste the outputs into the Update Log, then set Status to `review` here and in the milestone README.
+3. **Definition of done** — the four gates pass, and acceptance criteria 1–5 and 7–9 hold (7–9 from the 2026-12-14 bounce; bug-07a-4 is an optional nit).
+4. **Evidence** — criteria 6 and 10: paste the outputs into the Update Log, then set Status to `review` here and in the milestone README.
 
 You have up to 1200 turns, so use them efficiently.
 
@@ -461,3 +466,15 @@ kill: (-950658): No such process
 **Commit:** b2095fc6e75248fdaa6beed87b3cc4b869ba2d54
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-14 (bounced: bug-07a-1, bug-07a-2, bug-07a-3, bug-07a-4)
+
+- **Gates (reviewer re-run):** `cargo fmt --all -- --check` exit 0; `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test` exit 0, every suite `0 failed` (lib `test result: ok. 4412 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 166.80s`).
+- **Criteria 1–3** hold: the loop prints nothing; `1`, `1`, `0`; `1`, `0`. **Criterion 5:** `create_sandbox` `ok. 13 passed`; hygiene/layering/doc_truth `ok. 16` / `ok. 13` / `ok. 14`. The diff-stat printed `src/daemon/executor/ghost_sandbox.rs | 1 +` (the compiler-required `Fit` arm, logged by the executor). That arm is accepted and the criterion is amended; see bug-07a-4.
+- **Criterion 4, re-run by the reviewer** (each restored with `git checkout -- <file>`; tree clean after): the failed-create teardown removed gives `test result: FAILED. 0 passed; 1 failed; …`; the draft mixin resolved through `resolve_kit_ref` gives `FAILED. 0 passed; 1 failed`; the exec trial rule disabled gives `FAILED. 0 passed; 1 failed`.
+- **Checked and correct:** `create_with` is a faithful split. Its argv, refusals and error texts are unchanged, and `git diff 34f419b0 -- src/daemon/executor/sbx_lifecycle.rs` touches no line of `mod tests`. `run_trial` follows the 10-step order and tears down on every path after a create was attempted, and never before one. It masks stdout, stderr, the startup log, the create notes and the create refusal. `tail` cuts forward past UTF-8 continuation bytes, so it cannot split a char. `missing_commands` and `missing_paths` match the spec. `render()` carries every listed line in order. The trial bound applies only to an `exec` naming a `de-fit-*` sandbox: the `cp … de-fit-t1:…` case pins the verb check.
+- **Allowlist:** `sbx_tests.rs 2236` is exact (the doc placed the tests there). `executor/mod.rs 802` is exact. `sbx.rs` is left at 953 while the gate counts 947 (bug-07a-2).
+- **Leak and shim checks:** the real-`HOME` leak check prints nothing after every run, mutation and live trial, and `~/.daemoneye/var/run/sbx-workspaces` does not exist. Under the logging `sbx` shim the lib suite prints `test result: ok. 4412 passed; 0 failed; 10 ignored; …`. The shim log had 0 lines before and 0 after, and `pgrep -fc '^/usr/bin/sbx daemon start'` prints `0`.
+- **Live trial (sbx v0.56.0, daemon started for it and stopped after).** A throwaway `#[ignore]`d test, not committed, used `real_runner("sbx")`. Its inputs were a temp drafts root, a temp kits dir holding a copy of `assets/kits/daemoneye/kit.yaml`, a mixin kit with a network-policy@2 runtime allow of `example.com`, a tmpfs `volume@1` at `/scratch`, and a `network = "proxy"` profile with no mounts. The draft validated, the `daemoneye` mixin resolved, and the script was staged and run through `bash -c`. The run named `example.org:443 (1)` as blocked, and the sandbox was removed (`sbx ls`: `No sandboxes found`). A second run added a lifecycle@1 startup hook and two failing lines. It reported `missing commands: definitely-missing-tool` and the `cat: /data/in.csv` missing path. The startup log carried the hook's output, and a token-shaped line in stdout came back `<REDACTED>`. `jq` is present in the default image (`jq-1.8.2`).
+- **Live finding, for phase 07b (not a 07a defect):** sbx's proxy answers a blocked HTTPS request with a body (`Approval required for example.org:443. … sbx policy approval ls`), and `curl -sS` exits 0. A script that ignores the HTTP status therefore exits 0, and `succeeded()` is `true` while `blocked` is non-empty. That is what the spec defines, but the tool must not read `succeeded()` alone as "the fit works".
+- **Findings:** bug-07a-1, minor: `#[allow(clippy::too_many_arguments)]` on `run_after_create`, and `unreachable!` on the profile parse. bug-07a-2, minor: the stale `sbx.rs` count. bug-07a-3, minor: the full-trial test passes with the startup-log path mutated. bug-07a-4, nit: the `Fit` arm in `ensure_sandbox`. Criteria 7–10 are added above.
