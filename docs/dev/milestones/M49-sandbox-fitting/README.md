@@ -151,7 +151,7 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 | 08b2 | runbook-tool ([phase-08b2-runbook-tool.md](phase-08b2-runbook-tool.md)) — `trial_sandbox` on a `runbook:<name>` target, through `run_runbook_trial` | done |
 | 09a | apply-plan ([phase-09a-apply-plan.md](phase-09a-apply-plan.md)) — the pure plan: the kit, the profile edits, the target's binding, the merged sbx credential binding and the panel's lines | done |
 | 09b1 | apply-prompt ([phase-09b1-apply-prompt.md](phase-09b1-apply-prompt.md)) — `ApplyFitPrompt` / `ApplyFitResponse` and the yes/no chat panel | done |
-| 09b2 | apply-commit — write the plan all-or-nothing: each write undone in reverse on the first failure | todo |
+| 09b2 | apply-commit ([phase-09b2-apply-commit.md](phase-09b2-apply-commit.md)) — write the plan all-or-nothing: each write undone in reverse on the first failure | todo |
 | 09b3 | apply-tool — `apply_sandbox_fit`: a passed trial required, the plan, the panel, the commit and the reload; its docs | todo |
 | 10 | fit-docs-live-close — `sre.toml` fitting guidance, CLAUDE.md, README, architecture; the live fits | todo |
 
