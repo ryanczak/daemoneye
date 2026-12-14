@@ -221,11 +221,11 @@ pub async fn ensure_ghost_sandbox(
     .await
 }
 
-/// The sandbox profile a ghost run uses: the one its agent names with
-/// `sandbox = "<profile>"` (`GhostConfig.sandbox_profile`), or `None` for
-/// the default profile. A name with no `[sandbox.profile.<name>]` is an
-/// `Err` naming the agent and the profile, so the run never falls back to
-/// the default.
+/// The sandbox profile a ghost run uses: the one its runbook's `profile:`
+/// frontmatter or its agent names with `sandbox = "<profile>"`
+/// (`GhostConfig.sandbox_profile`), or `None` for the default profile. A name
+/// with no `[sandbox.profile.<name>]` is an `Err` naming the profile and the
+/// agent, so the run never falls back to the default.
 pub fn ghost_profile(
     ghost: Option<&crate::ipc::GhostConfig>,
     cfg: &crate::config::SandboxConfig,
@@ -238,8 +238,8 @@ pub fn ghost_profile(
     }
     let agent = ghost.and_then(|g| g.agent.as_deref()).unwrap_or("(none)");
     Err(format!(
-        "sandbox unavailable: agent {agent} names sandbox profile {name}, \
-         which is not configured"
+        "sandbox unavailable: sandbox profile {name} is not configured \
+         (named by the runbook's profile: or agent {agent}'s sandbox)"
     ))
 }
 
@@ -980,7 +980,7 @@ mod tests {
         let msg = got.expect_err("a dangling profile reference must refuse");
         assert_eq!(
             msg,
-            "sandbox unavailable: agent researcher names sandbox profile nope, which is not configured",
+            "sandbox unavailable: sandbox profile nope is not configured (named by the runbook's profile: or agent researcher's sandbox)",
             "the refusal names the agent and the profile"
         );
         assert!(

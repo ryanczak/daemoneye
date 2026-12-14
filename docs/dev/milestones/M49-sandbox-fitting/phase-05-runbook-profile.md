@@ -1,7 +1,7 @@
 # Phase 05 — runbook-profile: the `profile:` frontmatter key, its precedence over the agent's `sandbox`, and the workspace check
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-13
 **Depends on:** phase 04
 **Estimated diff:** about +200 / −15 lines (mostly tests)
@@ -167,3 +167,14 @@ You have up to 1200 turns, so use them efficiently.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-14 06:44 (started)
+
+Work begun: parsing `profile:` frontmatter, its precedence over the agent's `sandbox`, the refusal text naming both sources, the workspace-check additions and the five named tests.
+
+**Task breakdown:**
+1. Parse `profile:` in `parse_frontmatter` + `runbook_parses_profile` test.
+2. Precedence in `apply_agent_to_ghost_config`, `GhostConfig.sandbox_profile` doc comment, two agents tests.
+3. `ghost_profile` refusal text naming both sources + its test string.
+4. Workspace check: runbook `profile:` error, `runbook_profiles` passed to `unused_profile_diagnostics`, two tests.
+5. Mutation checks, gates, evidence.

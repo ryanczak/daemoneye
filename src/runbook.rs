@@ -62,7 +62,8 @@ fn validate_runbook_content(content: &str) -> Result<()> {
 /// Parse YAML-like frontmatter from markdown.
 ///
 /// If the content starts with `---\n`, finds the closing `\n---\n` and
-/// extracts `tags:`, `memories:`, and `ghost_mode:` fields.  Returns
+/// extracts `tags:`, `memories:`, and `ghost_mode:` fields (including the
+/// ghost's `profile:` sandbox profile name).  Returns
 /// `(tags, memories, ghost_config, body_after_frontmatter)`.
 fn parse_frontmatter(raw: &str) -> (Vec<String>, Vec<String>, GhostConfig, String) {
     if !raw.starts_with("---\n") {
@@ -94,6 +95,7 @@ fn parse_frontmatter(raw: &str) -> (Vec<String>, Vec<String>, GhostConfig, Strin
         let auto_approve_commands = parse_bool_field(frontmatter, "auto_approve_commands");
         let allow_tui_input = parse_bool_field(frontmatter, "allow_tui_input");
         let agent = parse_string_field(frontmatter, "agent");
+        let profile = parse_string_field(frontmatter, "profile");
         let hosts = parse_list_field(frontmatter, "hosts");
         let skills = parse_list_field(frontmatter, "skills");
 
@@ -107,7 +109,7 @@ fn parse_frontmatter(raw: &str) -> (Vec<String>, Vec<String>, GhostConfig, Strin
             auto_approve_commands,
             allow_tui_input,
             agent,
-            sandbox_profile: None,
+            sandbox_profile: profile,
             tool_policy: None,
             spawn_depth: 0,
             parent_job_id: None,
@@ -582,6 +584,23 @@ Last updated: 2026-03-01
         assert!(
             !gc.allow_tui_input,
             "a runbook without the line opts out, so a ghost may type only at a prompt"
+        );
+    }
+
+    #[test]
+    fn runbook_parses_profile() {
+        let raw = "---\nenabled: true\nprofile: fit-disk\n---\n# Runbook: test\n\n## Alert Criteria\n- x\n";
+        let (_, _, gc, _) = parse_frontmatter(raw);
+        assert_eq!(
+            gc.sandbox_profile,
+            Some("fit-disk".to_string()),
+            "profile: in the frontmatter must reach the ghost config"
+        );
+        let without = "---\nenabled: true\n---\n# Runbook: test\n\n## Alert Criteria\n- x\n";
+        let (_, _, gc, _) = parse_frontmatter(without);
+        assert_eq!(
+            gc.sandbox_profile, None,
+            "a runbook without the line leaves the profile to the agent"
         );
     }
 

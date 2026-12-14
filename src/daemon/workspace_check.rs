@@ -19,10 +19,10 @@ use crate::scheduler::{ActionOn, JobSandbox, JobStatus, ScheduledJob};
 pub fn check_workspace(cfg: &Config) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let agents = agent_diagnostics(cfg, &mut out);
-    runbook_diagnostics(cfg, &agents, &mut out);
+    let runbook_profiles = runbook_diagnostics(cfg, &agents, &mut out);
     prompt_diagnostics(cfg, &mut out);
     prompt_seed_diagnostics(cfg, &mut out);
-    unused_profile_diagnostics(cfg, &agents, &mut out);
+    unused_profile_diagnostics(cfg, &agents, &runbook_profiles, &mut out);
     no_network_job_diagnostics(cfg, &mut out);
     out
 }
@@ -116,8 +116,14 @@ fn agent_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) -> Vec<AgentRefs> 
     agents
 }
 
-/// Each runbook's `agent:` and `hosts:` references.
-fn runbook_diagnostics(cfg: &Config, agents: &[AgentRefs], out: &mut Vec<Diagnostic>) {
+/// Each runbook's `agent:`, `hosts:` and `profile:` references. Returns the
+/// profile names the runbooks' `profile:` frontmatter sets.
+fn runbook_diagnostics(
+    cfg: &Config,
+    agents: &[AgentRefs],
+    out: &mut Vec<Diagnostic>,
+) -> Vec<String> {
+    let mut runbook_profiles: Vec<String> = Vec::new();
     let infos = match crate::runbook::list_runbooks() {
         Ok(infos) => infos,
         Err(e) => {
@@ -126,7 +132,7 @@ fn runbook_diagnostics(cfg: &Config, agents: &[AgentRefs], out: &mut Vec<Diagnos
                 KeyPath::new(),
                 format!("the runbooks could not be listed: {e:#}"),
             ));
-            return;
+            return runbook_profiles;
         }
     };
     for info in infos {
@@ -183,10 +189,23 @@ fn runbook_diagnostics(cfg: &Config, agents: &[AgentRefs], out: &mut Vec<Diagnos
                 ),
             ));
         }
+        if let Some(profile) = &runbook.ghost_config.sandbox_profile
+            && !cfg.sandbox.profile.contains_key(profile)
+        {
+            out.push(error(
+                &file,
+                KeyPath::new().key("profile"),
+                format!(
+                    "runbook {} names sandbox profile {profile}, which has no \
+                     [sandbox.profile.{profile}]; its ghost runs are refused",
+                    info.name
+                ),
+            ));
+        }
+        runbook_profiles.extend(runbook.ghost_config.sandbox_profile.iter().cloned());
     }
+    runbook_profiles
 }
-
-/// The skills' workspace diagnostics: every name in `named` that resolves to
 /// no installed **valid** skill is an `Error`, because the run time refuses
 /// it. Nothing is reported when skills are disabled.
 fn skill_diagnostics(
@@ -279,14 +298,20 @@ fn prompt_seed_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) {
     );
 }
 
-/// With the sandbox enabled, a profile no agent, no host and no
-/// `script_profile` names is a `Warning`.
-fn unused_profile_diagnostics(cfg: &Config, agents: &[AgentRefs], out: &mut Vec<Diagnostic>) {
+/// With the sandbox enabled, a profile no agent, no runbook (`profile:`),
+/// no host and no `script_profile` names is a `Warning`.
+fn unused_profile_diagnostics(
+    cfg: &Config,
+    agents: &[AgentRefs],
+    runbook_profiles: &[String],
+    out: &mut Vec<Diagnostic>,
+) {
     if !cfg.sandbox.enabled {
         return;
     }
     for profile in cfg.sandbox.profile.keys() {
         let named = agents.iter().any(|a| a.sandbox.as_ref() == Some(profile))
+            || runbook_profiles.iter().any(|p| p == profile)
             || cfg
                 .hosts
                 .values()
@@ -302,8 +327,8 @@ fn unused_profile_diagnostics(cfg: &Config, agents: &[AgentRefs], out: &mut Vec<
                 "config.toml",
                 format!(
                     "[sandbox.profile.{profile}] is named by no agent (`sandbox = \
-                     \"{profile}\"`), no host and not script_profile, so nothing \
-                     uses it"
+                     \"{profile}\"`), no runbook (`profile:`), no host and not \
+                     script_profile, so nothing uses it"
                 ),
             ));
         }
@@ -531,6 +556,56 @@ mod tests {
         assert!(
             warnings(&config(&disabled)).is_empty(),
             "no warning with the sandbox disabled"
+        );
+    }
+
+    #[test]
+    fn a_profile_named_only_by_a_runbook_is_not_unused() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        let enabled = format!("{BASE}[sandbox]\nenabled = true\n[sandbox.profile.fit]\n");
+        let fit_warnings = |cfg: &Config| -> Vec<String> {
+            of(&check_workspace(cfg), Severity::Warning)
+                .iter()
+                .filter(|d| d.message.contains("fit"))
+                .map(|d| d.path.to_string())
+                .collect()
+        };
+
+        runbook("fitted", "profile: fit\n");
+        assert!(
+            fit_warnings(&config(&enabled)).is_empty(),
+            "a runbook's profile: names it, so it is not unused"
+        );
+
+        let (_home2, _dir2) = crate::test_home();
+        no_agents();
+        assert_eq!(
+            fit_warnings(&config(&enabled)),
+            ["sandbox.profile.fit"],
+            "without the runbook the profile is unused: the positive control"
+        );
+    }
+
+    #[test]
+    fn runbook_profile_naming_no_profile_is_an_error() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        runbook("fitted", "profile: nope\n");
+        let cfg = config(BASE);
+
+        let diags = check_workspace(&cfg);
+        let errs = of(&diags, Severity::Error);
+        assert_eq!(errs.len(), 1, "the dangling profile is refused: {diags:#?}");
+        assert!(
+            errs[0].path.to_string().ends_with("profile"),
+            "the key path ends in profile: {}",
+            errs[0].path
+        );
+        assert!(
+            errs[0].message.contains("nope"),
+            "the message names the profile: {}",
+            errs[0].message
         );
     }
 

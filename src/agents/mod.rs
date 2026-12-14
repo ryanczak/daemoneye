@@ -240,6 +240,8 @@ pub fn delete_agent(name: &str) -> Result<()> {
 ///
 /// Runbook wins for every field that is already explicitly set. Agent values
 /// are applied only when the runbook left a field at its zero/empty default.
+/// The runbook's `profile:` frontmatter wins over the agent's `sandbox`;
+/// the agent's `sandbox` fills in when the runbook names no profile.
 /// Sets `ghost_config.agent` to the agent name unconditionally for audit purposes.
 pub fn apply_agent_to_ghost_config(
     agent: &AgentConfig,
@@ -278,8 +280,11 @@ pub fn apply_agent_to_ghost_config(
         ghost_config.tool_policy = agent.tools.clone();
     }
     ghost_config.agent = Some(agent.name.clone());
-    // sandbox_profile comes only from the agent — a runbook cannot set it.
-    ghost_config.sandbox_profile = agent.sandbox.clone();
+    // The runbook's `profile:` wins; the agent's `sandbox` fills in when the
+    // runbook names no profile.
+    if ghost_config.sandbox_profile.is_none() {
+        ghost_config.sandbox_profile = agent.sandbox.clone();
+    }
 }
 
 /// Build a merged `GhostConfig` for a runbook, applying the agent referenced in
@@ -353,7 +358,9 @@ pub fn list_agents() -> Result<Vec<AgentInfo>> {
 mod tests {
     use super::*;
     use crate::ipc::GhostConfig;
+    use crate::runbook::runbooks_dir;
     use std::env;
+    use std::fs;
 
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -474,6 +481,61 @@ mod tests {
             gc_plain.sandbox_profile, None,
             "an agent without sandbox leaves the ghost's profile None"
         );
+    }
+
+    #[test]
+    fn runbook_profile_wins_over_agent_sandbox() {
+        let agent = sample_config("test-agent");
+        let mut with_one = agent.clone();
+        with_one.sandbox = Some("from-agent".to_string());
+
+        let mut gc_runbook = GhostConfig::default();
+        gc_runbook.sandbox_profile = Some("from-runbook".to_string());
+        apply_agent_to_ghost_config(&with_one, &mut gc_runbook);
+        assert_eq!(
+            gc_runbook.sandbox_profile,
+            Some("from-runbook".to_string()),
+            "the runbook's profile: wins over the agent's sandbox"
+        );
+
+        let mut gc_no_runbook = GhostConfig::default();
+        apply_agent_to_ghost_config(&with_one, &mut gc_no_runbook);
+        assert_eq!(
+            gc_no_runbook.sandbox_profile,
+            Some("from-agent".to_string()),
+            "without a runbook profile:, the agent's sandbox fills in"
+        );
+    }
+
+    #[test]
+    fn merged_runbook_keeps_its_profile_over_the_agent() {
+        let tmp = temp_home();
+        with_home(&tmp, || {
+            let mut agent = sample_config("researcher");
+            agent.sandbox = Some("from-agent".to_string());
+            save_agent(&agent).unwrap();
+
+            fs::create_dir_all(runbooks_dir()).unwrap();
+            let raw = "---\nenabled: true\nagent: researcher\nprofile: from-runbook\n---\n# Runbook: profiled\n\n## Alert Criteria\n- x\n";
+            std::fs::write(runbooks_dir().join("profiled.md"), raw).unwrap();
+            let rb = crate::runbook::load_runbook("profiled").unwrap();
+
+            let merged = merge_runbook_ghost_config(&rb);
+            assert_eq!(
+                merged.sandbox_profile,
+                Some("from-runbook".to_string()),
+                "merge_runbook_ghost_config keeps the runbook's profile:"
+            );
+
+            let mut base = rb.ghost_config.clone();
+            base.agent = Some("researcher".to_string());
+            let merged_from = merge_runbook_ghost_config_from(&rb, base);
+            assert_eq!(
+                merged_from.sandbox_profile,
+                Some("from-runbook".to_string()),
+                "merge_runbook_ghost_config_from (the spawn_ghost_shell path) keeps the runbook's profile:"
+            );
+        });
     }
 
     #[test]
