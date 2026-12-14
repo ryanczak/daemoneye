@@ -1,7 +1,7 @@
 # Phase 10a — fit-docs: how a fit works, in the prompt, CLAUDE.md and the README
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-14
 **Depends on:** phases 04 (workspace mounts), 07a–08b2 (`trial_sandbox`), 09a–09b3 (`apply_sandbox_fit`)
 **Estimated diff:** about +40 lines of prose across three files; no code
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-14 — drafted, and taken over by the architect at once (in-progress). This is a docs-only phase, and GLM stalls on docs phases (memory: glm-read-paralysis).
+- 2026-12-14 — takeover → done (7b8f3516).
 
 ## Why
 
@@ -60,3 +61,13 @@ M49's tools are built, but three places still describe sandboxes as they were be
 5. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
 
 ## Update Log
+
+### Takeover — 2026-12-14 (done)
+
+- **Commit:** 7b8f3516. It touches `assets/prompts/sre.toml`, the CLAUDE.md Sandbox section (new **Mounts** and **Fitting** bullets), and the README's "Sandboxed Agents" list (new **Mounts** and **Fitting** bullets, and a narrowed secrets limit).
+- **Criteria:** 1 → `1`; 2 → `1`; 3 → `2`; 4 → `2`. `sre.toml` still parses (`tomllib`).
+- **Gates:**
+  - `cargo fmt --all -- --check`: clean.
+  - `cargo clippy --all-targets --all-features -- -D warnings`: clean.
+  - Full `cargo test`: `grep 'test result' | grep -vc 'ok\.'` printed `0`; the lib tests gave `test result: ok. 4471 passed; 0 failed; 10 ignored`.
+- **Leak check:** `find ~/.daemoneye -newer leak-marker-p09b3 -type f`, excluding logs, run and index files, printed nothing, and `~/.config/sbx` is absent.

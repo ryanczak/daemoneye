@@ -153,7 +153,7 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 | 09b1 | apply-prompt ([phase-09b1-apply-prompt.md](phase-09b1-apply-prompt.md)) — `ApplyFitPrompt` / `ApplyFitResponse` and the yes/no chat panel | done |
 | 09b2 | apply-commit ([phase-09b2-apply-commit.md](phase-09b2-apply-commit.md)) — write the plan all-or-nothing: each write undone in reverse on the first failure | done |
 | 09b3 | apply-tool ([phase-09b3-apply-tool.md](phase-09b3-apply-tool.md)) — `apply_sandbox_fit`: a passed trial required, the plan, the panel, the commit and the reload; its docs | done |
-| 10a | fit-docs ([phase-10a-fit-docs.md](phase-10a-fit-docs.md)) — `sre.toml` fitting guidance, CLAUDE.md and README: mounts, fitting, the binding | in-progress |
+| 10a | fit-docs ([phase-10a-fit-docs.md](phase-10a-fit-docs.md)) — `sre.toml` fitting guidance, CLAUDE.md and README: mounts, fitting, the binding | done |
 | 10b | fit-live-close — the architecture § 2.6 update, the live script and runbook fits, the milestone close (PE gates) | todo |
 
 ## Notes

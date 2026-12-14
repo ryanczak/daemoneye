@@ -18,9 +18,15 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted; M49 phase 10 fit-docs-live-close is next.
+**Active phase:** M49 phase 10b fit-live-close (not drafted): the
+architecture § 2.6 update, the live script and runbook fits, and the
+milestone close. Each part is a PE gate.
 
-M49 history: Phase 09b3 apply-tool
+M49 history: Phase 10a fit-docs
+([`phase-10a-fit-docs.md`](milestones/M49-sandbox-fitting/phase-10a-fit-docs.md)),
+done 2026-12-14 (taken over at once as a docs-only phase: mounts, fitting
+and the binding in the prompt, CLAUDE.md and the README).
+Phase 09b3 apply-tool
 ([`phase-09b3-apply-tool.md`](milestones/M49-sandbox-fitting/phase-09b3-apply-tool.md)),
 done 2026-12-14 (completed at turn 412; bounced on bug-09b3-1, a leftover
 debug `println!` and "no kit directory" checks that could not fail; the
