@@ -214,3 +214,78 @@ Work on phase 09a has begun. Task breakdown:
 4. Add `profile_edits` and its test.
 5. Add `ApplyInputs`, `ApplyPlan`, `plan_apply` and their three tests.
 6. Run the four gates and the mutation checks (criterion 3), then commit.
+
+### Update — 2026-12-14 (end-to-end verification)
+
+All evidence below is pasted verbatim from this session's command runs.
+
+**Criterion 1** — the tests-exist loop prints nothing, and `cargo test` passes:
+
+```
+$ for t in kit_credentials_reads_each_credential_capability kit_credentials_refuses_a_bad_service_or_domain merge_bindings_adds_to_the_file_sbx_wrote merge_bindings_refuses_a_file_it_does_not_understand merge_bindings_quotes_a_wildcard_domain set_runbook_profile_replaces_appends_or_prepends profile_edits_unset_a_profile_already_there plan_apply_for_a_job_names_every_write_and_grant plan_apply_for_a_runbook_sets_its_profile plan_apply_refuses_a_runbook_it_cannot_read; do grep -rqE "fn $t\b" src/ || echo "missing: $t"; done
+(no output)
+```
+
+```
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 4452 filtered out; finished in 0.01s
+```
+
+(full `cargo test`: `test result: ok. 4452 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 166.52s`, plus every integration target green.)
+
+**Criterion 2**:
+
+```
+$ grep -c '^pub mod fit_apply;' src/config/mod.rs
+1
+```
+
+**Criterion 3** — mutation checks, run once each, then restored by patching the
+exact lines back (the checkout tool refused `git checkout --` on a session-touched
+file, so each restore was the inverse `patch`, verified with `git diff --stat`):
+
+- Drop `deny_unknown_fields` from the file struct (changed to `#[serde()]`):
+  ```
+  test config::fit_apply::tests::merge_bindings_refuses_a_file_it_does_not_understand ... FAILED
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4461 filtered out; finished in 0.00s
+  ```
+- Render domains unquoted:
+  ```
+  test config::fit_apply::tests::merge_bindings_quotes_a_wildcard_domain ... FAILED
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4461 filtered out; finished in 0.00s
+  ```
+- Skip the `Unset` in `profile_edits` (the `edits.push(Edit::Unset { … })` block
+  replaced with a comment):
+  ```
+  test config::fit_apply::tests::profile_edits_unset_a_profile_already_there ... FAILED
+  thread '…' panicked at src/config/fit_apply.rs:616:9:
+  assertion `left == right` failed
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4461 filtered out; finished in 0.00s
+  ```
+  The failing assertion is the test's first one: the edit list no longer starts
+  with `Unset`. (An earlier form of the test asserted only the final planned
+  candidate, which the mutation's surviving `Set` of `mixins` reproduces by
+  replacing the whole table; the first-edit assertion is what pins the mutation.)
+- After each mutation the exact original lines were patched back; `git diff --stat`
+  confirmed only this phase doc differed before the gates were re-run.
+
+**Criterion 4**:
+
+```
+$ git diff --stat 7fe1c724 -- src/ ':!src/config/fit_apply.rs' ':!src/config/mod.rs'
+(no output)
+$ cargo test --test hygiene --test layering --test doc_truth
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.35s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.28s
+```
+
+**Criterion 5**:
+
+```
+$ git diff 7fe1c724 -- src/ | grep -c '^+.*#\[allow'
+0
+```
+
+**Gates** (all green): `cargo fmt --all`, `cargo build` (no warnings),
+`cargo clippy --all-targets --all-features -- -D warnings`,
+`cargo test` (4452 lib tests + all integration targets, 0 failed).
