@@ -1,7 +1,7 @@
 # Phase 09b3 — apply-tool: `apply_sandbox_fit` binds a fit that passed its trial
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-14
 **Depends on:** phase 09a (`plan_apply`), 09b1 (`ApplyFitPrompt`), 09b2 (`commit_apply`), 07b2/08b2 (`trial_sandbox`)
 **Estimated diff:** about +600 lines: one new executor module (about 60% tests), the tool plumbing across the `CallKind` sites, a session field, and the docs
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-14 — drafted (todo).
+- 2026-12-14 — review → in-progress: bounced on [bug-09b3-1](bugs/bug-09b3-1.md) (minor: a leftover debug `println!` in `a_working_trial_records_the_draft_as_passed`, and "no kit directory" assertions in `apply_refuses_a_ghost_a_missing_draft_and_an_untried_one` that name paths which never exist).
 
 ## Goal
 
@@ -180,6 +181,10 @@ Today criterion 1 prints seven `missing:` lines, criterion 2 prints `0`, and cri
 5. **Preservation.** `git diff --stat 6a61097f -- src/config/fit_apply.rs src/daemon/executor/fit_apply_commit.rs src/daemon/executor/sbx_trial.rs src/cli/ src/ipc.rs Cargo.toml Cargo.lock` prints nothing. `cargo test --test hygiene --test layering --test doc_truth` passes.
 6. **No silencer.** `git diff 6a61097f -- src/ | grep -c '^+.*#\[allow'` prints `0`.
 7. **Evidence.** Paste into the Update Log each `test result:` line exactly as the command prints it: the lines from criterion 4, and the green lines for criteria 1, 3 and 5. Use no `...` elisions and add no lines of your own.
+8. **Bounce 1 ([bug-09b3-1](bugs/bug-09b3-1.md)): no debug call.** `grep -c 'println!' src/daemon/executor/dispatch_fit_apply.rs` prints `0`. Today it prints `1`.
+9. **Bounce 1 ([bug-09b3-1](bugs/bug-09b3-1.md)): the "no kit directory" checks can fail.**
+   - `grep -cE 'kits\.join\("(anything|fit-job-x)"\)' src/daemon/executor/dispatch_fit_apply.rs` prints `0`. Today it prints `2`.
+   - Mutation, run once: insert `let _ = std::fs::create_dir_all(env.paths.kits.join(&draft.name));` immediately before `let passed = with_sessions(` in `apply_sandbox_fit`. Then `cargo test --lib apply_refuses_a_ghost_a_missing_draft_and_an_untried_one` FAILS. Today it passes. Paste the `test result:` line, and restore with `git checkout -- src/daemon/executor/dispatch_fit_apply.rs` after you commit the fix.
 
 ## Scope
 
@@ -415,3 +420,23 @@ kill: (-1886658): No such process
 **Commit:** 13eb74e042263f80b54b5c53ce6cb5ee85571d80
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-14
+
+- **Verdict:** bounced. See [bug-09b3-1](bugs/bug-09b3-1.md) (minor).
+  - The leftover debug loop `for call in fx.calls…{ println!("CALL: {:?}", call); }` at `dispatch_fit_apply.rs:864–866` breaks STANDARDS §1 ("No debug calls").
+  - `apply_refuses_a_ghost_a_missing_draft_and_an_untried_one` checks `kits.join("anything")` (line 578) and `kits.join("fit-job-x")` (line 598). The draft name is `fit-job-<uuid>`, so neither path can ever exist. A probe (reverted) created `kits/<draft.name>` just before the pass check, and the test still passed.
+- **Reviewer re-run:**
+  - `cargo fmt --all -- --check` was clean, and `cargo clippy --all-targets --all-features -- -D warnings` was clean.
+  - In the full `cargo test`, `grep 'test result' | grep -vc 'ok\.'` printed `0`, with lib `4471 passed; 0 failed; 10 ignored`.
+  - hygiene, layering and doc_truth passed (16, 13 and 14).
+  - Criteria 1, 2, 3, 5 and 6 hold.
+  - The three mutations each failed their named test: `a_changed_draft_must_pass_again`, `a_declined_apply_writes_nothing` and `a_working_trial_records_the_draft_as_passed`.
+  - The leak check printed nothing, and `~/.config/sbx` is absent.
+  - The sbx shim logged 0 calls, and no `sbx daemon start` process was running.
+- **Production code:** correct against the spec. Every refusal (ghost, no session, target, draft, pass and read/plan errors) returns before any frame. The prompt is always asked. A decline writes nothing. `commit_apply` is used. No value reaches a result, log or event. There is no production `unwrap`/`expect`.
+- **Nits (not bounced):**
+  - `a_working_trial_records_the_draft_as_passed` lives in `dispatch_fit_apply.rs`, though the spec placed it in `dispatch_fit.rs`'s tests, and the Update Log gives no reason.
+  - The `file src/daemon/executor/mod.rs 812` allowlist comment does not name 09b3.
+  - The `ResolvedTarget::Job` doc says "id and its script's name", but the variant holds only the id.
+- **Executor:** GLM-5.3-Flash

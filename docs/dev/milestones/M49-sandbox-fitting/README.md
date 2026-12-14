@@ -152,7 +152,7 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 | 09a | apply-plan ([phase-09a-apply-plan.md](phase-09a-apply-plan.md)) — the pure plan: the kit, the profile edits, the target's binding, the merged sbx credential binding and the panel's lines | done |
 | 09b1 | apply-prompt ([phase-09b1-apply-prompt.md](phase-09b1-apply-prompt.md)) — `ApplyFitPrompt` / `ApplyFitResponse` and the yes/no chat panel | done |
 | 09b2 | apply-commit ([phase-09b2-apply-commit.md](phase-09b2-apply-commit.md)) — write the plan all-or-nothing: each write undone in reverse on the first failure | done |
-| 09b3 | apply-tool ([phase-09b3-apply-tool.md](phase-09b3-apply-tool.md)) — `apply_sandbox_fit`: a passed trial required, the plan, the panel, the commit and the reload; its docs | review      |
+| 09b3 | apply-tool ([phase-09b3-apply-tool.md](phase-09b3-apply-tool.md)) — `apply_sandbox_fit`: a passed trial required, the plan, the panel, the commit and the reload; its docs | in-progress (bounced: [bug-09b3-1](bugs/bug-09b3-1.md)) |
 | 10 | fit-docs-live-close — `sre.toml` fitting guidance, CLAUDE.md, README, architecture; the live fits | todo |
 
 ## Notes
