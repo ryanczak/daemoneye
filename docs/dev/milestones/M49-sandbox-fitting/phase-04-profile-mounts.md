@@ -1,7 +1,7 @@
 # Phase 04 — profile-mounts: a profile's host mounts, passed as `--mount` at create, and the refused paths
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** in-progress (bounced at review: bugs/bug-04-1.md, bugs/bug-04-2.md)
 **Drafted:** 2026-12-13
 **Depends on:** phase 03
 **Estimated diff:** about +350 / −5 lines (about half tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-13 — drafted (todo).
+- 2026-12-13 — review → in-progress: bounced on bug-04-1 (`create_sandbox` resolves mounts against `~/.daemoneye`, not `$HOME`) and bug-04-2 (a warning whose text says " mounts" becomes an Error).
 
 ## Goal
 
@@ -141,6 +142,13 @@ Today the first four print `missing: …` or `0`.
    - `cargo test --lib create_sandbox` and `cargo test --lib ensure_sandbox` pass, with every existing test unchanged.
    - `git diff --stat HEAD -- src/shell/sbx.rs Cargo.toml Cargo.lock` prints nothing.
    - `cargo test --test hygiene --test layering --test doc_truth` passes.
+6. **Bounce 1 (bug-04-1, bug-04-2).** Read both bug docs first. Today this loop prints all three names:
+   `for t in create_sandbox_expands_a_tilde_mount_against_home create_sandbox_refuses_sbx_state_under_home sandbox_diagnostics_keep_a_warning_whose_text_says_mounts; do grep -rqE "fn $t\\b" src/ || echo "missing: $t"; done`
+   - It prints nothing, each test asserts what its bug's Definition of done says, and `cargo test` passes.
+   - Mutation, run once: put `&crate::config::config_dir()` back as `create_sandbox`'s `home` argument to `resolve_mounts`. `create_sandbox_expands_a_tilde_mount_against_home` and `create_sandbox_refuses_sbx_state_under_home` fail. Restore it. Paste the `test result:` line.
+   - The `resolve_mounts` verdict in `create_sandbox` and in the `ensure_sandbox` pre-check uses the same `home`.
+   - `profile_mount_problems_are_errors` and every phase-04 test above pass unchanged.
+
 5. **Evidence.** Paste into the Update Log:
    - the line from edit step 1;
    - the lines from criterion 3;
@@ -380,3 +388,13 @@ kill: (-481047): No such process
 **Commit:** 3a7f14304ccd53e8e33f55e0b82426a19c88fab5
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-13 (bounced)
+
+- Gates at 3a7f1430: `cargo fmt --all -- --check` exit 0; `cargo build` exit 0; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test`: `test result: ok. 4370 passed; 0 failed; 10 ignored; …` (lib), every suite 0 failed.
+- Criteria 1–4 hold as pasted; the reviewer's mutation re-runs failed as required (`test result: FAILED. 0 passed; 2 failed; …` for `refused_mount` → `None`, `0 passed; 1 failed` for the deleted pre-check) and were restored.
+- Real-`HOME` leak check: nothing. Lib suite under a logging `sbx` shim first on `PATH`: 0 calls; `pgrep -fc '^/usr/bin/sbx daemon start'` 0 before and after.
+- **bug-04-1 (major):** `create_sandbox` passes `config_dir()` (`~/.daemoneye`) as `home`, so a `~/etc` mount binds `~/.daemoneye/etc` and `~/.sbx` is not refused there.
+- **bug-04-2 (minor):** the diagnostics severity matcher turns any `[sandbox]` warning whose operator text says " mounts" into an `Error`.
+- Reviewer nits fixed in 79961ce8: the duplicated pre-check comment, the dead `home` binding and `let _ = home;` in `profile_mount_problems_are_errors`, and `mount_profile`'s false "no space" doc sentence.
+- See acceptance criterion 6.
