@@ -1,7 +1,7 @@
 # Phase 02 — bg-shell-close: a host background shell closes, and a closed shell frees its slot (#27)
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-13
 **Depends on:** phase 01
 **Estimated diff:** about +150 / −10 lines (mostly tests)
@@ -115,3 +115,77 @@ You have up to 1200 turns, so use them efficiently.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-13 23:10 (started)
+
+Work on phase 02 has begun: status flipped to `in-progress`, README row updated.
+
+**Task breakdown:**
+1. `check_owner_cap_ignores_exited_records` in `registry_tests.rs` (fails first), then the `exited_unix` filter in `check_owner_cap`.
+2. `spawn_for_takes_the_slot_a_closed_shell_freed` through `spawn_for` with a stub spawn.
+3. `bg_host_run_closes_its_shell_after_the_message_lands` and `bg_host_run_that_did_not_complete_keeps_its_shell` in `bg_shell`'s tests, then the host-branch close in `dispatch_background.rs` (close step handed the chat owner, after the notice, only when the outcome is known).
+4. Doc clauses: `assets/prompts/sre.toml` (wait=false bullets) and CLAUDE.md lifecycle step 4.
+5. Gates, mutation check, evidence.
+
+### Update — 2026-12-13 (escalation)
+
+**Chosen lever:** resume
+**Rationale:** Run 1 (146 turns) finished the registry half, which the architect ran green: the `check_owner_cap` filter and both registry tests. It then stalled on reads (NoProgressStall at 100) before its first `bg_shell` edit. The remaining work is small and the spec was right, so the resume carries the missing design facts rather than re-dispatching.
+
+### Update — 2026-12-13 (evidence)
+
+Criterion 1, edit step 1 loop (prints nothing = all four tests exist):
+
+```
+$ for t in check_owner_cap_ignores_exited_records spawn_for_takes_the_slot_a_closed_shell_freed bg_host_run_closes_its_shell_after_the_message_lands bg_host_run_that_did_not_complete_keeps_its_shell; do grep -rqE "fn $t\b" src || echo "missing: $t"; done
+(no output)
+```
+
+Criterion 2 and 3 greps:
+
+```
+$ grep -c 'bg_shell::await_and_notify(' src/daemon/executor/dispatch_background.rs
+0
+$ grep -c 'dedicated shell closes' assets/prompts/sre.toml
+1
+$ grep '^4\. An approved' CLAUDE.md | grep -c closes
+1
+```
+
+Criterion 4, mutation check — `exited_unix` filter removed from `check_owner_cap`:
+
+```
+test shell::registry::tests::check_owner_cap_ignores_exited_records ... FAILED
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4367 filtered out; finished in 0.00s
+```
+
+Filter restored:
+
+```
+test shell::registry::tests::check_owner_cap_ignores_exited_records ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4367 filtered out; finished in 0.00s
+```
+
+Criterion 1 and 5, green lines:
+
+```
+$ cargo test --lib bg_host_run
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 4366 filtered out; finished in 0.07s
+
+$ cargo test --lib spawn_for_takes_the_slot_a_closed_shell_freed
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4367 filtered out; finished in 0.01s
+
+$ cargo test --lib bg_shell::tests   (includes bg_notify_and_close_closes_after_the_message_lands, unchanged)
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 4345 filtered out; finished in 2.99s
+
+$ cargo test --test hygiene --test layering --test doc_truth
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.18s
+
+$ cargo test  (full)
+test result: ok. 4358 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 167.86s
+
+$ git diff --stat 96f00e51 -- Cargo.toml Cargo.lock
+(no output)
+```

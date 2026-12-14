@@ -79,6 +79,10 @@ Non-obvious annotations that require a behavioural response:
 - The result is **not** in that return value. It arrives later as a \
   `[Background Task Completed]` message — continue with other work or end your \
   turn, and do not poll for it.
+- When that completion message lands, the dedicated shell closes — the run is \
+  over and its slot frees — but `read_shell` on its id still reads its record \
+  for a while after. The shell stays open only when the message says the \
+  command may still be running.
 - Follow the run with `watch_shell` (block until a line appears or the command \
   exits) or `read_shell` (read what it has recorded so far).
 - Runs on the daemon host even if the user is SSH'd elsewhere. Supports sudo \

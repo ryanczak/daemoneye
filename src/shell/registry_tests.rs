@@ -458,6 +458,28 @@ fn registry_check_owner_cap_zero_means_unlimited() {
 }
 
 #[test]
+fn check_owner_cap_ignores_exited_records() {
+    let mut existing = HashMap::new();
+    let mut exited = record(0, Owner::Chat("a".into()));
+    exited.exited_unix = Some(1234);
+    existing.insert("s0".into(), exited);
+
+    assert!(
+        check_owner_cap(&existing, &Owner::Chat("a".into()), 1).is_ok(),
+        "one exited record must not count against the cap: closing a shell frees its slot"
+    );
+
+    let mut existing = HashMap::new();
+    existing.insert("s0".into(), record(0, Owner::Chat("a".into())));
+    let refused = check_owner_cap(&existing, &Owner::Chat("a".into()), 1)
+        .expect_err("one live record at cap one must refuse");
+    assert!(
+        refused.downcast_ref::<OwnerCapExceeded>().is_some(),
+        "the refusal stays a typed OwnerCapExceeded"
+    );
+}
+
+#[test]
 fn cap_refusal_is_typed() {
     let mut existing = HashMap::new();
     existing.insert("s0".into(), record(0, Owner::Chat("a".into())));
@@ -856,6 +878,45 @@ async fn registry_spawn_for_releases_the_slot_when_the_spawn_fails() {
         allocate_index(&occupied),
         0,
         "the released slot must be reallocatable"
+    );
+}
+
+#[tokio::test]
+async fn spawn_for_takes_the_slot_a_closed_shell_freed() {
+    let (_home, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let first = spawn_for(&reg, Owner::Chat("a".into()), 1, false, |_id| async {
+        Ok(())
+    })
+    .await
+    .expect("the first spawn at cap one must succeed");
+
+    with_shells(&reg, |store| {
+        let record = store.get_mut(first.as_str()).expect("the record exists");
+        record.exited_unix = Some(1234);
+    });
+
+    let second = spawn_for(&reg, Owner::Chat("a".into()), 1, false, |_id| async {
+        Ok(())
+    })
+    .await
+    .expect("a closed shell's slot must be spawnable again at cap one");
+
+    with_shells(&reg, |store| {
+        assert_eq!(
+            store.len(),
+            2,
+            "both records stay until the reaper removes them"
+        );
+        assert!(
+            store.contains_key(first.as_str()),
+            "the closed shell's record survives the spawn, so read_shell keeps working"
+        );
+    });
+    assert_ne!(
+        first.as_str(),
+        second.as_str(),
+        "the new spawn must take a fresh id, not the closed shell's"
     );
 }
 

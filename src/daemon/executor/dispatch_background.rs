@@ -145,10 +145,10 @@ where
                 None,
                 &text,
             );
+            let close_owner = owner.clone();
+            let close_reg = shells.clone();
+            let close_bus = bus.clone();
             if sandboxed {
-                let close_owner = owner.clone();
-                let close_reg = shells.clone();
-                let close_bus = bus.clone();
                 tokio::spawn(bg_shell::await_notify_and_close(
                     close_bus,
                     sessions.clone(),
@@ -169,13 +169,23 @@ where
                 ));
             } else {
                 let bg_bus = bus.clone();
-                tokio::spawn(bg_shell::await_and_notify(
+                tokio::spawn(bg_shell::await_notify_and_close_when_done(
                     bg_bus,
                     sessions.clone(),
                     session_id.map(|s| s.to_string()).unwrap_or_default(),
                     cmd.to_string(),
                     start,
                     handle,
+                    move |id: crate::shell::ShellId| async move {
+                        let closed = crate::daemon::executor::knowledge::close_shell_with(
+                            &close_reg,
+                            id.as_str(),
+                            &close_owner,
+                            std::time::Duration::from_secs(5),
+                        )
+                        .await;
+                        log::debug!("background shell {id} close: {closed}");
+                    },
                 ));
             }
             Ok(ToolCallOutcome::Result(text))

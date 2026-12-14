@@ -405,6 +405,11 @@ pub(super) fn background_notice(
 /// history sink takes that lock, and the bus lock is held across inline
 /// delivery — the two would deadlock. The session-gone check runs under the
 /// lock; the publish happens after it is released.
+///
+/// Returns whether the run's outcome is known: the handle delivered a
+/// finished command, or the timeout's Ctrl-C ended it. `false` includes the
+/// session-gone early return — a caller that closes the shell on `true` must
+/// keep a shell whose run said "may still be running".
 pub(super) async fn await_and_notify(
     bus: std::sync::Arc<crate::bus::Bus>,
     sessions: SessionStore,
@@ -412,7 +417,7 @@ pub(super) async fn await_and_notify(
     cmd: String,
     start: BackgroundStart,
     handle: CommandHandle,
-) {
+) -> bool {
     let BackgroundStart {
         run_id,
         shell_id,
@@ -422,10 +427,12 @@ pub(super) async fn await_and_notify(
     // An interrupted run — past its timeout, then exited on the Ctrl-C — has
     // a real outcome. It is indexed and gets its own completion message, but
     // it did not finish on its own, so it still reports as a failure.
+    let mut known = false;
     let mut interrupted: Option<CommandOutcome> = None;
     let outcome: Result<CommandOutcome, String> = match handle.outcome.await {
         Ok(Ok(inner)) => {
             shell_exec::index_command_output(&reg, &cmd, &shell_id, &inner, before).await;
+            known = true;
             Ok(inner)
         }
         Ok(Err(e)) => match e.downcast::<crate::shell::CommandTimedOut>() {
@@ -434,6 +441,7 @@ pub(super) async fn await_and_notify(
                 if let Some(inner) = timed_out.interrupted {
                     shell_exec::index_command_output(&reg, &cmd, &shell_id, &inner, before).await;
                     interrupted = Some(inner);
+                    known = true;
                 }
                 Err(text)
             }
@@ -455,7 +463,7 @@ pub(super) async fn await_and_notify(
             run_id: run_id.clone(),
             event: TurnLogEvent::RunFinished { state },
         });
-        return;
+        return known;
     }
 
     // Phase 2 (unlocked): pure formatting, then the publish — the history
@@ -479,6 +487,7 @@ pub(super) async fn await_and_notify(
         run_id,
         event: TurnLogEvent::RunFinished { state },
     });
+    known
 }
 
 /// The `command` record of a finished background run: where the exit code is
@@ -527,6 +536,30 @@ pub(super) async fn await_notify_and_close<F, Fut>(
     let shell_id = start.shell_id.clone();
     await_and_notify(bus, sessions, session_id, cmd, start, handle).await;
     close(shell_id).await;
+}
+
+/// [`await_and_notify`] to completion, then `close(shell_id)` only when the
+/// run's outcome is known. A host shell's run can report "the command may
+/// still be running in shell …" — the reader ended with no outcome, or the
+/// timeout's Ctrl-C did not end the command — and that must stay true, so
+/// the shell stays open.
+pub(super) async fn await_notify_and_close_when_done<F, Fut>(
+    bus: std::sync::Arc<crate::bus::Bus>,
+    sessions: SessionStore,
+    session_id: String,
+    cmd: String,
+    start: BackgroundStart,
+    handle: CommandHandle,
+    close: F,
+) where
+    F: FnOnce(ShellId) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let shell_id = start.shell_id.clone();
+    let known = await_and_notify(bus, sessions, session_id, cmd, start, handle).await;
+    if known {
+        close(shell_id).await;
+    }
 }
 
 /// The `RunFinished` state a resolved (or dropped) handle reports.
@@ -1436,6 +1469,141 @@ mod tests {
             "the [Background Task Completed] message must already be in the \
              session when the close runs: {log:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn bg_host_run_closes_its_shell_after_the_message_lands() {
+        let (_home, _dir) = crate::test_home();
+        let reg = ShellRegistry::default();
+        let session_id = "bg-host-close".to_string();
+        let sessions = store_with_entry(&session_id);
+        let (start, handle) = start_background_with(
+            &reg,
+            Owner::Chat(session_id.clone()),
+            "echo DONE",
+            5,
+            spawn_in_process_host,
+        )
+        .await
+        .expect("the command starts");
+
+        let closed: Arc<Mutex<Vec<(String, bool)>>> = Arc::new(Mutex::new(Vec::new()));
+        let close_log = Arc::clone(&closed);
+        await_notify_and_close_when_done(
+            notice_sinks::test_bus(sessions.clone(), Severity::Warning),
+            sessions.clone(),
+            session_id.clone(),
+            "echo DONE".to_string(),
+            start.clone(),
+            handle,
+            move |id: ShellId| {
+                let close_log = Arc::clone(&close_log);
+                async move {
+                    let message_there =
+                        with_sessions(&sessions, |store| {
+                            store
+                                .get(&session_id)
+                                .map(|entry| {
+                                    entry.history.messages.iter().any(|m| {
+                                        m.content.starts_with("[Background Task Completed]")
+                                    })
+                                })
+                                .unwrap_or(false)
+                        });
+                    close_log
+                        .lock()
+                        .expect("close log lock")
+                        .push((id.as_str().to_string(), message_there));
+                }
+            },
+        )
+        .await;
+
+        let log = closed.lock().expect("close log lock");
+        assert_eq!(
+            log.len(),
+            1,
+            "a completed run's close step runs exactly once, after the await: {log:?}"
+        );
+        assert_eq!(
+            log[0].0,
+            start.shell_id.as_str(),
+            "the close step is handed the run's own shell id: {log:?}"
+        );
+        assert!(
+            log[0].1,
+            "the [Background Task Completed] message must already be in the \
+             session when the close runs: {log:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn bg_host_run_that_did_not_complete_keeps_its_shell() {
+        let (_home, _dir) = crate::test_home();
+        let reg = ShellRegistry::default();
+        let session_id = "bg-host-keep".to_string();
+        let sessions = store_with_entry(&session_id);
+        let (start, real_handle) = start_background_with(
+            &reg,
+            Owner::Chat(session_id.clone()),
+            "sleep 30",
+            20,
+            spawn_in_process_host,
+        )
+        .await
+        .expect("the command starts");
+
+        let (tx, rx) = tokio::sync::oneshot::channel::<Result<CommandOutcome, anyhow::Error>>();
+        drop(tx);
+        let handle = crate::shell::CommandHandle {
+            outcome: rx,
+            nonce: real_handle.nonce,
+        };
+
+        let closed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let close_log = Arc::clone(&closed);
+        await_notify_and_close_when_done(
+            notice_sinks::test_bus(sessions.clone(), Severity::Warning),
+            sessions.clone(),
+            session_id.clone(),
+            "sleep 30".to_string(),
+            start.clone(),
+            handle,
+            move |id: ShellId| {
+                let close_log = Arc::clone(&close_log);
+                async move {
+                    close_log
+                        .lock()
+                        .expect("close log lock")
+                        .push(id.as_str().to_string());
+                }
+            },
+        )
+        .await;
+
+        assert!(
+            closed.lock().expect("close log lock").is_empty(),
+            "the reader ended with no outcome, so the message says the command \
+             may still be running — the shell must stay open"
+        );
+        let message_there = with_sessions(&sessions, |store| {
+            store
+                .get(&session_id)
+                .map(|entry| {
+                    entry.history.messages.iter().any(|m| {
+                        m.content.starts_with("[Background Task Completed]")
+                            && m.content.contains("may still be running in shell")
+                    })
+                })
+                .unwrap_or(false)
+        });
+        assert!(
+            message_there,
+            "the session still gets its [Background Task Completed] notice, \
+             saying the command may still be running"
+        );
+
+        close_shell_in_process(start.shell_id.clone()).await;
     }
 
     #[test]

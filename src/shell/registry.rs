@@ -316,6 +316,7 @@ pub fn check_owner_cap(
     let held = existing
         .values()
         .filter(|record| record.owner.key() == owner_key)
+        .filter(|record| record.exited_unix.is_none())
         .count() as u32;
     if held >= max_per_owner {
         return Err(anyhow::Error::new(OwnerCapExceeded {
