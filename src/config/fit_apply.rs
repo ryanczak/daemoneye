@@ -145,18 +145,16 @@ pub fn merge_bindings(
     existing: Option<&str>,
     grants: &[CredentialGrant],
 ) -> Result<Option<String>, String> {
-    let meaningful = existing.is_some_and(|t| !t.trim().is_empty());
-    let file: CredentialsFile = if meaningful {
-        serde_saphyr::from_str(existing.expect("checked above")).map_err(|e| {
+    let file: CredentialsFile = match existing {
+        Some(text) if !text.trim().is_empty() => serde_saphyr::from_str(text).map_err(|e| {
             format!(
                 "~/.config/sbx/credentials.yaml holds what DaemonEye does not understand, \
                  so it was left alone: {e}"
             )
-        })?
-    } else {
-        CredentialsFile {
+        })?,
+        _ => CredentialsFile {
             bindings: BTreeMap::new(),
-        }
+        },
     };
     let mut bindings = file.bindings;
     let mut changed = false;
@@ -190,14 +188,21 @@ fn render_bindings(bindings: &BTreeMap<String, SbxServiceBinding>) -> String {
     }
     let mut out = String::from("bindings:\n");
     for (service, binding) in bindings {
-        out.push_str(&format!("    \"{service}\":\n"));
+        out.push_str(&format!("    {}:\n", yaml_quoted(service)));
         out.push_str("        apiKey:\n");
         out.push_str("            domains:\n");
         for domain in &binding.api_key.domains {
-            out.push_str(&format!("                - \"{domain}\"\n"));
+            out.push_str(&format!("                - {}\n", yaml_quoted(domain)));
         }
     }
     out
+}
+
+/// One scalar in YAML double quotes. JSON's string escapes are a subset of
+/// YAML's double-quoted ones, so a `"`, a `\` or a control character in an
+/// entry kept from the user's file survives the rewrite.
+fn yaml_quoted(text: &str) -> String {
+    serde_json::Value::String(text.to_string()).to_string()
 }
 
 /// Set the runbook's `profile:` frontmatter key. With frontmatter, the
@@ -377,9 +382,9 @@ pub fn plan_apply(inputs: &ApplyInputs) -> Result<ApplyPlan, String> {
         .existing_kit
         .is_some_and(|existing| existing != draft.kit_yaml);
     let runbook_text = match &draft.target {
-        super::fit_drafts::FitTarget::Runbook(_runbook_name) => {
+        super::fit_drafts::FitTarget::Runbook(runbook_name) => {
             let Some(text) = inputs.runbook_text else {
-                return Err(format!("runbook {name} not found"));
+                return Err(format!("runbook {runbook_name} not found"));
             };
             Some(set_runbook_profile(text, name))
         }
@@ -585,6 +590,28 @@ mod tests {
         assert_eq!(
             parsed.bindings["example"].api_key.domains,
             vec!["*.example.com".to_string()]
+        );
+    }
+
+    #[test]
+    fn merge_bindings_keeps_an_existing_entry_that_needs_escaping() {
+        let existing = "bindings:\n    'sv\"c\\x':\n        apiKey:\n            domains:\n                - 'a\"b\\c.example.com'\n";
+        let grants = [CredentialGrant {
+            service: "github".into(),
+            domains: vec!["api.github.com".into()],
+        }];
+        let merged = merge_bindings(Some(existing), &grants)
+            .expect("parses")
+            .expect("changed");
+        let parsed: CredentialsFile = serde_saphyr::from_str(&merged).expect("parses back");
+        assert_eq!(
+            parsed.bindings["sv\"c\\x"].api_key.domains,
+            vec!["a\"b\\c.example.com".to_string()],
+            "{merged}"
+        );
+        assert_eq!(
+            parsed.bindings["github"].api_key.domains,
+            vec!["api.github.com".to_string()]
         );
     }
 
