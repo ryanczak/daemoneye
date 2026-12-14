@@ -18,11 +18,14 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M49 phase 09b3 apply-tool
-([`phase-09b3-apply-tool.md`](milestones/M49-sandbox-fitting/phase-09b3-apply-tool.md)),
-drafted 2026-12-14, todo.
+**Active phase:** none drafted; M49 phase 10 fit-docs-live-close is next.
 
-M49 history: Phase 09b2 apply-commit
+M49 history: Phase 09b3 apply-tool
+([`phase-09b3-apply-tool.md`](milestones/M49-sandbox-fitting/phase-09b3-apply-tool.md)),
+done 2026-12-14 (completed at turn 412; bounced on bug-09b3-1, a leftover
+debug `println!` and "no kit directory" checks that could not fail; the
+architect fixed it directly).
+Phase 09b2 apply-commit
 ([`phase-09b2-apply-commit.md`](milestones/M49-sandbox-fitting/phase-09b2-apply-commit.md)),
 done 2026-12-14 (completed at turn 173; bounced on bug-09b2-1, a failed
 undo reported without `check it by hand`, and bug-09b2-2, a production

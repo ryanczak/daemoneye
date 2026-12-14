@@ -1,7 +1,7 @@
 # Phase 09b3 — apply-tool: `apply_sandbox_fit` binds a fit that passed its trial
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-14
 **Depends on:** phase 09a (`plan_apply`), 09b1 (`ApplyFitPrompt`), 09b2 (`commit_apply`), 07b2/08b2 (`trial_sandbox`)
 **Estimated diff:** about +600 lines: one new executor module (about 60% tests), the tool plumbing across the `CallKind` sites, a session field, and the docs
@@ -11,6 +11,7 @@
 
 - 2026-12-14 — drafted (todo).
 - 2026-12-14 — review → in-progress: bounced on [bug-09b3-1](bugs/bug-09b3-1.md) (minor: a leftover debug `println!` in `a_working_trial_records_the_draft_as_passed`, and "no kit directory" assertions in `apply_refuses_a_ghost_a_missing_draft_and_an_untried_one` that name paths which never exist).
+- 2026-12-14 — takeover → done: the architect fixed bug-09b3-1 directly (7938f3c6, 6b9312f3).
 
 ## Goal
 
@@ -440,3 +441,13 @@ kill: (-1886658): No such process
   - The `file src/daemon/executor/mod.rs 812` allowlist comment does not name 09b3.
   - The `ResolvedTarget::Job` doc says "id and its script's name", but the variant holds only the id.
 - **Executor:** GLM-5.3-Flash
+
+### Takeover of the bounce — 2026-12-14 (done)
+
+- **Fix:** 7938f3c6 removes the debug `println!` loop from `a_working_trial_records_the_draft_as_passed`, points both of the refusal test's "no kit directory" checks at the fixture's real draft kit `kits/fit-job-<job id>`, and names 09b3 in the `executor/mod.rs` allowlist comment. 6b9312f3 drops the fixture's `calls` field and its `Calls` alias, which the removed loop was the only reader of (clippy `dead_code`).
+- **Bug criteria:** `grep -c 'println!' src/daemon/executor/dispatch_fit_apply.rs` prints `0`; `grep -cE 'kits\.join\("(anything|fit-job-x)"\)' …` prints `0`.
+- **Mutation** (run once, restored with `git checkout`, tree clean after): `create_dir_all(env.paths.kits.join(&draft.name))` before the pass check → `apply_refuses_a_ghost_a_missing_draft_and_an_untried_one` panicked at `dispatch_fit_apply.rs:599`, `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4480 filtered out`.
+- **Gates:** `cargo fmt --all -- --check` clean; `cargo clippy --all-targets --all-features -- -D warnings` clean; full `cargo test`: `grep 'test result' | grep -vc 'ok\.'` printed `0`, lib `test result: ok. 4471 passed; 0 failed; 10 ignored`.
+- **Shim:** with the sbx shim first on PATH, `cargo test --lib` gave `4471 passed`, the shim log held 0 lines and `pgrep -fc '^/usr/bin/sbx daemon start'` printed `0`.
+- **Leak:** `find ~/.daemoneye -newer leak-marker-p09b3 -type f` (less logs, run and index) printed nothing; `~/.config/sbx` is absent.
+- **Nits left as they are:** the trial pass-record test lives in `dispatch_fit_apply.rs`, not `dispatch_fit.rs`; the second-trial case checks a missing command rather than a blocked host (the executor logged why); the `ResolvedTarget::Job` doc comment's "its script's name".
