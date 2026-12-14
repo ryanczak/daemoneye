@@ -244,3 +244,33 @@ blocked-second-trial test drives the missing-command path of the report
 (the fake's policy-log entries carry a random sandbox name, so the
 sandbox-filtered parse drops them) — same `fit: not yet`, same record
 removal.
+
+### Update — 2026-12-14 21:15 (end-to-end verification)
+
+Criterion 1 — the test loop prints nothing; `cargo test --lib` green:
+`test result: ok. 4471 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 166.56s`
+
+Criterion 2 — `grep -c '"apply_sandbox_fit"' src/ai/tools/defs.rs` → `2`.
+Criterion 3 — `grep -c '62 tools: 33 core + 29 deferred' CLAUDE.md` → `1`;
+`cargo test --test doc_truth`:
+`test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s`
+
+Criterion 4 — mutation checks, one run each:
+- Skip step 6 (`if false && passed.as_ref() != Some(&expected)`) →
+  `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4480 filtered out; finished in 0.05s` (a_changed_draft_must_pass_again fails)
+- Treat any reply as approval (`if !(!approved)`) →
+  `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4480 filtered out; finished in 0.06s` (a_declined_apply_writes_nothing fails)
+- Never insert into `fit_passed` (`if report.fit_works() && false`) →
+  `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4480 filtered out; finished in 0.05s` (a_working_trial_records_the_draft_as_passed fails)
+
+Criterion 5 — `git diff --stat 6a61097f -- src/config/fit_apply.rs src/daemon/executor/fit_apply_commit.rs src/daemon/executor/sbx_trial.rs src/cli/ src/ipc.rs Cargo.toml Cargo.lock` prints nothing;
+`cargo test --test hygiene --test layering --test doc_truth`:
+`test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.37s`
+`test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.28s`
+`test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s`
+
+Criterion 6 — `git diff 6a61097f -- src/ | grep -c '^+.*#\[allow'` → `0`.
+
+Gates: `cargo fmt --all` clean, `cargo build` zero warnings,
+`cargo clippy --all-targets --all-features -- -D warnings` clean,
+`cargo test` green (4471 lib + integration suites).
