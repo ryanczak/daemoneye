@@ -1,7 +1,7 @@
 # Phase 08b1 — runbook-engine: a runbook trial runs its ghost in the trial sandbox and reports its needs
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-14
 **Depends on:** phase 07a (the trial engine) and phase 08a (the trial-ghost registry and gate)
 **Estimated diff:** about +500 lines: one new executor file, a refactor and a new entry point in `sbx_trial.rs`, one `SandboxState` slot, four lines in `startup.rs` (about half tests)
@@ -301,3 +301,129 @@ With the clause restored the test is green again:
 ```
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4448 filtered out; finished in 0.04s
 ```
+
+### Update — 2026-12-14 16:27 (complete, server-authored)
+
+**Summary:** **Summary + Notes for review**
+
+Phase 08b1 is implemented and all gates pass. `TrialReport` gained `needs` (empty for a script trial), `fit_works()` requires it empty, and `render()` prints `needs (refused in the trial): …` after the `missing paths:` line. `run_trial` was split into `prepare` / `create` / `stage_and_exec` / `finish` with no behaviour change (all 07a tests pass unchanged; `git diff 61f2f7f6 | grep -c '^-.*assert'` = 0), and `run_runbook_trial` shares prepare/create/finish with a ghost step between create and finish. New `fit_trial_ghost.rs` holds the types, the turn cap (0 or >12 → 12), the trial message, `daemon_runner` (a `Weak<DaemonState>`-based runner that loads the runbook, caps turns, reserves, starts, registers with 08a's gate, runs the turn, and takes the needs on every path) and `SandboxState.trial_ghost_runner`, installed by `run_daemon` at startup. End-to-end verification: all four mutation checks fail their named test (mutation 2 initially passed because the test also blocked a host — I strengthened the test to assert the fit fails with the blocked host removed, then re-ran and it fails correctly); criteria 1–3, 5, 6 print exactly as specified; full `cargo test` is green (lib 4439 passed) plus hygiene/layering/doc_truth, and `fmt`/`build`/`clippy -D warnings` are clean. Work is committed in two commits (`d370aef4`, `d8c8e630`); the phase doc's status remains `in-progress` for the server to finalize, with the evidence in its Update Log. One allowlist line was raised per the gotchas: `executor/mod.rs` 809 → 810 for the new `pub mod fit_trial_ghost;`. Nothing calls `run_runbook_trial` yet — that is 08b2.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.23s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.40s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-0e36f5998d8cdd7e)
+kill: (1318431): No such process
+kill: (-1319114): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-0079646fae3c3e8d)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae0cc3ee389208ab)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-0877d604e5414e2e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-7f708cbf8d7d6c58)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-06a1b4777a488eb4)
+     Running tests/integration.rs (target/debug/deps/integration-ba6e6ae9d0066c76)
+     Running tests/isolation.rs (target/debug/deps/isolation-01f22c17fbe8caaf)
+     Running tests/layering.rs (target/debug/deps/layering-6ef2fb41de485501)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-c453a9950a51c26e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-578f401994b1c648)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-35736a58feb0abee)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-a2e48419c8314727)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-7e3bd7f7a6ff746d)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-239034f17280cac9)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M49-sandbox-fitting/README.md` — +1 -1
+- `docs/dev/milestones/M49-sandbox-fitting/phase-08b1-runbook-engine.md` — +101 -1
+- `src/daemon/executor/fit_trial_ghost.rs` — +184 -0
+- `src/daemon/executor/ghost_sandbox.rs` — +14 -0
+- `src/daemon/executor/mod.rs` — +1 -0
+- `src/daemon/executor/sbx_trial.rs` — +394 -49
+- `src/daemon/startup.rs` — +3 -0
+- `tests/hygiene_allowlist.txt` — +3 -2
+
+**Commit:** d8c8e6303f7dab8c9cb4e612e8c21db346321873
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
