@@ -1,7 +1,7 @@
 # Phase 08b1 — runbook-engine: a runbook trial runs its ghost in the trial sandbox and reports its needs
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** in-progress (bounced: [bug-08b1-1](bugs/bug-08b1-1.md), a failed stage now runs the finish step)
 **Drafted:** 2026-12-14
 **Depends on:** phase 07a (the trial engine) and phase 08a (the trial-ghost registry and gate)
 **Estimated diff:** about +500 lines: one new executor file, a refactor and a new entry point in `sbx_trial.rs`, one `SandboxState` slot, four lines in `startup.rs` (about half tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-14 — drafted (todo).
+- 2026-12-14 — review → in-progress: bounced on [bug-08b1-1](bugs/bug-08b1-1.md). After the `run_trial` refactor, a script trial whose stage fails still runs the finish step against the removed sandbox.
 
 ## Goal
 
@@ -157,7 +158,13 @@ Today criterion 1 prints six `missing:` lines, and criteria 2 and 3 print `0`.
    - Every pre-existing test in `sbx_trial.rs` still passes unchanged: `git diff 61f2f7f6 -- src/daemon/executor/sbx_trial.rs | grep -c '^-.*assert'` prints `0`.
    - `cargo test --test hygiene --test layering --test doc_truth` passes.
 6. **No silencer.** `git diff 61f2f7f6 -- src/ | grep -c '^+.*#\[allow'` prints `0`.
-7. **Evidence.** Paste into the Update Log each `test result:` line exactly as the command prints it: the lines from criterion 4, and the green lines for criteria 1 and 5. Use no `...` elisions and add no lines of your own.
+7. **Evidence.** Paste into the Update Log each `test result:` line exactly as the command prints it: the lines from criteria 4 and 8, and the green lines for criteria 1, 5 and 8. Use no `...` elisions and add no lines of your own.
+8. **Bounce 1 ([bug-08b1-1](bugs/bug-08b1-1.md)): a failed stage stops at its teardown.**
+   - `grep -cF '"create", "cp", "rm"' src/daemon/executor/sbx_trial.rs` prints at least `1`. Today it prints `0`.
+   - The 07a test `a_failed_stage_still_tears_down` asserts exactly the verbs `["kit", "version", "daemon", "ls", "create", "cp", "rm"]` and `Teardown::Removed`, and it passes.
+   - This is the one 07a test this bounce may extend, by adding assertions only.
+   - Mutation, run once: make `run_trial` call `finish` after a failed stage. `a_failed_stage_still_tears_down` fails. Paste its `test result:` line, then restore with `git checkout -- <file>`.
+   - Criteria 1–6 still hold.
 
 ## Scope
 
@@ -179,7 +186,8 @@ Read the scoping hints above first, and widen your reading only if a hint proves
 - `src/daemon/executor/mod.rs`;
 - `src/daemon/startup.rs`;
 - `tests/hygiene_allowlist.txt`;
-- this doc and the milestone README's row.
+- this doc and the milestone README's row;
+- `bugs/bug-08b1-1.md` (its Status line only).
 
 **Edit order.** Make your first edit by turn 10.
 1. Create `fit_trial_ghost.rs` with the constants, the two structs, the type alias, `trial_turn_cap` and `trial_message`, and its two tests. Add the `mod` line, build and run them.
@@ -194,8 +202,8 @@ You have up to 1200 turns, so use them efficiently.
 ## Spec
 
 1. **Break down** — record a short task list in the Update Log.
-2. **Implement** — Required behaviours 1–5, in the edit order above.
-3. **Definition of done** — the four gates pass, and acceptance criteria 1–6 hold.
+2. **Implement** — Required behaviours 1–5, in the edit order above, then the fix for [bug-08b1-1](bugs/bug-08b1-1.md) (criterion 8).
+3. **Definition of done** — the four gates pass, and acceptance criteria 1–6 and 8 hold.
 4. **Evidence** — criterion 7: paste the outputs into the Update Log, then set Status to `review` here and in the milestone README.
 
 ## Update Log
@@ -427,3 +435,18 @@ kill: (-1319114): No such process
 **Commit:** d8c8e6303f7dab8c9cb4e612e8c21db346321873
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-14 (bounced)
+
+- **Verdict:** bounced. See [bug-08b1-1](bugs/bug-08b1-1.md) (major). After the `run_trial` refactor, a failed `stage_script` still reaches `finish`. That runs `exec cat`, `policy log` and a second `rm` against the removed sandbox: the measured calls are `[…, "create", "cp", "rm", "exec", "policy", "rm"]`, against `[…, "create", "cp", "rm"]` at 3f97c33f. The 07a test does not pin the verb list, so it still passed. Acceptance criterion 8 is new and fails today.
+- **Checked green by the reviewer:**
+  - the gates: fmt, clippy `-D warnings`, full `cargo test` (lib 4439 passed);
+  - criteria 1, 2, 3, 5 and 6;
+  - all four criterion-4 mutations (each `test result: FAILED. 0 passed; 1 failed`, restored with `git checkout`);
+  - the hygiene, layering and doc_truth suites;
+  - no real-HOME leak;
+  - the sbx shim log: 0 lines for `cargo test --lib`;
+  - no `sbx daemon start` process.
+- **Other notes:**
+  - The runbook path (`run_runbook_trial`, `fit_trial_ghost.rs`, the slot and its install) matches the Spec.
+  - Not a defect: the executor extended the 07a test `fit_works_needs_a_clean_exit_and_nothing_blocked_or_missing` by adding assertions only.
