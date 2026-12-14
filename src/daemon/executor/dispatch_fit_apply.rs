@@ -575,7 +575,13 @@ capabilities:
         assert!(text.starts_with("Error:"), "{text}");
         assert!(text.contains("Ghost Shell"), "{text}");
         assert!(out.is_empty(), "no frame: {out:?}");
-        assert!(!fx.paths.kits.join("anything").exists(), "nothing written");
+        assert!(
+            !fx.paths
+                .kits
+                .join(format!("fit-job-{}", fx.job_id))
+                .exists(),
+            "nothing written"
+        );
         assert_eq!(
             std::fs::read_to_string(&fx.paths.config).expect("config"),
             "[sandbox]\nenabled = true\n",
@@ -595,7 +601,10 @@ capabilities:
         assert!(text.contains("has not passed a trial"), "{text}");
         assert!(sent.is_empty(), "no frame: {sent:?}");
         assert!(
-            !fx.paths.kits.join("fit-job-x").exists(),
+            !fx.paths
+                .kits
+                .join(format!("fit-job-{}", fx.job_id))
+                .exists(),
             "no kit directory was written"
         );
         assert_eq!(
@@ -860,9 +869,6 @@ capabilities:
                 panic!("expected a Result");
             };
             text = inner;
-        }
-        for call in fx.calls.lock().expect("calls").iter() {
-            println!("CALL: {:?}", call);
         }
         assert!(text.contains("fit: not yet"), "{text}");
         let recorded = with_sessions(&fx.sessions, |store| {

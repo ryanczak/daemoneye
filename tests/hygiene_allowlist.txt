@@ -43,7 +43,8 @@ test src/ai/tools/dispatch_tests.rs 2039
 # M49 phase-08a `pub mod fit_ghost;` and the trial-ghost gate in
 # execute_tool_call (its body lives in fit_ghost::gate). M49 phase-08b1 adds
 # `pub mod fit_trial_ghost;` (one more line). M49 phase-09b2 adds
-# `pub mod fit_apply_commit;` (one more line).
+# `pub mod fit_apply_commit;` (one more line). M49 phase-09b3 adds
+# `pub mod dispatch_fit_apply;` (one more line).
 file src/daemon/executor/mod.rs 812
 
 # M49 phase-07b2 — trial_sandbox: the new tool's arm in the one per-tool
