@@ -18,11 +18,13 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M49 phase 07b2 trial-tool
-([`phase-07b2-trial-tool.md`](milestones/M49-sandbox-fitting/phase-07b2-trial-tool.md)),
-drafted 2026-12-14, todo.
+**Active phase:** M49 phase 08 runbook-trial, to be drafted.
 
-M49 history: Phase 07b1 trial-prompt
+M49 history: Phase 07b2 trial-tool
+([`phase-07b2-trial-tool.md`](milestones/M49-sandbox-fitting/phase-07b2-trial-tool.md)),
+done 2026-12-14 (hard_fail at turn 312, a hang-test stall on a test that
+deadlocked its own fake queue; architect takeover).
+Phase 07b1 trial-prompt
 ([`phase-07b1-trial-prompt.md`](milestones/M49-sandbox-fitting/phase-07b1-trial-prompt.md)),
 done 2026-12-14 (approved first try; 07b was split into 07b1, the grants
 summary and the trial panel, and 07b2, the `trial_sandbox` tool).

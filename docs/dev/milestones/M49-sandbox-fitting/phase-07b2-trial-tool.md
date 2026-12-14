@@ -1,7 +1,7 @@
 # Phase 07b2 — trial-tool: `trial_sandbox`, asked once per target, capped, reported
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-14
 **Depends on:** phase 07a (the trial engine) and phase 07b1 (`draft_grants` and the trial panel)
 **Estimated diff:** about +700 lines: one new executor file, the tool plumbing across the usual checklist files, a session field, and docs (about half tests)
@@ -281,3 +281,71 @@ You have up to 1200 turns, so use them efficiently.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-14 11:20 (progress)
+
+**Task breakdown for this dispatch:**
+
+1. Behaviour 1 — `fit_works()` + the `fit:` render line in `sbx_trial.rs`, with `fit_works_needs_a_clean_exit_and_nothing_blocked_or_missing`.
+2. Behaviour 5 — tool plumbing: `CallKind::TrialSandbox` in `pending.rs` / `pending_wire.rs` / `pending_summary.rs`, `TrialSandboxArgs` in `args.rs`, the `trial_sandbox` dispatch arm and `dispatch_fit_tests.rs`, the `ToolDef` and `APPROVAL_GATED_TOOLS` entry in `defs.rs`; compiler-named exhaustive-match arms as they surface.
+3. Behaviour 2 — `SessionEntry::fit_trials` in `session.rs`.
+4. Behaviour 3 — `dispatch_fit.rs` (executor) with its six tests; Behaviour 4 — the route arm replacing the temporary stub.
+5. Behaviour 6 — CLAUDE.md, README.md, `assets/prompts/sre.toml` doc rows; `doc_truth` run.
+6. Allowlist updates; `hygiene` run; mutation checks (criterion 4); the four gates.
+
+### Takeover — 2026-12-14 (hard_fail fixed; done)
+
+The executor's run ended `hard_fail` at turn 312 (100 read-only calls in a row). It had written every
+behaviour except the docs, then re-ran `a_declined_trial_runs_nothing_and_asks_next_time` about
+twenty times under `timeout`, reading the hang as a slow pipe. The architect took the phase over
+(b72147a5):
+
+- **The hang.** The test `push_full_trial` held the canned queue's `std::sync::Mutex` while it called
+  `test_support::push_ready(&self.canned)`, which locks the same mutex, so the test deadlocked. It
+  now pushes the kit-validate answer, releases the lock, calls `push_ready`, then pushes the rest.
+- **A fake that recorded nothing.** The test module's own `fake_runner` never pushed an argv, so
+  every "no sbx call" assertion was vacuous. The tests use `test_support::fake()`.
+- **A decline as an error.** `ask_once` returned `Err(TrialDeclined)`, so a decline ended the tool
+  call as an error, not the result text. It now returns `Ok(bool)`, and `trial_sandbox` returns
+  `The user declined the trial of {target}; nothing ran.`
+- **The draft.** The tests' profile named `kit = "daemoneye"` with an invented kit dir. It is now
+  the spec's profile with no `kit` line, so the grants carry `workload: shell`. The bad-target
+  test gained the spec's fourth case, an `ActionOn::Alert` job (`only a script job`).
+- **Docs and counts.** CLAUDE.md, README.md and `assets/prompts/sre.toml` as behaviour 6. The
+  `dispatch_tests.rs` count tests (61 total, 28 deferred, 6 Run, the `fit` group, a
+  `minimal_args` arm) were missed by the spec. That file sits at its test-line cap, so the
+  duplicate total-count assertion in `e2e_shell_context_tool_surface` went
+  (`tool_table_counts_are_current` holds it).
+- **Allowlist.** `file src/daemon/executor/mod.rs 803`, and two new `fn` lines with the reason
+  `M49 phase-07b2 — trial_sandbox`: `PendingCall::arguments_value 156` and `route 174`. The new
+  tool's arm took each per-tool match past 150.
+
+Evidence (b72147a5):
+
+```
+cargo test --lib dispatch_fit
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 4432 filtered out; finished in 0.08s
+cargo test --lib ai::tools
+test result: ok. 67 passed; 0 failed; 0 ignored; 0 measured; 4371 filtered out; finished in 0.04s
+cargo test (shim PATH): 16 suites, test result: ok on each; lib:
+test result: ok. 4428 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 167.53s
+criterion 4, mutation 1 (ask every call):
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4437 filtered out; finished in 0.05s
+criterion 4, mutation 2 (count a decline):
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4437 filtered out; finished in 0.05s
+criterion 4, mutation 3 (fit_works = succeeded):
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4437 filtered out; finished in 0.04s
+criterion 4, mutation 4 (>= to >):
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4437 filtered out; finished in 0.05s
+criterion 5, cargo test --test hygiene --test layering --test doc_truth:
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.31s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.22s
+```
+
+Criterion 1 printed nothing, 2 printed `2`, 3 printed `1`, the criterion 5 `git diff --stat`
+printed nothing, and 6 printed `0`. fmt and clippy are clean. The leak check against the
+pre-dispatch marker printed nothing. Under the sbx shim `cargo test --lib` logged 0 calls, and
+`pgrep -fc '^/usr/bin/sbx daemon start'` printed 0. The full suite under the shim logged two
+refused preflight probes (`version`, `daemon status --json`), both from `tests/isolation.rs`, which
+predates M49. They are not this phase's.
