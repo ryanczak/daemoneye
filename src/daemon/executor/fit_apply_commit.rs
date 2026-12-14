@@ -129,13 +129,9 @@ fn kit_step(plan: &ApplyPlan) -> Result<(Undo<'static>, String), String> {
 /// The sbx credential binding step: the binding file's directory is
 /// created `0700` when missing, the file written `0600` — the way sbx
 /// itself writes it (`tests/fixtures/sbx/v0.56.0/README.md`).
-fn credentials_step(plan: &ApplyPlan, path: &Path) -> Result<(Undo<'static>, String), String> {
-    let text = plan
-        .credentials
-        .clone()
-        .expect("credentials_step only runs when the plan has bindings");
+fn credentials_step(text: &str, path: &Path) -> Result<(Undo<'static>, String), String> {
     let old = old_text(path, Some(0o700))?;
-    write_atomic(path, &text, 0o600).map_err(|e| format!("writing {}: {e}", path.display()))?;
+    write_atomic(path, text, 0o600).map_err(|e| format!("writing {}: {e}", path.display()))?;
     let undo_path = path.to_path_buf();
     let line = format!("sbx credential binding: {}", path.display());
     let undo = move || restore(undo_path, old);
@@ -234,9 +230,9 @@ pub fn commit_apply(
     if let Some(e) = push!(kit_step(plan), "kit") {
         return Err(fail("kit", e, undos));
     }
-    if plan.credentials.is_some()
+    if let Some(text) = plan.credentials.as_deref()
         && let Some(e) = push!(
-            credentials_step(plan, paths.credentials_path),
+            credentials_step(text, paths.credentials_path),
             "credential binding"
         )
     {
@@ -264,16 +260,13 @@ fn fail(step_name: &str, reason: String, mut undos: Vec<(Undo<'_>, &'static str)
     let mut failed_undos: Vec<String> = Vec::new();
     for (undo, name) in undos.drain(..).rev() {
         if let Err(e) = undo() {
-            failed_undos.push(format!("undo of {name} failed: {e}"));
+            failed_undos.push(format!("undo of {name} failed: {e} — check it by hand"));
         }
     }
     if failed_undos.is_empty() {
         format!("{step_name} failed: {reason}; every earlier write was undone, nothing changed")
     } else {
-        format!(
-            "{step_name} failed: {reason}; {}",
-            failed_undos.join(" — check it by hand, ")
-        )
+        format!("{step_name} failed: {reason}; {}", failed_undos.join("; "))
     }
 }
 
@@ -584,5 +577,29 @@ mod tests {
             plan.kit_path.parent().expect("kit dir").is_dir(),
             "the kit directory still exists"
         );
+    }
+
+    #[test]
+    fn a_failed_undo_is_reported_to_check_by_hand() {
+        let one: Vec<(super::Undo<'_>, &'static str)> =
+            vec![(Box::new(|| Err("boom".to_string())), "kit")];
+        let text = super::fail("config.toml", "refused".to_string(), one);
+        assert_eq!(
+            text,
+            "config.toml failed: refused; undo of kit failed: boom — check it by hand"
+        );
+        assert!(!text.contains("nothing changed"), "{text}");
+
+        let two: Vec<(super::Undo<'_>, &'static str)> = vec![
+            (Box::new(|| Err("k".to_string())), "kit"),
+            (Box::new(|| Err("b".to_string())), "credential binding"),
+        ];
+        let text = super::fail("config.toml", "refused".to_string(), two);
+        assert_eq!(
+            text,
+            "config.toml failed: refused; undo of credential binding failed: b — check it by hand; \
+             undo of kit failed: k — check it by hand"
+        );
+        assert!(!text.contains("nothing changed"), "{text}");
     }
 }
