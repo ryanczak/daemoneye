@@ -1,7 +1,7 @@
 # Phase 09b2 — apply-commit: write a fit's plan all-or-nothing
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** in-progress (bounced on [bug-09b2-1](bugs/bug-09b2-1.md) and [bug-09b2-2](bugs/bug-09b2-2.md))
 **Drafted:** 2026-12-14
 **Depends on:** phase 09a (`ApplyPlan`)
 **Estimated diff:** about +450 lines: one new executor module (about 60% tests) and one `mod` line
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-14 — drafted (todo).
+- 2026-12-14 — review → in-progress: bounced on [bug-09b2-1](bugs/bug-09b2-1.md) (major: a failed undo is reported without `— check it by hand`, because the suffix is added with `join`) and [bug-09b2-2](bugs/bug-09b2-2.md) (minor: an `.expect()` in `credentials_step`).
 
 ## Goal
 
@@ -131,10 +132,20 @@ Today criterion 1 prints five `missing:` lines, and criterion 2 prints `0`.
 3. **Mutation checks, run once each.** Paste the `test result:` lines. Restore each file with `git checkout -- src/daemon/executor/fit_apply_commit.rs`, never from a backup copy, so commit your work first.
    - Skip running the undos on failure. `a_failed_config_write_undoes_the_kit_binding_and_runbook` fails.
    - Make the kit undo leave a pre-existing file alone, without restoring `old`. `a_kit_already_there_is_restored_on_failure` fails.
-   - Treat `set_sandbox`'s `Ok(false)` as success. `a_missing_job_undoes_everything_before_it` fails.
+   - ~~Treat `set_sandbox`'s `Ok(false)` as success.~~ Withdrawn at review (a spec fault): the step's own `store.list()` check fails a missing job first, so no test can reach `Ok(false)`. In its place: make the `config.toml` step's undo do nothing and return `Ok(())`. `a_missing_job_undoes_everything_before_it` fails.
 4. **Preservation.** `git diff --stat 581a28c7 -- src/ ':!src/daemon/executor/fit_apply_commit.rs' ':!src/daemon/executor/mod.rs'` prints nothing. `cargo test --test hygiene --test layering --test doc_truth` passes.
 5. **No silencer.** `git diff 581a28c7 -- src/ | grep -c '^+.*#\[allow'` prints `0`.
-6. **Evidence.** Paste into the Update Log each `test result:` line exactly as the command prints it: the lines from criterion 3, and the green lines for criteria 1 and 4. Use no `...` elisions and add no lines of your own.
+6. **Evidence.** Paste into the Update Log each `test result:` line exactly as the command prints it: the lines from criteria 3 and 7, and the green lines for criteria 1, 4 and 7. Use no `...` elisions and add no lines of your own.
+7. **Bounce 1 ([bug-09b2-1](bugs/bug-09b2-1.md)): every failed undo says `— check it by hand`.**
+   - This loop prints nothing. Today it prints one `missing:` line:
+     `for t in a_failed_undo_is_reported_to_check_by_hand; do grep -rqE "fn $t\\b" src/ || echo "missing: $t"; done`
+   - That test may call the module's private failure path directly, with undos that fail. It asserts these two exact strings, and that `nothing changed` is absent:
+     - one failed undo: `config.toml failed: refused; undo of kit failed: boom — check it by hand`
+     - two, in the order the undos run: `config.toml failed: refused; undo of credential binding failed: b — check it by hand; undo of kit failed: k — check it by hand`
+   - Mutation, run once: put back `failed_undos.join(" — check it by hand, ")`. The new test fails. Paste its `test result:` line, then restore with `git checkout -- src/daemon/executor/fit_apply_commit.rs`.
+8. **Bounce 1 ([bug-09b2-2](bugs/bug-09b2-2.md)): no `.expect()` in production.** This prints `0`. Today it prints `1`:
+   `sed -n '1,/^#\[cfg(test)\]/p' src/daemon/executor/fit_apply_commit.rs | grep -cE '\.(unwrap|expect)\(|panic!\('`
+   Criteria 1–5 still hold.
 
 ## Scope
 
@@ -380,3 +391,29 @@ kill: (-1759121): No such process
 **Commit:** d9068ca62fb8dff3f1a4012a63128b48b0a85b72
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-14 (bounced)
+
+- **Verdict:** bounced. See [bug-09b2-1](bugs/bug-09b2-1.md) (major) and [bug-09b2-2](bugs/bug-09b2-2.md) (minor).
+  - bug-09b2-1: `fail` (`fit_apply_commit.rs:273–276`) adds the suffix with `failed_undos.join(" — check it by hand, ")`, so the last failed undo never gets it. A probe (reverted) measured `config.toml failed: refused; undo of kit failed: boom` for one failed undo. No test covers a failed undo.
+  - bug-09b2-2: `.expect("credentials_step only runs when the plan has bindings")` at `fit_apply_commit.rs:136` is an `.expect()` in a production path.
+  - Criteria 7 and 8 are new, and both fail today. Criterion 3's third mutation is replaced (see below).
+- **Checked green by the reviewer:**
+  - the gates: fmt, build, clippy `-D warnings`, full `cargo test` (lib 4463 passed, every `test result` line `ok.`);
+  - criteria 1, 2, 4 and 5, run from `bash -c`;
+  - `git diff 1b2e32ef HEAD -- src/` is empty: the three committed mutation checkpoints are all reverted;
+  - mutations 1 and 2 (each `test result: FAILED. 0 passed; 1 failed`, restored with `git checkout`);
+  - the hygiene, layering and doc_truth suites; the allowlist change is only `executor/mod.rs` 810 → 811 with its reason (the comment reflowed onto two lines);
+  - no real-HOME leak, and `~/.config/sbx` was not created;
+  - the sbx shim log: 0 lines for `cargo test --lib`; no `sbx daemon start` process.
+- **Mutation 3 was a spec fault, and the executor's evidence for it is not proof.**
+  - The spec's own `store.list()` check fails a missing job before `set_sandbox` runs, so the reviewer's `Ok(_) => {}` mutation survives: `test result: ok. 1 passed`.
+  - The executor's re-run (checkpoint b522823a) changed the test to use an id that **is** in the store. The commit then succeeds and `expect_err` panics with or without the mutation, so that red proves nothing about `Ok(false)`. The executor did flag the unreachability honestly.
+  - The replacement mutation (the config step's undo does nothing) was run by the reviewer and fails `a_missing_job_undoes_everything_before_it` (`test result: FAILED. 0 passed; 1 failed`).
+- **Other notes (not bugs):**
+  - The kit directory is created `0700`, which the executor logged; the spec pinned only the file's mode.
+  - The binding undo also removes `~/.config/sbx` when the step created it. The spec said "remove the file"; this matches the kit step and leaves nothing behind.
+  - A step that fails after creating its directory (for example, the kit write fails) leaves that empty directory, because only earlier steps are undone. Rare.
+  - `write_atomic` opens the temp with `create_new`. A stale `.de_tmp` from a crash fails that write once, and the failure path then removes the temp, so the next try succeeds.
+  - Restoring a file's old text writes it `0600`, whatever its mode was before (a `0644` runbook comes back `0600`).
+
