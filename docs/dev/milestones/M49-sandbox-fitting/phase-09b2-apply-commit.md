@@ -1,7 +1,7 @@
 # Phase 09b2 — apply-commit: write a fit's plan all-or-nothing
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress (bounced on [bug-09b2-1](bugs/bug-09b2-1.md) and [bug-09b2-2](bugs/bug-09b2-2.md))
+**Status:** done
 **Drafted:** 2026-12-14
 **Depends on:** phase 09a (`ApplyPlan`)
 **Estimated diff:** about +450 lines: one new executor module (about 60% tests) and one `mod` line
@@ -11,6 +11,7 @@
 
 - 2026-12-14 — drafted (todo).
 - 2026-12-14 — review → in-progress: bounced on [bug-09b2-1](bugs/bug-09b2-1.md) (major: a failed undo is reported without `— check it by hand`, because the suffix is added with `join`) and [bug-09b2-2](bugs/bug-09b2-2.md) (minor: an `.expect()` in `credentials_step`).
+- 2026-12-14 — in-progress → done: the architect fixed both bugs directly (886946fb).
 
 ## Goal
 
@@ -417,3 +418,20 @@ kill: (-1759121): No such process
   - `write_atomic` opens the temp with `create_new`. A stale `.de_tmp` from a crash fails that write once, and the failure path then removes the temp, so the next try succeeds.
   - Restoring a file's old text writes it `0600`, whatever its mode was before (a `0644` runbook comes back `0600`).
 
+### Takeover of the bounce — 2026-12-14 (done)
+
+Both fixes were smaller than a re-dispatch, so the architect made them in 886946fb:
+- **bug-09b2-1.** Each failed undo is `undo of <step> failed: <reason> — check it by hand`, and they are joined with `; `. `a_failed_undo_is_reported_to_check_by_hand` calls `fail` directly with one failing undo and then two, and asserts both exact strings and that `nothing changed` is absent.
+- **bug-09b2-2.** `credentials_step` takes the binding text. The caller passes it from `if let Some(text) = plan.credentials.as_deref()`, so no `.expect()` is needed.
+
+Evidence:
+- **Criterion 7.**
+  - The loop prints nothing.
+  - The mutation (`failed_undos.join(" — check it by hand, ")` restored) gives `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4473 filtered out; finished in 0.00s`. It was restored with `git checkout`.
+- **Criterion 8** prints `0`.
+- **The gates.**
+  - fmt `--check` is clean, and clippy `--all-targets --all-features -D warnings` exits 0.
+  - Full `cargo test` passes with every `test result` line `ok.`. The lib line is `test result: ok. 4464 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 166.18s`.
+- **Isolation.**
+  - Under the sbx shim, `cargo test --lib` logs 0 calls, and no `sbx daemon start` is running.
+  - The leak check over `~/.daemoneye` printed nothing, and `~/.config/sbx` does not exist.
