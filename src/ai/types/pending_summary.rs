@@ -84,6 +84,7 @@ impl PendingCall {
                 }
                 None => name.clone(),
             },
+            CallKind::TrialSandbox { target, .. } => target.clone(),
             CallKind::Skill(SkillCall::List {}) => String::new(),
             CallKind::Skill(SkillCall::Install { source, name }) => match name {
                 Some(name) => format!("{source} name={name}"),

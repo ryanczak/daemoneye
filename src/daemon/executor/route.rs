@@ -128,6 +128,34 @@ where
             )
             .await
         }
+        CallKind::TrialSandbox {
+            target,
+            kit_yaml,
+            profile_toml,
+        } => {
+            let paths = dispatch_fit::FitPaths::from_config();
+            let run = sandboxes.sbx_runner();
+            let cfg = crate::config::current().sandbox.clone();
+            dispatch_fit::trial_sandbox(
+                dispatch_fit::TrialCall {
+                    call_id: &call.id,
+                    target,
+                    kit_yaml,
+                    profile_toml,
+                },
+                dispatch_fit::TrialEnv {
+                    is_ghost,
+                    session_id,
+                    sessions,
+                    schedule_store,
+                    run: &run,
+                    cfg: &cfg,
+                    paths: &paths,
+                },
+                client,
+            )
+            .await
+        }
         CallKind::Skill(c @ crate::ai::types::SkillCall::List {}) => {
             dispatch_skills::dispatch_skill_call(
                 c, &call.id, client, is_ghost, session_id, sessions,

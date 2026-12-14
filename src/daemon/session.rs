@@ -149,6 +149,10 @@ pub struct SessionEntry {
     /// In-memory only (M47 phase 03a); persisting across restart and
     /// compaction is phase 03b.
     pub active_skills: std::collections::BTreeSet<String>,
+    /// Trials run per fit target (`job:<id>` / `runbook:<name>`) in this
+    /// session (M49 07b2); a target present here is not asked again. In
+    /// memory only, not persisted.
+    pub fit_trials: std::collections::HashMap<String, u32>,
 }
 
 /// Shared registry of live sessions.
@@ -407,6 +411,7 @@ impl SessionEntry {
             mode: SessionMode::Interactive(InteractiveSession::default()),
             pending_restart: None,
             active_skills: std::collections::BTreeSet::new(),
+            fit_trials: std::collections::HashMap::new(),
         }
     }
 

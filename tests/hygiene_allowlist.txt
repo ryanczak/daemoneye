@@ -38,5 +38,10 @@ test src/ai/tools/dispatch_tests.rs 2034
 
 # M49 phase-06 — the `pub mod sbx_fit;` line pushed executor/mod.rs one line
 # over its cap; production is otherwise untouched. Phase-07a adds
-# `pub mod sbx_trial;` (one more line).
-file src/daemon/executor/mod.rs 802
+# `pub mod sbx_trial;` (one more line); phase-07b2 `mod dispatch_fit;`.
+file src/daemon/executor/mod.rs 803
+
+# M49 phase-07b2 — trial_sandbox: the new tool's arm in the one per-tool
+# match of each (route's dispatch, the wire arguments) took both past 150.
+fn src/ai/types/pending_wire.rs PendingCall::arguments_value 156
+fn src/daemon/executor/route.rs route 174

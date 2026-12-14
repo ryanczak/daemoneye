@@ -57,6 +57,18 @@ impl TrialReport {
         self.refused.is_none() && self.exit_code == Some(0)
     }
 
+    /// The fit verdict (M49 07b2): the trial succeeded **and** sbx blocked
+    /// no host and the script missed no command or path. sbx's proxy
+    /// answers a blocked HTTPS request with a body and `curl -sS` exits 0,
+    /// so `succeeded()` alone can be true while the kit's allow list is
+    /// wrong — the three empty lists are what make a draft fitted.
+    pub fn fit_works(&self) -> bool {
+        self.succeeded()
+            && self.blocked.is_empty()
+            && self.missing_commands.is_empty()
+            && self.missing_paths.is_empty()
+    }
+
     /// The operator-facing plain-text report.
     pub fn render(&self) -> String {
         let mut out = String::new();
@@ -75,6 +87,11 @@ impl TrialReport {
                 self.exit_code.map_or("?".to_string(), |n| n.to_string())
             ));
         }
+        out.push_str(if self.fit_works() {
+            "fit: works\n"
+        } else {
+            "fit: not yet\n"
+        });
         if self.blocked.is_empty() {
             out.push_str("blocked hosts: none\n");
         } else {
@@ -337,6 +354,7 @@ mod tests {
     use crate::config::fit_drafts::{FitTarget, write_draft};
     use crate::daemon::executor::ghost_sandbox::test_support::{self, fake};
     use crate::shell::VmRun;
+    use crate::shell::sbx::EgressEntry;
     use std::path::PathBuf;
     use std::sync::Mutex;
 
@@ -846,5 +864,92 @@ capabilities:
             "{text}"
         );
         assert!(report.succeeded(), "an exit-0 trial with no refusal did");
+    }
+
+    /// A full canned trial whose exec exits 0 and whose policy log blocks
+    /// nothing: the cleanest report `run_trial` can produce.
+    async fn clean_trial_report() -> TrialReport {
+        let tmp = tempfile::tempdir().expect("temp root");
+        let draft = write_good_draft(tmp.path());
+        let kits_dir = write_kits(tmp.path());
+        let (run, _calls, canned) = fake();
+        canned.lock().expect("canned").push(valid_json());
+        test_support::push_ready(&canned);
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::run(Some(0), "ok\n", ""));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run("hook done\n"));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(r#"{"allowed": [], "blocked": []}"#));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+        run_trial(
+            &run,
+            &test_support::enabled_sbx(),
+            &input(tmp.path(), &draft, &kits_dir),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn fit_works_needs_a_clean_exit_and_nothing_blocked_or_missing() {
+        let report = clean_trial_report().await;
+        assert!(
+            report.succeeded(),
+            "the canned trial exits 0 with no refusal"
+        );
+        assert!(report.blocked.is_empty(), "the policy log blocks nothing");
+        assert!(
+            report.fit_works(),
+            "a clean exit with nothing blocked or missing fits: {report:?}"
+        );
+        assert!(
+            report.render().contains("fit: works"),
+            "render names the verdict: {}",
+            report.render()
+        );
+
+        let mut report = report;
+        report.blocked.push(EgressEntry {
+            host: "api.example.com:443".to_string(),
+            vm_name: "de-fit-t1".to_string(),
+            count_since: 2,
+        });
+        assert!(
+            report.succeeded(),
+            "a blocked host under a proxy answer still exits 0 (07a finding)"
+        );
+        assert!(
+            !report.fit_works(),
+            "a blocked host means the fit is not done"
+        );
+        assert!(
+            report.render().contains("fit: not yet"),
+            "render names the verdict: {}",
+            report.render()
+        );
+
+        report.blocked.clear();
+        report.missing_paths = vec!["cat: /data/in.csv: No such file or directory".to_string()];
+        assert!(
+            !report.fit_works(),
+            "a missing path means the fit is not done"
+        );
     }
 }

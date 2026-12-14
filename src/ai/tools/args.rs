@@ -378,6 +378,13 @@ pub(super) struct RestartDaemonArgs {
 }
 
 #[derive(Deserialize)]
+pub(super) struct TrialSandboxArgs {
+    target: String,
+    kit_yaml: String,
+    profile_toml: String,
+}
+
+#[derive(Deserialize)]
 pub(super) struct DeleteKitArgs {
     name: String,
 }
@@ -766,6 +773,7 @@ impl_tool_args!(UnsetConfigArgs => Config(ConfigCall::UnsetConfig) { key });
 impl_tool_args!(SetConfigSecretArgs => Config(ConfigCall::SetConfigSecret) { key, move_literal });
 
 impl_tool_args!(RestartDaemonArgs => Config(ConfigCall::RestartDaemon) { cancel_running });
+impl_tool_args!(TrialSandboxArgs => TrialSandbox { target, kit_yaml, profile_toml });
 impl_tool_args!(RunLogTailArgs => RunLog(RunLogCall::RunLogTail) { run_id, limit });
 impl_tool_args!(RunLogSearchArgs => RunLog(RunLogCall::RunLogSearch) { run_id, query, limit });
 impl_tool_args!(GetTurnArgs => RunLog(RunLogCall::GetTurn) { run_id, turn });

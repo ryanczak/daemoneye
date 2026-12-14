@@ -75,6 +75,15 @@ impl PendingCall {
                 Some(arguments) => json!({ "name": name, "arguments": arguments }),
                 None => json!({ "name": name }),
             },
+            CallKind::TrialSandbox {
+                target,
+                kit_yaml,
+                profile_toml,
+            } => json!({
+                "target": target,
+                "kit_yaml": kit_yaml,
+                "profile_toml": profile_toml,
+            }),
             CallKind::Skill(SkillCall::List {}) => json!({}),
             CallKind::Skill(SkillCall::Install { source, name }) => match name {
                 Some(name) => json!({ "source": source, "name": name }),

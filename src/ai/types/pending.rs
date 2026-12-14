@@ -371,6 +371,13 @@ pub enum CallKind {
         name: String,
         arguments: Option<String>,
     },
+    /// Fit a sandbox to a scheduled script job by trialling a draft (M49
+    /// 07b2).
+    TrialSandbox {
+        target: String,
+        kit_yaml: String,
+        profile_toml: String,
+    },
     /// The skills tools — see [`SkillCall`].
     Skill(SkillCall),
     Foreground {
@@ -505,6 +512,7 @@ impl PendingCall {
                 | CallKind::OpenShell { .. }
                 | CallKind::LoadTools { .. }
                 | CallKind::ActivateSkill { .. }
+                | CallKind::TrialSandbox { .. }
                 | CallKind::Skill(SkillCall::List {})
                 | CallKind::RunLog(_)
                 | CallKind::Mcp { .. }
@@ -526,6 +534,7 @@ impl PendingCall {
             CallKind::Schedule(ScheduleCall::UpdateSchedule { .. }) => "update_schedule",
             CallKind::LoadTools { .. } => "load_tools",
             CallKind::ActivateSkill { .. } => "activate_skill",
+            CallKind::TrialSandbox { .. } => "trial_sandbox",
             CallKind::Skill(SkillCall::List {}) => "list_skills",
             CallKind::Skill(SkillCall::Install { .. }) => "install_skill",
             CallKind::Skill(SkillCall::Update { .. }) => "update_skill",

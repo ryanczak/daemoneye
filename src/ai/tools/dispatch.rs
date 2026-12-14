@@ -8,6 +8,10 @@ use serde_json::Value;
 #[path = "dispatch_schedule_tests.rs"]
 mod schedule_tests;
 
+#[cfg(test)]
+#[path = "dispatch_fit_tests.rs"]
+mod fit_tests;
+
 // ---------------------------------------------------------------------------
 // Tool event dispatcher (shared by all three provider backends)
 // ---------------------------------------------------------------------------
@@ -98,6 +102,7 @@ pub fn dispatch_tool_event(
         "unset_config" => dispatch::<UnsetConfigArgs>(id, args, ts),
         "set_config_secret" => dispatch::<SetConfigSecretArgs>(id, args, ts),
         "restart_daemon" => dispatch::<RestartDaemonArgs>(id, args, ts),
+        "trial_sandbox" => dispatch::<TrialSandboxArgs>(id, args, ts),
         "list_kits" => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),
             thought_signature: ts,

@@ -519,6 +519,16 @@ returns a short already-active note instead of the body again.
   name, a skill that was not authored here) comes back with no prompt. A \
   source holding several skills needs `name`. Load a skill's instructions \
   with `activate_skill` (core, no group needed).
+- The `fit` group holds `trial_sandbox(target, kit_yaml, profile_toml)`: it \
+  fits a sandbox to a scheduled script job. Read the script, draft a mixin \
+  kit that grants exactly the hosts (network-policy) and secrets \
+  (credential@1) it needs and a profile that names the kit \
+  (`mixins = ["fit-job-<id>"]`, `network = { proxy = {} }`, host directories \
+  as read-only `mounts`), then trial it. Read the report: a blocked host \
+  means the kit's allow list is missing it, a missing command means the \
+  workload lacks it, a missing path means a mount is missing. Revise and \
+  trial again until the report says `fit: works`. The user is asked once \
+  per target per session; the cap is 10 trials.
 - Sandbox facts worth remembering: a ghost or scheduled job may run in a \
   cloud sandbox (its profile has a `cloud = { … }` table), where `exec` runs \
   as user `agent`. A secret is injected by sbx's proxy on HTTPS requests to \

@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 #[test]
 fn tool_table_counts_are_current() {
-    assert_eq!(TOOLS.len(), 60, "total tools");
+    assert_eq!(TOOLS.len(), 61, "total tools");
     assert_eq!(
         TOOLS.iter().filter(|t| t.deferred_group.is_none()).count(),
         33,
@@ -19,7 +19,7 @@ fn tool_table_counts_are_current() {
     );
     assert_eq!(
         TOOLS.iter().filter(|t| t.deferred_group.is_some()).count(),
-        27,
+        28,
         "deferred tools"
     );
 }
@@ -172,11 +172,6 @@ fn e2e_shell_context_tool_surface() {
         retired_absent,
         "get_terminal_context must be absent from TOOLS"
     );
-    assert_eq!(
-        TOOLS.len(),
-        60,
-        "the three skill writers joined in M47 phase 07b, write_skill in phase 08"
-    );
     let core = TOOLS.iter().filter(|t| t.deferred_group.is_none()).count();
     assert_eq!(core, 33, "the skill writers are all deferred");
     let rendered = render_gemini(&TOOLS.iter().collect::<Vec<_>>());
@@ -258,6 +253,7 @@ fn minimal_args(name: &str) -> Value {
         "explain_config_key" | "unset_config" => json!({"key": "webhook.port"}),
         "set_config_secret" => json!({"key": "models.default.api_key"}),
         "restart_daemon" => json!({"cancel_running": false}),
+        "trial_sandbox" => json!({"target": "job:x", "kit_yaml": "k", "profile_toml": "p"}),
         "set_config" => json!({"key": "webhook.port", "value": "9501"}),
         "update_schedule" => json!({"job_id": "…", "sandbox": "host"}),
         _ => json!({}),
@@ -754,6 +750,7 @@ fn deferred_group_split_is_total() {
         ("update_skill", "skills"),
         ("remove_skill", "skills"),
         ("write_skill", "skills"),
+        ("trial_sandbox", "fit"),
     ];
     for (name, group) in expected {
         let t = TOOLS
@@ -936,8 +933,8 @@ fn loaded_group_names_render_their_schemas() {
 fn every_tool_has_a_category() {
     assert_eq!(
         TOOLS.len(),
-        60,
-        "tool count should match the 33 core + 27 deferred claim"
+        61,
+        "tool count should match the 33 core + 28 deferred claim"
     );
     for t in TOOLS {
         assert!(
@@ -957,7 +954,7 @@ fn category_counts_match_the_assignment() {
     assert_eq!(counts.get(&Category::Read), Some(&26), "Read count");
     assert_eq!(counts.get(&Category::Write), Some(&24), "Write count");
     assert_eq!(counts.get(&Category::Search), Some(&4), "Search count");
-    assert_eq!(counts.get(&Category::Run), Some(&5), "Run count");
+    assert_eq!(counts.get(&Category::Run), Some(&6), "Run count");
     assert_eq!(counts.get(&Category::Meta), Some(&1), "Meta count");
     assert_eq!(counts.values().sum::<usize>(), TOOLS.len());
 }
