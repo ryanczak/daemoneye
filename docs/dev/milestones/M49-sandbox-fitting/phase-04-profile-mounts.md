@@ -1,7 +1,7 @@
 # Phase 04 — profile-mounts: a profile's host mounts, passed as `--mount` at create, and the refused paths
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-13
 **Depends on:** phase 03
 **Estimated diff:** about +350 / −5 lines (about half tests)
@@ -250,3 +250,133 @@ test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 4375 filtered out; f
 **Gates** — `cargo fmt --all` clean; `cargo build` zero new warnings; `cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test` green (criterion 1 line above). No hygiene-allowlist line was needed: the caps were not reached.
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-14 03:12 (complete, server-authored)
+
+**Summary:** Phase 04 (profile-mounts) is implemented on the closed file list. `SandboxProfile` gains `mounts: Vec<SandboxMount>` (documented in the new `src/config/sandbox_mount.rs`, which also holds the pure `refused_mount` and `check_mount`); the config check turns every refused mount — and a cloud profile with any mount — into a `Severity::Error` at `sandbox.profile.<name>.mounts`. `resolve_mounts` canonicalizes each expanded host (refusing missing paths, resolving symlinks before the refusal check) and both `create_sandbox` and `ensure_sandbox` run it before any sbx call; the `--mount` flags are spliced immediately before the workload. The config reference was blessed (2 `mounts` rows), all named tests exist, all three mutation checks failed as required and were restored, and the four gates plus hygiene/layering/doc_truth run green — full `cargo test`: 4370 passed, 0 failed.
+
+**Notes for review**
+- `mounts` lives between `secrets` and `cloud` in `SandboxProfile`; the only literal field-list initializer (`Default`) was updated, all other sites use `..Default::default()`.
+- The diagnostics `profile.<name> mounts` key-path matcher is a small dedicated helper (`mount_profile`) because the cloud message has no space between the profile name and `mounts`.
+- No allowlist line was needed; no file crossed a cap.
+- The status flip to `in-progress` and the two Update Log entries (started + evidence) are committed; the phase doc's Status is left at `in-progress` for the server to finalize, per the contract.
+- Test-plan items marked "at review" (sbx-shim run, live contract, the throwaway `--mount` probe kit) were left for the architect per the phase doc.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+TEST
+st a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.32s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.20.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.10s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-0e36f5998d8cdd7e)
+kill: (480368): No such process
+kill: (-481047): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-0079646fae3c3e8d)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae0cc3ee389208ab)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-0877d604e5414e2e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-7f708cbf8d7d6c58)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-06a1b4777a488eb4)
+     Running tests/integration.rs (target/debug/deps/integration-ba6e6ae9d0066c76)
+     Running tests/isolation.rs (target/debug/deps/isolation-01f22c17fbe8caaf)
+     Running tests/layering.rs (target/debug/deps/layering-6ef2fb41de485501)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-c453a9950a51c26e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-578f401994b1c648)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-35736a58feb0abee)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-a2e48419c8314727)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-7e3bd7f7a6ff746d)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-239034f17280cac9)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `assets/memory/knowledge/config-reference.md` — +2 -0
+- `docs/dev/milestones/M49-sandbox-fitting/README.md` — +1 -1
+- `docs/dev/milestones/M49-sandbox-fitting/phase-04-profile-mounts.md` — +69 -1
+- `src/config/mod.rs` — +1 -0
+- `src/config/sandbox.rs` — +134 -3
+- `src/config/sandbox_mount.rs` — +258 -0
+- `src/daemon/executor/ghost_sandbox.rs` — +51 -0
+- `src/daemon/executor/sbx_lifecycle.rs` — +164 -1
+
+**Commit:** 3a7f14304ccd53e8e33f55e0b82426a19c88fab5
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
