@@ -30,6 +30,10 @@ pub struct SandboxState {
     /// which wires `real_runner(which_sbx…)`; a test sets a fake, so no test
     /// reaches the real `sbx`, which starts a daemon for each temp `HOME`.
     pub(crate) sbx_runner: std::sync::Mutex<Option<SbxRunner>>,
+    /// The trial ghosts (M49 08a), by ghost session id: the trial sandbox
+    /// each runs in and the needs it hit (`super::fit_ghost`).
+    pub(super) fit_ghosts:
+        std::sync::Mutex<std::collections::HashMap<String, super::fit_ghost::FitGhost>>,
 }
 
 impl SandboxState {
@@ -213,6 +217,8 @@ pub async fn ensure_sandbox(
 ///
 /// The profile is the one the run's agent names (`ghost_profile`), never one
 /// named like the agent; a dangling reference refuses before any sbx call.
+/// A registered trial ghost (`fit_ghost`) gets its trial sandbox at once: the
+/// trial engine made it, so nothing is resolved, checked or created here.
 pub async fn ensure_ghost_sandbox(
     sandboxes: &SandboxState,
     run: &SbxRunner,
@@ -220,6 +226,9 @@ pub async fn ensure_ghost_sandbox(
     session: &str,
     ghost: Option<&crate::ipc::GhostConfig>,
 ) -> Result<String, String> {
+    if let Some(name) = super::fit_ghost::sandbox_of(sandboxes, session) {
+        return Ok(name);
+    }
     let profile = ghost_profile(ghost, cfg)?;
     ensure_sandbox(
         sandboxes,
@@ -276,13 +285,18 @@ pub async fn forget_and_teardown(
 /// Tear the ghost run's sandbox down and forget it. A ghost that never ran a
 /// sandboxed command gets `rm` of a missing sandbox, which
 /// [`sbx_lifecycle::Teardown::Removed`] covers, so this is harmless for it.
+/// A registered trial ghost gets `None` and no sbx call: the trial engine
+/// reads its sandbox's policy log and tears it down after the ghost ends.
 pub async fn teardown_ghost_sandbox(
     sandboxes: &SandboxState,
     run: &SbxRunner,
     session: &str,
-) -> crate::daemon::executor::sbx_lifecycle::Teardown {
+) -> Option<crate::daemon::executor::sbx_lifecycle::Teardown> {
+    if super::fit_ghost::sandbox_of(sandboxes, session).is_some() {
+        return None;
+    }
     let name = run_sandbox_name(sandboxes, session);
-    forget_and_teardown(sandboxes, run, &name).await
+    Some(forget_and_teardown(sandboxes, run, &name).await)
 }
 
 /// The sandbox name of the ghost run or scheduled job `id`: its
@@ -1089,7 +1103,7 @@ mod tests {
         let got = teardown_ghost_sandbox(test_sandboxes(), &runner, session).await;
         assert_eq!(
             got,
-            Teardown::Removed,
+            Some(Teardown::Removed),
             "the canned rm succeeds, so the sandbox is removed"
         );
         assert_eq!(
@@ -1146,7 +1160,7 @@ mod tests {
 
         assert_eq!(
             got,
-            Teardown::Removed,
+            Some(Teardown::Removed),
             "a ghost that never ran a sandboxed command still exits cleanly"
         );
         assert_eq!(

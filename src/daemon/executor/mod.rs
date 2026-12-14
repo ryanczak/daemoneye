@@ -19,6 +19,7 @@ mod dispatch_shells;
 mod dispatch_skills;
 mod dispatch_skills_write;
 mod file_ops;
+pub mod fit_ghost;
 mod ghost_exec;
 pub(crate) mod ghost_remote;
 pub mod ghost_sandbox;
@@ -452,6 +453,11 @@ where
             })
             .await?;
         return Ok(ToolCallOutcome::Result(msg));
+    }
+    // ── A trial ghost's call outside its sandbox is a need (M49 08a) ─────────
+    let policy = snap.ghost_policy.as_ref();
+    if let Some(out) = fit_ghost::gate(ctx.sandboxes, session_id, call, policy, client).await? {
+        return Ok(out);
     }
 
     // Emit ToolStarted for silent tools so the client can show a history entry

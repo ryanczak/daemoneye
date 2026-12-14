@@ -636,19 +636,22 @@ async fn teardown_ghost_resources(
     }
     if config.sandbox.enabled {
         let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
-        let outcome = crate::daemon::executor::ghost_sandbox::teardown_ghost_sandbox(
+        // A trial ghost's sandbox is the trial engine's to tear down.
+        if let Some(outcome) = crate::daemon::executor::ghost_sandbox::teardown_ghost_sandbox(
             &daemon_state.sandboxes,
             &crate::shell::real_runner(program),
             session_id,
         )
-        .await;
-        crate::daemon::utils::log_event(
-            "ghost_sandbox_teardown",
-            serde_json::json!({
-                "session": session_id,
-                "outcome": format!("{outcome:?}"),
-            }),
-        );
+        .await
+        {
+            crate::daemon::utils::log_event(
+                "ghost_sandbox_teardown",
+                serde_json::json!({
+                    "session": session_id,
+                    "outcome": format!("{outcome:?}"),
+                }),
+            );
+        }
     }
 }
 
