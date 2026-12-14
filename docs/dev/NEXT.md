@@ -18,14 +18,15 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M49 phase 04 profile-mounts
-([`phase-04-profile-mounts.md`](milestones/M49-sandbox-fitting/phase-04-profile-mounts.md)),
-drafted 2026-12-13, in-progress: bounced at review (bug-04-1, bug-04-2).
-The PE ruled (2026-12-13) that mounts are sbx workspaces (`HOST:PATH[:ro]`)
-after an empty per-sandbox scratch primary, since a `--mount` is always
-read-write; revision 1 of the phase doc carries the ruling and both bugs.
+**Active phase:** M49 phase 05 runbook-profile
+([`phase-05-runbook-profile.md`](milestones/M49-sandbox-fitting/phase-05-runbook-profile.md)),
+drafted 2026-12-13, todo.
 
-M49 history: Phase 03 sandbox-not-started
+M49 history: Phase 04 profile-mounts
+([`phase-04-profile-mounts.md`](milestones/M49-sandbox-fitting/phase-04-profile-mounts.md)),
+done 2026-12-13 (approved after one bounce: bug-04-1, bug-04-2; revision 1 moved
+mounts to sbx workspaces after a scratch primary on the PE's ruling).
+Phase 03 sandbox-not-started
 ([`phase-03-sandbox-not-started.md`](milestones/M49-sandbox-fitting/phase-03-sandbox-not-started.md)),
 done 2026-12-13 (#29; architect takeover after a NoProgressStall: the new seam
 pushed `scheduled.rs` over the 800-line cap and an existing test pinned the
