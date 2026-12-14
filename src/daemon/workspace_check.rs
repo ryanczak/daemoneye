@@ -206,6 +206,8 @@ fn runbook_diagnostics(
     }
     runbook_profiles
 }
+
+/// The skills' workspace diagnostics: every name in `named` that resolves to
 /// no installed **valid** skill is an `Error`, because the run time refuses
 /// it. Nothing is reported when skills are disabled.
 fn skill_diagnostics(

@@ -1,7 +1,7 @@
 # Phase 05 — runbook-profile: the `profile:` frontmatter key, its precedence over the agent's `sandbox`, and the workspace check
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress (bounced: [bug-05-1](bugs/bug-05-1.md))
+**Status:** done
 **Drafted:** 2026-12-13
 **Depends on:** phase 04
 **Estimated diff:** about +200 / −15 lines (mostly tests)
@@ -11,6 +11,7 @@
 
 - 2026-12-13 — drafted (todo).
 - 2026-12-14 — review → in-progress: bounced on bug-05-1 (minor; the `runbook_diagnostics` edit deleted the first line of `skill_diagnostics`' doc comment).
+- 2026-12-14 — in-progress → done: architect takeover of bug-05-1 (one doc line and one blank line restored; criterion 5 re-captured).
 
 ## Goal
 
@@ -399,3 +400,27 @@ kill: (-727653): No such process
 - **Leak and shim checks:** the real-`HOME` leak check prints nothing after every run and mutation. The lib suite
   under the logging `sbx` shim prints `test result: ok. 4384 passed; 0 failed; 10 ignored; …`; the shim log has
   0 lines before and 0 after, and `pgrep -fc '^/usr/bin/sbx daemon start'` prints `0`.
+
+### Takeover — 2026-12-14 (bug-05-1 fixed; done)
+
+The architect took the bounce over directly: it was one deleted doc line.
+
+- **Fix:** restored the blank line after `runbook_diagnostics`' closing brace and the doc line `/// The skills' workspace diagnostics: every name in \`named\` that resolves to`. Nothing else in the file changed.
+- **Criterion 7:** `grep -n -B1 "^/// The skills' workspace diagnostics: every name in" src/daemon/workspace_check.rs` prints `209-` and `210:/// The skills' workspace diagnostics: …`. `git diff a0465f7c -- src/daemon/workspace_check.rs | grep -c '^-/// The skills'` prints `0`.
+- **Gates:** `cargo fmt --all -- --check` exits 0, `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings` finish clean, and `cargo test` gives 16 suites with 0 failed.
+- **Criterion 5, re-captured** as the commands print it (the diff-stat prints nothing):
+
+```
+$ git diff --stat HEAD -- src/ipc.rs Cargo.toml Cargo.lock
+$ cargo test --lib -- agent_sandbox runbook_parses workspace_check ghost_profile
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 4360 filtered out; finished in 0.22s
+$ cargo test --test hygiene --test layering --test doc_truth
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-7f708cbf8d7d6c58)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/hygiene.rs (target/debug/deps/hygiene-06a1b4777a488eb4)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.29s
+     Running tests/layering.rs (target/debug/deps/layering-6ef2fb41de485501)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.20s
+```
+
+- **Leak check:** the `find -newer` marker check prints nothing, and `pgrep -fc '^/usr/bin/sbx daemon start'` prints `0`.
