@@ -1,7 +1,7 @@
 # Phase 09b3 — apply-tool: `apply_sandbox_fit` binds a fit that passed its trial
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-14
 **Depends on:** phase 09a (`plan_apply`), 09b1 (`ApplyFitPrompt`), 09b2 (`commit_apply`), 07b2/08b2 (`trial_sandbox`)
 **Estimated diff:** about +600 lines: one new executor module (about 60% tests), the tool plumbing across the `CallKind` sites, a session field, and the docs
@@ -274,3 +274,144 @@ Criterion 6 — `git diff 6a61097f -- src/ | grep -c '^+.*#\[allow'` → `0`.
 Gates: `cargo fmt --all` clean, `cargo build` zero warnings,
 `cargo clippy --all-targets --all-features -- -D warnings` clean,
 `cargo test` green (4471 lib + integration suites).
+
+### Update — 2026-12-14 21:49 (complete, server-authored)
+
+**Summary:** Phase 09b3 is implemented and committed (`b296766e`, evidence in `13eb74e0`; tree clean, phase status left at `in-progress` for the server's completion tail). `apply_sandbox_fit` now exists end to end: `trial_sandbox` records each `fit: works` draft in the session's new `fit_passed` map (removing the entry when a later trial fails), and the new `dispatch_fit_apply` executor refuses ghosts, sessionless calls, unvalidated targets, missing drafts and drafts that don't exactly match the recorded pass — all before any prompt or write. On a pass it reads the current texts, plans through `plan_apply`, always asks with the `ApplyFitPrompt` panel (masked lines), commits all-or-nothing through `commit_apply`, logs `fit_apply`, and returns the written lines plus `format_edit_reload_report()`. Full plumbing was added beside `TrialSandbox` at every `CallKind` site, with the docs (CLAUDE.md 62/33/29 + two rows, README counts and the ⚠ fit row, `sre.toml` fitting sentences) held in sync by `doc_truth`.
+
+**Notes for review**
+
+- **Adaptation 1:** `ResolvedTarget::Job` carries the job's *id*, not its script name — `commit_apply`'s `ApplyTarget::Job` binds by job id, so passing the script name would have written nothing. The refusal sentences match `trial_sandbox`'s.
+- **Adaptation 2:** the blocked-second-trial case in `a_working_trial_records_the_draft_as_passed` exercises the report's missing-command path (`curl: command not found` in stderr) rather than the policy log: the fake's canned policy-log entries carry a random per-test sandbox name that `parse_policy_log`'s sandbox filter drops, so a canned log could not deterministically produce a blocked host. The verdict (`fit: not yet`) and the record removal — what the criterion pins — are identical.
+- The mutation checks, the preservation diff, the no-`#[allow]` check, and all four gates pass; the full `cargo test` run is green (4471 lib tests + suites).
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+ a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.43s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.20.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.05s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-0e36f5998d8cdd7e)
+kill: (1885961): No such process
+kill: (-1886658): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-0079646fae3c3e8d)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae0cc3ee389208ab)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-0877d604e5414e2e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-7f708cbf8d7d6c58)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-06a1b4777a488eb4)
+     Running tests/integration.rs (target/debug/deps/integration-ba6e6ae9d0066c76)
+     Running tests/isolation.rs (target/debug/deps/isolation-01f22c17fbe8caaf)
+     Running tests/layering.rs (target/debug/deps/layering-6ef2fb41de485501)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-c453a9950a51c26e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-578f401994b1c648)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-35736a58feb0abee)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-a2e48419c8314727)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-7e3bd7f7a6ff746d)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-239034f17280cac9)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +3 -2
+- `README.md` — +2 -2
+- `assets/prompts/sre.toml` — +5 -1
+- `docs/dev/milestones/M49-sandbox-fitting/README.md` — +1 -1
+- `docs/dev/milestones/M49-sandbox-fitting/phase-09b3-apply-tool.md` — +54 -1
+- `src/ai/tools/args.rs` — +6 -0
+- `src/ai/tools/defs.rs` — +24 -0
+- `src/ai/tools/dispatch.rs` — +1 -0
+- `src/ai/tools/dispatch_fit_tests.rs` — +30 -0
+- `src/ai/tools/dispatch_tests.rs` — +7 -5
+- `src/ai/types/pending.rs` — +5 -0
+- `src/ai/types/pending_summary.rs` — +1 -0
+- `src/ai/types/pending_wire.rs` — +1 -0
+- `src/daemon/executor/dispatch_fit.rs` — +23 -0
+- `src/daemon/executor/dispatch_fit_apply.rs` — +876 -0
+- `src/daemon/executor/mod.rs` — +1 -0
+- `src/daemon/executor/mutation_events_tests.rs` — +5 -0
+- `src/daemon/executor/route.rs` — +18 -0
+- `src/daemon/session.rs` — +5 -0
+- `tests/hygiene_allowlist.txt` — +10 -5
+
+**Commit:** 13eb74e042263f80b54b5c53ce6cb5ee85571d80
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
