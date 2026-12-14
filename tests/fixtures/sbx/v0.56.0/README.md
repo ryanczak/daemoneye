@@ -132,3 +132,54 @@ The binding is per service and per host, not per sandbox. It names the service a
 **Unanswered:**
 - **File permissions.** The sbx binary carries a `credentials file %q has unsafe permissions %#o; refusing to read (… chmod 600 …)` refusal. It did not appear on this create path with the file at `0644`: the create printed no binding warning, only the no-secret ones. Write the file `0600` anyway.
 - **Malformed or hand-edited files.** A hand-written file with extra keys, and a malformed one, were not tried.
+
+## `host-mount@1` + `--mount`, measured at the phase 04 review (2026-12-13)
+
+Local sbx daemon, dummy data only. The host directory was a temp directory outside `$HOME`
+holding one file, `probe.txt`. The probe mixin kit (a temp directory, removed afterwards):
+
+```yaml
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+capabilities:
+  - type: com.docker.sandbox/host-mount@1
+    config:
+      path: /mnt/probe
+      mode: "0555"
+```
+
+**`mode` is an octal file mode, not `ro`/`rw`.** `mode: ro` fails `sbx kit validate`
+(exit 1): `capabilities[0].config.mode: capabilities[0]: invalid octal mode "ro"`.
+`mode: "0444"` and `"0555"` validate, and so does no `mode`. `readOnly`, `readonly` and `access`
+are each `unknown field "<name>"`. The config fields are `path` and `mode` only.
+
+**(i) Read: yes.** `sbx create --name de-probe-mount --no-progress --pull missing --static-mcp none
+--kit <kitdir> --mount <hostdir>:/mnt/probe shell` exited 0. `sbx exec de-probe-mount cat
+/mnt/probe/probe.txt` printed the file's content, exit 0.
+
+**(ii) Write: it does not fail. A `--mount` is always read-write.**
+- `/proc/mounts` in the sandbox: `none /mnt/probe virtiofs rw,nosuid,nodev,relatime 0 0`, with
+  `mode: "0555"` in the kit.
+- As the `agent` user, both creating `/mnt/probe/new.txt` and appending to `probe.txt` exited 0.
+  As root (`sbx exec -u root`) a create also exited 0. All three writes reached the host directory.
+- `--mount <hostdir>:/mnt/probe:ro` is refused at create, exit 1:
+  `error: --mount "<hostdir>:/mnt/probe:ro" must be read-write`.
+- With no `--mount`, the kit-declared path is an empty `dr-xr-xr-x` directory, which is the
+  kit's `mode`, and the create exits 0. `mode` only sets the permissions of that empty directory;
+  it does not make a bound host directory read-only.
+
+**(iii) A `--mount` whose sandbox path no kit declares is refused at create, exit 1.**
+- No kit, `--mount <hostdir>:/mnt/undeclared`: `error: no kit declares host-mount@1 at "/mnt/undeclared"`.
+- The probe kit (declaring `/mnt/probe`), with `--mount <hostdir>:/mnt/other`:
+  `error: no kit declares host-mount@1 at "/mnt/other"`.
+
+**The read-only route sbx does offer is a positional extra workspace.**
+- `sbx create … shell <hostdir>:ro`, as the only workspace, exited 1:
+  `error: primary workspace must be read/write (remove ':ro' or ':readonly')`.
+- `sbx create … shell <rw-primary> <hostdir>:ro` exited 0. The directory appears at the **same
+  absolute path** in the sandbox as `virtiofs ro`. Reading it works, and a write fails with
+  `cannot create …/w.txt: Read-only file system` (exit 2). Nothing reached the host.
+
+Every probe sandbox that was created (`de-probe-mount`, `de-probe-nomount`, `de-probe-ws`) was
+removed with `sbx rm -f`. The refused creates left no sandbox behind. Afterwards `sbx ls --json` and `sbx volume ls --json` were both `[]`.
