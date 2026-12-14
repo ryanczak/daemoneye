@@ -18,12 +18,17 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M49 phase 08b1 runbook-engine
-([`phase-08b1-runbook-engine.md`](milestones/M49-sandbox-fitting/phase-08b1-runbook-engine.md)),
-drafted 2026-12-14, todo (08b split into 08b1, the engine and the daemon's
-trial-ghost runner, and 08b2, `trial_sandbox` on a runbook target).
+**Active phase:** M49 phase 08b2 runbook-tool
+([`phase-08b2-runbook-tool.md`](milestones/M49-sandbox-fitting/phase-08b2-runbook-tool.md)),
+drafted 2026-12-14, todo.
 
-M49 history: Phase 08a trial-ghost
+M49 history: Phase 08b1 runbook-engine
+([`phase-08b1-runbook-engine.md`](milestones/M49-sandbox-fitting/phase-08b1-runbook-engine.md)),
+done 2026-12-14 (completed at turn 211; bounced on bug-08b1-1, where a
+failed stage ran the finish step on a removed sandbox; the architect fixed
+the bounce directly). 08b was split into 08b1, the engine and the daemon's
+trial-ghost runner, and 08b2, `trial_sandbox` on a runbook target.
+Phase 08a trial-ghost
 ([`phase-08a-trial-ghost.md`](milestones/M49-sandbox-fitting/phase-08a-trial-ghost.md)),
 done 2026-12-14 (hard_fail at turn 110, read paralysis with no code edit;
 architect takeover). Phase 08 was split into 08a, the trial ghost, and 08b,

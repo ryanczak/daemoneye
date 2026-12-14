@@ -1,7 +1,7 @@
 # Phase 08b1 — runbook-engine: a runbook trial runs its ghost in the trial sandbox and reports its needs
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress (bounced: [bug-08b1-1](bugs/bug-08b1-1.md), a failed stage now runs the finish step)
+**Status:** done
 **Drafted:** 2026-12-14
 **Depends on:** phase 07a (the trial engine) and phase 08a (the trial-ghost registry and gate)
 **Estimated diff:** about +500 lines: one new executor file, a refactor and a new entry point in `sbx_trial.rs`, one `SandboxState` slot, four lines in `startup.rs` (about half tests)
@@ -11,6 +11,7 @@
 
 - 2026-12-14 — drafted (todo).
 - 2026-12-14 — review → in-progress: bounced on [bug-08b1-1](bugs/bug-08b1-1.md). After the `run_trial` refactor, a script trial whose stage fails still runs the finish step against the removed sandbox.
+- 2026-12-14 — in-progress → done: the architect fixed bug-08b1-1 directly (d702956a).
 
 ## Goal
 
@@ -450,3 +451,22 @@ kill: (-1319114): No such process
 - **Other notes:**
   - The runbook path (`run_runbook_trial`, `fit_trial_ghost.rs`, the slot and its install) matches the Spec.
   - Not a defect: the executor extended the 07a test `fit_works_needs_a_clean_exit_and_nothing_blocked_or_missing` by adding assertions only.
+
+### Takeover of the bounce — 2026-12-14 (done)
+
+The one-line fix was smaller than a re-dispatch, so the architect made it (d702956a):
+- `stage_and_exec` returns `false` when the stage fails. It has then already refused the report and torn the sandbox down.
+- `run_trial` runs `finish` only on `true`.
+- `a_failed_stage_still_tears_down` now pins the exact verbs `["kit", "version", "daemon", "ls", "create", "cp", "rm"]`. That is an added assertion; none were removed.
+
+Evidence:
+- Criterion 8: `grep -cF '"create", "cp", "rm"' src/daemon/executor/sbx_trial.rs` prints `1`.
+- The bug's mutation, `finish` after a failed stage: `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4448 filtered out; finished in 0.04s`. Restored with `git checkout`.
+- `git diff 61f2f7f6 -- src/daemon/executor/sbx_trial.rs | grep -c '^-.*assert'` prints `0`.
+- The gates:
+  - fmt `--check` is clean, and clippy `--all-targets --all-features -D warnings` exits 0.
+  - Full `cargo test`: lib `test result: ok. 4439 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 165.93s`, and every suite is ok.
+  - Under the sbx shim, `cargo test --lib` logs 0 calls, and no `sbx daemon start` is running.
+  - The real-HOME leak check printed nothing.
+
+The phase's four criterion-4 mutations are on the runbook path, `fit_works` and `trial_turn_cap`. The fix does not touch them, and the reviewer ran them green.
