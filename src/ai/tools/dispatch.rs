@@ -103,6 +103,7 @@ pub fn dispatch_tool_event(
         "set_config_secret" => dispatch::<SetConfigSecretArgs>(id, args, ts),
         "restart_daemon" => dispatch::<RestartDaemonArgs>(id, args, ts),
         "trial_sandbox" => dispatch::<TrialSandboxArgs>(id, args, ts),
+        "apply_sandbox_fit" => dispatch::<ApplySandboxFitArgs>(id, args, ts),
         "list_kits" => Some(AiEvent::Tool(PendingCall {
             id: id.to_string(),
             thought_signature: ts,

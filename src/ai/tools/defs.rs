@@ -26,6 +26,7 @@ use super::schema::{Category, ParamDef, ParamTy, ToolDef};
 /// Add it only after confirming its executor arm really does send a
 /// `Response::*Prompt` and block on the reply.
 pub static APPROVAL_GATED_TOOLS: &[&str] = &[
+    "apply_sandbox_fit",
     "cancel_schedule",
     "create_agent",
     "delete_agent",
@@ -1670,6 +1671,29 @@ pub static TOOLS: &[ToolDef] = &[
                 description: "The draft profile's TOML text: kit, mixins, network, mounts.",
             },
         ],
+    },
+    ToolDef {
+        name: "apply_sandbox_fit",
+        deferred_group: Some("fit"),
+        category: Category::Write,
+        description: "Bind a sandbox fit once its trial has passed: after trial_sandbox \
+                      reported fit: works for this target's current draft in this session, \
+                      apply_sandbox_fit(target) writes the draft's kit to \
+                      ~/.daemoneye/kits/<name>/, the profile <name> to config.toml, the job's \
+                      sandbox (job:<id>) or the runbook's profile: key (runbook:<name>), and \
+                      the sbx credential binding for each credential@1 the kit grants \
+                      (~/.config/sbx/credentials.yaml) — all of it or none. The user is \
+                      always asked, with a panel naming every write and grant. A draft that \
+                      has not passed, or that changed since it passed, is refused with no \
+                      prompt. Secret values are never written: the result names each service \
+                      whose value the user stores with sbx secret set <service>.",
+        params: &[ParamDef {
+            name: "target",
+            ty: ParamTy::Str,
+            required: true,
+            description: "The fit target: `job:<id>` or `runbook:<name>`, as given to \
+                          trial_sandbox.",
+        }],
     },
     ToolDef {
         name: "read_agent",

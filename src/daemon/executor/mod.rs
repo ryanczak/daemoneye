@@ -7,6 +7,7 @@ mod dispatch_config;
 mod dispatch_context;
 mod dispatch_files;
 mod dispatch_fit;
+mod dispatch_fit_apply;
 mod dispatch_foreground;
 mod dispatch_mcp;
 mod dispatch_memory;

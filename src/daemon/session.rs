@@ -153,6 +153,10 @@ pub struct SessionEntry {
     /// session (M49 07b2); a target present here is not asked again. In
     /// memory only, not persisted.
     pub fit_trials: std::collections::HashMap<String, u32>,
+    /// The draft (`kit.yaml`, `profile.toml`) of each target's last trial
+    /// in this session that reported `fit: works` (M49 09b3);
+    /// `apply_sandbox_fit` applies only that draft; in memory only.
+    pub fit_passed: std::collections::HashMap<String, (String, String)>,
 }
 
 /// Shared registry of live sessions.
@@ -412,6 +416,7 @@ impl SessionEntry {
             pending_restart: None,
             active_skills: std::collections::BTreeSet::new(),
             fit_trials: std::collections::HashMap::new(),
+            fit_passed: std::collections::HashMap::new(),
         }
     }
 

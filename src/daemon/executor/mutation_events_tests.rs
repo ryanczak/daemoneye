@@ -85,6 +85,11 @@ const TABLE: &[Row] = &[
         exemption: None,
     },
     Row {
+        tools: &["apply_sandbox_fit"],
+        events: Some(&["fit_apply"]),
+        exemption: None,
+    },
+    Row {
         tools: &["restart_daemon"],
         events: None,
         exemption: Some(

@@ -1,7 +1,7 @@
 # Phase 09b3 — apply-tool: `apply_sandbox_fit` binds a fit that passed its trial
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-14
 **Depends on:** phase 09a (`plan_apply`), 09b1 (`ApplyFitPrompt`), 09b2 (`commit_apply`), 07b2/08b2 (`trial_sandbox`)
 **Estimated diff:** about +600 lines: one new executor module (about 60% tests), the tool plumbing across the `CallKind` sites, a session field, and the docs
@@ -221,3 +221,15 @@ You have up to 1200 turns, so use them efficiently.
 4. **Evidence** — criterion 7: paste the outputs into the Update Log, then set Status to `review` here and in the milestone README.
 
 ## Update Log
+
+### Update — 2026-12-14 20:25 (started)
+
+**Executor note:** work has begun on phase 09b3 (`apply_sandbox_fit`).
+
+**Task breakdown:**
+1. Behaviour 5 plumbing: `CallKind::ApplySandboxFit` across `pending.rs`/`pending_wire.rs`/`pending_summary.rs`/`args.rs`/`dispatch.rs`/`defs.rs`/`route.rs` (temporary route arm), plus `apply_sandbox_fit_parses_its_target`.
+2. Behaviours 1–2: `SessionEntry.fit_passed`, the `trial_sandbox` pass-record, `FitPaths.config`, and `a_working_trial_records_the_draft_as_passed`.
+3. Behaviour 3–4: `dispatch_fit_apply.rs` with its five tests, and the real route arm.
+4. Behaviour 6: CLAUDE.md, README.md, `sre.toml`, `dispatch_tests.rs` counts.
+5. Allowlist lines (`executor/mod.rs`, `dispatch_tests.rs`, `route.rs`), hygiene run.
+6. Four gates, mutation checks (criterion 4), preservation checks, commit.

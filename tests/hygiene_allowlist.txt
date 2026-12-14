@@ -33,8 +33,9 @@ file src/shell/sbx.rs 947
 test src/daemon/executor/sbx_tests.rs 2236
 
 # M48 phase-05 — the sandbox placement and serde tests grew
-# dispatch_tests.rs past the test cap.
-test src/ai/tools/dispatch_tests.rs 2034
+# dispatch_tests.rs past the test cap. M49 phase-09b3 — apply_sandbox_fit
+# (the minimal_args arm and the group entry).
+test src/ai/tools/dispatch_tests.rs 2039
 
 # M49 phase-06 — the `pub mod sbx_fit;` line pushed executor/mod.rs one line
 # over its cap; production is otherwise untouched. Phase-07a adds
@@ -43,10 +44,14 @@ test src/ai/tools/dispatch_tests.rs 2034
 # execute_tool_call (its body lives in fit_ghost::gate). M49 phase-08b1 adds
 # `pub mod fit_trial_ghost;` (one more line). M49 phase-09b2 adds
 # `pub mod fit_apply_commit;` (one more line).
-file src/daemon/executor/mod.rs 811
+file src/daemon/executor/mod.rs 812
 
 # M49 phase-07b2 — trial_sandbox: the new tool's arm in the one per-tool
 # match of each (route's dispatch, the wire arguments) took both past 150.
-fn src/ai/types/pending_wire.rs PendingCall::arguments_value 156
+# M49 phase-09b3 — apply_sandbox_fit (one more arm each).
+fn src/ai/types/pending_wire.rs PendingCall::arguments_value 157
+# M49 phase-09b3 — the pass-record block in trial_sandbox.
+fn src/daemon/executor/dispatch_fit.rs trial_sandbox 154
 # M49 phase-08b2 — runbook trials (the `ghost:` binding in the route arm).
-fn src/daemon/executor/route.rs route 176
+# M49 phase-09b3 — apply_sandbox_fit.
+fn src/daemon/executor/route.rs route 194

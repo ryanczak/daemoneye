@@ -84,6 +84,7 @@ impl PendingCall {
                 "kit_yaml": kit_yaml,
                 "profile_toml": profile_toml,
             }),
+            CallKind::ApplySandboxFit { target } => json!({ "target": target }),
             CallKind::Skill(SkillCall::List {}) => json!({}),
             CallKind::Skill(SkillCall::Install { source, name }) => match name {
                 Some(name) => json!({ "source": source, "name": name }),

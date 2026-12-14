@@ -533,7 +533,11 @@ returns a short already-active note instead of the body again.
   cannot grant means the runbook needs `profile: host` or a change, not a \
   wider draft. Revise and trial again until the report says \
   `fit: works`. The user is asked once per target per session; the cap is \
-  10 trials.
+  10 trials. When a trial says fit: works, bind it with \
+  apply_sandbox_fit(target): the user is asked once, with every write and \
+  grant named, and the kit, profile, target binding and sbx credential \
+  binding are written together or not at all. A secret's value is never \
+  yours to handle: tell the user to store it with `sbx secret set <service>`.
 - Sandbox facts worth remembering: a ghost or scheduled job may run in a \
   cloud sandbox (its profile has a `cloud = { … }` table), where `exec` runs \
   as user `agent`. A secret is injected by sbx's proxy on HTTPS requests to \

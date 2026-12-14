@@ -29,6 +29,8 @@ pub(super) struct FitPaths {
     pub scripts: PathBuf,
     pub runbooks: PathBuf,
     pub home: PathBuf,
+    /// The config file an apply edits (`crate::config::config_path()`).
+    pub config: PathBuf,
 }
 
 impl FitPaths {
@@ -39,6 +41,7 @@ impl FitPaths {
             scripts: crate::config::scripts_dir(),
             runbooks: crate::config::runbooks_dir(),
             home: crate::daemon::executor::sbx_lifecycle::mount_home(),
+            config: crate::config::config_path(),
         }
     }
 }
@@ -197,6 +200,23 @@ pub(super) async fn trial_sandbox<C: ToolClient>(
             "needs": report.needs.len(),
         }),
     );
+
+    if report.fit_works() {
+        with_sessions(env.sessions, |store| {
+            if let Some(entry) = store.get_mut(sid) {
+                entry.fit_passed.insert(
+                    call.target.to_string(),
+                    (draft.kit_yaml.clone(), draft.profile_toml.clone()),
+                );
+            }
+        });
+    } else {
+        with_sessions(env.sessions, |store| {
+            if let Some(entry) = store.get_mut(sid) {
+                entry.fit_passed.remove(call.target);
+            }
+        });
+    }
 
     Ok(ToolCallOutcome::Result(mask_sensitive(&format!(
         "Trial {n} of {TRIAL_CAP_PER_TARGET} for {target} (draft {draft_name}).\n{}",
@@ -377,12 +397,15 @@ capabilities:
         .expect("check.sh");
         let runbooks = tmp.path().join("runbooks");
         std::fs::create_dir_all(&runbooks).expect("runbooks dir");
+        let config = tmp.path().join("config.toml");
+        std::fs::write(&config, "[sandbox]\nenabled = true\n").expect("config written");
         let paths = FitPaths {
             drafts: tmp.path().join("fit-drafts"),
             kits: tmp.path().join("kits"),
             scripts,
             runbooks,
             home: tmp.path().to_path_buf(),
+            config,
         };
         (tmp, paths)
     }

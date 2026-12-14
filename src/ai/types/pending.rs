@@ -378,6 +378,10 @@ pub enum CallKind {
         kit_yaml: String,
         profile_toml: String,
     },
+    /// Bind a fit that passed its trial (M49 09b3).
+    ApplySandboxFit {
+        target: String,
+    },
     /// The skills tools — see [`SkillCall`].
     Skill(SkillCall),
     Foreground {
@@ -535,6 +539,7 @@ impl PendingCall {
             CallKind::LoadTools { .. } => "load_tools",
             CallKind::ActivateSkill { .. } => "activate_skill",
             CallKind::TrialSandbox { .. } => "trial_sandbox",
+            CallKind::ApplySandboxFit { .. } => "apply_sandbox_fit",
             CallKind::Skill(SkillCall::List {}) => "list_skills",
             CallKind::Skill(SkillCall::Install { .. }) => "install_skill",
             CallKind::Skill(SkillCall::Update { .. }) => "update_skill",
