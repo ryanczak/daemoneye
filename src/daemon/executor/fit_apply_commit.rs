@@ -102,7 +102,8 @@ fn old_text(path: &Path, dir_mode: Option<u32>) -> Result<Old, String> {
 /// it).
 fn restore(path: PathBuf, old: Old) -> Result<(), String> {
     match old {
-        Old::Text(_) => Ok(()),
+        Old::Text(text) => write_atomic(&path, &text, 0o600)
+            .map_err(|e| format!("writing {}: {e}", path.display())),
         Old::Absent { created_dir } => {
             std::fs::remove_file(&path).map_err(|e| format!("removing {}: {e}", path.display()))?;
             if created_dir && let Some(dir) = path.parent() {
