@@ -306,7 +306,6 @@ mod tests {
     use crate::daemon::session::SessionEntry;
     use crate::ipc::Request;
     use crate::scheduler::{ScheduleKind, ScheduledJob};
-    use std::sync::{Arc, Mutex};
 
     /// The kit of a fit_apply-shaped draft: a network allow for
     /// `api.github.com` and one `credential@1` for service `github`
@@ -328,8 +327,6 @@ capabilities:
     config:
       tmpfs: true
 "#;
-
-    type Calls = Arc<Mutex<Vec<Vec<String>>>>;
 
     fn frames(out: &[u8]) -> Vec<Response> {
         String::from_utf8_lossy(out)
@@ -375,7 +372,6 @@ capabilities:
         schedule_store: ScheduleStore,
         job_id: String,
         run: crate::shell::SbxRunner,
-        calls: Calls,
         canned: test_support::CannedRuns,
         ghost: super::super::fit_trial_ghost::TrialGhostRunner,
     }
@@ -398,7 +394,7 @@ capabilities:
         with_sessions(&sessions, |store| {
             store.insert("chat-1".to_string(), SessionEntry::new_interactive());
         });
-        let (run, calls, canned) = test_support::fake();
+        let (run, _calls, canned) = test_support::fake();
         let ghost_calls: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>> =
             std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let ghost: super::super::fit_trial_ghost::TrialGhostRunner = {
@@ -428,7 +424,6 @@ capabilities:
             schedule_store,
             job_id,
             run,
-            calls,
             canned,
             ghost,
         }
