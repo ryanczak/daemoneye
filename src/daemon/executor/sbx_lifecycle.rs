@@ -325,6 +325,42 @@ pub fn kits_to_validate(cfg: &SandboxConfig, kits_dir: &std::path::Path) -> Vec<
     out
 }
 
+/// The `--mount` flags for one profile's create: `["--mount",
+/// "<canonical>:<path>", …]` in the profile's order. A cloud profile with
+/// any mount is refused (cloud has no host mounts); each mount is checked
+/// with [`crate::config::sandbox_mount::check_mount`], then its expanded
+/// host is canonicalized (a missing path is refused, and symlinks are
+/// resolved so the refusal check sees the real path) and refused with
+/// [`crate::config::sandbox_mount::refused_mount`] against the canonical
+/// `home` (falling back to `home` as given when it does not canonicalize).
+pub fn resolve_mounts(
+    profile: &crate::config::SandboxProfile,
+    home: &std::path::Path,
+) -> Result<Vec<String>, String> {
+    if profile.cloud.is_some() && !profile.mounts.is_empty() {
+        return Err("a cloud sandbox has no host mounts".to_string());
+    }
+    let canonical_home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    let mut out = Vec::new();
+    for mount in &profile.mounts {
+        let host = crate::config::sandbox_mount::check_mount(mount, &canonical_home)?;
+        let canonical = std::fs::canonicalize(&host).map_err(|_| {
+            format!(
+                "host {}: does not exist — create it, or fix the mount's `host`",
+                mount.host
+            )
+        })?;
+        if let Some(reason) =
+            crate::config::sandbox_mount::refused_mount(&canonical, &canonical_home)
+        {
+            return Err(format!("host {}: {reason}", mount.host));
+        }
+        out.push("--mount".to_string());
+        out.push(format!("{}:{}", canonical.display(), mount.path));
+    }
+    Ok(out)
+}
+
 /// Create one sandbox for `id` of `kind`, with the named profile's network
 /// plan, kit composition and the configured limits. The returned name is the
 /// only handle the caller needs.
@@ -352,7 +388,11 @@ pub async fn create_sandbox(
     let workload = resolve_kit_ref(&profile.kit, kits_dir);
     let mut mixins = vec![resolve_kit_ref("daemoneye", kits_dir)];
     mixins.extend(profile.mixins.iter().map(|m| resolve_kit_ref(m, kits_dir)));
-    let argv = sbx::create_args(&name, &plan, &shape, &workload, &mixins, &profile.kit_args);
+    let mounts =
+        resolve_mounts(&profile, &crate::config::config_dir()).map_err(anyhow::Error::msg)?;
+    let mut argv = sbx::create_args(&name, &plan, &shape, &workload, &mixins, &profile.kit_args);
+    // The workload is the argv's last element; the mount flags precede it.
+    argv.splice(argv.len() - 1..argv.len() - 1, mounts);
     let created = run(argv).await;
     if created.code != Some(0) {
         return Err(anyhow::anyhow!(
@@ -1013,6 +1053,129 @@ mod tests {
                 &Default::default(),
             )],
             "a network-none profile needs no follow-up policy calls"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_sandbox_passes_each_mount_before_the_workload() {
+        let (_home, _dir) = crate::test_home();
+        let host = tempfile::tempdir().expect("a temp host directory outside any HOME");
+        let host_path = host.path().to_string_lossy().to_string();
+        let profile = crate::config::SandboxProfile {
+            mounts: vec![crate::config::sandbox_mount::SandboxMount {
+                host: host_path.clone(),
+                path: "/mnt/data".to_string(),
+            }],
+            ..Default::default()
+        };
+        let cfg = profiled_config("researcher", profile);
+        let kits = std::path::Path::new("/nonexistent-kits");
+        let (runner, calls, _canned) = fake();
+
+        let got = create_sandbox(
+            &runner,
+            &cfg,
+            Some("researcher"),
+            SandboxKind::Ghost,
+            "r1",
+            kits,
+        )
+        .await
+        .expect("a mount of a real tempdir succeeds");
+
+        assert_eq!(got, "de-ghost-r1");
+        let argv = &calls.lock().unwrap()[0];
+        let expected = {
+            let mut argv = sbx::create_args(
+                "de-ghost-r1",
+                &NetworkPlan::None,
+                &CreateShape::Local {
+                    memory: "1g".to_string(),
+                    cpus: 2.0,
+                },
+                "shell",
+                &["daemoneye".to_string()],
+                &Default::default(),
+            );
+            let last = argv.len() - 1;
+            argv.splice(
+                last..last,
+                [
+                    "--mount".to_string(),
+                    format!("{}:/mnt/data", host.path().display()),
+                ],
+            );
+            argv
+        };
+        assert_eq!(
+            argv, &expected,
+            "the mount flags sit immediately before the workload: {argv:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_sandbox_refuses_a_refused_mount_before_any_sbx_call() {
+        let profile = crate::config::SandboxProfile {
+            mounts: vec![crate::config::sandbox_mount::SandboxMount {
+                host: "/".to_string(),
+                path: "/mnt/root".to_string(),
+            }],
+            ..Default::default()
+        };
+        let cfg = profiled_config("researcher", profile);
+        let (runner, calls, _canned) = fake();
+        let kits = std::path::Path::new("/nonexistent-kits");
+
+        let got = create_sandbox(
+            &runner,
+            &cfg,
+            Some("researcher"),
+            SandboxKind::Ghost,
+            "r1",
+            kits,
+        )
+        .await
+        .expect_err("a `/` mount must refuse");
+
+        assert!(
+            got.to_string().contains('/'),
+            "the refusal names the refused path: {got}"
+        );
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "no sbx call runs before the refusal: {:?}",
+            calls.lock().unwrap()
+        );
+    }
+
+    #[test]
+    fn resolve_mounts_refuses_a_missing_host_and_a_cloud_profile() {
+        let missing = crate::config::SandboxProfile {
+            mounts: vec![crate::config::sandbox_mount::SandboxMount {
+                host: "/nonexistent-mount-host-xyz".to_string(),
+                path: "/mnt/x".to_string(),
+            }],
+            ..Default::default()
+        };
+        let home = std::path::Path::new("/home/u");
+        let got = resolve_mounts(&missing, home).expect_err("a missing host refuses");
+        assert!(
+            got.contains("/nonexistent-mount-host-xyz") && got.contains("does not exist"),
+            "the refusal names the missing path: {got}"
+        );
+
+        let cloud = crate::config::SandboxProfile {
+            mounts: vec![crate::config::sandbox_mount::SandboxMount {
+                host: "/srv/x".to_string(),
+                path: "/mnt/x".to_string(),
+            }],
+            cloud: Some(crate::config::CloudProfile::default()),
+            ..Default::default()
+        };
+        let got = resolve_mounts(&cloud, home).expect_err("a cloud profile with a mount refuses");
+        assert!(
+            got.contains("a cloud sandbox has no host mounts"),
+            "the refusal names the cloud rule: {got}"
         );
     }
 

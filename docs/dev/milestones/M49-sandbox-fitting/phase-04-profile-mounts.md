@@ -1,7 +1,7 @@
 # Phase 04 — profile-mounts: a profile's host mounts, passed as `--mount` at create, and the refused paths
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-13
 **Depends on:** phase 03
 **Estimated diff:** about +350 / −5 lines (about half tests)
@@ -180,5 +180,73 @@ Today the first four print `missing: …` or `0`.
 You have up to 1200 turns, so use them efficiently.
 
 ## Update Log
+
+<!-- entries appended below this line -->
+
+### Update — 2026-12-14 02:33 (started)
+
+**Task breakdown:**
+1. Create `src/config/sandbox_mount.rs` (`SandboxMount`, `refused_mount`, `check_mount`, inline tests) + `mod`/`pub use` in `src/config/mod.rs`; run `cargo test --lib sandbox_mount`.
+2. Add `mounts` to `SandboxProfile` (field, `Default` entry) and the config check (behaviour 4) in `src/config/sandbox.rs`.
+3. Add `resolve_mounts` in `sbx_lifecycle.rs` and wire it into `create_sandbox`, with tests.
+4. Add the `ensure_sandbox` pre-check in `ghost_sandbox.rs`, with its test.
+5. Bless the config reference (`DAEMONEYE_BLESS_REFERENCE=1 cargo test --lib -- config::reference::`), run the mutation checks, then the four gates.
+
+**Executor:** work begun.
+<!-- entries appended below this line -->
+
+### Update — 2026-12-14 03:08 (evidence)
+
+**Edit step 1** — `cargo test --lib sandbox_mount`:
+```
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 4371 filtered out; finished in 0.00s
+```
+
+**Acceptance criterion 1** — the loop printed nothing; `cargo test`:
+```
+test result: ok. 4370 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 167.07s
+```
+(all integration suites green as well — 0 failed on every `test result:` line)
+
+**Acceptance criterion 2** — `grep -c 'mounts' assets/memory/knowledge/config-reference.md` prints `2`
+(`sandbox.profile.<name>.mounts[].host` and `.mounts[].path` rows), and
+`cargo test --lib -- config::reference::` after the blessing (bless run first, then unmodified re-run):
+```
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 4375 filtered out; finished in 0.01s
+```
+
+**Acceptance criterion 3** — mutation checks:
+- `refused_mount` neutered (all three checks and the sbx-state find disabled):
+  ```
+  test config::sandbox_mount::tests::refused_mount_refuses_root_home_and_daemoneye ... FAILED
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4379 filtered out; finished in 0.00s
+  ```
+  and, with the sbx-state check neutered second,
+  ```
+  test daemon::executor::sbx_lifecycle::tests::create_sandbox_refuses_a_refused_mount_before_any_sbx_call ... FAILED
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4379 filtered out; finished in 0.00s
+  ```
+- `ensure_sandbox` pre-check deleted:
+  ```
+  test daemon::executor::ghost_sandbox::secret_tests::ensure_sandbox_refuses_a_refused_mount_before_any_sbx_call ... FAILED
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4379 filtered out; finished in 0.01s
+  ```
+- All three mutations restored; after restore: `test result: ok. 5 passed; 0 failed …` (sandbox_mount + profile_mount), `test result: ok. 20 passed; 0 failed …` (create_sandbox/ensure_sandbox/mount filter).
+
+**Acceptance criterion 4** — preservation:
+- `cargo test --lib -- create_sandbox ensure_sandbox`:
+  ```
+  test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 4365 filtered out; finished in 0.05s
+  ```
+  (every pre-existing test unchanged)
+- `git diff --stat HEAD -- src/shell/sbx.rs Cargo.toml Cargo.lock` prints nothing.
+- `cargo test --test hygiene --test layering --test doc_truth`:
+  ```
+  test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+  test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.28s
+  test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.21s
+  ```
+
+**Gates** — `cargo fmt --all` clean; `cargo build` zero new warnings; `cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test` green (criterion 1 line above). No hygiene-allowlist line was needed: the caps were not reached.
 
 <!-- entries appended below this line -->

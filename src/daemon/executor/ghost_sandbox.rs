@@ -107,6 +107,20 @@ pub async fn ensure_sandbox(
             }
         },
     };
+    // The mount pre-check sits right after the cloud/chat kind block and
+    // before the `created` lookup: a refused mount makes no preflight, no
+    // secret set and no create.
+    // The mount pre-check sits right after the cloud/chat kind block and
+    // before the `created` lookup: a refused mount makes no preflight, no
+    // secret set and no create.
+    if let Err(r) = crate::daemon::executor::sbx_lifecycle::resolve_mounts(
+        &resolved,
+        crate::config::config_dir()
+            .parent()
+            .unwrap_or(std::path::Path::new("/")),
+    ) {
+        return Err(format!("sandbox unavailable: {r}"));
+    }
     let name = crate::daemon::executor::sbx::sandbox_name(kind, id);
     if sandboxes.created.lock().unwrap_or_log().contains(&name) {
         return Ok(name);
@@ -1637,6 +1651,43 @@ mod secret_tests {
         assert!(
             !created().lock().unwrap_or_log().contains(&name),
             "a refused sandbox is not in the created set"
+        );
+    }
+
+    #[tokio::test]
+    async fn ensure_sandbox_refuses_a_refused_mount_before_any_sbx_call() {
+        let (_home, _dir) = crate::test_home();
+        let session = "t-ensure-mount";
+        let mut cfg = enabled_sbx();
+        let profile = crate::config::SandboxProfile {
+            mounts: vec![crate::config::sandbox_mount::SandboxMount {
+                host: "/".to_string(),
+                path: "/mnt/root".to_string(),
+            }],
+            ..Default::default()
+        };
+        cfg.profile.insert("researcher".to_string(), profile);
+        let (runner, calls, _canned) = fake();
+
+        let err = ensure_sandbox(
+            test_sandboxes(),
+            &runner,
+            &cfg,
+            SandboxKind::Ghost,
+            session,
+            Some("researcher"),
+        )
+        .await
+        .expect_err("a `/` mount must refuse");
+
+        assert!(
+            err.starts_with("sandbox unavailable:"),
+            "the refusal is operator-facing: {err}"
+        );
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "no sbx call runs at all, not even a preflight: {:?}",
+            calls.lock().unwrap()
         );
     }
 

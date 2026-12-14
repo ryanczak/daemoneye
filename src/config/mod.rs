@@ -19,6 +19,7 @@ pub mod prompt_seed;
 pub mod reference;
 mod runtime_tree;
 mod sandbox;
+pub mod sandbox_mount;
 pub mod schema;
 pub mod secret;
 mod secret_mask;

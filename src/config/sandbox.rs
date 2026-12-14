@@ -140,6 +140,15 @@ pub struct SandboxProfile {
     /// Default: empty.
     #[serde(default)]
     pub secrets: Vec<SandboxSecret>,
+    /// Host directories this profile's sandbox reads, each bound at create
+    /// with `--mount <host>:<path>`. The sandbox path is the one the kit's
+    /// `host-mount@1` declares; the mode (read-only or read-write) belongs
+    /// to the kit, not here. A cloud sandbox takes no mounts. Never
+    /// mountable: the daemon's own state (`~/.daemoneye`, which holds
+    /// `etc/secrets/`), sbx's own state, `$HOME` itself, and `/`.
+    /// In TOML: `[[sandbox.profile.<name>.mounts]]`. Default: empty.
+    #[serde(default)]
+    pub mounts: Vec<crate::config::sandbox_mount::SandboxMount>,
     /// The cloud workload: present means the profile's sandbox runs in the
     /// Docker cloud (a sbx `--cloud` sandbox with a TTL); absent means a
     /// container on this host. Read when the sandbox is created.
@@ -214,6 +223,7 @@ impl Default for SandboxProfile {
             mixins: Vec::new(),
             kit_args: std::collections::BTreeMap::new(),
             secrets: Vec::new(),
+            mounts: Vec::new(),
             cloud: None,
         }
     }
@@ -501,14 +511,23 @@ impl SandboxConfig {
                         .key(&profile)
                         .key("cloud")
                         .key("ttl")
+                } else if message.contains("profile.") && message.contains(" mounts") {
+                    let profile = self.mount_profile(&message);
+                    KeyPath::new()
+                        .key("sandbox")
+                        .key("profile")
+                        .key(&profile)
+                        .key("mounts")
                 } else {
                     KeyPath::new().key("sandbox")
                 };
-                // The memory ceiling is not renderable by sbx, and a zero
-                // cloud ttl would bill forever, so both are Errors; every
-                // other `[sandbox]` problem is a Warning.
+                // The memory ceiling is not renderable by sbx, a zero cloud
+                // ttl would bill forever, and sbx would refuse the create,
+                // so a mount problem is never only a warning; every other
+                // `[sandbox]` problem is a Warning.
                 let severity = if message.contains("limits.memory")
                     || message.contains("a cloud sandbox needs a deadline")
+                    || message.contains(" mounts")
                 {
                     Severity::Error
                 } else {
@@ -524,6 +543,17 @@ impl SandboxConfig {
         self.profile
             .keys()
             .find(|name| message.contains(&format!("profile.{name} ")))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The profile name a `[sandbox] profile.<name> mounts…` warning
+    /// names. The cloud message has no space between the profile and
+    /// `mounts`, so the zero-ttl matcher misses it.
+    fn mount_profile(&self, message: &str) -> String {
+        self.profile
+            .keys()
+            .find(|name| message.contains(&format!("profile.{name} mounts")))
             .cloned()
             .unwrap_or_default()
     }
@@ -571,6 +601,22 @@ impl SandboxConfig {
                 if let Err(message) = secret.check() {
                     out.push(format!("[sandbox] profile.{name} {message}"));
                 }
+            }
+            let home = super::config_dir()
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(|| std::path::Path::new("/").to_path_buf());
+            for (index, mount) in profile.mounts.iter().enumerate() {
+                if let Err(reason) = crate::config::sandbox_mount::check_mount(mount, &home) {
+                    out.push(format!(
+                        "[sandbox] profile.{name} mounts[{index}]: {reason}"
+                    ));
+                }
+            }
+            if profile.cloud.is_some() && !profile.mounts.is_empty() {
+                out.push(format!(
+                    "[sandbox] profile.{name} mounts: a cloud sandbox has no host mounts"
+                ));
             }
             if let Some(cloud) = &profile.cloud
                 && cloud.ttl.get().is_zero()
@@ -1014,6 +1060,91 @@ fn cloud_size_round_trips_as_lowercase_words() {
             "serializes as the lowercase word: {written}"
         );
     }
+}
+
+#[test]
+fn profile_mount_problems_are_errors() {
+    let home = crate::config::config_dir()
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| std::path::Path::new("/").to_path_buf());
+    // A refused host mount: `/` (the verdict does not depend on HOME).
+    let mut cfg = crate::config::SandboxConfig::default();
+    cfg.profile.insert(
+        "researcher".into(),
+        crate::config::SandboxProfile {
+            mounts: vec![crate::config::sandbox_mount::SandboxMount {
+                host: "/".into(),
+                path: "/mnt/root".into(),
+            }],
+            ..Default::default()
+        },
+    );
+    let diagnostics = cfg.diagnostics("config.toml");
+    let errors: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.severity == crate::config::Severity::Error)
+        .collect();
+    assert_eq!(
+        errors.len(),
+        1,
+        "a `/` mount gives exactly one Error: {diagnostics:?}"
+    );
+    assert_eq!(
+        errors[0].path.to_string(),
+        "sandbox.profile.researcher.mounts",
+        "the Error sits at the mounts key path: {diagnostics:?}"
+    );
+    assert!(
+        errors[0].message.contains("profile.researcher mounts[0]"),
+        "the message names the profile and the mount: {:?}",
+        errors[0].message
+    );
+
+    // A cloud profile with a good mount (`/srv/x` is mountable whatever
+    // HOME is): the same Error, not a warning.
+    let mut cloud = crate::config::SandboxConfig::default();
+    cloud.profile.insert(
+        "fit".into(),
+        crate::config::SandboxProfile {
+            mounts: vec![crate::config::sandbox_mount::SandboxMount {
+                host: "/srv/x".into(),
+                path: "/mnt/x".into(),
+            }],
+            cloud: Some(crate::config::CloudProfile::default()),
+            ..Default::default()
+        },
+    );
+    let diagnostics = cloud.diagnostics("config.toml");
+    let errors: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.severity == crate::config::Severity::Error)
+        .collect();
+    assert_eq!(
+        errors.len(),
+        1,
+        "a cloud profile with a mount gives exactly one Error: {diagnostics:?}"
+    );
+    assert_eq!(
+        errors[0].path.to_string(),
+        "sandbox.profile.fit.mounts",
+        "the Error sits at the mounts key path: {diagnostics:?}"
+    );
+    assert!(
+        errors[0]
+            .message
+            .contains("a cloud sandbox has no host mounts"),
+        "the cloud refusal names the reason: {:?}",
+        errors[0].message
+    );
+    assert!(
+        cfg.warnings()
+            .iter()
+            .any(|w| w.contains("profile.researcher mounts[0]")),
+        "the warning list carries the mount refusal too: {:?}",
+        cfg.warnings()
+    );
+    let _ = home;
 }
 
 #[test]
