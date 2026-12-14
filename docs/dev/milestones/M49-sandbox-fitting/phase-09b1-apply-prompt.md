@@ -149,3 +149,64 @@ Work has begun on phase 09b1. Task breakdown:
 2. Panel: new `src/cli/commands/stream_prompts_apply_fit.rs` (prompt lines, approval predicate, handler, three tests), the `mod` line in `stream.rs`, the dispatch arm in `stream_ask.rs`.
 3. Raw mode: the auto-deny arm in `ask.rs`'s `auto_deny_raw_prompt` and its test.
 4. Gates: fmt, build, clippy, test; mutation checks; preservation checks; evidence pasted here.
+### Update — 2026-12-14 19:10 (end-to-end verification)
+
+**Criterion 1 — the tests exist and pass.** The `missing:` loop printed nothing; `cargo test --lib -- apply_fit raw_mode`:
+
+```
+test cli::commands::ask::tests::raw_mode_denies_a_restart_prompt ... ok
+test cli::commands::ask::tests::raw_mode_denies_an_mcp_call_prompt ... ok
+test cli::commands::ask::tests::raw_mode_denies_an_apply_fit_prompt ... ok
+test cli::commands::stream::prompts_apply_fit::tests::only_yes_applies_a_fit ... ok
+test cli::commands::stream::prompts_apply_fit::tests::an_apply_fit_with_no_lines_says_so ... ok
+test cli::commands::stream::prompts_apply_fit::tests::the_apply_fit_panel_names_the_target_and_each_line ... ok
+test ipc::apply_fit_wire_tests::apply_fit_prompt_and_response_round_trip ... ok
+test cli::render_ratatui::layout_tests::input_box_row_is_stable_across_draw_modes ... ok
+test shell::backend::tests::backend_status_reports_raw_mode_under_stty_raw ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 4458 filtered out; finished in 5.05s
+```
+
+**Criterion 2 — the plumbing.** `grep -c 'ApplyFitPrompt { .. }' src/ipc_types.rs src/cli/program_status_emit.rs src/cli/commands/stream_ask.rs`:
+
+```
+src/ipc_types.rs:1
+src/cli/program_status_emit.rs:2
+src/cli/commands/stream_ask.rs:1
+```
+
+**Criterion 3 — mutation checks.** Positive control first: both mutations made their pinned test fail, so the tests bite.
+
+- `apply_fit_approved` also accepting `a`:
+
+```
+test cli::commands::stream::prompts_apply_fit::tests::only_yes_applies_a_fit ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4467 filtered out; finished in 0.00s
+```
+
+- `ApplyFitPrompt` mapped to `approved: true` in raw mode:
+
+```
+test cli::commands::ask::tests::raw_mode_denies_an_apply_fit_prompt ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4467 filtered out; finished in 0.00s
+```
+
+Both files were restored with `git checkout --` (work committed first); `git diff --stat` was empty afterwards.
+
+**Criterion 4 — preservation.** `git diff --stat 7f633cc9 -- src/daemon/ src/config/ src/ai/ Cargo.toml Cargo.lock src/cli/commands/stream_prompts_trial.rs` printed nothing. `grep -n 'PROTOCOL_VERSION: u32' src/ipc.rs`:
+
+```
+37:pub const PROTOCOL_VERSION: u32 = 1;
+```
+
+— the same as `git show 7f633cc9:src/ipc.rs`. `cargo test --test hygiene --test layering --test doc_truth`:
+
+```
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.37s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.25s
+```
+
+**Criterion 5 — no silencer.** `git diff 7f633cc9 -- src/ | grep -c '^+.*#\[allow'` printed `0`.
+
+**Gates.** `cargo fmt --all` clean; `cargo build` clean (`Finished \`dev\` profile [unoptimized + debuginfo] target(s) in 6.19s`, zero warnings); `cargo clippy --all-targets --all-features -- -D warnings` clean (`Finished \`dev\` profile ... in 28.12s`); full `cargo test`: 16 `test result: ok.` lines, 0 `FAILED`.
