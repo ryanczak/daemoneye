@@ -1,7 +1,7 @@
 # Bug 1 on phase-09a: `render_bindings` quotes with a bare `format!`, so an existing entry holding `"` or `\` is corrupted or unparseable
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (e0ce9178, architect)
 **Filed:** 2026-12-14
 
 ## What's wrong
@@ -53,15 +53,15 @@ that safe are applied to the grants, not to the entries parsed from the existing
 
 ## Definition of done
 
-- [ ] A new test `merge_bindings_keeps_an_existing_entry_that_needs_escaping` exists and
+- [x] A new test `merge_bindings_keeps_an_existing_entry_that_needs_escaping` exists and
       passes. It merges a grant into an existing file whose service and domain hold a `"`
       and a `\` (written single-quoted in the YAML), and asserts that the rendered text
       parses back through `CredentialsFile` and that the existing entry's service and
       domains are unchanged.
       Today this prints a `missing:` line:
       `for t in merge_bindings_keeps_an_existing_entry_that_needs_escaping; do grep -rqE "fn $t\\b" src/ || echo "missing: $t"; done`
-- [ ] Mutation, run once: render the scalars with the bare `format!("\"{…}\"")` again.
+- [x] Mutation, run once: render the scalars with the bare `format!("\"{…}\"")` again.
       The new test fails. Paste its `test result:` line, then restore with
       `git checkout -- src/config/fit_apply.rs` after committing.
-- [ ] `merge_bindings_quotes_a_wildcard_domain` still passes: `- "*.example.com"` is still
+- [x] `merge_bindings_quotes_a_wildcard_domain` still passes: `- "*.example.com"` is still
       in the rendered text.

@@ -1,7 +1,7 @@
 # Bug 2 on phase-09a: an `.expect()` in production code
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (e0ce9178, architect)
 **Filed:** 2026-12-14
 
 ## What's wrong
@@ -27,11 +27,11 @@ The emptiness check and the unwrap of the `Option` were written as two steps.
 
 ## Definition of done
 
-- [ ] This prints `0` (today it prints `1`):
+- [x] This prints `0` (today it prints `1`):
       `sed -n '1,/^#\[cfg(test)\]/p' src/config/fit_apply.rs | grep -cE '\.(unwrap|expect)\(|panic!\('`
-- [ ] `merge_bindings_adds_to_the_file_sbx_wrote` and
+- [x] `merge_bindings_adds_to_the_file_sbx_wrote` and
       `merge_bindings_refuses_a_file_it_does_not_understand` still pass.
-- [ ] Optional (nit, the executor may decline with a reason): `plan_apply`'s refusal for a
+- [x] Optional (nit, the executor may decline with a reason): `plan_apply`'s refusal for a
       runbook target with no text says `runbook fit-rb-disk-check not found`, the draft
       name. The runbook the user knows is `disk-check`, which the panel line
       `runbook <name>: profile: <profile>` already names from the target. Naming the

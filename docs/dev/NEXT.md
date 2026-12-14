@@ -18,12 +18,17 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M49 phase 09a apply-plan
-([`phase-09a-apply-plan.md`](milestones/M49-sandbox-fitting/phase-09a-apply-plan.md)),
-drafted 2026-12-14, todo (09 split into 09a, the pure plan, and 09b, the
-`apply_sandbox_fit` tool and its all-or-nothing write).
+**Active phase:** M49 phase 09b1 apply-prompt
+([`phase-09b1-apply-prompt.md`](milestones/M49-sandbox-fitting/phase-09b1-apply-prompt.md)),
+drafted 2026-12-14, todo (09b split into 09b1, the prompt and its panel,
+09b2, the all-or-nothing write, and 09b3, the `apply_sandbox_fit` tool).
 
-M49 history: Phase 08b2 runbook-tool
+M49 history: Phase 09a apply-plan
+([`phase-09a-apply-plan.md`](milestones/M49-sandbox-fitting/phase-09a-apply-plan.md)),
+done 2026-12-14 (completed at turn 104; bounced on bug-09a-1, binding
+scalars quoted without escapes, and bug-09a-2, a production `expect`; the
+architect fixed both directly). 09 was split into 09a, the pure plan, and 09b.
+Phase 08b2 runbook-tool
 ([`phase-08b2-runbook-tool.md`](milestones/M49-sandbox-fitting/phase-08b2-runbook-tool.md)),
 done 2026-12-14 (approved first try; `trial_sandbox` takes a
 `runbook:<name>` target through `run_runbook_trial` and the daemon's

@@ -1,7 +1,7 @@
 # Phase 09a — apply-plan: plan a fit's kit, profile, target binding and credential binding
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress (bounced on [bug-09a-1](bugs/bug-09a-1.md) and [bug-09a-2](bugs/bug-09a-2.md))
+**Status:** done
 **Drafted:** 2026-12-14
 **Depends on:** phase 06 (fit drafts), phase 07b1 (`draft_grants`), phase 05 (the runbook `profile:` key)
 **Estimated diff:** about +550 lines: one new pure config module (about half tests) and one `mod` line
@@ -11,6 +11,7 @@
 
 - 2026-12-14 — drafted (todo).
 - 2026-12-14 — review → in-progress: bounced on [bug-09a-1](bugs/bug-09a-1.md) (major: `render_bindings` quotes an existing entry with a bare `format!`, so a `"` or `\` in it is corrupted or unparseable) and [bug-09a-2](bugs/bug-09a-2.md) (minor: an `.expect()` in `merge_bindings`).
+- 2026-12-14 — in-progress → done: the architect fixed both bugs directly (e0ce9178).
 
 ## Goal
 
@@ -449,3 +450,24 @@ kill: (-1561501): No such process
   - `has_profile_table` uses `as_table()`, so a profile written as an inline table (`profile = { fit-job-a1 = { … } }`) is not seen and gets no `Unset`. This is rare, because the config edit core writes standard tables.
   - `set_runbook_profile` treats a frontmatter closing at EOF with no newline, and a CRLF file, as having no frontmatter, and prepends a new one. This matches `runbook.rs::parse_frontmatter`, which reads only `---\n … \n---\n`, so the profile is still read. It is not the spec's stated shape.
   - A `profile:` line in the body is left alone (probed).
+
+### Takeover of the bounce — 2026-12-14 (done)
+
+Both fixes were smaller than a re-dispatch, so the architect made them in e0ce9178:
+- **bug-09a-1.**
+  - `render_bindings` quotes every service and domain through `yaml_quoted`, which is `serde_json::Value::String(..).to_string()`. JSON's string escapes are a subset of YAML's double-quoted escapes.
+  - `merge_bindings_keeps_an_existing_entry_that_needs_escaping` merges a grant into a file whose service and domain hold a `"` and a `\`. Both entries parse back unchanged.
+- **bug-09a-2.** `merge_bindings` matches on `existing` in place of the `.expect("checked above")`.
+- **The nit.** The runbook-not-found error now names the runbook (`runbook disk-check not found`), not the draft.
+
+Evidence:
+- **Criterion 7.**
+  - The loop prints nothing.
+  - The mutation (bare `format!` quoting) gives `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4462 filtered out; finished in 0.00s`, restored with `git checkout`.
+- **Criterion 8** prints `0`.
+- **The gates.**
+  - fmt `--check` is clean, and clippy `--all-targets --all-features -D warnings` exits 0.
+  - Full `cargo test` passes with every `test result` line `ok.`. The lib line is `test result: ok. 4453 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 166.75s`.
+- **Isolation.**
+  - Under the sbx shim, `cargo test --lib` logs 0 calls, and no `sbx daemon start` is running.
+  - The leak check over `~/.daemoneye` printed nothing, and `~/.config/sbx` does not exist.
