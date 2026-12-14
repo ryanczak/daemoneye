@@ -136,6 +136,7 @@ where
             let paths = dispatch_fit::FitPaths::from_config();
             let run = sandboxes.sbx_runner();
             let cfg = crate::config::current().sandbox.clone();
+            let ghost = sandboxes.trial_ghost_runner();
             dispatch_fit::trial_sandbox(
                 dispatch_fit::TrialCall {
                     call_id: &call.id,
@@ -151,6 +152,7 @@ where
                     run: &run,
                     cfg: &cfg,
                     paths: &paths,
+                    ghost: ghost.as_ref(),
                 },
                 client,
             )

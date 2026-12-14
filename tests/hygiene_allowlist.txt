@@ -47,4 +47,5 @@ file src/daemon/executor/mod.rs 810
 # M49 phase-07b2 — trial_sandbox: the new tool's arm in the one per-tool
 # match of each (route's dispatch, the wire arguments) took both past 150.
 fn src/ai/types/pending_wire.rs PendingCall::arguments_value 156
-fn src/daemon/executor/route.rs route 174
+# M49 phase-08b2 — runbook trials (the `ghost:` binding in the route arm).
+fn src/daemon/executor/route.rs route 176

@@ -1633,25 +1633,29 @@ pub static TOOLS: &[ToolDef] = &[
         name: "trial_sandbox",
         deferred_group: Some("fit"),
         category: Category::Run,
-        description: "Run one trial of a sandbox fit for a scheduled script job. Pass the whole \
-                      draft each time: `kit_yaml` is a kit-spec v3 mixin granting what the script \
-                      needs (hosts through network-policy, secrets through credential@1), and \
-                      `profile_toml` is the profile that names it (its `mixins` must include the \
-                      draft's kit name `fit-job-<id>`; host directories go in `mounts`, read-only \
-                      unless the script writes there). The draft is checked first: problems come \
-                      back with no trial. The first trial of a target in a session asks the user, \
-                      naming the draft's grants; later trials of that target run without asking, \
-                      up to 10 per session. The script runs once in a throwaway sandbox that is \
-                      removed afterwards. The report gives the exit code, the hosts sbx blocked, \
-                      missing commands and paths, and `fit: works` only when the script exited 0 \
-                      with nothing blocked or missing — revise the draft and trial again until it \
-                      does.",
+        description: "Run one trial of a sandbox fit for a scheduled script job or a runbook. \
+                      Pass the whole draft each time: `kit_yaml` is a kit-spec v3 mixin granting \
+                      what the workload needs (hosts through network-policy, secrets through \
+                      credential@1), and `profile_toml` is the profile that names it (its \
+                      `mixins` must include the draft's kit name `fit-job-<id>` for a job or \
+                      `fit-rb-<name>` for a runbook; host directories go in `mounts`, read-only \
+                      unless the workload writes there). The draft is checked first: problems \
+                      come back with no trial. The first trial of a target in a session asks \
+                      the user, naming the draft's grants; later trials of that target run \
+                      without asking, up to 10 per session. A job's script runs once in a \
+                      throwaway sandbox; a runbook's ghost runs in the trial sandbox and any \
+                      call it makes outside it is refused and reported as needs. The sandbox \
+                      is removed afterwards. The report gives the exit code, the hosts sbx \
+                      blocked, missing commands and paths, and `fit: works` only when the \
+                      trial exited 0 with nothing blocked or missing — revise the draft and \
+                      trial again until it does.",
         params: &[
             ParamDef {
                 name: "target",
                 ty: ParamTy::Str,
                 required: true,
-                description: "The job to fit, as `job:<id>` (the full id from list_schedules).",
+                description: "What to fit: `job:<id>` (the full id from list_schedules) or \
+                              `runbook:<name>` (a runbook in the runbooks directory).",
             },
             ParamDef {
                 name: "kit_yaml",

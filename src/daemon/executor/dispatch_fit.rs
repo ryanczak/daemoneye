@@ -1,15 +1,17 @@
 //! `trial_sandbox`'s executor arm (M49 07b2): write the draft, check it,
 //! ask the user on the target's first trial of the session, then run
 //! phase 07a's trial in a throwaway sandbox and return the rendered
-//! report. Ghosts are refused; a runbook target waits for phase 08; the
-//! per-target trial cap bounds the loop.
+//! report. Ghosts are refused; a runbook target runs its ghost in the
+//! trial sandbox (08b2); the per-target trial cap bounds the loop.
 
 use super::*;
 use crate::ai::filter::mask_sensitive;
 use crate::config::SandboxConfig;
 use crate::config::fit_drafts::{DraftSeverity, FitTarget, check_draft, write_draft};
 use crate::daemon::executor::client::ToolClient;
-use crate::daemon::executor::sbx_trial::{TrialInput, run_trial};
+use crate::daemon::executor::sbx_trial::{
+    RunbookTrialInput, TrialInput, run_runbook_trial, run_trial,
+};
 use crate::daemon::session::SessionStore;
 use crate::ipc::{Request, Response};
 use crate::scheduler::{ActionOn, ScheduleStore};
@@ -19,12 +21,13 @@ use std::path::PathBuf;
 /// Trials one fit target may run in one session before the tool refuses.
 pub(super) const TRIAL_CAP_PER_TARGET: u32 = 10;
 
-/// The four paths a trial reads and writes, taken from the running config
+/// The paths a trial reads and writes, taken from the running config
 /// in production and pointed under a temp dir in tests.
 pub(super) struct FitPaths {
     pub drafts: PathBuf,
     pub kits: PathBuf,
     pub scripts: PathBuf,
+    pub runbooks: PathBuf,
     pub home: PathBuf,
 }
 
@@ -34,6 +37,7 @@ impl FitPaths {
             drafts: crate::config::fit_drafts_dir(),
             kits: crate::config::kits_dir(),
             scripts: crate::config::scripts_dir(),
+            runbooks: crate::config::runbooks_dir(),
             home: crate::daemon::executor::sbx_lifecycle::mount_home(),
         }
     }
@@ -56,6 +60,9 @@ pub(super) struct TrialEnv<'a> {
     pub run: &'a SbxRunner,
     pub cfg: &'a SandboxConfig,
     pub paths: &'a FitPaths,
+    /// The daemon's trial-ghost runner, which a runbook trial needs;
+    /// `None` outside a running daemon.
+    pub ghost: Option<&'a super::fit_trial_ghost::TrialGhostRunner>,
 }
 
 /// One step of the tool, in order: refuse the ghosts and the non-jobs,
@@ -87,8 +94,14 @@ pub(super) async fn trial_sandbox<C: ToolClient>(
         Ok(t) => t,
         Err(e) => return Ok(ToolCallOutcome::Result(format!("Error: {e}"))),
     };
-    let script_name = match resolve_job(&target, env.schedule_store, &env.paths.scripts) {
-        Ok(name) => name,
+    let kind = match resolve_target(
+        &target,
+        env.schedule_store,
+        &env.paths.scripts,
+        &env.paths.runbooks,
+        env.ghost,
+    ) {
+        Ok(k) => k,
         Err(text) => return Ok(ToolCallOutcome::Result(text)),
     };
 
@@ -135,21 +148,40 @@ pub(super) async fn trial_sandbox<C: ToolClient>(
         }
     });
 
-    let script_path = env.paths.scripts.join(&script_name);
     let trial_id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
-    let report = run_trial(
-        env.run,
-        env.cfg,
-        &TrialInput {
-            draft: &draft,
-            trial_id: &trial_id,
-            script_name: &script_name,
-            host_path: &script_path.to_string_lossy(),
-            kits_dir: &env.paths.kits,
-            home: &env.paths.home,
-        },
-    )
-    .await;
+    let report = match &kind {
+        TrialKind::Job(script_name) => {
+            let script_path = env.paths.scripts.join(script_name);
+            run_trial(
+                env.run,
+                env.cfg,
+                &TrialInput {
+                    draft: &draft,
+                    trial_id: &trial_id,
+                    script_name,
+                    host_path: &script_path.to_string_lossy(),
+                    kits_dir: &env.paths.kits,
+                    home: &env.paths.home,
+                },
+            )
+            .await
+        }
+        TrialKind::Runbook { name, ghost } => {
+            run_runbook_trial(
+                env.run,
+                env.cfg,
+                &RunbookTrialInput {
+                    draft: &draft,
+                    trial_id: &trial_id,
+                    runbook: name,
+                    kits_dir: &env.paths.kits,
+                    home: &env.paths.home,
+                },
+                ghost,
+            )
+            .await
+        }
+    };
 
     crate::daemon::utils::log_event(
         "fit_trial",
@@ -162,6 +194,7 @@ pub(super) async fn trial_sandbox<C: ToolClient>(
             "refused": report.refused.is_some(),
             "blocked": report.blocked.len(),
             "fit_works": report.fit_works(),
+            "needs": report.needs.len(),
         }),
     );
 
@@ -172,38 +205,67 @@ pub(super) async fn trial_sandbox<C: ToolClient>(
     ))))
 }
 
-/// Steps 4–6: the target must name a scheduled script job whose script
-/// exists on disk. Each refusal is a full sentence.
-fn resolve_job(
+/// Steps 4–6: what a trial runs. A `job:<id>` must name a scheduled
+/// script job whose script exists on disk; a `runbook:<name>` must be a
+/// file in the runbooks directory and the daemon must have installed the
+/// trial-ghost runner. Each refusal is a full sentence.
+fn resolve_target(
     target: &FitTarget,
     schedule_store: &ScheduleStore,
     scripts: &std::path::Path,
-) -> Result<String, String> {
-    let FitTarget::Job(id) = target else {
-        return Err(
-            "Error: trial_sandbox trials a scheduled script job (job:<id>); runbook trials are \
-             not available yet."
-                .to_string(),
-        );
-    };
-    let job = schedule_store
-        .list()
-        .into_iter()
-        .find(|j| j.id == *id)
-        .ok_or_else(|| format!("Error: no scheduled job {id}."))?;
-    let ActionOn::Script(name) = &job.action else {
-        return Err(format!(
-            "Error: job {id} runs {}; only a script job can be trialled.",
-            job.action.describe()
-        ));
-    };
-    if name.contains('/') || !scripts.join(name).is_file() {
-        return Err(format!(
-            "Error: script {name} not found in {}.",
-            scripts.display()
-        ));
+    runbooks: &std::path::Path,
+    ghost: Option<&super::fit_trial_ghost::TrialGhostRunner>,
+) -> Result<TrialKind, String> {
+    match target {
+        FitTarget::Job(id) => {
+            let job = schedule_store
+                .list()
+                .into_iter()
+                .find(|j| j.id == *id)
+                .ok_or_else(|| format!("Error: no scheduled job {id}."))?;
+            let ActionOn::Script(name) = &job.action else {
+                return Err(format!(
+                    "Error: job {id} runs {}; only a script job can be trialled.",
+                    job.action.describe()
+                ));
+            };
+            if name.contains('/') || !scripts.join(name).is_file() {
+                return Err(format!(
+                    "Error: script {name} not found in {}.",
+                    scripts.display()
+                ));
+            }
+            Ok(TrialKind::Job(name.clone()))
+        }
+        FitTarget::Runbook(name) => {
+            if !runbooks.join(format!("{name}.md")).is_file() {
+                return Err(format!(
+                    "Error: no runbook {name} in {}.",
+                    runbooks.display()
+                ));
+            }
+            let Some(ghost) = ghost else {
+                return Err(
+                    "Error: a runbook trial needs the running daemon; no trial ran.".to_string(),
+                );
+            };
+            Ok(TrialKind::Runbook {
+                name: name.clone(),
+                ghost: ghost.clone(),
+            })
+        }
     }
-    Ok(name.clone())
+}
+
+/// What `resolve_target` resolved: the script a job trial stages and runs,
+/// or the runbook a runbook trial's ghost carries out, with the runner to
+/// start that ghost.
+enum TrialKind {
+    Job(String),
+    Runbook {
+        name: String,
+        ghost: super::fit_trial_ghost::TrialGhostRunner,
+    },
 }
 
 /// Step 10: the target's first trial of the session sends `TrialPrompt`
@@ -301,9 +363,9 @@ capabilities:
         format!("{line}\n").into_bytes()
     }
 
-    /// A `FitPaths` whose four paths all sit under one temp dir, with
-    /// `scripts/check.sh` written. Never `from_config()`: no test touches
-    /// the real `HOME` or a real `sbx`.
+    /// A `FitPaths` whose paths all sit under one temp dir, with
+    /// `scripts/check.sh` written and an empty `runbooks/`. Never
+    /// `from_config()`: no test touches the real `HOME` or a real `sbx`.
     fn fit_paths() -> (tempfile::TempDir, FitPaths) {
         let tmp = tempfile::tempdir().expect("tempdir");
         let scripts = tmp.path().join("scripts");
@@ -313,10 +375,13 @@ capabilities:
             "#!/bin/sh\ncurl https://api.example.com\n",
         )
         .expect("check.sh");
+        let runbooks = tmp.path().join("runbooks");
+        std::fs::create_dir_all(&runbooks).expect("runbooks dir");
         let paths = FitPaths {
             drafts: tmp.path().join("fit-drafts"),
             kits: tmp.path().join("kits"),
             scripts,
+            runbooks,
             home: tmp.path().to_path_buf(),
         };
         (tmp, paths)
@@ -333,6 +398,8 @@ capabilities:
         run: SbxRunner,
         calls: Calls,
         canned: test_support::CannedRuns,
+        ghost_calls: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+        ghost: super::fit_trial_ghost::TrialGhostRunner,
     }
 
     fn fixture() -> Fixture {
@@ -354,6 +421,25 @@ capabilities:
             store.insert("chat-1".to_string(), SessionEntry::new_interactive());
         });
         let (run, calls, canned) = fake();
+        let ghost_calls: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let ghost: super::fit_trial_ghost::TrialGhostRunner = {
+            let ghost_calls = ghost_calls.clone();
+            std::sync::Arc::new(move |start: super::fit_trial_ghost::TrialGhostStart| {
+                ghost_calls
+                    .lock()
+                    .expect("ghost calls")
+                    .push((start.runbook, start.sandbox));
+                futures_util::FutureExt::boxed(async {
+                    super::fit_trial_ghost::TrialGhostOutcome {
+                        completed: true,
+                        final_text: "checked the disk".to_string(),
+                        needs: vec!["read_file /etc/app.conf".to_string()],
+                        ..Default::default()
+                    }
+                })
+            })
+        };
         Fixture {
             _home,
             _dir,
@@ -365,6 +451,8 @@ capabilities:
             run,
             calls,
             canned,
+            ghost_calls,
+            ghost,
         }
     }
 
@@ -402,6 +490,17 @@ capabilities:
         }
 
         async fn run_call(&self, call_id: &str, reply_line: Vec<u8>) -> (String, Vec<Response>) {
+            self.run_target_call(&self.target(), &self.profile_toml(), call_id, reply_line)
+                .await
+        }
+
+        async fn run_target_call(
+            &self,
+            target: &str,
+            profile_toml: &str,
+            call_id: &str,
+            reply_line: Vec<u8>,
+        ) -> (String, Vec<Response>) {
             let cfg = test_support::enabled_sbx();
             let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(reply_line));
             let mut out: Vec<u8> = Vec::new();
@@ -409,9 +508,9 @@ capabilities:
             let result = trial_sandbox(
                 TrialCall {
                     call_id,
-                    target: &self.target(),
+                    target,
                     kit_yaml: KIT_YAML,
-                    profile_toml: &self.profile_toml(),
+                    profile_toml,
                 },
                 TrialEnv {
                     is_ghost: false,
@@ -421,6 +520,7 @@ capabilities:
                     run: &self.run,
                     cfg: &cfg,
                     paths: &self.paths,
+                    ghost: Some(&self.ghost),
                 },
                 &mut client,
             )
@@ -434,10 +534,14 @@ capabilities:
         }
 
         fn trial_count(&self) -> Option<u32> {
+            self.trial_count_for(&self.target())
+        }
+
+        fn trial_count_for(&self, target: &str) -> Option<u32> {
             with_sessions(&self.sessions, |store| {
                 store
                     .get("chat-1")
-                    .and_then(|e| e.fit_trials.get(&self.target()))
+                    .and_then(|e| e.fit_trials.get(target))
                     .copied()
             })
         }
@@ -467,6 +571,7 @@ capabilities:
                 run: &fx.run,
                 cfg: &cfg,
                 paths: &fx.paths,
+                ghost: None,
             },
             &mut client,
         )
@@ -505,7 +610,7 @@ capabilities:
             (
                 test_support::enabled_sbx(),
                 "runbook:x".to_string(),
-                "runbook trials are not available",
+                "no runbook x",
             ),
             (
                 test_support::enabled_sbx(),
@@ -537,6 +642,7 @@ capabilities:
                     run: &fx.run,
                     cfg: &cfg,
                     paths: &fx.paths,
+                    ghost: None,
                 },
                 &mut client,
             )
@@ -577,6 +683,7 @@ capabilities:
                 run: &fx.run,
                 cfg: &test_support::enabled_sbx(),
                 paths: &fx.paths,
+                ghost: None,
             },
             &mut client,
         )
@@ -672,6 +779,139 @@ capabilities:
         assert!(
             fx.calls.lock().expect("calls").is_empty(),
             "no sbx call at the cap"
+        );
+    }
+
+    /// The runbook target's profile: the kit mixin is `fit-rb-disk-check`.
+    fn runbook_profile() -> String {
+        "network = { proxy = {} }\nmixins = [\"fit-rb-disk-check\"]\n".to_string()
+    }
+
+    fn write_runbook(fx: &Fixture) {
+        std::fs::write(fx.paths.runbooks.join("disk-check.md"), "# Disk check\n")
+            .expect("write runbook");
+    }
+
+    #[tokio::test]
+    async fn trial_sandbox_runs_a_runbook_trial_through_the_ghost_runner() {
+        let fx = fixture();
+        write_runbook(&fx);
+        fx.canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(include_str!(
+                "../../../tests/fixtures/sbx/v0.56.0/kit-validate-valid.json"
+            )));
+        test_support::push_ready(&fx.canned);
+        {
+            let mut q = fx.canned.lock().expect("canned");
+            q.push(test_support::ok_run(""));
+            q.push(test_support::ok_run("hook done\n"));
+            q.push(test_support::ok_run(r#"{"allowed": [], "blocked": []}"#));
+            q.push(test_support::ok_run(""));
+        }
+
+        let (text, sent) = fx
+            .run_target_call(
+                "runbook:disk-check",
+                &runbook_profile(),
+                "c1",
+                reply("c1", true),
+            )
+            .await;
+        assert!(
+            text.contains("Trial 1 of 10 for runbook:disk-check"),
+            "{text}"
+        );
+        assert!(
+            text.contains("needs (refused in the trial): read_file /etc/app.conf"),
+            "{text}"
+        );
+        assert!(text.contains("fit: not yet"), "{text}");
+
+        let ghost_calls = fx.ghost_calls.lock().expect("ghost calls");
+        assert_eq!(ghost_calls.len(), 1, "the ghost ran once: {ghost_calls:?}");
+        assert_eq!(ghost_calls[0].0, "disk-check");
+        assert!(
+            ghost_calls[0].1.starts_with("de-fit-"),
+            "sandbox: {}",
+            ghost_calls[0].1
+        );
+        drop(ghost_calls);
+
+        let verbs = verbs(&fx.calls);
+        assert!(
+            verbs.contains(&"create".to_string()) && verbs.contains(&"rm".to_string()),
+            "verbs: {verbs:?}"
+        );
+        assert!(!verbs.contains(&"cp".to_string()), "verbs: {verbs:?}");
+
+        assert_eq!(
+            sent.iter()
+                .filter(|f| matches!(f, Response::TrialPrompt { .. }))
+                .count(),
+            1,
+            "exactly one TrialPrompt: {sent:?}"
+        );
+        assert_eq!(fx.trial_count_for("runbook:disk-check"), Some(1));
+    }
+
+    #[tokio::test]
+    async fn a_runbook_trial_without_the_daemon_runner_is_refused() {
+        let fx = fixture();
+        write_runbook(&fx);
+        let profile = runbook_profile();
+        let cfg = test_support::enabled_sbx();
+        let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(Vec::new()));
+        let mut out: Vec<u8> = Vec::new();
+        let mut client = StreamClient::new(&mut out, &mut reader);
+        let outcome = trial_sandbox(
+            TrialCall {
+                call_id: "c1",
+                target: "runbook:disk-check",
+                kit_yaml: KIT_YAML,
+                profile_toml: &profile,
+            },
+            TrialEnv {
+                is_ghost: false,
+                session_id: Some("chat-1"),
+                sessions: &fx.sessions,
+                schedule_store: &fx.schedule_store,
+                run: &fx.run,
+                cfg: &cfg,
+                paths: &fx.paths,
+                ghost: None,
+            },
+            &mut client,
+        )
+        .await
+        .expect("Ok");
+        let ToolCallOutcome::Result(text) = outcome else {
+            panic!("expected a Result");
+        };
+        assert!(text.contains("needs the running daemon"), "{text}");
+        assert!(out.is_empty(), "no frame: {out:?}");
+        assert!(
+            fx.calls.lock().expect("calls").is_empty(),
+            "no sbx call ran"
+        );
+        assert!(
+            !fx.paths.drafts.exists(),
+            "no draft was written: {:?}",
+            fx.paths.drafts
+        );
+        assert_eq!(fx.trial_count_for("runbook:disk-check"), None);
+    }
+
+    #[tokio::test]
+    async fn a_job_trial_never_calls_the_ghost_runner() {
+        let fx = fixture();
+        fx.push_full_trial();
+        let (text, _sent) = fx.run_call("c1", reply("c1", true)).await;
+        assert!(text.contains("fit: works"), "{text}");
+        assert!(
+            fx.ghost_calls.lock().expect("ghost calls").is_empty(),
+            "a job trial never starts a ghost"
         );
     }
 }

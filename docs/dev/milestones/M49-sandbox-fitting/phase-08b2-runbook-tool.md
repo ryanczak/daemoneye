@@ -1,7 +1,7 @@
 # Phase 08b2 — runbook-tool: `trial_sandbox` trials a runbook
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-14
 **Depends on:** phase 07b2 (the `trial_sandbox` tool) and phase 08b1 (`run_runbook_trial` and the installed trial-ghost runner)
 **Estimated diff:** about +250 lines in `dispatch_fit.rs` (about two-thirds tests), two lines in `route.rs`, text in `defs.rs`, `CLAUDE.md`, `assets/prompts/sre.toml`
@@ -193,3 +193,15 @@ You have up to 1200 turns, so use them efficiently.
 4. **Evidence** — criterion 8: paste the outputs into the Update Log, then set Status to `review` here and in the milestone README.
 
 ## Update Log
+
+### Update — 2026-12-14 17:00 (progress)
+
+Task breakdown for this phase:
+1. `FitPaths.runbooks` + `TrialEnv.ghost`, `from_config`, the route arm, the three literal test `TrialEnv`s and `fit_paths()` — build, `cargo test --lib dispatch_fit` green.
+2. The two runbook tests and the changed bad-target case — see them fail.
+3. Replace `resolve_job` with the resolver, add the runbook branch and the `needs` event field — green.
+4. `a_job_trial_never_calls_the_ghost_runner`.
+5. The words in `defs.rs`, `CLAUDE.md`, `sre.toml`.
+6. The four gates, the hygiene fix-ups, criterion 5 (mutation checks), then the evidence entries.
+
+<!-- entries appended below this line -->
