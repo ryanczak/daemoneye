@@ -143,7 +143,8 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 | 07a | trial-engine ([phase-07a-trial-engine.md](phase-07a-trial-engine.md)) — a throwaway `de-fit-*` sandbox from a draft; stage, run, report, teardown | done |
 | 07b1 | trial-prompt ([phase-07b1-trial-prompt.md](phase-07b1-trial-prompt.md)) — the draft's grants in plain words (`draft_grants`), the `TrialPrompt` wire pair and its yes/no panel | done        |
 | 07b2 | trial-tool ([phase-07b2-trial-tool.md](phase-07b2-trial-tool.md)) — `trial_sandbox` (asked once per target; ghosts refused; a per-target cap) and its report | done |
-| 08 | runbook-trial — the trial ghost under a draft, with its refused tools recorded as needs | todo |
+| 08a | trial-ghost ([phase-08a-trial-ghost.md](phase-08a-trial-ghost.md)) — a registered ghost runs in the trial sandbox; calls outside it are refused and recorded as needs | todo |
+| 08b | runbook-trial — `trial_sandbox` on a `runbook:<name>` target: the trial ghost under a draft, turn-capped, and its needs in the report | todo |
 | 09 | apply-fit — `apply_sandbox_fit`: the kit, the profile and the binding behind one plain-language always-asked panel | todo |
 | 10 | fit-docs-live-close — `sre.toml` fitting guidance, CLAUDE.md, README, architecture; the live fits | todo |
 

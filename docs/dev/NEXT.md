@@ -18,7 +18,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M49 phase 08 runbook-trial, to be drafted.
+**Active phase:** M49 phase 08a trial-ghost
+([`phase-08a-trial-ghost.md`](milestones/M49-sandbox-fitting/phase-08a-trial-ghost.md)),
+drafted 2026-12-14, todo (phase 08 split into 08a, the trial ghost, and
+08b, the runbook trial in `trial_sandbox`).
 
 M49 history: Phase 07b2 trial-tool
 ([`phase-07b2-trial-tool.md`](milestones/M49-sandbox-fitting/phase-07b2-trial-tool.md)),
