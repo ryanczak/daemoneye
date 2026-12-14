@@ -18,7 +18,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted — M49 phase 09 apply-fit is next.
+**Active phase:** M49 phase 09a apply-plan
+([`phase-09a-apply-plan.md`](milestones/M49-sandbox-fitting/phase-09a-apply-plan.md)),
+drafted 2026-12-14, todo (09 split into 09a, the pure plan, and 09b, the
+`apply_sandbox_fit` tool and its all-or-nothing write).
 
 M49 history: Phase 08b2 runbook-tool
 ([`phase-08b2-runbook-tool.md`](milestones/M49-sandbox-fitting/phase-08b2-runbook-tool.md)),
