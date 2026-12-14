@@ -407,9 +407,9 @@ pub(super) fn background_notice(
 /// lock; the publish happens after it is released.
 ///
 /// Returns whether the run's outcome is known: the handle delivered a
-/// finished command, or the timeout's Ctrl-C ended it. `false` includes the
-/// session-gone early return — a caller that closes the shell on `true` must
-/// keep a shell whose run said "may still be running".
+/// finished command, or the timeout's Ctrl-C ended it. The session-gone early
+/// return reports the same fact. A caller that closes the shell on `true`
+/// keeps a shell whose run said "may still be running".
 pub(super) async fn await_and_notify(
     bus: std::sync::Arc<crate::bus::Bus>,
     sessions: SessionStore,
