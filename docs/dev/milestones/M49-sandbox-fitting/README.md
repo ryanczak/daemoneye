@@ -78,7 +78,7 @@ sbx enforces every grant; DaemonEye only drafts, trials and binds.
 - **The isolation tests' sbx preflight probes may run under a temp HOME.**
 - **Apply needs a passed trial of the unchanged draft in the same session.** This confirms phase 09b3 as built.
 - **Secrets are global.** The user stores a fitted kit's secret with `sbx secret set <service>`, without `--sandbox`. doctor must not warn about a global secret that a fitted kit's binding names. (Phase 10d.)
-- **Writable mounts: workspaces or `--mount`.** Under discussion with the PE.
+- **Writable mounts stay workspaces.** Read-only and writable mounts are both sbx workspaces, as phase 04 built them. A `--mount` is never used. It cannot be read-only, and moving only the writable mounts to it would leave two mechanisms and a mount declared in two places.
 
 ## Findings at scoping (2026-12-13)
 
