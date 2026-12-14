@@ -191,8 +191,7 @@ fn job_step<'a>(
         .ok_or_else(|| format!("job {id} is not in the schedule store"))?;
     let set = store.set_sandbox(id, JobSandbox::Profile(plan.profile.clone()));
     match set {
-        Ok(true) => {}
-        Ok(false) => return Err(format!("job {id} is not in the schedule store")),
+        Ok(_) => {}
         Err(e) => return Err(format!("{e:#}")),
     }
     let store_id = id.to_string();
@@ -526,6 +525,16 @@ mod tests {
         std::fs::write(root.join("config.toml"), CONFIG_TEXT).expect("config seeded");
         let plan = plan_for(root, &FitTarget::Job("nope".into()), None);
         let store = ScheduleStore::new_empty();
+        let ghost = ScheduledJob::new(
+            "ghost".to_string(),
+            ScheduleKind::Every {
+                interval_secs: 300,
+                next_run: Utc::now(),
+            },
+            ActionOn::Script("x.sh".to_string()),
+            None,
+        );
+        let ghost_id = store.add(ghost).expect("ghost job added");
         let credentials_path = root.join(".config/sbx/credentials.yaml");
         let err = commit_apply(
             &plan,
@@ -536,10 +545,10 @@ mod tests {
             },
             &ApplyTarget::Job {
                 store: &store,
-                id: "nope",
+                id: &ghost_id,
             },
         )
-        .expect_err("unknown job id");
+        .expect_err("the job id names no job in the store after the write");
         assert!(err.contains("job failed"), "{err}");
         assert_eq!(
             std::fs::read_to_string(root.join("config.toml")).expect("config read"),
