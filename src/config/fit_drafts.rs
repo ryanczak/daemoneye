@@ -165,17 +165,16 @@ pub fn write_draft(
     plain_dir(&dir.join("kits"))?;
     plain_dir(&dir.join("kits").join(&name))?;
     let target_path = dir.join(TARGET_FILE);
-    if let Ok(existing) = fs::read_to_string(&target_path) {
-        let existing = existing.trim_end_matches('\n');
-        if let Ok(other) = FitTarget::parse(existing)
-            && other != *target
-        {
-            return Err(format!("draft name {name} is already used by {other}"));
-        }
+    if let Ok(existing) = fs::read_to_string(&target_path)
+        && let Ok(other) = FitTarget::parse(recorded_target(&existing))
+        && other != *target
+    {
+        return Err(format!("draft name {name} is already used by {other}"));
     }
     fs::create_dir_all(dir.join("kits").join(&name))
         .map_err(|e| format!("creating {}: {e}", dir.join("kits").join(&name).display()))?;
-    set_owner_only(&dir);
+    set_owner_only(root)?;
+    set_owner_only(&dir)?;
     let draft = FitDraft {
         target: target.clone(),
         name: name.clone(),
@@ -190,13 +189,17 @@ pub fn write_draft(
 }
 
 /// Set `path`'s mode to `0700`; `create_dir_all` does not apply a mode.
-fn set_owner_only(path: &Path) {
+fn set_owner_only(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
-    if let Ok(meta) = fs::metadata(path) {
-        let mut perms = meta.permissions();
-        perms.set_mode(0o700);
-        let _ = fs::set_permissions(path, perms);
-    }
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+        .map_err(|e| format!("setting {} to 0700: {e}", path.display()))
+}
+
+/// The target a `target` file records: its text without the one `'\n'`
+/// [`write_draft`] ends it with. Nothing else is stripped, so a runbook name
+/// that ends in whitespace reads back as itself.
+fn recorded_target(text: &str) -> &str {
+    text.strip_suffix('\n').unwrap_or(text)
 }
 
 /// Read the draft `target` wrote under `root`. An error naming the target
@@ -209,11 +212,8 @@ pub fn read_draft(root: &Path, target: &FitTarget) -> Result<FitDraft, String> {
     plain_dir(&dir).map_err(|_| not_found())?;
     plain_dir(&dir.join("kits")).map_err(|_| not_found())?;
     plain_dir(&dir.join("kits").join(&name)).map_err(|_| not_found())?;
-    let recorded = fs::read_to_string(dir.join(TARGET_FILE))
-        .map_err(|_| not_found())?
-        .trim_end()
-        .to_string();
-    let owner = FitTarget::parse(&recorded).map_err(|_| not_found())?;
+    let recorded = fs::read_to_string(dir.join(TARGET_FILE)).map_err(|_| not_found())?;
+    let owner = FitTarget::parse(recorded_target(&recorded)).map_err(|_| not_found())?;
     if owner != *target {
         return Err(format!("draft name {name} is already used by {owner}"));
     }
@@ -248,7 +248,7 @@ pub fn list_drafts(root: &Path) -> Vec<FitTarget> {
         let Ok(recorded) = fs::read_to_string(path.join(TARGET_FILE)) else {
             continue;
         };
-        let Ok(target) = FitTarget::parse(recorded.trim_end()) else {
+        let Ok(target) = FitTarget::parse(recorded_target(&recorded)) else {
             continue;
         };
         if target.draft_name() != name {
@@ -291,151 +291,138 @@ pub struct DraftProblem {
     pub message: String,
 }
 
-/// The capability types a fit's kit must not declare, keyed by the suffix
-/// of the `type` string after the last `/`.
-fn capability_suffix(capability_type: &str) -> (&str, &str) {
-    match capability_type.rsplit_once('/') {
-        Some((_, suffix)) => (capability_type, suffix),
-        None => (capability_type, ""),
+fn error(message: String) -> DraftProblem {
+    DraftProblem {
+        severity: DraftSeverity::Error,
+        message,
     }
 }
 
-/// DaemonEye's own checks on a draft, in the order P1–P5, K1–K3, X1.
-/// Pure: `home` is the `$HOME` mount checks resolve `~/` against. Every
-/// message starts with the file it is about.
-pub fn check_draft(draft: &FitDraft, home: &Path) -> Vec<DraftProblem> {
-    let mut problems = Vec::new();
-    let profile: Option<crate::config::SandboxProfile> =
-        match toml::from_str::<crate::config::SandboxProfile>(&draft.profile_toml) {
-            Ok(profile) => Some(profile),
-            Err(e) => {
-                problems.push(DraftProblem {
-                    severity: DraftSeverity::Error,
-                    message: format!("profile.toml: {e}"),
-                });
-                None
-            }
-        };
-    let kit: Option<serde_json::Value> =
-        match serde_saphyr::from_str::<serde_json::Value>(&draft.kit_yaml) {
-            Ok(kit) => Some(kit),
-            Err(e) => {
-                problems.push(DraftProblem {
-                    severity: DraftSeverity::Error,
-                    message: format!("kit.yaml: {e}"),
-                });
-                None
-            }
-        };
-    if let Some(profile) = &profile {
-        if !profile.mixins.iter().any(|m| m == &draft.name) {
-            problems.push(DraftProblem {
-                severity: DraftSeverity::Error,
-                message: format!(
-                    "profile.toml: mixins must name the draft's kit {}",
-                    draft.name
-                ),
-            });
+/// P1–P5: the profile's own checks. `None` when the profile does not parse
+/// (P1 is pushed then, and P2–P5 are skipped).
+fn check_profile(
+    draft: &FitDraft,
+    home: &Path,
+    problems: &mut Vec<DraftProblem>,
+) -> Option<crate::config::SandboxProfile> {
+    let profile = match toml::from_str::<crate::config::SandboxProfile>(&draft.profile_toml) {
+        Ok(profile) => profile,
+        Err(e) => {
+            problems.push(error(format!("profile.toml: {e}")));
+            return None;
         }
-        if !profile.secrets.is_empty() {
-            problems.push(DraftProblem {
-                severity: DraftSeverity::Error,
-                message: "profile.toml: secrets: a fitted profile grants secrets through its \
-                          kit's credential@1, never secrets"
-                    .to_string(),
-            });
-        }
-        if let crate::config::SandboxNetwork::Proxy(rules) = &profile.network
-            && !rules.allow.is_empty()
-        {
-            problems.push(DraftProblem {
-                severity: DraftSeverity::Error,
-                message: "profile.toml: network: the hosts a fit allows belong in its kit's \
-                          network-policy, not the profile's proxy allow"
-                    .to_string(),
-            });
-        }
-        for (index, mount) in profile.mounts.iter().enumerate() {
-            if let Err(reason) = crate::config::sandbox_mount::check_mount(mount, home) {
-                problems.push(DraftProblem {
-                    severity: DraftSeverity::Error,
-                    message: format!("profile.toml: mounts[{index}]: {reason}"),
-                });
-            }
-        }
-        if profile.cloud.is_some() && !profile.mounts.is_empty() {
-            problems.push(DraftProblem {
-                severity: DraftSeverity::Error,
-                message: "profile.toml: mounts: a cloud sandbox has no host mounts".to_string(),
-            });
+    };
+    if !profile.mixins.iter().any(|m| m == &draft.name) {
+        problems.push(error(format!(
+            "profile.toml: mixins must name the draft's kit {}",
+            draft.name
+        )));
+    }
+    if !profile.secrets.is_empty() {
+        problems.push(error(
+            "profile.toml: secrets: a fitted profile grants secrets through its kit's \
+             credential@1, never secrets"
+                .to_string(),
+        ));
+    }
+    if let crate::config::SandboxNetwork::Proxy(rules) = &profile.network
+        && !rules.allow.is_empty()
+    {
+        problems.push(error(
+            "profile.toml: network: the hosts a fit allows belong in its kit's network-policy, \
+             not the profile's proxy allow"
+                .to_string(),
+        ));
+    }
+    for (index, mount) in profile.mounts.iter().enumerate() {
+        if let Err(reason) = crate::config::sandbox_mount::check_mount(mount, home) {
+            problems.push(error(format!("profile.toml: mounts[{index}]: {reason}")));
         }
     }
-    let capabilities: Vec<serde_json::Value> = kit
-        .as_ref()
-        .and_then(|kit| kit.get("capabilities"))
+    if profile.cloud.is_some() && !profile.mounts.is_empty() {
+        problems.push(error(
+            "profile.toml: mounts: a cloud sandbox has no host mounts".to_string(),
+        ));
+    }
+    Some(profile)
+}
+
+/// K1–K3: the kit's own checks. `None` when the kit does not parse (K1 is
+/// pushed then); otherwise whether it declares a network-policy capability.
+fn check_kit(draft: &FitDraft, problems: &mut Vec<DraftProblem>) -> Option<bool> {
+    let kit = match serde_saphyr::from_str::<serde_json::Value>(&draft.kit_yaml) {
+        Ok(kit) => kit,
+        Err(e) => {
+            problems.push(error(format!("kit.yaml: {e}")));
+            return None;
+        }
+    };
+    if kit.get("kind").and_then(serde_json::Value::as_str) != Some("mixin") {
+        problems.push(error(
+            "kit.yaml: kind must be mixin (a fit is a mixin on the profile's workload)".to_string(),
+        ));
+    }
+    let capabilities = kit
+        .get("capabilities")
         .and_then(serde_json::Value::as_array)
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
-    if let Some(kit) = &kit {
-        let kind = kit.get("kind").and_then(serde_json::Value::as_str);
-        if kind != Some("mixin") {
-            problems.push(DraftProblem {
-                severity: DraftSeverity::Error,
-                message: "kit.yaml: kind must be mixin (a fit is a mixin on the profile's \
-                          workload)"
-                    .to_string(),
-            });
-        }
-        for (index, capability) in capabilities.iter().enumerate() {
-            let Some(capability_type) = capability.get("type").and_then(serde_json::Value::as_str)
-            else {
-                continue;
-            };
-            let (full, suffix) = capability_suffix(capability_type);
-            match suffix {
-                "host-mount@1" => problems.push(DraftProblem {
-                    severity: DraftSeverity::Error,
-                    message: format!(
-                        "kit.yaml: capabilities[{index}]: host-mount@1 is not used; declare host \
-                         directories in the profile's mounts"
-                    ),
-                }),
-                "volume@1" => {
-                    let tmpfs = capability
-                        .get("config")
-                        .and_then(|c| c.get("tmpfs"))
-                        .and_then(serde_json::Value::as_bool);
-                    if tmpfs != Some(true) {
-                        problems.push(DraftProblem {
-                            severity: DraftSeverity::Error,
-                            message: format!(
-                                "kit.yaml: capabilities[{index}]: a volume@1 without tmpfs: true \
-                                 survives sbx rm; set tmpfs: true"
-                            ),
-                        });
-                    }
+    let mut has_network_policy = false;
+    for (index, capability) in capabilities.iter().enumerate() {
+        let Some(capability_type) = capability.get("type").and_then(serde_json::Value::as_str)
+        else {
+            continue;
+        };
+        let suffix = capability_type
+            .rsplit_once('/')
+            .map_or("", |(_, suffix)| suffix);
+        match suffix {
+            "host-mount@1" => problems.push(error(format!(
+                "kit.yaml: capabilities[{index}]: host-mount@1 is not used; declare host \
+                 directories in the profile's mounts"
+            ))),
+            "volume@1" => {
+                let tmpfs = capability
+                    .get("config")
+                    .and_then(|c| c.get("tmpfs"))
+                    .and_then(serde_json::Value::as_bool);
+                if tmpfs != Some(true) {
+                    problems.push(error(format!(
+                        "kit.yaml: capabilities[{index}]: a volume@1 without tmpfs: true \
+                         survives sbx rm; set tmpfs: true"
+                    )));
                 }
-                "resources@1" => problems.push(DraftProblem {
-                    severity: DraftSeverity::Warning,
-                    message: format!(
-                        "kit.yaml: capabilities[{index}]: sbx ignores resources@1 on a mixin; set \
-                         the profile's limits"
-                    ),
-                }),
-                _ => {}
             }
-            if (full.ends_with("/network-policy@1") || full.ends_with("/network-policy@2"))
-                && let Some(profile) = &profile
-                && profile.network == crate::config::SandboxNetwork::None
-            {
-                problems.push(DraftProblem {
-                    severity: DraftSeverity::Error,
-                    message: "profile.toml: network = \"none\" denies every host the kit's \
-                                  network-policy allows; use network = \"proxy\""
-                        .to_string(),
-                });
-            }
+            "resources@1" => problems.push(DraftProblem {
+                severity: DraftSeverity::Warning,
+                message: format!(
+                    "kit.yaml: capabilities[{index}]: sbx ignores resources@1 on a mixin; set \
+                     the profile's limits"
+                ),
+            }),
+            "network-policy@1" | "network-policy@2" => has_network_policy = true,
+            _ => {}
         }
+    }
+    Some(has_network_policy)
+}
+
+/// DaemonEye's own checks on a draft, in the order P1–P5, K1–K3 (in
+/// capability order), then at most one X1. Pure: `home` is the `$HOME`
+/// mount checks resolve `~/` against. Every message starts with the file it
+/// is about.
+pub fn check_draft(draft: &FitDraft, home: &Path) -> Vec<DraftProblem> {
+    let mut problems = Vec::new();
+    let profile = check_profile(draft, home, &mut problems);
+    let has_network_policy = check_kit(draft, &mut problems);
+    if let (Some(profile), Some(true)) = (&profile, has_network_policy)
+        && profile.network == crate::config::SandboxNetwork::None
+    {
+        problems.push(error(
+            "profile.toml: network = \"none\" denies every host the kit's network-policy \
+             allows; use network = \"proxy\""
+                .to_string(),
+        ));
     }
     problems
 }
@@ -760,5 +747,94 @@ capabilities:
                 problems[0].message
             );
         }
+    }
+
+    /// Assert `problems` is exactly `want`, in order: the same length, and
+    /// each problem with that severity and a message starting with that prefix.
+    fn assert_shape(problems: &[DraftProblem], want: &[(DraftSeverity, &str)]) {
+        assert_eq!(problems.len(), want.len(), "got {problems:?}");
+        for (got, (severity, prefix)) in problems.iter().zip(want) {
+            assert_eq!(got.severity, *severity, "{got:?}");
+            assert!(
+                got.message.starts_with(prefix),
+                "'{}' does not start with '{prefix}'",
+                got.message
+            );
+        }
+    }
+
+    #[test]
+    fn check_draft_orders_problems_and_reports_x1_once() {
+        let home = tempfile::tempdir().expect("temp home");
+        let x1 = "profile.toml: network = \"none\" denies every host";
+        let none_profile = "mixins = [\"fit-rb-disk-check\"]\n".to_string();
+        let policy = "  - type: com.docker.sandbox/network-policy@2\n    config: {}\n";
+
+        // Two network-policy capabilities under network = "none": one X1.
+        let mut two = good_draft(home.path());
+        two.profile_toml = none_profile.clone();
+        two.kit_yaml = format!("{}{policy}", two.kit_yaml);
+        assert_shape(
+            &check_draft(&two, home.path()),
+            &[(DraftSeverity::Error, x1)],
+        );
+
+        // [network-policy@2, host-mount@1] under network = "none": K3, then X1.
+        let mut mixed = good_draft(home.path());
+        mixed.profile_toml = none_profile;
+        mixed.kit_yaml = format!(
+            "schemaVersion: \"3\"\nkind: mixin\ncapabilities:\n{policy}  - type: \
+             com.docker.sandbox/host-mount@1\n    config: {{}}\n"
+        );
+        assert_shape(
+            &check_draft(&mixed, home.path()),
+            &[
+                (
+                    DraftSeverity::Error,
+                    "kit.yaml: capabilities[1]: host-mount@1 is not used",
+                ),
+                (DraftSeverity::Error, x1),
+            ],
+        );
+
+        // No mixins and an unparseable kit: P2, then K1.
+        let mut both = good_draft(home.path());
+        both.profile_toml = "network = \"proxy\"\n".into();
+        both.kit_yaml = "kind: [mixin\n".into();
+        assert_shape(
+            &check_draft(&both, home.path()),
+            &[
+                (
+                    DraftSeverity::Error,
+                    "profile.toml: mixins must name the draft's kit",
+                ),
+                (DraftSeverity::Error, "kit.yaml: "),
+            ],
+        );
+    }
+
+    #[test]
+    fn write_draft_makes_a_new_root_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path().join("drafts");
+        let target = FitTarget::parse("runbook:Disk Check").expect("target");
+        let draft = write_draft(&root, &target, "kind: mixin\n", "network = \"none\"\n")
+            .expect("write into a new root");
+        for dir in [&root, &draft.dir] {
+            let mode = fs::metadata(dir).expect("meta").permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{}", dir.display());
+        }
+    }
+
+    #[test]
+    fn a_runbook_name_with_trailing_whitespace_round_trips() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path();
+        let target = FitTarget::parse("runbook:x ").expect("trailing space is a valid name");
+        write_draft(root, &target, "kind: mixin\n", "network = \"none\"\n").expect("write");
+        let back = read_draft(root, &target).expect("read back");
+        assert_eq!(back.target, target);
+        assert_eq!(list_drafts(root), vec![target]);
     }
 }
