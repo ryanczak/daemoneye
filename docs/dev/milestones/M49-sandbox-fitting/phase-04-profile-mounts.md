@@ -1,7 +1,7 @@
 # Phase 04 — profile-mounts: a profile's host mounts, passed as sbx workspaces at create, and the refused paths
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-13
 **Depends on:** phase 03
 **Estimated diff:** about +350 / −5 lines (about half tests); revision 1 about +300 / −60
@@ -12,6 +12,7 @@
 - 2026-12-13 — drafted (todo).
 - 2026-12-13 — review → in-progress: bounced on bug-04-1 (`create_sandbox` resolves mounts against `~/.daemoneye`, not `$HOME`) and bug-04-2 (a warning whose text says " mounts" becomes an Error).
 - 2026-12-13 — revision 1: the PE ruled that mounts are sbx workspaces after a scratch primary, because a `--mount` is always read-write (measured at the review). See § Revision 1, which supersedes the `--mount` parts below.
+- 2026-12-13 — revision 1 executed (e889494e) → review → done: approved after one bounce.
 
 ## Goal
 
@@ -777,3 +778,52 @@ kill: (-594997): No such process
 **Commit:** e889494e401d8df64c174f11130e840ad8a865ce
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-13
+
+- **Verdict:** approved_after_1
+- **Bounces:** 1 (bug-04-1 — major, bug-04-2 — minor; both fixed in e889494e)
+- **Executor:** GLM-5.3-Flash
+- **Gates (reviewer re-run):** `cargo fmt --all -- --check` exit 0; `cargo build` exit 0;
+  `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test`: lib
+  `test result: ok. 4379 passed; 0 failed; 10 ignored; …`, every other suite 0 failed (the
+  executor's 4557 is the sum over suites).
+- **R-1** prints nothing (and criterion 1's loop still prints nothing). **R-2** `0`, `0`, `0`.
+  **R-3** `1`, `2`, `1`. **R-5**: the diff-stat prints nothing;
+  `cargo test --lib -- create_sandbox ensure_sandbox teardown sweep`
+  `test result: ok. 86 passed; 0 failed; …`; hygiene / layering / doc_truth 14 / 16 / 13 passed;
+  `config::reference::` 5 passed.
+- **R-4, re-run by the reviewer** (each restored, tree clean after):
+  `mount_home()` → `config_dir()`: `test result: FAILED. 0 passed; 2 failed; …`; `:ro` dropped:
+  `test result: FAILED. 0 passed; 1 failed; …`; teardown removal deleted:
+  `test result: FAILED. 0 passed; 1 failed; …`. Criterion 3 still holds (`refused_mount` → `None`:
+  `0 passed; 2 failed`; pre-check deleted: `0 passed; 1 failed`). bug-04-2's test is red with the
+  `" mounts"` severity substring put back (`1 passed; 1 failed`).
+- **Real-`HOME` leak check:** no file newer than the marker. One directory,
+  `~/.daemoneye/var/run/sbx-workspaces/de-ghost-r1`, appeared — made by the reviewer's own
+  `refused_mount` → `None` mutation run: `create_sandbox_refuses_a_refused_mount_before_any_sbx_call`
+  took no temp `HOME`, so a regressed refusal now creates its scratch workspace in the real `HOME`.
+  Removed; a full lib run with a tripwire file at that path stayed green (4379 passed), so no
+  unmutated test touches it. Nit fixed in a475ed68 (the test takes `crate::test_home()`; the
+  mutation still fails it and leaks nothing).
+- **No real sbx from tests:** lib suite with the logging shim first on `PATH`:
+  `test result: ok. 4379 passed; …`, 0 logged calls; `pgrep -fc '^/usr/bin/sbx daemon start'` 0
+  before and after.
+- **Live (sbx v0.56.0, daemon started for it, stopped after):** `sbx_live`
+  `test result: ok. 1 passed; 0 failed; …`. Workspace probe with `create_sandbox`'s argv shape
+  (`--memory 1g --cpus 2 --static-mcp none --kit <daemoneye kit> --deny-network '**' shell
+  <0700 primary> <A>:/mnt/ro:ro <B>:/mnt/rw`, dummy data): create exit 0; `/proc/mounts` shows
+  `/mnt/ro virtiofs ro`, `/mnt/rw virtiofs rw`, the primary `rw` and the working directory; both
+  files read back; `touch /mnt/ro/w.txt` → `Read-only file system`; writes to `/mnt/rw` and the
+  0700 primary reached the host. `sbx rm -f de-probe-r1`; `sbx ls --json` and
+  `sbx volume ls --json` `[]`; daemon stopped, pgrep 0.
+- **Scope deviations:** `src/config/mod.rs` gained `pub use sandbox_mount::*;`, outside the
+  revision's closed list and unlogged; harmless (nothing uses the re-export).
+- **Notes for a later phase (not bugs of this one):** the startup workspace sweep runs in the
+  spawned startup task, so a ghost that creates its sandbox between the `sbx ls` listing and
+  `sweep_orphaned_workspaces` would lose its scratch primary — the same window the secret-scope
+  sweep already has. `diagnostics()` still classifies the non-mount messages by substring, as R8
+  allowed.
+- **Calibration:** a revision that adds a filesystem side effect behind a check must re-audit the
+  tests it keeps "unchanged" for a temp `HOME`: a refusal test without one writes into the real
+  `HOME` the moment the refusal regresses.
