@@ -789,7 +789,16 @@ capabilities:
         assert_eq!(report.exit_code, Some(0));
         assert_eq!(report.stdout, "checked the disk");
         assert_eq!(report.needs, vec!["read_file /etc/app.conf".to_string()]);
-        assert!(!report.fit_works(), "a blocked host is not a fit");
+        assert!(
+            !report.fit_works(),
+            "a need means the fit is not done, even with nothing blocked"
+        );
+        let mut unblocked = report.clone();
+        unblocked.blocked.clear();
+        assert!(
+            !unblocked.fit_works(),
+            "the need alone keeps the fit from working (M49 08b1)"
+        );
         let rendered = report.render();
         assert!(
             rendered.contains("needs (refused in the trial): read_file /etc/app.conf"),
@@ -1272,6 +1281,20 @@ capabilities:
         assert!(
             !report.fit_works(),
             "a missing path means the fit is not done"
+        );
+
+        report.missing_paths.clear();
+        report.needs = vec!["read_file /etc/app.conf".to_string()];
+        assert!(
+            !report.fit_works(),
+            "a need (M49 08b1) means the fit is not done"
+        );
+        assert!(
+            report
+                .render()
+                .contains("needs (refused in the trial): read_file /etc/app.conf"),
+            "render names the needs: {}",
+            report.render()
         );
     }
 }

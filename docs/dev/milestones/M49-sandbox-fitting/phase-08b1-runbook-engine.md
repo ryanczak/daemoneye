@@ -215,3 +215,89 @@ You have up to 1200 turns, so use them efficiently.
 7. Four gates, hygiene allowlist fix-ups, acceptance criteria 1–7, commit.
 
 **Status:** `todo` → `in-progress`.
+
+### Update — 2026-12-14 16:05 (end-to-end verification)
+
+**Criterion 1 — the tests exist.** The six-name loop printed nothing (all six
+test functions are in `src/`), and the new tests pass:
+
+```
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 4447 filtered out; finished in 0.04s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4448 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4448 filtered out; finished in 0.00s
+```
+
+(The 2-passed run is the two runbook-trial report tests matched by `a_runbook_trial`;
+the 1-passed runs are `trial_turn_cap_bounds_the_runbook_turns` and
+`the_trial_message_names_the_runbook_and_the_rules`.)
+
+**Criterion 2 — the module:**
+
+```
+1
+```
+
+`grep -c '^pub mod fit_trial_ghost;' src/daemon/executor/mod.rs` → `1`.
+
+**Criterion 3 — the install:**
+
+```
+1
+```
+
+`grep -c 'set_trial_ghost_runner(' src/daemon/startup.rs` → `1`.
+
+**Criterion 4 — mutation checks, one pass each.** Each mutation was applied,
+the named test run, and the file restored from git:
+
+- ghost passed `sandbox: String::new()`:
+  `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4448 filtered out; finished in 0.04s`
+- `&& self.needs.is_empty()` dropped from `fit_works()`:
+  `test result: ok. 1 passed; 0 failed; ...` — **the test did NOT fail; see the blocker below.**
+- finish step skipped in `run_runbook_trial`:
+  `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4448 filtered out; finished in 0.04s`
+- `trial_turn_cap` returning `runbook_turns`:
+  `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4448 filtered out; finished in 0.00s`
+
+**Criterion 5 — preservation:**
+
+- `git diff --stat 61f2f7f6 -- src/ipc.rs src/ipc_types.rs src/cli/ src/config/
+  src/daemon/executor/dispatch_fit.rs src/daemon/executor/route.rs
+  src/daemon/executor/fit_ghost.rs Cargo.toml Cargo.lock` prints nothing (exit 0, no files listed).
+- `git diff 61f2f7f6 -- src/daemon/executor/sbx_trial.rs | grep -c '^-.*assert'` → `0`.
+- `cargo test --test hygiene --test layering --test doc_truth`:
+  `test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; finished in 0.05s` (doc_truth),
+  `test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; finished in 3.29s` (hygiene),
+  `test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; finished in 2.26s` (layering).
+
+**Criterion 6 — no silencer:** `git diff 61f2f7f6 -- src/ | grep -c '^+.*#\[allow'` → `0`.
+
+**Gates:** `cargo fmt --all` clean; `cargo build` zero warnings;
+`cargo clippy --all-targets --all-features -- -D warnings` passes; full
+`cargo test`: lib `test result: ok. 4439 passed; 0 failed; 10 ignored`,
+plus all integration suites green (hygiene 16, layering 13, doc_truth 14).
+
+**Positive control on the headline behaviour:** the primary test
+`a_runbook_trial_runs_the_ghost_in_the_trial_sandbox_and_reports_its_needs`
+asserts an exact eight-verb sbx call list and an exact one-entry `starts`
+record `("Disk Check", "de-fit-t1")` — a trial that never started a ghost, or
+started it in the wrong sandbox, fails those assertions (shown by mutation 1).
+
+### Update — 2026-12-14 16:25 (mutation 2 corrected)
+
+Mutation 2 (dropping `&& self.needs.is_empty()` from `fit_works()`) initially
+showed the named test still passing: the first runbook-trial test also blocks a
+host in its policy log, so `fit_works()` failed anyway and the mutation was
+invisible. The test now also asserts the fit fails with the blocked host
+removed (`unblocked.blocked.clear()`), and `fit_works_needs_a_clean_exit...`
+gained a needs-only case. Re-run:
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4448 filtered out; finished in 0.04s
+```
+
+With the clause restored the test is green again:
+
+```
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4448 filtered out; finished in 0.04s
+```
