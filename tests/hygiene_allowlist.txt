@@ -27,13 +27,15 @@ test src/daemon/executor/knowledge/shell_observer_tests.rs 2233
 # per-builder cloud_first prefix and the cloud create branch.
 file src/shell/sbx.rs 953
 # M49 phase-01 — the six v0.56.0 fixture-backed parser tests grew the file
-# past its cap; production is untouched.
-test src/daemon/executor/sbx_tests.rs 2181
+# past its cap; production is untouched. M49 phase-07a adds the two naming /
+# timeout tests for the Fit kind and the trial bound.
+test src/daemon/executor/sbx_tests.rs 2236
 
 # M48 phase-05 — the sandbox placement and serde tests grew
 # dispatch_tests.rs past the test cap.
 test src/ai/tools/dispatch_tests.rs 2034
 
 # M49 phase-06 — the `pub mod sbx_fit;` line pushed executor/mod.rs one line
-# over its cap; production is otherwise untouched.
-file src/daemon/executor/mod.rs 801
+# over its cap; production is otherwise untouched. Phase-07a adds
+# `pub mod sbx_trial;` (one more line).
+file src/daemon/executor/mod.rs 802

@@ -387,6 +387,13 @@ pub fn resolve_mounts(
     Ok(out)
 }
 
+/// A sandbox that create finished making: its name and the create's stderr,
+/// which a trial reads for credential and hook notes.
+pub struct Created {
+    pub name: String,
+    pub stderr: String,
+}
+
 /// Create one sandbox for `id` of `kind`, with the named profile's network
 /// plan, kit composition and the configured limits. The returned name is the
 /// only handle the caller needs.
@@ -407,19 +414,36 @@ pub async fn create_sandbox(
     kits_dir: &std::path::Path,
 ) -> anyhow::Result<String> {
     let profile = profile_for(cfg, profile);
-    let plan = sbx::network_plan(&profile).map_err(anyhow::Error::msg)?;
-    let shape = sbx::CreateShape::from_profile(&cfg.limits.memory, cfg.limits.cpus, &profile)
-        .map_err(anyhow::Error::msg)?;
     let name = sbx::sandbox_name(kind, id);
     let workload = resolve_kit_ref(&profile.kit, kits_dir);
     let mut mixins = vec![resolve_kit_ref("daemoneye", kits_dir)];
     mixins.extend(profile.mixins.iter().map(|m| resolve_kit_ref(m, kits_dir)));
-    let mounts = resolve_mounts(&profile, &mount_home()).map_err(anyhow::Error::msg)?;
-    let mut argv = sbx::create_args(&name, &plan, &shape, &workload, &mixins, &profile.kit_args);
+    let created = create_with(run, cfg, &profile, &name, &workload, &mixins).await?;
+    Ok(created.name)
+}
+
+/// Create one sandbox already named `name`, from `profile`, with `workload`
+/// and `mixins` resolved. Holds everything from the network plan onward: the
+/// shape, the mounts, the scratch workspace, the create and the allows. A
+/// half-configured sandbox is never handed back: if a per-host allow fails
+/// after create, the sandbox is torn down before the error returns.
+pub async fn create_with(
+    run: &SbxRunner,
+    cfg: &crate::config::SandboxConfig,
+    profile: &crate::config::SandboxProfile,
+    name: &str,
+    workload: &str,
+    mixins: &[String],
+) -> anyhow::Result<Created> {
+    let plan = sbx::network_plan(profile).map_err(anyhow::Error::msg)?;
+    let shape = sbx::CreateShape::from_profile(&cfg.limits.memory, cfg.limits.cpus, profile)
+        .map_err(anyhow::Error::msg)?;
+    let mounts = resolve_mounts(profile, &mount_home()).map_err(anyhow::Error::msg)?;
+    let mut argv = sbx::create_args(name, &plan, &shape, workload, mixins, &profile.kit_args);
     if !mounts.is_empty() {
         // The scratch primary workspace: the first workspace must be
         // read-write, and is the sandbox's working directory.
-        let primary = workspace_dir(&name);
+        let primary = workspace_dir(name);
         std::fs::create_dir_all(&primary).map_err(|e| {
             anyhow::anyhow!("creating scratch workspace {}: {e}", primary.display())
         })?;
@@ -439,7 +463,7 @@ pub async fn create_sandbox(
     let created = run(argv).await;
     if created.code != Some(0) {
         if !profile.mounts.is_empty() {
-            let _ = std::fs::remove_dir_all(workspace_dir(&name));
+            let _ = std::fs::remove_dir_all(workspace_dir(name));
         }
         return Err(anyhow::anyhow!(
             "creating sandbox {name}: {}",
@@ -448,11 +472,11 @@ pub async fn create_sandbox(
     }
     // A cloud create carried its allow hosts itself (`--allow-network`):
     // cloud has no post-create policy command.
-    if let (NetworkPlan::Proxy { allow, .. }, false) = (&plan, sbx::is_cloud_sandbox(&name)) {
+    if let (NetworkPlan::Proxy { allow, .. }, false) = (&plan, sbx::is_cloud_sandbox(name)) {
         for host in allow {
-            let allowed = run(sbx::policy_allow_args(&name, host)).await;
+            let allowed = run(sbx::policy_allow_args(name, host)).await;
             if allowed.code != Some(0) {
-                let _ = teardown_sandbox(run, &name).await;
+                let _ = teardown_sandbox(run, name).await;
                 return Err(anyhow::anyhow!(
                     "allowing {host} egress in sandbox {name}: {}",
                     allowed.stderr.trim()
@@ -460,7 +484,10 @@ pub async fn create_sandbox(
             }
         }
     }
-    Ok(name)
+    Ok(Created {
+        name: name.to_string(),
+        stderr: created.stderr,
+    })
 }
 
 /// The sandbox's egress log, or `None` (with a `log::warn!`) when sbx fails

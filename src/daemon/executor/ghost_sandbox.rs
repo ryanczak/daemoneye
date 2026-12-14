@@ -105,6 +105,7 @@ pub async fn ensure_sandbox(
                     profile.unwrap_or_default()
                 ));
             }
+            SandboxKind::Fit => SandboxKind::Fit,
         },
     };
     // The mount pre-check sits right after the cloud/chat kind block and

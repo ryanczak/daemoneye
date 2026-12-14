@@ -368,7 +368,7 @@ fn sandbox_name_never_contains_an_underscore() {
 
 #[test]
 fn is_daemon_sandbox_matches_only_daemon_prefixes() {
-    for name in ["de-ghost-r1", "de-chat-s1"] {
+    for name in ["de-ghost-r1", "de-chat-s1", "de-fit-x"] {
         assert!(is_daemon_sandbox(name), "`{name}` should match");
     }
     for name in [
@@ -408,6 +408,18 @@ fn cloud_names_are_daemon_sandboxes_and_only_they_are_cloud() {
         "my-de-cloud-x",
     ] {
         assert!(!is_cloud_sandbox(name), "`{name}` is not a cloud name");
+    }
+}
+
+#[test]
+fn fit_sandboxes_are_daemon_sandboxes_and_not_cloud() {
+    assert_eq!(sandbox_name(SandboxKind::Fit, "Ab_1"), "de-fit-ab-1");
+    let name = sandbox_name(SandboxKind::Fit, "Ab_1");
+    assert!(is_daemon_sandbox(&name), "`{name}` is a daemon sandbox");
+    assert!(is_fit_sandbox(&name), "`{name}` is a fit sandbox");
+    assert!(!is_cloud_sandbox(&name), "`{name}` is not a cloud name");
+    for name in ["de-ghost-r1", "de-fitx", "my-de-fit-1"] {
+        assert!(!is_fit_sandbox(name), "`{name}` is not a fit sandbox");
     }
 }
 
@@ -613,6 +625,49 @@ fn command_timeout_gives_create_ten_minutes_and_the_rest_ten_seconds() {
         sbx::command_timeout(&[]),
         std::time::Duration::from_secs(10),
         "an empty argv is not a create"
+    );
+}
+
+#[test]
+fn command_timeout_gives_a_trial_exec_the_trial_bound() {
+    let trial_exec = [
+        "exec".to_string(),
+        "de-fit-t1".to_string(),
+        "bash".to_string(),
+        "-c".to_string(),
+        "x".to_string(),
+    ];
+    assert_eq!(
+        sbx::command_timeout(&trial_exec),
+        std::time::Duration::from_secs(crate::shell::TRIAL_RUN_SECS),
+        "a trial's exec of a de-fit-* sandbox runs a script, not a probe"
+    );
+    for argv in [
+        vec![
+            "exec".to_string(),
+            "de-ghost-r1".to_string(),
+            "sh".to_string(),
+        ],
+        vec![
+            "cp".to_string(),
+            "/h/x".to_string(),
+            "de-fit-t1:/de/scripts/x".to_string(),
+        ],
+    ] {
+        assert_eq!(
+            sbx::command_timeout(&argv),
+            std::time::Duration::from_secs(10),
+            "a non-exec, or an exec of a non-fit sandbox, keeps the 10 s bound: {argv:?}"
+        );
+    }
+    assert_eq!(
+        sbx::command_timeout(&[
+            "create".to_string(),
+            "--name".to_string(),
+            "de-fit-t1".to_string()
+        ]),
+        std::time::Duration::from_secs(600),
+        "a create keeps the 600 s bound even for a fit sandbox"
     );
 }
 

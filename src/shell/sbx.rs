@@ -3,6 +3,7 @@
 
 pub const BINARY: &str = "sbx";
 
+pub use super::sbx_backend::command_timeout;
 pub use super::sbx_kit::{
     KitValidation, error_summary, kit_validate_args, missing_arg_value, parse_kit_validate,
 };
@@ -18,11 +19,13 @@ pub enum SandboxKind {
     Ghost,
     Chat,
     CloudGhost,
+    Fit,
 }
 
 const GHOST_PREFIX: &str = "de-ghost-";
 const CHAT_PREFIX: &str = "de-chat-";
 const CLOUD_GHOST_PREFIX: &str = "de-cloud-";
+const FIT_PREFIX: &str = "de-fit-";
 /// sbx rejects names longer than 63 characters.
 const MAX_NAME_LEN: usize = 63;
 
@@ -35,6 +38,7 @@ pub fn sandbox_name(kind: SandboxKind, id: &str) -> String {
         SandboxKind::Ghost => GHOST_PREFIX,
         SandboxKind::Chat => CHAT_PREFIX,
         SandboxKind::CloudGhost => CLOUD_GHOST_PREFIX,
+        SandboxKind::Fit => FIT_PREFIX,
     };
     let mut sanitized = String::with_capacity(id.len());
     for c in id.chars() {
@@ -60,6 +64,13 @@ pub fn is_daemon_sandbox(name: &str) -> bool {
     name.starts_with(GHOST_PREFIX)
         || name.starts_with(CHAT_PREFIX)
         || name.starts_with(CLOUD_GHOST_PREFIX)
+        || name.starts_with(FIT_PREFIX)
+}
+
+/// True only for `de-fit-*` names — a daemon-minted trial sandbox. False
+/// for `de-fitx` (no dash), `de-ghost-r1` and any embedded `de-fit-`.
+pub fn is_fit_sandbox(name: &str) -> bool {
+    name.starts_with(FIT_PREFIX)
 }
 
 /// True only for `de-cloud-*` names — a daemon-minted cloud sandbox. False
@@ -286,20 +297,6 @@ pub fn create_args(
     }
     argv.push(workload.to_string());
     argv
-}
-
-/// The per-command bound `real_runner` gives one `sbx` invocation. A create
-/// can pull a cold kit, which takes minutes; every other command is a
-/// quick probe or exec.
-pub fn command_timeout(args: &[String]) -> std::time::Duration {
-    let verb = args
-        .iter()
-        .find(|a| a.as_str() != "--cloud" && a.as_str() != "--no-input");
-    if verb.map(String::as_str) == Some("create") {
-        std::time::Duration::from_secs(600)
-    } else {
-        std::time::Duration::from_secs(10)
-    }
 }
 
 /// Argv to allow `host` egress for one sandbox, after create.

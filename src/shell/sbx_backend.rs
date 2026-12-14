@@ -14,6 +14,29 @@ use crate::shell::host::ShellBackend;
 use crate::shell::proto::{ShellResponse, ShellSignal, ShellState};
 use crate::shell::sbx::{self, SbxTarget, VmOp, parse_vm_find, vm_op_outcome, vm_signal_args};
 
+/// The bound a trial's script run gets: five minutes, not the 10 s of an
+/// ordinary probe or exec.
+pub const TRIAL_RUN_SECS: u64 = 300;
+
+/// The per-command bound `real_runner` gives one `sbx` invocation. A create
+/// can pull a cold kit, which takes minutes; a trial's `exec` of a
+/// `de-fit-*` sandbox runs a script, which gets [`TRIAL_RUN_SECS`]; every
+/// other command is a quick probe or exec.
+pub fn command_timeout(args: &[String]) -> std::time::Duration {
+    let verb = args
+        .iter()
+        .find(|a| a.as_str() != "--cloud" && a.as_str() != "--no-input");
+    if verb.map(String::as_str) == Some("create") {
+        std::time::Duration::from_secs(600)
+    } else if verb.map(String::as_str) == Some("exec")
+        && args.iter().any(|a| sbx::is_fit_sandbox(a))
+    {
+        std::time::Duration::from_secs(TRIAL_RUN_SECS)
+    } else {
+        std::time::Duration::from_secs(10)
+    }
+}
+
 /// The result of one `sbx` invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VmRun {
@@ -188,7 +211,8 @@ impl<B: ShellBackend> ShellBackend for SbxBackend<B> {
 }
 
 /// `program <args>` with a per-command bound from [`sbx::command_timeout`] —
-/// 600 s for a create (a cold kit pull takes minutes), 10 s for everything
+/// 600 s for a create (a cold kit pull takes minutes), 300 s for a trial's
+/// `exec` of a `de-fit-*` sandbox ([`TRIAL_RUN_SECS`]), 10 s for everything
 /// else. A spawn error or the timeout yields a `VmRun` with `code: None` and
 /// the problem on stderr, which `vm_op_outcome` maps to `Failed`.
 pub fn real_runner(program: String) -> SbxRunner {

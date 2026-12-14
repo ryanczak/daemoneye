@@ -36,6 +36,7 @@ pub mod sbx_cloud_ledger;
 pub mod sbx_fit;
 pub mod sbx_lifecycle;
 pub mod sbx_secrets;
+pub mod sbx_trial;
 pub(crate) mod schedule;
 pub(crate) mod shell_exec;
 mod shell_label;

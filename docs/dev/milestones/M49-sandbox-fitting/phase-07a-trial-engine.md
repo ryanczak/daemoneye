@@ -284,3 +284,46 @@ You have up to 1200 turns, so use them efficiently.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-14 09:15 (started)
+
+Status flipped to `in-progress`; README row updated to match.
+
+**Task list (breakdown):**
+1. Behaviour 1: `SandboxKind::Fit`, `FIT_PREFIX`, `is_fit_sandbox`, naming tests (`fit_sandboxes_are_daemon_sandboxes_and_not_cloud`, `de-fit-x` in the prefix test). Gate: `cargo test --lib sandbox`.
+2. Behaviour 2: move `command_timeout` to `sbx_backend.rs` + `TRIAL_RUN_SECS` rule + `pub use` shim + `real_runner` doc; new timeout test. Gate: `cargo test --lib command_timeout`, then hygiene allowlist fixes.
+3. Behaviour 3: split `create_with`/`Created` out of `create_sandbox`. Gate: `cargo test --lib create_sandbox` unchanged.
+4. Behaviour 4: `sbx_trial.rs` — `missing_commands`/`missing_paths` pure fns, `TrialInput`/`run_trial`, `TrialReport`/`render`/`succeeded`, and the ten trial tests.
+5. Mutation checks (teardown-on-failed-create; draft-mixin resolution; the de-fit rule), then gates (`fmt`, `build`, `clippy`, `test`) and the criterion greps.
+6. Evidence entries, commit.
+
+**Step evidence:**
+- `cargo test --lib sandbox` → `test result: ok. 203 passed; 0 failed; 0 ignored; 0 measured; 4207 filtered out; finished in 2.49s`
+- `cargo test --lib command_timeout` → `test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 4407 filtered out; finished in 1.51s`
+- `cargo test --test hygiene` → `test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.26s`
+
+Note: `sbx.rs` shrank by 13 lines (947 vs the allowlisted 953) after the `command_timeout` move; the allowlist line is left at 953 since the gate only fails growth, and the spec says the count goes down. `sbx_tests.rs` grew past its test cap (2236 vs 2181) with the two new tests; its allowlist line was raised with a stated reason.
+
+**Step evidence (continued):**
+- `cargo test --lib create_sandbox` → `test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 4409 filtered out; finished in 0.03s`
+- `cargo test --lib command_timeout` (after the trial-bound rule) → `test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 4418 filtered out; finished in 1.51s`
+- `cargo test --lib sbx_trial` → `test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 4411 filtered out; finished in 0.04s`
+- Full `cargo test` → all suites green, including `test result: ok. 4412 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 166.88s` (lib) and `test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.26s` (hygiene)
+- `cargo test --test hygiene --test layering --test doc_truth` → `14 passed` / `16 passed` / `13 passed`, all `0 failed`
+
+**Mutation checks (run once each, then restored):**
+- Skip the teardown after a failed create → `cargo test --lib a_failed_create_still_tears_down` → `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4421 filtered out; finished in 0.04s`
+- Resolve the draft's mixin with `resolve_kit_ref` like the others → `cargo test --lib the_draft_kit_resolves_to_its_draft_dir` → `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4421 filtered out; finished in 0.04s`
+- Drop the `de-fit-` rule from `command_timeout` → `cargo test --lib command_timeout_gives_a_trial_exec_the_trial_bound` → `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4421 filtered out; finished in 0.00s`
+
+**Criterion greps:**
+- `grep -c '^pub fn command_timeout' src/shell/sbx_backend.rs` → `1`
+- `grep -c '^pub mod sbx_trial;' src/daemon/executor/mod.rs` → `1`
+- `grep -c '^pub fn command_timeout' src/shell/sbx.rs` → `0`
+- `grep -c '^pub async fn create_with' src/daemon/executor/sbx_lifecycle.rs` → `1`
+- `git diff 9f40b2fa -- src/daemon/executor/sbx_lifecycle.rs | grep -c '^-.*async fn create_sandbox_'` → `0`
+- Criterion 1's loop printed nothing (all twelve tests exist); `cargo test` green.
+
+**Files touched beyond the closed list (with reason):**
+- `src/daemon/executor/ghost_sandbox.rs` — one line: the `match kind` on a cloud profile in `ensure_sandbox` needed a `SandboxKind::Fit` arm to stay exhaustive after Behaviour 1 added the kind (the compiler error named this file). Trials do not go through `ensure_sandbox`; the arm is inert for them.
+- `src/shell/mod.rs` — re-exported `TRIAL_RUN_SECS` beside `real_runner` so the test module can name it (`sbx::TRIAL_RUN_SECS` does not exist; the spec's sketch implied it did).

@@ -1,0 +1,819 @@
+//! The trial engine (M49 phase 07a): one throwaway `de-fit-*` sandbox built
+//! from a fit draft, the target's script staged and run once inside it, the
+//! kit's startup log and the egress log read, and the sandbox torn down on
+//! every path. Trials are always local; a cloud draft is trialled locally
+//! with a note. Phase 07b's `trial_sandbox` tool is the caller.
+
+use crate::config::fit_drafts::FitDraft;
+use crate::config::{SandboxConfig, SandboxProfile};
+use crate::daemon::executor::ghost_sandbox::stage_script;
+use crate::daemon::executor::sbx_fit::{DraftReport, validate_draft};
+use crate::daemon::executor::sbx_lifecycle::{
+    Teardown, create_with, preflight, read_egress, resolve_kit_ref, teardown_sandbox,
+};
+use crate::shell::SbxRunner;
+use crate::shell::sbx::{self, SandboxKind};
+use std::path::Path;
+
+/// The bound the trial's script run gets.
+pub const TRIAL_RUN_SECS: u64 = crate::shell::TRIAL_RUN_SECS;
+
+/// Everything one trial needs: the draft to fit, the id that names the
+/// sandbox, the script to stage and run, and where the kits and the drafts
+/// live.
+pub struct TrialInput<'a> {
+    pub draft: &'a FitDraft,
+    pub trial_id: &'a str,
+    pub script_name: &'a str,
+    pub host_path: &'a str,
+    pub kits_dir: &'a Path,
+    pub home: &'a Path,
+}
+
+/// The full answer about one trial: the report phase 07b's tool renders.
+#[derive(Debug, Clone)]
+pub struct TrialReport {
+    pub target: String,
+    pub sandbox: Option<String>,
+    pub validation: DraftReport,
+    pub refused: Option<String>,
+    pub notes: Vec<String>,
+    pub create_notes: Vec<String>,
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+    pub stdout: String,
+    pub stderr: String,
+    pub startup_log: Option<String>,
+    pub blocked: Vec<sbx::EgressEntry>,
+    pub missing_commands: Vec<String>,
+    pub missing_paths: Vec<String>,
+    pub teardown: Option<Teardown>,
+}
+
+impl TrialReport {
+    /// A trial succeeded only when nothing refused it and the script
+    /// exited 0.
+    pub fn succeeded(&self) -> bool {
+        self.refused.is_none() && self.exit_code == Some(0)
+    }
+
+    /// The operator-facing plain-text report.
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&format!("Trial of {}", self.target));
+        if let Some(sandbox) = &self.sandbox {
+            out.push_str(&format!(" in {sandbox}"));
+        }
+        out.push('\n');
+        if let Some(refused) = &self.refused {
+            out.push_str(&format!("result: not run — {refused}\n"));
+        } else if self.timed_out {
+            out.push_str(&format!("result: timed out after {TRIAL_RUN_SECS} s\n"));
+        } else {
+            out.push_str(&format!(
+                "result: exit {}\n",
+                self.exit_code.map_or("?".to_string(), |n| n.to_string())
+            ));
+        }
+        if self.blocked.is_empty() {
+            out.push_str("blocked hosts: none\n");
+        } else {
+            let list = self
+                .blocked
+                .iter()
+                .map(|e| format!("{} ({})", e.host, e.count_since))
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push_str(&format!("blocked hosts: {list}\n"));
+        }
+        if !self.missing_commands.is_empty() {
+            out.push_str(&format!(
+                "missing commands: {}\n",
+                self.missing_commands.join(", ")
+            ));
+        }
+        if !self.missing_paths.is_empty() {
+            out.push_str(&format!(
+                "missing paths: {}\n",
+                self.missing_paths.join(", ")
+            ));
+        }
+        for note in self.notes.iter().chain(self.create_notes.iter()) {
+            out.push_str(&format!("note: {note}\n"));
+        }
+        match &self.teardown {
+            Some(Teardown::Removed) => out.push_str("teardown: removed\n"),
+            Some(Teardown::StoppedOnly { rm_error }) => {
+                out.push_str(&format!("teardown: stopped only ({rm_error})\n"))
+            }
+            Some(Teardown::Failed { error }) => {
+                out.push_str(&format!("teardown: failed ({error})\n"))
+            }
+            None => {}
+        }
+        for problem in &self.validation.problems {
+            out.push_str(&format!("problem: {}\n", problem.message));
+        }
+        if !self.stdout.is_empty() {
+            out.push_str(&format!("stdout:\n{}\n", self.stdout));
+        }
+        if !self.stderr.is_empty() {
+            out.push_str(&format!("stderr:\n{}\n", self.stderr));
+        }
+        if let Some(log) = &self.startup_log {
+            out.push_str(&format!("startup log:\n{log}\n"));
+        }
+        out
+    }
+}
+
+/// The commands a trial's stderr names as missing: a line ending in
+/// `: command not found` (bash) or `: not found` (sh) gives the word just
+/// before that suffix. Duplicates are dropped, first-seen order kept.
+pub fn missing_commands(stderr: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in stderr.lines() {
+        let line = line.trim_end();
+        let after = line
+            .strip_suffix(": command not found")
+            .or_else(|| line.strip_suffix(": not found"));
+        let Some(rest) = after else { continue };
+        if let Some(word) = rest.rsplit([' ', '\t']).find(|w| !w.is_empty())
+            && !out.iter().any(|c| c == word)
+        {
+            out.push(word.to_string());
+        }
+    }
+    out
+}
+
+/// The trial's stderr lines that name a missing host path, trimmed, at most
+/// ten.
+pub fn missing_paths(stderr: &str) -> Vec<String> {
+    stderr
+        .lines()
+        .filter(|l| l.contains("No such file or directory"))
+        .map(str::trim)
+        .take(10)
+        .map(str::to_string)
+        .collect()
+}
+
+/// Cut `text` to its last `max` bytes, on a char boundary.
+fn tail(text: &str, max: usize) -> String {
+    let bytes = text.as_bytes();
+    if bytes.len() <= max {
+        return text.to_string();
+    }
+    let mut start = bytes.len() - max;
+    while start < bytes.len() && (bytes[start] & 0xC0) == 0x80 {
+        start += 1;
+    }
+    String::from_utf8_lossy(&bytes[start..]).into_owned()
+}
+
+fn mask(text: &str) -> String {
+    crate::ai::filter::mask_sensitive(text)
+}
+
+/// Run one trial: validate the draft, preflight sbx, create a
+/// `de-fit-<trial_id>` sandbox from the draft's profile with the draft's
+/// kit and the profile's other mixins, stage and run the script once, read
+/// the kit startup log and the egress log, and tear the sandbox down on
+/// every path after a create was attempted.
+pub async fn run_trial(
+    run: &SbxRunner,
+    cfg: &SandboxConfig,
+    input: &TrialInput<'_>,
+) -> TrialReport {
+    let draft = input.draft;
+    let target = draft.target.to_string();
+    let validation = validate_draft(run, draft, input.home).await;
+    let refused_only = |validation: DraftReport| TrialReport {
+        target,
+        sandbox: None,
+        validation,
+        refused: Some("the draft did not validate".to_string()),
+        notes: Vec::new(),
+        create_notes: Vec::new(),
+        exit_code: None,
+        timed_out: false,
+        stdout: String::new(),
+        stderr: String::new(),
+        startup_log: None,
+        blocked: Vec::new(),
+        missing_commands: Vec::new(),
+        missing_paths: Vec::new(),
+        teardown: None,
+    };
+    if !validation.is_valid() {
+        return refused_only(validation);
+    }
+    if let Err(reason) = preflight(run).await {
+        let mut report = refused_only(validation);
+        report.refused = Some(sbx::describe_unavailable(&reason));
+        return report;
+    }
+    let mut profile: SandboxProfile = toml::from_str(&draft.profile_toml)
+        .unwrap_or_else(|e| unreachable!("the draft validated, so its profile parses: {e}"));
+    let mut notes = Vec::new();
+    if profile.cloud.is_some() {
+        profile.cloud = None;
+        notes
+            .push("a cloud draft is trialled locally; its cloud settings are not used".to_string());
+    }
+    let name = sbx::sandbox_name(SandboxKind::Fit, input.trial_id);
+    let workload = resolve_kit_ref(&profile.kit, input.kits_dir);
+    let mut mixins = vec![resolve_kit_ref("daemoneye", input.kits_dir)];
+    for mixin in &profile.mixins {
+        if mixin == &draft.name {
+            mixins.push(draft.kit_dir().to_string_lossy().to_string());
+        } else {
+            mixins.push(resolve_kit_ref(mixin, input.kits_dir));
+        }
+    }
+
+    let mut report = refused_only(validation);
+    report.refused = None;
+    report.sandbox = Some(name.clone());
+    report.notes = notes;
+    run_after_create(run, cfg, input, &profile, &name, &workload, &mixins, report).await
+}
+
+/// Everything after the create decision: create, stage, run, read, and the
+/// teardown that runs on every path once a create was attempted.
+#[allow(clippy::too_many_arguments)]
+async fn run_after_create(
+    run: &SbxRunner,
+    cfg: &SandboxConfig,
+    input: &TrialInput<'_>,
+    profile: &SandboxProfile,
+    name: &str,
+    workload: &str,
+    mixins: &[String],
+    mut report: TrialReport,
+) -> TrialReport {
+    let created = match create_with(run, cfg, profile, name, workload, mixins).await {
+        Ok(created) => created,
+        Err(e) => {
+            report.refused = Some(mask(&e.to_string()));
+            report.teardown = Some(teardown_sandbox(run, name).await);
+            return report;
+        }
+    };
+    report.create_notes = mask(&created.stderr)
+        .lines()
+        .filter(|l| {
+            let t = l.trim_start();
+            t.starts_with("WARN") || t.starts_with("Note") || t.starts_with("warning")
+        })
+        .map(str::to_string)
+        .collect();
+
+    if let Err(e) = stage_script(run, name, input.script_name, input.host_path).await {
+        report.refused = Some(e);
+        report.teardown = Some(teardown_sandbox(run, name).await);
+        return report;
+    }
+
+    let script_cmd = sbx::staged_script_command(input.script_name, "");
+    let executed = run(sbx::exec_args(name, &["bash", "-c", script_cmd.as_str()])).await;
+    report.exit_code = executed.code;
+    report.timed_out = executed.code.is_none();
+    report.stdout = tail(&mask(&executed.stdout), 8192);
+    report.stderr = tail(&mask(&executed.stderr), 8192);
+    report.missing_commands = missing_commands(&report.stderr);
+    report.missing_paths = missing_paths(&report.stderr);
+
+    let logged = run(sbx::exec_args(
+        name,
+        &["cat", "/var/log/sbx-kit-startup.log"],
+    ))
+    .await;
+    if logged.code == Some(0) && !logged.stdout.trim().is_empty() {
+        report.startup_log = Some(tail(&mask(&logged.stdout), 4096));
+    }
+
+    if let Some(audit) = read_egress(run, name).await {
+        report.blocked = audit.blocked;
+    }
+
+    report.teardown = Some(teardown_sandbox(run, name).await);
+    report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::fit_drafts::{FitTarget, write_draft};
+    use crate::daemon::executor::ghost_sandbox::test_support::{self, fake};
+    use crate::shell::VmRun;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    const KIT_YAML: &str = r#"schemaVersion: "3"
+kind: mixin
+capabilities:
+  - type: com.docker.sandbox/network-policy@2
+    config:
+      runtime:
+        allow: [api.example.com]
+  - type: com.docker.sandbox/volume@1
+    config:
+      tmpfs: true
+"#;
+
+    fn write_good_draft(root: &Path) -> FitDraft {
+        let target = FitTarget::Runbook("Disk Check".into());
+        write_draft(
+            root,
+            &target,
+            KIT_YAML,
+            "network = \"proxy\"\nmixins = [\"fit-rb-disk-check\", \"other\"]\n",
+        )
+        .expect("write draft")
+    }
+
+    fn valid_json() -> VmRun {
+        test_support::run(
+            Some(0),
+            include_str!("../../../tests/fixtures/sbx/v0.56.0/kit-validate-valid.json"),
+            "",
+        )
+    }
+
+    fn input<'a>(root: &'a Path, draft: &'a FitDraft, kits_dir: &'a Path) -> TrialInput<'a> {
+        TrialInput {
+            draft,
+            trial_id: "t1",
+            script_name: "trial.sh",
+            host_path: "/h/trial.sh",
+            kits_dir,
+            home: root,
+        }
+    }
+
+    fn write_kits(root: &Path) -> PathBuf {
+        let kits_dir = root.join("kits");
+        std::fs::create_dir_all(kits_dir.join("other")).expect("other kit dir");
+        std::fs::write(kits_dir.join("other").join("kit.yaml"), "kind: mixin\n")
+            .expect("other kit.yaml");
+        kits_dir
+    }
+
+    fn verbs(calls: &Mutex<Vec<Vec<String>>>) -> Vec<String> {
+        calls
+            .lock()
+            .expect("calls")
+            .iter()
+            .map(|argv| argv[0].clone())
+            .collect()
+    }
+
+    #[test]
+    fn stderr_names_missing_commands_and_paths() {
+        let stderr = "bash: line 1: jq: command not found\n\
+                      sh: 1: yq: not found\n\
+                      bash: line 2: jq: command not found\n\
+                      cat: /data/in.csv: No such file or directory\n";
+        assert_eq!(missing_commands(stderr), vec!["jq", "yq"]);
+        assert_eq!(
+            missing_paths(stderr),
+            vec!["cat: /data/in.csv: No such file or directory".to_string()]
+        );
+        let eleven = (1..=11)
+            .map(|i| format!("tool {i}: No such file or directory\n"))
+            .collect::<String>();
+        assert_eq!(missing_paths(&eleven).len(), 10);
+    }
+
+    #[tokio::test]
+    async fn a_trial_creates_stages_runs_reports_and_tears_down() {
+        let tmp = tempfile::tempdir().expect("temp root");
+        let draft = write_good_draft(tmp.path());
+        let kits_dir = write_kits(tmp.path());
+        let (run, calls, canned) = fake();
+        canned.lock().expect("canned").push(valid_json());
+        test_support::push_ready(&canned);
+        canned.lock().expect("canned").push(test_support::run(
+            Some(0),
+            "",
+            "Note: no binding authorizes svc — write one before apply",
+        ));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+        canned.lock().expect("canned").push(test_support::run(
+            Some(1),
+            "out\n",
+            "bash: line 1: jq: command not found\n",
+        ));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run("hook done\n"));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(
+                r#"{"allowed": [], "blocked": [{"sandbox_id": "de-fit-t1", "host": "api.example.com:443", "count": 2}]}"#,
+            ));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+
+        let report = run_trial(
+            &run,
+            &test_support::enabled_sbx(),
+            &input(tmp.path(), &draft, &kits_dir),
+        )
+        .await;
+
+        assert_eq!(
+            verbs(&calls),
+            vec![
+                "kit", "version", "daemon", "ls", "create", "cp", "exec", "exec", "policy", "rm"
+            ]
+        );
+        let exec = {
+            let calls = calls.lock().expect("calls");
+            calls
+                .iter()
+                .find(|argv| argv[0] == "exec")
+                .expect("one exec recorded")
+                .clone()
+        };
+        assert!(
+            exec.windows(2).any(|w| w == ["bash", "-c"])
+                && exec.iter().any(|a| a == "/de/scripts/trial.sh"),
+            "the exec runs the staged script: {exec:?}"
+        );
+        assert_eq!(report.sandbox.as_deref(), Some("de-fit-t1"));
+        assert_eq!(report.exit_code, Some(1));
+        assert_eq!(report.missing_commands, vec!["jq"]);
+        assert!(
+            report
+                .blocked
+                .iter()
+                .any(|e| e.host == "api.example.com:443" && e.count_since == 2)
+        );
+        assert!(
+            report
+                .create_notes
+                .iter()
+                .any(|n| n.starts_with("Note: no binding")),
+        );
+        assert_eq!(report.startup_log.as_deref(), Some("hook done\n"));
+        assert_eq!(report.teardown, Some(Teardown::Removed));
+        assert!(report.render().contains("result: exit 1"));
+    }
+
+    #[tokio::test]
+    async fn the_draft_kit_resolves_to_its_draft_dir() {
+        let tmp = tempfile::tempdir().expect("temp root");
+        let draft = write_good_draft(tmp.path());
+        let kits_dir = write_kits(tmp.path());
+        let (run, calls, canned) = fake();
+        canned.lock().expect("canned").push(valid_json());
+        test_support::push_ready(&canned);
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+        let report = run_trial(
+            &run,
+            &test_support::enabled_sbx(),
+            &input(tmp.path(), &draft, &kits_dir),
+        )
+        .await;
+        assert!(report.refused.is_none(), "{:?}", report.refused);
+        let created = {
+            let calls = calls.lock().expect("calls");
+            calls
+                .iter()
+                .find(|argv| argv[0] == "create")
+                .expect("one create recorded")
+                .clone()
+        };
+        let kit_dir = draft.kit_dir().to_string_lossy().to_string();
+        assert!(
+            created.iter().any(|a| a == &kit_dir),
+            "the create argv carries the draft kit dir {kit_dir}: {created:?}"
+        );
+        let other = std::fs::canonicalize(kits_dir.join("other"))
+            .expect("other dir")
+            .to_string_lossy()
+            .to_string();
+        assert!(
+            created.iter().any(|a| a == &other),
+            "the create argv resolves the `other` mixin to its directory: {created:?}"
+        );
+        assert!(
+            !created.iter().any(|a| a == &draft.name),
+            "the bare draft name never reaches the create argv"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_invalid_draft_is_never_created() {
+        let tmp = tempfile::tempdir().expect("temp root");
+        let draft = write_draft(
+            tmp.path(),
+            &FitTarget::Runbook("Disk Check".into()),
+            KIT_YAML,
+            "network = \"proxy\"\nmixins = [\"other\"]\n",
+        )
+        .expect("write draft");
+        let kits_dir = write_kits(tmp.path());
+        let (run, calls, _canned) = fake();
+        let report = run_trial(
+            &run,
+            &test_support::enabled_sbx(),
+            &input(tmp.path(), &draft, &kits_dir),
+        )
+        .await;
+        assert_eq!(
+            report.refused.as_deref(),
+            Some("the draft did not validate")
+        );
+        assert_eq!(report.sandbox, None);
+        assert_eq!(report.teardown, None);
+        assert!(!verbs(&calls).iter().any(|v| v == "create"));
+    }
+
+    #[tokio::test]
+    async fn an_unavailable_sbx_refuses_before_create() {
+        let tmp = tempfile::tempdir().expect("temp root");
+        let draft = write_good_draft(tmp.path());
+        let kits_dir = write_kits(tmp.path());
+        let (run, calls, canned) = fake();
+        canned.lock().expect("canned").push(valid_json());
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::run(None, "", "spawning sbx: not found"));
+        let report = run_trial(
+            &run,
+            &test_support::enabled_sbx(),
+            &input(tmp.path(), &draft, &kits_dir),
+        )
+        .await;
+        assert!(
+            report
+                .refused
+                .as_deref()
+                .is_some_and(|r| r.starts_with("sandbox unavailable:")),
+            "{report:?}"
+        );
+        assert!(!verbs(&calls).iter().any(|v| v == "create"));
+    }
+
+    #[tokio::test]
+    async fn a_failed_create_still_tears_down() {
+        let tmp = tempfile::tempdir().expect("temp root");
+        let draft = write_good_draft(tmp.path());
+        let kits_dir = write_kits(tmp.path());
+        let (run, calls, canned) = fake();
+        canned.lock().expect("canned").push(valid_json());
+        test_support::push_ready(&canned);
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::run(Some(1), "", "boom"));
+        let report = run_trial(
+            &run,
+            &test_support::enabled_sbx(),
+            &input(tmp.path(), &draft, &kits_dir),
+        )
+        .await;
+        assert!(
+            report
+                .refused
+                .as_deref()
+                .is_some_and(|r| r.contains("creating sandbox de-fit-t1")),
+            "{report:?}"
+        );
+        let calls = calls.lock().expect("calls");
+        assert_eq!(calls.last().expect("rm recorded")[0], "rm");
+        drop(calls);
+        assert_eq!(report.teardown, Some(Teardown::Removed));
+    }
+
+    #[tokio::test]
+    async fn a_failed_stage_still_tears_down() {
+        let tmp = tempfile::tempdir().expect("temp root");
+        let draft = write_good_draft(tmp.path());
+        let kits_dir = write_kits(tmp.path());
+        let (run, calls, canned) = fake();
+        canned.lock().expect("canned").push(valid_json());
+        test_support::push_ready(&canned);
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::run(Some(1), "", "no space"));
+        let report = run_trial(
+            &run,
+            &test_support::enabled_sbx(),
+            &input(tmp.path(), &draft, &kits_dir),
+        )
+        .await;
+        assert!(
+            report
+                .refused
+                .as_deref()
+                .is_some_and(|r| r.contains("sandbox staging failed")),
+            "{report:?}"
+        );
+        let calls = calls.lock().expect("calls");
+        assert!(
+            !calls
+                .iter()
+                .any(|argv| argv.windows(2).any(|w| w == ["bash", "-c"])),
+            "no script exec after a failed stage"
+        );
+        assert_eq!(calls.last().expect("rm recorded")[0], "rm");
+        drop(calls);
+        assert_eq!(report.teardown, Some(Teardown::Removed));
+    }
+
+    #[tokio::test]
+    async fn a_cloud_draft_is_trialled_locally_with_a_note() {
+        let tmp = tempfile::tempdir().expect("temp root");
+        let target = FitTarget::Runbook("Disk Check".into());
+        let draft = write_draft(
+            tmp.path(),
+            &target,
+            KIT_YAML,
+            "network = \"proxy\"\nmixins = [\"fit-rb-disk-check\"]\n\n[cloud]\nttl = \"30m\"\n",
+        )
+        .expect("write draft");
+        let kits_dir = write_kits(tmp.path());
+        let (run, calls, canned) = fake();
+        canned.lock().expect("canned").push(valid_json());
+        test_support::push_ready(&canned);
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+        let report = run_trial(
+            &run,
+            &test_support::enabled_sbx(),
+            &input(tmp.path(), &draft, &kits_dir),
+        )
+        .await;
+        assert!(
+            !calls
+                .lock()
+                .expect("calls")
+                .iter()
+                .flatten()
+                .any(|a| a == "--cloud"),
+            "a trial is always local"
+        );
+        assert!(report.notes.iter().any(|n| n.contains("trialled locally")));
+    }
+
+    #[tokio::test]
+    async fn a_timed_out_run_is_reported() {
+        let tmp = tempfile::tempdir().expect("temp root");
+        let draft = write_good_draft(tmp.path());
+        let kits_dir = write_kits(tmp.path());
+        let (run, _calls, canned) = fake();
+        canned.lock().expect("canned").push(valid_json());
+        test_support::push_ready(&canned);
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+        canned.lock().expect("canned").push(test_support::run(
+            None,
+            "",
+            "sbx did not answer within 300 s",
+        ));
+        let report = run_trial(
+            &run,
+            &test_support::enabled_sbx(),
+            &input(tmp.path(), &draft, &kits_dir),
+        )
+        .await;
+        assert!(report.timed_out, "{report:?}");
+        assert!(report.render().contains("result: timed out after 300 s"));
+    }
+
+    #[tokio::test]
+    async fn render_names_the_result_blocked_hosts_and_missing_tools() {
+        let tmp = tempfile::tempdir().expect("temp root");
+        let draft = write_good_draft(tmp.path());
+        let kits_dir = write_kits(tmp.path());
+        let (run, _calls, canned) = fake();
+        canned.lock().expect("canned").push(valid_json());
+        test_support::push_ready(&canned);
+        canned.lock().expect("canned").push(test_support::run(
+            Some(0),
+            "",
+            "Note: no binding authorizes svc — write one before apply",
+        ));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+        canned.lock().expect("canned").push(test_support::run(
+            Some(1),
+            "out\n",
+            "bash: line 1: jq: command not found\n",
+        ));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(
+                r#"{"allowed": [], "blocked": [{"sandbox_id": "de-fit-t1", "host": "api.example.com:443", "count": 2}]}"#,
+            ));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+        let report = run_trial(
+            &run,
+            &test_support::enabled_sbx(),
+            &input(tmp.path(), &draft, &kits_dir),
+        )
+        .await;
+        let text = report.render();
+        assert!(
+            text.contains(&format!("Trial of {}", draft.target)),
+            "{text}"
+        );
+        assert!(text.contains(" in de-fit-t1"), "{text}");
+        assert!(text.contains("result: exit 1"), "{text}");
+        assert!(
+            text.contains("blocked hosts: api.example.com:443 (2)"),
+            "{text}"
+        );
+        assert!(text.contains("missing commands: jq"), "{text}");
+        assert!(text.contains("note: Note: no binding"), "{text}");
+        assert!(text.contains("teardown: removed"), "{text}");
+        assert!(!report.succeeded(), "an exit-1 trial did not succeed");
+    }
+
+    #[tokio::test]
+    async fn a_job_target_renders_its_job_form() {
+        let tmp = tempfile::tempdir().expect("temp root");
+        let target = FitTarget::Job("3f2a9c1e-0b7d-4e8a-9f00-1234567890ab".into());
+        let draft = write_draft(
+            tmp.path(),
+            &target,
+            KIT_YAML,
+            &format!(
+                "network = \"proxy\"\nmixins = [\"{}\"]\n",
+                target.draft_name()
+            ),
+        )
+        .expect("write draft");
+        let kits_dir = write_kits(tmp.path());
+        let (run, _calls, canned) = fake();
+        canned.lock().expect("canned").push(valid_json());
+        test_support::push_ready(&canned);
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+        canned
+            .lock()
+            .expect("canned")
+            .push(test_support::ok_run(""));
+        let report = run_trial(
+            &run,
+            &test_support::enabled_sbx(),
+            &input(tmp.path(), &draft, &kits_dir),
+        )
+        .await;
+        let text = report.render();
+        assert!(
+            text.contains("Trial of job:3f2a9c1e-0b7d-4e8a-9f00-1234567890ab"),
+            "{text}"
+        );
+        assert!(report.succeeded(), "an exit-0 trial with no refusal did");
+    }
+}
