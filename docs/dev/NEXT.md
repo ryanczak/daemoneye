@@ -18,9 +18,10 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none drafted. Next: M49 phases 10b (a runbook's `profile:
-host`), 10c (the startup sweep race) and 10d (doctor and fitted global
-secrets), then 10e fit-live-close (the PE's gates).
+**Active phase:** M49 phase 10b runbook-host-profile
+([`phase-10b-runbook-host-profile.md`](milestones/M49-sandbox-fitting/phase-10b-runbook-host-profile.md)),
+drafted 2026-12-14, todo. Then 10c (the startup sweep race), 10d (doctor
+and fitted global secrets) and 10e fit-live-close (the PE's gates).
 
 M49 history: Phase 10a fit-docs
 ([`phase-10a-fit-docs.md`](milestones/M49-sandbox-fitting/phase-10a-fit-docs.md)),
