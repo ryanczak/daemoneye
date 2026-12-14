@@ -19,6 +19,7 @@ mod dispatch_shells;
 mod dispatch_skills;
 mod dispatch_skills_write;
 mod file_ops;
+pub mod fit_apply_commit;
 pub mod fit_ghost;
 pub mod fit_trial_ghost;
 mod ghost_exec;

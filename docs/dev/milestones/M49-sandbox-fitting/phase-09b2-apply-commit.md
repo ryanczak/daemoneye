@@ -1,7 +1,7 @@
 # Phase 09b2 — apply-commit: write a fit's plan all-or-nothing
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-14
 **Depends on:** phase 09a (`ApplyPlan`)
 **Estimated diff:** about +450 lines: one new executor module (about 60% tests) and one `mod` line
@@ -167,3 +167,19 @@ You have up to 1200 turns, so use them efficiently.
 4. **Evidence** — criterion 6: paste the outputs into the Update Log, then set Status to `review` here and in the milestone README.
 
 ## Update Log
+
+### Update — 2026-12-14 19:30 (started)
+
+Work on phase 09b2 has begun. Status flipped to `in-progress` here and in the
+milestone README.
+
+Task breakdown:
+1. Break down — this entry.
+2. Implement — create `src/daemon/executor/fit_apply_commit.rs` with
+   `ApplyTarget`, `ApplyPaths`, `write_atomic`, `commit_apply` and its five
+   steps plus reverse undo on first failure; add the `pub mod` line and the
+   hygiene allowlist line (810 → 811); write the five named tests.
+3. Definition of done — fmt, build, clippy, test gates; acceptance criteria
+   1–5; mutation checks from criterion 3.
+4. Evidence — paste the `test result:` lines into this log (criterion 6).
+

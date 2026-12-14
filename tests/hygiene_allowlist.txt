@@ -41,8 +41,9 @@ test src/ai/tools/dispatch_tests.rs 2034
 # `pub mod sbx_trial;` (one more line); phase-07b2 `mod dispatch_fit;`;
 # M49 phase-08a `pub mod fit_ghost;` and the trial-ghost gate in
 # execute_tool_call (its body lives in fit_ghost::gate). M49 phase-08b1 adds
-# `pub mod fit_trial_ghost;` (one more line).
-file src/daemon/executor/mod.rs 810
+# `pub mod fit_trial_ghost;` (one more line). M49 phase-09b2 adds
+# `pub mod fit_apply_commit;` (one more line).
+file src/daemon/executor/mod.rs 811
 
 # M49 phase-07b2 — trial_sandbox: the new tool's arm in the one per-tool
 # match of each (route's dispatch, the wire arguments) took both past 150.
