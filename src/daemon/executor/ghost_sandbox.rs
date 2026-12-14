@@ -78,6 +78,10 @@ pub fn is_created(state: &SandboxState, name: &str) -> bool {
     state.created.lock().unwrap_or_log().contains(name)
 }
 
+/// `ensure_sandbox`'s refusal of a trial-sandbox kind.
+const FIT_REFUSAL: &str =
+    "sandbox unavailable: a trial sandbox (de-fit-*) is made only by the trial engine";
+
 /// Make sure the sandbox of `kind` for `id` exists, and return its name. The
 /// first call runs preflight and creates the sandbox; later calls in the same
 /// daemon return at once. `Err` is an operator-facing reason, ready to hand
@@ -90,6 +94,12 @@ pub async fn ensure_sandbox(
     id: &str,
     profile: Option<&str>,
 ) -> Result<String, String> {
+    // A trial sandbox is made only by the trial engine (`sbx_trial`), which
+    // tears it down itself; a `de-fit-*` name here would sit in `created`
+    // with nothing to clear it.
+    if kind == SandboxKind::Fit {
+        return Err(FIT_REFUSAL.to_string());
+    }
     let resolved = crate::daemon::executor::sbx_lifecycle::profile_for(cfg, profile);
     // The profile's location decides the name, and the name decides
     // `--cloud` on every later argv, so it is settled before any sbx call.
@@ -105,7 +115,7 @@ pub async fn ensure_sandbox(
                     profile.unwrap_or_default()
                 ));
             }
-            SandboxKind::Fit => SandboxKind::Fit,
+            SandboxKind::Fit => return Err(FIT_REFUSAL.to_string()),
         },
     };
     // The mount pre-check sits right after the cloud/chat kind block and
@@ -1395,6 +1405,31 @@ mod tests {
             ],
             "the three captured probes, then the create"
         );
+    }
+
+    #[tokio::test]
+    async fn ensure_sandbox_refuses_a_trial_sandbox_kind() {
+        let (_home, _dir) = crate::test_home();
+        let (runner, calls, _canned) = fake();
+        let cfg = enabled_sbx();
+
+        let err = ensure_sandbox(
+            test_sandboxes(),
+            &runner,
+            &cfg,
+            SandboxKind::Fit,
+            "t-fit-kind",
+            None,
+        )
+        .await
+        .expect_err("a trial sandbox is never made here");
+
+        assert!(err.starts_with("sandbox unavailable:"), "{err}");
+        assert!(calls.lock().unwrap().is_empty(), "no sbx call is made");
+        assert!(!is_created(
+            test_sandboxes(),
+            &sbx::sandbox_name(SandboxKind::Fit, "t-fit-kind")
+        ));
     }
 
     #[tokio::test]

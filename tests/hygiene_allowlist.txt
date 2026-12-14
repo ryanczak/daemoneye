@@ -24,8 +24,9 @@ test src/daemon/executor/knowledge/shell_observer_tests.rs 2233
 # builder, CloudPlan/CreateShape, the cloud secret listing and removal) grew
 # both files past their caps. The named tests of the phase alone account for
 # the test growth; the production growth is cloud_plan, CloudPlan/CreateShape, the
-# per-builder cloud_first prefix and the cloud create branch.
-file src/shell/sbx.rs 953
+# per-builder cloud_first prefix and the cloud create branch. M49 phase-07a
+# moved command_timeout to sbx_backend.rs (953 -> 947).
+file src/shell/sbx.rs 947
 # M49 phase-01 — the six v0.56.0 fixture-backed parser tests grew the file
 # past its cap; production is untouched. M49 phase-07a adds the two naming /
 # timeout tests for the Fit kind and the trial bound.

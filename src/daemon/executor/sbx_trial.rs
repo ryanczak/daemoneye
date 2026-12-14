@@ -214,8 +214,16 @@ pub async fn run_trial(
         report.refused = Some(sbx::describe_unavailable(&reason));
         return report;
     }
-    let mut profile: SandboxProfile = toml::from_str(&draft.profile_toml)
-        .unwrap_or_else(|e| unreachable!("the draft validated, so its profile parses: {e}"));
+    // A validated draft's profile parses (P1); a failure here is refused,
+    // never a panic.
+    let mut profile: SandboxProfile = match toml::from_str(&draft.profile_toml) {
+        Ok(profile) => profile,
+        Err(e) => {
+            let mut report = refused_only(validation);
+            report.refused = Some(format!("profile.toml: {e}"));
+            return report;
+        }
+    };
     let mut notes = Vec::new();
     if profile.cloud.is_some() {
         profile.cloud = None;
@@ -237,23 +245,44 @@ pub async fn run_trial(
     report.refused = None;
     report.sandbox = Some(name.clone());
     report.notes = notes;
-    run_after_create(run, cfg, input, &profile, &name, &workload, &mixins, report).await
+    let planned = Planned {
+        profile: &profile,
+        name: &name,
+        workload: &workload,
+        mixins: &mixins,
+    };
+    run_after_create(run, cfg, input, &planned, report).await
+}
+
+/// What `run_trial` resolved for the create: the trial profile, the sandbox
+/// name, and the workload and mixin references.
+struct Planned<'a> {
+    profile: &'a SandboxProfile,
+    name: &'a str,
+    workload: &'a str,
+    mixins: &'a [String],
 }
 
 /// Everything after the create decision: create, stage, run, read, and the
 /// teardown that runs on every path once a create was attempted.
-#[allow(clippy::too_many_arguments)]
 async fn run_after_create(
     run: &SbxRunner,
     cfg: &SandboxConfig,
     input: &TrialInput<'_>,
-    profile: &SandboxProfile,
-    name: &str,
-    workload: &str,
-    mixins: &[String],
+    planned: &Planned<'_>,
     mut report: TrialReport,
 ) -> TrialReport {
-    let created = match create_with(run, cfg, profile, name, workload, mixins).await {
+    let name = planned.name;
+    let created = match create_with(
+        run,
+        cfg,
+        planned.profile,
+        name,
+        planned.workload,
+        planned.mixins,
+    )
+    .await
+    {
         Ok(created) => created,
         Err(e) => {
             report.refused = Some(mask(&e.to_string()));
@@ -437,18 +466,20 @@ capabilities:
                 "kit", "version", "daemon", "ls", "create", "cp", "exec", "exec", "policy", "rm"
             ]
         );
-        let exec = {
-            let calls = calls.lock().expect("calls");
-            calls
-                .iter()
-                .find(|argv| argv[0] == "exec")
-                .expect("one exec recorded")
-                .clone()
-        };
-        assert!(
-            exec.windows(2).any(|w| w == ["bash", "-c"])
-                && exec.iter().any(|a| a == "/de/scripts/trial.sh"),
-            "the exec runs the staged script: {exec:?}"
+        let execs: Vec<Vec<String>> = calls
+            .lock()
+            .expect("calls")
+            .iter()
+            .filter(|argv| argv[0] == "exec")
+            .cloned()
+            .collect();
+        assert_eq!(
+            execs,
+            vec![
+                vec!["exec", "de-fit-t1", "bash", "-c", "/de/scripts/trial.sh"],
+                vec!["exec", "de-fit-t1", "cat", "/var/log/sbx-kit-startup.log"],
+            ],
+            "the first exec runs the staged script, the second reads the startup log"
         );
         assert_eq!(report.sandbox.as_deref(), Some("de-fit-t1"));
         assert_eq!(report.exit_code, Some(1));
