@@ -552,6 +552,10 @@ async fn handle_stream_frame(
                 .await?;
             Ok(false)
         }
+        Response::TrialPrompt { .. } => {
+            super::prompts_trial::handle_trial_prompt(msg, tx, renderer, stdin, sb, status).await?;
+            Ok(false)
+        }
         Response::RunbookWritePrompt { .. }
         | Response::RunbookDeletePrompt { .. }
         | Response::EditFilePrompt { .. } => {

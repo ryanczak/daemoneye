@@ -7,6 +7,7 @@ pub mod diagnostic;
 pub mod edit;
 pub mod explain;
 pub mod fit_drafts;
+pub mod fit_grants;
 pub mod glyphs;
 mod handle;
 mod key_changes;

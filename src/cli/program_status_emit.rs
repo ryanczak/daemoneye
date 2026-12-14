@@ -99,6 +99,7 @@ pub fn frame_state(frame: &crate::ipc::Response) -> Option<crate::shell::program
         | R::GhostSpawnPrompt { .. }
         | R::McpCallPrompt { .. }
         | R::RestartPrompt { .. }
+        | R::TrialPrompt { .. }
         | R::RunbookWritePrompt { .. }
         | R::RunbookDeletePrompt { .. }
         | R::CredentialPrompt { .. } => Some(State::Blocked),
@@ -123,6 +124,7 @@ pub fn frame_kind(frame: &crate::ipc::Response) -> Option<crate::shell::program_
         | R::GhostSpawnPrompt { .. }
         | R::McpCallPrompt { .. }
         | R::RestartPrompt { .. }
+        | R::TrialPrompt { .. }
         | R::RunbookWritePrompt { .. }
         | R::RunbookDeletePrompt { .. } => Some(Kind::Permission),
         _ => None,

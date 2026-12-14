@@ -141,7 +141,7 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 | 05 | runbook-profile — the `profile:` frontmatter key, its precedence over the agent's `sandbox`, the workspace check | done |
 | 06 | fit-drafts ([phase-06-fit-drafts.md](phase-06-fit-drafts.md)) — the per-target draft store (kit dir + profile fragment) outside the config; validate | done |
 | 07a | trial-engine ([phase-07a-trial-engine.md](phase-07a-trial-engine.md)) — a throwaway `de-fit-*` sandbox from a draft; stage, run, report, teardown | done |
-| 07b1 | trial-prompt ([phase-07b1-trial-prompt.md](phase-07b1-trial-prompt.md)) — the draft's grants in plain words (`draft_grants`), the `TrialPrompt` wire pair and its yes/no panel | todo |
+| 07b1 | trial-prompt ([phase-07b1-trial-prompt.md](phase-07b1-trial-prompt.md)) — the draft's grants in plain words (`draft_grants`), the `TrialPrompt` wire pair and its yes/no panel | in-progress |
 | 07b2 | trial-tool — `trial_sandbox` (asked once per target; ghosts refused; a per-target cap) and its report | todo |
 | 08 | runbook-trial — the trial ghost under a draft, with its refused tools recorded as needs | todo |
 | 09 | apply-fit — `apply_sandbox_fit`: the kit, the profile and the binding behind one plain-language always-asked panel | todo |

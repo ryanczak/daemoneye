@@ -117,6 +117,10 @@ fn auto_deny_raw_prompt(msg: &Response) -> Option<Request> {
             id: id.clone(),
             approved: false,
         }),
+        Response::TrialPrompt { id, .. } => Some(Request::TrialResponse {
+            id: id.clone(),
+            approved: false,
+        }),
         _ => None,
     }
 }
@@ -191,6 +195,19 @@ mod tests {
         assert!(
             matches!(reply, Some(Request::RestartResponse { ref id, approved: false }) if id == "c9"),
             "raw mode denies a restart prompt: {reply:?}"
+        );
+    }
+
+    #[test]
+    fn raw_mode_denies_a_trial_prompt() {
+        let reply = auto_deny_raw_prompt(&Response::TrialPrompt {
+            id: "t9".to_string(),
+            target: "job:a1".to_string(),
+            grants: vec!["host: api.example.com:443".to_string()],
+        });
+        assert!(
+            matches!(reply, Some(Request::TrialResponse { ref id, approved: false }) if id == "t9"),
+            "raw mode denies a trial prompt: {reply:?}"
         );
     }
 

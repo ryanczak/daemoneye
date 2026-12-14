@@ -196,6 +196,12 @@ pub enum Request {
         id: String,
         approved: bool,
     },
+    /// Approve or deny the first trial of a fit target in this session
+    /// (M49 07b1). There is no session approval.
+    TrialResponse {
+        id: String,
+        approved: bool,
+    },
     /// Approve or deny a runbook write proposed by the AI.
     RunbookWriteResponse {
         id: String,
@@ -585,6 +591,16 @@ pub enum Response {
         restart_required: Vec<String>,
         cancel_runs: Vec<String>,
     },
+    /// The AI asks to run the first trial of a fit target in this session
+    /// (M49 07b); the client MUST ask yes or no — never a session approval
+    /// — then return `Request::TrialResponse`. `grants` is what the draft
+    /// would let the target reach, read or write, one plain-language line
+    /// each.
+    TrialPrompt {
+        id: String,
+        target: String,
+        grants: Vec<String>,
+    },
     /// The AI wants to call an MCP server's tool (M44); the client MUST
     /// prompt the user, then return `Request::McpCallResponse`. `arguments` is
     /// pretty JSON, masked and cut; the hints are the server's own and
@@ -817,5 +833,50 @@ mod counters_wire_tests {
         );
         let back: Response = serde_json::from_str(&wire).expect("the frame round-trips");
         assert_eq!(back, frame);
+    }
+}
+
+#[cfg(test)]
+mod trial_wire_tests {
+    use super::{Request, Response};
+
+    /// A `TrialPrompt` serialises and deserialises with its target and
+    /// grants intact (M49 07b1).
+    #[test]
+    fn trial_prompt_and_response_round_trip() {
+        let frame = Response::TrialPrompt {
+            id: "t1".to_string(),
+            target: "job:a1".to_string(),
+            grants: vec![
+                "host: api.example.com:443".to_string(),
+                "mount: /srv/data at /data, read-only".to_string(),
+            ],
+        };
+        assert_eq!(frame.kind(), "TrialPrompt");
+        let wire = serde_json::to_string(&frame).expect("the frame serializes");
+        let back: Response = serde_json::from_str(&wire).expect("the frame round-trips");
+        let Response::TrialPrompt { id, target, grants } = back else {
+            panic!("expected TrialPrompt, got {back:?}");
+        };
+        assert_eq!(id, "t1");
+        assert_eq!(target, "job:a1");
+        assert_eq!(
+            grants,
+            vec![
+                "host: api.example.com:443".to_string(),
+                "mount: /srv/data at /data, read-only".to_string()
+            ]
+        );
+
+        let reply = Request::TrialResponse {
+            id: "c1".to_string(),
+            approved: true,
+        };
+        let wire = serde_json::to_string(&reply).expect("the request serializes");
+        let back: Request = serde_json::from_str(&wire).expect("the request round-trips");
+        assert!(
+            matches!(back, Request::TrialResponse { ref id, approved: true } if id == "c1"),
+            "{back:?}"
+        );
     }
 }

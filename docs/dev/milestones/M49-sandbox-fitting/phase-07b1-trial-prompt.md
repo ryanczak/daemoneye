@@ -1,7 +1,7 @@
 # Phase 07b1 — trial-prompt: the draft's grants in plain words, and the trial panel
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-14
 **Depends on:** phase 07a (the trial engine)
 **Estimated diff:** about +400 lines: two new files, plus small edits to the wire types and the chat client (about half tests)
@@ -249,3 +249,85 @@ You have up to 1200 turns, so use them efficiently.
 ## Update Log
 
 <!-- entries appended below this line -->
+
+### Update — 2026-12-14 10:41 (started)
+
+Work begun. Task breakdown:
+
+1. `src/config/fit_grants.rs` with `draft_grants` and its three tests; `pub mod fit_grants;` in `src/config/mod.rs`. Run `cargo test --lib fit_grants`.
+2. Wire pair: `Response::TrialPrompt` / `Request::TrialResponse` in `src/ipc.rs` beside the Restart siblings, name string in `src/ipc_types.rs`, both lists in `src/cli/program_status_emit.rs`, plus `trial_wire_tests`. Run `cargo build`.
+3. Panel: `src/cli/commands/stream_prompts_trial.rs` (new), declared in `stream.rs`, dispatched in `stream_ask.rs`, its two tests. Run `cargo test --lib trial_`.
+4. Raw-mode denial in `src/cli/commands/ask.rs` with `raw_mode_denies_a_trial_prompt`.
+5. Mutation checks (criterion 4), then the four gates and preservation checks (criteria 1, 2, 3, 5), pasting evidence per criterion 6.
+
+### Update — 2026-12-14 10:55 (progress)
+
+Edit steps 1–4 done.
+
+**Step 1 — `cargo test --lib fit_grants`:**
+```
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 4423 filtered out; finished in 0.00s
+```
+
+**Step 2 — `cargo build`:** clean, zero warnings. The verifier caught one missing site after the first two edits (`src/ipc_types.rs` name string), fixed together with the two `program_status_emit.rs` lists.
+
+**Step 3 — `cargo test --lib trial_`:**
+```
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 4423 filtered out; finished in 0.04s
+```
+(the extra three are pre-existing `trial`-named tests in `sbx`, `ghost_sandbox`, `sbx_trial`)
+
+### Update — 2026-12-14 11:10 (mutation checks)
+
+**`trial_approved` accepts `a` → `cargo test --lib the_trial_panel_offers_no_session_approval`:**
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4429 filtered out; finished in 0.00s
+```
+
+**`runtime`/`install` phases swapped → `cargo test --lib draft_grants_names_every_grant_in_order`:**
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4429 filtered out; finished in 0.00s
+```
+
+**Mixin filter dropped → `cargo test --lib draft_grants_names_every_grant_in_order`:**
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4429 filtered out; finished in 0.00s
+```
+
+All three files restored by re-edit (the `patch` tool, not a backup copy); the full suite is green again (criterion 1 below).
+
+### Update — 2026-12-14 11:20 (end-to-end verification)
+
+**Criterion 1** — the test-existence loop prints nothing but its done marker, and `cargo test` passes:
+```
+criterion1-grep-done
+test result: ok. 4420 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 166.78s
+```
+(plus the integration suites: `2 passed`, `6 passed`, `16 passed`, `14 passed`, `16 passed`, `45 passed`, `20 passed`, `13 passed`, `8 passed`, `29 passed`, `1 passed`, `8 passed` — all `0 failed`)
+
+**Criterion 2** — `grep -c 'TrialPrompt'`:
+```
+src/ipc_types.rs:1
+src/cli/program_status_emit.rs:2
+src/cli/commands/ask.rs:2
+src/cli/commands/stream_ask.rs:1
+```
+
+**Criterion 3** — `grep -c '^pub mod fit_grants;' src/config/mod.rs`:
+```
+1
+```
+
+**Criterion 5** — preservation:
+```
+git diff --stat 09453b78 -- src/daemon/ src/config/fit_drafts.rs src/daemon/executor/sbx_trial.rs Cargo.toml Cargo.lock assets/
+(no output)
+37:pub const PROTOCOL_VERSION: u32 = 1;   (working tree)
+pub const PROTOCOL_VERSION: u32 = 1;     (git show 09453b78:src/ipc.rs)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.36s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.23s
+```
+
+**Gates** — `cargo fmt --all` clean; `cargo build` clean (zero warnings); `cargo clippy --all-targets --all-features -- -D warnings` clean; the line-cap tests in the hygiene suite pass with no allowlist change (`production_files_fit_the_cap ... ok`, `test_files_fit_the_cap ... ok`).
+
