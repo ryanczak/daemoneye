@@ -1,7 +1,7 @@
 # Phase 06 — fit-drafts: the per-target draft store (kit dir + profile fragment) outside the config, and its validation
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** in-progress (bounced on bug-06-1, bug-06-2)
 **Drafted:** 2026-12-14
 **Depends on:** phase 04 (profile mounts), phase 05 (runbook `profile:`)
 **Estimated diff:** about +700 lines, two new files (about half tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-14 — drafted (todo).
+- 2026-12-14 — review → in-progress: bounced on bug-06-1 (major; `check_draft` order and X1 count) and bug-06-2 (major; the drafts root is not `0700`, and a trailing-whitespace runbook name writes a draft it cannot read).
 
 ## Goal
 
@@ -215,6 +216,16 @@ Today criterion 1 prints twelve `missing:` lines, and criterion 2 prints `0` and
    - the line from edit step 1;
    - the lines from criterion 3;
    - the green lines for criteria 1, 2 and 4.
+
+6. **bug-06-1 and bug-06-2 (added at review).** Today this loop prints three `missing:` lines:
+   `for t in check_draft_orders_problems_and_reports_x1_once write_draft_makes_a_new_root_owner_only a_runbook_name_with_trailing_whitespace_round_trips; do grep -rqE "fn $t\\b" src/ || echo "missing: $t"; done`
+   - It prints nothing, and the three tests pass, asserting what each bug's Definition of done says:
+     - `check_draft_orders_problems_and_reports_x1_once` (bug-06-1): a kit with two network-policy capabilities under `network = "none"` gives exactly one X1; a kit `[network-policy@2, host-mount@1]` under `network = "none"` gives `[K3, X1]`; a draft with no `mixins` and an unparseable kit gives `[P2, K1]`. Each list is checked in full: length, order, severity and message prefix.
+     - `write_draft_makes_a_new_root_owner_only` (bug-06-2): `write_draft` into a root that does not exist yet (`tmp.path().join("drafts")`) leaves `root` and `root/N` at mode `0700`.
+     - `a_runbook_name_with_trailing_whitespace_round_trips` (bug-06-2): `runbook:x ` (trailing space) is written, `read_draft` gives it back, and `list_drafts` lists it.
+   - Each new test fails against the tree before the fix. Paste one red `test result:` line per test, run before the fix.
+   - Criteria 1–4 still hold, and the message texts of Required behaviour 4 do not change.
+   - Re-capture the evidence mechanically, in a new Update Log entry: each `test result:` line exactly as the command prints it, one per suite, with no `...` elisions and no added lines such as `loop done`. The current entry elides the mutation lines and hand-assembles criterion 4's three lines.
 
 ## Test plan
 
@@ -449,3 +460,14 @@ kill: (-812557): No such process
 **Commit:** 05dd927a1455eea3b5506e56f95e1ace4543df1f
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-14 (bounced: bug-06-1, bug-06-2)
+
+- **Gates (reviewer re-run):** `cargo fmt --all -- --check` exit 0; `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings` finish clean; `cargo test` exit 0, 16 suites, every one `0 failed` (lib `test result: ok. 4396 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 165.90s`).
+- **Criteria 1, 2 and 4** hold: the loop prints nothing; `1` and `1`; the diff-stat prints nothing; hygiene/layering/doc_truth print `ok. 14 passed`, `ok. 16 passed`, `ok. 13 passed` (doc_truth, hygiene, layering, in run order).
+- **Criterion 3, re-run by the reviewer** (each restored with `git checkout`, tree clean after): the K3 host-mount arm deleted gives `test result: FAILED. 0 passed; 1 failed; …` (`K3 host-mount: expected exactly one problem, got []`); the Error short-circuit disabled gives `FAILED. 0 passed; 1 failed` (`assertion failed: report.sbx.is_none()`); the different-target refusal deleted gives `FAILED. 0 passed; 1 failed`.
+- **Allowlist:** `file src/daemon/executor/mod.rs 801` is the exact count (hygiene passes; the gate fails on a lower count with "remove it" and on a higher one as growth). Accepted with its stated reason.
+- **Findings:** bug-06-1, major: `check_draft` puts K1 before P2–P5 and pushes X1 once per network-policy capability, inside the K3 loop. bug-06-2, major: `write_draft` leaves a new root at the umask's mode (`775` observed), and a runbook name with trailing whitespace writes a draft that `read_draft` refuses and `list_drafts` skips. Criterion 6 is added above. The evidence entry also elides its mutation lines and hand-assembles criterion 4, so criterion 6 asks for a mechanical re-capture.
+- **Checked and correct:** the message texts of P1–P5, K1–K3 and X1; `validate_draft` makes no sbx call on an Error and one otherwise; `draft_name` always passes `kit_name_is_valid` (every non-ASCII char maps to `-` before the cut, so the 56-byte truncate is on an ASCII boundary; probed with `Ü…`, `İ`, `日本語`, `ß` names: 63 chars, valid); the three dirs are refused as symlinks or non-dirs on write and read, and `remove_draft` leaves a symlinked `root/N`; writes are temp plus rename; `check_draft_names_each_problem` asserts exactly one problem per case.
+- **Leak and shim checks:** the real-`HOME` leak check prints nothing after every run and mutation, and `~/.daemoneye/var/fit-drafts` does not exist. Under the logging `sbx` shim the lib suite prints `test result: ok. 4396 passed; 0 failed; 10 ignored; …`; the shim log has 0 lines before and 0 after, and `pgrep -fc '^/usr/bin/sbx daemon start'` prints `0`.
+- **Live probe (sbx v0.56.0, daemon started for it and stopped after; no sandbox created):** a good draft written by `write_draft` into a scratch root gives `"valid": true` from `sbx kit validate <kit_dir> --json`, once the volume carries `path: /scratch`. The spec's good-draft kit (a tmpfs `volume@1` with no `path`) is refused by sbx: `volume path "" must be absolute`. The tests use the fake runner, so this changes no test, but phase 07a's fixtures need a `path`. A K-clean draft with an unknown `bogusField` in a `network-policy@2` config gives `"valid": false` (`unknown field "bogusField"`).
