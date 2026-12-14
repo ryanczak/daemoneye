@@ -1,7 +1,7 @@
 # Phase 09a — apply-plan: plan a fit's kit, profile, target binding and credential binding
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** in-progress (bounced on [bug-09a-1](bugs/bug-09a-1.md) and [bug-09a-2](bugs/bug-09a-2.md))
 **Drafted:** 2026-12-14
 **Depends on:** phase 06 (fit drafts), phase 07b1 (`draft_grants`), phase 05 (the runbook `profile:` key)
 **Estimated diff:** about +550 lines: one new pure config module (about half tests) and one `mod` line
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-14 — drafted (todo).
+- 2026-12-14 — review → in-progress: bounced on [bug-09a-1](bugs/bug-09a-1.md) (major: `render_bindings` quotes an existing entry with a bare `format!`, so a `"` or `\` in it is corrupted or unparseable) and [bug-09a-2](bugs/bug-09a-2.md) (minor: an `.expect()` in `merge_bindings`).
 
 ## Goal
 
@@ -168,7 +169,16 @@ Today criterion 1 prints ten `missing:` lines and criterion 2 prints `0`.
    - Skip the `Unset` in `profile_edits`. `profile_edits_unset_a_profile_already_there` fails.
 4. **Preservation.** `git diff --stat 7fe1c724 -- src/ ':!src/config/fit_apply.rs' ':!src/config/mod.rs'` prints nothing. `cargo test --test hygiene --test layering --test doc_truth` passes.
 5. **No silencer.** `git diff 7fe1c724 -- src/ | grep -c '^+.*#\[allow'` prints `0`.
-6. **Evidence.** Paste into the Update Log each `test result:` line exactly as the command prints it: the lines from criterion 3, and the green lines for criteria 1 and 4. Use no `...` elisions and add no lines of your own.
+6. **Evidence.** Paste into the Update Log each `test result:` line exactly as the command prints it: the lines from criteria 3 and 7, and the green lines for criteria 1, 4 and 7. Use no `...` elisions and add no lines of your own.
+7. **Bounce 1 ([bug-09a-1](bugs/bug-09a-1.md)): an existing entry survives the rewrite.**
+   - This loop prints nothing. Today it prints one `missing:` line:
+     `for t in merge_bindings_keeps_an_existing_entry_that_needs_escaping; do grep -rqE "fn $t\\b" src/ || echo "missing: $t"; done`
+   - That test merges a grant into an existing file whose service and domain hold a `"` and a `\` (written single-quoted in the YAML). It asserts that the rendered text parses back through `CredentialsFile`, and that the existing entry's service and domains are unchanged.
+   - Mutation, run once: render the scalars with the bare `format!("\"{…}\"")` again. The new test fails. Paste its `test result:` line, then restore with `git checkout -- src/config/fit_apply.rs`.
+   - `merge_bindings_quotes_a_wildcard_domain` still passes.
+8. **Bounce 1 ([bug-09a-2](bugs/bug-09a-2.md)): no `.expect()` in production.** This prints `0`. Today it prints `1`:
+   `sed -n '1,/^#\[cfg(test)\]/p' src/config/fit_apply.rs | grep -cE '\.(unwrap|expect)\(|panic!\('`
+   Criteria 1–5 still hold.
 
 ## Scope
 
@@ -417,3 +427,25 @@ kill: (-1561501): No such process
 **Commit:** 78e28254a6908365b2a117061e81b826ce5910dc
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-14 (bounced)
+
+- **Verdict:** bounced. See [bug-09a-1](bugs/bug-09a-1.md) (major) and [bug-09a-2](bugs/bug-09a-2.md) (minor).
+  - bug-09a-1: `render_bindings` (`fit_apply.rs:193`, `:197`) quotes with a bare `format!`. The grants are held to the name rules, but the entries re-rendered from the user's existing `credentials.yaml` are not. A probe (reverted) measured that an existing `'svc\b'` / `'a\b.com'` comes back as a backspace, and an existing `'sv"c'` renders as `"sv"c":`, which does not parse.
+  - bug-09a-2: `existing.expect("checked above")` at `fit_apply.rs:150` is an `.expect()` in a production path.
+  - Criteria 7 and 8 are new, and both fail today.
+- **Checked green by the reviewer:**
+  - the gates: fmt, clippy `-D warnings`, full `cargo test` (lib 4452 passed, every `test result` line `ok.`);
+  - criteria 1, 2, 4 and 5, run from `bash -c`;
+  - all three criterion-3 mutations (each `test result: FAILED. 0 passed; 1 failed`, restored with `git checkout`);
+  - the hygiene, layering and doc_truth suites, with `tests/hygiene_allowlist.txt` unchanged;
+  - no `crate::runbook`, `scheduler`, `daemon` or `shell` reference;
+  - no real-HOME leak, and `~/.config/sbx` was not created;
+  - the sbx shim log: 0 lines for `cargo test --lib`;
+  - no `sbx daemon start` process.
+- **Other notes (not bugs):**
+  - Criterion 6's evidence is pasted verbatim. The full-suite lib line is quoted in prose, but it matches the reviewer's run.
+  - `config_diff` joins the per-edit diffs, because `render_diff` in `edit.rs` is private. The spec allows this. It is logged in the field's doc comment, though not in the Update Log as the spec asked.
+  - `has_profile_table` uses `as_table()`, so a profile written as an inline table (`profile = { fit-job-a1 = { … } }`) is not seen and gets no `Unset`. This is rare, because the config edit core writes standard tables.
+  - `set_runbook_profile` treats a frontmatter closing at EOF with no newline, and a CRLF file, as having no frontmatter, and prepends a new one. This matches `runbook.rs::parse_frontmatter`, which reads only `---\n … \n---\n`, so the profile is still read. It is not the spec's stated shape.
+  - A `profile:` line in the body is left alone (probed).
