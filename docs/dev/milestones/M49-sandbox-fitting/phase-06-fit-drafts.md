@@ -1,7 +1,7 @@
 # Phase 06 — fit-drafts: the per-target draft store (kit dir + profile fragment) outside the config, and its validation
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress (bounced on bug-06-1, bug-06-2)
+**Status:** done
 **Drafted:** 2026-12-14
 **Depends on:** phase 04 (profile mounts), phase 05 (runbook `profile:`)
 **Estimated diff:** about +700 lines, two new files (about half tests)
@@ -11,6 +11,7 @@
 
 - 2026-12-14 — drafted (todo).
 - 2026-12-14 — review → in-progress: bounced on bug-06-1 (major; `check_draft` order and X1 count) and bug-06-2 (major; the drafts root is not `0700`, and a trailing-whitespace runbook name writes a draft it cannot read).
+- 2026-12-14 — in-progress → done: architect takeover of bug-06-1 and bug-06-2 (c7667973).
 
 ## Goal
 
@@ -471,3 +472,77 @@ kill: (-812557): No such process
 - **Checked and correct:** the message texts of P1–P5, K1–K3 and X1; `validate_draft` makes no sbx call on an Error and one otherwise; `draft_name` always passes `kit_name_is_valid` (every non-ASCII char maps to `-` before the cut, so the 56-byte truncate is on an ASCII boundary; probed with `Ü…`, `İ`, `日本語`, `ß` names: 63 chars, valid); the three dirs are refused as symlinks or non-dirs on write and read, and `remove_draft` leaves a symlinked `root/N`; writes are temp plus rename; `check_draft_names_each_problem` asserts exactly one problem per case.
 - **Leak and shim checks:** the real-`HOME` leak check prints nothing after every run and mutation, and `~/.daemoneye/var/fit-drafts` does not exist. Under the logging `sbx` shim the lib suite prints `test result: ok. 4396 passed; 0 failed; 10 ignored; …`; the shim log has 0 lines before and 0 after, and `pgrep -fc '^/usr/bin/sbx daemon start'` prints `0`.
 - **Live probe (sbx v0.56.0, daemon started for it and stopped after; no sandbox created):** a good draft written by `write_draft` into a scratch root gives `"valid": true` from `sbx kit validate <kit_dir> --json`, once the volume carries `path: /scratch`. The spec's good-draft kit (a tmpfs `volume@1` with no `path`) is refused by sbx: `volume path "" must be absolute`. The tests use the fake runner, so this changes no test, but phase 07a's fixtures need a `path`. A K-clean draft with an unknown `bogusField` in a `network-policy@2` config gives `"valid": false` (`unknown field "bogusField"`).
+
+### Takeover — 2026-12-14 (bug-06-1, bug-06-2 fixed; done)
+
+The architect took the bounce over directly (c7667973).
+
+- **bug-06-1:** `check_draft` is now three steps. `check_profile` runs P1–P5, then `check_kit` runs K1–K3 in capability order and reports whether the kit declares a network-policy, then X1 is pushed at most once. No message text changed.
+- **bug-06-2:** `write_draft` sets the drafts root to `0700` as well as `root/N`. `set_owner_only` now returns its error instead of swallowing it. The `target` file's writer and both readers strip only the one trailing `'\n'` (`recorded_target`), so `runbook:x ` round-trips.
+- **Nits also addressed:** `capability_suffix` is gone, and the collapsible `if` is collapsed. The other review nits are left as they are.
+
+**Red before the fix** (each new test, run once against the tree before the fix):
+```
+check_draft_orders_problems_and_reports_x1_once: test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4408 filtered out; finished in 0.00s
+write_draft_makes_a_new_root_owner_only: test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4408 filtered out; finished in 0.00s
+a_runbook_name_with_trailing_whitespace_round_trips: test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4408 filtered out; finished in 0.00s
+```
+
+**Criterion 3, mutation checks** (each restored with `git checkout -- <file>`; `git status --short` was empty after each):
+```
+$ cargo test --lib check_draft_names_each_problem   # mutation: delete the host-mount@1 arm of K3
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4408 filtered out; finished in 0.00s
+$ cargo test --lib a_draft_with_an_error_never_calls_sbx   # mutation: validate_draft calls sbx even on an Error
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4408 filtered out; finished in 0.00s
+$ cargo test --lib a_draft_name_taken_by_another_target_is_refused   # mutation: delete the different-target refusal in write_draft
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4408 filtered out; finished in 0.00s
+```
+
+**Criteria 1, 2, 4 and 6**, as printed (the two test-name loops print nothing):
+```
+$ for t in <the twelve criterion-1 tests>; do grep -rqE "fn $t\\b" src/ || echo "missing: $t"; done
+$ grep -c "^pub mod fit_drafts;" src/config/mod.rs; grep -c "^pub mod sbx_fit;" src/daemon/executor/mod.rs
+1
+1
+$ git diff --stat HEAD -- src/ipc.rs src/ipc_types.rs Cargo.toml Cargo.lock src/config/kits.rs src/daemon/executor/sbx_lifecycle.rs src/daemon/executor/knowledge/
+$ git diff --stat 2bf6bf35 -- (same paths)
+$ cargo test --test hygiene --test layering --test doc_truth
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-7f708cbf8d7d6c58)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/hygiene.rs (target/debug/deps/hygiene-06a1b4777a488eb4)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.30s
+     Running tests/layering.rs (target/debug/deps/layering-6ef2fb41de485501)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.24s
+$ for t in check_draft_orders_problems_and_reports_x1_once write_draft_makes_a_new_root_owner_only a_runbook_name_with_trailing_whitespace_round_trips; do grep -rqE "fn $t\\b" src/ || echo "missing: $t"; done
+$ cargo test --lib check_draft_orders_problems_and_reports_x1_once
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4408 filtered out; finished in 0.00s
+$ cargo test --lib write_draft_makes_a_new_root_owner_only
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4408 filtered out; finished in 0.00s
+$ cargo test --lib a_runbook_name_with_trailing_whitespace_round_trips
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4408 filtered out; finished in 0.00s
+```
+
+**Gates:** `cargo fmt --all -- --check` exits 0, and `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings` finish clean. `cargo test` prints, one line per suite:
+```
+test result: ok. 4399 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 166.82s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.30s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.19s
+test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.05s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.22s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.49s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.38s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+**Leak and shim:**
+- The `find -newer leak-marker-p06` check prints nothing, and `~/.daemoneye/var/fit-drafts` does not exist.
+- Under the logging `sbx` shim, the lib suite gives `test result: ok. 4399 passed; 0 failed; 10 ignored`. The shim log has 0 lines before and after.
+- `pgrep -fc '^/usr/bin/sbx daemon start'` prints `0`.
