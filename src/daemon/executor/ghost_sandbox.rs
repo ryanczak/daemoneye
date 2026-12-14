@@ -110,9 +110,6 @@ pub async fn ensure_sandbox(
     // The mount pre-check sits right after the cloud/chat kind block and
     // before the `created` lookup: a refused mount makes no preflight, no
     // secret set and no create.
-    // The mount pre-check sits right after the cloud/chat kind block and
-    // before the `created` lookup: a refused mount makes no preflight, no
-    // secret set and no create.
     if let Err(r) = crate::daemon::executor::sbx_lifecycle::resolve_mounts(
         &resolved,
         crate::config::config_dir()

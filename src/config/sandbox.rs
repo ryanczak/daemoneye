@@ -548,8 +548,7 @@ impl SandboxConfig {
     }
 
     /// The profile name a `[sandbox] profile.<name> mounts…` warning
-    /// names. The cloud message has no space between the profile and
-    /// `mounts`, so the zero-ttl matcher misses it.
+    /// names.
     fn mount_profile(&self, message: &str) -> String {
         self.profile
             .keys()
@@ -1064,10 +1063,6 @@ fn cloud_size_round_trips_as_lowercase_words() {
 
 #[test]
 fn profile_mount_problems_are_errors() {
-    let home = crate::config::config_dir()
-        .parent()
-        .map(std::path::Path::to_path_buf)
-        .unwrap_or_else(|| std::path::Path::new("/").to_path_buf());
     // A refused host mount: `/` (the verdict does not depend on HOME).
     let mut cfg = crate::config::SandboxConfig::default();
     cfg.profile.insert(
@@ -1144,7 +1139,6 @@ fn profile_mount_problems_are_errors() {
         "the warning list carries the mount refusal too: {:?}",
         cfg.warnings()
     );
-    let _ = home;
 }
 
 #[test]
