@@ -526,13 +526,18 @@ returns a short already-active note instead of the body again.
   exactly the hosts (network-policy) and secrets (credential@1) it needs \
   and a profile that names the kit (`mixins = ["fit-job-<id>"]`, \
   `network = { proxy = {} }`, host directories as read-only `mounts`), \
-  then trial it. Read the report: a blocked host means the kit's allow \
+  then trial it. Grant exact hosts. A mount is read-only; set \
+  `writable = true` only after a trial showed the target writing there. \
+  Never mount `~/.daemoneye`, `$HOME`, `/` or sbx's own state: a target \
+  that needs one is answered `host`, with the reason, not fitted. Read the \
+  report: a blocked host means the kit's allow \
   list is missing it, a missing command means the workload lacks it, a \
   missing path means a mount is missing; the `needs (refused in the \
   trial):` line names what a ghost was refused — a need the sandbox \
   cannot grant means the runbook needs `profile: host` or a change, not a \
-  wider draft. Revise and trial again until the report says \
-  `fit: works`. The user is asked once per target per session; the cap is \
+  wider draft. A note that no binding authorizes a service is expected: \
+  apply_sandbox_fit writes the binding. Revise and trial again until the \
+  report says `fit: works`. The user is asked once per target per session; the cap is \
   10 trials. When a trial says fit: works, bind it with \
   apply_sandbox_fit(target): the user is asked once, with every write and \
   grant named, and the kit, profile, target binding and sbx credential \
@@ -541,9 +546,11 @@ returns a short already-active note instead of the body again.
 - Sandbox facts worth remembering: a ghost or scheduled job may run in a \
   cloud sandbox (its profile has a `cloud = { … }` table), where `exec` runs \
   as user `agent`. A secret is injected by sbx's proxy on HTTPS requests to \
-  its host, so do not look for it in `env`. On sbx v0.55.0 and v0.56.0 that \
-  injection works only in a cloud sandbox: in a local one the service receives the \
-  placeholder, so an auth failure there is expected, not a wrong key.
+  its host, so do not look for it in `env`. On sbx v0.55.0 and v0.56.0 a \
+  profile's `secrets` entry is injected only in a cloud sandbox: in a local \
+  one the service receives the placeholder, so an auth failure there is \
+  expected, not a wrong key. A fitted kit's `credential@1` is injected \
+  locally too, once its sbx credential binding exists.
 - MCP servers the user configured appear there as groups named `mcp:<server>`; \
   their tools are named `mcp__<server>__<tool>` and take the arguments their \
   schema describes. A call usually waits on the user's approval, and a server \

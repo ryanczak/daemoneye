@@ -277,8 +277,26 @@ With it:
   **Known limit (sbx v0.55.0, v0.56.0):** a *local* sandbox's custom secret is
   not injected: the service receives the placeholder, not the value
   (sbx marks custom secrets experimental).
-  Cloud sandboxes inject it. Run work that needs a secret on a cloud
-  profile.
+  Cloud sandboxes inject it. A fitted kit's credential (below) is injected
+  locally too, once its sbx credential binding exists.
+- **Mounts.** A profile can bind host directories into its sandboxes with
+  `[[sandbox.profile.<name>.mounts]]` (`host`, `path`, `writable`).
+  A mount is read-only unless it says `writable = true`. `/`, your home
+  directory itself, `~/.daemoneye` and sbx's own state can never be
+  mounted, and a profile that tries is refused with the reason.
+- **Fitting.** Ask the agent to fit a sandbox to a scheduled script job
+  or a runbook. It drafts a kit that grants exactly the hosts, directories
+  and secrets the work needs, and runs a trial of the work in a throwaway
+  sandbox built from the draft (you are asked before a target's first
+  trial). It reads the report, revises the draft, and trials again until
+  the work runs. Then one always-asked panel names every write and grant:
+  the kit, a profile that names it, the job's `sandbox` or the runbook's
+  `profile:`, and the sbx credential binding that lets the kit's secrets
+  be sent to their hosts. They are written together or not at all. Secret
+  values never pass through the agent: you store each one with
+  `sbx secret set <service>`. Work that needs your whole home directory
+  or the daemon's own files is not fitted; it stays on the host, and the
+  agent says why.
 - **Cloud.** A ghost or scheduled profile may set a `cloud = { … }` table.
   Its sandbox then runs in Docker's cloud with no local sbx daemon
   needed (and it bills to your account). Every cloud sandbox carries a

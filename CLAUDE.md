@@ -331,6 +331,24 @@ in 2.17.0: a config holding one refuses to load.
   invocation; the scripts directory is never mounted.
 - **Skills:** an activated skill's files are staged into the sandbox at
   `/de/skills/<name>/`; `${CLAUDE_SKILL_DIR}` names that path.
+- **Mounts** (`[[sandbox.profile.<name>.mounts]]`, `config/sandbox_mount.rs`):
+  each is an sbx workspace on the local create, `HOST:PATH:ro`, or
+  `HOST:PATH` with `writable = true`; no kit declares it. A profile with
+  mounts gets an empty read-write primary workspace first,
+  `var/run/sbx-workspaces/<sandbox>/`, removed at teardown and by the
+  startup sweep. `refused_mount` refuses `/`, `$HOME`, `~/.daemoneye` and
+  sbx's own state (inside or above); the sandbox path is never `/` or `/de`.
+- **Fitting** (M49, the `fit` group): `trial_sandbox` writes a draft kit
+  (`fit-job-<id>` / `fit-rb-<name>`) and profile to `var/fit-drafts/`,
+  checks it, and runs the job's script — or the runbook's ghost, sandbox
+  only, its other needs refused and reported — once in a throwaway
+  `de-fit-*` sandbox; `fit: works` records the draft in the session's
+  `fit_passed`. `apply_sandbox_fit` refuses any other draft, then plans
+  (`config/fit_apply.rs`), asks once (`ApplyFitPrompt`) and writes the
+  kit, the profile, the job's `sandbox` or the runbook's `profile:`, and
+  the sbx credential binding (`~/.config/sbx/credentials.yaml`, services
+  and domains only) all-or-nothing (`executor/fit_apply_commit.rs`), then
+  reloads. A runbook's `profile:` wins over its agent's `sandbox`.
 - **Network:** `network = "none"` → `--deny-network '**'`; `"proxy"`
   inherits the global sbx policy, `proxy_allow` adds, `proxy_deny` denies.
 - **Egress audit:** `sbx policy log --json` is read before teardown — a
