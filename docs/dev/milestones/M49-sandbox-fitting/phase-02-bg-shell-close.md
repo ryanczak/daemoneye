@@ -1,7 +1,7 @@
 # Phase 02 — bg-shell-close: a host background shell closes, and a closed shell frees its slot (#27)
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-13
 **Depends on:** phase 01
 **Estimated diff:** about +150 / −10 lines (mostly tests)
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-13 — drafted (todo).
+- 2026-12-13 — in-progress; review; done (approved first try after one resume).
 
 ## Goal
 
@@ -316,3 +317,40 @@ kill: (-225267): No such process
 **Commit:** 4d75224074928d21529936bc528e1583b09ef52c
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-13
+
+- **Verdict:** approved_first_try
+- **Bounces:** none. 1 escalation (resume after NoProgressStall): run 1
+  (146 turns) finished the registry half and stalled on reads before its
+  first `bg_shell` edit; the resume (run 2, 62 turns) completed and
+  committed `4d752240`.
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none. Every changed file is on the closed list.
+- **Review checks:**
+  - Gates re-run once each: format, build, lint clean; `cargo test`
+    4358 passed / 0 failed / 10 ignored in the lib, every other target green.
+  - The host branch hands `close_shell_with` the chat owner
+    (`chat_owner(session_id)`), closes after the publish and only on a
+    known outcome; `closed_by_observed_end` stamps `exited_unix` and never
+    removes the record. The sandboxed branch is unchanged (the three
+    `close_*` clones only moved above the `if`).
+  - `await_and_notify` returns the computed `known` on both paths,
+    including the session-gone early return (not a constant).
+  - `bg_host_run_that_did_not_complete_keeps_its_shell` drops the real
+    handle's sender instead of closing the shell, asserts the close log is
+    empty and the "may still be running" notice landed, then hangs up the
+    `sleep 30` host. Run alone, the four new tests print no `kill: … No
+    such process` line; that pid / `-pgid` pair comes from `pty.rs`'s
+    signal path and appears in phase-01 and phase-01a logs, so it predates
+    this phase.
+  - Mutation evidence fits the mutation (the cap test fails at
+    `registry_tests.rs:467` with the filter removed, run-2 log); edit
+    step 1's red line is in the run-1 log (`0 passed; 1 failed`, 4364
+    filtered out), not in the Update Log.
+  - No real-HOME leak (`find ~/.daemoneye -newer` the pre-dispatch marker
+    prints nothing outside `var/`).
+- **Calibration:** the doc comment on `await_and_notify` says "`false`
+  includes the session-gone early return". The code returns `known` there,
+  which can be `true`. Nit: fix the wording when a later phase next
+  touches `bg_shell.rs`.
