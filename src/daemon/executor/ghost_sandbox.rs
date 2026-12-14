@@ -26,6 +26,22 @@ pub struct SandboxState {
     /// production wires `real_stdin_runner(which_sbx()?)` when the resolved
     /// profile declares secrets.
     pub(crate) secret_runner: std::sync::Mutex<Option<crate::shell::SbxStdinRunner>>,
+    /// The `sbx` runner a scheduled script job uses. `None` in production,
+    /// which wires `real_runner(which_sbx…)`; a test sets a fake, so no test
+    /// reaches the real `sbx`, which starts a daemon for each temp `HOME`.
+    pub(crate) sbx_runner: std::sync::Mutex<Option<SbxRunner>>,
+}
+
+impl SandboxState {
+    /// The `sbx` runner: the override when one is set, the real `sbx` on
+    /// `PATH` otherwise.
+    pub(crate) fn sbx_runner(&self) -> SbxRunner {
+        if let Some(run) = &*self.sbx_runner.lock().unwrap_or_log() {
+            return Arc::clone(run);
+        }
+        let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
+        crate::shell::real_runner(program)
+    }
 }
 
 #[cfg(test)]

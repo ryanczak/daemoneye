@@ -851,6 +851,7 @@ async fn run_scheduled_job_inner_propagates_the_script_jobs_result() {
         Arc::new(bus),
     );
     let _spend = crate::daemon::spend::TestSpendGuard::set(&state.spend, 3.0);
+    *state.sandboxes.sbx_runner.lock().unwrap() = Some(failing_sbx_runner());
     let (refusal, not_started) =
         run_scheduled_job_inner(job, &state, (*state.config.current()).clone()).await;
 
@@ -961,9 +962,10 @@ async fn scheduled_sandbox_unavailable_is_not_started() {
 
     let mut config = crate::config::Config::default();
     config.sandbox.enabled = true;
+    let sandboxes = fake_sbx_sandboxes();
     let run = failing_sbx_runner();
     let outcome = run_script_in_sandbox(
-        crate::daemon::executor::ghost_sandbox::test_sandboxes(),
+        &sandboxes,
         &reg,
         &job,
         "sbx-job.sh",
@@ -999,7 +1001,7 @@ async fn scheduled_sandbox_unavailable_is_not_started() {
         &spend,
         cmd_id,
         outcome,
-        crate::daemon::executor::ghost_sandbox::test_sandboxes(),
+        &sandboxes,
         ScriptPlacement::Sandbox(None),
     )
     .await;
@@ -1034,6 +1036,15 @@ async fn scheduled_sandbox_unavailable_is_not_started() {
         finished["outcome"], "not_started",
         "scheduled_job_finished records outcome not_started: {finished}"
     );
+}
+
+/// A sandbox state of the test's own whose `sbx` runner is
+/// [`failing_sbx_runner`], so the run's teardown never reaches the real
+/// `sbx` (which starts a daemon for each temp `HOME`).
+fn fake_sbx_sandboxes() -> crate::daemon::executor::ghost_sandbox::SandboxState {
+    let state = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+    *state.sbx_runner.lock().unwrap() = Some(failing_sbx_runner());
+    state
 }
 
 /// A runner whose every call fails like a missing `sbx`: `code: None` is the
@@ -1215,6 +1226,7 @@ async fn scheduled_sandbox_refusal_publishes_the_reason() {
 
     let mut config = crate::config::Config::default();
     config.sandbox.enabled = true;
+    let sandboxes = fake_sbx_sandboxes();
     let spend = crate::daemon::spend::SpendLedger::new();
     let cmd_id = crate::daemon::stats::start_command("sbx-job.sh", "scheduled");
     let outcome = crate::daemon::executor::ghost_remote::ShellRunOutcome {
@@ -1234,7 +1246,7 @@ async fn scheduled_sandbox_refusal_publishes_the_reason() {
         &spend,
         cmd_id,
         outcome,
-        crate::daemon::executor::ghost_sandbox::test_sandboxes(),
+        &sandboxes,
         ScriptPlacement::Sandbox(None),
     )
     .await;

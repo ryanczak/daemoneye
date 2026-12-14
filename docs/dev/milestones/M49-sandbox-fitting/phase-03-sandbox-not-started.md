@@ -151,7 +151,7 @@ Task breakdown:
   The executor's cosmetic churn was dropped. That includes its swap of `first_line` for `split_first_line(..).0` inside `script_job_bookkeeping`, which the spec froze. The file is now 794 production lines, so no allowlist entry is needed. `script_job_bookkeeping` and `not_started_notice` are unchanged.
 - **Tests.** The executor's two tests were kept unchanged: `scheduled_sandbox_unavailable_is_not_started` and `scheduled_sandbox_refusal_publishes_the_reason`. The test that pinned the bug is now `run_scheduled_job_inner_propagates_the_script_jobs_result`. It asserts that `run_scheduled_job_inner` hands back `run_script_job`'s tuple, which for a refused sandbox is `(None, true)`. Its old purpose, a watchdog budget refusal reaching the caller, is pinned on the bookkeeping by the new `script_job_watchdog_budget_refusal_is_returned`. That test uses a run that happened (exit 0, a runbook, the cap spent) and needs no host or sbx.
 - **Real-HOME leak.** An early draft of the executor's test ran at turns 41–44 with the real `HOME`. It wrote `~/.daemoneye/scripts/sbx-job.sh`, which the architect deleted, and upgraded an unmodified stale seeded `etc/prompts/sre.toml` plus its seed record. The seed rule leaves a modified copy alone, and the daemon would make the same upgrade at its next start, so nothing was lost. The final tests use `crate::test_home()`, and a `find -newer` marker taken before the architect's gate runs prints nothing.
-- **Note (not fixed, out of scope).** The rewritten inner test still goes through the real `which_sbx` runner, as its predecessor did. With the sbx daemon running, `ensure_sandbox` could get as far as a real create. A follow-up could inject the runner into `run_script_job` as well.
+- **Note.** The rewritten inner test still went through the real `which_sbx` runner, as its predecessor did. This is fixed in the follow-up below.
 
 ### Update — 2026-12-13 (evidence)
 
@@ -187,3 +187,23 @@ The architect's Test plan items:
 - Production still passes `real_runner(which_sbx…)`; the call is now in `run_script_job`.
 - The bookkeeping is untouched.
 - The live throwaway-HOME check is folded into the milestone's live close.
+
+### Update — 2026-12-13 (follow-up: tests reached the real sbx)
+
+Found while drafting phase 04: 52 `sbx daemon start` processes, reparented to init and holding 8.5 GiB RSS. 51 had a deleted temp test `HOME`; one had the real `HOME` and was started at 16:22:35 by this phase's early real-HOME test. All were started by `cargo test` runs this session, from 15:38 on, which is just after phase 01's v0.56 upgrade.
+
+**The cause.** `teardown_job_run` ran `sbx rm -f` / `sbx stop` through the real runner. On v0.56, under a fresh `HOME`, those calls start a daemon for that HOME which never exits.
+- Before this phase only `run_scheduled_job_inner_propagates_watchdog_budget_refusal` reached it, so each run leaked one daemon.
+- This phase's two new tests passed `ScriptPlacement::Sandbox` to the bookkeeping, which made it three.
+- A logging `sbx` shim placed first on `PATH` measured eight real sbx calls per lib run.
+
+**The fix.**
+- `SandboxState` gains `sbx_runner`, an override that production leaves `None`, like `secret_runner`, and a `sbx_runner()` accessor. `run_script_job` and `teardown_job_run` take their runner from it.
+- The three tests set a failing fake: the two new tests on a `SandboxState` of their own (`fake_sbx_sandboxes`), the inner test on `state.sandboxes`.
+- With the shim, the lib suite now makes 0 sbx calls.
+- The only calls left in the whole suite are 2 from `tests/isolation.rs`, whose real daemon binary probes `sbx version` and `sbx daemon status` at startup. Against a stopped daemon that is read-only and starts nothing.
+
+**Cleanup.**
+- The 51 stranded temp-HOME daemons were ended by PID. sbx itself reported them stopped, because their sockets went with their deleted HOMEs.
+- The real-HOME daemon was stopped with `sbx daemon stop`, as found.
+- The `/tmp/.tmp*` HOMEs they recreated are small (360–440 KiB each) and were left in place.

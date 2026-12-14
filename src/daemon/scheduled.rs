@@ -462,8 +462,7 @@ async fn run_script_job(
     let outcome = match &placement {
         ScriptPlacement::Host => run_script_on_host(reg, owner.clone(), host_path).await,
         ScriptPlacement::Sandbox(profile) => {
-            let sbx = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
-            let run = crate::shell::real_runner(sbx);
+            let run = sandboxes.sbx_runner();
             let profile = profile.as_deref();
             run_script_in_sandbox(
                 sandboxes,
@@ -603,14 +602,11 @@ async fn teardown_job_run(
         );
     }
     if let ScriptPlacement::Sandbox(_) = placement {
-        let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
         let name = crate::daemon::executor::ghost_sandbox::run_sandbox_name(sandboxes, &job.id);
-        let outcome = crate::daemon::executor::ghost_sandbox::forget_and_teardown(
-            sandboxes,
-            &crate::shell::real_runner(program),
-            &name,
-        )
-        .await;
+        let run = sandboxes.sbx_runner();
+        let outcome =
+            crate::daemon::executor::ghost_sandbox::forget_and_teardown(sandboxes, &run, &name)
+                .await;
         log_event(
             "scheduled_sandbox_teardown",
             serde_json::json!({
