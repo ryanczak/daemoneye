@@ -183,3 +183,72 @@ Task breakdown:
    1–5; mutation checks from criterion 3.
 4. Evidence — paste the `test result:` lines into this log (criterion 6).
 
+
+### Update — 2026-12-14 20:10 (end-to-end verification)
+
+Criterion 1 — the five tests exist and pass; the missing-check loop printed
+nothing, and `cargo test --lib fit_apply_commit`:
+
+```
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 4468 filtered out; finished in 0.01s
+```
+
+Criterion 2 — the module line:
+
+```
+1
+```
+
+(from `grep -c '^pub mod fit_apply_commit;' src/daemon/executor/mod.rs`)
+
+Criterion 3 — mutation checks, run once each, then restored with
+`git checkout -- src/daemon/executor/fit_apply_commit.rs`:
+
+- Undos skipped on failure (the `fail` loop no longer calls `undo()`):
+
+```
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 4468 filtered out; finished in 0.01s
+```
+
+  `a_failed_config_write_undoes_the_kit_binding_and_runbook` and
+  `a_kit_already_there_is_restored_on_failure` among the failures.
+
+- Kit undo leaves a pre-existing file alone, without restoring `old`:
+
+```
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 4468 filtered out; finished in 0.01s
+```
+
+  `a_kit_already_there_is_restored_on_failure` among the failures.
+
+- `set_sandbox`'s `Ok(false)` treated as success: the first form of the
+  mutation (`Ok(_) => {}` in `job_step`) did **not** fail the test, because
+  `job_step` already fails earlier for an unknown id via `store.list()`, so
+  `set_sandbox`'s `Ok(false)` was unreachable in that test. The check was
+  re-run with the missing-job test pointed at an id that *is* in the store
+  but is not the job the plan is for (the real reachable path to
+  `Ok(false)`):
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4472 filtered out; finished in 0.01s
+```
+
+  `a_missing_job_undoes_everything_before_it` failed (the commit reported
+  success and returned the success lines).
+
+Criterion 4 — preservation. `git diff --stat 581a28c7 -- src/
+':!src/daemon/executor/fit_apply_commit.rs' ':!src/daemon/executor/mod.rs'`
+printed nothing (exit 0, no output), and
+`cargo test --test hygiene --test layering --test doc_truth`:
+
+```
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.39s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.30s
+```
+
+Criterion 5 — `git diff 581a28c7 -- src/ | grep -c '^+.*#\[allow'` printed `0`.
+
+Gates: `cargo fmt --all`, `cargo build`, `cargo clippy --all-targets
+--all-features -- -D warnings` all clean; full `cargo test` green (4463 lib
+tests plus the integration suites, 0 failures).
