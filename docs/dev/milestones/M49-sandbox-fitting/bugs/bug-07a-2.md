@@ -1,7 +1,7 @@
 # Bug 2 on phase-07a: the `sbx.rs` allowlist line was left at 953; the gate counts 947
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-14, b4fac77e)
 **Filed:** 2026-12-14
 
 ## What's wrong
@@ -30,6 +30,6 @@ shrinks below it, so a stale higher count passes silently. The count was not upd
 
 ## Definition of done
 
-- [ ] `grep -c '^file src/shell/sbx.rs 947$' tests/hygiene_allowlist.txt` prints `1`. It
+- [x] `grep -c '^file src/shell/sbx.rs 947$' tests/hygiene_allowlist.txt` prints `1`. It
       prints `0` against the current tree.
-- [ ] `cargo test --test hygiene` passes.
+- [x] `cargo test --test hygiene` passes.

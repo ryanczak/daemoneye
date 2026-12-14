@@ -1,7 +1,7 @@
 # Bug 3 on phase-07a: the full-trial test does not pin the startup-log read's argv
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-14, b4fac77e)
 **Filed:** 2026-12-14
 
 ## What's wrong
@@ -38,7 +38,7 @@ The verb assertion compares `argv[0]` only. The test never inspects the second `
 
 ## Definition of done
 
-- [ ] With `"/var/log/sbx-kit-startup.log"` in `sbx_trial.rs`'s production half changed to
+- [x] With `"/var/log/sbx-kit-startup.log"` in `sbx_trial.rs`'s production half changed to
       any other path, `cargo test --lib a_trial_creates_stages_runs_reports_and_tears_down`
       fails. Today it passes.
-- [ ] Unmutated, `cargo test --lib sbx_trial` passes.
+- [x] Unmutated, `cargo test --lib sbx_trial` passes.

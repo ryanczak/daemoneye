@@ -1,7 +1,7 @@
 # Bug 1 on phase-07a: a new `#[allow]` and an `unreachable!` panic path in `sbx_trial.rs` production
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-14, b4fac77e)
 **Filed:** 2026-12-14
 
 ## What's wrong
@@ -52,6 +52,6 @@ report.
 
 ## Definition of done
 
-- [ ] The grep above prints `0`. It prints `2` against the current tree.
-- [ ] `cargo clippy --all-targets --all-features -- -D warnings` passes.
-- [ ] Every existing `sbx_trial` test passes unchanged (`cargo test --lib sbx_trial`).
+- [x] The grep above prints `0`. It prints `2` against the current tree.
+- [x] `cargo clippy --all-targets --all-features -- -D warnings` passes.
+- [x] Every existing `sbx_trial` test passes unchanged (`cargo test --lib sbx_trial`).

@@ -1,7 +1,7 @@
 # Phase 07a — trial-engine: a throwaway `de-fit-*` sandbox from a draft; stage, run, report, teardown
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-14
 **Depends on:** phase 06 (fit drafts)
 **Estimated diff:** about +650 lines: one new file, plus small edits to the sbx modules (about half tests)
@@ -11,6 +11,7 @@
 
 - 2026-12-14 — drafted (todo).
 - 2026-12-14 — review → in-progress: bounced on bug-07a-1 (minor; a new `#[allow]` and an `unreachable!` in `sbx_trial.rs` production), bug-07a-2 (minor; the `sbx.rs` allowlist line left at 953, the gate counts 947), bug-07a-3 (minor; the full-trial test does not pin the startup-log argv) and bug-07a-4 (nit; `ensure_sandbox` accepts a `Fit` kind).
+- 2026-12-14 — in-progress → done: architect takeover of bug-07a-1..4 (b4fac77e).
 
 ## Goal
 
@@ -478,3 +479,60 @@ kill: (-950658): No such process
 - **Live trial (sbx v0.56.0, daemon started for it and stopped after).** A throwaway `#[ignore]`d test, not committed, used `real_runner("sbx")`. Its inputs were a temp drafts root, a temp kits dir holding a copy of `assets/kits/daemoneye/kit.yaml`, a mixin kit with a network-policy@2 runtime allow of `example.com`, a tmpfs `volume@1` at `/scratch`, and a `network = "proxy"` profile with no mounts. The draft validated, the `daemoneye` mixin resolved, and the script was staged and run through `bash -c`. The run named `example.org:443 (1)` as blocked, and the sandbox was removed (`sbx ls`: `No sandboxes found`). A second run added a lifecycle@1 startup hook and two failing lines. It reported `missing commands: definitely-missing-tool` and the `cat: /data/in.csv` missing path. The startup log carried the hook's output, and a token-shaped line in stdout came back `<REDACTED>`. `jq` is present in the default image (`jq-1.8.2`).
 - **Live finding, for phase 07b (not a 07a defect):** sbx's proxy answers a blocked HTTPS request with a body (`Approval required for example.org:443. … sbx policy approval ls`), and `curl -sS` exits 0. A script that ignores the HTTP status therefore exits 0, and `succeeded()` is `true` while `blocked` is non-empty. That is what the spec defines, but the tool must not read `succeeded()` alone as "the fit works".
 - **Findings:** bug-07a-1, minor: `#[allow(clippy::too_many_arguments)]` on `run_after_create`, and `unreachable!` on the profile parse. bug-07a-2, minor: the stale `sbx.rs` count. bug-07a-3, minor: the full-trial test passes with the startup-log path mutated. bug-07a-4, nit: the `Fit` arm in `ensure_sandbox`. Criteria 7–10 are added above.
+
+### Takeover — 2026-12-14 (bug-07a-1..4 fixed; done)
+
+The architect took the bounce over directly (b4fac77e).
+
+- **bug-07a-1:**
+  - `run_after_create` now takes a `Planned` struct (profile, name, workload, mixins) in place of eight arguments, so the `#[allow(clippy::too_many_arguments)]` is gone.
+  - A profile that fails to parse after validation is now a refusal (`profile.toml: …`), not an `unreachable!`.
+- **bug-07a-2:** the allowlist line is now `file src/shell/sbx.rs 947`, with a comment naming the move.
+- **bug-07a-3:** the full-trial test pins both `exec` argvs exactly: `exec de-fit-t1 bash -c /de/scripts/trial.sh`, then `exec de-fit-t1 cat /var/log/sbx-kit-startup.log`.
+- **bug-07a-4:** `ensure_sandbox` refuses a `Fit` kind before any sbx call, with `sandbox unavailable: a trial sandbox (de-fit-*) is made only by the trial engine`, and the inner cloud arm returns the same refusal. A new test, `ensure_sandbox_refuses_a_trial_sandbox_kind`, asserts the refusal, that no sbx call is made, and that nothing is recorded as created.
+
+**Criteria 7, 8 and 9**, as printed. The criterion 9 mutation was restored with `git checkout`, and `git status --short` was empty afterwards:
+```
+$ sed -n '1,/^#\[cfg(test)\]/p' src/daemon/executor/sbx_trial.rs | grep -cE '#\[allow|unreachable!|panic!|\.unwrap\(|\.expect\('
+0
+$ grep -c '^file src/shell/sbx.rs 947$' tests/hygiene_allowlist.txt
+1
+$ cargo test --test hygiene
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.32s
+$ cargo test --lib a_trial_creates_stages_runs_reports_and_tears_down   # mutation: startup-log path changed to /var/log/WRONG.log
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4422 filtered out; finished in 0.04s
+```
+
+**Criterion 4's first two mutations, re-run** because `run_after_create` changed shape:
+```
+$ cargo test --lib a_failed_create_still_tears_down   # mutation: no teardown after a failed create
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4422 filtered out; finished in 0.04s
+$ cargo test --lib the_draft_kit_resolves_to_its_draft_dir   # mutation: the draft mixin through resolve_kit_ref
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4422 filtered out; finished in 0.04s
+```
+
+**Gates:** `cargo fmt --all -- --check` exits 0, and `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings` finish clean. `cargo test` prints, one line per suite:
+```
+test result: ok. 4413 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 166.35s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.32s
+test result: ok. 45 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.18s
+test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.96s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.23s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.53s
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.42s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+**Leak and shim:**
+- The `find -newer leak-marker-p07a` check prints nothing, and `~/.daemoneye/var/run/sbx-workspaces` does not exist.
+- Under the logging `sbx` shim, the lib suite gives `test result: ok. 4413 passed; 0 failed; 10 ignored`, and the shim log has 0 lines before and after.
+- `pgrep -fc '^/usr/bin/sbx daemon start'` prints `0`.
+- The review's live trials on sbx v0.56.0 stand for the engine. This takeover changed only the call shape, a refusal path and the tests.

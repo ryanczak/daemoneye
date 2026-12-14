@@ -1,7 +1,7 @@
 # Bug 4 on phase-07a: `ensure_sandbox` silently accepts `SandboxKind::Fit` for a cloud profile
 
 **Severity:** nit
-**Status:** open
+**Status:** fixed (architect takeover, 2026-12-14, b4fac77e)
 **Filed:** 2026-12-14
 
 ## What's wrong
@@ -33,6 +33,6 @@ The arm was written to satisfy exhaustiveness, not to decide the case.
 
 ## Definition of done
 
-- [ ] Optional (nit): `ensure_sandbox` given `SandboxKind::Fit` returns an `Err` starting
+- [x] Optional (nit): `ensure_sandbox` given `SandboxKind::Fit` returns an `Err` starting
       `sandbox unavailable:` with no sbx call, for a cloud and for a local profile alike.
       The executor may decline this with a stated reason.
