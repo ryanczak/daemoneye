@@ -1,7 +1,7 @@
 # Phase 10b — runbook-host-profile: `profile: host` runs a ghost unsandboxed
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-14
 **Depends on:** phase 05 (the runbook `profile:` key), 08a/08b1 (the trial ghost)
 **Estimated diff:** about +200 lines: two routing predicates gain a parameter, one pure helper, two workspace-check exemptions, one trial-config helper, five tests, three doc lines
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-14 — drafted (todo).
+- 2026-12-14 — executed by GLM-5.3-Flash (91a41a6f), review.
+- 2026-12-14 — reviewed, approved first try (done).
 
 ## Why
 
@@ -302,3 +304,24 @@ kill: (-2064963): No such process
 **Commit:** 91a41a6fe94ba4932109d1fade5fddc4c4c84ffe
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-14
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none
+- **Calibration:** AC5's `grep -c '^-.*fn [a-z_]*('` matches only one-line signatures, so it named `ghost_is_sandboxed` but not the multi-line `ghost_sandbox_pty` / `ghost_local_pty`; a removed-function criterion should grep the `fn` name, not the signature line.
+
+Reviewer re-runs (each from `bash -c '…'`, once):
+
+- **Gates:** `cargo fmt --all -- --check` clean; `cargo clippy --all-targets --all-features -- -D warnings` clean; full `cargo test` — `grep 'test result' | grep -vc 'ok\.'` printed `0`, lib `test result: ok. 4476 passed; 0 failed; 10 ignored`; hygiene (16), layering (13) and doc_truth (14) passed. No hygiene allowlist change.
+- **AC1:** prints nothing. **AC2:** `test result: ok. 3 passed; 0 failed`. **AC3:** `4`. **AC4:** `1` (`0` at 730f5d5c). **AC5:** the only removed `fn` line is `ghost_is_sandboxed`; the two predicates changed in place; no `#[test]` removed, five added. **AC6:** `0`.
+- **Mutations** (each restored with `git checkout`, tree clean after):
+  1. drop `&& !unsandboxed` → `test result: FAILED. 0 passed; 1 failed` (ghost_remote.rs:278).
+  2. drop `gc.sandbox_profile = None;` → `test result: FAILED. 0 passed; 1 failed` (fit_trial_ghost.rs:193).
+  3. drop the runbook-side `HOST_PROFILE` exemption → `test result: FAILED. 0 passed; 1 failed` (workspace_check.rs:504).
+  - Extra: drop the agent-side exemption → the same test fails (workspace_check.rs:504).
+- **Safety read:** the remote branch still runs before both predicates, and an unresolved `ssh_target` fails both, so it is refused whatever the profile; a non-`host` profile with the sandbox enabled still takes the sandbox branch; `run_trial_ghost` builds its config through `trial_ghost_config`; skill staging passes the same `ghost_unsandboxed` value to `ghost_sandbox_pty`; a profile name other than `host` that is not configured is still an `Error`.
+- **Leak check:** nothing new under `~/.daemoneye` outside logs, run and index; `~/.config/sbx` absent. **Shim check:** `cargo test --lib` with the sbx shim on PATH: `ok. 4476 passed`, shim log 0 lines, `pgrep` count 0.
+- **Nits (not bounced):** `dispatch_skills.rs` calls `ghost_config_for` twice where it could reuse `ghost`; the dangling-reference test carries a needless `[hosts.db01]` and its first runbook names the agent too; the edited `sre.toml` line runs past the file's wrap width.
