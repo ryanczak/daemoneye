@@ -1,7 +1,7 @@
 # Phase 10c — startup-sweep-race: no sandbox is made until the startup sweep has run
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-14
 **Depends on:** phase 04 (the workspace sweep); M45 (the startup sweep, the secret-scope sweep, the cloud sweep)
 **Estimated diff:** about +220 lines: a gate on `SandboxState`, one wait in `ensure_sandbox` and one in the trial route arm, the sweep task moved into a function that opens the gate, five tests
@@ -136,3 +136,69 @@ Read the facts below first. Widen your reading only if a fact proves wrong, and 
 5. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
 
 ## Update Log
+
+### Update — 2026-12-15 00:34
+
+Work has begun on the startup-sweep gate: `SandboxState` gains the gate
+fields and the wait, `ensure_sandbox` and the trial route arm wait before
+their first `sbx` call, and the sweep task moves into
+`startup_sandbox_sweep`, which opens the gate on every path.
+
+### Update — 2026-12-15 00:34 (end-to-end verification)
+
+**Implementation.** `SandboxState` gained `startup_gate_closed: AtomicBool`
+and `startup_gate: Notify` (both `Default`), with `close_startup_gate`,
+`open_startup_gate` (store false + `notify_waiters`) and
+`wait_for_startup_sweep` (registers `notified` + `enable()` before the flag
+check, then a bounded `timeout`; `Err("sandbox unavailable: the startup
+sandbox sweep has not finished; try again shortly")` past the limit).
+`pub const STARTUP_SWEEP_WAIT: Duration = 120 s`. `ensure_sandbox` waits
+after the `created` fast path and before the preflight. The route arm for
+`CallKind::TrialSandbox` waits the same way before `trial_sandbox` and
+returns `Error: {reason}` on refusal. `startup.rs` builds the
+`Arc<SandboxState>` before `adopt_shells_and_sandboxes` (which takes it,
+closes the gate, and spawns `startup_sandbox_sweep(real_runner, live,
+sandboxes)` only when the sandbox is enabled); the same `Arc` goes to
+`DaemonState::new`. The sweep body moved verbatim into
+`pub(crate) async fn startup_sandbox_sweep`, whose last statement is the
+open — no early return on any path. CLAUDE.md's Sandbox **Startup** bullet
+gained the one-sentence gate rule. The hygiene allowlist `route` entry
+moved 194 → 200 (M49 phase-10c reason recorded inline).
+
+**Mutation checks** (each run once, then restored):
+- wait line deleted in `ensure_sandbox` →
+  `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4490 filtered out` (`a_create_waits_for_the_startup_sweep` fails).
+- open moved inside the good-preflight branch only →
+  `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4490 filtered out` (`the_startup_sweep_opens_the_gate_on_every_path` fails).
+- wait moved above the `created` fast path →
+  `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4490 filtered out` (`a_known_sandbox_needs_no_wait` fails —
+  the mutated run reported
+  `test result: ok. 1 passed …` for the *other* gate test, and the known
+  name test elapsed past the 1 s bound, which is the failure the
+  mutation predicts).
+
+**Acceptance criteria** (each run once from `bash -c`):
+1. `for t in …5 names…; do grep -rqE "fn $t\b" src/ || echo "missing: $t"; done`
+   → no output (all five exist).
+2. `grep -c 'wait_for_startup_sweep' src/daemon/executor/ghost_sandbox.rs
+   src/daemon/executor/route.rs` → `5` and `1` (≥ 2 and ≥ 1).
+3. `grep -c 'close_startup_gate\|open_startup_gate' src/daemon/startup.rs`
+   → `4` (≥ 2).
+4. `cargo test --lib startup 2>&1 | grep 'test result'` →
+   `test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 4475 filtered out; finished in 0.11s`.
+5. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`.
+
+**Gates:**
+- `cargo fmt --all -- --check` → clean.
+- `cargo build` → zero warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings` → clean.
+- `cargo test` → every `test result:` line `ok.`, none failing
+  (`grep -vc 'ok\.'` = 0).
+- Five gate tests together:
+  `test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 4486 filtered out; finished in 0.11s`.
+
+**Positive control.** `the_startup_sweep_opens_the_gate_on_every_path`
+asserts the gate was closed before the sweep (`close_startup_gate`) and
+that the preflight actually ran through the fake runner
+(`calls` non-empty), so an open-after result cannot come from a sweep that
+never ran; and each named gate test fails under its mutation check.

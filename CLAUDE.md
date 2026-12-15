@@ -359,7 +359,9 @@ in 2.17.0: a config holding one refuses to load.
 - **Startup** adopts sandbox shells (sidecar) and sweeps only `de-*`
   sandboxes no live record owns (never a `de-cloud-*` name); then, when
   the cloud ledger is non-empty, `cloud_preflight` and the cloud sweep
-  (`sbx_cloud_sweep`).
+  (`sbx_cloud_sweep`). No sandbox, secret scope, workspace or trial is
+  made until that sweep has run: a creator waits up to 120 s for the
+  gate, then refuses with `sandbox unavailable:`.
 - **Secrets** (`[[sandbox.profile.<name>.secrets]]`, `sbx_secrets.rs`):
   set with `--sandbox <name>` before create — a `from_env` value on
   stdin through `SbxStdinRunner`, never in an argv or a log; a missing

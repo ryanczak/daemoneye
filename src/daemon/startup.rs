@@ -214,7 +214,10 @@ fn sweep_after_preflight(warning: Option<&str>) -> bool {
     warning.is_none()
 }
 
-fn adopt_shells_and_sandboxes(sandbox_enabled: bool) -> crate::shell::ShellRegistry {
+fn adopt_shells_and_sandboxes(
+    sandboxes: std::sync::Arc<crate::daemon::executor::ghost_sandbox::SandboxState>,
+    sandbox_enabled: bool,
+) -> crate::shell::ShellRegistry {
     let swept = crate::shell::sweep_stale(&crate::config::shells_dir());
     if !swept.is_empty() {
         let ids: Vec<&str> = swept.iter().map(|id| id.as_str()).collect();
@@ -241,82 +244,96 @@ fn adopt_shells_and_sandboxes(sandbox_enabled: bool) -> crate::shell::ShellRegis
             store.values().filter_map(|r| r.sandbox.clone()).collect()
         });
         let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
-        tokio::spawn(async move {
-            let runner = crate::shell::real_runner(program);
-            let warning =
-                crate::daemon::executor::sbx_lifecycle::startup_preflight_warning(&runner).await;
-            match &warning {
-                Some(text) => {
-                    log::warn!("{text}");
-                    log_event(
-                        "sbx_startup_preflight",
-                        serde_json::json!({ "ok": false, "reason": text }),
-                    );
-                }
-                None => {
-                    log_event("sbx_startup_preflight", serde_json::json!({ "ok": true }));
-                }
-            }
-            if sweep_after_preflight(warning.as_deref()) {
-                let report =
-                    crate::daemon::executor::sbx_lifecycle::sweep_daemon_sandboxes(&runner, &live)
-                        .await;
-                // Nothing is known when the listing failed, so nothing is
-                // removed: a workspace removal is only safe against a live
-                // listing.
-                let workspaces_removed = if report.list_error.is_none() {
-                    let mut keep = live.clone();
-                    keep.extend(report.stopped.iter().cloned());
-                    keep.extend(report.failed.iter().map(|(name, _)| name.clone()));
-                    crate::daemon::executor::sbx_lifecycle::sweep_orphaned_workspaces(
-                        &crate::daemon::executor::sbx_lifecycle::workspace_root(),
-                        &keep,
-                    )
-                } else {
-                    Vec::new()
-                };
-                crate::daemon::utils::log_event(
-                    "sbx_startup_sweep",
-                    serde_json::json!({
-                        "removed": report.removed,
-                        "stopped": report.stopped,
-                        "failed": report.failed,
-                        "list_error": report.list_error,
-                        "secret_scopes_removed": report.secret_scopes_removed,
-                        "workspaces_removed": workspaces_removed,
-                    }),
-                );
-            } else {
-                crate::daemon::utils::log_event(
-                    "sbx_startup_sweep",
-                    serde_json::json!({ "skipped": "preflight failed" }),
-                );
-            }
-            // Whatever the local preflight said: cloud needs no local daemon.
-            match crate::daemon::executor::sbx_lifecycle::startup_cloud_sweep(&runner, &live).await
-            {
-                None => {}
-                Some(Err(reason)) => {
-                    log::warn!("{reason}");
-                    log_event(
-                        "sbx_cloud_sweep",
-                        serde_json::json!({ "skipped": "cloud preflight failed", "reason": reason }),
-                    );
-                }
-                Some(Ok(report)) => log_event(
-                    "sbx_cloud_sweep",
-                    serde_json::json!({
-                        "removed": report.removed,
-                        "stopped": report.stopped,
-                        "failed": report.failed,
-                        "list_error": report.list_error,
-                        "secret_scopes_removed": report.secret_scopes_removed,
-                    }),
-                ),
-            }
-        });
+        // Close the gate before the daemon serves: every creator waits for
+        // the sweep, so nothing makes state the snapshot above never saw.
+        sandboxes.close_startup_gate();
+        let sandboxes = std::sync::Arc::clone(&sandboxes);
+        tokio::spawn(startup_sandbox_sweep(
+            crate::shell::real_runner(program),
+            live,
+            sandboxes,
+        ));
     }
     reg
+}
+
+/// The startup sweep (M49 10c): today's preflight, sandbox, workspace and
+/// cloud sweeps, then the gate opens on every path. Until it opens, no
+/// sandbox, secret scope, workspace or trial is made.
+pub(crate) async fn startup_sandbox_sweep(
+    runner: crate::shell::SbxRunner,
+    live: Vec<String>,
+    sandboxes: std::sync::Arc<crate::daemon::executor::ghost_sandbox::SandboxState>,
+) {
+    let warning = crate::daemon::executor::sbx_lifecycle::startup_preflight_warning(&runner).await;
+    match &warning {
+        Some(text) => {
+            log::warn!("{text}");
+            log_event(
+                "sbx_startup_preflight",
+                serde_json::json!({ "ok": false, "reason": text }),
+            );
+        }
+        None => {
+            log_event("sbx_startup_preflight", serde_json::json!({ "ok": true }));
+        }
+    }
+    if sweep_after_preflight(warning.as_deref()) {
+        let report =
+            crate::daemon::executor::sbx_lifecycle::sweep_daemon_sandboxes(&runner, &live).await;
+        // Nothing is known when the listing failed, so nothing is
+        // removed: a workspace removal is only safe against a live
+        // listing.
+        let workspaces_removed = if report.list_error.is_none() {
+            let mut keep = live.clone();
+            keep.extend(report.stopped.iter().cloned());
+            keep.extend(report.failed.iter().map(|(name, _)| name.clone()));
+            crate::daemon::executor::sbx_lifecycle::sweep_orphaned_workspaces(
+                &crate::daemon::executor::sbx_lifecycle::workspace_root(),
+                &keep,
+            )
+        } else {
+            Vec::new()
+        };
+        crate::daemon::utils::log_event(
+            "sbx_startup_sweep",
+            serde_json::json!({
+                "removed": report.removed,
+                "stopped": report.stopped,
+                "failed": report.failed,
+                "list_error": report.list_error,
+                "secret_scopes_removed": report.secret_scopes_removed,
+                "workspaces_removed": workspaces_removed,
+            }),
+        );
+    } else {
+        crate::daemon::utils::log_event(
+            "sbx_startup_sweep",
+            serde_json::json!({ "skipped": "preflight failed" }),
+        );
+    }
+    // Whatever the local preflight said: cloud needs no local daemon.
+    match crate::daemon::executor::sbx_lifecycle::startup_cloud_sweep(&runner, &live).await {
+        None => {}
+        Some(Err(reason)) => {
+            log::warn!("{reason}");
+            log_event(
+                "sbx_cloud_sweep",
+                serde_json::json!({ "skipped": "cloud preflight failed", "reason": reason }),
+            );
+        }
+        Some(Ok(report)) => log_event(
+            "sbx_cloud_sweep",
+            serde_json::json!({
+                "removed": report.removed,
+                "stopped": report.stopped,
+                "failed": report.failed,
+                "list_error": report.list_error,
+                "secret_scopes_removed": report.secret_scopes_removed,
+            }),
+        ),
+    }
+    sandboxes.open_startup_gate();
 }
 
 async fn bind_and_serve_ipc(state: Arc<DaemonState>, shutdown: Arc<AtomicBool>) -> Result<()> {
@@ -524,7 +541,9 @@ async fn run_daemon_after_lock(
     }
     crate::daemon::restart::clear_failure_record();
 
-    let shells = adopt_shells_and_sandboxes(startup_config.sandbox.enabled);
+    let sandboxes: Arc<crate::daemon::executor::ghost_sandbox::SandboxState> =
+        Arc::new(crate::daemon::executor::ghost_sandbox::SandboxState::default());
+    let shells = adopt_shells_and_sandboxes(Arc::clone(&sandboxes), startup_config.sandbox.enabled);
 
     let shutdown: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
 
@@ -560,7 +579,7 @@ async fn run_daemon_after_lock(
         RunRegistry::default(),
         crate::daemon::stats::global().clone(),
         Arc::new(crate::daemon::spend::SpendLedger::default()),
-        std::sync::Arc::new(crate::daemon::executor::ghost_sandbox::SandboxState::default()),
+        Arc::clone(&sandboxes),
         crate::mcp::McpSupervisor::new(),
         started_at,
     );
@@ -585,7 +604,9 @@ async fn run_daemon_after_lock(
 
 #[cfg(test)]
 mod tests {
-    use super::{startup_config, sweep_after_preflight};
+    use super::{startup_config, startup_sandbox_sweep, sweep_after_preflight};
+    use crate::daemon::executor::ghost_sandbox::SandboxState;
+    use std::sync::Arc;
 
     #[test]
     fn startup_config_reports_each_warning() {
@@ -625,6 +646,49 @@ mod tests {
         assert!(
             !sweep_after_preflight(Some("sandbox unavailable: the sbx daemon is not running …")),
             "the sweep's `sbx ls` starts a stopped daemon, undoing the warning"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_startup_sweep_opens_the_gate_on_every_path() {
+        let (_home, _dir) = crate::test_home();
+
+        // A failed preflight skips the sweeps, but the gate still opens.
+        let state = Arc::new(SandboxState::default());
+        state.close_startup_gate();
+        let (runner, calls, canned) = crate::daemon::executor::ghost_sandbox::test_support::fake();
+        canned
+            .lock()
+            .unwrap()
+            .push(crate::daemon::executor::ghost_sandbox::test_support::run(
+                Some(1),
+                "",
+                "boom",
+            ));
+        startup_sandbox_sweep(runner, Vec::new(), Arc::clone(&state)).await;
+        assert!(
+            !state
+                .wait_for_startup_sweep(std::time::Duration::from_millis(1))
+                .await
+                .is_err(),
+            "a failed preflight still opens the gate"
+        );
+        assert!(
+            !calls.lock().unwrap().is_empty(),
+            "the preflight ran through the fake runner"
+        );
+
+        let state = Arc::new(SandboxState::default());
+        state.close_startup_gate();
+        let (runner, _calls, canned) = crate::daemon::executor::ghost_sandbox::test_support::fake();
+        crate::daemon::executor::ghost_sandbox::test_support::push_ready(&canned);
+        startup_sandbox_sweep(runner, Vec::new(), Arc::clone(&state)).await;
+        assert!(
+            state
+                .wait_for_startup_sweep(std::time::Duration::from_millis(1))
+                .await
+                .is_ok(),
+            "a good preflight opens the gate too"
         );
     }
 }

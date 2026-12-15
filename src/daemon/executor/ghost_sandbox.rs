@@ -5,6 +5,7 @@
 //! one sandbox however many turns and commands it has.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use crate::daemon::executor::sbx::{SandboxKind, script_name_is_safe, stage_cp_args};
 use crate::shell::{Owner, SbxRunner, ShellRegistry};
@@ -38,7 +39,18 @@ pub struct SandboxState {
     /// installed by `run_daemon`; `None` in tests and in CLI processes.
     pub(crate) trial_ghost_runner:
         std::sync::Mutex<Option<super::fit_trial_ghost::TrialGhostRunner>>,
+    /// The startup-sweep gate (M49 10c): `true` from the moment the daemon
+    /// decides to sweep until `startup_sandbox_sweep` finishes, so no
+    /// creator makes sandbox state the sweep's snapshot never saw. A fresh
+    /// state (every test's) starts open; a daemon with the sandbox off
+    /// never closes it.
+    startup_gate_closed: std::sync::atomic::AtomicBool,
+    /// Wakes the waiters `wait_for_startup_sweep` parks on the gate.
+    startup_gate: tokio::sync::Notify,
 }
+
+/// How long a sandbox creator waits for the startup sweep before refusing.
+pub const STARTUP_SWEEP_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 impl SandboxState {
     /// The trial-ghost runner the daemon installed, if any.
@@ -59,6 +71,39 @@ impl SandboxState {
         }
         let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
         crate::shell::real_runner(program)
+    }
+
+    /// Close the startup-sweep gate: no sandbox creator may make state
+    /// until the startup sweep has run.
+    pub fn close_startup_gate(&self) {
+        self.startup_gate_closed.store(true, Ordering::SeqCst);
+    }
+
+    /// Open the startup-sweep gate and wake every waiter.
+    pub fn open_startup_gate(&self) {
+        self.startup_gate_closed.store(false, Ordering::SeqCst);
+        self.startup_gate.notify_waiters();
+    }
+
+    /// Wait at most `limit` for the startup sweep to finish. `Ok` at once
+    /// when the gate is already open; `Err` — an operator-facing reason
+    /// starting `sandbox unavailable:` — when the limit runs out first.
+    pub async fn wait_for_startup_sweep(&self, limit: std::time::Duration) -> Result<(), String> {
+        // Register for the notification before checking the flag, or an
+        // open that lands between the two is lost.
+        let notified = self.startup_gate.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if !self.startup_gate_closed.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        match tokio::time::timeout(limit, notified).await {
+            Ok(()) => Ok(()),
+            Err(_) => Err(
+                "sandbox unavailable: the startup sandbox sweep has not finished; try again shortly"
+                    .to_string(),
+            ),
+        }
     }
 }
 
@@ -162,6 +207,10 @@ pub async fn ensure_sandbox(
     if sandboxes.created.lock().unwrap_or_log().contains(&name) {
         return Ok(name);
     }
+    // The sweep's snapshot was taken before this daemon served: anything it
+    // did not see is removed. Wait until the sweep has run (or has been
+    // skipped by a failed preflight) before leaving state behind.
+    sandboxes.wait_for_startup_sweep(STARTUP_SWEEP_WAIT).await?;
     let preflight = if kind == SandboxKind::CloudGhost {
         crate::daemon::executor::sbx_lifecycle::cloud_preflight(run).await
     } else {
@@ -1405,6 +1454,123 @@ mod tests {
         assert!(
             !is_created(&b, &name),
             "a second SandboxState must not see the first's created set"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_startup_gate_is_open_by_default() {
+        let state = SandboxState::default();
+        assert!(
+            state
+                .wait_for_startup_sweep(std::time::Duration::from_millis(1))
+                .await
+                .is_ok(),
+            "a fresh state has no sweep pending: the gate starts open"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_create_waits_for_the_startup_sweep() {
+        let (_home, _dir) = crate::test_home();
+        let session = "t-gate";
+        let state = Arc::new(SandboxState::default());
+        state.close_startup_gate();
+        let (runner, calls, canned) = fake();
+        push_ready(&canned);
+        canned.lock().unwrap().push(ok_run("")); // the create
+        let cfg = enabled_sbx();
+
+        let task_runner = std::sync::Arc::clone(&runner);
+        let task_state = Arc::clone(&state);
+        let task = tokio::spawn(async move {
+            ensure_sandbox(
+                &task_state,
+                &task_runner,
+                &cfg,
+                SandboxKind::Ghost,
+                session,
+                None,
+            )
+            .await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            !task.is_finished(),
+            "the create waits for the startup sweep instead of making state"
+        );
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "no sbx call while the gate is closed: {:?}",
+            calls.lock().unwrap()
+        );
+        state.open_startup_gate();
+
+        let got = task
+            .await
+            .expect("ensure task")
+            .expect("the create succeeds once the gate opens");
+        assert_eq!(got, sbx::sandbox_name(SandboxKind::Ghost, session));
+        assert!(
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|argv| argv.first().map(String::as_str) == Some("create")),
+            "the create ran after the gate opened: {:?}",
+            calls.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_create_refuses_when_the_sweep_never_finishes() {
+        let state = SandboxState::default();
+        state.close_startup_gate();
+        let (_runner, calls, _canned) = fake();
+
+        let err = state
+            .wait_for_startup_sweep(std::time::Duration::from_millis(30))
+            .await
+            .expect_err("a closed gate past the limit refuses");
+
+        assert!(
+            err.contains("sandbox unavailable"),
+            "the refusal is operator-facing: {err}"
+        );
+        assert!(
+            err.contains("startup sandbox sweep"),
+            "the refusal names the sweep: {err}"
+        );
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "no sbx call on a refused create: {:?}",
+            calls.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_known_sandbox_needs_no_wait() {
+        let (_home, _dir) = crate::test_home();
+        let session = "t-gate-known";
+        let state = SandboxState::default();
+        state.close_startup_gate();
+        let name = sbx::sandbox_name(SandboxKind::Ghost, session);
+        state.created.lock().unwrap_or_log().insert(name.clone());
+        let (runner, calls, _canned) = fake();
+        let cfg = enabled_sbx();
+
+        let got = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            ensure_sandbox(&state, &runner, &cfg, SandboxKind::Ghost, session, None),
+        )
+        .await
+        .expect("the fast path answers at once")
+        .expect("a sandbox the daemon already made needs no wait");
+
+        assert_eq!(got, name);
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "no sbx call on the fast path: {:?}",
+            calls.lock().unwrap()
         );
     }
 

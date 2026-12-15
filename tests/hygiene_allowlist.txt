@@ -54,5 +54,6 @@ fn src/ai/types/pending_wire.rs PendingCall::arguments_value 157
 # M49 phase-09b3 — the pass-record block in trial_sandbox.
 fn src/daemon/executor/dispatch_fit.rs trial_sandbox 154
 # M49 phase-08b2 — runbook trials (the `ghost:` binding in the route arm).
-# M49 phase-09b3 — apply_sandbox_fit.
-fn src/daemon/executor/route.rs route 194
+# M49 phase-09b3 — apply_sandbox_fit. M49 phase-10c — the trial arm waits
+# for the startup sweep.
+fn src/daemon/executor/route.rs route 200
