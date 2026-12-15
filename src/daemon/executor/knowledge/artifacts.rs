@@ -213,7 +213,9 @@ where
             "Error: cannot write runbooks in a Ghost Shell (requires user approval).".to_string(),
         ));
     }
-    let existing_content = crate::runbook::load_runbook(name).ok().map(|rb| rb.content);
+    // The whole file, frontmatter included: the new `content` is a whole
+    // file, so a body-only old side shows an unchanged frontmatter as added.
+    let existing_content = crate::runbook::read_runbook_file(name).ok();
     client
         .send(Response::RunbookWritePrompt {
             id: id.to_string(),
@@ -454,6 +456,49 @@ mod tests {
         assert!(
             crate::scripts::read_script("x.sh").is_err(),
             "no script file is written for a mismatched-id reply"
+        );
+    }
+
+    /// M49 10e F6 (#34): the runbook prompt's old side is the file's whole
+    /// text, frontmatter included, so an unchanged frontmatter diffs as
+    /// context, not as added lines.
+    #[tokio::test]
+    async fn write_runbook_prompt_diffs_against_the_whole_file() {
+        let _guard = crate::test_home();
+        let old = "---\ntags: [probe]\nenabled: true\n---\n# Runbook: probe\n\n## Alert Criteria\n- always\n\n## Steps\n1. one\n";
+        crate::runbook::write_runbook("probe", old).expect("seed the runbook");
+        let store: &'static crate::daemon::session::SessionStore =
+            Box::leak(Box::new(crate::daemon::session::SessionStore::new()));
+        let ns: &[&str] = &["global"];
+        let ctx = ArtifactCtx {
+            session_id: None,
+            sessions: store,
+            saved_name: None,
+            turn_count: 0,
+            is_ghost: false,
+            namespaces: ns,
+        };
+        let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(Vec::new()));
+        let mut out = Vec::new();
+        let mut client = crate::daemon::executor::client::StreamClient::new(&mut out, &mut reader);
+        let new = old.replace("1. one\n", "1. two\n");
+        let _ = write_runbook("w1", "probe", &new, &ctx, &mut client).await;
+
+        let first = String::from_utf8_lossy(&out)
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str::<Response>(l).expect("a Response frame"))
+            .expect("the prompt frame");
+        let Response::RunbookWritePrompt {
+            existing_content, ..
+        } = first
+        else {
+            panic!("expected RunbookWritePrompt, got {first:?}");
+        };
+        assert_eq!(
+            existing_content.as_deref(),
+            Some(old),
+            "the old side is the whole file, frontmatter included"
         );
     }
 

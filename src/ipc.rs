@@ -633,8 +633,9 @@ pub enum Response {
     },
     /// The AI wants to write a runbook; the client MUST show the content and
     /// prompt the user for approval, then return `Request::RunbookWriteResponse`.
-    /// `existing_content` is `Some` when the runbook already exists on disk so
-    /// the client can render a diff instead of the raw new content.
+    /// `existing_content` is `Some` when the runbook already exists on disk —
+    /// the file's whole text, frontmatter included, as `content` is — so the
+    /// client can render a diff instead of the raw new content.
     RunbookWritePrompt {
         id: String,
         runbook_name: String,

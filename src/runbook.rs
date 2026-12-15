@@ -249,6 +249,15 @@ pub fn load_runbook(name: &str) -> Result<Runbook> {
     })
 }
 
+/// The runbook file's whole text, frontmatter included — the old side of
+/// `write_runbook`'s approval diff, which compares whole files (M49 10e F6,
+/// #34). Unlike [`load_runbook`] it parses nothing and counts no execution.
+pub fn read_runbook_file(name: &str) -> Result<String> {
+    validate_runbook_name(name)?;
+    let path = runbooks_dir().join(format!("{}.md", name));
+    std::fs::read_to_string(&path).with_context(|| format!("reading runbook at {}", path.display()))
+}
+
 /// Write (create or update) a runbook at `~/.daemoneye/runbooks/<name>.md`.
 pub fn write_runbook(name: &str, content: &str) -> Result<()> {
     validate_runbook_name(name)?;
