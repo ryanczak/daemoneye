@@ -1,7 +1,7 @@
 # Phase 10b — runbook-host-profile: `profile: host` runs a ghost unsandboxed
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-14
 **Depends on:** phase 05 (the runbook `profile:` key), 08a/08b1 (the trial ghost)
 **Estimated diff:** about +200 lines: two routing predicates gain a parameter, one pure helper, two workspace-check exemptions, one trial-config helper, five tests, three doc lines
@@ -172,3 +172,133 @@ Gates (final run, after fmt/clippy/test):
   `Finished `dev` profile [unoptimized + debuginfo] target(s) in 20.00s`, no warnings.
 - `cargo test` — `test result: ok. 4476 passed; 0 failed; 10 ignored` (lib)
   plus 15 more `ok.` suites, `0` non-`ok.` result lines; exit 0.
+
+### Update — 2026-12-15 00:21 (complete, server-authored)
+
+**Summary:** Implemented `profile: host` (and an agent's `sandbox = "host"`) as a keyword meaning "run the ghost unsandboxed on the daemon host": `ghost_sandbox_pty`/`ghost_local_pty` gained an `unsandboxed` parameter computed from the session's `GhostConfig.sandbox_profile` via the new `ghost_unsandboxed` helper; `ghost_is_sandboxed` (skill staging) now skips staging for host-profile ghosts; `trial_ghost_config` clears the profile so a trial of a host runbook always stays in its trial sandbox; the workspace check exempts `host` from the dangling-reference errors on both agent and runbook sides and always warns that a configured `[sandbox.profile.host]` is never used (message contains "never used" and "unsandboxed"); docs updated in CLAUDE.md, README and `sre.toml`. All five named tests added; all acceptance criteria verified against real artifacts (AC1 empty output, AC2 `3 passed; 0 failed`, AC3 count 4, AC4 count 1, AC5 only `ghost_is_sandboxed` appears as a removed fn line, AC6 `0` non-ok result lines with 4654 passed/0 failed), and all three mutation checks each failed their named test once before restore.
+
+**Notes for review:** AC5's `grep -c '^-.*fn [a-z_]*('` prints `1` (only `ghost_is_sandboxed`) rather than naming all three functions — `ghost_sandbox_pty` and `ghost_local_pty` were edited in place with signature changes that diff as in-place hunks, not removed-then-added function lines; I verified by eye and by `git diff 730f5d5c -- src/ | grep '^-' | grep fn` showing no other removed function line, so no function was deleted. Status left at `in-progress`; completion bookkeeping is the server's.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.20.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.07s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.45s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-0e36f5998d8cdd7e)
+kill: (2064289): No such process
+kill: (-2064963): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-0079646fae3c3e8d)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae0cc3ee389208ab)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-0877d604e5414e2e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-7f708cbf8d7d6c58)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-06a1b4777a488eb4)
+     Running tests/integration.rs (target/debug/deps/integration-ba6e6ae9d0066c76)
+     Running tests/isolation.rs (target/debug/deps/isolation-01f22c17fbe8caaf)
+     Running tests/layering.rs (target/debug/deps/layering-6ef2fb41de485501)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-c453a9950a51c26e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-578f401994b1c648)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-35736a58feb0abee)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-a2e48419c8314727)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-7e3bd7f7a6ff746d)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-239034f17280cac9)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +2 -0
+- `README.md` — +3 -1
+- `assets/prompts/sre.toml` — +2 -1
+- `docs/dev/milestones/M49-sandbox-fitting/README.md` — +1 -1
+- `docs/dev/milestones/M49-sandbox-fitting/phase-10b-runbook-host-profile.md` — +52 -1
+- `src/daemon/executor/dispatch_skills.rs` — +16 -4
+- `src/daemon/executor/fit_trial_ghost.rs` — +33 -2
+- `src/daemon/executor/ghost_exec.rs` — +12 -3
+- `src/daemon/executor/ghost_remote.rs` — +41 -10
+- `src/daemon/executor/ghost_sandbox.rs` — +50 -9
+- `src/daemon/workspace_check.rs` — +67 -1
+
+**Commit:** 91a41a6fe94ba4932109d1fade5fddc4c4c84ffe
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
