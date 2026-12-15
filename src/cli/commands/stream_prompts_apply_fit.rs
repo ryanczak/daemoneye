@@ -26,7 +26,11 @@ pub(super) fn apply_fit_prompt_lines(target: &str, lines: &[String]) -> Vec<Stri
     } else {
         out.extend(lines.iter().map(|l| format!("    {l}\n")));
     }
-    out.push("  scheduled runs of the target use this sandbox from now on\n".to_string());
+    out.push(if target.starts_with("runbook:") {
+        "  every ghost run of the runbook uses this sandbox from now on\n".to_string()
+    } else {
+        "  scheduled runs of the job use this sandbox from now on\n".to_string()
+    });
     out
 }
 
@@ -96,7 +100,20 @@ mod tests {
             joined.contains("    grant: host: api.example.com\n"),
             "{joined}"
         );
-        assert!(joined.contains("scheduled runs"), "{joined}");
+        assert!(
+            joined.contains("scheduled runs of the job use this sandbox"),
+            "{joined}"
+        );
+    }
+
+    #[test]
+    fn a_runbook_apply_says_every_ghost_run_uses_the_sandbox() {
+        let joined = apply_fit_prompt_lines("runbook:probe", &[]).join("");
+        assert!(
+            joined.contains("every ghost run of the runbook uses this sandbox"),
+            "{joined}"
+        );
+        assert!(!joined.contains("scheduled runs"), "{joined}");
     }
 
     #[test]

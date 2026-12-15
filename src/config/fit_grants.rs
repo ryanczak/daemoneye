@@ -90,7 +90,9 @@ fn kit_grants(draft: &FitDraft, grants: &mut Vec<String>) {
                     .and_then(|c| c.get("service"))
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("?");
-                let mut line = format!("secret: {service}");
+                // Not `secret: …`: the masker reads `secret:` as a secret
+                // assignment and would hide the service name (M49 10e F4).
+                let mut line = format!("secret {service}");
                 let domains: Vec<String> = config
                     .and_then(|c| c.get("apiKey"))
                     .and_then(|k| k.get("inject"))
@@ -205,6 +207,17 @@ mod tests {
     use super::super::fit_drafts::{FitTarget, write_draft};
     use super::*;
 
+    #[test]
+    fn a_secret_grant_line_survives_masking() {
+        crate::ai::filter::init_masking(&[]);
+        let line = "grant: secret livefit, sent to httpbin.org";
+        assert_eq!(
+            crate::ai::filter::mask_sensitive(line),
+            line,
+            "the panel names the service, not <REDACTED>"
+        );
+    }
+
     /// Write a draft for `job:a1` (draft name `fit-job-a1`) in `tmp` and
     /// return it — the same store `write_draft` gives production.
     fn draft_in(tmp: &tempfile::TempDir, kit_yaml: &str, profile_toml: &str) -> FitDraft {
@@ -275,7 +288,7 @@ capabilities:
                 "host: api.github.com (methods: GET; paths: /repos/**)",
                 "host denied: evil.example.com",
                 "build host: deb.debian.org",
-                "secret: gh, sent to api.github.com, uploads.github.com",
+                "secret gh, sent to api.github.com, uploads.github.com",
                 "scratch: /scratch (tmpfs)",
                 "capability: lifecycle@1",
             ]
