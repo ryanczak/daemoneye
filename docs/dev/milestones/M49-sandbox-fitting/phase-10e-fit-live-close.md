@@ -11,6 +11,7 @@
 ## Status history
 
 - 2026-12-14 — drafted (todo).
+- 2026-12-14 — the PE chose § 0 option A (the pending verdict), built first as phase 10e0.
 
 ## Goal
 
@@ -48,7 +49,7 @@ So **a script whose success depends on its secret cannot be fitted today**, and 
 - **B — the trial writes the binding.** Revise the 2026-12-14 ruling: the trial's once-per-target prompt names the binding, and the trial writes it. The apply keeps it, and a refused or abandoned fit removes it. The trial then proves everything, but a binding outlives an abandoned fit unless it is cleaned up.
 - **C — no change.** Fit only scripts whose exit does not depend on the secret, and prove the secret at the first scheduled run. The script-fit exit criterion is narrowed to match.
 
-**My recommendation is A.** It keeps the ruling, it is honest that the credential is unproven, and the first run proves it. If the PE picks A or B, this phase waits for that code phase and its review. § 2.1 is written for A, with a note at each step that changes under B or C.
+**The PE chose A on 2026-12-14; it is phase 10e0.** (Drafting recommendation: A.) It keeps the ruling, it is honest that the credential is unproven, and the first run proves it. If the PE picks A or B, this phase waits for that code phase and its review. § 2.1 is written for A, with a note at each step that changes under B or C.
 
 ## 1. Harness
 

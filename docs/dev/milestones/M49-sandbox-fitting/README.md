@@ -79,6 +79,7 @@ sbx enforces every grant; DaemonEye only drafts, trials and binds.
 - **Apply needs a passed trial of the unchanged draft in the same session.** This confirms phase 09b3 as built.
 - **Secrets are global.** The user stores a fitted kit's secret with `sbx secret set <service>`, without `--sandbox`. doctor must not warn about a global secret that a fitted kit's binding names. (Phase 10d.)
 - **Writable mounts stay workspaces.** Read-only and writable mounts are both sbx workspaces, as phase 04 built them. A `--mount` is never used. It cannot be read-only, and moving only the writable mounts to it would leave two mechanisms and a mount declared in two places.
+- **A trial blocked only by an unbound credential can be applied.** It reports `fit: works once bound (<service>)`, and `apply_sandbox_fit` accepts it. The apply's panel says the credential is unproven until the first run after the apply, and that run proves it. A trial that exits 0 with an unbound credential gets the same verdict. (Phase 10e § 0, option A; built in phase 10e0.)
 
 ## Findings at scoping (2026-12-13)
 
@@ -163,6 +164,7 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 | 10b | runbook-host-profile ([phase-10b-runbook-host-profile.md](phase-10b-runbook-host-profile.md)) — a runbook's `profile: host` runs its ghost unsandboxed | done |
 | 10c | startup-sweep-race ([phase-10c-startup-sweep-race.md](phase-10c-startup-sweep-race.md)) — no sandbox is made until the startup sweep has run | done |
 | 10d | doctor-fitted-secrets ([phase-10d-doctor-fitted-secrets.md](phase-10d-doctor-fitted-secrets.md)) — doctor's secrets row accepts a global secret a fitted kit's binding names | done        |
+| 10e0 | works-once-bound ([phase-10e0-works-once-bound.md](phase-10e0-works-once-bound.md)) — `fit: works once bound (<service>)`: a trial blocked only by an unbound credential can be applied; the first run proves it | todo |
 | 10e | fit-live-close ([phase-10e-fit-live-close.md](phase-10e-fit-live-close.md)) — the architecture § 2.6 update (done, 96ff5509), the live script and runbook fits, the milestone close (PE gates) | todo |
 
 ## Notes
