@@ -53,15 +53,21 @@ fn e2e_removed_pane_read_tools_are_absent_from_every_render() {
 
 #[test]
 fn e2e_no_pane_identifiers_in_tool_descriptions() {
-    // The milestone's exit criterion: no %-pane identifier anywhere in the
-    // tool surface the model is shown.
+    // The milestone's exit criterion: no %-pane identifier (`%` then a
+    // digit, as tmux's `%12`) anywhere in the tool surface the model is
+    // shown. A printf-style `%s` (a credential's inject format) is not one.
+    let pane_id = |text: &str| {
+        text.as_bytes()
+            .windows(2)
+            .any(|w| w[0] == b'%' && w[1].is_ascii_digit())
+    };
     let mut offenders: Vec<String> = Vec::new();
     for t in TOOLS {
-        if t.description.contains('%') {
+        if pane_id(t.description) {
             offenders.push(format!("{} (description)", t.name));
         }
         for p in t.params {
-            if p.description.contains('%') {
+            if pane_id(p.description) {
                 offenders.push(format!("{}.{}", t.name, p.name));
             }
         }

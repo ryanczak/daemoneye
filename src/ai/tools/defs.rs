@@ -1668,13 +1668,45 @@ pub static TOOLS: &[ToolDef] = &[
                 name: "kit_yaml",
                 ty: ParamTy::Str,
                 required: true,
-                description: "The draft kit's kit.yaml text (kind: mixin).",
+                description: "The draft kit's kit.yaml text: kit-spec v3, `kind: mixin`, with \
+                              no `metadata` or name field (the draft names the kit itself). \
+                              Each grant is one capability. An example granting one host and \
+                              one secret, injected by sbx's proxy:\n\
+                              schemaVersion: \"3\"\n\
+                              kind: mixin\n\
+                              capabilities:\n\
+                              \x20 - type: com.docker.sandbox/network-policy@2\n\
+                              \x20   config:\n\
+                              \x20     runtime:\n\
+                              \x20       allow: [api.example.com]\n\
+                              \x20 - type: com.docker.sandbox/credential@1\n\
+                              \x20   config:\n\
+                              \x20     service: example\n\
+                              \x20     phase: runtime\n\
+                              \x20     apiKey:\n\
+                              \x20       name: EXAMPLE_KEY\n\
+                              \x20       proxyManaged: true\n\
+                              \x20       inject:\n\
+                              \x20         - domain: api.example.com\n\
+                              \x20           header: Authorization\n\
+                              \x20           format: \"Bearer %s\"\n\
+                              A credential's inject domain must also be in the runtime allow \
+                              list; `service` is the name the user stores the secret under with \
+                              `sbx secret set <service>`. A kit with no grants is \
+                              `schemaVersion: \"3\"` and `kind: mixin` alone.",
             },
             ParamDef {
                 name: "profile_toml",
                 ty: ParamTy::Str,
                 required: true,
-                description: "The draft profile's TOML text: kit, mixins, network, mounts.",
+                description: "The draft profile's TOML text. `mixins` must name the draft's \
+                              kit (`fit-job-<id>` or `fit-rb-<name>`); `network` is \
+                              `{ proxy = {} }` (the kit carries the allows); each host directory \
+                              the target reads is one read-only mount, the same path inside: \
+                              \nnetwork = { proxy = {} }\nmixins = [\"fit-job-<id>\"]\n\n\
+                              [[mounts]]\nhost = \"/srv/data\"\npath = \"/srv/data\"\n\
+                              Add `writable = true` to a mount only after a trial showed a write \
+                              there.",
             },
         ],
     },
