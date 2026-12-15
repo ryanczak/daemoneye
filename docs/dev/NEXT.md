@@ -18,12 +18,16 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M49 phase 10c startup-sweep-race
-([`phase-10c-startup-sweep-race.md`](milestones/M49-sandbox-fitting/phase-10c-startup-sweep-race.md)),
-drafted 2026-12-14, todo. Then 10d (doctor and fitted global secrets) and
-10e fit-live-close (the PE's gates).
+**Active phase:** M49 phase 10d doctor-fitted-secrets
+([`phase-10d-doctor-fitted-secrets.md`](milestones/M49-sandbox-fitting/phase-10d-doctor-fitted-secrets.md)),
+drafted 2026-12-14, todo. Then 10e fit-live-close (the PE's gates).
 
-M49 history: Phase 10b runbook-host-profile
+M49 history: Phase 10c startup-sweep-race
+([`phase-10c-startup-sweep-race.md`](milestones/M49-sandbox-fitting/phase-10c-startup-sweep-race.md)),
+done 2026-12-14 (approved first try, turn 155; no sandbox, secret scope or
+trial is made until the startup sweep has run; the architect then added a
+drop guard so a panicking sweep still opens the gate).
+Phase 10b runbook-host-profile
 ([`phase-10b-runbook-host-profile.md`](milestones/M49-sandbox-fitting/phase-10b-runbook-host-profile.md)),
 done 2026-12-14 (approved first try, turn 122; a runbook's or agent's
 `host` profile runs the ghost unsandboxed, and a runbook trial still runs

@@ -354,3 +354,12 @@ Reviewer re-runs (each once):
   1. A panic in `startup_sandbox_sweep` leaves the gate closed until the daemon restarts. After that, every sandbox create and trial waits 120 s and then refuses. That still fails closed (nothing runs on the host), but it is a lasting outage. A drop guard that opens the gate would cover it. Before this phase, a panicking sweep only skipped the sweep.
   2. The gate wait sends no keepalive. The chat client gives up after 90 s of silence before the first content, or 120 s after it. A wait that runs the full 120 s in the trial arm or in a chat `wait: false` could trip that limit before the refusal arrives. The sbx create and trial paths already behave this way, and the sweep normally finishes in seconds.
 - **Nits:** the trial arm waits before `trial_sandbox`'s ghost, no-session and sandbox-disabled refusals, so during the startup window a call that would be refused can still wait up to 120 s first (the spec put the wait there). `a_create_refuses_when_the_sweep_never_finishes` calls the wait directly, so its "no sbx call" assertion holds trivially. The executor's evidence for mutation 3 is muddled, but the reviewer's re-run confirms the failure.
+
+### Architect follow-up to the review — 2026-12-14
+
+- **Finding 1 fixed (85650e2c).** A sweep that panicked left the gate closed until the next restart.
+  - `startup_sandbox_sweep` now opens the gate through a drop guard, `SandboxState::open_gate_on_drop` → `StartupGateGuard`. The guard opens the gate on a normal end and on an unwinding panic alike.
+  - The new test is `a_panicking_sweep_still_opens_the_gate`. Mutation: an empty `Drop` makes it fail, `test result: FAILED. 0 passed; 1 failed`.
+  - Gates: fmt clean; clippy clean; full `cargo test` with `grep -vc 'ok\.'` printing `0`; lib `ok. 4482 passed; 0 failed; 10 ignored`.
+  - The shim check logged 0 calls and pgrep printed 0. The leak check printed nothing, and `~/.config/sbx` is absent.
+- **Finding 2 left as it is.** The 120 s wait sends no keepalive. The sweep normally ends within seconds, and the existing sbx create and trial paths behave the same way.
