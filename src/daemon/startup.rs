@@ -265,6 +265,8 @@ pub(crate) async fn startup_sandbox_sweep(
     live: Vec<String>,
     sandboxes: std::sync::Arc<crate::daemon::executor::ghost_sandbox::SandboxState>,
 ) {
+    // Opens the gate however the sweep ends, a panic included.
+    let _open = sandboxes.open_gate_on_drop();
     let warning = crate::daemon::executor::sbx_lifecycle::startup_preflight_warning(&runner).await;
     match &warning {
         Some(text) => {
@@ -333,7 +335,6 @@ pub(crate) async fn startup_sandbox_sweep(
             }),
         ),
     }
-    sandboxes.open_startup_gate();
 }
 
 async fn bind_and_serve_ipc(state: Arc<DaemonState>, shutdown: Arc<AtomicBool>) -> Result<()> {
@@ -646,6 +647,25 @@ mod tests {
         assert!(
             !sweep_after_preflight(Some("sandbox unavailable: the sbx daemon is not running …")),
             "the sweep's `sbx ls` starts a stopped daemon, undoing the warning"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_panicking_sweep_still_opens_the_gate() {
+        let state = Arc::new(SandboxState::default());
+        state.close_startup_gate();
+        let held = Arc::clone(&state);
+        let task = tokio::spawn(async move {
+            let _open = held.open_gate_on_drop();
+            panic!("the sweep died");
+        });
+        assert!(task.await.is_err(), "the task panicked");
+        assert!(
+            state
+                .wait_for_startup_sweep(std::time::Duration::from_millis(1))
+                .await
+                .is_ok(),
+            "a sweep that panics still opens the gate"
         );
     }
 

@@ -52,6 +52,16 @@ pub struct SandboxState {
 /// How long a sandbox creator waits for the startup sweep before refusing.
 pub const STARTUP_SWEEP_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// Opens its `SandboxState`'s startup-sweep gate when dropped
+/// ([`SandboxState::open_gate_on_drop`]).
+pub struct StartupGateGuard(Arc<SandboxState>);
+
+impl Drop for StartupGateGuard {
+    fn drop(&mut self) {
+        self.0.open_startup_gate();
+    }
+}
+
 impl SandboxState {
     /// The trial-ghost runner the daemon installed, if any.
     pub fn trial_ghost_runner(&self) -> Option<super::fit_trial_ghost::TrialGhostRunner> {
@@ -83,6 +93,13 @@ impl SandboxState {
     pub fn open_startup_gate(&self) {
         self.startup_gate_closed.store(false, Ordering::SeqCst);
         self.startup_gate.notify_waiters();
+    }
+
+    /// A guard that opens the startup-sweep gate when it drops: on the
+    /// sweep's normal end and on a panic that unwinds it alike, so a sweep
+    /// that dies never leaves every sandbox create waiting out its limit.
+    pub fn open_gate_on_drop(self: &Arc<Self>) -> StartupGateGuard {
+        StartupGateGuard(Arc::clone(self))
     }
 
     /// Wait at most `limit` for the startup sweep to finish. `Ok` at once
