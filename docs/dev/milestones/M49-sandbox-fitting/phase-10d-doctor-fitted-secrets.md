@@ -1,7 +1,7 @@
 # Phase 10d — doctor-fitted-secrets: a global secret a fitted kit's binding names is expected
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-14
 **Depends on:** phase 09a (the binding file's parser), 09b3 (`apply_sandbox_fit` writes the binding)
 **Estimated diff:** about +150 lines: one pure parser, one reader, two `DoctorInputs` fields, the split in `secrets_check`, five tests, two doc sentences
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-14 — drafted (todo).
+- 2026-12-14 — in-progress, then review (executor complete, commit 9242620c).
+- 2026-12-14 — done (approved first try).
 
 ## Why
 
@@ -275,3 +277,22 @@ kill: (-2303235): No such process
 **Commit:** 9242620ca4cb4cea64b75c0c9cdebce90a8f53f1
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-14
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none
+- **Calibration:** Fact 3 was wrong: `DoctorInputs` has an `impl Default` (the "~189" literal is its body), not "no `Default`". Harmless here, since the spec only asked for the fields in all three literals.
+
+Reviewer re-runs (independent, from `bash -c`):
+
+- Gates: `cargo fmt --all -- --check` clean; `cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test` → every `test result:` line `ok.` (`grep -vc 'ok\.'` → `0`), lib `test result: ok. 4487 passed; 0 failed; 10 ignored`. `hygiene` 16, `layering` 13, `doc_truth` 14 passed; no allowlist line added or grown. The new edge `cli` → `config::fit_apply` points down a layer.
+- AC1 printed nothing; AC2 `12`; AC3 `test result: ok. 45 passed; 0 failed`; AC4 `CLAUDE.md:1` / `README.md:1`; AC5 `0`; AC6 `absent` before and after the full run.
+- Mutations (each restored with `git checkout`, tree clean after): 1 (both filters forced to "unbound") → `a_global_secret_a_binding_names_is_not_a_warning` FAILED; 2 (the `bound_services_error` push removed) → `an_unreadable_binding_file_is_a_warning` FAILED; 3 (`create_dir_all(home.join(".config/sbx"))` first) → `read_bound_services_answers_empty_without_a_file` FAILED.
+- Leak check: nothing new under `~/.daemoneye` past the marker; `~/.config/sbx` absent. Shim check: `cargo test --lib` under the refusing `sbx` shim ok, shim log 0 lines, `pgrep -fc '^/usr/bin/sbx daemon start'` 0.
+- Diff read: `read_bound_services` only reads (`NotFound` → `Ok(vec![])`, other errors name the path); production resolves it under `mount_home()` = the parent of `~/.daemoneye`, the same home `FitPaths` uses; tests use a `tempdir`. The unbound sentence is unchanged apart from counting only unbound labels; a parse or read error is a WARN problem, never a FAIL; only labels are handled, no value. New `expect` calls are test-only.
+- Session: `grep -c update_task` → 25.
+
+Nits (not bounced): the "does not understand … so it was left alone" message is now duplicated between `merge_bindings` and `bound_services` (the spec asked for the same text; a shared helper would keep them in step), and "so it was left alone" reads a little oddly in doctor, which never writes the file.
