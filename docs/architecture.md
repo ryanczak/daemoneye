@@ -341,7 +341,10 @@ With `[sandbox] enabled = true`, agent work runs in Docker Sandboxes
 microVMs through the `sbx` CLI. A ghost run gets its own sandbox; a
 chat session's `wait: false` commands share the session's sandbox; a
 scheduled script runs in its job's. Foreground commands, `[hosts.*]`
-commands and MCP servers are not sandboxed.
+commands and MCP servers are not sandboxed. A runbook's `profile: host`,
+or an agent's `sandbox = "host"`, runs that ghost on the daemon host,
+unsandboxed, by the operator's choice; sbx on a remote host is a future
+improvement.
 
 - **One module knows the CLI.** `shell::sbx` builds every argv and
   parses every answer, and is pure. The executor's lifecycle code runs
@@ -357,12 +360,30 @@ commands and MCP servers are not sandboxed.
   daemon's own `daemoneye` mixin first. Kits live in
   `~/.daemoneye/kits/`. The AI may write them: sbx validates a kit
   before the operator is asked, and every write is asked.
-- **Secrets are per sandbox.** A profile declares its secrets. Each is
-  set on sbx's proxy, scoped to the one sandbox, before that sandbox
-  is created. A value comes from the daemon's environment on stdin,
-  never from `config.toml` and never in an argv or a log, and it is
-  removed at teardown. Global sbx secrets reach every sandbox, so
-  doctor warns about them.
+- **Secrets never reach the model.** There are two paths, and on both
+  sbx's proxy injects the value on the wire, so it never enters the VM.
+  - *Profile secrets* are per sandbox. A profile declares them; each is
+    set on the proxy, scoped to the one sandbox, before that sandbox is
+    created. A value comes from the daemon's environment on stdin, never
+    from `config.toml` and never in an argv or a log, and it is removed
+    at teardown. sbx injects these only in a cloud sandbox today (its
+    custom secrets are experimental locally).
+  - *Fitted secrets* are global. A fitted kit names a service through
+    `credential@1`; the operator stores its value once with sbx
+    (`sbx secret set <service>`); and sbx's credential binding file
+    (`~/.config/sbx/credentials.yaml`) authorizes that service for its
+    domains. This path is injected locally and in the cloud. DaemonEye
+    writes the binding (services and domains, never a value) and only
+    ever reads sbx's secret store by name.
+
+  A global secret reaches every sandbox, so doctor warns about one that
+  no fitted kit's binding names.
+- **Mounts are workspaces.** A profile's mounts become sbx workspaces on
+  the local create, read-only unless one is marked writable; sbx's
+  `--mount` is never used. A profile with mounts gets an empty,
+  daemon-owned primary workspace first, removed at teardown. `/` and
+  `$HOME` are refused as mount sources, and so is any path inside or
+  above `~/.daemoneye` or sbx's own state.
 - **Network.** A profile denies all egress, or inherits the operator's
   sbx policy with its own additions (`proxy_allow`) and denials
   (`proxy_deny`). Each sandbox's egress log is read before teardown.
@@ -374,11 +395,29 @@ commands and MCP servers are not sandboxed.
   cloud sandboxes it created. Its startup sweep and its status touch
   only those, and clean up the secrets cloud removal leaves behind.
   Chat sandboxes are always local.
+- **Fitting (M49).** The agent fits a sandbox to one scheduled script or
+  one runbook; DaemonEye drafts, trials and binds, and sbx enforces every
+  grant. A draft is a kit (exact hosts through `network-policy@2`,
+  secrets through `credential@1`) and a profile (its mounts), kept under
+  `var/fit-drafts/`. A trial runs the target once in a throwaway
+  `de-fit-*` sandbox, torn down on every path: a script runs whole; a
+  runbook's ghost runs a bounded number of turns, and every call it would
+  make outside the sandbox is refused and reported as a need. The report
+  (exit, blocked hosts, missing commands and paths, needs) is masked, and
+  says `fit: works` only when all are clean. Only a draft that passed a
+  trial in the session, unchanged since, can be applied. The apply is one
+  always-asked panel naming every write and grant, and it writes the kit,
+  the profile, the job's `sandbox` or the runbook's `profile:`, and the
+  credential binding all together or not at all, then reloads. Ghosts are
+  refused both tools.
 - **Lifecycle.** Sandboxes are created on first use and torn down on
   every exit path. A chat sandbox idle for 600 s is reaped. At
   startup the daemon adopts sandbox shells that are still alive and
-  sweeps the `de-*` sandboxes, and the secret scopes, that no live
-  record owns.
+  sweeps the `de-*` sandboxes, the secret scopes and the workspaces
+  that no live record owns. No sandbox, secret scope, workspace or
+  trial is made until that sweep has run, so the sweep never removes
+  something made after it looked: a creator waits, bounded, and then
+  refuses rather than racing it. The gate opens however the sweep ends.
 
 ### 2.7 Configuration
 
@@ -829,11 +868,13 @@ retrospective.
 | 2.17.0 | 2026-12-04 | M45 sbx support |
 | 2.18.0 | 2026-12-07 | M46 Configuration management |
 | 2.19.0 | 2026-12-10 | M47 Knowledge: Agent Skills |
+| 2.20.0 | 2026-12-13 | M48 Issue backlog |
 
 M34 (function caps) was withdrawn by the PE on 2026-10-31.
 
 **Next:**
-- **M48 Issue backlog** (2.20.0) is active: the open GitHub issues.
-- **M49 Sandbox fitting**: the agent fits an sbx profile and kit to a
-  scheduled job or runbook, verified by a trial run (M48 README, Notes).
-- **DaemonEye as an MCP server** is a later milestone (M44 decision 2).
+- **M49 Sandbox fitting** (2.21.0) is active: the agent fits an sbx
+  profile and kit to a scheduled script or a runbook, verified by a
+  trial run (§ 2.6). Its last phase, the live fits and the close, is
+  the PE's.
+- **DaemonEye as an MCP server** follows M49 (M44 decision 2).
