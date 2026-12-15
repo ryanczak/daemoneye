@@ -361,6 +361,53 @@ async fn ask_once<C: ToolClient>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_later_working_trial_clears_a_stale_unbound_entry() {
+        let sessions = SessionStore::new();
+        with_sessions(&sessions, |store| {
+            store.insert("chat-1".to_string(), SessionEntry::new_interactive());
+        });
+        let draft = crate::config::fit_drafts::FitDraft {
+            target: crate::config::fit_drafts::FitTarget::Job("j1".to_string()),
+            name: "fit-job-j1".to_string(),
+            dir: std::path::PathBuf::from("/nonexistent"),
+            kit_yaml: "kind: mixin\n".to_string(),
+            profile_toml: "network = { proxy = {} }\n".to_string(),
+        };
+        let unbound = |sessions: &SessionStore| {
+            with_sessions(sessions, |store| {
+                store
+                    .get("chat-1")
+                    .expect("session")
+                    .fit_unbound
+                    .get("job:j1")
+                    .cloned()
+            })
+        };
+        record_verdict(
+            &sessions,
+            "chat-1",
+            "job:j1",
+            &draft,
+            FitVerdict::WorksOnceBound(vec!["livefit".to_string()]),
+        );
+        assert_eq!(unbound(&sessions), Some(vec!["livefit".to_string()]));
+        record_verdict(&sessions, "chat-1", "job:j1", &draft, FitVerdict::Works);
+        assert_eq!(
+            unbound(&sessions),
+            None,
+            "a later working trial (its binding now exists) clears the unproven mark"
+        );
+        let passed = with_sessions(&sessions, |store| {
+            store
+                .get("chat-1")
+                .expect("session")
+                .fit_passed
+                .contains_key("job:j1")
+        });
+        assert!(passed, "the working draft stays passed");
+    }
     use crate::daemon::executor::client::StreamClient;
     use crate::daemon::executor::ghost_sandbox::test_support;
     use crate::daemon::session::SessionEntry;
