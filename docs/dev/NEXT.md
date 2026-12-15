@@ -21,8 +21,8 @@ M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 **Active phase:** M49 phase 10e fit-live-close
 ([`phase-10e-fit-live-close.md`](milestones/M49-sandbox-fitting/phase-10e-fit-live-close.md)),
 todo: the live fits and the milestone close, each a PE gate. The
-architecture § 2.6 update is done (96ff5509, PE-approved 2026-12-14);
-its works-once-bound sentence waits on the PE.
+architecture § 2.6 update is done (96ff5509, plus the works-once-bound
+sentences, both PE-approved 2026-12-14).
 
 M49 history: Phase 10e0 works-once-bound
 ([`phase-10e0-works-once-bound.md`](milestones/M49-sandbox-fitting/phase-10e0-works-once-bound.md)),

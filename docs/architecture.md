@@ -404,8 +404,14 @@ improvement.
   runbook's ghost runs a bounded number of turns, and every call it would
   make outside the sandbox is refused and reported as a need. The report
   (exit, blocked hosts, missing commands and paths, needs) is masked, and
-  says `fit: works` only when all are clean. Only a draft that passed a
-  trial in the session, unchanged since, can be applied. The apply is one
+  says `fit: works` only when all are clean. A trial cannot prove a
+  credential, because only the apply writes the binding that authorizes
+  it. When sbx reports a credential unbound and all else is clean, the
+  report says `fit: works once bound (<service>)`. Only a draft that
+  passed a trial (with either verdict) in the session, unchanged since,
+  can be applied. After a works-once-bound trial, the apply's panel says
+  the credential is unproven, and the target's first run proves it. The
+  apply is one
   always-asked panel naming every write and grant, and it writes the kit,
   the profile, the job's `sandbox` or the runbook's `profile:`, and the
   credential binding all together or not at all, then reloads. Ghosts are
