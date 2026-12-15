@@ -269,6 +269,12 @@ Before dispatch, with the finished Spec in front of you:
    reversed. A test whose fixture makes both orders agree, or whose
    negative case uses an input that cannot reach the rule (an unknown
    id, an empty list), cannot catch the bug.
+10. **A tool argument in an outside format carries a validated example.**
+    A phase that adds or changes an AI tool whose argument follows an
+    outside format (an sbx kit, a config fragment, a file format) puts one
+    complete example in that argument's description. At drafting, run the
+    example through the format's own validator (for a kit,
+    `sbx kit validate`) and record the accepted output in the phase doc.
 
 *(Rule 8 folded 2026-11-29 at the M42 close, on PE sign-off. There were
 five occurrences in one milestone, each a substring or word grep that also
@@ -306,6 +312,14 @@ test could catch:
 - 10a-2: a refused auto turn ran the compaction ladder first;
 - 10a-3: the "ghost is not woken" test used an unknown id, so it passed
   either way.)*
+
+*(Rule 10 folded 2026-12-15 at the M49 close, on PE sign-off. At the
+M49 live close (phase 10e), GLM met `trial_sandbox` with only a prose
+description of its `kit_yaml` argument. It guessed a `metadata:` block,
+which sbx rejects, and three refusals in a row degraded it into repetition
+loops. The fix (59406a17) put a validated kit and profile in the
+argument descriptions, and the fit ran to completion. No unit test could
+see the gap: only a real model using the tool showed it.)*
 
 *(Rules 6 and 7 folded 2026-10-25 at M30 close, on PE sign-off. Rule 6:
 four occurrences (bug-07-1, bug-09-1, phase 12's two bounces with seven

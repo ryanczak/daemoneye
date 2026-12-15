@@ -6,6 +6,65 @@ From 2.0 on, each milestone close is a minor release (M28 → 2.1.0, M29 →
 2.2.0, …); fixes between closes are patch releases. See `REXYMCP.md`
 § Versioning.
 
+## [2.21.0] — 2026-12-15 — M49 Sandbox fitting
+
+M49 Sandbox fitting lets the agent fit an sbx sandbox to one scheduled script
+job or one runbook. It drafts a kit that grants exactly what the target needs,
+trials the target in a throwaway sandbox, revises until the target runs, and
+then binds the result behind one always-asked panel. sbx enforces every grant;
+DaemonEye only drafts, trials and binds. DaemonEye now runs on sbx v0.56. The
+retrospective is in `docs/dev/milestones/M49-sandbox-fitting/README.md`.
+
+### Added
+- **The `fit` tool group** (`load_tools(groups=["fit"])`; ghosts are refused
+  both tools).
+  - `trial_sandbox` takes a target and a draft. The target is
+    `job:<id>` or `runbook:<name>`. The draft is a mixin kit and a profile
+    fragment.
+    - The draft is checked first: problems come back with no prompt.
+    - The first trial of a target in a session asks once, naming its grants;
+      later trials of that target do not. A session allows at most 10.
+    - The script, or the runbook's ghost, runs once in a throwaway `de-fit-*`
+      sandbox that is torn down on every path. A runbook's ghost runs in the
+      sandbox only: calls outside it are refused and reported as needs.
+    - The report gives the exit, blocked hosts, missing commands and paths, and
+      needs, ending in `fit: works`, `fit: works once bound (<service>)` (only
+      the credential is unproven) or `fit: not yet`.
+  - `apply_sandbox_fit` binds a draft that passed a trial, unchanged, in the
+    same session. It writes the kit (`~/.daemoneye/kits/<name>/`), the profile,
+    the job's `sandbox` or the runbook's `profile:`, and the sbx credential
+    binding (`~/.config/sbx/credentials.yaml`, which holds services and domains,
+    never a value).
+    - All of it is written or none, behind one always-asked panel that names
+      every write and grant, and then the config reloads.
+- **Profile mounts** (`[[sandbox.profile.<name>.mounts]]`): host directories
+  passed as sbx workspaces, read-only unless `writable = true`, after an empty
+  scratch primary workspace. `/`, `$HOME`, `~/.daemoneye` and sbx's own state
+  are refused.
+- **A runbook `profile:` frontmatter key**, which wins over the agent's
+  `sandbox`. `profile: host` runs the runbook's ghost on the daemon host,
+  unsandboxed.
+
+### Changed
+- **sbx v0.56.0** is the measured contract, with fixtures under
+  `tests/fixtures/sbx/v0.56.0/`.
+- **No sandbox before the startup sweep.** No sandbox, secret scope, workspace
+  or trial is made until the startup sweep has run. A creator waits up to 120 s,
+  then refuses with `sandbox unavailable:`.
+- **doctor's secrets row** reports a global secret that a fitted kit's binding
+  names as fitted, rather than as unused.
+- **Scheduled script runs log their egress.** A run in an sbx sandbox now logs
+  a `sandbox_egress` event before teardown, as ghost runs do (#33).
+
+### Fixed
+- A completed host `wait: false` run closes its dedicated shell, and an exited
+  shell frees its per-owner cap slot at once (#27).
+- A scheduled job refused because its sandbox is unavailable is recorded
+  `not_started`, not as a failed run (#29).
+- `write_runbook`'s approval diff compares whole files, so an unchanged
+  frontmatter no longer shows as added (#34).
+- A startup sweep that panics still opens the sandbox gate.
+
 ## [2.20.0] — 2026-12-13 — M48 Issue backlog
 
 M48 Issue backlog closes the eight open GitHub issues (#14, #19, #20,

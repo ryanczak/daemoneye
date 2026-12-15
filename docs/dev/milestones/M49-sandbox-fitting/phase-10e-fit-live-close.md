@@ -1,7 +1,7 @@
 # Phase 10e — fit-live-close: the live fits on pinky, then the milestone close
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-14
 **Depends on:** phases 01–10d (done); the architecture § 2.6 update (96ff5509, PE-approved)
 **Estimated diff:** docs only (the Update Log, the retrospective, `CHANGELOG.md`). § 0 may add one small code phase first.
@@ -12,6 +12,7 @@
 
 - 2026-12-14 — drafted (todo).
 - 2026-12-14 — the PE chose § 0 option A (the pending verdict), built first as phase 10e0.
+- 2026-12-15 — the live fits, both contracts and F1–F7 done; the PE signed off on the close (done).
 
 ## Goal
 

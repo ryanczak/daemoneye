@@ -15,7 +15,7 @@
 
 sbx enforces every grant; DaemonEye only drafts, trials and binds.
 
-**Status:** planning. Scoped 2026-12-13 against `26ae3b2d` (2.20.0).
+**Status:** closed 2026-12-15 as 2.21.0. Scoped 2026-12-13 against `26ae3b2d` (2.20.0).
 
 **Release:** 2.21.0
 
@@ -165,7 +165,7 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 | 10c | startup-sweep-race ([phase-10c-startup-sweep-race.md](phase-10c-startup-sweep-race.md)) — no sandbox is made until the startup sweep has run | done |
 | 10d | doctor-fitted-secrets ([phase-10d-doctor-fitted-secrets.md](phase-10d-doctor-fitted-secrets.md)) — doctor's secrets row accepts a global secret a fitted kit's binding names | done        |
 | 10e0 | works-once-bound ([phase-10e0-works-once-bound.md](phase-10e0-works-once-bound.md)) — `fit: works once bound (<service>)`: a trial blocked only by an unbound credential can be applied; the first run proves it | done        |
-| 10e | fit-live-close ([phase-10e-fit-live-close.md](phase-10e-fit-live-close.md)) — the architecture § 2.6 update (done, 96ff5509), the live script and runbook fits, the milestone close (PE gates) | todo |
+| 10e | fit-live-close ([phase-10e-fit-live-close.md](phase-10e-fit-live-close.md)) — the architecture § 2.6 update (done, 96ff5509), the live script and runbook fits, the milestone close (PE gates) | done |
 
 ## Notes
 
@@ -252,9 +252,9 @@ From [`kit-spec-research.md`](kit-spec-research.md):
   - The remedies already exist (stall thresholds, cap headroom in specs); they were not always applied at drafting.
 - **Review failure classes.** Reviewers invented failure classes. They now use the canonical list only, and the gap is filed with rexyMCP (#22).
 
-**Fold (proposed, for PE sign-off):** WORKFLOW.md § "Acceptance criteria", pre-dispatch rule 10. A phase that adds or changes an AI tool whose argument follows an outside format (an sbx kit, a config fragment, a file format) puts one complete example in that argument's description. The example must be one the format's own validator accepts (for a kit, `sbx kit validate`), checked when the phase is drafted.
+**Fold (PE sign-off 2026-12-15):** WORKFLOW.md § "Acceptance criteria", pre-dispatch rule 10. A phase that adds or changes an AI tool whose argument follows an outside format (an sbx kit, a config fragment, a file format) puts one complete example in that argument's description. The example must be one the format's own validator accepts (for a kit, `sbx kit validate`), checked when the phase is drafted.
 
-**Follow-ups (carried from the reviews, for a PE decision):**
+**Follow-ups (filed 2026-12-15 on the PE's decision; not in M49):** #35 is the 10c keepalive, alone. #36 holds the 10c, 10d, 10b and 10e0 nits together.
 - **10c:**
   - the up-to-120 s startup-gate wait sends no keepalive, so a chat client can give up before the refusal arrives;
   - nit: the trial arm waits before its cheap refusals.

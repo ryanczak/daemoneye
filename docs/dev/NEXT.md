@@ -1,6 +1,8 @@
-**Active milestone:** M49 Sandbox fitting
-([`README.md`](milestones/M49-sandbox-fitting/README.md)), scoped
-2026-12-13, release 2.21.0. DaemonEye as an MCP server follows it.
+**Active milestone:** none. DaemonEye as an MCP server is next (not yet
+scoped); the PE starts it.
+M49 Sandbox fitting
+([`README.md`](milestones/M49-sandbox-fitting/README.md)) closed 2026-12-15 as
+`2.21.0`, not yet pushed.
 M48 Issue backlog
 ([`README.md`](milestones/M48-backlog/README.md)) closed 2026-12-13 as
 `2.20.0`, pushed 2026-12-13.
@@ -18,13 +20,16 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M49 phase 10e fit-live-close
-([`phase-10e-fit-live-close.md`](milestones/M49-sandbox-fitting/phase-10e-fit-live-close.md)),
-todo: the live fits and the milestone close, each a PE gate. The
-architecture § 2.6 update is done (96ff5509, plus the works-once-bound
-sentences, both PE-approved 2026-12-14).
+**Active phase:** none. The M49 retrospective is in the milestone
+README. The PE signed off on M49 and on the WORKFLOW.md
+validated-example fold (pre-dispatch check, rule 10). The follow-ups are
+filed as #35 and #36.
 
-M49 history: Phase 10e0 works-once-bound
+M49 history: Phase 10e fit-live-close
+([`phase-10e-fit-live-close.md`](milestones/M49-sandbox-fitting/phase-10e-fit-live-close.md)),
+done 2026-12-15 (architect with the PE: the live script, runbook and
+refused fits on pinky, both live contracts, F1–F7 fixed, the close).
+Phase 10e0 works-once-bound
 ([`phase-10e0-works-once-bound.md`](milestones/M49-sandbox-fitting/phase-10e0-works-once-bound.md)),
 done 2026-12-14 (approved first try, turn 208; `fit: works once bound
 (<service>)` lets a trial blocked only by an unbound credential be

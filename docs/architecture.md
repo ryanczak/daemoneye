@@ -874,12 +874,9 @@ retrospective.
 | 2.18.0 | 2026-12-07 | M46 Configuration management |
 | 2.19.0 | 2026-12-10 | M47 Knowledge: Agent Skills |
 | 2.20.0 | 2026-12-13 | M48 Issue backlog |
+| 2.21.0 | 2026-12-15 | M49 Sandbox fitting |
 
 M34 (function caps) was withdrawn by the PE on 2026-10-31.
 
 **Next:**
-- **M49 Sandbox fitting** (2.21.0) is active: the agent fits an sbx
-  profile and kit to a scheduled script or a runbook, verified by a
-  trial run (§ 2.6). Its last phase, the live fits and the close, is
-  the PE's.
-- **DaemonEye as an MCP server** follows M49 (M44 decision 2).
+- **DaemonEye as an MCP server** is next (M44 decision 2).
