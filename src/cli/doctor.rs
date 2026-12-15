@@ -132,6 +132,13 @@ pub struct DoctorInputs {
     /// The global secrets `sbx secret ls -g --json` listed, by label.
     /// Filled only when the sandbox preflight passed.
     pub global_secrets: Vec<String>,
+    /// The service names the sbx credential binding file
+    /// (`~/.config/sbx/credentials.yaml`, read only) lists: the global
+    /// secrets a fitted kit's binding names, which are expected.
+    pub bound_services: Vec<String>,
+    /// The reason `read_bound_services` could not answer, when the binding
+    /// file exists but could not be read or understood.
+    pub bound_services_error: Option<String>,
     /// One `(label, answer)` pair per profile secret: the label, and the
     /// `SandboxSecret::check()` result.
     pub profile_secrets: Vec<(String, Result<(), String>)>,
@@ -187,6 +194,8 @@ impl Default for DoctorInputs {
             mcp_servers: Vec::new(),
             kits: Vec::new(),
             global_secrets: Vec::new(),
+            bound_services: Vec::new(),
+            bound_services_error: None,
             profile_secrets: Vec::new(),
             unset_from_env: Vec::new(),
             sandbox_diagnose: None,
@@ -635,6 +644,8 @@ pub async fn gather() -> DoctorInputs {
         mcp_servers,
         kits: Vec::new(),
         global_secrets: Vec::new(),
+        bound_services: Vec::new(),
+        bound_services_error: None,
         profile_secrets: Vec::new(),
         unset_from_env: Vec::new(),
         sandbox_diagnose: None,
@@ -669,6 +680,12 @@ pub async fn gather() -> DoctorInputs {
                 inputs.kits.push((label, answer));
             }
             inputs.global_secrets = doctor_secrets::global_secret_labels(&run).await;
+            match doctor_secrets::read_bound_services(
+                &crate::daemon::executor::sbx_lifecycle::mount_home(),
+            ) {
+                Ok(services) => inputs.bound_services = services,
+                Err(e) => inputs.bound_services_error = Some(e),
+            }
         }
     }
     inputs.skills = Some(doctor_skills::SkillsForCheck::collect(
@@ -803,6 +820,8 @@ mod tests {
             mcp_servers: Vec::new(),
             kits: Vec::new(),
             global_secrets: Vec::new(),
+            bound_services: Vec::new(),
+            bound_services_error: None,
             profile_secrets: Vec::new(),
             unset_from_env: Vec::new(),
             sandbox_diagnose: None,

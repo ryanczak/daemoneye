@@ -275,7 +275,10 @@ With it:
   or `ref` itself. sbx's proxy
   injects it into HTTPS requests to the secret's host; the sandbox
   never holds it. Each sandbox gets only its own profile's secrets. Secrets you set globally in sbx
-  itself reach *every* sandbox, so `daemoneye doctor` warns about them.
+  itself reach *every* sandbox, so `daemoneye doctor` warns about them. A
+  secret you stored for a fitted kit, whose service the kit's sbx credential
+  binding names (`~/.config/sbx/credentials.yaml`), is expected: doctor reads
+  that binding and reports the secret as fitted instead of warning.
   **Known limit (sbx v0.55.0, v0.56.0):** a *local* sandbox's custom secret is
   not injected: the service receives the placeholder, not the value
   (sbx marks custom secrets experimental).

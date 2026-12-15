@@ -179,6 +179,22 @@ pub fn merge_bindings(
     Ok(Some(render_bindings(&bindings)))
 }
 
+/// The binding file's service names, in key order. Empty or
+/// whitespace-only text is no bindings; text that does not parse into the
+/// measured shape is refused with the same message `merge_bindings` uses.
+pub fn bound_services(text: &str) -> Result<Vec<String>, String> {
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let file: CredentialsFile = serde_saphyr::from_str(text).map_err(|e| {
+        format!(
+            "~/.config/sbx/credentials.yaml holds what DaemonEye does not understand, \
+             so it was left alone: {e}"
+        )
+    })?;
+    Ok(file.bindings.into_keys().collect())
+}
+
 /// Render the binding file the way sbx writes it: 4-space indents, every
 /// service and domain in double quotes. With no bindings at all it writes
 /// `bindings: {}`.
@@ -784,5 +800,22 @@ mod tests {
         };
         let error = plan_apply(&inputs).expect_err("runbook missing");
         assert!(error.contains("not found"), "{error}");
+    }
+
+    #[test]
+    fn bound_services_reads_the_binding_file() {
+        assert_eq!(
+            bound_services(
+                "bindings:\n    github:\n        apiKey:\n            domains:\n                - \"api.github.com\"\n"
+            )
+            .expect("the measured shape parses"),
+            vec!["github".to_string()]
+        );
+        assert_eq!(
+            bound_services("  \n").expect("empty is no bindings"),
+            Vec::<String>::new()
+        );
+        let error = bound_services("other: 1\n").expect_err("unknown text is refused");
+        assert!(error.contains("does not understand"), "{error}");
     }
 }

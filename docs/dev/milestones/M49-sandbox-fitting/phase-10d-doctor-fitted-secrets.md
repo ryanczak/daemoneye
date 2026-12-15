@@ -1,7 +1,7 @@
 # Phase 10d — doctor-fitted-secrets: a global secret a fitted kit's binding names is expected
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-14
 **Depends on:** phase 09a (the binding file's parser), 09b3 (`apply_sandbox_fit` writes the binding)
 **Estimated diff:** about +150 lines: one pure parser, one reader, two `DoctorInputs` fields, the split in `secrets_check`, five tests, two doc sentences
@@ -116,3 +116,36 @@ Read the facts below first. Widen your reading only if a fact proves wrong, and 
 6. `test ! -e ~/.config/sbx && echo absent` prints `absent`, both before and after the full test run.
 
 ## Update Log
+
+### Update — 2026-12-14 17:36
+
+Work begun: status flipped to in-progress (this doc and the M49 README row). Executing edits 1–5 from the Spec's edit order, with the five named tests, then the mutation checks and gates.
+
+### Update — 2026-12-14 (end-to-end verification)
+
+All commands run from `bash -c`, output captured mechanically.
+
+**Acceptance criteria:**
+
+1. Named tests exist — `for t in bound_services_reads_the_binding_file read_bound_services_answers_empty_without_a_file a_global_secret_a_binding_names_is_not_a_warning an_unbound_global_secret_still_warns an_unreadable_binding_file_is_a_warning; do grep -rqE "fn $t\b" src/ || echo "missing: $t"; done` printed nothing (no `missing:` lines).
+2. `grep -c 'bound_services' src/cli/doctor.rs` → `12` (field + three literals + gather wiring; ≥ 4).
+3. `cargo test --lib secrets 2>&1 | grep 'test result'` → `test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 4452 filtered out; finished in 0.18s` — `0 failed`.
+4. `grep -c 'binding names' CLAUDE.md README.md` → `CLAUDE.md:1` / `README.md:1`.
+5. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`.
+6. `test ! -e ~/.config/sbx && echo absent` → `absent`, before and after the full test run (tests write only under `tempfile::tempdir()`).
+
+**Mutation checks (each run once, then restored; the named test must FAIL):**
+
+1. `secrets_check` treats every global secret as unbound (`fitted` hardcoded empty) → `test result: FAILED. 11 passed; 1 failed; ...` — `a_global_secret_a_binding_names_is_not_a_warning` FAILED.
+2. `secrets_check` drops `bound_services_error` from the problems (`if false && let Some(e) = …`) → `test result: FAILED. 0 passed; 1 failed; ...` — `an_unreadable_binding_file_is_a_warning` FAILED.
+3. `read_bound_services` calls `create_dir_all` first → `test result: FAILED. 0 passed; 1 failed; ...` — `read_bound_services_answers_empty_without_a_file` FAILED.
+
+All three mutations were reverted by re-applying the production lines; the final tree is the un-mutated code, confirmed by the clean gates below.
+
+**Gates (after restoration, final tree):**
+
+- `cargo fmt --all -- --check` → clean.
+- `cargo clippy --all-targets --all-features -- -D warnings` → `Finished 'dev' profile`, no warnings.
+- `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0` (every `test result:` line is `ok.`).
+
+**One incident, fixed:** my first append of the `bound_services_reads_the_binding_file` test landed *after* the closing `}` of the `mod tests` block in `fit_apply.rs` (unexpected closing delimiter at line 819). Re-nested it inside the module; the build and the test have been clean since.

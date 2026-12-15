@@ -3,6 +3,20 @@
 
 use super::{Check, DoctorInputs};
 
+/// The services the sbx credential binding file under `home` names, in key
+/// order — the global secrets a fitted kit asked for. A missing file is no
+/// bindings; an unreadable or unparseable one is an `Err` the row warns
+/// with. Read only: it never writes and never creates the directory.
+pub(super) fn read_bound_services(home: &std::path::Path) -> Result<Vec<String>, String> {
+    let path = home.join(".config/sbx/credentials.yaml");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    crate::config::fit_apply::bound_services(&text)
+}
+
 /// The doctor `secrets` row: what the sandbox's secret setup looks like.
 /// It never FAILs and never prints a value: secrets are named by label
 /// only, and sbx's `secret ls` stdout (which leaks a custom value's first
@@ -23,11 +37,28 @@ pub(super) fn secrets_check(inputs: &DoctorInputs) -> Check {
         );
     }
     let mut problems: Vec<String> = Vec::new();
-    if !inputs.global_secrets.is_empty() {
+    let fitted: Vec<&String> = inputs
+        .global_secrets
+        .iter()
+        .filter(|s| inputs.bound_services.contains(s))
+        .collect();
+    let unbound: Vec<&String> = inputs
+        .global_secrets
+        .iter()
+        .filter(|s| !inputs.bound_services.contains(s))
+        .collect();
+    if let Some(e) = &inputs.bound_services_error {
+        problems.push(e.clone());
+    }
+    if !unbound.is_empty() {
         problems.push(format!(
             "{} global secret(s) every sandbox, ghosts included, gets through the proxy: {}",
-            inputs.global_secrets.len(),
-            inputs.global_secrets.join(", ")
+            unbound.len(),
+            unbound
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
     for (_label, answer) in &inputs.profile_secrets {
@@ -45,6 +76,21 @@ pub(super) fn secrets_check(inputs: &DoctorInputs) -> Check {
             "secrets",
             problems.join("; "),
             "review the declared secrets",
+        );
+    }
+    if problems.is_empty() && !fitted.is_empty() {
+        return Check::ok(
+            "secrets",
+            format!(
+                "{} declared, {} global secret(s) a fitted kit's binding names: {}",
+                inputs.profile_secrets.len(),
+                fitted.len(),
+                fitted
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
         );
     }
     Check::ok(
@@ -81,7 +127,7 @@ pub(super) async fn global_secret_labels(run: &crate::shell::SbxRunner) -> Vec<S
 mod tests {
     use super::super::tests::inputs_base;
     use super::super::{DoctorInputs, Level, exit_code};
-    use super::{global_secret_labels, secrets_check};
+    use super::{global_secret_labels, read_bound_services, secrets_check};
     use crate::shell::{SbxRunner, VmRun};
     use futures_util::FutureExt;
     use std::sync::{Arc, Mutex};
@@ -234,5 +280,73 @@ mod tests {
         assert_eq!(row.level, Level::Warn, "{row:?}");
         assert!(row.detail.contains("not checked: sbx not found"), "{row:?}");
         assert_eq!(exit_code(&[row]), 0);
+    }
+
+    #[test]
+    fn read_bound_services_answers_empty_without_a_file() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+
+        let services = read_bound_services(tmp.path()).expect("no file is no bindings");
+
+        assert_eq!(services, Vec::<String>::new());
+        assert!(
+            !tmp.path().join(".config").exists(),
+            "read never creates the directory"
+        );
+    }
+
+    #[test]
+    fn a_global_secret_a_binding_names_is_not_a_warning() {
+        let inputs = DoctorInputs {
+            sandbox_enabled: true,
+            sandbox_preflight_ok: Some("v0.55.0".to_string()),
+            global_secrets: vec!["github".to_string()],
+            bound_services: vec!["github".to_string()],
+            ..inputs_base()
+        };
+        let row = secrets_check(&inputs);
+        assert_eq!(row.level, Level::Ok, "{row:?}");
+        assert!(
+            row.detail.contains("github") && row.detail.contains("fitted kit"),
+            "{row:?}"
+        );
+    }
+
+    #[test]
+    fn an_unbound_global_secret_still_warns() {
+        let inputs = DoctorInputs {
+            sandbox_enabled: true,
+            sandbox_preflight_ok: Some("v0.55.0".to_string()),
+            global_secrets: vec!["DE_PROBE_GLOBAL".to_string(), "github".to_string()],
+            bound_services: vec!["github".to_string()],
+            ..inputs_base()
+        };
+        let row = secrets_check(&inputs);
+        assert_eq!(row.level, Level::Warn, "{row:?}");
+        assert_eq!(
+            row.detail,
+            "1 global secret(s) every sandbox, ghosts included, gets through the proxy: DE_PROBE_GLOBAL",
+            "{row:?}"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_binding_file_is_a_warning() {
+        let inputs = DoctorInputs {
+            sandbox_enabled: true,
+            sandbox_preflight_ok: Some("v0.55.0".to_string()),
+            bound_services_error: Some(
+                "~/.config/sbx/credentials.yaml holds what DaemonEye does not understand, \
+                 so it was left alone: unknown"
+                    .to_string(),
+            ),
+            ..inputs_base()
+        };
+        let row = secrets_check(&inputs);
+        assert_eq!(row.level, Level::Warn, "{row:?}");
+        assert!(
+            row.detail.contains("does not understand"),
+            "the warn carries the reason: {row:?}"
+        );
     }
 }
