@@ -170,3 +170,102 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 ## Notes
 
 - **DaemonEye as an MCP server** follows M49.
+
+## Retrospective (2026-12-15)
+
+**Exit criteria:**
+- **sbx v0.56.**
+  - DaemonEye runs on sbx v0.56.0, with fixtures in `tests/fixtures/sbx/v0.56.0/` (01).
+  - **Both live contracts pass:**
+    - local and cloud at the 01 review (cloud 168 s, with the PE's go-ahead);
+    - again at the close (10e § 3): local `1 passed` in 19 s; cloud `1 passed` in 174 s, with the PE's go-ahead, leaving no cloud sandbox or secret.
+  - **No leaked volumes:**
+    - DaemonEye creates none itself;
+    - the draft check refuses a `volume@1` without `tmpfs: true`, which would survive `sbx rm` (06, rule K3);
+    - `sbx volume ls` reads `[]` after every 04 and 10e live run.
+- **#27.**
+  - A host `wait: false` shell closes once its outcome is known.
+  - An exited shell frees its cap slot (02).
+- **#29.** A script job whose sandbox cannot be had is recorded `not_started` (03).
+- **A script fit, live** (10e § 2.1, `job:f25437de-…`).
+  - Trial 2 named `blocked hosts: httpbin.org:443`, and trial 1 the missing file once F3 was fixed.
+  - The revised draft reached `fit: works once bound (livefit)`.
+  - One always-asked panel wrote the kit, the profile, the job's `sandbox` and the binding (`bindings: 1`, no value).
+  - The next scheduled run succeeded in the fitted sandbox with the secret injected (`livefit ok for pinky`).
+- **A runbook fit, live** (10e § 2.2, `runbook:livefit-probe`).
+  - The trial ghost ran under the draft. Its report named the need it could not meet: a `read_file` on the daemon host.
+  - After the runbook was changed, `fit: works`, and the apply set `profile:`.
+  - The next ghost run used the fitted sandbox: `sandbox_egress` allowed `httpbin.org:443`, which the global policy denies.
+- **A refused fit** (10e § 2.3).
+  - The agent answered `host`, with the reason that the daemon's own state is never mounted.
+  - A draft mounting inside `~/.daemoneye` was refused at the draft check, with no panel and no sandbox.
+- **Gates.**
+  - fmt, clippy and `cargo test` pass (lib 4501), with hygiene, layering and doc_truth.
+  - doc_truth holds `trial_sandbox` and `apply_sandbox_fit`: 62 tools, 33 core + 29 deferred.
+
+**What shipped:**
+- **The `fit` group.**
+  - `trial_sandbox` drafts a kit and a profile, checks them, and runs one throwaway `de-fit-*` trial for a script job or a runbook. A runbook's ghost runs sandbox only, with its other needs refused and reported.
+  - The verdicts are `fit: works`, `fit: works once bound (<service>)` and `fit: not yet`.
+  - `apply_sandbox_fit` binds a passed draft: the kit, the profile, the job's `sandbox` or the runbook's `profile:`, and the sbx credential binding, all-or-nothing behind one always-asked panel.
+- **Profile mounts** as sbx workspaces after a scratch primary, with the refused paths.
+- **The runbook `profile:` key**, which wins over the agent's `sandbox`; `profile: host` runs the ghost unsandboxed.
+- **The startup gate:** no sandbox, secret scope, workspace or trial is made before the startup sweep has run.
+- **doctor's secrets row** reports a global secret a fitted binding names as fitted.
+- **Fixes:** #27, #29, and the seven live findings F1–F7. F5 and F6 are #33 and #34.
+- **Architecture § 2.6** (fitting, mounts, `profile: host`, the gate, works once bound) and the roadmap.
+- No new dependencies.
+
+**Phases (22):**
+- **The executor ran 21 of them:** 22 runs, 4,046 turns, 18.7 hours of wall clock.
+- **Approved first try:** 01, 07b1, 08b2, 09b1, 10b, 10c, 10d and 10e0. 02 was too, after one resume of a hard_fail.
+- **Bounced (8 phases, 15 bug reports):**
+  - 04 was approved after a re-dispatch.
+  - The architect took over the bounces of 05, 06, 07a, 08b1, 09a, 09b2 and 09b3.
+- **Executor hard_fail, finished by the architect:**
+  - 03, at 606 turns, looping with correct code on disk;
+  - 07b2, at 312 turns, reading a hanging test as slow;
+  - 08a.
+- **Architect work:** 10a (docs; GLM stalls on docs phases) and 10e (the live close, with the PE).
+- **The `/rexymcp:auto` loop** ran 10b–10d and 10e0 without an assist.
+
+**Lessons:**
+- **A real model finds what unit tests can't.**
+  - F1, F2 and F3 showed only when GLM used the fit tools live:
+    - a refusal that dropped sbx's reason;
+    - no example of a v3 kit, so the model guessed a `metadata:` block;
+    - dash's wording of a missing file.
+  - Each one sent GLM into retries, and three refusals in a row degraded it into repetition loops.
+  - A tool whose argument follows an outside format should carry one example that the format's own validator accepts. Proposed as a fold below.
+- **Walk the live exit criterion against the design at scoping.**
+  - "the next scheduled run succeeds" with a secret could never be proved by a trial: sbx injects nothing until a binding exists, and a trial never writes one.
+  - That surfaced only when 10e was drafted, and cost a phase (10e0) and a PE decision.
+- **The sbx contract stays measured.**
+  - v0.56 changed the credential model, and the workspace ruling replaced `--mount` after the 04 review measured it read-write.
+  - Both came from captured fixtures and live probes, not the docs.
+  - Under a temp `HOME`, `sbx rm`/`stop` started a per-HOME daemon. A scheduled-job test leaked 52 of them (fixed 76a95f08), and since then every review runs the sbx shim check.
+- **Startup races need a reviewer who thinks about time.** The sweep race (10c) was found at a review, not by a test. Its review then found the panic path that left the gate shut, fixed in 85650e2c.
+- **The known GLM failure modes recurred:**
+  - 03 looped with correct code on disk;
+  - 07b2 read a hanging test as slow;
+  - 03 also spent about 300 turns squeezing blank lines to stay under the line cap.
+  - The remedies already exist (stall thresholds, cap headroom in specs); they were not always applied at drafting.
+- **Review failure classes.** Reviewers invented failure classes. They now use the canonical list only, and the gap is filed with rexyMCP (#22).
+
+**Fold (proposed, for PE sign-off):** WORKFLOW.md § "Acceptance criteria", pre-dispatch rule 10. A phase that adds or changes an AI tool whose argument follows an outside format (an sbx kit, a config fragment, a file format) puts one complete example in that argument's description. The example must be one the format's own validator accepts (for a kit, `sbx kit validate`), checked when the phase is drafted.
+
+**Follow-ups (carried from the reviews, for a PE decision):**
+- **10c:**
+  - the up-to-120 s startup-gate wait sends no keepalive, so a chat client can give up before the refusal arrives;
+  - nit: the trial arm waits before its cheap refusals.
+- **10d:** the binding parser's "does not understand … so it was left alone" message exists twice, and "left alone" reads oddly in `doctor`.
+- **10b nits:**
+  - `dispatch_skills.rs` calls `ghost_config_for` twice;
+  - a test carries an unused `[hosts.db01]`;
+  - one `sre.toml` line runs past the wrap width.
+- **10e0 nits:**
+  - the apply's refusal text names only `fit: works`;
+  - `fit_works()`'s doc comment reads as if a works-once-bound draft is not applied.
+- **GLM-5.3 mangles UUIDs when it copies them.** That is model behaviour, not a DaemonEye bug, so it is noted, not filed.
+
+**Issues:** the closing comments for #27, #29, #33 and #34 are drafted in `issue-close-comments.md` and held until 2.21.0 is pushed.
