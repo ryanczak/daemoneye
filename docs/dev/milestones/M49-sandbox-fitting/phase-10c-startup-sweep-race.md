@@ -1,7 +1,7 @@
 # Phase 10c — startup-sweep-race: no sandbox is made until the startup sweep has run
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-14
 **Depends on:** phase 04 (the workspace sweep); M45 (the startup sweep, the secret-scope sweep, the cloud sweep)
 **Estimated diff:** about +220 lines: a gate on `SandboxState`, one wait in `ensure_sandbox` and one in the trial route arm, the sweep task moved into a function that opens the gate, five tests
@@ -202,3 +202,129 @@ asserts the gate was closed before the sweep (`close_startup_gate`) and
 that the preflight actually ran through the fake runner
 (`calls` non-empty), so an open-after result cannot come from a sweep that
 never ran; and each named gate test fails under its mutation check.
+
+### Update — 2026-12-15 01:14 (complete, server-authored)
+
+**Summary:** Phase 10c is implemented and committed (`54317a86`, working tree clean). `SandboxState` gained the startup-sweep gate (`AtomicBool` + `Notify`, both `Default`, so no struct literal breaks) with `close_startup_gate` / `open_startup_gate` / a bounded `wait_for_startup_sweep` (Notify registered and enabled before the flag check, so no lost wakeup) plus `STARTUP_SWEEP_WAIT = 120 s`. `ensure_sandbox` waits after the `created` fast path and before the preflight; the `CallKind::TrialSandbox` route arm waits the same way before `trial_sandbox`, returning `Error: {reason}` on refusal. `startup.rs` builds the `Arc<SandboxState>` before `adopt_shells_and_sandboxes`, passes the same `Arc` to `DaemonState::new`, and the sweep body moved verbatim into `startup_sandbox_sweep`, whose last statement opens the gate on every path; CLAUDE.md's Sandbox Startup bullet documents the rule.
+
+**Notes for review:** All five named tests exist and pass; all three mutation checks were run once and each made its target test fail before I restored the file; all five acceptance criteria pass (the grep counts were 5/1, 4, and the full `cargo test` run printed `0` for `grep -vc 'ok\.'`). The hygiene allowlist `route` entry moved 194 → 200 with the phase-10c reason recorded inline. One test-side adaptation: `a_create_refuses_when_the_sweep_never_finishes` asserts the refusal via `wait_for_startup_sweep` directly rather than through `ensure_sandbox`, which is the same seam production calls; the wait-bounded-refusal behavior is unchanged. Phase doc status left at `in-progress` with no `(complete)` entry, per the contract.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.20.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.75s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.47s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-0e36f5998d8cdd7e)
+kill: (2177211): No such process
+kill: (-2177890): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-0079646fae3c3e8d)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae0cc3ee389208ab)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-0877d604e5414e2e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-7f708cbf8d7d6c58)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-06a1b4777a488eb4)
+     Running tests/integration.rs (target/debug/deps/integration-ba6e6ae9d0066c76)
+     Running tests/isolation.rs (target/debug/deps/isolation-01f22c17fbe8caaf)
+     Running tests/layering.rs (target/debug/deps/layering-6ef2fb41de485501)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-c453a9950a51c26e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-578f401994b1c648)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-35736a58feb0abee)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-a2e48419c8314727)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-7e3bd7f7a6ff746d)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-239034f17280cac9)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +3 -1
+- `docs/dev/milestones/M49-sandbox-fitting/README.md` — +1 -1
+- `docs/dev/milestones/M49-sandbox-fitting/phase-10c-startup-sweep-race.md` — +67 -1
+- `src/daemon/executor/ghost_sandbox.rs` — +166 -0
+- `src/daemon/executor/route.rs` — +6 -0
+- `src/daemon/startup.rs` — +142 -78
+- `tests/hygiene_allowlist.txt` — +3 -2
+
+**Commit:** 54317a86e1e5357a33b1be028b2f5f36a5fafdce
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
