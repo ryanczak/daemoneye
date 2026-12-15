@@ -270,3 +270,55 @@ In order:
 - **doctor after the apply:** `OK secrets: 0 declared, 1 global secret(s) a fitted kit's binding names: livefit` (phase 10d). Before the apply it warned.
 
 **Model behaviour, not a DaemonEye defect.** GLM-5.3-Flash mangled the long `fit-job-<uuid>` names several times. Every malformed call was refused before anything ran.
+
+### Update — 2026-12-15 (live fits, part 2: runbook fit, refused fit, teardown, local contract)
+
+All of this ran on the F1–F3 binary (28a97659).
+
+**Runbook fit (§ 2.2), `runbook:livefit-probe`, session `3c62d3f91ddd6cbb`.**
+- **Trials 1–2:** exit 0, `fit: not yet`, `needs: 1` each, no blocked host. The `needs (refused in the trial):` line named the `read_file` of the daemon host's `/etc/hostname`. The agent said the sandbox cannot grant it, and answered `profile: host` or a change to the runbook (exit criterion 2).
+- **The operator chose the change.**
+  - `write_runbook` panel: step 2 removed, answered y. The file on disk is correct, with its frontmatter once.
+  - **F6 (minor, open):** the panel's diff showed the frontmatter as *added*, as if its old side were the body without frontmatter.
+- **Trial 3:** `fit: works`, with no needs and no blocked host. The draft grants only `network-policy@2` → `httpbin.org`.
+- **The apply.**
+  - One panel: the profile, the kit, the runbook's `profile: fit-rb-livefit-probe`, and the grants workload `shell`, proxy and `httpbin.org`.
+  - **F7 (wording, open):** its last line says "scheduled runs of the target use this sandbox"; for a runbook, every ghost run does.
+  - Answered y. The `fit_apply` event shows `bindings: 0`. The runbook's frontmatter gained `profile: fit-rb-livefit-probe`, and the binding file was unchanged.
+- **The next ghost run.** A one-shot ghost job came from `schedule_command`, behind its panel.
+  - While it ran, `sbx ls` showed `de-ghost-ghost-livefit-probe-2db72cdb…`.
+  - The ghost's `curl -sS https://httpbin.org/get` returned the origin, and its final line was `origin=2601:600:cb01:…`. `ghost_complete`, 2 turns.
+  - **`sandbox_egress`: allowed `httpbin.org:443` (1), blocked `[]`.** The global sbx policy denies that host, as script trial 2 showed, so the fitted kit's allow was in force.
+  - `ghost_sandbox_teardown: Removed`.
+
+**Refused fit (§ 2.3), `job:d16d92b9-…` (livefit-logtail).**
+- The agent read the script and answered: it cannot be fitted, because it reads inside the daemon's own state (`~/.daemoneye`), which is never mounted; the job runs `host`. It ran no trial and applied nothing.
+- On request, it then trialled a draft mounting `/tmp/de49-live/.daemoneye/var/log` read-only. The draft check refused it before any panel or sandbox: `mounts[0]: host /tmp/de49-live/.daemoneye/var/log: … is inside or contains the daemon's own state (/tmp/de49-live/.daemoneye), which holds etc/secrets/`.
+- The job has no `fit_trial` or `fit_apply` event, and its `sandbox` stayed `inherit`.
+
+**The recurring `livefit-report` run** succeeded again in its fitted sandbox at 15:04Z.
+
+**Teardown (§ 4).**
+- **Harness:** the daemon was stopped, the `/proc` `HOME=/tmp/de49-live` scan left nothing, and the private tmux was killed.
+- **sbx:** `sbx ls` reads `[]`.
+- **The secret:** `sbx secret rm livefit --force`, and `sbx secret ls` is now empty. sbx's own refusal without `--force` echoed a masked prefix and suffix of the dummy value. It was the random throwaway, so nothing real was shown.
+- **`~/.config/sbx/`** is removed; it did not exist before.
+- **The sbx daemon** is still running, as found.
+- **The leak check** (`find ~/.daemoneye -newer leak-marker-p10e …`) printed nothing, and the real `config.toml` is byte-identical to its copy taken before the run.
+- **Evidence kept** in `target/review/`: the event log (`p10e-events/`), both chat sessions, the trial reports (`p10e-script-trials.txt`) and the contract log.
+
+**Live contracts (§ 3).**
+- **Local:** `DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live -- --ignored` gives `test result: ok. 1 passed; 0 failed`. Afterwards `sbx ls` reads `[]` and there are no secrets.
+- **Cloud:** waiting for the PE's go-ahead, because it bills.
+
+**Exit criteria (M49 README) proved live:**
+- **Script fit:** the first trial fails and names the blocked host (trial 2); the revised draft runs (`works once bound`); one always-asked panel; the next scheduled run succeeds in the fitted sandbox, with the credential injected.
+- **Runbook fit:** the report names the need it could not meet; the fitted `profile:` is honoured by the next ghost run, shown by the egress allow.
+- **Refused fit:** answered `host` with the reason; the forbidden mount is refused at the draft check.
+
+**Open findings for the close:**
+- F4: the masked credential grant line.
+- F5: scheduled script runs record no egress (pre-existing).
+- F6: the `write_runbook` diff base.
+- F7: the apply panel's runbook wording.
+- From the reviews: 10c (no keepalive during the gate wait), 10d (a duplicated message), and 10b and 10e0 nits.
