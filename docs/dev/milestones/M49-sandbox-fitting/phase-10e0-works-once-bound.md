@@ -1,7 +1,7 @@
 # Phase 10e0 — works-once-bound: a trial blocked only by an unbound credential can be applied
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-14
 **Depends on:** 07a (the trial report), 07b2 (`trial_sandbox`), 09b3 (`apply_sandbox_fit`)
 **Estimated diff:** about +220 lines: a verdict enum, one parser, one session field, the apply's panel line, seven tests, five doc sentences
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-14 — drafted (todo).
+- 2026-12-14 — in-progress, then review (executor complete, commit 1b1fdeb8).
+- 2026-12-14 — done (approved first try).
 
 ## Why
 
@@ -384,3 +386,21 @@ kill: (-2417322): No such process
 **Commit:** 1b1fdeb8842da14252abac9cda03c41026f19c1e
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-14
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none
+- **Calibration:** the executor's Update Log claims an incidental repair of a stray `(x2)` marker in the `push_full_trial` fixture; no such change is in 1b1fdeb8 (the fixture is untouched). Harmless, but the note is inaccurate.
+
+Reviewer re-runs (independent, from `bash -c`):
+
+- Gates: `cargo fmt --all -- --check` clean; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` → every `test result:` line `ok.` (`grep -vc 'ok\.'` → `0`), lib `test result: ok. 4494 passed; 0 failed; 10 ignored`. `hygiene` 16, `layering` 13, `doc_truth` 14 passed. `trial_sandbox` is 147 lines, so deleting its allowlist line was right; no allowlist line was added or grown (the only other change is two comment lines).
+- AC1 printed nothing; AC2 `sre.toml:3` / `CLAUDE.md:3` / `README.md:1` / `defs.rs:3`; AC3 `2`; AC4 `test result: ok. 80 passed; 0 failed`; AC5 hygiene `16 passed; 0 failed`, doc_truth `14 passed; 0 failed`; AC6 `0`.
+- Mutations (each restored with `git checkout`, tree clean after): 1 (`blocked.is_empty()` dropped from "clean") → `an_unbound_credential_does_not_excuse_a_blocked_host` FAILED; 2 (match `no binding authorizes ` anywhere in the line) → `unbound_services_reads_only_the_note_line` FAILED; 3 (the panel push removed) → `apply_says_the_credential_is_unproven_after_a_works_once_bound_trial` FAILED; 4 (`fit_passed` insert for `Works` only) → `a_works_once_bound_trial_records_the_draft_and_its_unbound_services` FAILED.
+- Leak check: nothing new under `~/.daemoneye` past the marker; `~/.config/sbx` absent before and after. Shim check: `cargo test --lib` under the refusing `sbx` shim ok (4494 passed), shim log 0 lines. `pgrep -fc '^/usr/bin/sbx daemon start'` printed `1`: PID 2335577, started 18:57:43 (before the leak marker and the review), parent 1, `HOME=/home/matt` — the real sbx daemon, not a test leak.
+- Diff read: `unbound_services` reads only lines whose trimmed start is `Note: no binding authorizes `, trims trailing `.,;:`, deduplicates in order. `verdict()`'s "clean" is exactly the spec's seven conditions; clean + unbound → `WorksOnceBound` whatever the exit, clean + exit 0 → `Works`, else `NotYet`; `fit_works()` == `Works`. `record_verdict` inserts `fit_passed` for both working verdicts, removes it on `NotYet`, inserts `fit_unbound` only for `WorksOnceBound` and removes it otherwise — so a later `fit: works` trial clears a stale entry (correct by reading; no test pins it — removing that `remove` leaves all 80 `fit` tests green). The unproven sentence reaches the masked panel and the result only for a non-empty `fit_unbound` entry; a plain `Works` apply is unchanged. The `fit_trial` event adds `verdict` and `unbound` (service labels only). The docs say only the credential is unproven and that the first run after the apply proves it; none claims the trial proves the credential. `docs/architecture.md` is unchanged. New `expect`/`panic!` calls are test-only.
+- Nits (not bounced): no test pins the stale-`fit_unbound` clear or `unbound_services`' deduplication; the apply's refusal text still says only `(fit: works)`; `fit_works()`'s doc comment ("a `works once bound` draft is not applied by `fit_works` checks") reads as if such a draft is not applied; the event's `match` spells `crate::daemon::executor::sbx_trial::FitVerdict` in full although `FitVerdict` is imported; the allowlist keeps a comment for a deleted line.
+- Session: `grep -c update_task` on the session jsonl → `22`.
