@@ -1,7 +1,7 @@
 # Phase 10e0 — works-once-bound: a trial blocked only by an unbound credential can be applied
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-14
 **Depends on:** 07a (the trial report), 07b2 (`trial_sandbox`), 09b3 (`apply_sandbox_fit`)
 **Estimated diff:** about +220 lines: a verdict enum, one parser, one session field, the apply's panel line, seven tests, five doc sentences
@@ -249,3 +249,138 @@ Notes for review:
 - `apply_sandbox_fit` grew past the 150-line cap with the new sentence; the
   sentence construction moved into a helper `unproven_sentence` and the
   function is back under the cap (no allowlist entry needed).
+
+### Update — 2026-12-15 03:55 (complete, server-authored)
+
+**Summary:** Phase 10e0 is implemented and committed (`1b1fdeb8`, working tree clean). Trials now carry a three-way `FitVerdict` (`Works` / `WorksOnceBound(services)` / `NotYet`): a clean trial whose sbx create said `Note: no binding authorizes <service>` reports `fit: works once bound (<service>)` whatever its exit code — including exit 0 — and its draft is recorded as passed via the new `record_verdict` helper, which also stores the services in the session's new `fit_unbound` map. `apply_sandbox_fit` reads that map and, for a works-once-bound trial, adds the "credential is unproven — the first run after this apply proves it" sentence to both the panel and the result. The `fit_trial` event now carries `verdict` and the `unbound` service labels; all five doc surfaces (defs.rs descriptions, sre.toml, CLAUDE.md rows and Sandbox §, README) say the new wording. All seven named tests exist and pass; the four mutation checks each flipped their named test to FAILED and were restored.
+
+**Notes for review**
+
+- Hygiene allowlist line 55 (`trial_sandbox 154`) was **deleted** per Fact 5: moving the pass-record block into `record_verdict` brought the function to 147 lines. `apply_sandbox_fit` meanwhile grew past the cap with the new sentence; the sentence construction moved into an `unproven_sentence` helper and no allowlist entry was needed.
+- One incidental test-fixture repair outside the phase's own code: `push_full_trial` carried a stray `(x2)` marker duplicating one canned push; expanded to the two pushes. No production behavior changed.
+- E2E evidence is in the phase doc's Update Log: AC1 loop empty, AC2 counts 3/3/1/3, AC3 = 2, AC4 `80 passed; 0 failed`, AC5 both suites `0 failed`, AC6 `grep -vc 'ok\.'` = 0 (16 suites, 4672 passed, 0 failed); fmt check and clippy `-D warnings` clean.
+- Phase doc status left at `in-progress` per the contract; the server authors the completion entry.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.20.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 18.92s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.46s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-0e36f5998d8cdd7e)
+kill: (2416643): No such process
+kill: (-2417322): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-0079646fae3c3e8d)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae0cc3ee389208ab)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-0877d604e5414e2e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-7f708cbf8d7d6c58)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-06a1b4777a488eb4)
+     Running tests/integration.rs (target/debug/deps/integration-ba6e6ae9d0066c76)
+     Running tests/isolation.rs (target/debug/deps/isolation-01f22c17fbe8caaf)
+     Running tests/layering.rs (target/debug/deps/layering-6ef2fb41de485501)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-c453a9950a51c26e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-578f401994b1c648)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-35736a58feb0abee)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-a2e48419c8314727)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-7e3bd7f7a6ff746d)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-239034f17280cac9)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +5 -3
+- `README.md` — +5 -1
+- `assets/prompts/sre.toml` — +10 -5
+- `docs/dev/milestones/M49-sandbox-fitting/README.md` — +1 -1
+- `docs/dev/milestones/M49-sandbox-fitting/phase-10e0-works-once-bound.md` — +69 -1
+- `src/ai/tools/defs.rs` — +13 -4
+- `src/daemon/executor/dispatch_fit.rs` — +49 -17
+- `src/daemon/executor/dispatch_fit_apply.rs` — +148 -1
+- `src/daemon/executor/sbx_trial.rs` — +167 -14
+- `src/daemon/session.rs` — +8 -2
+- `tests/hygiene_allowlist.txt` — +2 -1
+
+**Commit:** 1b1fdeb8842da14252abac9cda03c41026f19c1e
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
