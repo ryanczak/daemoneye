@@ -404,3 +404,16 @@ Reviewer re-runs (independent, from `bash -c`):
 - Diff read: `unbound_services` reads only lines whose trimmed start is `Note: no binding authorizes `, trims trailing `.,;:`, deduplicates in order. `verdict()`'s "clean" is exactly the spec's seven conditions; clean + unbound → `WorksOnceBound` whatever the exit, clean + exit 0 → `Works`, else `NotYet`; `fit_works()` == `Works`. `record_verdict` inserts `fit_passed` for both working verdicts, removes it on `NotYet`, inserts `fit_unbound` only for `WorksOnceBound` and removes it otherwise — so a later `fit: works` trial clears a stale entry (correct by reading; no test pins it — removing that `remove` leaves all 80 `fit` tests green). The unproven sentence reaches the masked panel and the result only for a non-empty `fit_unbound` entry; a plain `Works` apply is unchanged. The `fit_trial` event adds `verdict` and `unbound` (service labels only). The docs say only the credential is unproven and that the first run after the apply proves it; none claims the trial proves the credential. `docs/architecture.md` is unchanged. New `expect`/`panic!` calls are test-only.
 - Nits (not bounced): no test pins the stale-`fit_unbound` clear or `unbound_services`' deduplication; the apply's refusal text still says only `(fit: works)`; `fit_works()`'s doc comment ("a `works once bound` draft is not applied by `fit_works` checks") reads as if such a draft is not applied; the event's `match` spells `crate::daemon::executor::sbx_trial::FitVerdict` in full although `FitVerdict` is imported; the allowlist keeps a comment for a deleted line.
 - Session: `grep -c update_task` on the session jsonl → `22`.
+
+### Architect follow-up to the review — 2026-12-14
+
+- **The review's untested path is now tested (ea35277d).** The new test, `a_later_working_trial_clears_a_stale_unbound_entry` in `dispatch_fit.rs`, checks that a `Works` verdict after a `WorksOnceBound` one clears `fit_unbound` and keeps `fit_passed`.
+  - Mutation: removing `entry.fit_unbound.remove(target)` makes it fail (`test result: FAILED. 0 passed; 1 failed`).
+  - Gates: fmt and clippy clean; full `cargo test` with `grep -vc 'ok\.'` printing `0`; lib `ok. 4495 passed; 0 failed; 10 ignored`.
+  - The shim check logged 0 calls. The leak check printed nothing, and `~/.config/sbx` is absent.
+- **The other nits are left as they are:**
+  - the refusal text still says "(fit: works)";
+  - `fit_works()`'s doc comment;
+  - the full `FitVerdict` path in the event's `match`;
+  - the comment left behind in the allowlist;
+  - the executor's claim to have repaired an `(x2)` marker in the fixture, which is not in the diff.
