@@ -341,3 +341,16 @@ All of this ran on the F1–F3 binary (28a97659).
 **F5 and F6 filed:** https://github.com/ryanczak/daemoneye/issues/33 (F5, no egress audit on scheduled script runs) and https://github.com/ryanczak/daemoneye/issues/34 (F6, the `write_runbook` diff base).
 
 **For the close:** #27 and #29 are still open on GitHub, although phases 02 and 03 fixed them. Close each with a comment naming its phase and 2.21.0.
+
+### Update — 2026-12-15 (F5 fixed for 2.21.0, PE)
+
+The PE decided to fix F5 (#33) in 2.21.0 rather than leave it for later. **Fixed in 23d1bcbe.**
+- **The change:** the ghost's egress read-and-log moved into `ghost_sandbox::record_egress(state, run, name)`. It skips a sandbox this daemon never created, reads `sbx policy log --json` (cloud sandboxes by their `sbx_…` id, as before), and logs `sandbox_egress`.
+- **The callers:** `ghost.rs` keeps only its turn-log note. `scheduled.rs`'s `teardown_job_run` calls the helper before `forget_and_teardown`, adding 2 lines (the file stays under the 800-line cap).
+- **The test:** `a_scheduled_script_sandbox_logs_its_egress_before_teardown` checks that the first sbx call is `policy log <name>`, that the teardown follows, and that one `sandbox_egress` event carries the allowed host. Mutation: dropping the call in `scheduled.rs` makes it fail (`FAILED. 0 passed; 1 failed`).
+- **Checks:** fmt and clippy clean; `grep -vc 'ok\.'` printed `0`; lib `ok. 4500 passed; 0 failed; 10 ignored`. The shim check logged 0 calls, and the leak check printed nothing. The local live contract gave `ok. 1 passed`.
+- **Live:** the harness daemon was restarted on the new binary, and both overdue jobs ran in their sandboxes at 18:56:37Z.
+  - `livefit-report`: `sandbox_egress` allowed `httpbin.org:443` (1), then `scheduled_sandbox_teardown: Removed`. The run itself failed, as expected: its secret and binding were removed in § 4.
+  - `livefit-logtail`: `sandbox_egress` with empty lists, then `Removed`.
+  - Afterwards the harness was stopped again. `sbx ls` reads `[]`, there are no secrets, `~/.config/sbx` is absent, and the sbx daemon is running.
+- **#33** is to be closed at the release, with a comment naming this commit and 2.21.0.
