@@ -203,6 +203,18 @@ impl TrialReport {
         for problem in &self.validation.problems {
             out.push_str(&format!("problem: {}\n", problem.message));
         }
+        match &self.validation.sbx {
+            Some(sbx::KitValidation::Invalid { error }) => {
+                out.push_str(&format!(
+                    "sbx rejected the kit: {}\n",
+                    sbx_error_line(error)
+                ));
+            }
+            Some(sbx::KitValidation::Unchecked { reason }) => {
+                out.push_str(&format!("sbx could not check the kit: {reason}\n"));
+            }
+            _ => {}
+        }
         if !self.stdout.is_empty() {
             out.push_str(&format!("stdout:\n{}\n", self.stdout));
         }
@@ -214,6 +226,19 @@ impl TrialReport {
         }
         out
     }
+}
+
+/// The line of an sbx `kit validate` error that says what is wrong: the
+/// last line holding `ERROR:` (a kit build's verdict follows a build log),
+/// else the first non-empty line.
+fn sbx_error_line(error: &str) -> &str {
+    error
+        .lines()
+        .rev()
+        .find(|l| l.contains("ERROR:"))
+        .or_else(|| error.lines().find(|l| !l.trim().is_empty()))
+        .unwrap_or(error)
+        .trim()
 }
 
 /// The commands a trial's stderr names as missing: a line ending in
@@ -1387,6 +1412,34 @@ capabilities:
             needs: Vec::new(),
             teardown: None,
         }
+    }
+
+    #[test]
+    fn a_draft_sbx_rejected_names_sbx_s_reason() {
+        let mut report = bare_report();
+        report.sandbox = None;
+        report.exit_code = None;
+        report.refused = Some("the draft did not validate".to_string());
+        report.validation.sbx = Some(sbx::KitValidation::Invalid {
+            error: "build kit ./fit-job-x: exit status 1\n\n#4 [internal] load kit source kit.yaml\nkit.yaml:3\n   3 | >>> kind: trial\nERROR: failed to build: failed to solve: kind: kind must be \"workload\", \"mixin\", or \"set\", got \"trial\"".to_string(),
+        });
+        let text = report.render();
+        assert!(
+            text.contains(
+                "sbx rejected the kit: ERROR: failed to build: failed to solve: kind: kind must be"
+            ),
+            "the report says why sbx refused the draft: {text}"
+        );
+        assert!(!text.contains("#4 [internal]"), "not the build log: {text}");
+
+        report.validation.sbx = Some(sbx::KitValidation::Unchecked {
+            reason: "the sbx daemon is not running".to_string(),
+        });
+        assert!(
+            report
+                .render()
+                .contains("sbx could not check the kit: the sbx daemon is not running")
+        );
     }
 
     const UNBOUND_WARN: &str = "WARN: credential not sent: no binding authorizes this service";
