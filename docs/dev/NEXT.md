@@ -18,11 +18,16 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M49 phase 10d doctor-fitted-secrets
-([`phase-10d-doctor-fitted-secrets.md`](milestones/M49-sandbox-fitting/phase-10d-doctor-fitted-secrets.md)),
-drafted 2026-12-14, todo. Then 10e fit-live-close (the PE's gates).
+**Active phase:** M49 phase 10e fit-live-close (not drafted): the
+architecture § 2.6 update, the live script and runbook fits, and the
+milestone close. Each part is a PE gate.
 
-M49 history: Phase 10c startup-sweep-race
+M49 history: Phase 10d doctor-fitted-secrets
+([`phase-10d-doctor-fitted-secrets.md`](milestones/M49-sandbox-fitting/phase-10d-doctor-fitted-secrets.md)),
+done 2026-12-14 (approved first try, turn 113; doctor reads the sbx
+binding file and does not warn on a global secret a fitted kit's binding
+names).
+Phase 10c startup-sweep-race
 ([`phase-10c-startup-sweep-race.md`](milestones/M49-sandbox-fitting/phase-10c-startup-sweep-race.md)),
 done 2026-12-14 (approved first try, turn 155; no sandbox, secret scope or
 trial is made until the startup sweep has run; the architect then added a
