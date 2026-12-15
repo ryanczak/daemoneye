@@ -354,3 +354,14 @@ The PE decided to fix F5 (#33) in 2.21.0 rather than leave it for later. **Fixed
   - `livefit-logtail`: `sandbox_egress` with empty lists, then `Removed`.
   - Afterwards the harness was stopped again. `sbx ls` reads `[]`, there are no secrets, `~/.config/sbx` is absent, and the sbx daemon is running.
 - **#33** is to be closed at the release, with a comment naming this commit and 2.21.0.
+
+### Update — 2026-12-15 (F6 fixed for 2.21.0, PE)
+
+The PE decided to fix F6 (#34) before the close; the request named it "issue #29", which is the phase-03 `not_started` fix, so this follows F6. **Fixed in fc2d200d.**
+- **The change:** `write_runbook`'s prompt took its old side from `load_runbook(name).content`, the body after the frontmatter. The new `runbook::read_runbook_file(name)` returns the file's whole text, so both sides are whole files and an unchanged frontmatter diffs as context.
+- **A side effect, removed:** a write prompt also stopped counting as a runbook execution. `load_runbook` bumps `runbooks_executed`; `read_runbook_file` does not.
+- **The prompt's doc comment** (`ipc.rs`) now says `existing_content` is the whole file.
+- **The test:** `write_runbook_prompt_diffs_against_the_whole_file` seeds a runbook with frontmatter, writes a changed step, and checks that the prompt frame's `existing_content` equals the seeded file byte for byte. Mutation: putting back the body-only old side makes it fail (`FAILED. 0 passed; 1 failed`).
+- **Checks:** fmt and clippy clean; `grep -vc 'ok\.'` printed `0`; lib `ok. 4501 passed; 0 failed; 10 ignored`. The shim check logged 0 calls, and the leak check printed nothing.
+- **Not checked live:** the fix is in the frame's data, which the test checks exactly. The client's diff renderer is unchanged.
+- **#34** is to be closed at the release, with a comment naming this commit and 2.21.0.
