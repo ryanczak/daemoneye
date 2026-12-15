@@ -1,7 +1,7 @@
 # Phase 10d — doctor-fitted-secrets: a global secret a fitted kit's binding names is expected
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-14
 **Depends on:** phase 09a (the binding file's parser), 09b3 (`apply_sandbox_fit` writes the binding)
 **Estimated diff:** about +150 lines: one pure parser, one reader, two `DoctorInputs` fields, the split in `secrets_check`, five tests, two doc sentences
@@ -149,3 +149,129 @@ All three mutations were reverted by re-applying the production lines; the final
 - `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0` (every `test result:` line is `ok.`).
 
 **One incident, fixed:** my first append of the `bound_services_reads_the_binding_file` test landed *after* the closing `}` of the `mod tests` block in `fit_apply.rs` (unexpected closing delimiter at line 819). Re-nested it inside the module; the build and the test have been clean since.
+
+### Update — 2026-12-15 02:06 (complete, server-authored)
+
+**Summary:** Implemented phase 10d. `fit_apply.rs` gained `pub fn bound_services(text)` reusing the existing `CredentialsFile` serde structs with `merge_bindings`' exact error message; `doctor_secrets.rs` gained `pub(super) fn read_bound_services(home)` (missing file → `Ok(vec![])`, unreadable → `Err` naming the path, never writes or creates directories); `DoctorInputs` gained `bound_services` / `bound_services_error`, defaulted in all three literals and filled in `gather` from `mount_home()`; `secrets_check` now splits global secrets into fitted (bound) and unbound — unbound keeps the pinned warning sentence word-for-word, a `bound_services_error` is a warning, and the OK detail reports fitted secrets as `"{n} declared, {k} global secret(s) a fitted kit's binding names: …"`. CLAUDE.md and the README Secrets bullet each gained their `binding names` sentence, the phase doc and M49 README row show `in-progress`, and all five named tests plus the three mutation checks (each failed once, then restored) and all gates pass; acceptance criteria 1–6 verified, with AC6 (`~/.config/sbx` absent) checked before and after the full test run.
+
+**Notes for review:** (1) One self-inflicted incident, logged in the Update Log: my first test append landed after `mod tests`' closing brace and broke the build; re-nested and clean since. (2) AC2's `grep -c 'bound_services'` prints 12, not 4 — the count includes the gather wiring and doc-comment mentions, which exceeds the spec's ≥4 minimum. (3) The lint-fix hook renamed nothing and no imports were test-only beyond the expected `read_bound_services` test import. (4) Commit `9242620c` contains all 7 files; `git status --short` is clean; phase status left at `in-progress` for the server's completion tail.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+   Compiling daemoneye v2.20.0 (/home/matt/src/daemoneye)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.34s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.47s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-0e36f5998d8cdd7e)
+kill: (2302476): No such process
+kill: (-2303235): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-0079646fae3c3e8d)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-ae0cc3ee389208ab)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-0877d604e5414e2e)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-7f708cbf8d7d6c58)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-06a1b4777a488eb4)
+     Running tests/integration.rs (target/debug/deps/integration-ba6e6ae9d0066c76)
+     Running tests/isolation.rs (target/debug/deps/isolation-01f22c17fbe8caaf)
+     Running tests/layering.rs (target/debug/deps/layering-6ef2fb41de485501)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-c453a9950a51c26e)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-578f401994b1c648)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-35736a58feb0abee)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-a2e48419c8314727)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-7e3bd7f7a6ff746d)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-239034f17280cac9)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `CLAUDE.md` — +1 -1
+- `README.md` — +4 -1
+- `docs/dev/milestones/M49-sandbox-fitting/README.md` — +1 -1
+- `docs/dev/milestones/M49-sandbox-fitting/phase-10d-doctor-fitted-secrets.md` — +34 -1
+- `src/cli/doctor.rs` — +19 -0
+- `src/cli/doctor_secrets.rs` — +118 -4
+- `src/config/fit_apply.rs` — +33 -0
+
+**Commit:** 9242620ca4cb4cea64b75c0c9cdebce90a8f53f1
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).

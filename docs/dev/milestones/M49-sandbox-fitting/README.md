@@ -162,7 +162,7 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 | 10a | fit-docs ([phase-10a-fit-docs.md](phase-10a-fit-docs.md)) — `sre.toml` fitting guidance, CLAUDE.md and README: mounts, fitting, the binding | done |
 | 10b | runbook-host-profile ([phase-10b-runbook-host-profile.md](phase-10b-runbook-host-profile.md)) — a runbook's `profile: host` runs its ghost unsandboxed | done |
 | 10c | startup-sweep-race ([phase-10c-startup-sweep-race.md](phase-10c-startup-sweep-race.md)) — no sandbox is made until the startup sweep has run | done |
-| 10d | doctor-fitted-secrets ([phase-10d-doctor-fitted-secrets.md](phase-10d-doctor-fitted-secrets.md)) — doctor's secrets row accepts a global secret a fitted kit's binding names | in-progress |
+| 10d | doctor-fitted-secrets ([phase-10d-doctor-fitted-secrets.md](phase-10d-doctor-fitted-secrets.md)) — doctor's secrets row accepts a global secret a fitted kit's binding names | review      |
 | 10e | fit-live-close — the architecture § 2.6 update, the live script and runbook fits, the milestone close (PE gates) | todo |
 
 ## Notes
