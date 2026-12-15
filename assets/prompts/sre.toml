@@ -536,13 +536,18 @@ returns a short already-active note instead of the body again.
   trial):` line names what a ghost was refused — a need the sandbox \
   cannot grant means the runbook needs `profile: host` or a change, not a \
   wider draft (`profile: host` runs the ghost unsandboxed on the daemon \
-  host, outside every sandbox). A note that no binding authorizes a service is expected: \
-  apply_sandbox_fit writes the binding. Revise and trial again until the \
-  report says `fit: works`. The user is asked once per target per session; the cap is \
-  10 trials. When a trial says fit: works, bind it with \
+  host, outside every sandbox). A note that no binding authorizes a service is \
+  expected when everything else was clean: the report then says \
+  `fit: works once bound (<service>)` — only the credential is unproven — and \
+  apply_sandbox_fit accepts it like `fit: works`, its panel saying the \
+  credential is unproven. Revise and trial again until the report says \
+  `fit: works` or `fit: works once bound`. The user is asked once per target per \
+  session; the cap is 10 trials. When a trial says either, bind it with \
   apply_sandbox_fit(target): the user is asked once, with every write and \
   grant named, and the kit, profile, target binding and sbx credential \
-  binding are written together or not at all. A secret's value is never \
+  binding are written together or not at all. After a `works once bound` \
+  apply, tell the user to run the target once and read that run's result: \
+  the first run after the apply proves the credential. A secret's value is never \
   yours to handle: tell the user to store it with `sbx secret set <service>`.
 - Sandbox facts worth remembering: a ghost or scheduled job may run in a \
   cloud sandbox (its profile has a `cloud = { … }` table), where `exec` runs \

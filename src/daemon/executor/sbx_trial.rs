@@ -55,6 +55,20 @@ pub struct TrialReport {
     pub teardown: Option<Teardown>,
 }
 
+/// How a trial answers the question "does this draft fit the target?".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FitVerdict {
+    /// Exit 0, nothing blocked or missing, no needs, no unbound credential.
+    Works,
+    /// The trial was clean except that sbx's create reported the
+    /// credential for the named services unbound: the credential was
+    /// never exercised, so it stays unproven until the first run after
+    /// the apply. Carries the service names in first-seen order.
+    WorksOnceBound(Vec<String>),
+    /// Anything else: revise the draft and trial again.
+    NotYet,
+}
+
 impl TrialReport {
     /// A trial succeeded only when nothing refused it and the script
     /// exited 0.
@@ -62,19 +76,61 @@ impl TrialReport {
         self.refused.is_none() && self.exit_code == Some(0)
     }
 
-    /// The fit verdict (M49 07b2): the trial succeeded **and** sbx blocked
-    /// no host and the script missed no command or path. sbx's proxy
-    /// answers a blocked HTTPS request with a body and `curl -sS` exits 0,
-    /// so `succeeded()` alone can be true while the kit's allow list is
-    /// wrong — the three empty lists are what make a draft fitted. A
-    /// runbook trial (M49 08b1) also needs nothing: its ghost must have
-    /// been refused nothing outside the trial sandbox.
-    pub fn fit_works(&self) -> bool {
-        self.succeeded()
+    /// The fit verdict (M49 07b2, 10e0). A trial is *clean* when nothing
+    /// refused or timed it out, its exit code is known, and sbx blocked
+    /// no host and the script missed no command or path and no need was
+    /// refused. sbx's proxy answers a blocked HTTPS request with a body
+    /// and `curl -sS` exits 0, so the exit code alone can be true while
+    /// the kit's allow list is wrong — the three empty lists are what
+    /// make a draft fitted. A clean trial whose create notes say a
+    /// service's credential was not injected is `WorksOnceBound`
+    /// whatever its exit: the credential was never exercised, so even an
+    /// exit of 0 proves nothing about it.
+    pub fn verdict(&self) -> FitVerdict {
+        let clean = self.refused.is_none()
+            && !self.timed_out
+            && self.exit_code.is_some()
             && self.blocked.is_empty()
             && self.missing_commands.is_empty()
             && self.missing_paths.is_empty()
-            && self.needs.is_empty()
+            && self.needs.is_empty();
+        let unbound = self.unbound_services();
+        if clean && !unbound.is_empty() {
+            FitVerdict::WorksOnceBound(unbound)
+        } else if clean && self.succeeded() {
+            FitVerdict::Works
+        } else {
+            FitVerdict::NotYet
+        }
+    }
+
+    /// The fit verdict (M49 07b2): only a full `fit: works` counts; a
+    /// `works once bound` draft is not applied by `fit_works` checks.
+    pub fn fit_works(&self) -> bool {
+        self.verdict() == FitVerdict::Works
+    }
+
+    /// The services sbx's create reported unbound: the lines that begin
+    /// `Note: no binding authorizes ` name one service each (the
+    /// `WARN:` variant does not — it says "this service"). The word just
+    /// after that prefix, with a trailing sentence punctuation trimmed,
+    /// deduplicated in first-seen order.
+    pub fn unbound_services(&self) -> Vec<String> {
+        const PREFIX: &str = "Note: no binding authorizes ";
+        let mut out: Vec<String> = Vec::new();
+        for line in &self.create_notes {
+            let Some(rest) = line.trim().strip_prefix(PREFIX) else {
+                continue;
+            };
+            let Some(word) = rest.split_whitespace().next() else {
+                continue;
+            };
+            let word = word.trim_end_matches(['.', ',', ';', ':']);
+            if !word.is_empty() && !out.iter().any(|s| s == word) {
+                out.push(word.to_string());
+            }
+        }
+        out
     }
 
     /// The operator-facing plain-text report.
@@ -95,10 +151,12 @@ impl TrialReport {
                 self.exit_code.map_or("?".to_string(), |n| n.to_string())
             ));
         }
-        out.push_str(if self.fit_works() {
-            "fit: works\n"
-        } else {
-            "fit: not yet\n"
+        out.push_str(&match self.verdict() {
+            FitVerdict::Works => "fit: works\n".to_string(),
+            FitVerdict::WorksOnceBound(services) => {
+                format!("fit: works once bound ({})\n", services.join(", "))
+            }
+            FitVerdict::NotYet => "fit: not yet\n".to_string(),
         });
         if self.blocked.is_empty() {
             out.push_str("blocked hosts: none\n");
@@ -1305,5 +1363,100 @@ capabilities:
             "render names the needs: {}",
             report.render()
         );
+    }
+
+    fn bare_report() -> TrialReport {
+        TrialReport {
+            target: "job:3f2a9c1e-0b7d-4e8a-9f00-1234567890ab".to_string(),
+            sandbox: Some("de-fit-t1".to_string()),
+            validation: DraftReport {
+                problems: Vec::new(),
+                sbx: None,
+            },
+            refused: None,
+            notes: Vec::new(),
+            create_notes: Vec::new(),
+            exit_code: Some(0),
+            timed_out: false,
+            stdout: String::new(),
+            stderr: String::new(),
+            startup_log: None,
+            blocked: Vec::new(),
+            missing_commands: Vec::new(),
+            missing_paths: Vec::new(),
+            needs: Vec::new(),
+            teardown: None,
+        }
+    }
+
+    const UNBOUND_WARN: &str = "WARN: credential not sent: no binding authorizes this service";
+    const UNBOUND_NOTE: &str = "Note: no binding authorizes livefit — the credential was not injected. Create a binding (re-run interactively, or edit ~/.config/sbx/credentials.yaml) to use it.";
+
+    #[test]
+    fn unbound_services_reads_only_the_note_line() {
+        let mut report = bare_report();
+        report.create_notes = vec![UNBOUND_WARN.to_string(), UNBOUND_NOTE.to_string()];
+        assert_eq!(report.unbound_services(), vec!["livefit".to_string()]);
+    }
+
+    #[test]
+    fn a_clean_trial_with_an_unbound_credential_works_once_bound() {
+        let mut report = bare_report();
+        report.exit_code = Some(1);
+        report.create_notes = vec![UNBOUND_WARN.to_string(), UNBOUND_NOTE.to_string()];
+        assert_eq!(
+            report.verdict(),
+            FitVerdict::WorksOnceBound(vec!["livefit".to_string()])
+        );
+        assert!(!report.fit_works(), "the credential was never exercised");
+        let text = report.render();
+        assert!(
+            text.contains("fit: works once bound (livefit)"),
+            "render names the new verdict: {text}"
+        );
+        assert!(
+            !text.contains("fit: works\n"),
+            "render does not claim a full works: {text}"
+        );
+    }
+
+    #[test]
+    fn exit_0_with_an_unbound_credential_is_still_works_once_bound() {
+        let mut report = bare_report();
+        report.exit_code = Some(0);
+        report.create_notes = vec![UNBOUND_NOTE.to_string()];
+        assert_eq!(
+            report.verdict(),
+            FitVerdict::WorksOnceBound(vec!["livefit".to_string()]),
+            "exit 0 proves nothing about a credential that was never injected"
+        );
+        assert_ne!(report.verdict(), FitVerdict::Works);
+    }
+
+    #[test]
+    fn an_unbound_credential_does_not_excuse_a_blocked_host() {
+        let mut report = bare_report();
+        report.exit_code = Some(1);
+        report.create_notes = vec![UNBOUND_NOTE.to_string()];
+        report.blocked.push(sbx::EgressEntry {
+            host: "api.example.com:443".to_string(),
+            vm_name: "de-fit-t1".to_string(),
+            count_since: 2,
+        });
+        assert_eq!(report.verdict(), FitVerdict::NotYet);
+    }
+
+    #[test]
+    fn a_timed_out_or_refused_trial_never_works_once_bound() {
+        let mut report = bare_report();
+        report.exit_code = Some(1);
+        report.create_notes = vec![UNBOUND_NOTE.to_string()];
+        report.timed_out = true;
+        assert_eq!(report.verdict(), FitVerdict::NotYet, "a timed-out trial");
+        let mut report = bare_report();
+        report.exit_code = Some(1);
+        report.create_notes = vec![UNBOUND_NOTE.to_string()];
+        report.refused = Some("the draft has errors".to_string());
+        assert_eq!(report.verdict(), FitVerdict::NotYet, "a refused trial");
     }
 }

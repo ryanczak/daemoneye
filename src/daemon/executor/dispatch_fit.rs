@@ -10,7 +10,7 @@ use crate::config::SandboxConfig;
 use crate::config::fit_drafts::{DraftSeverity, FitTarget, check_draft, write_draft};
 use crate::daemon::executor::client::ToolClient;
 use crate::daemon::executor::sbx_trial::{
-    RunbookTrialInput, TrialInput, run_runbook_trial, run_trial,
+    FitVerdict, RunbookTrialInput, TrialInput, run_runbook_trial, run_trial,
 };
 use crate::daemon::session::SessionStore;
 use crate::ipc::{Request, Response};
@@ -197,32 +197,64 @@ pub(super) async fn trial_sandbox<C: ToolClient>(
             "refused": report.refused.is_some(),
             "blocked": report.blocked.len(),
             "fit_works": report.fit_works(),
+            "verdict": match report.verdict() {
+                crate::daemon::executor::sbx_trial::FitVerdict::Works => "works",
+                crate::daemon::executor::sbx_trial::FitVerdict::WorksOnceBound(_) => {
+                    "works_once_bound"
+                }
+                crate::daemon::executor::sbx_trial::FitVerdict::NotYet => "not_yet",
+            },
+            "unbound": report.unbound_services(),
             "needs": report.needs.len(),
         }),
     );
 
-    if report.fit_works() {
-        with_sessions(env.sessions, |store| {
-            if let Some(entry) = store.get_mut(sid) {
-                entry.fit_passed.insert(
-                    call.target.to_string(),
-                    (draft.kit_yaml.clone(), draft.profile_toml.clone()),
-                );
-            }
-        });
-    } else {
-        with_sessions(env.sessions, |store| {
-            if let Some(entry) = store.get_mut(sid) {
-                entry.fit_passed.remove(call.target);
-            }
-        });
-    }
+    record_verdict(env.sessions, sid, call.target, &draft, report.verdict());
 
     Ok(ToolCallOutcome::Result(mask_sensitive(&format!(
         "Trial {n} of {TRIAL_CAP_PER_TARGET} for {target} (draft {draft_name}).\n{}",
         report.render(),
         draft_name = draft.name,
     ))))
+}
+
+/// What a trial's verdict leaves in the session (M49 09b3, 10e0): the
+/// draft a `works` or `works once bound` trial ran is recorded as the
+/// one `apply_sandbox_fit` may apply, and a `works once bound` trial's
+/// unbound services are kept so the apply can say the credential is
+/// unproven. Any other verdict removes both.
+fn record_verdict(
+    sessions: &SessionStore,
+    sid: &str,
+    target: &str,
+    draft: &crate::config::fit_drafts::FitDraft,
+    verdict: FitVerdict,
+) {
+    let services = match &verdict {
+        FitVerdict::Works | FitVerdict::NotYet => Vec::new(),
+        FitVerdict::WorksOnceBound(s) => s.clone(),
+    };
+    with_sessions(sessions, |store| {
+        let Some(entry) = store.get_mut(sid) else {
+            return;
+        };
+        match &verdict {
+            FitVerdict::Works | FitVerdict::WorksOnceBound(_) => {
+                entry.fit_passed.insert(
+                    target.to_string(),
+                    (draft.kit_yaml.clone(), draft.profile_toml.clone()),
+                );
+            }
+            FitVerdict::NotYet => {
+                entry.fit_passed.remove(target);
+            }
+        }
+        if services.is_empty() {
+            entry.fit_unbound.remove(target);
+        } else {
+            entry.fit_unbound.insert(target.to_string(), services);
+        }
+    });
 }
 
 /// Steps 4–6: what a trial runs. A `job:<id>` must name a scheduled

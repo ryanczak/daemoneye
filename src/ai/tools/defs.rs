@@ -1649,7 +1649,13 @@ pub static TOOLS: &[ToolDef] = &[
                       is removed afterwards. The report gives the exit code, the hosts sbx \
                       blocked, missing commands and paths, and `fit: works` only when the \
                       trial exited 0 with nothing blocked or missing — revise the draft and \
-                      trial again until it does.",
+                      trial again until it does. When sbx's create said a credential was \
+                      never injected (`Note: no binding authorizes <service>`) and everything \
+                      else was clean, the report says `fit: works once bound (<service>)`: \
+                      only the credential is unproven. That verdict is applied like `fit: \
+                      works` — apply_sandbox_fit accepts it — and the first run after the \
+                      apply proves the credential. Tell the user to run the target once \
+                      after applying, and read that run's result.",
         params: &[
             ParamDef {
                 name: "target",
@@ -1677,15 +1683,18 @@ pub static TOOLS: &[ToolDef] = &[
         deferred_group: Some("fit"),
         category: Category::Write,
         description: "Bind a sandbox fit once its trial has passed: after trial_sandbox \
-                      reported fit: works for this target's current draft in this session, \
-                      apply_sandbox_fit(target) writes the draft's kit to \
+                      reported fit: works (or fit: works once bound (<service>), where only \
+                      the credential is unproven) for this target's current draft in this \
+                      session, apply_sandbox_fit(target) writes the draft's kit to \
                       ~/.daemoneye/kits/<name>/, the profile <name> to config.toml, the job's \
                       sandbox (job:<id>) or the runbook's profile: key (runbook:<name>), and \
                       the sbx credential binding for each credential@1 the kit grants \
                       (~/.config/sbx/credentials.yaml) — all of it or none. The user is \
                       always asked, with a panel naming every write and grant. A draft that \
                       has not passed, or that changed since it passed, is refused with no \
-                      prompt. Secret values are never written: the result names each service \
+                      prompt. After a `works once bound` trial the panel and the result say \
+                      the credential is unproven: the first run after the apply proves it. \
+                      Secret values are never written: the result names each service \
                       whose value the user stores with sbx secret set <service>.",
         params: &[ParamDef {
             name: "target",

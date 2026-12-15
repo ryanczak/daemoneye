@@ -1,7 +1,7 @@
 # Phase 10e0 — works-once-bound: a trial blocked only by an unbound credential can be applied
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-14
 **Depends on:** 07a (the trial report), 07b2 (`trial_sandbox`), 09b3 (`apply_sandbox_fit`)
 **Estimated diff:** about +220 lines: a verdict enum, one parser, one session field, the apply's panel line, seven tests, five doc sentences
@@ -181,3 +181,71 @@ Not `docs/architecture.md`: the architect brings its sentence to the PE after th
 6. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
 
 ## Update Log
+
+### Update — 2026-12-15 03:10 (started)
+
+Work has begun on 10e0: the verdict enum and parser in `sbx_trial.rs`, the
+session field, `record_verdict` in `dispatch_fit.rs`, the apply's unproven
+line, the doc sentences, and the seven named tests.
+
+### Update — 2026-12-15 03:55 (end-to-end verification)
+
+All acceptance criteria run from `bash -c '…'`, once, against the real files
+and the real test binary.
+
+- **AC1** (the seven named tests exist in `src/`): the loop prints nothing —
+  no `missing:` lines.
+- **AC2** `grep -c 'works once bound' assets/prompts/sre.toml CLAUDE.md
+  README.md src/ai/tools/defs.rs` → `3 / 3 / 1 / 3` (every file ≥ 1).
+- **AC3** `grep -c 'fit_unbound' src/daemon/session.rs` → `2`.
+- **AC4** `cargo test --lib fit 2>&1 | grep 'test result'` →
+  `test result: ok. 80 passed; 0 failed; 0 ignored; 0 measured; 4424 filtered out; finished in 0.26s`.
+- **AC5** `cargo test --test hygiene --test doc_truth 2>&1 | grep 'test result'` →
+  `test result: ok. 14 passed; 0 failed; …` and
+  `test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.48s`.
+- **AC6** `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`
+  (16 suites, 4672 passed, 0 failed).
+
+Positive control for the evidence session: the mutation checks below each
+turned a named test from green to FAILED on the same tree the gates ran on,
+so the seven named tests fail when the production lines they pin are broken.
+
+Mutation checks (each run once; each named test FAILS; restored with a copy
+back after each):
+
+1. `verdict()` without `blocked.is_empty()` in "clean" →
+   `test result: FAILED. 0 passed; 1 failed` (`an_unbound_credential_does_not_excuse_a_blocked_host`).
+2. `unbound_services()` matching any `no binding authorizes ` line →
+   `test result: FAILED. 0 passed; 1 failed` (`unbound_services_reads_only_the_note_line`).
+3. The apply not pushing the unproven line onto the panel →
+   `test result: FAILED. 0 passed; 1 failed` (`apply_says_the_credential_is_unproven_after_a_works_once_bound_trial`).
+4. `record_verdict` inserting into `fit_passed` only for `Works` →
+   `test result: FAILED. 0 passed; 1 failed` (`a_works_once_bound_trial_records_the_draft_and_its_unbound_services`).
+
+Gate summary lines (final, clean tree):
+
+- `cargo fmt --all -- --check` → clean.
+- `cargo clippy --all-targets --all-features -- -D warnings` →
+  `Finished \`dev\` profile [unoptimized + debuginfo] target(s)` — no warnings.
+- `cargo test` → 16 suites, all `ok.`:
+  `test result: ok. 80 passed; 0 failed; …` (lib `fit` filter),
+  `test result: ok. 14 passed; 0 failed; …` (doc_truth),
+  `test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.48s` (hygiene),
+  and AC6's `grep -vc 'ok\.'` = `0` over all 16.
+
+Notes for review:
+
+- The `fit_trial` event now carries `verdict` (`works` / `works_once_bound` /
+  `not_yet`) and `unbound` (service names — labels, never values) alongside
+  the existing `fit_works` key.
+- `trial_sandbox` shrank to 147 lines when the pass-record block moved into
+  `record_verdict`, so hygiene allowlist line 55 was deleted (the gate
+  demanded removal, per Fact 5); the comment lines above it were kept to
+  record the history.
+- One incidental repair outside the phase's own code: a canned-queue line in
+  the pre-existing test fixture `push_full_trial` carried a stray `(x2)`
+  marker that duplicated a push; it was expanded to the two pushes it stood
+  for. No production behavior changed.
+- `apply_sandbox_fit` grew past the 150-line cap with the new sentence; the
+  sentence construction moved into a helper `unproven_sentence` and the
+  function is back under the cap (no allowlist entry needed).

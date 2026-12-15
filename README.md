@@ -294,7 +294,11 @@ With it:
   and secrets the work needs, and runs a trial of the work in a throwaway
   sandbox built from the draft (you are asked before a target's first
   trial). It reads the report, revises the draft, and trials again until
-  the work runs. Then one always-asked panel names every write and grant:
+  the work runs. When the trial was clean except that sbx had no
+  credential binding yet, the report says `fit: works once bound
+  (<service>)` — only the credential is unproven — and the fit can be
+  applied; the first run after the apply proves the credential. Then one
+  always-asked panel names every write and grant:
   the kit, a profile that names it, the job's `sandbox` or the runbook's
   `profile:`, and the sbx credential binding that lets the kit's secrets
   be sent to their hosts. They are written together or not at all. Secret

@@ -154,9 +154,14 @@ pub struct SessionEntry {
     /// memory only, not persisted.
     pub fit_trials: std::collections::HashMap<String, u32>,
     /// The draft (`kit.yaml`, `profile.toml`) of each target's last trial
-    /// in this session that reported `fit: works` (M49 09b3);
-    /// `apply_sandbox_fit` applies only that draft; in memory only.
+    /// in this session that reported `fit: works` or `fit: works once
+    /// bound` (M49 09b3, 10e0); `apply_sandbox_fit` applies only that
+    /// draft; in memory only.
     pub fit_passed: std::collections::HashMap<String, (String, String)>,
+    /// The services a `works once bound` trial's draft left unbound
+    /// (M49 10e0), so the apply can say the credential is unproven.
+    /// In memory only.
+    pub fit_unbound: std::collections::HashMap<String, Vec<String>>,
 }
 
 /// Shared registry of live sessions.
@@ -417,6 +422,7 @@ impl SessionEntry {
             active_skills: std::collections::BTreeSet::new(),
             fit_trials: std::collections::HashMap::new(),
             fit_passed: std::collections::HashMap::new(),
+            fit_unbound: std::collections::HashMap::new(),
         }
     }
 

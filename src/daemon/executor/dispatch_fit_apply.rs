@@ -81,6 +81,13 @@ pub(super) async fn apply_sandbox_fit<C: ToolClient>(
              works); trial it, then apply."
         )));
     }
+    let unproven_line = unproven_sentence(&with_sessions(env.sessions, |store| {
+        store
+            .get(sid)
+            .and_then(|e| e.fit_unbound.get(call.target))
+            .cloned()
+            .unwrap_or_default()
+    }));
 
     let texts = match read_current_texts(&resolved, &draft, env.paths) {
         Ok(t) => t,
@@ -104,7 +111,10 @@ pub(super) async fn apply_sandbox_fit<C: ToolClient>(
         }
     };
 
-    let lines: Vec<String> = plan.lines.iter().map(|l| mask_sensitive(l)).collect();
+    let mut lines: Vec<String> = plan.lines.iter().map(|l| mask_sensitive(l)).collect();
+    if let Some(line) = &unproven_line {
+        lines.push(mask_sensitive(line));
+    }
     client
         .send(Response::ApplyFitPrompt {
             id: call.call_id.to_string(),
@@ -167,8 +177,25 @@ pub(super) async fn apply_sandbox_fit<C: ToolClient>(
             text.push_str(&format!("{}\n", mask_sensitive(line)));
         }
     }
+    if let Some(line) = &unproven_line {
+        text.push_str(line);
+        text.push('\n');
+    }
     text.push_str(&super::dispatch_config::format_edit_reload_report());
     Ok(ToolCallOutcome::Result(text))
+}
+
+/// The panel and result sentence for a `works once bound` apply: the
+/// services the trial left unbound, and the run that proves the
+/// credential. `None` for a fully proven (`fit: works`) apply.
+fn unproven_sentence(unbound: &[String]) -> Option<String> {
+    (!unbound.is_empty()).then(|| {
+        format!(
+            "The credential for {} is unproven: the trial ran before its sbx binding existed. \
+             The first run after this apply proves it.",
+            unbound.join(", ")
+        )
+    })
 }
 
 /// What step 4 resolved: the script a job runs (checked in the schedule
@@ -439,6 +466,32 @@ capabilities:
 
         fn target(&self) -> String {
             format!("job:{}", self.job_id)
+        }
+
+        /// A working trial whose create stderr says the credential was
+        /// never injected: `fit: works once bound (<service>)`.
+        fn push_full_trial_unbound(&self) {
+            self.canned
+                .lock()
+                .expect("canned")
+                .push(test_support::ok_run(include_str!(
+                    "../../../tests/fixtures/sbx/v0.56.0/kit-validate-valid.json"
+                )));
+            test_support::push_ready(&self.canned);
+            let mut q = self.canned.lock().expect("canned");
+            q.push(test_support::run(
+                Some(0),
+                "",
+                "WARN: credential not sent: no binding authorizes this service\n\
+                 Note: no binding authorizes livefit — the credential was not injected. \
+                 Create a binding (re-run interactively, or edit \
+                 ~/.config/sbx/credentials.yaml) to use it.\n",
+            ));
+            q.push(test_support::ok_run(""));
+            q.push(test_support::run(Some(1), "ok\n", ""));
+            q.push(test_support::ok_run("hook done\n"));
+            q.push(test_support::ok_run(r#"{"allowed": [], "blocked": []}"#));
+            q.push(test_support::ok_run(""));
         }
 
         /// A working trial: validation, preflight, create, stage, run,
@@ -873,5 +926,99 @@ capabilities:
                 .cloned()
         });
         assert_eq!(recorded, None, "a failed trial clears the record");
+    }
+
+    #[tokio::test]
+    async fn a_works_once_bound_trial_records_the_draft_and_its_unbound_services() {
+        let fx = fixture();
+        fx.push_full_trial_unbound();
+        let target = fx.target();
+        let profile = fx.profile_toml();
+        let cfg = test_support::enabled_sbx();
+        let mut reader =
+            tokio::io::BufReader::new(std::io::Cursor::new(Fixture::reply_trial("c1", true)));
+        let mut out: Vec<u8> = Vec::new();
+        let mut client = StreamClient::new(&mut out, &mut reader);
+        let outcome = trial_sandbox(
+            TrialCall {
+                call_id: "c1",
+                target: &target,
+                kit_yaml: KIT_YAML,
+                profile_toml: &profile,
+            },
+            TrialEnv {
+                is_ghost: false,
+                session_id: Some("chat-1"),
+                sessions: &fx.sessions,
+                schedule_store: &fx.schedule_store,
+                run: &fx.run,
+                cfg: &cfg,
+                paths: &fx.paths,
+                ghost: Some(&fx.ghost),
+            },
+            &mut client,
+        )
+        .await
+        .expect("Ok");
+        let ToolCallOutcome::Result(text) = outcome else {
+            panic!("expected a Result");
+        };
+        assert!(
+            text.contains("fit: works once bound (livefit)"),
+            "the trial names the new verdict: {text}"
+        );
+        let recorded = with_sessions(&fx.sessions, |store| {
+            let entry = store.get("chat-1").expect("session");
+            (
+                entry.fit_passed.get(&target).cloned(),
+                entry.fit_unbound.get(&target).cloned(),
+            )
+        });
+        assert_eq!(
+            recorded.0,
+            Some((KIT_YAML.to_string(), profile)),
+            "the works-once-bound draft is recorded as passed"
+        );
+        assert_eq!(
+            recorded.1,
+            Some(vec!["livefit".to_string()]),
+            "the unbound service is kept for the apply"
+        );
+    }
+
+    #[tokio::test]
+    async fn apply_says_the_credential_is_unproven_after_a_works_once_bound_trial() {
+        let fx = fixture();
+        fx.write_draft_now();
+        fx.mark_passed(&fx.profile_toml());
+        with_sessions(&fx.sessions, |store| {
+            store
+                .get_mut("chat-1")
+                .expect("session")
+                .fit_unbound
+                .insert(fx.target(), vec!["livefit".to_string()]);
+        });
+        let (text, sent) = fx.run_apply("c1", Fixture::reply("c1", true)).await;
+        assert!(
+            text.contains("Applied the fit"),
+            "the apply is approved: {text}"
+        );
+        let prompts: Vec<&Response> = sent
+            .iter()
+            .filter(|f| matches!(f, Response::ApplyFitPrompt { .. }))
+            .collect();
+        assert_eq!(prompts.len(), 1, "exactly one ApplyFitPrompt: {sent:?}");
+        let Response::ApplyFitPrompt { lines, .. } = prompts[0] else {
+            unreachable!("filtered above");
+        };
+        let panel = lines.join("\n");
+        assert!(
+            panel.contains("unproven") && panel.contains("livefit"),
+            "the panel says the credential is unproven: {panel}"
+        );
+        assert!(
+            text.contains("unproven") && text.contains("livefit"),
+            "the result says the credential is unproven: {text}"
+        );
     }
 }

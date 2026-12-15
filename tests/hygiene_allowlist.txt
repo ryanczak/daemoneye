@@ -52,7 +52,8 @@ file src/daemon/executor/mod.rs 812
 # M49 phase-09b3 — apply_sandbox_fit (one more arm each).
 fn src/ai/types/pending_wire.rs PendingCall::arguments_value 157
 # M49 phase-09b3 — the pass-record block in trial_sandbox.
-fn src/daemon/executor/dispatch_fit.rs trial_sandbox 154
+# M49 phase-10e0 — the pass-record block moved out into record_verdict,
+# bringing trial_sandbox back under the line cap; line removed.
 # M49 phase-08b2 — runbook trials (the `ghost:` binding in the route arm).
 # M49 phase-09b3 — apply_sandbox_fit. M49 phase-10c — the trial arm waits
 # for the startup sweep.
