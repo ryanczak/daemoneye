@@ -322,3 +322,22 @@ All of this ran on the F1–F3 binary (28a97659).
 - F6: the `write_runbook` diff base.
 - F7: the apply panel's runbook wording.
 - From the reviews: 10c (no keepalive during the gate wait), 10d (a duplicated message), and 10b and 10e0 nits.
+
+### Update — 2026-12-15 (cloud contract, F4/F7, F5/F6 filed)
+
+**The PE's go-ahead (2026-12-15):** run the cloud contract; fix F4 and F7 before the close; file F5 and F6.
+
+**Cloud live contract (§ 3).**
+- The local sbx daemon was stopped for the test (`sbx daemon stop`).
+- `DAEMONEYE_SBX_CLOUD_LIVE=1 cargo test --test sbx_cloud_live -- --ignored` gave `test result: ok. 1 passed; 0 failed` in 174.49 s. It **billed**.
+- Afterwards `sbx --cloud ls` showed no sandboxes and `sbx --cloud secret ls` no secrets. The local daemon stayed stopped through the test.
+- The local daemon was then restarted (`sbx daemon start --detach`): running, as found, and `sbx ls` reads `[]`.
+
+**F4 and F7 fixed (6c021a0d).**
+- **F4:** `fit_grants` built the credential line as `secret: <service>, sent to …`, which the masker's `secret\s*[=:]\s*\S+` rule hid. It now reads `secret <service>, sent to …`, and the new test `a_secret_grant_line_survives_masking` checks that masking leaves it whole. Mutation: putting back `secret:` fails the `fit_grants` pinned list (`FAILED. 3 passed; 1 failed`).
+- **F7:** the apply panel's last line now depends on the target. A runbook says `every ghost run of the runbook uses this sandbox from now on`, and a job says `scheduled runs of the job use this sandbox from now on`. The new test is `a_runbook_apply_says_every_ghost_run_uses_the_sandbox`, and the mutation fails it.
+- **Checks:** fmt and clippy clean; the full suite's `grep -vc 'ok\.'` printed `0`; lib `ok. 4499 passed; 0 failed; 10 ignored`. The shim check logged 0 calls, and the leak check printed nothing.
+
+**F5 and F6 filed:** https://github.com/ryanczak/daemoneye/issues/33 (F5, no egress audit on scheduled script runs) and https://github.com/ryanczak/daemoneye/issues/34 (F6, the `write_runbook` diff base).
+
+**For the close:** #27 and #29 are still open on GitHub, although phases 02 and 03 fixed them. Close each with a comment naming its phase and 2.21.0.
