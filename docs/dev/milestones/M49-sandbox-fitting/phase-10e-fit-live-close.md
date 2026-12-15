@@ -217,3 +217,56 @@ In order:
 4. **Evidence:** in the Update Log, the PE's approvals, each fit's trial report text, the apply panel's lines, the binding file's content (it holds no value), and the egress events.
 
 ## Update Log
+
+### Update — 2026-12-15 (live fits on pinky, part 1: harness and script fit)
+
+**Setup (§ 1).**
+- **Harness:** root `/tmp/de49-live` and a private tmux at `/tmp/de49-emu.sock`.
+  - The config is minimal: GLM-5.3-Flash on brain, `[sandbox] enabled`, panels for every write, webhook off.
+  - The daemon runs with a placeholder `OPENAI_API_KEY`, because brain needs none but the openai provider refuses to start without one.
+  - The sbx wrapper `HOME=/home/matt exec /usr/bin/sbx` is first on the daemon's `PATH`.
+- **Before start:** `sbx ls` read `[]`, `sbx secret ls` was empty, and the sbx daemon was running. The startup preflight and sweep were clean, and the sweep removed nothing.
+- **The PE's gates (go-ahead 2026-12-15):**
+  - `~/.config/sbx/` did not exist before. It was created `0700` and linked from `$R/.config/sbx`.
+  - The global dummy secret `livefit` was stored on stdin (`Saved secret livefit (global)`); its value was never printed.
+
+**Live findings, fixed and committed during the run.**
+- **F1 (653c5d41).** A trial refused by sbx's kit validation said only `the draft did not validate`, and dropped sbx's reason. The report now adds `sbx rejected the kit: <sbx's ERROR line>`, or `sbx could not check the kit: …`. The new test is `a_draft_sbx_rejected_names_sbx_s_reason`, and the mutation fails it.
+- **F2 (59406a17).** Nothing showed the model a v3 kit. GLM wrote a `metadata:` block, which sbx rejects (`field metadata not found`), and degraded into repetition loops after three refused calls.
+  - `trial_sandbox`'s `kit_yaml` and `profile_toml` descriptions now carry a full example. The kit example, with `network-policy@2` and `credential@1`, validated with `sbx kit validate`.
+  - The pane-id gate (`e2e_no_pane_identifiers_in_tool_descriptions`) now matches `%` followed by a digit, so `"Bearer %s"` may appear. A `%12` still fails it.
+- **F3 (in the working tree, committed with this log).** `missing_paths` matched only bash's `No such file or directory`. dash's `cannot open <path>: No such file` went unreported, so trial 1 named no missing path. The new test is `missing_paths_reads_dash_s_cannot_open_line`, and the mutation fails it.
+
+**Script fit (§ 2.1), `job:f25437de-e4f4-4062-bb6c-805a87e58dfe`.** The run used the F1+F2 binary, in session `432f8bd28249a1ac`. Each trial, from the `fit_trial` events and the session log:
+
+| Trial | Draft | Result | Report |
+|---|---|---|---|
+| 1 | empty | exit 2 | stderr: `cannot open /tmp/de49-live/livefit-data/target.txt: No such file` (not listed as missing, F3) |
+| 2 | mount added | exit 1 | **`blocked hosts: httpbin.org:443 (1)`**: exit criterion 1's first trial fails and names the blocked host |
+| 3 | `network-policy@2` allow `httpbin.org` | exit 1 (401) | `blocked hosts: none` |
+| 4–5 | malformed drafts | refused at sbx validation | trial 5's report named sbx's reason (F1) |
+| 6 | | `fit: works once bound (longlived)` | the model invented the service name |
+| 7 | service `livefit`, which the user named | exit 1 | **`fit: works once bound (livefit)`**, with sbx's `Note: no binding authorizes livefit` |
+
+**The apply.**
+- **The panel was one panel** with every line present:
+  - the profile, the kit path and the job's `sandbox`;
+  - the grants: workload `shell`, proxy network, a read-only mount, host `httpbin.org`, and the credential;
+  - the binding `livefit may be sent to httpbin.org (in ~/.config/sbx/credentials.yaml)`;
+  - the `sbx secret set livefit` note;
+  - **`The credential for livefit is unproven: the trial ran before its sbx binding existed. The first run after this apply proves it.`**
+- **Answered y.** The `fit_apply` event shows `bindings: 1`.
+- **Written:**
+  - `~/.config/sbx/credentials.yaml` (`0600`) is `bindings: "livefit": apiKey: domains: ["httpbin.org"]`, with no value;
+  - the profile is in `config.toml`;
+  - the job's `sandbox` is `fit-job-f25437de-…`;
+  - the kit is in `kits/`.
+- **F4 (minor, open).** The panel's credential grant line rendered as `grant: <REDACTED> sent to httpbin.org`, because masking hides its wording.
+
+**The next run proves the credential.**
+- The daemon was restarted with `next_run` 20 s out. The run ended `succeeded` with exit 0, and its notice body was `livefit ok for pinky`. httpbin.org's `/bearer` answered 200, so the sbx proxy injected `livefit` through the applied binding.
+- The sandbox was torn down (`scheduled_sandbox_teardown: Removed`), and `sbx ls` reads `[]`.
+- **F5 (pre-existing, open).** Scheduled script runs never read the egress log: no `sandbox_egress` event. Only ghost, chat and trial sandboxes record one.
+- **doctor after the apply:** `OK secrets: 0 declared, 1 global secret(s) a fitted kit's binding names: livefit` (phase 10d). Before the apply it warned.
+
+**Model behaviour, not a DaemonEye defect.** GLM-5.3-Flash mangled the long `fit-job-<uuid>` names several times. Every malformed call was refused before anything ran.

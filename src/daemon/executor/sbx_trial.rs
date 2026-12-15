@@ -266,7 +266,9 @@ pub fn missing_commands(stderr: &str) -> Vec<String> {
 pub fn missing_paths(stderr: &str) -> Vec<String> {
     stderr
         .lines()
-        .filter(|l| l.contains("No such file or directory"))
+        // bash says `No such file or directory`; dash (`/bin/sh`) says
+        // `cannot open <path>: No such file`.
+        .filter(|l| l.contains("No such file"))
         .map(str::trim)
         .take(10)
         .map(str::to_string)
@@ -1439,6 +1441,18 @@ capabilities:
             report
                 .render()
                 .contains("sbx could not check the kit: the sbx daemon is not running")
+        );
+    }
+
+    #[test]
+    fn missing_paths_reads_dash_s_cannot_open_line() {
+        let stderr = "/de/scripts/livefit-report.sh: 3: cannot open /tmp/de49-live/livefit-data/target.txt: No such file\n";
+        assert_eq!(
+            missing_paths(stderr),
+            vec![
+                "/de/scripts/livefit-report.sh: 3: cannot open /tmp/de49-live/livefit-data/target.txt: No such file"
+            ],
+            "a /bin/sh script's missing file is a missing path"
         );
     }
 
