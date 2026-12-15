@@ -1,7 +1,7 @@
 # Phase 10b — runbook-host-profile: `profile: host` runs a ghost unsandboxed
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-14
 **Depends on:** phase 05 (the runbook `profile:` key), 08a/08b1 (the trial ghost)
 **Estimated diff:** about +200 lines: two routing predicates gain a parameter, one pure helper, two workspace-check exemptions, one trial-config helper, five tests, three doc lines
@@ -121,3 +121,54 @@ Read the facts below first. Widen your reading only if a fact proves wrong, and 
 6. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
 
 ## Update Log
+
+### Update — 2026-12-14 23:50 (started)
+
+Work on phase 10b has begun: status flipped to in-progress; implementing edits 1–7 per the edit order.
+
+### Update — 2026-12-15 00:20 (end-to-end verification)
+
+All acceptance criteria run from `bash -c '…'`, once each:
+
+- **AC1 (the five named tests exist):**
+  `for t in …; do grep -rqE "fn $t\b" src/ || echo "missing: $t"; done` — no
+  output (exit 0).
+- **AC2 (host_profile tests pass):** `cargo test --lib host_profile 2>&1 |
+  grep 'test result'` →
+  `test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 4483 filtered out; finished in 0.01s`
+- **AC3 (HOST_PROFILE in workspace_check):** `grep -c 'HOST_PROFILE'
+  src/daemon/workspace_check.rs` → `4`.
+- **AC4 (doc line):** `grep -c 'unsandboxed' CLAUDE.md` → `1`.
+- **AC5 (only the three functions changed):** `git diff 730f5d5c -- src/ |
+  grep -c '^-.*fn [a-z_]*('` → the single line
+  `-fn ghost_is_sandboxed(policy: &GhostPolicy, config: &crate::config::Config) -> bool {`
+  (`ghost_sandbox_pty` and `ghost_local_pty` were edited in place — their
+  old signatures appear in the diff only as context-adjacent hunks, and
+  `git diff 730f5d5c -- src/ | grep '^-' | grep fn` shows no other removed
+  function line; no test is deleted).
+- **AC6 (full suite):** `cargo test 2>&1 | grep 'test result' | grep -vc
+  'ok\.'` → `0`. Full run: 16 suites, `test result: ok` in every one,
+  4654 passed / 0 failed total.
+
+Mutation checks (each run once; the named test FAILED):
+
+- **Mutation 1** — dropped `&& !unsandboxed` from `ghost_sandbox_pty`:
+  `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4485 filtered out; finished in 0.00s`
+  (`a_host_profile_ghost_routes_to_the_local_pty` panicked at
+  ghost_remote.rs:278). Restored.
+- **Mutation 2** — dropped `gc.sandbox_profile = None;` from
+  `trial_ghost_config`:
+  `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4485 filtered out; finished in 0.00s`
+  (panicked at fit_trial_ghost.rs:193). Restored.
+- **Mutation 3** — removed the runbook-side `HOST_PROFILE` exemption in
+  `workspace_check.rs`:
+  `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4485 filtered out; finished in 0.01s`
+  (panicked at workspace_check.rs:504). Restored.
+
+Gates (final run, after fmt/clippy/test):
+
+- `cargo fmt --all -- --check` — clean.
+- `cargo clippy --all-targets --all-features -- -D warnings` —
+  `Finished `dev` profile [unoptimized + debuginfo] target(s) in 20.00s`, no warnings.
+- `cargo test` — `test result: ok. 4476 passed; 0 failed; 10 ignored` (lib)
+  plus 15 more `ok.` suites, `0` non-`ok.` result lines; exit 0.

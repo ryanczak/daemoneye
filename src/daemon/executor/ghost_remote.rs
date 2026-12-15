@@ -38,16 +38,19 @@ pub(super) fn ghost_remote_host(is_ghost: bool, policy: Option<&GhostPolicy>) ->
 
 /// Whether a ghost's command runs in a PTY shell on the **daemon host**.
 ///
-/// Pure. True for a ghost with the sandbox off and no `ssh_target` (a
-/// resolved one took [`ghost_remote_host`]'s branch already; an unresolved
-/// one is refused by the executor's tail, which names the target). The
-/// sandboxed local command takes [`ghost_sandbox_pty`]'s branch instead.
+/// Pure. True for a ghost with no `ssh_target` whose command runs on the
+/// **daemon host**: with the sandbox off, or with the [`super::ghost_sandbox::HOST_PROFILE`]
+/// profile (`unsandboxed`). A resolved `ssh_target` took
+/// [`ghost_remote_host`]'s branch already; an unresolved one is refused by
+/// the executor's tail, which names the target. A sandboxed local command
+/// takes [`ghost_sandbox_pty`]'s branch instead.
 pub(super) fn ghost_local_pty(
     is_ghost: bool,
     sandbox_enabled: bool,
     policy: Option<&GhostPolicy>,
+    unsandboxed: bool,
 ) -> bool {
-    is_ghost && !sandbox_enabled && policy.is_some_and(|p| p.ssh_target.is_none())
+    is_ghost && (!sandbox_enabled || unsandboxed) && policy.is_some_and(|p| p.ssh_target.is_none())
 }
 
 /// Run one approved ghost command in a PTY shell on `host`, synchronously.
@@ -240,25 +243,53 @@ mod tests {
     fn a_local_ghost_reaches_the_pty_only_unsandboxed_and_unresolved() {
         let local = GhostPolicy::from_config(&crate::ipc::GhostConfig::default());
         assert!(
-            ghost_local_pty(true, false, Some(&local)),
+            ghost_local_pty(true, false, Some(&local), false),
             "a local ghost with the sandbox off takes the branch"
         );
         assert!(
-            !ghost_local_pty(true, true, Some(&local)),
+            !ghost_local_pty(true, true, Some(&local), false),
             "the sandbox takes its own branch, not this one"
         );
         assert!(
-            !ghost_local_pty(false, false, Some(&local)),
+            !ghost_local_pty(false, false, Some(&local), false),
             "chat never routes through this module"
         );
-        assert!(!ghost_local_pty(true, false, None), "no policy, no shell");
+        assert!(
+            !ghost_local_pty(true, false, None, false),
+            "no policy, no shell"
+        );
         let unresolved = GhostPolicy {
             ssh_target: Some("matt@db01.lan".to_string()),
             ..GhostPolicy::from_config(&crate::ipc::GhostConfig::default())
         };
         assert!(
-            !ghost_local_pty(true, false, Some(&unresolved)),
+            !ghost_local_pty(true, false, Some(&unresolved), false),
             "an unresolved ssh_target is refused, not run locally"
+        );
+    }
+
+    #[test]
+    fn a_host_profile_ghost_routes_to_the_local_pty() {
+        let local = GhostPolicy::from_config(&crate::ipc::GhostConfig::default());
+        let enabled = crate::config::SandboxConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        assert!(
+            !super::super::ghost_sandbox::ghost_sandbox_pty(true, &enabled, Some(&local), true),
+            "a host-profile ghost does not take the sandbox branch"
+        );
+        assert!(
+            ghost_local_pty(true, true, Some(&local), true),
+            "a host-profile ghost runs on the daemon host even with the sandbox enabled"
+        );
+        let unresolved = GhostPolicy {
+            ssh_target: Some("matt@db01.lan".to_string()),
+            ..GhostPolicy::from_config(&crate::ipc::GhostConfig::default())
+        };
+        assert!(
+            !ghost_local_pty(true, true, Some(&unresolved), true),
+            "an unresolved ssh_target is still refused, not run locally"
         );
     }
 

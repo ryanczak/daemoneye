@@ -153,7 +153,13 @@ where
     }
 
     let sandbox_cfg = crate::config::current().sandbox.clone();
-    if super::ghost_sandbox::ghost_sandbox_pty(is_ghost, &sandbox_cfg, ghost_policy) {
+    let ghost_config = session_id.and_then(|sid| {
+        with_sessions(sessions, |store| {
+            store.get(sid).and_then(|e| e.ghost_config().cloned())
+        })
+    });
+    let unsandboxed = super::ghost_sandbox::ghost_unsandboxed(ghost_config.as_ref());
+    if super::ghost_sandbox::ghost_sandbox_pty(is_ghost, &sandbox_cfg, ghost_policy, unsandboxed) {
         return run_ghost_sandbox_branch(
             sandboxes,
             shells,
@@ -172,6 +178,7 @@ where
         is_ghost,
         crate::config::current().sandbox.enabled,
         ghost_policy,
+        unsandboxed,
     ) {
         return run_ghost_local_pty_branch(shells, id, cmd, cmd_id, session_id, client).await;
     }
@@ -381,12 +388,14 @@ mod tests {
         assert!(!super::super::ghost_sandbox::ghost_sandbox_pty(
             true,
             &sandbox_off,
-            Some(&policy)
+            Some(&policy),
+            false
         ));
         assert!(!super::super::ghost_remote::ghost_local_pty(
             true,
             sandbox_off.enabled,
-            Some(&policy)
+            Some(&policy),
+            false
         ));
 
         let text = no_pty_route_refusal(true, Some(&policy));

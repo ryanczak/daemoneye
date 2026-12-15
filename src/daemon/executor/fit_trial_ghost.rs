@@ -49,6 +49,17 @@ pub fn trial_turn_cap(runbook_turns: usize) -> usize {
     }
 }
 
+/// The ghost config a runbook trial runs with: the runbook's merged config
+/// with the trial turn cap applied, and the `host` profile cleared — a trial
+/// always runs in its trial sandbox, so the routing must never see `host`
+/// and run the trial's commands on the daemon host.
+fn trial_ghost_config(merged: crate::ipc::GhostConfig) -> crate::ipc::GhostConfig {
+    let mut gc = merged;
+    gc.max_ghost_turns = trial_turn_cap(gc.max_ghost_turns);
+    gc.sandbox_profile = None;
+    gc
+}
+
 /// The message the trial's ghost starts on.
 pub fn trial_message(runbook: &str) -> String {
     format!(
@@ -93,8 +104,7 @@ async fn run_trial_ghost(state: Arc<DaemonState>, start: TrialGhostStart) -> Tri
             };
         }
     };
-    let mut gc = crate::agents::merge_runbook_ghost_config(&rb);
-    gc.max_ghost_turns = trial_turn_cap(gc.max_ghost_turns);
+    let gc = trial_ghost_config(crate::agents::merge_runbook_ghost_config(&rb));
     let Some(slot) =
         crate::daemon::ghost::spawn::reserve(&config, &crate::daemon::ghost::spawn::SilentNotices)
     else {
@@ -171,6 +181,27 @@ mod tests {
             trial_turn_cap(40),
             FIT_TRIAL_MAX_TURNS,
             "a runbook cap over the bound is cut"
+        );
+    }
+
+    #[test]
+    fn a_trial_ghost_of_a_host_runbook_stays_sandboxed() {
+        let cfg = trial_ghost_config(crate::ipc::GhostConfig {
+            sandbox_profile: Some("host".into()),
+            max_ghost_turns: 40,
+            ..Default::default()
+        });
+        assert!(
+            cfg.sandbox_profile.is_none(),
+            "the trial clears the host profile so the routing never sees it"
+        );
+        assert_eq!(
+            cfg.max_ghost_turns, FIT_TRIAL_MAX_TURNS,
+            "the trial turn cap still applies"
+        );
+        assert!(
+            !crate::daemon::executor::ghost_sandbox::ghost_unsandboxed(Some(&cfg)),
+            "a trial ghost is never treated as unsandboxed"
         );
     }
 

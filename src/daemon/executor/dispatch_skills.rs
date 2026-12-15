@@ -86,9 +86,20 @@ fn ghost_listing(
 
 /// True when this ghost's commands run in the sbx sandbox: its skill is
 /// staged into the sandbox before the activation is recorded, and the
-/// activation names the in-VM path.
-fn ghost_is_sandboxed(policy: &GhostPolicy, config: &crate::config::Config) -> bool {
-    super::ghost_sandbox::ghost_sandbox_pty(true, &config.sandbox, Some(policy))
+/// activation names the in-VM path. A `host`-profile ghost runs unsandboxed
+/// on the daemon host, so its skill is not staged and the activation names
+/// the host path.
+fn ghost_is_sandboxed(
+    policy: &GhostPolicy,
+    config: &crate::config::Config,
+    ghost: Option<&crate::ipc::GhostConfig>,
+) -> bool {
+    super::ghost_sandbox::ghost_sandbox_pty(
+        true,
+        &config.sandbox,
+        Some(policy),
+        super::ghost_sandbox::ghost_unsandboxed(ghost),
+    )
 }
 
 /// The runner the sandboxed-activation path uses, exactly as
@@ -155,7 +166,8 @@ where
             return send_result(client, id, &text).await;
         }
         let directory = resolved.unwrap_or_default();
-        let stage = if ghost_is_sandboxed(&policy, &config) {
+        let ghost = ghost_config_for(session_id, sessions);
+        let stage = if ghost_is_sandboxed(&policy, &config, ghost.as_ref()) {
             Some(StagePlan {
                 session_id: session_id.unwrap_or_default().to_string(),
                 ghost: ghost_config_for(session_id, sessions),

@@ -535,7 +535,8 @@ returns a short already-active note instead of the body again.
   missing path means a mount is missing; the `needs (refused in the \
   trial):` line names what a ghost was refused — a need the sandbox \
   cannot grant means the runbook needs `profile: host` or a change, not a \
-  wider draft. A note that no binding authorizes a service is expected: \
+  wider draft (`profile: host` runs the ghost unsandboxed on the daemon \
+  host, outside every sandbox). A note that no binding authorizes a service is expected: \
   apply_sandbox_fit writes the binding. Revise and trial again until the \
   report says `fit: works`. The user is asked once per target per session; the cap is \
   10 trials. When a trial says fit: works, bind it with \

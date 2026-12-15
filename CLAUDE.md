@@ -324,6 +324,8 @@ in 2.17.0: a config holding one refuses to load.
 - **Ghost runs** get their own sandbox `de-ghost-<id>` (profile = the
   ghost's agent, mountless), created on the first command, torn down on
   every exit path. Commands run in a PTY shell whose child is `sbx exec`.
+  A runbook's `profile: host` (or an agent's `sandbox = "host"`) runs the
+  ghost on the daemon host, unsandboxed, even with `[sandbox] enabled`.
 - **Chat `wait: false`** runs in a per-session sandbox `de-chat-<id>`; the
   dedicated shell closes after its completion message, and the hourly
   reaper removes a sandbox no shell uses once it has idled 600 s.

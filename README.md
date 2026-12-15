@@ -258,7 +258,9 @@ With it:
   `sandbox = "<profile>"` (none = the default profile; a profile that
   is not configured refuses the run); a
   scheduled script uses `[sandbox] script_profile`; chat uses the
-  default. Check what is live with `daemoneye sandbox status`.
+  default. `host` is not a profile: a runbook's `profile: host` (or an
+  agent's `sandbox = "host"`) runs the ghost on the daemon host,
+  unsandboxed. Check what is live with `daemoneye sandbox status`.
 - **Kits.** A profile's `kit` names an sbx kit — a kit-spec v3 directory
   under `~/.daemoneye/kits/` (or a path, git URL or OCI reference). The
   daemon's own `daemoneye` mixin is always included first. The AI can

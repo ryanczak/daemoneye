@@ -87,6 +87,7 @@ fn agent_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) -> Vec<AgentRefs> 
             ));
         }
         if let Some(profile) = &agent.sandbox
+            && profile != super::executor::ghost_sandbox::HOST_PROFILE
             && !cfg.sandbox.profile.contains_key(profile)
         {
             out.push(error(
@@ -190,6 +191,7 @@ fn runbook_diagnostics(
             ));
         }
         if let Some(profile) = &runbook.ghost_config.sandbox_profile
+            && profile != super::executor::ghost_sandbox::HOST_PROFILE
             && !cfg.sandbox.profile.contains_key(profile)
         {
             out.push(error(
@@ -301,17 +303,35 @@ fn prompt_seed_diagnostics(cfg: &Config, out: &mut Vec<Diagnostic>) {
 }
 
 /// With the sandbox enabled, a profile no agent, no runbook (`profile:`),
-/// no host and no `script_profile` names is a `Warning`.
+/// no host and no `script_profile` names is a `Warning`. A profile named
+/// `host` is always a `Warning`, even when something names it: `host`
+/// means an unsandboxed ghost on the daemon host, never a configured
+/// profile.
 fn unused_profile_diagnostics(
     cfg: &Config,
     agents: &[AgentRefs],
     runbook_profiles: &[String],
     out: &mut Vec<Diagnostic>,
 ) {
+    use super::executor::ghost_sandbox::HOST_PROFILE;
     if !cfg.sandbox.enabled {
         return;
     }
     for profile in cfg.sandbox.profile.keys() {
+        if profile == HOST_PROFILE {
+            out.push(Diagnostic::new(
+                Severity::Warning,
+                KeyPath::new().key("sandbox").key("profile").key(profile),
+                "config.toml",
+                format!(
+                    "[sandbox.profile.{profile}] is never used: `host` means a \
+                     ghost runs unsandboxed on the daemon host, for a runbook's \
+                     `profile:`, an agent's `sandbox` and a job's `sandbox`, so \
+                     no sandbox is created from it"
+                ),
+            ));
+            continue;
+        }
         let named = agents.iter().any(|a| a.sandbox.as_ref() == Some(profile))
             || runbook_profiles.iter().any(|p| p == profile)
             || cfg
@@ -469,6 +489,52 @@ mod tests {
     }
 
     const BASE: &str = "[models.default]\nprovider = \"anthropic\"\n";
+
+    #[test]
+    fn a_host_profile_is_not_a_dangling_reference() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        agent("keeper", "model = \"default\"\nsandbox = \"host\"\n");
+        runbook("host-runbook", "agent: keeper\nprofile: host\n");
+        runbook("names-agent", "agent: keeper\n");
+        let cfg = config(&format!(
+            "{BASE}[sandbox]\nenabled = true\n[hosts.db01]\nssh = \"me@db01\"\n"
+        ));
+
+        let diags = check_workspace(&cfg);
+        assert!(
+            of(&diags, Severity::Error).is_empty(),
+            "host is a keyword, not a dangling profile: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn a_profile_named_host_is_never_used() {
+        let (_home, _dir) = crate::test_home();
+        no_agents();
+        runbook("host-runbook", "profile: host\n");
+        let cfg = config(&format!(
+            "{BASE}[sandbox]\nenabled = true\n[sandbox.profile.host]\n"
+        ));
+
+        let diags = check_workspace(&cfg);
+        let warns = of(&diags, Severity::Warning);
+        assert_eq!(
+            warns.len(),
+            1,
+            "a configured host profile is warned even though the runbook names it: {diags:#?}"
+        );
+        assert!(
+            warns[0].path.to_string().ends_with("host"),
+            "the path names the profile: {}",
+            warns[0].path
+        );
+        assert!(
+            warns[0].message.contains("never used") && warns[0].message.contains("unsandboxed"),
+            "the message says host means unsandboxed and the profile is never used: {}",
+            warns[0].message
+        );
+    }
 
     #[test]
     fn workspace_check_agent_dangling_model_and_profile() {

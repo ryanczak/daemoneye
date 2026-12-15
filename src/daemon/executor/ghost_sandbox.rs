@@ -79,15 +79,27 @@ pub(crate) fn created() -> &'static std::sync::Mutex<std::collections::HashSet<S
     &test_sandboxes().created
 }
 
+/// The profile name that means "run unsandboxed on the daemon host", for a
+/// runbook's `profile:`, an agent's `sandbox` and a job's `sandbox` alike.
+pub const HOST_PROFILE: &str = "host";
+
+/// True when `ghost`'s profile is [`HOST_PROFILE`]: its commands run on the
+/// daemon host, outside sbx, even with the sandbox enabled.
+pub fn ghost_unsandboxed(ghost: Option<&crate::ipc::GhostConfig>) -> bool {
+    ghost.is_some_and(|g| g.sandbox_profile.as_deref() == Some(HOST_PROFILE))
+}
+
 /// True for a ghost whose command runs locally (no `ssh_target`) while the
-/// sandbox is enabled: its shell lives inside the sbx sandbox. The runtime
-/// field is ignored: an enabled sandbox always runs on sbx.
+/// sandbox is enabled and its profile is not [`HOST_PROFILE`]: its shell
+/// lives inside the sbx sandbox. The runtime field is ignored: an enabled
+/// sandbox always runs on sbx.
 pub fn ghost_sandbox_pty(
     is_ghost: bool,
     sandbox: &crate::config::SandboxConfig,
     policy: Option<&crate::daemon::policy::GhostPolicy>,
+    unsandboxed: bool,
 ) -> bool {
-    is_ghost && sandbox.enabled && policy.is_some_and(|p| p.ssh_target.is_none())
+    is_ghost && sandbox.enabled && !unsandboxed && policy.is_some_and(|p| p.ssh_target.is_none())
 }
 
 /// Whether `state`'s created set holds `name`: true for every sandbox
@@ -631,28 +643,57 @@ mod tests {
     #[test]
     fn ghost_sandbox_pty_only_for_a_local_sbx_ghost() {
         assert!(
-            ghost_sandbox_pty(true, &enabled_sbx(), Some(&local_policy())),
+            ghost_sandbox_pty(true, &enabled_sbx(), Some(&local_policy()), false),
             "a local ghost with sbx enabled takes the branch"
         );
         assert!(
-            !ghost_sandbox_pty(false, &enabled_sbx(), Some(&local_policy())),
+            !ghost_sandbox_pty(false, &enabled_sbx(), Some(&local_policy()), false),
             "chat never routes through this module"
         );
         assert!(
-            !ghost_sandbox_pty(true, &sbx_config(false), Some(&local_policy())),
+            !ghost_sandbox_pty(true, &sbx_config(false), Some(&local_policy()), false),
             "the sandbox off keeps the plain local PTY"
         );
         assert!(
-            ghost_sandbox_pty(true, &enabled_sbx(), Some(&local_policy())),
+            ghost_sandbox_pty(true, &enabled_sbx(), Some(&local_policy()), false),
             "an enabled sandbox routes the ghost through sbx"
         );
         assert!(
-            !ghost_sandbox_pty(true, &enabled_sbx(), Some(&resolved_policy())),
+            !ghost_sandbox_pty(true, &enabled_sbx(), Some(&resolved_policy()), false),
             "an ssh_target ghost runs where its runbook names, not in a sandbox"
         );
         assert!(
-            !ghost_sandbox_pty(true, &enabled_sbx(), None),
+            !ghost_sandbox_pty(true, &enabled_sbx(), None, false),
             "no policy, no sandbox route"
+        );
+    }
+
+    #[test]
+    fn ghost_unsandboxed_reads_the_host_profile() {
+        assert!(
+            !ghost_unsandboxed(None),
+            "no ghost config is never the host profile"
+        );
+        let plain = crate::ipc::GhostConfig::default();
+        assert!(
+            !ghost_unsandboxed(Some(&plain)),
+            "a ghost with no profile runs sandboxed"
+        );
+        let web = crate::ipc::GhostConfig {
+            sandbox_profile: Some("web".into()),
+            ..Default::default()
+        };
+        assert!(
+            !ghost_unsandboxed(Some(&web)),
+            "a fitted profile is not the host profile"
+        );
+        let host = crate::ipc::GhostConfig {
+            sandbox_profile: Some(HOST_PROFILE.into()),
+            ..Default::default()
+        };
+        assert!(
+            ghost_unsandboxed(Some(&host)),
+            "the host profile runs unsandboxed"
         );
     }
 
