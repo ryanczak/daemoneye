@@ -573,10 +573,9 @@ pub async fn trigger_ghost_turn(
     result
 }
 
-/// 08b: record the sandbox's egress while the log is still this sandbox's
-/// own — the log survives `rm` and accumulates across sandboxes that reuse
-/// a name. A created set miss (the ghost never ran a sandboxed command)
-/// keeps the "no network requests" note out of runs that had no sandbox.
+/// 08b: record the sandbox's egress before its teardown — the
+/// `sandbox_egress` event and the created-set check are
+/// `ghost_sandbox::record_egress`'s; this adds the turn-log note.
 async fn record_ghost_sandbox_egress(
     sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
     config: &Config,
@@ -587,11 +586,9 @@ async fn record_ghost_sandbox_egress(
         return;
     }
     let name = crate::daemon::executor::ghost_sandbox::run_sandbox_name(sandboxes, session_id);
-    if !crate::daemon::executor::ghost_sandbox::is_created(sandboxes, &name) {
-        return;
-    }
     let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
-    if let Some(audit) = crate::daemon::executor::sbx_lifecycle::read_egress(
+    if let Some(audit) = crate::daemon::executor::ghost_sandbox::record_egress(
+        sandboxes,
         &crate::shell::real_runner(program),
         &name,
     )
@@ -604,10 +601,6 @@ async fn record_ghost_sandbox_egress(
                 text: crate::daemon::executor::sbx::egress_summary(&audit),
             },
         });
-        crate::daemon::utils::log_event(
-            "sandbox_egress",
-            crate::daemon::executor::sbx::egress_event(&name, &audit),
-        );
     }
 }
 

@@ -71,7 +71,7 @@ DaemonEye is a Rust daemon that runs an AI assistant beside your terminal. It fo
 | `src/daemon/executor/sbx_secrets.rs`, `src/shell/sbx_secret.rs` | Profile secrets (M45 03a): `sbx_secret.rs` (pure, re-exported from `sbx.rs`) builds `secret set` / `set-custom` / `ls` / `rm` argv — never a value — and parses `secret ls --json` into `StoredSecret` (no value field); `sbx_secrets.rs` `apply_secrets` (checks and env reads before any sbx call, a `from_env` value through `SbxStdinRunner`, cleanup + `<SECRET>`-scrubbed refusal on failure) and `remove_scoped_secrets` (never a `global` entry), called from `ghost_sandbox::ensure_sandbox` |
 | `src/daemon/executor/sbx_lifecycle.rs` | sbx side effects through an injected `SbxRunner`: `preflight`, `cloud_preflight`, `create_sandbox`, `teardown_sandbox` (rm, falling back to stop), `sweep_daemon_sandboxes` (never a `de-cloud-*` name), `sweep_cloud_sandboxes` (ledger names only) + `startup_cloud_sweep`, `collect_sbx_status` (the ledger's cloud rows, their secrets and `cloud_detail` when there is cloud), `read_egress` |
 | `src/daemon/executor/sbx_cloud_ledger.rs` | The ledger of the cloud sandboxes **this daemon** minted (`var/run/sbx-cloud-sandboxes`, one `de-cloud-*` name per line, atomic rewrite, serialised): `record` / `forget` / `names`. Cloud names are account-wide, so the cloud sweep and status touch only ledger names, never another machine's `de-cloud-*` |
-| `src/daemon/executor/ghost_sandbox.rs` | A ghost run's sandbox: `ensure_sandbox` (fail-closed, created once per run), `run_ghost_in_sandbox`, `stage_script`, `forget_and_teardown`, `is_created`; `SandboxState` holds the created set, the chat stamps and the lifecycle lock (`DaemonState.sandboxes` since 08e2; the unit tests share one `#[cfg(test)]` `TEST_SANDBOXES`) |
+| `src/daemon/executor/ghost_sandbox.rs` | A ghost run's sandbox: `ensure_sandbox` (fail-closed, created once per run), `run_ghost_in_sandbox`, `stage_script`, `forget_and_teardown`, `is_created`, `record_egress` (the `sandbox_egress` event before a ghost's or a scheduled script's teardown); `SandboxState` holds the created set, the chat stamps and the lifecycle lock (`DaemonState.sandboxes` since 08e2; the unit tests share one `#[cfg(test)]` `TEST_SANDBOXES`) |
 | `src/daemon/executor/chat_sandbox.rs` | A chat session's sandbox for `wait: false`: `ensure_chat_sandbox`, the idle reaper (`reap_idle_chat_sandboxes`, 600 s grace); the lifecycle lock serialises create-and-stamp against the reaper (`DaemonState.sandboxes` since 08e2) |
 | `src/shell/sbx_backend.rs` | `SbxBackend`: a shell host whose child is `sbx exec`, routing STOP/CONT/close into the VM and sending INT/TERM as a PTY `^C` |
 | `src/daemon/session.rs` | Detects daemon hostname and whether the user's pane is local/SSH/mosh |
@@ -356,7 +356,8 @@ in 2.17.0: a config holding one refuses to load.
 - **Network:** `network = "none"` → `--deny-network '**'`; `"proxy"`
   inherits the global sbx policy, `proxy_allow` adds, `proxy_deny` denies.
 - **Egress audit:** `sbx policy log --json` is read before teardown — a
-  turn-log note plus a `sandbox_egress` event.
+  `sandbox_egress` event for a ghost's or a scheduled script's sandbox,
+  plus a turn-log note for a ghost.
 - **Signals:** pause/resume act inside the VM; cancel is a PTY `^C`.
 - **Startup** adopts sandbox shells (sidecar) and sweeps only `de-*`
   sandboxes no live record owns (never a `de-cloud-*` name); then, when

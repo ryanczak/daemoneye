@@ -170,6 +170,39 @@ pub fn is_created(state: &SandboxState, name: &str) -> bool {
     state.created.lock().unwrap_or_log().contains(name)
 }
 
+/// Test-only: record `name` in `state`'s created set, as `ensure_sandbox`
+/// does, for a test of a caller outside this module.
+#[cfg(test)]
+pub(crate) fn mark_created(state: &SandboxState, name: &str) {
+    state
+        .created
+        .lock()
+        .unwrap_or_log()
+        .insert(name.to_string());
+}
+
+/// Read `name`'s egress log and log a `sandbox_egress` event. Call it before
+/// the teardown, while the log is still this sandbox's own: the log survives
+/// `rm` and accumulates across sandboxes that reuse a name. A sandbox this
+/// daemon never created is skipped, so a run that had no sandbox gets no
+/// "no network requests" record. The audit is returned for a caller that
+/// also notes it in a turn log.
+pub async fn record_egress(
+    state: &SandboxState,
+    run: &SbxRunner,
+    name: &str,
+) -> Option<crate::daemon::executor::sbx::EgressAudit> {
+    if !is_created(state, name) {
+        return None;
+    }
+    let audit = crate::daemon::executor::sbx_lifecycle::read_egress(run, name).await?;
+    crate::daemon::utils::log_event(
+        "sandbox_egress",
+        crate::daemon::executor::sbx::egress_event(name, &audit),
+    );
+    Some(audit)
+}
+
 /// `ensure_sandbox`'s refusal of a trial-sandbox kind.
 const FIT_REFUSAL: &str =
     "sandbox unavailable: a trial sandbox (de-fit-*) is made only by the trial engine";

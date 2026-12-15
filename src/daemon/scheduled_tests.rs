@@ -1557,3 +1557,66 @@ fn job_sandbox_round_trips_as_a_string() {
         "the keyword host is never a profile name"
     );
 }
+
+/// M49 10e F5: a scheduled script's sandbox has its egress read — and a
+/// `sandbox_egress` event logged — before the teardown removes it, as a
+/// ghost run's does.
+#[tokio::test]
+async fn a_scheduled_script_sandbox_logs_its_egress_before_teardown() {
+    let _home = crate::test_home_guard();
+    let dir = tempfile::tempdir().expect("tempdir");
+    unsafe { std::env::set_var("HOME", dir.path()) }
+    crate::config::Config::ensure_dirs().ok();
+
+    let job = test_job(
+        "egress-job",
+        ActionOn::Script("egress.sh".into()),
+        "job-egress-f5",
+    );
+    let (runner, calls, canned) = fake_runner();
+    let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+    *sandboxes.sbx_runner.lock().unwrap() = Some(runner);
+    let name = crate::daemon::executor::ghost_sandbox::run_sandbox_name(&sandboxes, &job.id);
+    crate::daemon::executor::ghost_sandbox::mark_created(&sandboxes, &name);
+    canned.lock().unwrap().push(crate::shell::VmRun {
+        code: Some(0),
+        stdout: format!(
+            r#"{{"blocked_hosts": [], "allowed_hosts": [
+            {{"host": "httpbin.org:443", "vm_name": "{name}", "count_since": 1}}
+        ]}}"#
+        ),
+        stderr: String::new(),
+    });
+
+    teardown_job_run(
+        &job,
+        &ShellRegistry::default(),
+        &sandboxes,
+        ScriptPlacement::Sandbox(None),
+    )
+    .await;
+
+    let calls = calls.lock().unwrap().clone();
+    assert_eq!(
+        calls.first(),
+        Some(&crate::daemon::executor::sbx::policy_log_args(&name)),
+        "the egress log is read first, before any teardown call: {calls:?}"
+    );
+    assert!(
+        calls.len() > 1,
+        "the sandbox is still torn down after the read: {calls:?}"
+    );
+
+    let mut egress = Vec::new();
+    crate::events::for_each_event_between(None, None, &mut |v| {
+        if v["event"] == "sandbox_egress" {
+            egress.push(v.clone());
+        }
+    });
+    assert_eq!(egress.len(), 1, "one sandbox_egress event: {egress:?}");
+    assert_eq!(
+        egress[0]["allowed"][0]["host"], "httpbin.org:443",
+        "the event carries the allowed host: {}",
+        egress[0]
+    );
+}

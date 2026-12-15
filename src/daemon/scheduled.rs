@@ -604,6 +604,8 @@ async fn teardown_job_run(
     if let ScriptPlacement::Sandbox(_) = placement {
         let name = crate::daemon::executor::ghost_sandbox::run_sandbox_name(sandboxes, &job.id);
         let run = sandboxes.sbx_runner();
+        // Before the teardown: the egress log is the sandbox's own until then.
+        crate::daemon::executor::ghost_sandbox::record_egress(sandboxes, &run, &name).await;
         let outcome =
             crate::daemon::executor::ghost_sandbox::forget_and_teardown(sandboxes, &run, &name)
                 .await;
