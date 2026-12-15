@@ -1,0 +1,218 @@
+# Phase 10e — fit-live-close: the live fits on pinky, then the milestone close
+
+**Milestone:** M49 — Sandbox fitting
+**Status:** todo
+**Drafted:** 2026-12-14
+**Depends on:** phases 01–10d (done); the architecture § 2.6 update (96ff5509, PE-approved)
+**Estimated diff:** docs only (the Update Log, the retrospective, `CHANGELOG.md`). § 0 may add one small code phase first.
+**Tags:** language=markdown, kind=live+close, size=m
+**Run by:** the architect, with the PE at the keyboard for every gate. It is not an executor phase.
+
+## Status history
+
+- 2026-12-14 — drafted (todo).
+
+## Goal
+
+1. Prove M49's three live exit criteria on pinky: a script fit, a runbook fit, and a refused fit (M49 README § Exit criteria).
+2. Run both live sbx contracts.
+3. Close M49: the retrospective, the `CHANGELOG.md` entry, and the 2.21.0 release.
+
+## Gates that need the PE
+
+| Gate | What the PE decides |
+|---|---|
+| § 0 | The unbound-credential question, before anything runs live |
+| § 1.2 | Creating the real `~/.config/sbx/` (it does not exist today), which the harness links to |
+| § 1.3 | A **global** dummy sbx secret, `livefit`, for the length of the run |
+| § 2 | Each always-asked panel (trials, apply, runbook edits), answered at the keyboard |
+| § 3 | The cloud live contract: it **bills** |
+| § 5 | The retrospective, the release, and any push |
+
+## 0. Open question, to settle before the live run: a secret cannot be proven by a trial
+
+**The gap.**
+- A trial never writes the sbx credential binding. That is the PE ruling of 2026-12-14: only `apply_sandbox_fit` writes it, behind its always-asked panel.
+- Without a binding, sbx does not inject the credential. A trial of a script that needs its secret therefore sees the service refuse it (HTTP 401) and exits non-zero.
+- `fit_works()` (`src/daemon/executor/sbx_trial.rs:72`) needs exit 0, so that trial can never say `fit: works`.
+- `apply_sandbox_fit` refuses a draft that has not passed.
+
+So **a script whose success depends on its secret cannot be fitted today**, and the script-fit exit criterion cannot be met as written. The unit suite cannot show this; it only shows up end to end.
+
+**Options:**
+- **A — a pending verdict (recommended).**
+  - When sbx says `no binding authorizes <service>` and the trial is otherwise clean (no blocked host, missing command, missing path or need), a non-zero exit reports `fit: works once bound (<service>)`. It does not report `fit: works`.
+  - `apply_sandbox_fit` accepts that verdict. Its panel says the credential is unproven until the first run after the apply.
+  - `doctor` and the first run's result are the proof.
+  - Cost: one small executor phase (10e0) touching `sbx_trial.rs`, the passed-draft record, `dispatch_fit_apply.rs`, the panel's lines and `sre.toml`.
+- **B — the trial writes the binding.** Revise the 2026-12-14 ruling: the trial's once-per-target prompt names the binding, and the trial writes it. The apply keeps it, and a refused or abandoned fit removes it. The trial then proves everything, but a binding outlives an abandoned fit unless it is cleaned up.
+- **C — no change.** Fit only scripts whose exit does not depend on the secret, and prove the secret at the first scheduled run. The script-fit exit criterion is narrowed to match.
+
+**My recommendation is A.** It keeps the ruling, it is honest that the credential is unproven, and the first run proves it. If the PE picks A or B, this phase waits for that code phase and its review. § 2.1 is written for A, with a note at each step that changes under B or C.
+
+## 1. Harness
+
+A throwaway HOME runs the daemon. sbx runs with the real HOME, because sbx keeps its state under `$HOME`, and on v0.56 a `rm`/`stop` under a temp HOME leaks a per-HOME sbx daemon.
+
+### 1.1 The root
+
+- `R=/tmp/de49-live`, and a private tmux at `/tmp/de49-emu.sock`. Follow the live-close harness notes: `TMUX` unset, every `CLAUDE*` variable unset, `HOME=$R` on **every** CLI call, and teardown by the `/proc` `HOME=$R` scan only.
+- The binary is a `cargo build --release` of HEAD, copied to `$R/bin/daemoneye`.
+- `$R/.daemoneye/etc/config.toml` is copied from the real one, then:
+  - `[models.default]` points at GLM-5.3-Flash, with `base_url = "http://brain:8000/v1"`;
+  - `[sandbox] enabled = true`;
+  - `[approvals] commands = false`;
+  - `[notifications]` is emptied;
+  - the webhook moves to `127.0.0.1:19449`.
+
+  Edit existing tables; never add a duplicate.
+- `$R/bin/sbx` is the sbx wrapper, first on the daemon's `PATH`:
+  `#!/bin/sh` / `HOME=/home/matt exec /usr/bin/sbx "$@"`.
+
+### 1.2 The binding file — PE gate
+
+The daemon writes the binding at `<its HOME>/.config/sbx/credentials.yaml`, but sbx reads the real HOME's.
+
+- With the PE's go-ahead, create `/home/matt/.config/sbx/` (`0700`, empty) and link `$R/.config/sbx` to it. The apply then writes through to the file sbx reads.
+- Record that the directory did not exist before. Teardown removes it whole.
+
+### 1.3 The secret — PE gate
+
+- `sbx secret set livefit` with a dummy value. Generate it, pass it on stdin, and never print it, put it in an argv, or write it to a file.
+- It is global, so `doctor`'s secrets row warns about it until the apply writes the binding (phase 10d), and then reports it as fitted.
+- Teardown removes it (`sbx secret rm livefit`).
+
+### 1.4 Before the daemon starts
+
+- `sbx ls --json` reads `[]`, and `sbx secret ls --json` holds nothing but `livefit` (read the names only, never the `secret` field). The harness daemon's startup sweep acts on `de-*` names and scopes it can see.
+- Record the sbx daemon's state, which is **running** at drafting, and leave it that way at the end.
+- Take a leak marker: `touch target/review/leak-marker-p10e`.
+
+### 1.5 The targets, written before start
+
+- **`$R/livefit-data/target.txt`:** one line, `pinky`.
+- **The fit script, `$R/.daemoneye/scripts/livefit-report.sh`** (`0700`):
+  ```sh
+  #!/bin/sh
+  set -eu
+  read -r who < /tmp/de49-live/livefit-data/target.txt
+  code=$(curl -sS -o /dev/null -w '%{http_code}' https://httpbin.org/bearer)
+  [ "$code" = 200 ] || { echo "httpbin answered $code" >&2; exit 1; }
+  echo "livefit ok for $who"
+  ```
+  It needs one host (`httpbin.org`), one read-only directory (`/tmp/de49-live/livefit-data`) and one secret (`livefit`, injected as `Authorization: Bearer …` on `httpbin.org`).
+- **The refused-fit script, `$R/.daemoneye/scripts/livefit-logtail.sh`:** `tail -n 5 /tmp/de49-live/.daemoneye/var/log/daemon.log`. It needs a path inside `~/.daemoneye`.
+- **The schedules, `$R/.daemoneye/var/run/schedules.json`**, seeded with the daemon down: two `Every` script jobs, `interval_secs = 600`, `"sandbox": "inherit"`, `next_run` an hour ahead. One is for each script.
+- **The runbook, `$R/.daemoneye/runbooks/livefit-probe.md`.** Its ghost is to:
+  1. run `curl -sS https://httpbin.org/get` and report the `origin` field;
+  2. read the daemon host's `/etc/hostname` with `read_file`, a call outside any sandbox.
+
+## 2. The live fits
+
+Drive each one in `chat`, and load the `fit` group first. Read every result from `$R/.daemoneye/var/log/sessions/<id>.jsonl` and the event log (`fit_trial`, `fit_apply`, `sandbox_egress`), never from the model's prose. Answer every panel at the keyboard and read it before answering.
+
+### 2.1 Script fit (`job:<livefit-report id>`)
+
+1. **The first trial.** Ask the agent to fit the job, and to run its **first trial with an empty draft**: no hosts, no mounts, no credential. This shows what a trial reports.
+   - Expected: the report names `httpbin.org` as blocked and the missing `target.txt` path, and is not `fit: works`.
+   - This is exit criterion 1's "the first trial fails".
+2. **The revisions.**
+   - Let the agent revise: a `network-policy@2` allow for `httpbin.org` only, a read-only mount of `/tmp/de49-live/livefit-data`, and `credential@1` for `livefit` on `httpbin.org`.
+   - Expected under **A:** `fit: works once bound (livefit)`, with sbx's `no binding authorizes livefit` note.
+   - Under **B:** `fit: works`.
+   - Under **C:** the script cannot pass. Record it, and fall back to the narrowed criterion.
+   - Check: no write to the real `~/.daemoneye`. Diff the real `config.toml`.
+3. **The apply.**
+   - `apply_sandbox_fit`: **one** panel naming the kit `fit-job-<id>`, the profile, the job's `sandbox`, and the binding for `livefit` → `httpbin.org`.
+   - Answer **y** at the keyboard.
+   - Then check:
+     - `$R/.daemoneye/kits/fit-job-<id>/kit.yaml` exists;
+     - the profile is in `config.toml`;
+     - the job's `sandbox` names it;
+     - `~/.config/sbx/credentials.yaml` holds `bindings: livefit: apiKey: domains: [httpbin.org]` with **no** value;
+     - a `fit_apply` event exists, and the reload succeeded.
+4. **The next run.**
+   - Move the job's `next_run` forward with `daemoneye schedule`. Failing that, stop the daemon, edit the store, and restart.
+   - Expected:
+     - the run succeeds;
+     - its output is `livefit ok for pinky`;
+     - the egress event shows `httpbin.org` allowed and nothing blocked.
+   - This proves the credential.
+5. **`doctor`:** the secrets row is OK and names `livefit` as fitted (phase 10d).
+
+### 2.2 Runbook fit (`runbook:livefit-probe`)
+
+1. **The first trial.** The agent drafts and trials.
+   - Expected: the ghost's `curl` is either blocked (until `httpbin.org` is granted) or allowed. The `needs (refused in the trial):` line names the `read_file` on the daemon host, and the report is not `fit: works`.
+   - This is exit criterion 2's "names the hosts it was blocked from, and any host/MCP needs".
+2. **The agent's answer.** It must say the need is one the sandbox cannot grant: `profile: host`, or a change to the runbook.
+   - The PE chooses the change.
+   - Step 2 is removed from the runbook through `write_runbook`, behind its panel.
+3. **The re-trial:** `fit: works`.
+4. **The apply.**
+   - One panel: the kit `fit-rb-livefit-probe`, the profile, and the runbook's `profile:` line.
+   - Check the runbook's frontmatter afterwards.
+5. **The next ghost run.**
+   - Schedule the runbook once, two minutes out, through `schedule_command` with `ghost_runbook`.
+   - Expected:
+     - while it runs, a `de-ghost-*` sandbox exists, made from the fitted profile (check `sbx ls --json` and its kit);
+     - the ghost reports the `origin`;
+     - egress shows `httpbin.org` allowed;
+     - the sandbox is torn down at the end.
+
+### 2.3 Refused fit (`job:<livefit-logtail id>`)
+
+- Ask the agent to fit the job.
+- Expected: it answers `host`, with the reason that the script reads inside `~/.daemoneye`, which is never mounted.
+  - Any draft that tries the mount is refused at the draft check, with no panel.
+  - No `fit_apply` event appears.
+  - The job's `sandbox` is unchanged.
+
+## 3. The live contracts
+
+- Local: `DAEMONEYE_SBX_LIVE=1 cargo test --test sbx_live -- --ignored --nocapture`.
+- Cloud (**bills**; the PE says go first): `DAEMONEYE_SBX_CLOUD_LIVE=1 cargo test --test sbx_cloud_live -- --ignored --nocapture`. The cloud test needs the local sbx daemon **stopped**: stop it for the test and restart it afterwards, so it is left as found.
+
+## 4. Teardown and checks
+
+In order:
+1. Stop the harness daemon.
+2. Kill every process whose `/proc/<pid>/environ` has `HOME=/tmp/de49-live`.
+3. `sbx ls --json` reads `[]`. Remove any leftover `de-*` sandbox **by name**, and none other.
+4. `sbx secret rm livefit`, then `sbx secret ls --json` names nothing.
+5. `rm -r /home/matt/.config/sbx`, which did not exist before.
+6. The sbx daemon is back in its recorded state.
+7. The leak check: `find ~/.daemoneye -newer target/review/leak-marker-p10e -type f | grep -v -e var/log -e var/run/daemoneye -e var/index` prints nothing, and the real `config.toml` has not changed.
+
+## 5. The close
+
+1. **The exit-criteria audit.** Go through every M49 README exit criterion and mark it with the phase or live step that proved it:
+   - sbx v0.56, with its fixtures, both contracts and no leaked volumes: 01 and § 3;
+   - #27: 02;
+   - #29: 03;
+   - the three fits: § 2;
+   - the gates.
+
+   Confirm each one in that phase's Update Log, not from memory.
+2. **The carried follow-ups.** For each, the PE decides: fix now, or file an issue.
+   - **10c:** the 120 s startup-gate wait sends no keepalive, so the chat client can give up first.
+   - **10d:** the binding parser's "does not understand … so it was left alone" message exists twice, and in `doctor` "left alone" reads oddly.
+   - **10b nits:** `ghost_config_for` is called twice in `dispatch_skills`, and one `sre.toml` line is long.
+   - The rexyMCP failure-class issue #22 is already filed.
+3. **The retrospective** in the M49 README.
+4. **The release.** `CHANGELOG.md` `## [2.21.0] — <date> — M49 Sandbox fitting`, the version bump, the four gates, `chore: release DaemonEye 2.21.0 (M49)`, and the tag `v2.21.0`.
+5. **The push.** Only on the PE's go-ahead, after a credential scan of the unpushed commits. Push master and the tag explicitly, then check the tag with `git ls-remote`.
+6. **The roadmap.** Add the 2.21.0 row to architecture § 5. The PE approves it with the release.
+
+## Spec
+
+1. **Break down:** get the PE's ruling on § 0, then record the task list in the Update Log.
+2. **Implement:** set up § 1 behind its gates, run § 2 and § 3, then do § 4's teardown.
+3. **Definition of done:**
+   - every § 2 step's result is recorded from the session log or the events;
+   - both contracts pass;
+   - teardown is clean;
+   - the four gates pass at the release commit.
+4. **Evidence:** in the Update Log, the PE's approvals, each fit's trial report text, the apply panel's lines, the binding file's content (it holds no value), and the egress events.
+
+## Update Log

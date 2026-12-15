@@ -163,7 +163,7 @@ From [`kit-spec-research.md`](kit-spec-research.md):
 | 10b | runbook-host-profile ([phase-10b-runbook-host-profile.md](phase-10b-runbook-host-profile.md)) — a runbook's `profile: host` runs its ghost unsandboxed | done |
 | 10c | startup-sweep-race ([phase-10c-startup-sweep-race.md](phase-10c-startup-sweep-race.md)) — no sandbox is made until the startup sweep has run | done |
 | 10d | doctor-fitted-secrets ([phase-10d-doctor-fitted-secrets.md](phase-10d-doctor-fitted-secrets.md)) — doctor's secrets row accepts a global secret a fitted kit's binding names | done        |
-| 10e | fit-live-close — the architecture § 2.6 update (done, 96ff5509), the live script and runbook fits, the milestone close (PE gates) | todo |
+| 10e | fit-live-close ([phase-10e-fit-live-close.md](phase-10e-fit-live-close.md)) — the architecture § 2.6 update (done, 96ff5509), the live script and runbook fits, the milestone close (PE gates) | todo |
 
 ## Notes
 

@@ -18,8 +18,11 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M49 phase 10e fit-live-close (not drafted): the live
-script and runbook fits and the milestone close, each a PE gate. The
+**Active phase:** M49 phase 10e fit-live-close
+([`phase-10e-fit-live-close.md`](milestones/M49-sandbox-fitting/phase-10e-fit-live-close.md)),
+drafted 2026-12-14, todo, waiting on the PE's § 0 ruling (a secret
+cannot pass a trial before its binding exists): the live script and
+runbook fits and the milestone close, each a PE gate. The
 architecture § 2.6 update is done (96ff5509, PE-approved 2026-12-14).
 
 M49 history: Phase 10d doctor-fitted-secrets
