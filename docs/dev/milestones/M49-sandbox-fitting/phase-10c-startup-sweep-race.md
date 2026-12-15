@@ -1,7 +1,7 @@
 # Phase 10c — startup-sweep-race: no sandbox is made until the startup sweep has run
 
 **Milestone:** M49 — Sandbox fitting
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-14
 **Depends on:** phase 04 (the workspace sweep); M45 (the startup sweep, the secret-scope sweep, the cloud sweep)
 **Estimated diff:** about +220 lines: a gate on `SandboxState`, one wait in `ensure_sandbox` and one in the trial route arm, the sweep task moved into a function that opens the gate, five tests
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-14 — drafted (todo).
+- 2026-12-14 — executed by GLM-5.3-Flash (54317a86), review.
+- 2026-12-14 — reviewed, approved first try (done).
 
 ## Why
 
@@ -328,3 +330,27 @@ kill: (-2177890): No such process
 **Commit:** 54317a86e1e5357a33b1be028b2f5f36a5fafdce
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-14
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none
+- **Calibration:** a gate that a spawned task opens needs the spec to say what a panic in that task does; here the gate would stay closed (see the findings below).
+
+Reviewer re-runs (each once):
+
+- **Gates:** `cargo fmt --all -- --check` clean; `cargo clippy --all-targets --all-features -- -D warnings` clean; full `cargo test` — `grep 'test result' | grep -vc 'ok\.'` printed `0`, lib `test result: ok. 4481 passed; 0 failed; 10 ignored`; hygiene (16), layering (13) and doc_truth (14) passed. No test binary hung. Hygiene allowlist: the one changed entry is `route` 194 → 200, with its reason (`M49 phase-10c — the trial arm waits for the startup sweep`).
+- **AC1:** prints nothing. **AC2:** `ghost_sandbox.rs:5`, `route.rs:1`. **AC3:** `4` (2 in production: the close in `adopt_shells_and_sandboxes`, the open in `startup_sandbox_sweep`). **AC4:** `test result: ok. 16 passed; 0 failed`. **AC5:** `0`.
+- **Mutations** (each restored with `git checkout`, tree clean after):
+  1. delete the `wait_for_startup_sweep` line in `ensure_sandbox` → `test result: FAILED. 0 passed; 1 failed` (ghost_sandbox.rs:1496, `a_create_waits_for_the_startup_sweep`).
+  2. open only inside the good-preflight branch → `test result: FAILED. 0 passed; 1 failed` (startup.rs:669, `the_startup_sweep_opens_the_gate_on_every_path`).
+  3. move the wait above the `created` fast path → `test result: FAILED. 0 passed; 1 failed` (ghost_sandbox.rs:1566, `a_known_sandbox_needs_no_wait`, past its 1 s bound).
+- **Correctness read:** `wait_for_startup_sweep` creates and `enable()`s the `notified()` future before it loads the flag, and `open_startup_gate` stores `false` before `notify_waiters()`, so no wakeup is lost. `run_daemon_after_lock` builds one `Arc<SandboxState>`, passes `Arc::clone` of it to `adopt_shells_and_sandboxes` and the same `Arc::clone` to `DaemonState::new` (the only production `SandboxState::default()` is that one; `state.rs:124` is `new_for_test_parts`). The gate is closed only inside `if sandbox_enabled`, right before the sweep is spawned. `startup_sandbox_sweep` has no `return` and no `?`: the failed-preflight, failed-listing, failed-cloud-preflight and success paths all reach the final open. The sweep body moved verbatim (the same preflight, `sweep_daemon_sandboxes`, workspace keep set and cloud sweep, and the same events). In `ensure_sandbox` the wait sits after the `created` fast path and before the preflight, the first sbx call; the workspace is made in `create_sandbox`, after it. The chat path holds `lifecycle` while it waits, but the gate is a separate `AtomicBool`/`Notify` and the sweep never takes `lifecycle`, so there is no deadlock. The trial arm returns `Error: <reason>` and does not call `trial_sandbox`, the same shape as the arm's other refusals, which send no frame.
+- **Leak check:** nothing new under `~/.daemoneye` outside logs, run and index; `~/.config/sbx` absent. **Shim check:** `cargo test --lib` with an sbx shim that refuses every call on PATH: `ok. 4481 passed`, shim log 0 lines, `pgrep` count 0. So `the_startup_sweep_opens_the_gate_on_every_path` uses only the fake runner.
+- **Session:** `grep -c update_task` on the session jsonl = 25.
+- **Findings (not bounced; outside this spec):**
+  1. A panic in `startup_sandbox_sweep` leaves the gate closed until the daemon restarts. After that, every sandbox create and trial waits 120 s and then refuses. That still fails closed (nothing runs on the host), but it is a lasting outage. A drop guard that opens the gate would cover it. Before this phase, a panicking sweep only skipped the sweep.
+  2. The gate wait sends no keepalive. The chat client gives up after 90 s of silence before the first content, or 120 s after it. A wait that runs the full 120 s in the trial arm or in a chat `wait: false` could trip that limit before the refusal arrives. The sbx create and trial paths already behave this way, and the sweep normally finishes in seconds.
+- **Nits:** the trial arm waits before `trial_sandbox`'s ghost, no-session and sandbox-disabled refusals, so during the startup window a call that would be refused can still wait up to 120 s first (the spec put the wait there). `a_create_refuses_when_the_sweep_never_finishes` calls the wait directly, so its "no sbx call" assertion holds trivially. The executor's evidence for mutation 3 is muddled, but the reviewer's re-run confirms the failure.
