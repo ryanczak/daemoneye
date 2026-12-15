@@ -411,11 +411,10 @@ improvement.
   passed a trial (with either verdict) in the session, unchanged since,
   can be applied. After a works-once-bound trial, the apply's panel says
   the credential is unproven, and the target's first run proves it. The
-  apply is one
-  always-asked panel naming every write and grant, and it writes the kit,
-  the profile, the job's `sandbox` or the runbook's `profile:`, and the
-  credential binding all together or not at all, then reloads. Ghosts are
-  refused both tools.
+  apply is one always-asked panel naming every write and grant, and it
+  writes the kit, the profile, the job's `sandbox` or the runbook's
+  `profile:`, and the credential binding all together or not at all,
+  then reloads. Ghosts are refused both tools.
 - **Lifecycle.** Sandboxes are created on first use and torn down on
   every exit path. A chat sandbox idle for 600 s is reaped. At
   startup the daemon adopts sandbox shells that are still alive and
