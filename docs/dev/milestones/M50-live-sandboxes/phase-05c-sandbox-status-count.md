@@ -1,7 +1,7 @@
 # Phase 05c — sandbox-status-count: the sandbox count on the chat status bar
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** in-progress
 **Drafted:** 2026-12-16
 **Depends on:** phase 05b (user-owned sandbox shells), phase 05a (`ShellRecord.profile`)
 **Estimated diff:** about +200 lines: one counter end to end (daemon count, wire field, presence push, model, glyph slot in three dialects, word, rank), about eight tests
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-16 — drafted (todo).
+- 2026-12-16 — review → in-progress: bounced on [bug-05c-1](bugs/bug-05c-1.md) (minor: the sandboxes tests assert substrings of the bar and one field at a time, against fact 8; the zero test compares two identical models; a `📦 1 sandboxes` mutation passes).
 
 ## Goal
 
@@ -102,6 +103,15 @@ Read the facts, and widen only if a fact proves wrong (log why in the Update Log
 3. `git diff e98843ec -- src/ipc.rs | grep -c PROTOCOL_VERSION` prints `0` (preservation).
 4. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
 5. `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+
+**Added at the bounce ([bug-05c-1](bugs/bug-05c-1.md)); each fails against `a4847c2b`:**
+
+6. `sed -n '/Sandboxes counter (M50 05c)/,$p' src/cli/status_bar_tests.rs | grep -cE '(text|full)\.contains\('` prints `0`. Today it prints `9`.
+7. `sed -n '/fn a_zero_sandbox_count_is_absent/,/^}/p' src/cli/status_bar_tests.rs | grep -c '·'` prints `1` or more: the zero bar is pinned as a literal. Today it prints `0`.
+8. `sed -n '/fn counters_count_the_users_sandbox_shells/,/^    }/p' src/daemon/counters.rs | grep -cE 'c\.(sandboxes|shells)'` prints `0`: the whole `SessionCounters` is asserted. Today it prints `2`.
+9. Mutation, run once: in `counters_slot` pass `word::SANDBOXES` in place of `word::SANDBOX`, and `the_bar_shows_sandboxes_wide_and_compact` FAILS. Today it passes. Restore with `git checkout -- src/cli/status_bar_fit.rs`.
+10. Mutation, run once: `RANK_SANDBOXES` set to 13 makes `sandboxes_drop_right_after_shells` FAIL (preservation: it fails today too, and must still fail after the drop test is rewritten). Restore with `git checkout -- src/cli/status_bar_fit.rs`.
+11. `cargo test --test hygiene` passes, with the `status_bar_tests.rs` test-cap count equal to the file's new count (the line deleted if the file is back within 2000).
 
 ## Out of scope
 
@@ -312,3 +322,17 @@ kill: (-229173): No such process
 **Commit:** b0d1a87800b8f8d391869ec8cbaa2ab96d8217df
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-16 (bounced: bug-05c-1)
+
+- Gates re-run once each: `cargo fmt --all -- --check` clean; `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test` gave 16 `test result:` lines, all `ok.` (lib `4595 passed; 0 failed; 10 ignored`). `sbx ls --json` printed `[]` before and after. The real-HOME leak check printed nothing.
+- Allowlist measured: `src/ipc.rs` 826 and `src/cli/status_bar_tests.rs` 2035 are exact. One lower fails `hygiene` with "grew past its allowlisted".
+- Production behaviour is correct:
+  - the count walks the registry once, over the session's and the user's live `de-shell-` shells;
+  - the wire field is `#[serde(default)]`, and `PROTOCOL_VERSION` is untouched;
+  - the tracker, the tick and the attach (through `record_session_counters`) carry it;
+  - the client forwards it;
+  - the bar renders `📦 2 sandboxes`, `📦 1 sandbox` and `📦2`, and nothing at zero.
+- The rank renumbering kept every other rank's relative order. No pinned bar literal changed.
+- `tests/integration.rs` changed only for the new field in the attach test's destructure. That edit is needed.
+- Bounced on the tests alone. See [bug-05c-1](bugs/bug-05c-1.md).
