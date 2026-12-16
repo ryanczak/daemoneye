@@ -4,6 +4,29 @@
 
 use super::*;
 
+/// Draw the cursor cell: a blank cell becomes a bold yellow `_`; a cell
+/// holding a character keeps it and is drawn reversed. Called after the
+/// widgets render, then the caller places the hardware cursor on the same
+/// cell.
+pub(super) fn paint_cursor(
+    frame: &mut ratatui::Frame,
+    x: u16,
+    y: u16,
+    palette: &crate::cli::palette::Palette,
+) {
+    if let Some(cell) = frame.buffer_mut().cell_mut((x, y)) {
+        if cell.symbol() == " " {
+            cell.set_symbol("_").set_style(
+                Style::default()
+                    .fg(palette.yellow())
+                    .add_modifier(Modifier::BOLD),
+            );
+        } else {
+            cell.set_style(Style::default().add_modifier(Modifier::REVERSED));
+        }
+    }
+}
+
 impl<B: Backend> RatatuiRenderer<B> {
     /// Record committed rows in the repaint history ring and account for any
     /// screen scrolling the insert caused. Call with the viewport top row as
@@ -159,13 +182,13 @@ impl<B: Backend> RatatuiRenderer<B> {
         input: &InputLine,
         status: &StatusModel,
     ) -> Result<(), B::Error> {
-        let input_text = input.as_str();
+        let _input_text = input.as_str();
         let palette = self.palette;
         let prompt_owned = prompt.to_string();
 
         let _completed = self.terminal.draw(|frame| {
             let area = frame.area();
-            render_prompt_region(frame, area, &prompt_owned, &input_text, status, &palette);
+            render_prompt_region(frame, area, &prompt_owned, input, status, &palette);
         })?;
         Ok(())
     }
@@ -204,16 +227,32 @@ impl<B: Backend> RatatuiRenderer<B> {
             let yellow = self.palette.yellow();
 
             let panel = alert_panel(&title_owned, red, yellow);
+            let inner = panel.inner(chunks[0]);
 
             let content = Paragraph::new(vec![
                 approval_options_line(&session_label_owned, red, yellow),
                 Line::from(vec![
                     Span::styled("› ", Style::default().fg(yellow)),
-                    Span::raw(input_text),
+                    Span::raw(input_text.clone()),
                 ]),
             ])
             .block(panel);
             frame.render_widget(content, chunks[0]);
+
+            // The input row is the panel's second content row (row 1 of the
+            // inner area). The text starts after the `› ` at inner.x + 2.
+            let cursor_cells: usize = input_text
+                .chars()
+                .take(input.cursor_pos())
+                .map(|ch| unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0))
+                .sum();
+            let x = inner
+                .x
+                .saturating_add(2 + cursor_cells as u16)
+                .min(inner.x + inner.width.saturating_sub(1));
+            let y = inner.y + 1;
+            paint_cursor(frame, x, y, &palette);
+            frame.set_cursor_position((x, y));
 
             render_status_bar(frame, chunks[1], status, &palette);
         })?;
@@ -254,6 +293,7 @@ impl<B: Backend> RatatuiRenderer<B> {
             let yellow = self.palette.yellow();
 
             let panel = alert_panel(&title_owned, red, yellow);
+            let inner = panel.inner(chunks[0]);
 
             let inner_width = area.width.saturating_sub(2) as usize;
             let content = Paragraph::new(vec![
@@ -264,11 +304,26 @@ impl<B: Backend> RatatuiRenderer<B> {
                 credential_hint_line(red, yellow),
                 Line::from(vec![
                     Span::styled("› ", Style::default().fg(yellow)),
-                    Span::raw(input_text),
+                    Span::raw(input_text.clone()),
                 ]),
             ])
             .block(panel);
             frame.render_widget(content, chunks[0]);
+
+            // The input row is the panel's third content row (row 2 of the
+            // inner area). The text starts after the `› ` at inner.x + 2.
+            let cursor_cells: usize = input_text
+                .chars()
+                .take(input.cursor_pos())
+                .map(|ch| unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0))
+                .sum();
+            let x = inner
+                .x
+                .saturating_add(2 + cursor_cells as u16)
+                .min(inner.x + inner.width.saturating_sub(1));
+            let y = inner.y + 2;
+            paint_cursor(frame, x, y, &palette);
+            frame.set_cursor_position((x, y));
 
             render_status_bar(frame, chunks[1], status, &palette);
         })?;

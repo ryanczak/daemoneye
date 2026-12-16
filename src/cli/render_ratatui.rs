@@ -5,7 +5,7 @@ use ratatui::backend::Backend;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Padding, Paragraph, Widget, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Padding, Paragraph, Widget};
 
 /// Convert a string with ANSI escape sequences into a vector of styled `Span`s
 /// suitable for ratatui rendering.  Each contiguous run of characters sharing
@@ -455,6 +455,8 @@ impl RatatuiRenderer<ratatui::backend::CrosstermBackend<std::io::Stdout>> {
 #[path = "render_ratatui_draw.rs"]
 mod draw;
 
+use draw::paint_cursor;
+
 /// The history panel's border style: palette red, bold — the style
 /// `commit_panel_labeled` draws its `╭─ … ─╮` rules with, and the style the
 /// input box's rules must match so the live region reads as one system.
@@ -537,9 +539,13 @@ fn render_live_region(
     // ── Set cursor position (clamped to visible content area) ──
     if let Some((col, row)) = cursor_pos {
         let visible_row = (row as usize).saturating_sub(scroll_offset as usize);
-        let x = content_area.x + 1 + col.min(content_area.width.saturating_sub(3));
+        // Clamp to the text width (width - 2): the padding column right of
+        // the text, so a cursor at the end of a full row sits after the last
+        // character, not on it.
+        let x = content_area.x + 1 + col.min(content_area.width.saturating_sub(2));
         let y =
             content_area.y + 1 + (visible_row as u16).min(content_area.height.saturating_sub(3));
+        paint_cursor(frame, x, y, palette);
         frame.set_cursor_position((x, y));
     }
 
@@ -607,7 +613,7 @@ fn render_prompt_region(
     frame: &mut ratatui::Frame,
     area: Rect,
     prompt: &str,
-    input_text: &str,
+    input: &InputLine,
     status: &StatusModel,
     palette: &crate::cli::palette::Palette,
 ) {
@@ -615,6 +621,7 @@ fn render_prompt_region(
 
     if area.height < 4 {
         // Genuinely too small for prompt + box + status — existing fallback.
+        let input_text = input.as_str();
         let it: ratatui::text::Text<'_> = input_text
             .split('\n')
             .map(|l| Line::from(Span::raw(l)))
@@ -646,15 +653,29 @@ fn render_prompt_region(
     frame.render_widget(prompt_para, prompt_rect);
 
     // ── Input box ──────────────────────────────────────────────
-    let input_text_obj: ratatui::text::Text<'_> = input_text
-        .split('\n')
+    // The same wrapper `draw` uses, so the glyphs and the cursor agree on
+    // the wrap points.
+    let content_area = chunks[0];
+    let content_width = content_area.width.saturating_sub(2) as usize;
+    let visual: Vec<String> = input
+        .visual_lines(content_width)
+        .into_iter()
+        .map(|l| l.into_iter().collect())
+        .collect();
+    let input_text_obj: ratatui::text::Text<'_> = visual
+        .into_iter()
         .map(|l| Line::from(Span::raw(l)))
         .collect();
-    let input_para = Paragraph::new(input_text_obj)
-        .block(input_box_block(palette))
-        .wrap(Wrap { trim: false });
-    frame.render_widget(input_para, chunks[0]);
-    draw_input_box_corners(frame, chunks[0], history_border_style(palette));
+    let (vis_row, vis_col) = input.cursor_visual_pos(content_width);
+    let input_para = Paragraph::new(input_text_obj).block(input_box_block(palette));
+    frame.render_widget(input_para, content_area);
+    draw_input_box_corners(frame, content_area, history_border_style(palette));
+
+    // ── Cursor ─────────────────────────────────────────────────
+    let x = content_area.x + 1 + (vis_col as u16).min(content_area.width.saturating_sub(2));
+    let y = content_area.y + 1 + (vis_row as u16).min(content_area.height.saturating_sub(3));
+    paint_cursor(frame, x, y, palette);
+    frame.set_cursor_position((x, y));
 
     // ── Status bar ─────────────────────────────────────────────
     render_status_bar(frame, chunks[1], status, palette);
@@ -679,9 +700,23 @@ fn render_spinner_region(
 
     // ── Bordered input box holding the kept text ───────────────
     let chunks = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(body);
+    let content_area = chunks[0];
+    let _content_width = content_area.width.saturating_sub(2) as usize;
     let input_para = Paragraph::new(typeahead_text.to_string()).block(input_box_block(palette));
-    frame.render_widget(input_para, chunks[0]);
-    draw_input_box_corners(frame, chunks[0], history_border_style(palette));
+    frame.render_widget(input_para, content_area);
+    draw_input_box_corners(frame, content_area, history_border_style(palette));
+
+    // ── Cursor at the end of the type-ahead text ───────────────
+    let lines: Vec<&str> = typeahead_text.split('\n').collect();
+    let last = lines.last().copied().unwrap_or_default();
+    let cursor_cells = unicode_width::UnicodeWidthStr::width(last);
+    let x = content_area
+        .x
+        .saturating_add(1 + cursor_cells as u16)
+        .min(content_area.x + content_area.width.saturating_sub(2));
+    let y = content_area.y + 1 + (lines.len().saturating_sub(1) as u16);
+    paint_cursor(frame, x, y, palette);
+    frame.set_cursor_position((x, y));
 
     // ── Status bar ─────────────────────────────────────────────
     render_status_bar(frame, chunks[1], status, palette);

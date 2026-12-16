@@ -526,9 +526,10 @@ fn cursor_matches_glyph_on_word_wrapped_input() {
 fn cursor_clamp_never_reaches_border() {
     let mut renderer = make_test_renderer();
 
-    // One unbroken 58-char word; cursor at end (col 58).
-    // The clamp `min(width - 3)` = min(57) limits col to 57.
-    // So x = 1 + 57 = 58, which is < 59 (the right border column).
+    // One unbroken 58-char word. The box's side columns are blank
+    // paste-safe columns, not drawn borders, so the padding column
+    // (x = 1 + 58 = 59) is inside the box: the clamp parks the cursor
+    // there, after the last character.
     let mut input = InputLine::new();
     input.insert_str(&"x".repeat(58));
 
@@ -543,29 +544,21 @@ fn cursor_clamp_never_reaches_border() {
 
     let buf = renderer.terminal.backend().buffer();
 
-    // cursor.x must be <= 1 + 57 (max content column is width-2 = 58,
-    // so offset within box is 0..57, absolute x is 1..58)
+    // The clamp is `min(width - 2)` = min(58): the padding column right of
+    // the text, so the cursor sits after the last character on a full row.
     assert!(
-        cursor.x <= 1 + 57,
-        "cursor x={} must not exceed max content column (1+57=58)",
+        cursor.x <= 1 + 58,
+        "cursor x={} must not exceed the padding column (1+58=59)",
         cursor.x
     );
 
-    // The border column (x=59) at the cursor's row must be '│' or similar,
-    // not the cursor
-    assert!(
-        cursor.x < 59,
-        "cursor x={} must be strictly less than border column 59",
-        cursor.x
-    );
-
-    // Verify the border column is actually a border character
-    let border_cell = buf[(59, cursor.y)].symbol();
-    assert!(
-        border_cell == "│" || border_cell == " ",
-        "border column at (59, {}) should be a border char or space, got '{}'",
-        cursor.y,
-        border_cell
+    // The cell the cursor parks on holds the drawn cursor glyph, not a
+    // border character.
+    let cursor_cell = buf[(cursor.x, cursor.y)].clone();
+    assert_eq!(
+        cursor_cell.symbol(),
+        "_",
+        "the clamped cursor cell should hold the drawn cursor glyph, not a border"
     );
 }
 
@@ -1132,4 +1125,167 @@ fn the_prompt_and_spinner_boxes_have_the_same_corners() {
         live, spinner,
         "the spinner box's corners match the live box's"
     );
+}
+
+// ── Input cursor (M50 07) ─────────────────────────────────────────────
+
+/// The cell at (x, y) is the drawn underscore cursor — the whole
+/// (symbol, fg, modifier) tuple — and the hardware cursor sits on it.
+fn expect_underscore_cell(
+    renderer: &mut RatatuiRenderer<ratatui::backend::TestBackend>,
+    x: u16,
+    y: u16,
+) {
+    let cell = renderer.terminal.backend().buffer()[(x, y)].clone();
+    let expected_yellow = renderer.palette.yellow();
+    assert_eq!(
+        (cell.symbol().to_string(), cell.fg, cell.modifier),
+        (
+            "_".to_string(),
+            expected_yellow,
+            ratatui::style::Modifier::BOLD
+        ),
+        "cell ({x},{y}) should be the drawn underscore cursor"
+    );
+    let cursor = renderer
+        .terminal
+        .backend_mut()
+        .get_cursor_position()
+        .unwrap();
+    assert_eq!(
+        (cursor.x, cursor.y),
+        (x, y),
+        "hardware cursor should sit on the drawn cursor cell"
+    );
+}
+
+#[test]
+fn an_empty_input_shows_an_underscore_cursor() {
+    let mut renderer = make_test_renderer();
+    let input = InputLine::new();
+    renderer.draw(&input, &default_status()).unwrap();
+    expect_underscore_cell(&mut renderer, 1, 2);
+}
+
+#[test]
+fn the_cursor_follows_the_text() {
+    let mut renderer = make_test_renderer();
+    let mut input = InputLine::new();
+    input.insert('h');
+    input.insert('i');
+    renderer.draw(&input, &default_status()).unwrap();
+    let buf = renderer.terminal.backend().buffer();
+    assert_eq!(row_text(buf, 2).trim_end(), " hi_");
+    expect_underscore_cell(&mut renderer, 3, 2);
+}
+
+#[test]
+fn the_cursor_over_a_character_reverses_it() {
+    let mut renderer = make_test_renderer();
+    let mut input = InputLine::new();
+    input.insert_str("hello");
+    input.move_left();
+    input.move_left();
+    renderer.draw(&input, &default_status()).unwrap();
+    let buf = renderer.terminal.backend().buffer();
+    assert_eq!(row_text(buf, 2).trim_end(), " hello");
+    let cell = buf[(4, 2)].clone();
+    assert_eq!(
+        (cell.symbol().to_string(), cell.fg, cell.modifier),
+        (
+            "l".to_string(),
+            ratatui::style::Color::Reset,
+            ratatui::style::Modifier::REVERSED
+        ),
+        "the cell over the second 'l' should be reversed"
+    );
+}
+
+#[test]
+fn the_cursor_after_wide_characters_aligns() {
+    let mut renderer = make_test_renderer();
+    let mut input = InputLine::new();
+    input.insert_str("日本");
+    renderer.draw(&input, &default_status()).unwrap();
+    let buf = renderer.terminal.backend().buffer();
+    assert_eq!(buf[(1, 2)].symbol(), "日");
+    assert_eq!(buf[(2, 2)].symbol(), " ");
+    assert_eq!(buf[(3, 2)].symbol(), "本");
+    assert_eq!(buf[(4, 2)].symbol(), " ");
+    expect_underscore_cell(&mut renderer, 5, 2);
+}
+
+#[test]
+fn a_full_row_puts_the_cursor_after_the_last_character() {
+    let mut renderer = make_test_renderer();
+    let mut input = InputLine::new();
+    input.insert_str(&"x".repeat(58));
+    renderer.draw(&input, &default_status()).unwrap();
+    let buf = renderer.terminal.backend().buffer();
+    let last_char_cell = buf[(58, 2)].clone();
+    assert_eq!(
+        (last_char_cell.symbol().to_string(), last_char_cell.modifier),
+        ("x".to_string(), ratatui::style::Modifier::empty()),
+        "the last character keeps its cell, unreversed"
+    );
+    expect_underscore_cell(&mut renderer, 59, 2);
+}
+
+#[test]
+fn the_prompt_region_shows_the_cursor() {
+    let mut renderer = make_test_renderer();
+    let mut input = InputLine::new();
+    input.insert('a');
+    input.insert('b');
+    renderer
+        .draw_prompt("Name: ", &input, &default_status())
+        .unwrap();
+    let buf = renderer.terminal.backend().buffer();
+    assert_eq!(row_text(buf, 2).trim_end(), " ab_");
+    expect_underscore_cell(&mut renderer, 3, 2);
+}
+
+#[test]
+fn the_approval_panel_shows_the_cursor() {
+    let mut renderer = make_test_renderer();
+    let mut input = InputLine::new();
+    input.insert('n');
+    input.insert('o');
+    renderer
+        .draw_approval_panel("Approve rm?", "1 of 2", &input, &default_status())
+        .unwrap();
+    let buf = renderer.terminal.backend().buffer();
+    assert_eq!(
+        row_text(buf, 2).trim_end(),
+        "│› no_                                                     │"
+    );
+    expect_underscore_cell(&mut renderer, 5, 2);
+}
+
+#[test]
+fn the_credential_panel_shows_the_cursor() {
+    let mut renderer = make_test_renderer();
+    let mut input = InputLine::new();
+    input.insert('•');
+    input.insert('•');
+    renderer
+        .draw_credential_panel("API key", "sk-test", &input, &default_status())
+        .unwrap();
+    let buf = renderer.terminal.backend().buffer();
+    assert_eq!(
+        row_text(buf, 3).trim_end(),
+        "│› ••_                                                     │"
+    );
+    expect_underscore_cell(&mut renderer, 5, 3);
+}
+
+#[test]
+fn type_ahead_shows_the_cursor() {
+    let mut renderer = make_test_renderer();
+    renderer
+        .draw_spinner("⠋", "Thinking", 3, "ls", &default_status())
+        .unwrap();
+    let buf = renderer.terminal.backend().buffer();
+    assert_eq!(row_text(buf, 2).trim_end(), " ls_");
+    expect_underscore_cell(&mut renderer, 3, 2);
 }
