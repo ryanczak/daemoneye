@@ -234,7 +234,14 @@ pub async fn ensure_sandbox(
         Ok(None) => kind,
         Ok(Some(_)) => match kind {
             SandboxKind::Ghost | SandboxKind::CloudGhost => SandboxKind::CloudGhost,
-            SandboxKind::Chat | SandboxKind::Shell => {
+            SandboxKind::Chat => {
+                return Err(format!(
+                    "sandbox unavailable: profile {:?} is a cloud profile \
+                     (it has a `cloud = {{ … }}` table), and chat sandboxes run locally",
+                    profile.unwrap_or_default()
+                ));
+            }
+            SandboxKind::Shell => {
                 return Err(format!(
                     "sandbox unavailable: profile {:?} is a cloud profile \
                      (it has a `cloud = {{ … }}` table), and sandbox shells run locally",

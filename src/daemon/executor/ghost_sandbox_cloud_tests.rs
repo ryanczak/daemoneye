@@ -142,6 +142,10 @@ async fn chat_sandbox_on_a_cloud_profile_is_refused() {
 
     assert!(got.starts_with("sandbox unavailable:"), "{got}");
     assert!(got.contains("cloudy") && got.contains("cloud"), "{got}");
+    assert!(
+        got.contains("chat sandboxes run locally"),
+        "a chat keeps its own refusal: {got}"
+    );
     assert!(calls.lock().unwrap().is_empty(), "no sbx call is made");
 }
 

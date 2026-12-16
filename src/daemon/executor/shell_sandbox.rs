@@ -87,7 +87,8 @@ where
     // reused across daemon restarts, and a restart that reuses `s2` must not
     // adopt this sandbox.
     let hex: String = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
-    let id = format!("shell-{hex}");
+    // `sandbox_name` adds the `de-shell-` prefix itself: the id is the hex alone.
+    let id = hex;
     let sandbox = crate::shell::sbx::sandbox_name(crate::shell::sbx::SandboxKind::Shell, &id);
 
     let workload = agent
@@ -277,6 +278,67 @@ mod tests {
             err.contains("claude"),
             "the agent refusal lists the built-in agents: {err}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_minted_sandbox_name_is_de_shell_and_twelve_hex() {
+        let (_guard, _dir) = crate::test_home();
+        let (runner, calls, canned) = fake();
+        push_ready(&canned);
+        canned.lock().unwrap().push(ok_run("")); // the create
+        let cfg = profiled_config("researcher", shell_profile());
+        let reg = ShellRegistry::default();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+
+        let got = open_sandbox_shell_with(
+            &sandboxes,
+            &runner,
+            &cfg,
+            &reg,
+            Owner::User,
+            5,
+            "researcher",
+            None,
+            24,
+            80,
+            |id, _sandbox| async move { spawn_in_process_host(id).await },
+        )
+        .await
+        .expect("the open creates the sandbox and the shell");
+
+        let hex = got
+            .sandbox
+            .strip_prefix("de-shell-")
+            .unwrap_or_else(|| panic!("the name starts de-shell-: {}", got.sandbox));
+        assert_eq!(
+            hex.len(),
+            12,
+            "exactly 12 characters follow the prefix: {}",
+            got.sandbox
+        );
+        assert!(
+            hex.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')),
+            "every character after the prefix is lowercase hex: {}",
+            got.sandbox
+        );
+        let create = calls
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|argv| argv.first().map(String::as_str) == Some("create"))
+            .expect("a create ran")
+            .clone();
+        assert!(
+            create.iter().any(|a| a == &got.sandbox),
+            "the create names the minted sandbox: {create:?}"
+        );
+
+        let _ = crate::daemon::executor::ghost_sandbox::forget_and_teardown(
+            &sandboxes,
+            &runner,
+            &got.sandbox,
+        )
+        .await;
     }
 
     #[tokio::test]
