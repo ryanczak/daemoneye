@@ -104,15 +104,21 @@ where
     let max_per_owner = crate::config::current().shells.max_per_owner;
     let sandboxed = chat_sandbox::chat_sandbox_enabled(&crate::config::current().sandbox);
     let started = if sandboxed {
-        bg_shell::start_background_sandboxed(
-            sandboxes,
-            shells,
-            owner.clone(),
-            session_id.unwrap_or_default(),
-            cmd,
-            max_per_owner,
-        )
-        .await
+        let r: anyhow::Result<(bg_shell::BackgroundStart, crate::shell::CommandHandle)> =
+            super::client::with_keepalive_client(
+                client,
+                bg_shell::start_background_sandboxed(
+                    sandboxes,
+                    shells,
+                    owner.clone(),
+                    session_id.unwrap_or_default(),
+                    cmd,
+                    max_per_owner,
+                ),
+            )
+            .await
+            .and_then(std::convert::identity);
+        r
     } else {
         bg_shell::start_background(shells, owner.clone(), cmd, max_per_owner).await
     };
@@ -215,5 +221,115 @@ where
             );
             Ok(ToolCallOutcome::Result(msg))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::types::CallKind;
+    use crate::config::Config;
+    use crate::daemon::executor::client::StreamClient;
+    use crate::daemon::executor::ghost_sandbox::SandboxState;
+    use crate::daemon::run::RunRegistry;
+    use crate::daemon::session::{SessionEntry, SessionStore, with_sessions};
+    use crate::ipc::Response;
+    use crate::shell::ShellRegistry;
+    use std::sync::Arc;
+
+    /// Writes `etc/config.toml` under the test HOME, the way
+    /// `dispatch_open_shell.rs`'s tests do: no handle is installed in tests,
+    /// so `crate::config::current()` re-reads this file on every call and
+    /// the gate sees what was written.
+    fn write_config(text: &str) {
+        Config::ensure_dirs().ok();
+        std::fs::write(crate::config::etc_dir().join("config.toml"), text)
+            .expect("write config.toml");
+    }
+
+    /// The reply the approval prompt reads: an approved `ToolCallResponse`.
+    fn approved_reply() -> Vec<u8> {
+        let mut line = serde_json::to_string(&Request::ToolCallResponse {
+            id: "bg-ka".to_string(),
+            approved: true,
+            user_message: None,
+        })
+        .expect("ToolCallResponse serialises");
+        line.push('\n');
+        line.into_bytes()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_background_start_waiting_on_the_gate_sends_keepalives() {
+        let (_home, _dir) = crate::test_home();
+        write_config("[sandbox]\nenabled = true\n");
+        let sandboxes = SandboxState::default();
+        sandboxes.close_startup_gate();
+        let sessions = SessionStore::new();
+        with_sessions(&sessions, |store| {
+            store.insert("bg-ka".to_string(), SessionEntry::new_interactive());
+        });
+        let shells = ShellRegistry::default();
+        let bus = Arc::new(crate::bus::Bus::new());
+        let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(approved_reply()));
+        let mut out: Vec<u8> = Vec::new();
+        let mut client = StreamClient::new(&mut out, &mut reader);
+        let call = PendingCall {
+            id: "bg-ka".to_string(),
+            thought_signature: None,
+            kind: CallKind::Background {
+                cmd: "echo done".to_string(),
+                host: None,
+            },
+        };
+        let ctx = SessionCtx {
+            session_id: Some("bg-ka"),
+            sessions: &sessions,
+            shells: &shells,
+            bus: &bus,
+            sandboxes: &sandboxes,
+            mcp: &crate::mcp::McpSupervisor::new(),
+            cancel: None,
+            runs: &RunRegistry::default(),
+        };
+        let ghost_policy = Option::<GhostPolicy>::None;
+        let outcome = dispatch(&call, &mut client, ctx, &ghost_policy, false)
+            .await
+            .expect("dispatch must not error");
+        let ToolCallOutcome::Result(text) = outcome else {
+            panic!("expected a Result");
+        };
+        let frames: Vec<Response> = String::from_utf8_lossy(&out)
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).expect("a Response frame"))
+            .collect();
+        let keepalives = frames
+            .iter()
+            .filter(|f| matches!(f, Response::KeepAlive))
+            .count();
+        assert!(
+            keepalives >= 1,
+            "the gate wait keeps the connection alive: {frames:?}"
+        );
+        let result = frames
+            .iter()
+            .find_map(|f| match f {
+                Response::ToolResult { output, .. } => Some(output),
+                _ => None,
+            })
+            .expect("the start-error reply lands");
+        assert!(
+            result.contains("startup sandbox sweep"),
+            "the refusal names the sweep: {result}"
+        );
+        assert!(
+            text.contains("startup sandbox sweep"),
+            "the outcome is the start-error reply: {text}"
+        );
+        assert!(
+            crate::shell::with_shells(&shells, |s| s.is_empty()),
+            "no shell was opened: the gate wait comes before the preflight"
+        );
     }
 }

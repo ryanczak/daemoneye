@@ -134,6 +134,19 @@ struct SbxApiKeyBinding {
     domains: Vec<String>,
 }
 
+fn credentials_parse_error(e: serde_saphyr::Error, left_alone: bool) -> String {
+    let suffix = if left_alone {
+        ", so it was left alone"
+    } else {
+        ""
+    };
+    format!("~/.config/sbx/credentials.yaml holds what DaemonEye does not understand{suffix}: {e}")
+}
+
+fn parse_credentials(text: &str, left_alone: bool) -> Result<CredentialsFile, String> {
+    serde_saphyr::from_str(text).map_err(|e| credentials_parse_error(e, left_alone))
+}
+
 /// Merge the draft's credential grants into the sbx binding file's text.
 /// `existing` is the file's text, or `None` when there is no file; empty
 /// or whitespace-only text counts as no bindings. Each grant's domains are
@@ -146,12 +159,7 @@ pub fn merge_bindings(
     grants: &[CredentialGrant],
 ) -> Result<Option<String>, String> {
     let file: CredentialsFile = match existing {
-        Some(text) if !text.trim().is_empty() => serde_saphyr::from_str(text).map_err(|e| {
-            format!(
-                "~/.config/sbx/credentials.yaml holds what DaemonEye does not understand, \
-                 so it was left alone: {e}"
-            )
-        })?,
+        Some(text) if !text.trim().is_empty() => parse_credentials(text, true)?,
         _ => CredentialsFile {
             bindings: BTreeMap::new(),
         },
@@ -186,12 +194,7 @@ pub fn bound_services(text: &str) -> Result<Vec<String>, String> {
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let file: CredentialsFile = serde_saphyr::from_str(text).map_err(|e| {
-        format!(
-            "~/.config/sbx/credentials.yaml holds what DaemonEye does not understand, \
-             so it was left alone: {e}"
-        )
-    })?;
+    let file: CredentialsFile = parse_credentials(text, false)?;
     Ok(file.bindings.into_keys().collect())
 }
 
@@ -817,5 +820,11 @@ mod tests {
         );
         let error = bound_services("other: 1\n").expect_err("unknown text is refused");
         assert!(error.contains("does not understand"), "{error}");
+    }
+
+    #[test]
+    fn bound_services_error_does_not_say_left_alone() {
+        let error = bound_services("other: 1\n").expect_err("unknown text is refused");
+        assert!(!error.contains("left alone"), "{error}");
     }
 }

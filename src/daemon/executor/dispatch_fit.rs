@@ -63,9 +63,27 @@ pub(super) struct TrialEnv<'a> {
     pub run: &'a SbxRunner,
     pub cfg: &'a SandboxConfig,
     pub paths: &'a FitPaths,
+    /// The daemon's sandbox state, for the startup-sweep gate wait.
+    pub sandboxes: &'a super::ghost_sandbox::SandboxState,
     /// The daemon's trial-ghost runner, which a runbook trial needs;
     /// `None` outside a running daemon.
     pub ghost: Option<&'a super::fit_trial_ghost::TrialGhostRunner>,
+}
+
+/// The trial's startup-sweep gate wait, under the turn's keepalive: the
+/// chat client gives up after 90 s of silence, so the wait must not be
+/// silent. `Ok(Some(reason))` is the operator-facing refusal, ready to
+/// return as the tool result; a failed keepalive send propagates.
+async fn wait_startup_gate<C: ToolClient>(
+    env: &TrialEnv<'_>,
+    client: &mut C,
+) -> anyhow::Result<Option<String>> {
+    let gate = env
+        .sandboxes
+        .wait_for_startup_sweep(super::ghost_sandbox::STARTUP_SWEEP_WAIT);
+    super::client::with_keepalive_client(client, gate)
+        .await
+        .map(|gate| gate.err())
 }
 
 /// One step of the tool, in order: refuse the ghosts and the non-jobs,
@@ -92,6 +110,9 @@ pub(super) async fn trial_sandbox<C: ToolClient>(
             "Error: the sandbox is disabled ([sandbox] enabled = false); a trial needs it."
                 .to_string(),
         ));
+    }
+    if let Some(reason) = wait_startup_gate(&env, client).await? {
+        return Ok(ToolCallOutcome::Result(format!("Error: {reason}")));
     }
     let target = match FitTarget::parse(call.target) {
         Ok(t) => t,
@@ -490,6 +511,7 @@ capabilities:
     }
 
     struct Fixture {
+        sandboxes: super::ghost_sandbox::SandboxState,
         _home: crate::TestHomeGuard,
         _dir: tempfile::TempDir,
         _tmp: tempfile::TempDir,
@@ -555,6 +577,7 @@ capabilities:
             canned,
             ghost_calls,
             ghost,
+            sandboxes: super::ghost_sandbox::SandboxState::default(),
         }
     }
 
@@ -622,6 +645,7 @@ capabilities:
                     run: &self.run,
                     cfg: &cfg,
                     paths: &self.paths,
+                    sandboxes: &self.sandboxes,
                     ghost: Some(&self.ghost),
                 },
                 &mut client,
@@ -673,6 +697,7 @@ capabilities:
                 run: &fx.run,
                 cfg: &cfg,
                 paths: &fx.paths,
+                sandboxes: &fx.sandboxes,
                 ghost: None,
             },
             &mut client,
@@ -744,6 +769,7 @@ capabilities:
                     run: &fx.run,
                     cfg: &cfg,
                     paths: &fx.paths,
+                    sandboxes: &fx.sandboxes,
                     ghost: None,
                 },
                 &mut client,
@@ -785,6 +811,7 @@ capabilities:
                 run: &fx.run,
                 cfg: &test_support::enabled_sbx(),
                 paths: &fx.paths,
+                sandboxes: &fx.sandboxes,
                 ghost: None,
             },
             &mut client,
@@ -982,6 +1009,7 @@ capabilities:
                 run: &fx.run,
                 cfg: &cfg,
                 paths: &fx.paths,
+                sandboxes: &fx.sandboxes,
                 ghost: None,
             },
             &mut client,
@@ -1014,6 +1042,141 @@ capabilities:
         assert!(
             fx.ghost_calls.lock().expect("ghost calls").is_empty(),
             "a job trial never starts a ghost"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_trial_waiting_on_the_gate_sends_keepalives() {
+        let fx = fixture();
+        fx.sandboxes.close_startup_gate();
+        let target = fx.target();
+        let profile = fx.profile_toml();
+        let cfg = test_support::enabled_sbx();
+        let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(Vec::new()));
+        let mut out: Vec<u8> = Vec::new();
+        let mut client = StreamClient::new(&mut out, &mut reader);
+        let outcome = trial_sandbox(
+            TrialCall {
+                call_id: "c1",
+                target: &target,
+                kit_yaml: KIT_YAML,
+                profile_toml: &profile,
+            },
+            TrialEnv {
+                is_ghost: false,
+                session_id: Some("chat-1"),
+                sessions: &fx.sessions,
+                schedule_store: &fx.schedule_store,
+                run: &fx.run,
+                cfg: &cfg,
+                paths: &fx.paths,
+                sandboxes: &fx.sandboxes,
+                ghost: None,
+            },
+            &mut client,
+        )
+        .await
+        .expect("Ok");
+        let ToolCallOutcome::Result(text) = outcome else {
+            panic!("expected a Result");
+        };
+        assert!(text.contains("startup sandbox sweep"), "{text}");
+        let sent = frames(&out);
+        assert!(
+            sent.iter().any(|f| matches!(f, Response::KeepAlive)),
+            "the gate wait keeps the connection alive: {sent:?}"
+        );
+        assert!(
+            fx.calls.lock().expect("calls").is_empty(),
+            "no sbx call on a refused trial"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_ghost_trial_does_not_wait_for_the_gate() {
+        let fx = fixture();
+        fx.sandboxes.close_startup_gate();
+        let target = fx.target();
+        let profile = fx.profile_toml();
+        let cfg = test_support::enabled_sbx();
+        let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(Vec::new()));
+        let mut out: Vec<u8> = Vec::new();
+        let mut client = StreamClient::new(&mut out, &mut reader);
+        let t0 = tokio::time::Instant::now();
+        let outcome = trial_sandbox(
+            TrialCall {
+                call_id: "c1",
+                target: &target,
+                kit_yaml: KIT_YAML,
+                profile_toml: &profile,
+            },
+            TrialEnv {
+                is_ghost: true,
+                session_id: Some("chat-1"),
+                sessions: &fx.sessions,
+                schedule_store: &fx.schedule_store,
+                run: &fx.run,
+                cfg: &cfg,
+                paths: &fx.paths,
+                sandboxes: &fx.sandboxes,
+                ghost: None,
+            },
+            &mut client,
+        )
+        .await
+        .expect("Ok");
+        let elapsed = t0.elapsed();
+        let ToolCallOutcome::Result(text) = outcome else {
+            panic!("expected a Result");
+        };
+        assert!(text.contains("Ghost Shell"), "{text}");
+        assert!(out.is_empty(), "no frame, not even a keepalive: {out:?}");
+        assert!(
+            elapsed < std::time::Duration::from_secs(1),
+            "the ghost refusal is instant, the gate was never waited on: {elapsed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_disabled_sandbox_trial_does_not_wait_for_the_gate() {
+        let fx = fixture();
+        fx.sandboxes.close_startup_gate();
+        let target = fx.target();
+        let profile = fx.profile_toml();
+        let cfg = test_support::sbx_config(false);
+        let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(Vec::new()));
+        let mut out: Vec<u8> = Vec::new();
+        let mut client = StreamClient::new(&mut out, &mut reader);
+        let outcome = trial_sandbox(
+            TrialCall {
+                call_id: "c1",
+                target: &target,
+                kit_yaml: KIT_YAML,
+                profile_toml: &profile,
+            },
+            TrialEnv {
+                is_ghost: false,
+                session_id: Some("chat-1"),
+                sessions: &fx.sessions,
+                schedule_store: &fx.schedule_store,
+                run: &fx.run,
+                cfg: &cfg,
+                paths: &fx.paths,
+                sandboxes: &fx.sandboxes,
+                ghost: None,
+            },
+            &mut client,
+        )
+        .await
+        .expect("Ok");
+        let ToolCallOutcome::Result(text) = outcome else {
+            panic!("expected a Result");
+        };
+        assert!(text.contains("the sandbox is disabled"), "{text}");
+        assert!(out.is_empty(), "no frame, not even a keepalive: {out:?}");
+        assert!(
+            fx.calls.lock().expect("calls").is_empty(),
+            "no sbx call on a refused trial"
         );
     }
 }

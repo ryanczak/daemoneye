@@ -137,12 +137,6 @@ where
             let run = sandboxes.sbx_runner();
             let cfg = crate::config::current().sandbox.clone();
             let ghost = sandboxes.trial_ghost_runner();
-            if let Err(reason) = sandboxes
-                .wait_for_startup_sweep(ghost_sandbox::STARTUP_SWEEP_WAIT)
-                .await
-            {
-                return Ok(ToolCallOutcome::Result(format!("Error: {reason}")));
-            }
             dispatch_fit::trial_sandbox(
                 dispatch_fit::TrialCall {
                     call_id: &call.id,
@@ -158,6 +152,7 @@ where
                     run: &run,
                     cfg: &cfg,
                     paths: &paths,
+                    sandboxes,
                     ghost: ghost.as_ref(),
                 },
                 client,

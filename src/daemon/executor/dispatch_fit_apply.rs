@@ -78,7 +78,7 @@ pub(super) async fn apply_sandbox_fit<C: ToolClient>(
     if passed.as_ref() != Some(&expected) {
         return Ok(ToolCallOutcome::Result(format!(
             "Error: the draft for {target} has not passed a trial in this session (fit: \
-             works); trial it, then apply."
+             works or fit: works once bound (<service>)); trial it, then apply."
         )));
     }
     let unproven_line = unproven_sentence(&with_sessions(env.sessions, |store| {
@@ -401,6 +401,7 @@ capabilities:
         run: crate::shell::SbxRunner,
         canned: test_support::CannedRuns,
         ghost: super::super::fit_trial_ghost::TrialGhostRunner,
+        sandboxes: super::super::ghost_sandbox::SandboxState,
     }
 
     fn fixture() -> Fixture {
@@ -453,6 +454,7 @@ capabilities:
             run,
             canned,
             ghost,
+            sandboxes: super::super::ghost_sandbox::SandboxState::default(),
         }
     }
 
@@ -844,6 +846,7 @@ capabilities:
                 run: &fx.run,
                 cfg: &cfg,
                 paths: &fx.paths,
+                sandboxes: &fx.sandboxes,
                 ghost: Some(&fx.ghost),
             },
             &mut client,
@@ -907,6 +910,7 @@ capabilities:
                     run: &fx.run,
                     cfg: &cfg,
                     paths: &fx.paths,
+                    sandboxes: &fx.sandboxes,
                     ghost: Some(&fx.ghost),
                 },
                 &mut client,
@@ -954,6 +958,7 @@ capabilities:
                 run: &fx.run,
                 cfg: &cfg,
                 paths: &fx.paths,
+                sandboxes: &fx.sandboxes,
                 ghost: Some(&fx.ghost),
             },
             &mut client,

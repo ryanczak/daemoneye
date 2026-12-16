@@ -170,7 +170,7 @@ where
         let stage = if ghost_is_sandboxed(&policy, &config, ghost.as_ref()) {
             Some(StagePlan {
                 session_id: session_id.unwrap_or_default().to_string(),
-                ghost: ghost_config_for(session_id, sessions),
+                ghost: ghost.clone(),
                 runner: ghost_sbx_runner(),
                 sandboxes,
                 sandbox_cfg: config.sandbox.clone(),

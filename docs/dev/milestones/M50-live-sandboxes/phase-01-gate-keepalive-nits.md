@@ -1,7 +1,7 @@
 # Phase 01 — gate-keepalive-nits: the startup gate's wait runs under the turn's keepalive (#35), and the M49 nits (#36)
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-15
 **Depends on:** none (M49 closed as 2.21.0)
 **Estimated diff:** about +200 lines: one wait moved and wrapped, one call wrapped, one message helper, six small wording and code nits, five tests
@@ -157,6 +157,11 @@ Edits 1–5 are small and self-contained. Make each as soon as you have read the
 - The sandbox shell work, which starts in phase 02.
 
 ## Update Log
+
+### Update — 2026-12-16 (started)
+
+Work has begun on edits 1–9 of the edit order, in order, with the five named
+tests. Status flipped to in-progress.
 
 ### Notes for executor — 2026-12-15 (refined re-dispatch)
 

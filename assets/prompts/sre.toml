@@ -536,13 +536,14 @@ returns a short already-active note instead of the body again.
   trial):` line names what a ghost was refused — a need the sandbox \
   cannot grant means the runbook needs `profile: host` or a change, not a \
   wider draft (`profile: host` runs the ghost unsandboxed on the daemon \
-  host, outside every sandbox). A note that no binding authorizes a service is \
-  expected when everything else was clean: the report then says \
-  `fit: works once bound (<service>)` — only the credential is unproven — and \
-  apply_sandbox_fit accepts it like `fit: works`, its panel saying the \
-  credential is unproven. Revise and trial again until the report says \
-  `fit: works` or `fit: works once bound`. The user is asked once per target per \
-  session; the cap is 10 trials. When a trial says either, bind it with \
+  host, outside every sandbox). A note that no binding authorizes a \
+  service is expected when everything else was clean: the report then \
+  says `fit: works once bound (<service>)` — only the credential is \
+  unproven — and apply_sandbox_fit accepts it like `fit: works`, its \
+  panel saying the credential is unproven. Revise and trial again until \
+  the report says `fit: works` or `fit: works once bound`. The user is \
+  asked once per target per session; the cap is 10 trials. When a trial \
+  says either, bind it with \
   apply_sandbox_fit(target): the user is asked once, with every write and \
   grant named, and the kit, profile, target binding and sbx credential \
   binding are written together or not at all. After a `works once bound` \

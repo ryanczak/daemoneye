@@ -83,7 +83,7 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 
 | #  | Phase | Status |
 |----|-------|--------|
-| 01 | gate-keepalive-nits ([phase-01-gate-keepalive-nits.md](phase-01-gate-keepalive-nits.md)): #35 (the gate wait runs under the turn's keepalive, after the cheap refusals) and #36 (the M49 nits) | todo |
+| 01 | gate-keepalive-nits ([phase-01-gate-keepalive-nits.md](phase-01-gate-keepalive-nits.md)): #35 (the gate wait runs under the turn's keepalive, after the cheap refusals) and #36 (the M49 nits) | in-progress |
 | 02 | sandbox-shell-engine: `SandboxKind::Shell` (`de-shell-*`), a sandbox made from a named profile for one PTY shell, its lifecycle tied to that shell, startup adoption and the sweep; an internal API only | todo |
 | 03 | open-shell-sandbox: `open_shell(sandbox, agent?)`, its plain-language approval panel, the refusals, a keepalive around the create; `list_shells` and `get_shell_context` name the sandbox and the profile | todo |
 | 04 | run-sandbox: #37's one-shot `run_sandbox(profile, command, …)` on the trial engine, returning its report | todo |

@@ -336,8 +336,8 @@ mod tests {
             sandbox_enabled: true,
             sandbox_preflight_ok: Some("v0.55.0".to_string()),
             bound_services_error: Some(
-                "~/.config/sbx/credentials.yaml holds what DaemonEye does not understand, \
-                 so it was left alone: unknown"
+                "~/.config/sbx/credentials.yaml holds what DaemonEye does not \
+                 understand: unknown"
                     .to_string(),
             ),
             ..inputs_base()

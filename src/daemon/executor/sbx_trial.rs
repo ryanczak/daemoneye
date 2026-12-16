@@ -104,8 +104,9 @@ impl TrialReport {
         }
     }
 
-    /// The fit verdict (M49 07b2): only a full `fit: works` counts; a
-    /// `works once bound` draft is not applied by `fit_works` checks.
+    /// The fit verdict (M49 07b2): true only for a full `fit: works`. A
+    /// `works once bound` draft is applied through its verdict, not
+    /// through `fit_works`.
     pub fn fit_works(&self) -> bool {
         self.verdict() == FitVerdict::Works
     }

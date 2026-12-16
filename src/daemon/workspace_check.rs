@@ -496,10 +496,7 @@ mod tests {
         no_agents();
         agent("keeper", "model = \"default\"\nsandbox = \"host\"\n");
         runbook("host-runbook", "agent: keeper\nprofile: host\n");
-        runbook("names-agent", "agent: keeper\n");
-        let cfg = config(&format!(
-            "{BASE}[sandbox]\nenabled = true\n[hosts.db01]\nssh = \"me@db01\"\n"
-        ));
+        let cfg = config(&format!("{BASE}[sandbox]\nenabled = true\n"));
 
         let diags = check_workspace(&cfg);
         assert!(
