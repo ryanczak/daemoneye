@@ -84,22 +84,25 @@ pub async fn reap_shell_sandboxes_in(
     reaped
 }
 
-/// The production form: `in_use` snapshots the registry records with
-/// `with_shells`, releases the registry lock, and then probes each shell
-/// host's flock. Registry and state locks are never held together.
+/// The production form: each `in_use` call snapshots the registry records
+/// with `with_shells` at that moment, releases the registry lock, and then
+/// probes each shell host's flock. The snapshot is taken inside the closure,
+/// so the re-check under the lifecycle lock sees a shell that registered
+/// while the reaper waited for it. Registry and state locks are never held
+/// together.
 pub async fn reap_shell_sandboxes(
     sandboxes: &super::ghost_sandbox::SandboxState,
     run: &SbxRunner,
     reg: &ShellRegistry,
 ) -> Vec<ReapedShellSandbox> {
-    let records: Vec<(ShellId, Option<String>, Option<u64>)> =
-        crate::shell::with_shells(reg, |store| {
-            store
-                .values()
-                .map(|r| (r.id.clone(), r.sandbox.clone(), r.exited_unix))
-                .collect()
-        });
     reap_shell_sandboxes_in(sandboxes, run, &|name: &str| {
+        let records: Vec<(ShellId, Option<String>, Option<u64>)> =
+            crate::shell::with_shells(reg, |store| {
+                store
+                    .values()
+                    .map(|r| (r.id.clone(), r.sandbox.clone(), r.exited_unix))
+                    .collect()
+            });
         shell_sandbox_in_use(&records, name, &|id| {
             crate::shell::host_is_alive(&crate::shell::lock_path(id.as_str()))
         })
@@ -687,6 +690,53 @@ mod tests {
             kept,
             vec!["de-chat-x".to_string(), "de-shell-bbbbbbbbbbbb".to_string()],
             "the in-use sandbox and the chat sandbox keep their created entries"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_reaper_keeps_a_sandbox_whose_shell_registered_while_it_waited() {
+        let (_home, _dir) = crate::test_home();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        let name = "de-shell-dddddddddddd";
+        // As `ensure_sandbox` leaves it: the name is created, no shell yet.
+        crate::daemon::executor::ghost_sandbox::adopt_created(&sandboxes, name);
+        let reg = ShellRegistry::default();
+        let (runner, calls, _canned) = fake();
+        // The open holds the lifecycle lock across create-and-register.
+        let open_guard = sandboxes.lifecycle.lock().await;
+
+        let (got, registered) =
+            tokio::join!(reap_shell_sandboxes(&sandboxes, &runner, &reg), async {
+                // The reaper is polled first: it picks its candidates and
+                // waits on the lock. Then the open registers its shell.
+                tokio::task::yield_now().await;
+                let id = crate::shell::spawn_for_in_sandbox(
+                    &reg,
+                    Owner::User,
+                    5,
+                    name.to_string(),
+                    false,
+                    |id| async move { spawn_in_process_host(id).await },
+                )
+                .await;
+                drop(open_guard);
+                id
+            });
+
+        registered.expect("the open registers its shell");
+        assert_eq!(
+            got,
+            Vec::<ReapedShellSandbox>::new(),
+            "a sandbox whose shell registered during the wait is kept"
+        );
+        assert_eq!(
+            *calls.lock().unwrap(),
+            Vec::<Vec<String>>::new(),
+            "no sbx call is made for a sandbox in use"
+        );
+        assert!(
+            crate::daemon::executor::ghost_sandbox::is_created(&sandboxes, name),
+            "the sandbox stays in the created set"
         );
     }
 
