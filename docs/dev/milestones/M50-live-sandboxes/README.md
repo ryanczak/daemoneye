@@ -95,7 +95,7 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 05c | sandbox-status-count ([phase-05c-sandbox-status-count.md](phase-05c-sandbox-status-count.md)): a status-bar count of the user's live sandbox shells | done |
 | 06a | attach-keys ([phase-06a-attach-keys.md](phase-06a-attach-keys.md)): `[chat] attach_detach_key` (default `ctrl-]`, `ctrl-d` keeps today's rules); on the alternate screen `Ctrl-c` and `Ctrl-p` go to the program | done |
 | 06b | attach-scrollback ([phase-06b-attach-scrollback.md](phase-06b-attach-scrollback.md)): Shift-PgUp/PgDn scrollback in attached mode; `Ctrl-p` resumes a paused full-screen program; the live check that a resize reaches the VM | done |
-| 07 | input-cursor ([phase-07-input-cursor.md](phase-07-input-cursor.md)): a drawn `_` cursor (reverse video over a character) in the input box, prompts, the approval and credential panels and type-ahead, on the hardware cursor's cell; the full-row clamp fix | review      |
+| 07 | input-cursor ([phase-07-input-cursor.md](phase-07-input-cursor.md)): a drawn `_` cursor (reverse video over a character) in the input box, prompts, the approval and credential panels and type-ahead, on the hardware cursor's cell; the full-row clamp fix | in-progress |
 | 08 | ui-issues: #30 (the escape-parser residue) and #32 (the `update_schedule` panel) | todo |
 | 09 | sbx-inspect-ports: `inspect --json` and `port` (argv, parsers pinned to fixtures); the profile's `publish`; tools to inspect a live sandbox and to publish or unpublish a port, always asked | todo |
 | 10 | sbx-env-workdir-user: the profile's non-secret `env` and `env_file` and its `workdir`; `exec -u` for sandbox commands | todo |

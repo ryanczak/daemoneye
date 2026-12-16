@@ -1,7 +1,7 @@
 # Phase 07 — input-cursor: a visible cursor in every chat input, aligned with the text
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** in-progress (bounced: bug-07-1, bug-07-2, bug-07-3)
 **Drafted:** 2026-12-16 (facts checked against `7abec4c9`)
 **Depends on:** none
 **Estimated diff:** about +250 lines: one cursor painter, five call sites, one clamp fix, about eight tests
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-16 — drafted (todo).
+- 2026-12-16 — first run completed (review).
+- 2026-12-16 — bounced at review: bug-07-1, bug-07-2, bug-07-3 (in-progress).
 
 ## Goal
 
@@ -98,6 +100,15 @@ Derive each exact row by rendering once and reading it, then check it by hand ag
 3. `grep -c "fn paint_cursor" src/cli/render_ratatui_draw.rs` prints `1`.
 4. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
 5. `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+
+### Bounce criteria (bugs/bug-07-1.md, bug-07-2.md, bug-07-3.md; each fails today)
+
+6. (bug-07-1) `grep -qE "fn a_full_type_ahead_row_puts_the_cursor_after_the_last_character\b" src/cli/render_ratatui_layout_tests.rs || echo missing` prints nothing, and that test passes. It renders 58 characters of type-ahead on `make_test_renderer()`, asserts the cell at `(58, 2)` as the whole `("x", <fg>, Modifier::empty())` tuple, and calls `expect_underscore_cell(&mut renderer, 59, 2)`.
+7. (bug-07-2) `sed -n '/^fn cursor_clamp_never_reaches_border/,/^}/p' src/cli/render_ratatui_layout_tests.rs | grep -c 'cursor.x <='` prints `0`. That test pins `(cursor.x, cursor.y)` with `assert_eq!` and the cursor cell as the whole `(symbol, fg, modifier)` tuple.
+8. (bug-07-2) `sed -n '/^fn a_full_row_puts_the_cursor_after_the_last_character/,/^}/p' src/cli/render_ratatui_layout_tests.rs | grep -c '\.fg'` prints `1`.
+9. (bug-07-3) `sed -n '/^fn render_spinner_region/,/^}/p' src/cli/render_ratatui.rs | grep -c 'let _content_width'` prints `0`.
+10. (bug-07-3) `grep -c 'let _input_text' src/cli/render_ratatui_draw.rs` prints `0`.
+11. Mutation check 4 (run once, restore with `git checkout -- src/cli/render_ratatui.rs`): set the type-ahead bound in `render_spinner_region` back to `.min(content_area.x + content_area.width.saturating_sub(2))` → `a_full_type_ahead_row_puts_the_cursor_after_the_last_character` FAILS. Paste its `test result:` line.
 
 ## Out of scope
 
@@ -320,3 +331,16 @@ kill: (-622317): No such process
 **Commit:** f59def72eb753c5c3c7a2cc076eddfebb522c047
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-16 (bounced)
+
+Gates re-run once each at `a5be6fba`: `cargo fmt --all -- --check` clean; `cargo build` and `cargo clippy --all-targets --all-features -- -D warnings` finished with no warnings; `cargo test`: 16 `test result:` lines, all `ok` (lib `test result: ok. 4623 passed; 0 failed; 10 ignored; …`). `sbx ls --json` printed `[]` before and after. No real-HOME writes after the marker. Mutations 1–3 re-run once each: each named test `FAILED`, `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4632 filtered out`.
+
+Production behaviour is right at four of the five sites: one `(x, y)` feeds `paint_cursor` and `set_cursor_position` everywhere; the painter is as specified; the prompt region wraps through `visual_lines` / `cursor_visual_pos` with no `Wrap`; the panels count display width and clamp inside the border (an 80-character approval input puts the cursor at `x=58`, the last inner cell, with the border at 59). `cursor_sits_on_next_free_cell_of_short_input` and `cursor_matches_glyph_on_word_wrapped_input` are unchanged.
+
+Bounced for:
+- **bug-07-1 (major):** the type-ahead clamp is one column short of goal 3's. A full row of type-ahead puts the cursor on its last character (measured: `x=58`, `x` reversed).
+- **bug-07-2 (minor):** the edited `cursor_clamp_never_reaches_border` still checks `cursor.x <= 59` and the cell's symbol only. `a_full_row_…` drops `fg` from its cell tuple.
+- **bug-07-3 (minor):** dead `let _content_width` (`render_spinner_region`) and `let _input_text` (`draw_prompt`) bindings.
+
+New criteria 6–11 above. Each fails today.
