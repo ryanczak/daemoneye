@@ -41,7 +41,7 @@ pub async fn ask_sandbox_shell<C: ToolClient>(
             id: call_id.to_string(),
             profile: profile.to_string(),
             lines: masked,
-            command: command.map(str::to_string),
+            command: command.map(mask_sensitive),
         })
         .await?;
     let mut line = Vec::new();
@@ -946,6 +946,38 @@ mod ask_tests {
             .filter_map(|l| serde_json::from_str(l).ok())
             .collect();
         (frames, result)
+    }
+
+    #[tokio::test]
+    async fn a_run_prompt_masks_its_command() {
+        crate::ai::filter::init_masking(&[]);
+        let canned = reply("c1", false, None);
+        let mut reader = tokio::io::BufReader::new(Cursor::new(canned));
+        let mut out: Vec<u8> = Vec::new();
+        let mut client = StreamClient::new(&mut out, &mut reader);
+        let _ = ask_sandbox_shell(
+            "c1",
+            "p",
+            vec!["profile: p".to_string()],
+            Some("echo password=hunter2"),
+            &mut client,
+        )
+        .await;
+        let frames: Vec<Response> = String::from_utf8_lossy(&out)
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect();
+        let Some(Response::SandboxShellPrompt { command, .. }) = frames.first() else {
+            panic!("expected SandboxShellPrompt, got {frames:?}");
+        };
+        assert_eq!(
+            command,
+            &Some(mask_sensitive("echo password=hunter2")),
+            "the command goes out masked"
+        );
+        let sent = command.as_deref().unwrap_or_default();
+        assert!(sent.contains("<REDACTED>"), "{sent}");
+        assert!(!sent.contains("hunter2"), "{sent}");
     }
 
     #[tokio::test]
