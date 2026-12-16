@@ -277,7 +277,7 @@ pub fn missing_paths(stderr: &str) -> Vec<String> {
 }
 
 /// Cut `text` to its last `max` bytes, on a char boundary.
-fn tail(text: &str, max: usize) -> String {
+pub(crate) fn tail(text: &str, max: usize) -> String {
     let bytes = text.as_bytes();
     if bytes.len() <= max {
         return text.to_string();

@@ -10,6 +10,7 @@ pub enum SandboxKind {
     CloudGhost,
     Fit,
     Shell,
+    Run,
 }
 
 const GHOST_PREFIX: &str = "de-ghost-";
@@ -17,6 +18,7 @@ const CHAT_PREFIX: &str = "de-chat-";
 const CLOUD_GHOST_PREFIX: &str = "de-cloud-";
 const FIT_PREFIX: &str = "de-fit-";
 const SHELL_PREFIX: &str = "de-shell-";
+const RUN_PREFIX: &str = "de-run-";
 /// sbx rejects names longer than 63 characters.
 const MAX_NAME_LEN: usize = 63;
 
@@ -31,6 +33,7 @@ pub fn sandbox_name(kind: SandboxKind, id: &str) -> String {
         SandboxKind::CloudGhost => CLOUD_GHOST_PREFIX,
         SandboxKind::Fit => FIT_PREFIX,
         SandboxKind::Shell => SHELL_PREFIX,
+        SandboxKind::Run => RUN_PREFIX,
     };
     let mut sanitized = String::with_capacity(id.len());
     for c in id.chars() {
@@ -58,6 +61,7 @@ pub fn is_daemon_sandbox(name: &str) -> bool {
         || name.starts_with(CLOUD_GHOST_PREFIX)
         || name.starts_with(FIT_PREFIX)
         || name.starts_with(SHELL_PREFIX)
+        || name.starts_with(RUN_PREFIX)
 }
 
 /// True only for `de-fit-*` names — a daemon-minted trial sandbox. False
@@ -76,6 +80,12 @@ pub fn is_cloud_sandbox(name: &str) -> bool {
 /// for `de-shellx` (no dash), `de-chat-x` and any embedded `de-shell-`.
 pub fn is_shell_sandbox(name: &str) -> bool {
     name.starts_with(SHELL_PREFIX)
+}
+
+/// True only for `de-run-*` names — a daemon-minted sandbox run. False for
+/// `de-runx` (no dash), `de-shell-x` and any embedded `de-run-`.
+pub fn is_run_sandbox(name: &str) -> bool {
+    name.starts_with(RUN_PREFIX)
 }
 
 /// The agents sbx itself knows how to launch, as sbx v0.56.0's
@@ -121,6 +131,18 @@ mod tests {
         assert!(
             !is_shell_sandbox("x-de-shell-y"),
             "de-shell- only matches as a prefix"
+        );
+    }
+
+    #[test]
+    fn run_sandbox_names_are_de_run_and_twelve_hex() {
+        let name = sandbox_name(SandboxKind::Run, "0123456789ab");
+        assert_eq!(name, "de-run-0123456789ab", "Run maps to de-run-");
+        assert!(is_daemon_sandbox(&name), "de-run-* is a daemon name");
+        assert!(is_run_sandbox(&name), "de-run-* is a run sandbox");
+        assert!(
+            !is_run_sandbox("de-shell-0123456789ab"),
+            "de-shell-* is not a run sandbox"
         );
     }
 

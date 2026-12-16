@@ -263,6 +263,13 @@ pub async fn ensure_sandbox(
                     profile.unwrap_or_default()
                 ));
             }
+            SandboxKind::Run => {
+                return Err(format!(
+                    "sandbox unavailable: profile {:?} is a cloud profile \
+                     (it has a `cloud = {{ … }}` table), and sandbox runs are local",
+                    profile.unwrap_or_default()
+                ));
+            }
             SandboxKind::Fit => return Err(FIT_REFUSAL.to_string()),
         },
     };

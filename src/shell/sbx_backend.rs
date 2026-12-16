@@ -18,10 +18,16 @@ use crate::shell::sbx::{self, SbxTarget, VmOp, parse_vm_find, vm_op_outcome, vm_
 /// ordinary probe or exec.
 pub const TRIAL_RUN_SECS: u64 = 300;
 
+/// The ceiling one sandbox run's exec gets: an hour. The engine bounds the
+/// run itself with the caller's `timeout_secs`; this is the runner's
+/// backstop, so a hung `sbx exec` never waits forever.
+pub const RUN_SANDBOX_MAX_SECS: u64 = 3600;
+
 /// The per-command bound `real_runner` gives one `sbx` invocation. A create
 /// can pull a cold kit, which takes minutes; a trial's `exec` of a
-/// `de-fit-*` sandbox runs a script, which gets [`TRIAL_RUN_SECS`]; every
-/// other command is a quick probe or exec.
+/// `de-fit-*` sandbox runs a script, which gets [`TRIAL_RUN_SECS`]; a
+/// sandbox run's `exec` of a `de-run-*` sandbox gets [`RUN_SANDBOX_MAX_SECS`]
+/// as its backstop; every other command is a quick probe or exec.
 pub fn command_timeout(args: &[String]) -> std::time::Duration {
     let verb = args
         .iter()
@@ -32,6 +38,10 @@ pub fn command_timeout(args: &[String]) -> std::time::Duration {
         && args.iter().any(|a| sbx::is_fit_sandbox(a))
     {
         std::time::Duration::from_secs(TRIAL_RUN_SECS)
+    } else if verb.map(String::as_str) == Some("exec")
+        && args.iter().any(|a| sbx::is_run_sandbox(a))
+    {
+        std::time::Duration::from_secs(RUN_SANDBOX_MAX_SECS)
     } else {
         std::time::Duration::from_secs(10)
     }
@@ -305,7 +315,24 @@ async fn run_command(program: String, args: Vec<String>, stdin_value: Option<Str
 mod tests {
     use super::*;
     use crate::shell::backend::PtyBackend;
+    use crate::shell::sbx;
     use std::sync::Mutex;
+
+    #[test]
+    fn a_run_sandbox_exec_gets_the_run_ceiling() {
+        let args = sbx::exec_args("de-run-0123456789ab", &["bash"]);
+        assert_eq!(
+            command_timeout(&args),
+            std::time::Duration::from_secs(RUN_SANDBOX_MAX_SECS),
+            "a de-run-* exec gets the run ceiling"
+        );
+        let shell = sbx::exec_args("de-shell-0123456789ab", &["bash"]);
+        assert_eq!(
+            command_timeout(&shell),
+            std::time::Duration::from_secs(10),
+            "a de-shell-* exec keeps the 10 s bound"
+        );
+    }
 
     const CAST: &str = "s9.cast";
 

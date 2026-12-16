@@ -1,7 +1,7 @@
 # Phase 04a — sandbox-run-engine: run one command in a fresh sandbox built from a named profile
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-16
 **Depends on:** phase 03b (`sandbox_shell_refusal`), phase 02a (the create path)
 **Estimated diff:** about +400 lines: one sandbox kind, one exec bound, the engine function and its report with a renderer, nine tests
@@ -149,3 +149,7 @@ Read the facts first. Widen your reading only if a fact proves wrong, and log wh
 - `keep` (a sandbox that outlives the run). That is phase 11.
 
 ## Update Log
+
+### Update — 2026-12-16 02:29 (progress)
+
+Work has begun: the phase status is in-progress, and the reading pass over the named files (`sbx_names.rs`, `sbx_backend.rs`, `ghost_sandbox.rs`, `shell_sandbox.rs`, `sbx_trial.rs`) is done. Edit 1 (`SandboxKind::Run`) is next.

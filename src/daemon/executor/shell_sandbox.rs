@@ -10,6 +10,10 @@ use crate::ipc::{Request, Response};
 use crate::shell::{Owner, SbxRunner, ShellId, ShellRegistry};
 use crate::util::UnpoisonExt;
 
+#[path = "sandbox_run.rs"]
+mod run;
+pub use run::{SandboxRunReport, run_in_sandbox};
+
 /// The reply a chat user gave to the sandbox-shell prompt (M50 03a).
 #[derive(Debug, PartialEq)]
 pub enum SandboxShellReply {

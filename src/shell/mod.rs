@@ -60,7 +60,8 @@ pub use registry::{
 };
 pub use registry::{reap_and_sweep, sweep_orphaned};
 pub use sbx_backend::{
-    SbxBackend, SbxRunner, SbxStdinRunner, TRIAL_RUN_SECS, VmRun, real_runner, real_stdin_runner,
+    RUN_SANDBOX_MAX_SECS, SbxBackend, SbxRunner, SbxStdinRunner, TRIAL_RUN_SECS, VmRun,
+    real_runner, real_stdin_runner,
 };
 pub use screen::ShellScreen;
 pub use session::{

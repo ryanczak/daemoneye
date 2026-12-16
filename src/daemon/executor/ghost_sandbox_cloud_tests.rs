@@ -447,6 +447,32 @@ async fn cloud_teardown_forgets_only_when_removed() {
 }
 
 #[tokio::test]
+async fn a_cloud_profile_is_refused_for_a_sandbox_run() {
+    let (_home, _dir) = crate::test_home();
+    let (runner, calls, _canned) = fake();
+    let mut cfg = enabled_sbx();
+    cfg.profile.insert("cloudy".into(), cloud_profile());
+
+    let got = ensure_sandbox(
+        test_sandboxes(),
+        &runner,
+        &cfg,
+        SandboxKind::Run,
+        "t-cloud-run",
+        Some("cloudy"),
+        None,
+    )
+    .await
+    .expect_err("sandbox runs are local");
+
+    assert!(
+        got.contains("and sandbox runs are local"),
+        "the refusal says runs are local: {got}"
+    );
+    assert!(calls.lock().unwrap().is_empty(), "no sbx call is made");
+}
+
+#[tokio::test]
 async fn a_cloud_profile_is_refused_for_a_shell_sandbox() {
     let (_home, _dir) = crate::test_home();
     let (runner, calls, _canned) = fake();
