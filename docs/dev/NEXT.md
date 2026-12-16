@@ -21,12 +21,15 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 05b sandbox-slash
-([`phase-05b-sandbox-slash.md`](milestones/M50-live-sandboxes/phase-05b-sandbox-slash.md)),
-todo: `/sandbox [profile] [agent]` opens and attaches a user-owned sandbox
-shell; a bare `/sandbox` lists them. The status-bar count moved to 05c.
+**Active phase:** M50 phase 05c sandbox-status-count
+([`phase-05c-sandbox-status-count.md`](milestones/M50-live-sandboxes/phase-05c-sandbox-status-count.md)),
+todo: a `sandboxes` counter on the presence push and the chat status bar.
 
-M50 history: Phase 05a sandbox-visibility
+M50 history: Phase 05b sandbox-slash
+([`phase-05b-sandbox-slash.md`](milestones/M50-live-sandboxes/phase-05b-sandbox-slash.md)),
+done 2026-12-16 (escalated: the executor built it in 388 turns; the bounce for
+a no-op statement and partial assertions was fixed by the architect, e3456ab8).
+Phase 05a sandbox-visibility
 ([`phase-05a-sandbox-visibility.md`](milestones/M50-live-sandboxes/phase-05a-sandbox-visibility.md)),
 done 2026-12-16 (escalated: the executor stalled after 328 turns with part 1
 committed; the architect finished the renders and tests, f0cdf60d).
