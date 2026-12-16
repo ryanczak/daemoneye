@@ -1,7 +1,7 @@
 # Bug 2 on phase-03a: the network wording is copied, not shared, so draft_grants still carries its own copy
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (8707860b, architect takeover)
 **Filed:** 2026-12-16
 
 ## What's wrong

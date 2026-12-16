@@ -1,7 +1,7 @@
 # Phase 03a — sandbox-shell-prompt: the approval panel for opening a sandbox shell
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress (bounced on [bug-03a-1](bugs/bug-03a-1.md), [bug-03a-2](bugs/bug-03a-2.md))
+**Status:** done
 **Drafted:** 2026-12-16
 **Depends on:** phase 02b
 **Estimated diff:** about +350 lines: one pure line builder, two IPC variants, one client panel module, one session grant, one daemon-side ask helper, eight tests
@@ -12,6 +12,7 @@
 - 2026-12-16 — drafted (todo).
 - 2026-12-16 — work begun: status in-progress (executor).
 - 2026-12-16 — review → in-progress: bounced on [bug-03a-1](bugs/bug-03a-1.md) (major: the panel shows the `profile:` line twice, and no test pins the panel's lines) and [bug-03a-2](bugs/bug-03a-2.md) (minor: `draft_grants` keeps its own copy of the network wording instead of calling `network_lines`).
+- 2026-12-16 — takeover → done: the architect fixed bug-03a-1 and bug-03a-2 directly (8707860b), following the PE's standing rule to take small bounces over.
 
 ## Update Log
 
@@ -198,7 +199,7 @@ Read the facts first. Widen your reading only if a fact proves wrong, and log wh
 7. **Bounce 1 ([bug-03a-1](bugs/bug-03a-1.md)): the panel shows each line once, pinned by a test.**
    - `grep -c '"    profile: {profile}' src/cli/commands/stream_prompts_sandbox.rs` prints `0`. Today it prints `1`.
    - `grep -rqE "fn the_sandbox_panel_shows_each_line_once\b" src/ || echo missing` prints nothing. Today it prints `missing`.
-   - That test `assert_eq!`s `sandbox_prompt_lines("p", &sandbox_shell_lines("p", &SandboxProfile::default(), None))` to the exact five-element vector: the header, then `"    profile: p\n"`, `"    workload: shell\n"`, `"    network: none (no host is reachable)\n"`, `"    the sandbox is removed when the shell closes\n"`. Import `SandboxProfile` and `sandbox_shell_lines` inside the test module (fact 7).
+   - That test `assert_eq!`s `sandbox_prompt_lines(&sandbox_shell_lines("p", &SandboxProfile::default(), None))` (the takeover dropped the redundant `profile` argument) to the exact five-element vector: the header, then `"    profile: p\n"`, `"    workload: shell\n"`, `"    network: none (no host is reachable)\n"`, `"    the sandbox is removed when the shell closes\n"`. Import `SandboxProfile` and `sandbox_shell_lines` inside the test module (fact 7).
    - `cargo test --lib the_sandbox_panel_shows_each_line_once 2>&1 | grep 'test result: ok. 1 passed'` prints one line.
    - Mutation, run once after the fix: put the `profile:` push back in `sandbox_prompt_lines`. The new test FAILS. Paste its `test result:` line, and restore with `git checkout -- src/cli/commands/stream_prompts_sandbox.rs`.
 8. **Bounce 1 ([bug-03a-2](bugs/bug-03a-2.md)): `draft_grants` uses the shared network wording.**
@@ -370,3 +371,23 @@ Edit 1 specified secret lines as `secret: <name>`. `mask_sensitive` redacts that
   - The allowlist reason says the wire tests push `ipc.rs` past its cap, but test items are not counted. The two variants are what pushed it over.
   - `sandbox_prompt_lines`' header is `format!` with no arguments. `.to_string()` would do.
   - The response round-trip tests use `matches!`, because `Request` has no `PartialEq`. That is acceptable.
+
+### Review verdict — 2026-12-16
+
+- **Verdict:** escalated. The executor built the phase; the architect took over its one bounce.
+- **Bounces:** 1.
+  - [bug-03a-1](bugs/bug-03a-1.md) (major): the panel printed the `profile:` line twice, and no test pinned the panel lines.
+  - [bug-03a-2](bugs/bug-03a-2.md) (minor): `draft_grants` kept its own copy of the network wording instead of sharing it.
+- **Executor:**
+  - GLM-5.3-Flash built the phase in 176 turns.
+  - Claude Opus 5.5 (direct) made the spec correction `2dc062b7` and the bounce fix `8707860b`.
+- **Scope deviations:** `file src/ipc.rs 808` was added to the allowlist, as fact 6 authorised.
+- **Calibration:**
+  - The spec's own error: the secret lines' wording was masked. A plain-language line that passes through `mask_sensitive` must avoid `<word>: <value>` for the masker's key words (`secret`, `token`, `password`, `api_key`), and its test should run the masker.
+  - A spec asking for "the tests pin every line" should name the test.
+- **Takeover evidence:**
+  - fmt and clippy `-D warnings` are clean.
+  - `cargo test` printed 16 `test result:` lines, all `ok.`; the lib line was `4534 passed; 0 failed; 10 ignored`.
+  - `sbx ls --json` printed `[]` before and after the run.
+  - Criterion 7: the grep count is `0`, and `the_sandbox_panel_shows_each_line_once` printed `test result: ok. 1 passed`. Mutation check: adding a second `profile` line makes it fail with `test result: FAILED. 0 passed; 1 failed`.
+  - Criterion 8: the grep counts are `1` and `2`, and `draft_grants` printed `3 passed; 0 failed`.

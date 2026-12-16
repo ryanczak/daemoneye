@@ -1,7 +1,7 @@
 # Bug 1 on phase-03a: the sandbox panel shows the profile line twice, and no test pins the panel's lines
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (8707860b, architect takeover)
 **Filed:** 2026-12-16
 
 ## What's wrong
