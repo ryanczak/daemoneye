@@ -1,7 +1,7 @@
 # Phase 06a — attach-keys: a detach key that does not collide, and the keys a full-screen program owns
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-16
 **Depends on:** phase 03b (sandbox shells that run full-screen agents)
 **Estimated diff:** about +250 lines: one config key, the key rules, the status line and help text, about ten tests
@@ -106,3 +106,48 @@ Read the facts, and widen only if a fact proves wrong (log why in the Update Log
 - `top`'s read-only attach view.
 
 ## Update Log
+
+### Update — 2026-12-16 18:06 (started)
+
+Work on phase 06a has begun: status flipped to `in-progress`, README row updated.
+
+### Notes for executor — re-dispatch 1 (architect, 2026-12-16)
+
+The first run read for 100 turns and edited nothing. Every fact it went looking for is below, so **your first edit is due by turn 3**. Do not read `schema.rs`, `types.rs`, `architecture.md` or the vt100 sources; the answers are here.
+
+- **The config is one field.**
+  - Put `DetachKey` in `src/config/chat.rs`, next to `ChatConfig`. Model it on `GlyphDialect` (`src/config/types.rs`): `#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Clone, Copy, PartialEq, Eq, Default)]`, with `#[serde(rename_all = …)]` replaced by an explicit `#[serde(rename = "ctrl-]")]` on each variant: `CtrlBracket` (`#[default]`), `CtrlBackslash`, `CtrlCaret`, `CtrlUnderscore`, `CtrlD`.
+  - Give it `fn byte(self) -> u8` and `fn label(self) -> &'static str`, where `label` returns `"ctrl-]"` and the rest.
+  - Add the field `#[serde(default)] #[schemars(extend("x-reload" = "live"))] pub attach_detach_key: DetachKey,` to `ChatConfig`, and `attach_detach_key: DetachKey::default()` to its `Default` impl.
+  - The schema tests need nothing else. `[chat]` is already classed, and a field-level `x-reload` is how `max_auto_turns` does it.
+  - serde's own unknown-variant error names the five values, which is the load error `an_unknown_detach_key_is_a_load_error` wants. Parse a TOML snippet into `ChatConfig` with `toml::from_str` and assert that the error text holds each of the five names.
+- **The config reference.** After the config edit, run `DAEMONEYE_BLESS_REFERENCE=1 cargo test --lib -- config::reference::` once, then `cargo test --lib -- config::reference::` once more. The asset `assets/memory/knowledge/config-reference.md` is regenerated. Add it to the files you commit.
+- **The alt screen.** vt100 0.18.1 has `Screen::alternate_screen(&self) -> bool`. Add `pub alternate_screen: bool` to `ShellModes` (`src/shell/keys.rs`) and set it in `ShellModes::of`. Every `ShellModes { … }` literal (`PLAIN` in the attach tests and others) gets `alternate_screen: false`.
+- **The key rule.**
+  - `attach_keys(chunk, pending, modes, detach: DetachKey)`. With `DetachKey::CtrlD`, the body is exactly today's.
+  - With any other key:
+    - the detach byte → `detach = true`; the bytes before it are sent and the rest dropped;
+    - `0x04` is an ordinary byte;
+    - `pending` stays false.
+  - With `modes.alternate_screen`, `0x03` and `0x10` are ordinary bytes, not chords.
+  - The two call sites are `attach.rs:248` (`attach_loop`) and `attach.rs:408` (a test helper). Existing tests pass `DetachKey::CtrlD`.
+- **The loop and the status line.**
+  - `TailModel` (`src/cli/tail.rs`) gains `pub detach_key: DetachKey`, defaulting to `CtrlD` wherever a model is built, so `/tail` is unchanged.
+  - `run_attach` (`attach.rs:310`) sets it from `crate::config::current().chat.attach_detach_key` before the loop.
+  - `attach_loop` passes `model.detach_key` to `attach_keys`.
+  - `attached_status` (`src/cli/tail_view.rs`, around line 196) returns exactly today's strings when `model.detach_key == CtrlD`. Otherwise, with `k = model.detach_key.label()` and `alt = model.screen().alternate_screen()`:
+    - paused: `attached {id} · PAUSED · ctrl-p resume · {k} detach (resumes)`;
+    - running, `!alt`: `attached {id} · {rows}×{cols}{note} · ctrl-p pause · ctrl-c interrupt · {k} detach`;
+    - running, `alt`: `attached {id} · {rows}×{cols}{note} · {k} detach`.
+
+    The exited line is unchanged.
+- **Edit order:**
+  1. the config type and field;
+  2. bless the reference;
+  3. `ShellModes.alternate_screen`;
+  4. `attach_keys` and its new tests;
+  5. `TailModel.detach_key`, `run_attach` and `attach_loop`;
+  6. `attached_status` and its tests;
+  7. `HELP_TEXT`.
+
+  Build after each step.
