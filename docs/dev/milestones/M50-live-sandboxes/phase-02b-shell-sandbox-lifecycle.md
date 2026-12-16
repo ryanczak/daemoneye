@@ -1,7 +1,7 @@
 # Phase 02b — shell-sandbox-lifecycle: a sandbox shell's sandbox lives exactly as long as its shell
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress (bounced on [bug-02b-1](bugs/bug-02b-1.md))
+**Status:** done
 **Drafted:** 2026-12-16
 **Depends on:** phase 02a (`open_sandbox_shell`, `de-shell-*` names)
 **Estimated diff:** about +300 lines: one reaper with an injected liveness probe, the open holding the lifecycle lock, one startup adoption helper, two call sites, six tests
@@ -11,6 +11,7 @@
 
 - 2026-12-16 — drafted (todo).
 - 2026-12-16 — review → in-progress: bounced on [bug-02b-1](bugs/bug-02b-1.md) (major: the production reaper re-checks a registry snapshot taken before the lifecycle lock, so it can tear down the sandbox of a shell that opened while it waited).
+- 2026-12-16 — takeover → done: the architect fixed bug-02b-1 directly (d2be93d5), following the PE's standing rule to take small bounces over.
 
 ## Goal
 
@@ -352,3 +353,18 @@ kill: (-3204952): No such process
   - `startup_adopts_live_shell_sandboxes_as_created` tests `adopt_created` only. The `is_shell_sandbox` filter in `startup.rs` (lines 250–254) is inline and untested. The spec made that test conditional on factoring the filter out.
   - `the_chat_reaper_never_reaps_a_shell_sandbox` uses `assert!(….is_empty())`. For an empty list that is a whole-value check, so it is acceptable.
 
+### Review verdict — 2026-12-16
+
+- **Verdict:** escalated. The executor built the phase, and its one bounce was taken over by the architect.
+- **Bounces:** 1. [bug-02b-1](bugs/bug-02b-1.md) (major): the production reaper re-checked a registry snapshot taken before it waited on the lifecycle lock, so it could tear down the sandbox of a shell that had just opened.
+- **Executor:** GLM-5.3-Flash built the phase in 163 turns. Claude Opus 5.5 (direct) wrote the bounce fix, `d2be93d5`.
+- **Scope deviations:** `tests/hygiene_allowlist.txt` raised `sbx_tests.rs` from 2236 to 2266, with a reason, for the sweep test. This is accepted. `sbx_names.rs`'s test module would have avoided it.
+- **Calibration:**
+  - The spec's named tests all drove `reap_shell_sandboxes_in` with a hand-made `in_use`, so nothing exercised the production closure's snapshot timing.
+  - When a spec moves a check under a lock, name a test that drives the **production** function across the lock wait (`tokio::join!` with the lock held).
+- **Takeover evidence:**
+  - fmt and clippy `-D warnings` are clean.
+  - `cargo test` gave 16 `test result:` lines, all `ok.`, with lib at `4522 passed; 0 failed; 10 ignored`.
+  - `sbx ls --json` printed `[]` before and after the run.
+  - `the_reaper_keeps_a_sandbox_whose_shell_registered_while_it_waited` printed `test result: ok. 1 passed`.
+  - Mutation: hoisting the snapshot out of the closure makes the test FAIL with `left: [ReapedShellSandbox { name: "de-shell-dddddddddddd", teardown: Removed }]` and `test result: FAILED. 0 passed; 1 failed`. It was restored and passes again.

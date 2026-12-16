@@ -1,7 +1,7 @@
 # Bug 1 on phase-02b: the production reaper re-checks a stale registry snapshot, so it can tear down a sandbox whose shell just opened
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (d2be93d5, architect takeover)
 **Filed:** 2026-12-16
 
 ## What's wrong
