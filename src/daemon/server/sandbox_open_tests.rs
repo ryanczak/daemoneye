@@ -50,7 +50,14 @@ async fn a_sandbox_open_refuses_an_unknown_profile_with_no_sbx_call() {
 
     match parse_response(&tx) {
         Response::Error(msg) => {
-            assert!(msg.contains("nope"), "the refusal names the profile: {msg}");
+            let want = crate::daemon::executor::shell_sandbox::sandbox_shell_refusal(
+                &crate::config::current().sandbox,
+                "nope",
+                None,
+            )
+            .expect("an unknown profile is refused");
+            assert_eq!(msg, want, "the reply is the refusal, whole");
+            assert!(want.contains("\"nope\""), "it names the profile: {want}");
         }
         other => panic!("expected an Error, got {other:?}"),
     }
@@ -88,9 +95,9 @@ async fn a_sandbox_open_refuses_a_cloud_profile() {
 
     match parse_response(&tx) {
         Response::Error(msg) => {
-            assert!(
-                msg.contains("sandbox shells run locally"),
-                "the cloud refusal says so: {msg}"
+            assert_eq!(
+                msg,
+                "sandbox unavailable: profile \"cloudy\" is a cloud profile, and sandbox shells run locally"
             );
         }
         other => panic!("expected an Error, got {other:?}"),

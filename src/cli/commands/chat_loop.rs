@@ -253,7 +253,6 @@ async fn dispatch_local_or_slash(
     if let Some(dispatch) = skill_dispatch(query) {
         return dispatch;
     }
-    query.starts_with('/');
     if query.starts_with('/') {
         let outcome = slash::handle_slash(
             slash::SlashCtx {

@@ -103,6 +103,10 @@ async fn sandbox_open_and_attach(
     sigwinch: &mut tokio::signal::unix::Signal,
     renderer: &mut RatatuiRendererStdout,
 ) {
+    // The create takes several seconds; say so before the wait.
+    let _ = renderer.commit(&format!(
+        "  ⧉ opening a sandbox from profile {profile} — the create takes a few seconds\n"
+    ));
     let opened = request_once(Request::SandboxOpen {
         profile: profile.to_string(),
         agent: agent.map(str::to_string),

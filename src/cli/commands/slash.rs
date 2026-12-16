@@ -1007,19 +1007,14 @@ mod tests {
         .expect("write config");
         let rows = sandbox::render_sandbox_list(&[host, s1, s2], "mine", NOW);
         assert_eq!(
-            rows.len(),
-            3,
-            "two sandbox rows plus the profiles: {rows:?}"
-        );
-        assert!(rows[0].starts_with("s1"), "{rows:?}");
-        assert!(rows[1].starts_with("s2"), "{rows:?}");
-        assert!(
-            !rows.iter().any(|r| r.starts_with("s3")),
-            "a host shell never appears: {rows:?}"
-        );
-        assert_eq!(
-            rows[2], "profiles: ci, dev",
-            "the profile names are sorted: {rows:?}"
+            rows,
+            vec![
+                "s1  host:local  sandbox:dev  owner:user  live  age:1m  last:—".to_string(),
+                "s2  host:local  sandbox:de-shell-ba5eba5eba5e  owner:user  live  age:1m  last:—"
+                    .to_string(),
+                "profiles: ci, dev".to_string(),
+            ],
+            "only the sandbox shells, then the sorted profile names"
         );
     }
 
