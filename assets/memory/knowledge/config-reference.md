@@ -86,6 +86,7 @@ The status bar's glyph dialect. When the locale (`LANG`, `LC_ALL`,
 
 | Key | Type | Default | Takes effect | Description |
 |---|---|---|---|---|
+| `chat.attach_detach_key` | `DetachKey` | `ctrl-]` | reload | The key that detaches from an attached shell (`/attach`, `/shell`, `/sandbox`): `ctrl-]`, `ctrl-\`, `ctrl-^`, `ctrl-_` or `ctrl-d`. Default: `ctrl-]`. With `ctrl-d` a lone press detaches and two presses send EOF; any other key detaches at once and `Ctrl-d` is an ordinary byte. |
 | `chat.glyphs` | `GlyphDialect` | `emoji` | reload | The status bar's glyph dialect: `emoji`, `symbols` or `ascii`. Any other value is a load error naming the three. Default: `emoji`. When the locale is not UTF-8 the bar speaks ASCII whatever this says. |
 | `chat.max_auto_turns` | integer ≥ 0 | `5` | reload | How many consecutive automatic turns (woken by a background task's completion notice) run without a typed turn: `5` by default, `0` turns auto-turns off entirely. When the cap stops a wake the chat gets one pause notice; typing any message resets the count. |
 
@@ -412,6 +413,12 @@ The billable cloud shape (`[sandbox.profile.<name>.cloud] size`).
 ### `ConfigDuration`
 
 A duration such as "90s", "10m", "1h30m" or "7d" — units d, h, m and s, each at most once, largest first; a bare number is refused
+
+### `DetachKey`
+
+The key that detaches from an attached shell. `ctrl-d` keeps today's
+two-press rule (a lone press detaches, two send EOF); any other key
+detaches at once, and `Ctrl-d` is an ordinary byte.
 
 ### `Environment`
 

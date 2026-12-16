@@ -3,6 +3,8 @@
 
 use super::*;
 
+use crate::config::chat::DetachKey;
+
 /// The model a tail starts from, given the stream's first frame: a
 /// `ShellScreen` opens it; an `Error` (an unknown or exited shell) is the
 /// message to show instead; anything else is a protocol mismatch.
@@ -203,8 +205,9 @@ fn attached_status(model: &TailModel, rows: u16, cols: u16) -> String {
             model.id
         )
     } else if model.paused {
+        let k = model.detach_key.label();
         format!(
-            "attached {} · PAUSED · ctrl-p resume · ctrl-d detach (resumes)",
+            "attached {} · PAUSED · ctrl-p resume · {k} detach (resumes)",
             model.id
         )
     } else {
@@ -212,10 +215,20 @@ fn attached_status(model: &TailModel, rows: u16, cols: u16) -> String {
             Some(note) => format!(" · {note}"),
             None => String::new(),
         };
-        format!(
-            "attached {} · {rows}×{cols}{note} · ctrl-p pause · ctrl-c interrupt · ctrl-d detach · ctrl-d ctrl-d EOF",
-            model.id
-        )
+        let k = model.detach_key.label();
+        if model.detach_key == DetachKey::CtrlD {
+            format!(
+                "attached {} · {rows}×{cols}{note} · ctrl-p pause · ctrl-c interrupt · ctrl-d detach · ctrl-d ctrl-d EOF",
+                model.id
+            )
+        } else if model.screen().alternate_screen() {
+            format!("attached {} · {rows}×{cols}{note} · {k} detach", model.id)
+        } else {
+            format!(
+                "attached {} · {rows}×{cols}{note} · ctrl-p pause · ctrl-c interrupt · {k} detach",
+                model.id
+            )
+        }
     }
 }
 

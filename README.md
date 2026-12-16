@@ -669,10 +669,16 @@ to the shell.
 
 | Key | Effect |
 |---|---|
-| `Ctrl+P` | Pause the running command — the shell and its foreground job stop together, so the rest of a loop or command line cannot run on; press again to resume. A ghost run that owns the shell waits at its next turn and is told how long it was paused |
-| `Ctrl+C` | Interrupt the foreground job, and cancel the run that owns the shell (it ends at its next turn boundary) |
-| `Ctrl+D` | Detach back to chat. Detaching while paused resumes the job first |
-| `Ctrl+D` `Ctrl+D` | Send one `Ctrl+D` (EOF) to the shell |
+| `Ctrl+P` | Pause the running command — the shell and its foreground job stop together, so the rest of a loop or command line cannot run on; press again to resume. A ghost run that owns the shell waits at its next turn and is told how long it was paused. On the alternate screen (a full-screen program like `vim` or `claude`) it is sent to the program as a byte instead |
+| `Ctrl+C` | Interrupt the foreground job, and cancel the run that owns the shell (it ends at its next turn boundary). On the alternate screen (a full-screen program) it is sent to the program as a byte instead |
+| `Ctrl+]` (default; `[chat] attach_detach_key`) | Detach back to chat. Detaching while paused resumes the job first |
+| `Ctrl+D` (only when `attach_detach_key = "ctrl-d"`) | Detach back to chat. Detaching while paused resumes the job first |
+| `Ctrl+D` `Ctrl+D` (only when `attach_detach_key = "ctrl-d"`) | Send one `Ctrl+D` (EOF) to the shell |
+
+`[chat] attach_detach_key` chooses the detach key: `ctrl-]` (default),
+`ctrl-\`, `ctrl-^`, `ctrl-_` or `ctrl-d`. With `ctrl-d` a lone press detaches
+and two presses send EOF (as in the table); with any other key one press
+detaches at once, and `Ctrl+D` is an ordinary byte the shell receives.
 
 What you type while attached is recorded in the shell's own log (scrubbed
 at password prompts), and as a byte count, never the bytes, in

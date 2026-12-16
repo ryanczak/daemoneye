@@ -5,6 +5,7 @@
 
 use core::num::NonZeroU16;
 
+use crate::config::chat::DetachKey;
 use crate::ipc::{LogCommand, LogEvent, Response};
 
 /// Lines of history the client keeps for scrolling back. The shell's own
@@ -53,6 +54,10 @@ pub struct TailModel {
     pub ctrl_d_pending: bool,
     /// While attached, true when the shell's foreground job is stopped.
     pub paused: bool,
+    /// The key that detaches while attached. `CtrlD` keeps the two-press
+    /// rule; any other key detaches at once. Default `CtrlD` so `/tail` is
+    /// unchanged; `run_attach` sets it from the config.
+    pub detach_key: DetachKey,
 }
 
 /// A replay of a log at its recorded timing. `due[i]` is when event `i` is
@@ -125,6 +130,7 @@ impl TailModel {
             attached: false,
             ctrl_d_pending: false,
             paused: false,
+            detach_key: DetachKey::CtrlD,
         }
     }
 
@@ -1512,5 +1518,84 @@ mod tests {
         assert!(m.apply(&Response::ShellExited));
         assert!(m.exited);
         assert!(!m.apply(&Response::Ok), "other frames change nothing");
+    }
+
+    /// Render `m` and return the status line's text.
+    fn bottom_line(m: &TailModel, width: u16, height: u16) -> String {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|f| render_tail(f, m)).unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .skip(usize::from((height - 1) * width))
+            .take(usize::from(width))
+            .flat_map(|c| c.symbol().chars())
+            .collect()
+    }
+
+    #[test]
+    fn the_status_line_names_the_configured_key() {
+        let mut m = TailModel::new("s3", 9, 100, b"$ ls");
+        m.attached = true;
+        m.detach_key = DetachKey::CtrlBracket;
+        let line = bottom_line(&m, 110, 10);
+        assert!(
+            line.starts_with(
+                "attached s3 · 9×100 · ctrl-p pause · ctrl-c interrupt · ctrl-] detach"
+            ),
+            "{line:?}"
+        );
+        let line = bottom_line(&m, 60, 10);
+        assert!(
+            !line.contains("ctrl-d detach"),
+            "no ctrl-d wording on the normal screen: {line:?}"
+        );
+    }
+
+    #[test]
+    fn the_status_line_on_the_alt_screen_names_only_the_detach_key() {
+        let mut m = TailModel::new("s3", 9, 100, b"\x1b[?1049h$ ls");
+        m.attached = true;
+        m.detach_key = DetachKey::CtrlBracket;
+        let line = bottom_line(&m, 110, 10);
+        assert!(
+            line.starts_with("attached s3 · 9×100 · ctrl-] detach"),
+            "{line:?}"
+        );
+    }
+
+    #[test]
+    fn the_paused_line_names_the_configured_key() {
+        let mut m = TailModel::new("s3", 9, 100, b"$ ls");
+        m.attached = true;
+        m.detach_key = DetachKey::CtrlBracket;
+        m.paused = true;
+        let line = bottom_line(&m, 110, 10);
+        assert!(
+            line.contains("PAUSED · ctrl-p resume · ctrl-] detach (resumes)"),
+            "{line:?}"
+        );
+    }
+
+    #[test]
+    fn ctrl_d_mode_keeps_todays_status_line() {
+        let mut m = TailModel::new("s3", 9, 100, b"$ ls");
+        m.attached = true;
+        assert_eq!(m.detach_key, DetachKey::CtrlD);
+        let line = bottom_line(&m, 200, 10);
+        assert!(
+            line.starts_with("attached s3 · 9×100 · ctrl-p pause · ctrl-c interrupt · ctrl-d detach · ctrl-d ctrl-d EOF"),
+            "{line:?}"
+        );
+        m.paused = true;
+        let line = bottom_line(&m, 200, 10);
+        assert!(
+            line.contains("PAUSED · ctrl-p resume · ctrl-d detach (resumes)"),
+            "{line:?}"
+        );
     }
 }

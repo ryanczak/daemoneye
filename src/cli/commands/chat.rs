@@ -67,7 +67,7 @@ Commands:
   /skills    list the installed skills (and their readiness)
   /skill     run one skill this turn  (/skill <name> [args]; see /skills)
   /log       open one recording       (/log <id>; n/p commands, space replays)
-  /attach    type into a live shell   (/attach <id>; ctrl-d detach, twice for EOF)
+  /attach    type into a live shell   (/attach <id>; ctrl-] detach — [chat] attach_detach_key)
   /shell     open your own shell      (/shell [host]; attaches; agents see it)
   /sandbox   sandbox shells           (/sandbox [profile] [agent]; opens and attaches)
   /agents    pick a shell to attach   (alias: a bare /attach; ↑↓ enter esc)

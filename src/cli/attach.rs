@@ -7,6 +7,7 @@
 //! terminal.
 
 use crate::cli::tail::{TailModel, render_tail};
+use crate::config::chat::DetachKey;
 use crate::ipc::Response;
 use crate::shell::keys::ShellModes;
 
@@ -71,20 +72,32 @@ pub struct AttachKeys {
 
 /// Translate one chunk of the user's keyboard bytes for the shell.
 ///
-/// - `Ctrl-d` `Ctrl-d` sends one `Ctrl-d` (EOF); a lone `Ctrl-d` detaches. A
-///   `Ctrl-d` at the end of the chunk sets `pending`, and the next chunk (or
-///   the `CTRL_D_WINDOW` timeout) decides. Bytes before a detaching `Ctrl-d`
-///   are still sent; bytes after it are dropped.
+/// - With `DetachKey::CtrlD`: `Ctrl-d` `Ctrl-d` sends one `Ctrl-d` (EOF); a
+///   lone `Ctrl-d` detaches. A `Ctrl-d` at the end of the chunk sets
+///   `pending`, and the next chunk (or the `CTRL_D_WINDOW` timeout) decides.
+///   Bytes before a detaching `Ctrl-d` are still sent; bytes after it are
+///   dropped.
+/// - With any other detach key: the detach byte detaches at once — the bytes
+///   before it are sent, the rest is dropped — and `Ctrl-d` is an ordinary
+///   byte. `pending` is never set.
 /// - Focus reports (`ESC [ I`, `ESC [ O`) are the chat client's, never the
 ///   shell's: they are dropped.
 /// - Paste brackets (`ESC [ 200 ~`, `ESC [ 201 ~`) are dropped unless the
 ///   shell asked for bracketed paste; the pasted text is kept.
 /// - With application cursor keys on, `ESC [ A`–`D` become `ESC O A`–`D`.
 /// - `Ctrl-p` and `Ctrl-c` are chords, not bytes: the bytes before one are
-///   sent, the chord is returned, and the rest of the chunk is dropped.
-pub fn attach_keys(chunk: &[u8], pending: bool, modes: ShellModes) -> AttachKeys {
+///   sent, the chord is returned, and the rest of the chunk is dropped. On
+///   the alternate screen (a full-screen program) they are ordinary bytes.
+pub fn attach_keys(
+    chunk: &[u8],
+    pending: bool,
+    modes: ShellModes,
+    detach: DetachKey,
+) -> AttachKeys {
     let mut out = AttachKeys::default();
     let mut i = 0;
+    let ctrl_d_mode = detach == DetachKey::CtrlD;
+    let detach_byte = detach.byte();
     if pending {
         if chunk.first() == Some(&CTRL_D) {
             out.send.push(CTRL_D);
@@ -96,7 +109,7 @@ pub fn attach_keys(chunk: &[u8], pending: bool, modes: ShellModes) -> AttachKeys
     }
     while i < chunk.len() {
         let rest = &chunk[i..];
-        if rest[0] == CTRL_D {
+        if ctrl_d_mode && rest[0] == CTRL_D {
             match rest.get(1) {
                 Some(&CTRL_D) => {
                     out.send.push(CTRL_D);
@@ -113,7 +126,11 @@ pub fn attach_keys(chunk: &[u8], pending: bool, modes: ShellModes) -> AttachKeys
             }
             continue;
         }
-        if rest[0] == CTRL_P || rest[0] == CTRL_C {
+        if !ctrl_d_mode && rest[0] == detach_byte {
+            out.detach = true;
+            return out;
+        }
+        if !modes.alternate_screen && (rest[0] == CTRL_P || rest[0] == CTRL_C) {
             out.chord = Some(if rest[0] == CTRL_P {
                 Chord::TogglePause
             } else {
@@ -245,7 +262,12 @@ where
                 if model.exited {
                     break;
                 }
-                let keys = attach_keys(&chunk, model.ctrl_d_pending, ShellModes::of(model.screen()));
+                let keys = attach_keys(
+                    &chunk,
+                    model.ctrl_d_pending,
+                    ShellModes::of(model.screen()),
+                    model.detach_key,
+                );
                 // A note lasts until the user types or presses a chord.
                 if !keys.send.is_empty() || keys.chord.is_some() {
                     model.note = None;
@@ -332,6 +354,7 @@ pub async fn run_attach(
     };
     let mut model = crate::cli::tail::open_tail(id, first).map_err(|msg| anyhow::anyhow!(msg))?;
     model.attached = true;
+    model.detach_key = crate::config::current().chat.attach_detach_key;
 
     let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<AttachOut>();
     let (reply_tx, mut reply_rx) = tokio::sync::mpsc::unbounded_channel::<AttachReply>();
@@ -402,11 +425,82 @@ mod tests {
     const PLAIN: ShellModes = ShellModes {
         bracketed_paste: false,
         application_cursor: false,
+        alternate_screen: false,
     };
 
     fn keys(chunk: &[u8], pending: bool, modes: ShellModes) -> (Vec<u8>, bool, bool) {
-        let k = attach_keys(chunk, pending, modes);
+        let k = attach_keys(chunk, pending, modes, DetachKey::CtrlD);
         (k.send, k.detach, k.pending)
+    }
+
+    const ALT: ShellModes = ShellModes {
+        bracketed_paste: false,
+        application_cursor: false,
+        alternate_screen: true,
+    };
+
+    #[test]
+    fn ctrl_bracket_detaches_at_once() {
+        let k = attach_keys(b"ab\x1dcd", false, PLAIN, DetachKey::CtrlBracket);
+        assert_eq!(
+            k,
+            AttachKeys {
+                send: b"ab".to_vec(),
+                detach: true,
+                pending: false,
+                chord: None,
+            },
+            "the bytes before the detach key are sent, the rest dropped"
+        );
+    }
+
+    #[test]
+    fn with_ctrl_bracket_ctrl_d_is_a_byte() {
+        let k = attach_keys(b"\x04", false, PLAIN, DetachKey::CtrlBracket);
+        assert_eq!(
+            k,
+            AttachKeys {
+                send: vec![0x04],
+                detach: false,
+                pending: false,
+                chord: None,
+            },
+            "with ctrl-], ctrl-d is an ordinary byte"
+        );
+    }
+
+    #[test]
+    fn on_the_alt_screen_ctrl_c_and_ctrl_p_are_bytes() {
+        let k = attach_keys(b"x\x03y\x10z", false, ALT, DetachKey::CtrlBracket);
+        assert_eq!(
+            k,
+            AttachKeys {
+                send: b"x\x03y\x10z".to_vec(),
+                detach: false,
+                pending: false,
+                chord: None,
+            },
+            "on the alternate screen ctrl-c and ctrl-p go to the program"
+        );
+    }
+
+    #[test]
+    fn on_the_normal_screen_ctrl_c_is_still_a_chord() {
+        let k = attach_keys(b"\x03", false, PLAIN, DetachKey::CtrlBracket);
+        assert_eq!(
+            k.chord,
+            Some(Chord::Interrupt),
+            "on the normal screen ctrl-c is still taken for itself"
+        );
+    }
+
+    #[test]
+    fn the_detach_key_detaches_on_the_alt_screen_too() {
+        let k = attach_keys(b"\x1d", false, ALT, DetachKey::CtrlBracket);
+        assert!(
+            k.detach && k.send.is_empty() && !k.pending && k.chord.is_none(),
+            "the detach key detaches on the alternate screen"
+        );
     }
 
     #[test]
@@ -683,15 +777,15 @@ mod tests {
 
     #[test]
     fn attach_keys_takes_ctrl_p_and_ctrl_c_as_chords() {
-        let k = attach_keys(b"ab\x10cd", false, PLAIN);
+        let k = attach_keys(b"ab\x10cd", false, PLAIN, DetachKey::CtrlD);
         assert_eq!(
             (k.send, k.chord),
             (b"ab".to_vec(), Some(Chord::TogglePause)),
             "bytes before ctrl-p are sent; the rest of the chunk is dropped"
         );
-        let k = attach_keys(b"\x03", false, PLAIN);
+        let k = attach_keys(b"\x03", false, PLAIN, DetachKey::CtrlD);
         assert_eq!((k.send, k.chord), (vec![], Some(Chord::Interrupt)));
-        let k = attach_keys(b"\x10", true, PLAIN);
+        let k = attach_keys(b"\x10", true, PLAIN, DetachKey::CtrlD);
         assert!(
             k.detach && k.chord.is_none(),
             "after a pending ctrl-d, ctrl-p detaches like any other key"

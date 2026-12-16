@@ -14,6 +14,8 @@ pub struct ShellModes {
     pub bracketed_paste: bool,
     /// The shell asked for application cursor keys (`ESC [ ? 1 h`).
     pub application_cursor: bool,
+    /// The shell is showing a full-screen program (`ESC [ ? 1049 h`).
+    pub alternate_screen: bool,
 }
 
 impl ShellModes {
@@ -21,6 +23,7 @@ impl ShellModes {
         Self {
             bracketed_paste: screen.bracketed_paste(),
             application_cursor: screen.application_cursor(),
+            alternate_screen: screen.alternate_screen(),
         }
     }
 }

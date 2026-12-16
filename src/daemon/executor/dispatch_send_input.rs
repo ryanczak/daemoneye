@@ -47,6 +47,7 @@ async fn read_modes_and_screen(shell: &str) -> (crate::shell::ShellModes, Option
     {
         Ok(crate::shell::ShellResponse::ScreenText {
             text: screen,
+            alt_screen,
             bracketed_paste,
             application_cursor,
             ..
@@ -54,6 +55,7 @@ async fn read_modes_and_screen(shell: &str) -> (crate::shell::ShellModes, Option
             crate::shell::ShellModes {
                 bracketed_paste,
                 application_cursor,
+                alternate_screen: alt_screen,
             },
             Some(screen),
         ),
@@ -620,6 +622,7 @@ mod tests {
             crate::shell::ShellModes {
                 bracketed_paste: true,
                 application_cursor: false,
+                alternate_screen: false,
             },
         )
         .expect("the shell asked for bracketed paste");
