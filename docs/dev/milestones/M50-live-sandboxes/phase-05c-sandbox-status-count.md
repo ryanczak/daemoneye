@@ -1,7 +1,7 @@
 # Phase 05c — sandbox-status-count: the sandbox count on the chat status bar
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-16
 **Depends on:** phase 05b (user-owned sandbox shells), phase 05a (`ShellRecord.profile`)
 **Estimated diff:** about +200 lines: one counter end to end (daemon count, wire field, presence push, model, glyph slot in three dialects, word, rank), about eight tests
@@ -175,3 +175,140 @@ file other than `src/ipc.rs` crossed its cap.
 Gate set: `cargo fmt --all -- --check` clean, `cargo build` zero warnings,
 `cargo clippy --all-targets --all-features -- -D warnings` clean,
 `cargo test` every `test result:` line `ok.` (criterion 4's `0`).
+
+### Update — 2026-12-16 17:48 (complete, server-authored)
+
+**Summary:** Phase 05c is implemented end to end: `counters_for_session` (`src/daemon/counters.rs`) now walks the registry once and counts live, non-exited shells whose `sandbox` names a `de-shell-…` sandbox shell and whose owner is the session (`Owner::Chat`) or `Owner::User` — ghosts', other sessions' and exited shells count for nobody, and `shells`/`background` keep their meaning. `Response::SessionCounters` gained `#[serde(default)] sandboxes` (no `PROTOCOL_VERSION` bump; old frames deserialize to 0), `record_session_counters`/the 1 s tick/`chat_presence.rs` carry it, `CountersTracker` pushes on a sandboxes-only change, the client forwards it into `PresencePush::Counters`, and `StatusModel::set_session_counters` takes the fourth value. The bar gained a fifth `counter_parts` in `counters_slot` (wide `📦 2 sandboxes` / singular `📦 1 sandbox` / compact `📦2`), a `sandboxes` glyph in all three dialects (`📦`/`▣`/`sb`, added to `glyph_sample`), the `SANDBOX`/`SANDBOXES` words, and `RANK_SANDBOXES = 10`, dropping right after `RANK_SHELLS = 11` with the ranks above renumbered. All eight named tests exist and pass; all three mutation checks were run once, each failed the expected named test, and were restored. Gates: `cargo fmt --all -- --check` clean, zero build warnings, clippy `-D warnings` clean, full `cargo test` green (`grep 'test result' | grep -vc 'ok\.'` → `0`); `sbx ls --json` printed `[]` before and after the run.
+
+**Notes for review**
+
+- Deviations from the facts, all named in the Update Log: `is_shell_sandbox` is reached via `crate::shell::sbx` (the re-export), not the private `sbx_names` module; and `RANK_SANDBOXES` sits *below* `RANK_SHELLS` (10 vs 11) — mutation check 2 confirmed that a value above the `RANK_TOOLS` neighbour makes the wide-form drop pass eat sandboxes together with the words, which is how "drops right after shells" holds at the widths the test pins.
+- Allowlist changes, both with reason lines: `src/ipc.rs` 821 → 826 (five lines: the serde-default field, its doc lines, the wire-test arm) and a new test-cap entry `src/cli/status_bar_tests.rs 2035` (the three bar tests).
+- No pinned bar literal was reworded; with `sandboxes: 0` the existing snapshots are byte-identical, and `a_zero_sandbox_count_is_absent` pins that equality against a model built exactly as the pre-field tests build it.
+- Working tree is clean and committed (`feat: count the user's live sandbox shells on the chat status bar (M50 05c)`); phase doc status remains `in-progress` for the server's completion tail.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+TEST
+.. ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.47s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-9a8ec87f6f1f8559)
+kill: (228467): No such process
+kill: (-229173): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-5a6da90ab1e9eb31)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-d8baf12065177406)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ec2d314637a4a563)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-ad4628facc5476c7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-0e6baf80ccd0dbb0)
+     Running tests/integration.rs (target/debug/deps/integration-db1f6e4aac01a0a2)
+     Running tests/isolation.rs (target/debug/deps/isolation-e06ea5daa164d46a)
+     Running tests/layering.rs (target/debug/deps/layering-dd18a88da4d6e563)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-f0aeef2cfcb5675f)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-88f46071eb83187d)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-895a4dd179b8837f)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-b6f05e3d9fa01db1)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-a11c0763e605e87f)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-240594a888a7be78)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M50-live-sandboxes/README.md` — +1 -1
+- `docs/dev/milestones/M50-live-sandboxes/phase-05c-sandbox-status-count.md` — +68 -1
+- `src/cli/commands/chat_loop.rs` — +2 -1
+- `src/cli/commands/chat_presence.rs` — +33 -2
+- `src/cli/status_bar.rs` — +13 -3
+- `src/cli/status_bar_fit.rs` — +20 -11
+- `src/cli/status_bar_snapshot_tests.rs` — +1 -0
+- `src/cli/status_bar_tests.rs` — +112 -3
+- `src/cli/status_words.rs` — +2 -0
+- `src/config/glyphs.rs` — +6 -0
+- `src/daemon/counters.rs` — +138 -27
+- `src/ipc.rs` — +31 -2
+- `tests/hygiene_allowlist.txt` — +7 -2
+- `tests/integration.rs` — +3 -2
+
+**Commit:** b0d1a87800b8f8d391869ec8cbaa2ab96d8217df
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
