@@ -90,4 +90,4 @@ file src/shell/registry.rs 835
 file src/daemon/server/shells.rs 801
 # M50 08: the update_schedule panel heading (schedule_write_heading plus its
 # tests) pushes stream_prompts.rs past its cap.
-file src/cli/commands/stream_prompts.rs 866
+file src/cli/commands/stream_prompts.rs 811

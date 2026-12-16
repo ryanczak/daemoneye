@@ -15,6 +15,10 @@ pub fn parse_ansi_to_spans(input: &str) -> Vec<Span<'static>> {
             current_text.push(ch);
             continue;
         }
+        if !current_text.is_empty() {
+            spans.push(Span::styled(current_text.clone(), current_style));
+            current_text.clear();
+        }
         if ch == '\u{9b}' {
             parse_csi(
                 &mut chars,
@@ -23,10 +27,6 @@ pub fn parse_ansi_to_spans(input: &str) -> Vec<Span<'static>> {
                 &mut current_text,
             );
             continue;
-        }
-        if !current_text.is_empty() {
-            spans.push(Span::styled(current_text.clone(), current_style));
-            current_text.clear();
         }
         match chars.peek() {
             // OSC: ESC ] ... BEL or ST (ESC \). Dropped whole.
@@ -104,7 +104,7 @@ fn parse_csi(
 
 /// Apply an SGR escape sequence to a `Style`. `seq` is the parameter bytes
 /// between `ESC [` and the final `m` (possibly empty, meaning `0`).
-pub(crate) fn apply_sgr(mut style: Style, seq: &str) -> Style {
+fn apply_sgr(mut style: Style, seq: &str) -> Style {
     let params_str = if seq.is_empty() { "0" } else { seq };
     let parts: Vec<&str> = params_str.split(';').collect();
     let mut i = 0;
@@ -234,6 +234,16 @@ mod tests {
             vec![Span::styled("red", Style::default().fg(Color::Red))]
         );
         assert_eq!(parse_ansi_to_spans("\u{9b}5m"), vec![]);
+    }
+
+    #[test]
+    fn an_8bit_sgr_after_text_keeps_the_text_unstyled() {
+        let expected = vec![
+            Span::raw("plain"),
+            Span::styled("red", Style::default().fg(Color::Red)),
+        ];
+        assert_eq!(parse_ansi_to_spans("plain\u{9b}31mred"), expected);
+        assert_eq!(parse_ansi_to_spans("plain\x1b[31mred"), expected);
     }
 
     #[test]
