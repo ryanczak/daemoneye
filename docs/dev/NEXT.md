@@ -21,12 +21,16 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 06b attach-scrollback
-([`phase-06b-attach-scrollback.md`](milestones/M50-live-sandboxes/phase-06b-attach-scrollback.md)),
-todo: scrollback while attached, `Ctrl-p` resuming a paused full-screen
-program, and the live check that a resize reaches the VM.
+**Active phase:** M50 phase 07 input-cursor
+([`phase-07-input-cursor.md`](milestones/M50-live-sandboxes/phase-07-input-cursor.md)),
+todo: a visible `_` cursor in every chat input, aligned with the text.
 
-M50 history: Phase 06a attach-keys
+M50 history: Phase 06b attach-scrollback
+([`phase-06b-attach-scrollback.md`](milestones/M50-live-sandboxes/phase-06b-attach-scrollback.md)),
+done 2026-12-16 (escalated: the executor built it, then looped on an
+unsatisfiable multi-file sed criterion; taken over, 33a044eb; the live resize
+check passes).
+Phase 06a attach-keys
 ([`phase-06a-attach-keys.md`](milestones/M50-live-sandboxes/phase-06a-attach-keys.md)),
 done 2026-12-16 (escalated: the first dispatch stalled after 111 read-only
 turns; the refined re-dispatch built it; the architect fixed the bounce for
