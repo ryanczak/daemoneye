@@ -182,7 +182,6 @@ impl<B: Backend> RatatuiRenderer<B> {
         input: &InputLine,
         status: &StatusModel,
     ) -> Result<(), B::Error> {
-        let _input_text = input.as_str();
         let palette = self.palette;
         let prompt_owned = prompt.to_string();
 

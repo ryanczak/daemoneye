@@ -516,7 +516,6 @@ fn render_live_region(
     // ── Input box ──────────────────────────────────────────────
     let content_area = chunks[0];
     let content_height = content_area.height.saturating_sub(2) as usize; // minus borders
-    let _content_width = content_area.width.saturating_sub(2) as usize;
 
     // Compute scroll offset so the cursor row stays visible
     let scroll_offset = if let Some((_, cursor_row)) = cursor_pos {
@@ -701,7 +700,6 @@ fn render_spinner_region(
     // ── Bordered input box holding the kept text ───────────────
     let chunks = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(body);
     let content_area = chunks[0];
-    let _content_width = content_area.width.saturating_sub(2) as usize;
     let input_para = Paragraph::new(typeahead_text.to_string()).block(input_box_block(palette));
     frame.render_widget(input_para, content_area);
     draw_input_box_corners(frame, content_area, history_border_style(palette));
@@ -713,7 +711,7 @@ fn render_spinner_region(
     let x = content_area
         .x
         .saturating_add(1 + cursor_cells as u16)
-        .min(content_area.x + content_area.width.saturating_sub(2));
+        .min(content_area.x + content_area.width.saturating_sub(1));
     let y = content_area.y + 1 + (lines.len().saturating_sub(1) as u16);
     paint_cursor(frame, x, y, palette);
     frame.set_cursor_position((x, y));

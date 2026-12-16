@@ -520,46 +520,17 @@ fn cursor_matches_glyph_on_word_wrapped_input() {
 }
 
 /// The cursor clamp must never place the cursor on the border column.
-/// With a 58-char unbroken word and cursor at end, the clamped x must be
-/// <= 1 + 56 (max content column), strictly less than 59 (border).
+/// With a 58-char unbroken word and the cursor at the end, the cursor parks
+/// in the padding column (x = 1 + 58 = 59), after the last character: the
+/// box's side columns are blank paste-safe columns, not drawn borders.
 #[test]
 fn cursor_clamp_never_reaches_border() {
     let mut renderer = make_test_renderer();
-
-    // One unbroken 58-char word. The box's side columns are blank
-    // paste-safe columns, not drawn borders, so the padding column
-    // (x = 1 + 58 = 59) is inside the box: the clamp parks the cursor
-    // there, after the last character.
     let mut input = InputLine::new();
     input.insert_str(&"x".repeat(58));
-
     renderer.draw(&input, &default_status()).unwrap();
-
-    // Read cursor before borrowing buffer immutably
-    let cursor = renderer
-        .terminal
-        .backend_mut()
-        .get_cursor_position()
-        .unwrap();
-
-    let buf = renderer.terminal.backend().buffer();
-
-    // The clamp is `min(width - 2)` = min(58): the padding column right of
-    // the text, so the cursor sits after the last character on a full row.
-    assert!(
-        cursor.x <= 1 + 58,
-        "cursor x={} must not exceed the padding column (1+58=59)",
-        cursor.x
-    );
-
-    // The cell the cursor parks on holds the drawn cursor glyph, not a
-    // border character.
-    let cursor_cell = buf[(cursor.x, cursor.y)].clone();
-    assert_eq!(
-        cursor_cell.symbol(),
-        "_",
-        "the clamped cursor cell should hold the drawn cursor glyph, not a border"
-    );
+    // The drawn `_` and the hardware cursor are both at (59, 2).
+    expect_underscore_cell(&mut renderer, 59, 2);
 }
 
 /// `input_content_width()` returns the same value that `draw` uses for
@@ -1224,8 +1195,16 @@ fn a_full_row_puts_the_cursor_after_the_last_character() {
     let buf = renderer.terminal.backend().buffer();
     let last_char_cell = buf[(58, 2)].clone();
     assert_eq!(
-        (last_char_cell.symbol().to_string(), last_char_cell.modifier),
-        ("x".to_string(), ratatui::style::Modifier::empty()),
+        (
+            last_char_cell.symbol().to_string(),
+            last_char_cell.fg,
+            last_char_cell.modifier
+        ),
+        (
+            "x".to_string(),
+            ratatui::style::Color::Reset,
+            ratatui::style::Modifier::empty()
+        ),
         "the last character keeps its cell, unreversed"
     );
     expect_underscore_cell(&mut renderer, 59, 2);
@@ -1288,4 +1267,28 @@ fn type_ahead_shows_the_cursor() {
     let buf = renderer.terminal.backend().buffer();
     assert_eq!(row_text(buf, 2).trim_end(), " ls_");
     expect_underscore_cell(&mut renderer, 3, 2);
+}
+
+#[test]
+fn a_full_type_ahead_row_puts_the_cursor_after_the_last_character() {
+    let mut renderer = make_test_renderer();
+    let typed = "x".repeat(58);
+    renderer
+        .draw_spinner("⠋", "Thinking", 3, &typed, &default_status())
+        .unwrap();
+    let last_char_cell = renderer.terminal.backend().buffer()[(58, 2)].clone();
+    assert_eq!(
+        (
+            last_char_cell.symbol().to_string(),
+            last_char_cell.fg,
+            last_char_cell.modifier
+        ),
+        (
+            "x".to_string(),
+            ratatui::style::Color::Reset,
+            ratatui::style::Modifier::empty()
+        ),
+        "the last type-ahead character keeps its cell, unreversed"
+    );
+    expect_underscore_cell(&mut renderer, 59, 2);
 }
