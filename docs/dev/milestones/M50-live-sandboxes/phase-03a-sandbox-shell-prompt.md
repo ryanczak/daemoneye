@@ -1,7 +1,7 @@
 # Phase 03a — sandbox-shell-prompt: the approval panel for opening a sandbox shell
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** in-progress (bounced on [bug-03a-1](bugs/bug-03a-1.md), [bug-03a-2](bugs/bug-03a-2.md))
 **Drafted:** 2026-12-16
 **Depends on:** phase 02b
 **Estimated diff:** about +350 lines: one pure line builder, two IPC variants, one client panel module, one session grant, one daemon-side ask helper, eight tests
@@ -11,6 +11,7 @@
 
 - 2026-12-16 — drafted (todo).
 - 2026-12-16 — work begun: status in-progress (executor).
+- 2026-12-16 — review → in-progress: bounced on [bug-03a-1](bugs/bug-03a-1.md) (major: the panel shows the `profile:` line twice, and no test pins the panel's lines) and [bug-03a-2](bugs/bug-03a-2.md) (minor: `draft_grants` keeps its own copy of the network wording instead of calling `network_lines`).
 
 ## Update Log
 
@@ -194,6 +195,16 @@ Read the facts first. Widen your reading only if a fact proves wrong, and log wh
 4. `git diff 0481bcfc -- src/ipc.rs | grep -c "PROTOCOL_VERSION"` prints `0` (preservation).
 5. `cargo test --lib draft_grants 2>&1 | grep "test result"` shows 0 failed (preservation: the fit wording is unchanged).
 6. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
+7. **Bounce 1 ([bug-03a-1](bugs/bug-03a-1.md)): the panel shows each line once, pinned by a test.**
+   - `grep -c '"    profile: {profile}' src/cli/commands/stream_prompts_sandbox.rs` prints `0`. Today it prints `1`.
+   - `grep -rqE "fn the_sandbox_panel_shows_each_line_once\b" src/ || echo missing` prints nothing. Today it prints `missing`.
+   - That test `assert_eq!`s `sandbox_prompt_lines("p", &sandbox_shell_lines("p", &SandboxProfile::default(), None))` to the exact five-element vector: the header, then `"    profile: p\n"`, `"    workload: shell\n"`, `"    network: none (no host is reachable)\n"`, `"    the sandbox is removed when the shell closes\n"`. Import `SandboxProfile` and `sandbox_shell_lines` inside the test module (fact 7).
+   - `cargo test --lib the_sandbox_panel_shows_each_line_once 2>&1 | grep 'test result: ok. 1 passed'` prints one line.
+   - Mutation, run once after the fix: put the `profile:` push back in `sandbox_prompt_lines`. The new test FAILS. Paste its `test result:` line, and restore with `git checkout -- src/cli/commands/stream_prompts_sandbox.rs`.
+8. **Bounce 1 ([bug-03a-2](bugs/bug-03a-2.md)): `draft_grants` uses the shared network wording.**
+   - `grep -c "network_lines(&profile.network" src/config/fit_grants.rs` prints `1`. Today it prints `0`.
+   - `grep -c '"network: through the sbx proxy"' src/config/fit_grants.rs` prints `2`. Today it prints `3`.
+   - Re-run criteria 1–6 once and paste their output. Criterion 5 must still show `3 passed; 0 failed`.
 
 ## Out of scope
 
@@ -339,3 +350,23 @@ kill: (-3386700): No such process
 ### Architect spec correction — 2026-12-16 (2dc062b7)
 
 Edit 1 specified secret lines as `secret: <name>`. `mask_sensitive` redacts that form as a `secret: value` assignment, so the panel would have shown `<REDACTED>`. M49's `fit_grants` met the same problem (`a_secret_grant_line_survives_masking`). The architect changed the lines to `secret <service> (an sbx service secret)` and `secret <env> (a custom sbx secret)`, and added `a_sandbox_secret_line_survives_masking`; the old wording makes that test fail (`test result: FAILED. 0 passed; 1 failed`). This was the spec's error, not the executor's.
+
+### Review — 2026-12-16 (bounce 1)
+
+- **Gates (reviewer re-run, once each):** `cargo fmt --all -- --check` clean. `cargo build` 0 warnings. `cargo clippy --all-targets --all-features -- -D warnings` clean. `cargo test` gave 16 `test result: ok.` lines and 0 non-ok lines (4533 lib passed, 10 ignored).
+- **Criteria 1–6:** all met. `sbx ls --json` printed `[]` before and after the reviewer's test run. `find ~/.daemoneye -newer <marker>`, excluding `var/log`, `var/run` and `var/index`, listed nothing.
+- **Allowlist:** only `file src/ipc.rs 808` was added, and nothing else grew. 808 is the measured count: with the line set to 807, the hygiene gate fails with `grew past its allowlisted 807`.
+- **Mutation evidence:** accepted from the Update Log. All three mutations show the named test `FAILED` with its `test result:` line.
+- **Behaviour checks that passed:**
+  - `draft_grants`' wording matches `0a931b82`.
+  - The handler calls the tested `decide_sandbox_shell`, short-circuits on a session grant before reading, and sends one `SandboxShellResponse`.
+  - `sandbox_profiles` is not in `summary()`.
+  - `ask.rs` denies the prompt. `program_status_emit` has both arms, and the `kind()` name is present.
+  - `ask_sandbox_shell`: EOF is `Err`; a wrong id, another kind, an unparseable line or a timeout is `Declined`; the lines are masked before the send.
+  - `PROTOCOL_VERSION` is untouched.
+  - The diff adds no `unwrap`, `expect` or `panic!` outside test modules.
+- **Bounced on:** [bug-03a-1](bugs/bug-03a-1.md) (major) and [bug-03a-2](bugs/bug-03a-2.md) (minor). Criteria 7 and 8 are new and fail on `f4412b4b`.
+- **Nits (no bounce):**
+  - The allowlist reason says the wire tests push `ipc.rs` past its cap, but test items are not counted. The two variants are what pushed it over.
+  - `sandbox_prompt_lines`' header is `format!` with no arguments. `.to_string()` would do.
+  - The response round-trip tests use `matches!`, because `Request` has no `PartialEq`. That is acceptable.
