@@ -2013,14 +2013,15 @@ async fn attach_sends_session_counters_after_ok() {
         background,
         ghosts,
         shells,
+        sandboxes,
     } = second
     else {
         panic!("`Ok` is followed by the SessionCounters frame, got {second:?}");
     };
     // An empty registry with no ghosts in flight: everything zero.
     assert_eq!(
-        (background, ghosts, shells),
-        (0, 0, 0),
+        (background, ghosts, shells, sandboxes),
+        (0, 0, 0, 0),
         "an empty registry and no ghost runs give zero counters"
     );
 

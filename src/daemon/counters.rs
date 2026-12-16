@@ -12,12 +12,14 @@ use crate::util::UnpoisonExt;
 
 /// The counters one chat session's bar shows. `background` is the session's
 /// running `wait: false` commands, `ghosts` the daemon-wide active ghost
-/// runs, `shells` the session's open PTY shells.
+/// runs, `shells` the session's open PTY shells, `sandboxes` the live
+/// sandbox shells the session or the user owns (05c).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SessionCounters {
     pub background: u32,
     pub ghosts: u32,
     pub shells: u32,
+    pub sandboxes: u32,
 }
 
 /// Compute a session's counters over one shell-registry snapshot.
@@ -25,35 +27,49 @@ pub struct SessionCounters {
 /// `shells` counts shells owned by `Owner::Chat(session_id)` that have not
 /// exited; `background` counts, of those, the `dedicated` shells with a
 /// command in flight — the session's running `wait: false` commands.
-/// `ghosts` is `stats::get_ghosts_active()`, daemon-wide, because ghost runs
-/// belong to no chat session. Another session's shells, ghost-owned shells
-/// and scheduler shells count toward nobody's `shells` or `background`.
+/// `sandboxes` counts, of the not-exited shells whose `sandbox` names a
+/// sandbox shell (`de-shell-…`), the ones owned by this session or by the
+/// user (05c) — a ghost's, another session's, or an exited sandbox shell
+/// does not count. `ghosts` is `stats::get_ghosts_active()`, daemon-wide,
+/// because ghost runs belong to no chat session. Another session's shells,
+/// ghost-owned shells and scheduler shells count toward nobody's `shells`,
+/// `background` or `sandboxes`.
 pub fn counters_for_session(
     reg: &ShellRegistry,
     session_id: &str,
     ghosts_active: u32,
 ) -> SessionCounters {
-    let (shells, background) = with_shells(reg, |store| {
+    let (shells, background, sandboxes) = with_shells(reg, |store| {
         let mut shells = 0u32;
         let mut background = 0u32;
+        let mut sandboxes = 0u32;
         for record in store.values() {
-            if record.owner != Owner::Chat(session_id.to_string()) {
-                continue;
-            }
             if record.exited_unix.is_some() {
                 continue;
             }
-            shells += 1;
-            if record.dedicated && record.in_flight.is_some() {
-                background += 1;
+            let own = record.owner == Owner::Chat(session_id.to_string());
+            if own {
+                shells += 1;
+                if record.dedicated && record.in_flight.is_some() {
+                    background += 1;
+                }
+            }
+            if record
+                .sandbox
+                .as_deref()
+                .is_some_and(crate::shell::sbx::is_shell_sandbox)
+                && (own || record.owner == Owner::User)
+            {
+                sandboxes += 1;
             }
         }
-        (shells, background)
+        (shells, background, sandboxes)
     });
     SessionCounters {
         background,
         ghosts: ghosts_active,
         shells,
+        sandboxes,
     }
 }
 
@@ -137,6 +153,7 @@ pub fn record_session_counters(
         background: value.background,
         ghosts: value.ghosts,
         shells: value.shells,
+        sandboxes: value.sandboxes,
     });
 }
 
@@ -192,6 +209,7 @@ pub fn counters_tick(
                 background: value.background,
                 ghosts: value.ghosts,
                 shells: value.shells,
+                sandboxes: value.sandboxes,
             };
             push(&sid, &frame);
         }
@@ -229,6 +247,69 @@ mod tests {
             }
         });
         reg
+    }
+
+    fn sandbox_record(
+        index: u32,
+        owner: Owner,
+        sandbox: Option<String>,
+        exited: bool,
+    ) -> ShellRecord {
+        ShellRecord {
+            sandbox,
+            ..record(index, owner, false, exited)
+        }
+    }
+
+    fn shell_sandbox(id: &str) -> String {
+        crate::shell::sbx::sandbox_name(crate::shell::sbx::SandboxKind::Shell, id)
+    }
+
+    #[test]
+    fn counters_count_the_users_sandbox_shells() {
+        let reg = registry_with(vec![
+            // The session's own sandbox shell.
+            sandbox_record(
+                1,
+                Owner::Chat("sess".to_string()),
+                Some(shell_sandbox("sess-a")),
+                false,
+            ),
+            // A user-owned sandbox shell (`/sandbox`).
+            sandbox_record(2, Owner::User, Some(shell_sandbox("user-a")), false),
+            // A ghost's sandbox shell: it has one, but counts for nobody.
+            sandbox_record(
+                3,
+                Owner::Ghost("g1".to_string()),
+                Some(shell_sandbox("ghost-a")),
+                false,
+            ),
+            // Another session's sandbox shell: not this count.
+            sandbox_record(
+                4,
+                Owner::Chat("other".to_string()),
+                Some(shell_sandbox("other-a")),
+                false,
+            ),
+            // The session's sandbox shell that exited: gone.
+            sandbox_record(
+                5,
+                Owner::Chat("sess".to_string()),
+                Some(shell_sandbox("sess-b")),
+                true,
+            ),
+            // The session's host shell: a shell, not a sandbox.
+            record(6, Owner::Chat("sess".to_string()), false, false),
+        ]);
+        let c = counters_for_session(&reg, "sess", 0);
+        assert_eq!(
+            c.sandboxes, 2,
+            "the session's and the user's live sandbox shells count"
+        );
+        assert_eq!(
+            c.shells, 2,
+            "the session's host shell and its live sandbox shell both count as shells"
+        );
     }
 
     #[test]
@@ -282,6 +363,7 @@ mod tests {
             background: 0,
             ghosts: 1,
             shells: 2,
+            sandboxes: 0,
         };
         assert!(tracker.wants_push("s", first), "the first value pushes");
         tracker.record_push("s", first);
@@ -293,6 +375,7 @@ mod tests {
             background: 1,
             ghosts: 1,
             shells: 2,
+            sandboxes: 0,
         };
         assert!(tracker.wants_push("s", changed), "a new value pushes");
         tracker.record_push("s", changed);
@@ -300,6 +383,28 @@ mod tests {
         assert!(
             tracker.wants_push("s", changed),
             "after forget, the value pushes again"
+        );
+    }
+
+    #[test]
+    fn a_sandboxes_change_alone_pushes() {
+        let mut tracker = CountersTracker::default();
+        let before = SessionCounters {
+            background: 2,
+            ghosts: 1,
+            shells: 3,
+            sandboxes: 1,
+        };
+        tracker.record_push("s", before);
+        let after = SessionCounters {
+            background: 2,
+            ghosts: 1,
+            shells: 3,
+            sandboxes: 2,
+        };
+        assert!(
+            tracker.wants_push("s", after),
+            "only sandboxes changed, and the push still happens"
         );
     }
 
@@ -316,6 +421,7 @@ mod tests {
             background: 1,
             ghosts: 0,
             shells: 2,
+            sandboxes: 0,
         };
         let pushed = presence_push_to_session(&presence, "sess-a", &frame);
         assert_eq!(pushed, 2, "both of session A's connections got the frame");
@@ -347,6 +453,7 @@ mod tests {
             background: 1,
             ghosts: 2,
             shells: 3,
+            sandboxes: 0,
         };
         {
             let mut tracker = a.counters.lock().unwrap_or_log();
@@ -370,21 +477,25 @@ mod tests {
         let sid = "m37-tick-forget";
         let state = crate::daemon::state::DaemonState::new_for_test(Config::default());
         let reg = registry_with(vec![record(40, Owner::Chat(sid.to_string()), false, false)]);
-        let pushed: Mutex<Vec<(String, u32, u32, u32)>> = Mutex::new(Vec::new());
-        let record_push =
-            |pushed: &Mutex<Vec<(String, u32, u32, u32)>>, sid: &str, frame: &Response| {
-                if let Response::SessionCounters {
-                    background,
-                    ghosts,
-                    shells,
-                } = frame
-                {
-                    pushed
-                        .lock()
-                        .unwrap()
-                        .push((sid.to_string(), *background, *ghosts, *shells));
-                }
-            };
+        type PushLog = Mutex<Vec<(String, u32, u32, u32, u32)>>;
+        let pushed: PushLog = Mutex::new(Vec::new());
+        let record_push = |pushed: &PushLog, sid: &str, frame: &Response| {
+            if let Response::SessionCounters {
+                background,
+                ghosts,
+                shells,
+                sandboxes,
+            } = frame
+            {
+                pushed.lock().unwrap().push((
+                    sid.to_string(),
+                    *background,
+                    *ghosts,
+                    *shells,
+                    *sandboxes,
+                ));
+            }
+        };
 
         // The attach records one value unconditionally (the same call the
         // attach handler makes).

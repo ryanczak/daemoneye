@@ -114,6 +114,8 @@ pub struct StatusModel {
     pub tools_total: u32,
     /// Open PTY shells this session. Zero until phase 02b.
     pub shells: u32,
+    /// Live sandbox shells this session or the user owns. Zero until 05c.
+    pub sandboxes: u32,
     /// The saved session's name; `None` when unnamed.
     pub session_name: Option<String>,
     /// Whether the saved session has changes since its last save.
@@ -147,6 +149,7 @@ impl Default for StatusModel {
             ghosts: 0,
             tools_total: 0,
             shells: 0,
+            sandboxes: 0,
             session_name: None,
             session_dirty: false,
             glyphs: &EMOJI,
@@ -177,12 +180,19 @@ impl StatusModel {
     }
 
     /// Apply a `SessionCounters` push (M37 02b) to the bar's counters: the
-    /// background, ghost and shell slots. The draw hides zero counters; a
-    /// nonzero frame shows them again.
-    pub fn set_session_counters(&mut self, background: u32, ghosts: u32, shells: u32) {
+    /// background, ghost and shell slots, plus the sandbox-shell slot (05c).
+    /// The draw hides zero counters; a nonzero frame shows them again.
+    pub fn set_session_counters(
+        &mut self,
+        background: u32,
+        ghosts: u32,
+        shells: u32,
+        sandboxes: u32,
+    ) {
         self.background = background;
         self.ghosts = ghosts;
         self.shells = shells;
+        self.sandboxes = sandboxes;
     }
 
     /// Whether a resolve flash is still live at `now`.

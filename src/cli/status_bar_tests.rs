@@ -49,6 +49,7 @@ fn full_model() -> StatusModel {
         ghosts: 1,
         tools_total: 7,
         shells: 3,
+        sandboxes: 0,
         session_name: Some("incident-42".to_string()),
         session_dirty: false,
         glyphs: &EMOJI,
@@ -977,7 +978,7 @@ fn status_model_applies_session_counters() {
     let mut m = full_model();
 
     // A nonzero frame shows all three counters.
-    m.set_session_counters(2, 1, 3);
+    m.set_session_counters(2, 1, 3, 0);
     let text = compact_line(&m, now);
     for slot in ["⏳2", "👻1", "🐚3"] {
         assert!(
@@ -987,7 +988,7 @@ fn status_model_applies_session_counters() {
     }
 
     // A zero frame hides them entirely.
-    m.set_session_counters(0, 0, 0);
+    m.set_session_counters(0, 0, 0, 0);
     let text = compact_line(&m, now);
     for slot in ["⏳", "👻", "🐚"] {
         assert!(
@@ -997,7 +998,7 @@ fn status_model_applies_session_counters() {
     }
 
     // A later nonzero frame shows them again.
-    m.set_session_counters(1, 0, 2);
+    m.set_session_counters(1, 0, 2, 0);
     let text = compact_line(&m, now);
     assert!(text.contains("⏳1"), "background shows again: {text:?}");
     assert!(
@@ -1923,4 +1924,112 @@ fn the_ascii_dialect_starts_the_model_slot_with_the_word() {
         !after.trim_start().starts_with(' '),
         "no doubled space after the model slot: {text:?}"
     );
+}
+
+// ── Sandboxes counter (M50 05c) ──────────────────────────────────────────────
+
+#[test]
+fn the_bar_shows_sandboxes_wide_and_compact() {
+    let now = Instant::now();
+    let mut m = full_model();
+    m.turn_started_at = None;
+    m.state = ChatState::Idle;
+    m.alerts.clear();
+    m.sandboxes = 2;
+
+    // Wide: glyph, count, word.
+    let text = line_at(&m, now, 400);
+    assert!(text.contains("📦 2 sandboxes"), "wide sandboxes: {text:?}");
+
+    // Compact: glyph, count, no word.
+    m.glyphs = &SYMBOLS;
+    let text = line_at(&m, now, 400);
+    assert!(
+        text.contains("▣ 2 sandboxes"),
+        "symbols wide sandboxes: {text:?}"
+    );
+    m.glyphs = &EMOJI;
+
+    // Singular.
+    m.sandboxes = 1;
+    let text = line_at(&m, now, 400);
+    assert!(text.contains("📦 1 sandbox"), "singular: {text:?}");
+
+    // Compact form at a narrow width.
+    m.sandboxes = 2;
+    let width = compact_top(&m, now);
+    assert!(width < 400, "a compact band exists");
+    let text = compact_line(&m, now);
+    assert!(text.contains("📦2"), "compact sandboxes: {text:?}");
+    assert!(
+        !text.contains("sandbox"),
+        "no word in the compact form: {text:?}"
+    );
+}
+
+#[test]
+fn a_zero_sandbox_count_is_absent() {
+    let now = Instant::now();
+    let mut m = full_model();
+    m.turn_started_at = None;
+    m.state = ChatState::Idle;
+    m.alerts.clear();
+    m.sandboxes = 0;
+
+    let text = line_at(&m, now, 400);
+    assert!(
+        !text.contains("📦"),
+        "a zero sandbox count shows nothing: {text:?}"
+    );
+
+    // The bar is byte-for-byte the pre-field bar: the same model without
+    // sandboxes set renders identically (it was always zero).
+    let mut before = full_model();
+    before.turn_started_at = None;
+    before.state = ChatState::Idle;
+    before.alerts.clear();
+    assert_eq!(
+        text,
+        line_at(&before, now, 400),
+        "sandboxes: 0 changes nothing"
+    );
+}
+
+#[test]
+fn sandboxes_drop_right_after_shells() {
+    let now = Instant::now();
+    let mut m = full_model();
+    m.turn_started_at = None;
+    m.state = ChatState::Idle;
+    m.alerts.clear();
+    m.sandboxes = 2;
+
+    // Find the narrowest width where every counter still shows, then drop
+    // one column: `sandboxes` is the first to go.
+    let full = line_at(&m, now, 400);
+    assert!(
+        full.contains("📦 2 sandboxes"),
+        "all counters fit: {full:?}"
+    );
+    let mut width = 400u16;
+    while width > 20 && line_at(&m, now, width).contains("📦") {
+        width -= 1;
+    }
+    let text = line_at(&m, now, width);
+    assert!(!text.contains("📦"), "sandboxes dropped: {text:?}");
+    assert!(text.contains("🐚"), "shells survived: {text:?}");
+}
+
+#[test]
+fn every_dialect_has_a_sandboxes_glyph() {
+    assert_eq!(EMOJI.sandboxes, "📦");
+    assert_eq!(SYMBOLS.sandboxes, "▣");
+    assert_eq!(ASCII.sandboxes, "sb");
+    // The sample line doctor shows carries the new mark in every dialect.
+    for (name, g) in [("emoji", &EMOJI), ("symbols", &SYMBOLS), ("ascii", &ASCII)] {
+        assert!(
+            crate::cli::status_glyphs::glyph_sample(g).contains(g.sandboxes),
+            "the {name} sample names the sandboxes glyph"
+        );
+    }
 }

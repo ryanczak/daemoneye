@@ -1,7 +1,7 @@
 # Phase 05c — sandbox-status-count: the sandbox count on the chat status bar
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-16
 **Depends on:** phase 05b (user-owned sandbox shells), phase 05a (`ShellRecord.profile`)
 **Estimated diff:** about +200 lines: one counter end to end (daemon count, wire field, presence push, model, glyph slot in three dialects, word, rank), about eight tests
@@ -108,3 +108,70 @@ Read the facts, and widen only if a fact proves wrong (log why in the Update Log
 - A count of ghost or `wait: false` sandboxes. `ghosts` and `background` already cover those runs.
 
 ## Update Log
+
+### Update — 2026-12-16 16:45 (started)
+
+Work has begun on phase 05c: the `sandboxes` counter end to end — daemon count in
+`counters_for_session`, the wire field on `Response::SessionCounters`, the client
+presence push and the status-model setter, and the glyph slot, word and rank on
+the bar — with the eight named tests.
+
+### Update — 2026-12-16 17:55 (end-to-end verification)
+
+The eight named tests exist and pass against the production code paths
+(`counters_for_session`, the `SessionCounters` wire frame, the client's
+presence forward, `StatusModel::set_session_counters`, `counters_slot`,
+`glyph_sample`). The glyph literals were grepped into `src/config/glyphs.rs`
+(`sandboxes: "📦"`, `sandboxes: "▣"`, `sandboxes: "sb"` — lines 89, 135, 181)
+and `glyph_sample` carries `g.sandboxes` (line 220).
+
+Acceptance criteria, run each once from `bash -c '…'`:
+
+1. The eight test names grep clean:
+   `for t in counters_count_the_users_sandbox_shells a_counters_frame_without_sandboxes_deserialises a_sandboxes_change_alone_pushes a_counters_push_carries_sandboxes the_bar_shows_sandboxes_wide_and_compact a_zero_sandbox_count_is_absent sandboxes_drop_right_after_shells every_dialect_has_a_sandboxes_glyph; do grep -rqE "fn $t\b" src/ || echo "missing: $t"; done`
+   printed nothing (no `missing:` lines).
+2. `grep -c "RANK_SANDBOXES" src/cli/status_bar_fit.rs` printed `2`.
+3. `git diff e98843ec -- src/ipc.rs | grep -c PROTOCOL_VERSION` printed `0`
+   (exit 1 from grep -c at zero, as expected — the count is the observation).
+4. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` printed `0`.
+5. `sbx ls --json` printed `[]` before the full test run and `[]` after it.
+
+Per-test `test result:` lines (each `--lib` filter, one pass, whole values):
+
+- `counters_count_the_users_sandbox_shells` — `test result: ok. 1 passed; 0 failed`
+- `a_counters_frame_without_sandboxes_deserialises` — `test result: ok. 1 passed; 0 failed`
+- `a_sandboxes_change_alone_pushes` — `test result: ok. 1 passed; 0 failed`
+- `a_counters_push_carries_sandboxes` — `test result: ok. 1 passed; 0 failed`
+- `the_bar_shows_sandboxes_wide_and_compact` — `test result: ok. 1 passed; 0 failed`
+- `a_zero_sandbox_count_is_absent` — `test result: ok. 1 passed; 0 failed`
+- `sandboxes_drop_right_after_shells` — `test result: ok. 1 passed; 0 failed`
+- `every_dialect_has_a_sandboxes_glyph` — `test result: ok. 1 passed; 0 failed`
+
+Mutation checks, each run once, then restored:
+
+1. Count every owner's sandbox shells (`&& (own || record.owner == Owner::User)`
+   → `&& true` in `counters_for_session`):
+   `test daemon::counters::tests::counters_count_the_users_sandbox_shells ... FAILED`,
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4604 filtered out`.
+   Restored; the test passes again.
+2. `RANK_SANDBOXES` above `RANK_SHELLS` (10 → 13, past the `RANK_TOOLS`
+   neighbour at 12): the wide-form drop pass eats it with the words and
+   `sandboxes_drop_right_after_shells` fails —
+   `test cli::status_bar::tests::sandboxes_drop_right_after_shells ... FAILED`,
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4604 filtered out`.
+   Restored to 10; the test passes again.
+3. Drop the `sandboxes` arm from the client forward (bind `sandboxes: _`,
+   send `sandboxes: 0`):
+   `test cli::commands::chat_presence::tests::a_counters_push_carries_sandboxes ... FAILED`,
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4604 filtered out`.
+   Restored; the test passes again.
+
+Allowlist: `src/ipc.rs` 821 → 826 (the `#[serde(default)] sandboxes` field,
+its doc lines and the wire test's new arm — five lines) and
+`src/cli/status_bar_tests.rs` test cap 2000 → 2035 (the three sandboxes bar
+tests), each with a reason line. `PROTOCOL_VERSION` untouched; no production
+file other than `src/ipc.rs` crossed its cap.
+
+Gate set: `cargo fmt --all -- --check` clean, `cargo build` zero warnings,
+`cargo clippy --all-targets --all-features -- -D warnings` clean,
+`cargo test` every `test result:` line `ok.` (criterion 4's `0`).

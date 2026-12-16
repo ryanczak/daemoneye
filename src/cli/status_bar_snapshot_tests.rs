@@ -64,6 +64,7 @@ fn fixture() -> (StatusModel, Instant) {
         ghosts: 1,
         tools_total: 7,
         shells: 3,
+        sandboxes: 0,
         session_name: Some("incident-42".to_string()),
         session_dirty: false,
         glyphs: &EMOJI,

@@ -21,11 +21,12 @@ pub(crate) enum PresencePush {
     Text(String),
     Alerts(Vec<crate::ipc::AlertBadge>),
     /// The session's live counters (M37 02b): the bar's background, ghost and
-    /// shell slots.
+    /// shell slots, plus the sandbox-shell slot (05c).
     Counters {
         background: u32,
         ghosts: u32,
         shells: u32,
+        sandboxes: u32,
     },
     /// A background task this chat started finished (M48 10b): the wake's
     /// `query` is the automatic turn to submit at an empty prompt.
@@ -173,11 +174,13 @@ impl HeldPresence {
                             background,
                             ghosts,
                             shells,
+                            sandboxes,
                         }) => {
                             let _ = push_tx.send(PresencePush::Counters {
                                 background,
                                 ghosts,
                                 shells,
+                                sandboxes,
                             });
                         }
                         Ok(Response::Wake { query }) => {
@@ -620,13 +623,41 @@ mod tests {
             PresencePush::Counters {
                 background: 2,
                 ghosts: 1,
-                shells: 3
+                shells: 3,
+                sandboxes: 0
             },
             "a SessionCounters frame forwards as Counters"
         );
         assert!(
             parked.holds_presence(),
             "the guard is still live after the frame"
+        );
+    }
+
+    /// A `SessionCounters` frame carrying `sandboxes` forwards the value
+    /// into `PresencePush::Counters` (05c) — the field the bar's model
+    /// setter consumes.
+    #[tokio::test]
+    async fn a_counters_push_carries_sandboxes() {
+        let mut parked = park_with_daemon_held(vec![
+            "{\"SessionCounters\":{\"background\":0,\"ghosts\":0,\"shells\":1,\"sandboxes\":2}}\n"
+                .to_string(),
+        ])
+        .await;
+        let pushes = parked.pushes();
+        let push = tokio::time::timeout(std::time::Duration::from_secs(5), pushes.recv())
+            .await
+            .expect("the counters frame within 5 s")
+            .expect("a push");
+        assert_eq!(
+            push,
+            PresencePush::Counters {
+                background: 0,
+                ghosts: 0,
+                shells: 1,
+                sandboxes: 2
+            },
+            "the frame's sandboxes lands in the push"
         );
     }
 

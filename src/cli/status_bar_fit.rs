@@ -28,18 +28,20 @@ pub(super) const RANK_ALERT_AGE: u16 = 6;
 pub(super) const RANK_WORDS: u16 = 7;
 pub(super) const RANK_SESSION: u16 = 8;
 pub(super) const RANK_MODEL: u16 = 9;
-pub(super) const RANK_SHELLS: u16 = 10;
-pub(super) const RANK_TOOLS: u16 = 11;
-pub(super) const RANK_GHOSTS: u16 = 12;
-pub(super) const RANK_BACKGROUND: u16 = 13;
-pub(super) const RANK_GRANTS: u16 = 14;
-pub(super) const RANK_TURN: u16 = 15;
-pub(super) const RANK_COST: u16 = 16;
-pub(super) const RANK_CONTEXT: u16 = 17;
-pub(super) const RANK_ALERTS: u16 = 18;
-pub(super) const RANK_STATE: u16 = 19;
+pub(super) const RANK_SANDBOXES: u16 = 10;
+pub(super) const RANK_SHELLS: u16 = 11;
+pub(super) const RANK_TOOLS: u16 = 12;
+pub(super) const RANK_GHOSTS: u16 = 13;
+pub(super) const RANK_BACKGROUND: u16 = 14;
+pub(super) const RANK_GRANTS: u16 = 15;
+pub(super) const RANK_TURN: u16 = 16;
+pub(super) const RANK_COST: u16 = 17;
+pub(super) const RANK_CONTEXT: u16 = 18;
+pub(super) const RANK_ALERTS: u16 = 19;
+pub(super) const RANK_STATE: u16 = 20;
 
-/// The four counters (background, tools, ghosts, shells — the PE's order) as
+/// The five counters (background, tools, ghosts, shells, sandboxes — the
+/// PE's order, sandboxes after shells) as
 /// one slot: the
 /// parts joined by single spaces inside it, ` · ` between slots. Each keeps
 /// its own rank and drops alone; a counter at zero is still absent, and a
@@ -73,6 +75,13 @@ pub(super) fn counters_slot(model: &StatusModel, g: &GlyphSet) -> Vec<TwoFormPar
         RANK_SHELLS,
         word::SHELL,
         word::SHELLS,
+    ));
+    parts.extend(counter_parts(
+        g.sandboxes,
+        model.sandboxes,
+        RANK_SANDBOXES,
+        word::SANDBOX,
+        word::SANDBOXES,
     ));
     parts
 }

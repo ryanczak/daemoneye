@@ -690,11 +690,16 @@ pub enum Response {
     /// The session's live counters (M37 phase 02b), pushed over the presence
     /// connection whenever they change and once at attach. `background` is
     /// the session's running `wait: false` commands, `ghosts` the daemon-wide
-    /// active ghost runs, `shells` the session's open PTY shells.
+    /// active ghost runs, `shells` the session's open PTY shells, `sandboxes`
+    /// the live sandbox shells the session or the user owns (05c). Older
+    /// clients that predate `sandboxes` ignore it via `deny_unknown_fields`'
+    /// absence; older daemons omit it, and `#[serde(default)]` reads it as 0.
     SessionCounters {
         background: u32,
         ghosts: u32,
         shells: u32,
+        #[serde(default)]
+        sandboxes: u32,
     },
     /// The AI wants to perform a file operation; the client MUST show a colored
     /// diff and prompt the user for approval, then return `Request::EditFileResponse`.
@@ -866,13 +871,15 @@ mod counters_wire_tests {
         );
     }
 
-    /// `SessionCounters` round-trips with its three fields.
+    /// `SessionCounters` round-trips with its fields, and a frame without
+    /// `sandboxes` (02b's shape) reads `sandboxes: 0` (05c).
     #[test]
     fn session_counters_round_trips() {
         let frame = Response::SessionCounters {
             background: 2,
             ghosts: 1,
             shells: 3,
+            sandboxes: 0,
         };
         assert_eq!(frame.kind(), "SessionCounters");
         let wire = serde_json::to_string(&frame).expect("the frame serializes");
@@ -882,6 +889,28 @@ mod counters_wire_tests {
         );
         let back: Response = serde_json::from_str(&wire).expect("the frame round-trips");
         assert_eq!(back, frame);
+    }
+
+    #[test]
+    fn a_counters_frame_without_sandboxes_deserialises() {
+        let frame: Response = serde_json::from_str(
+            "{\"SessionCounters\":{\"background\":2,\"ghosts\":1,\"shells\":3}}",
+        )
+        .expect("the 02b frame parses");
+        let Response::SessionCounters {
+            background,
+            ghosts,
+            shells,
+            sandboxes,
+        } = frame
+        else {
+            panic!("expected SessionCounters");
+        };
+        assert_eq!(
+            (background, ghosts, shells, sandboxes),
+            (2, 1, 3, 0),
+            "a frame without sandboxes reads sandboxes: 0"
+        );
     }
 }
 

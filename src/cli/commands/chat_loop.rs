@@ -668,7 +668,8 @@ async fn read_input_line_inner_ratatui(
                         background,
                         ghosts,
                         shells,
-                    } => sb.set_session_counters(background, ghosts, shells),
+                        sandboxes,
+                    } => sb.set_session_counters(background, ghosts, shells, sandboxes),
                     super::chat_presence::PresencePush::Wake(query) => {
                         let empty = state.current_line().as_str().is_empty();
                         match wake_action(empty) {

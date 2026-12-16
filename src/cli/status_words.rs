@@ -37,6 +37,8 @@ pub(super) mod word {
     pub const TOOLS: &str = "tools";
     pub const SHELL: &str = "shell";
     pub const SHELLS: &str = "shells";
+    pub const SANDBOX: &str = "sandbox";
+    pub const SANDBOXES: &str = "sandboxes";
 
     pub const SUDO: &str = "sudo";
     pub const SCRIPTS: &str = "scripts";
