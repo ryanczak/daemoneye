@@ -59,15 +59,24 @@ pub enum Chord {
     Interrupt,
 }
 
+/// The scrollback page the user asked for while attached to the normal
+/// screen: Shift-PgUp scrolls back a page, Shift-PgDn forward one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scroll {
+    PageBack,
+    PageForward,
+}
+
 /// What one chunk of keyboard bytes comes to: the bytes to send, whether to
-/// detach, whether a trailing `Ctrl-d` now waits for a second, and a chord
-/// the user pressed.
+/// detach, whether a trailing `Ctrl-d` now waits for a second, a chord
+/// the user pressed, and a scrollback page the view takes for itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AttachKeys {
     pub send: Vec<u8>,
     pub detach: bool,
     pub pending: bool,
     pub chord: Option<Chord>,
+    pub scroll: Option<Scroll>,
 }
 
 /// Translate one chunk of the user's keyboard bytes for the shell.
@@ -88,6 +97,11 @@ pub struct AttachKeys {
 /// - `Ctrl-p` and `Ctrl-c` are chords, not bytes: the bytes before one are
 ///   sent, the chord is returned, and the rest of the chunk is dropped. On
 ///   the alternate screen (a full-screen program) they are ordinary bytes.
+/// - Shift-PgUp (`ESC [ 5 ; 2 ~`) and Shift-PgDn (`ESC [ 6 ; 2 ~`) are taken
+///   for scrollback on the normal screen: the bytes before are sent, the
+///   scroll is returned, and the rest of the chunk is dropped. On the
+///   alternate screen they are ordinary bytes (a full-screen program has no
+///   scrollback and may use them).
 pub fn attach_keys(
     chunk: &[u8],
     pending: bool,
@@ -138,6 +152,16 @@ pub fn attach_keys(
             });
             return out;
         }
+        if !modes.alternate_screen
+            && (rest.starts_with(b"\x1b[5;2~") || rest.starts_with(b"\x1b[6;2~"))
+        {
+            out.scroll = Some(if rest[2] == b'5' {
+                Scroll::PageBack
+            } else {
+                Scroll::PageForward
+            });
+            return out;
+        }
         if rest.starts_with(b"\x1b[I") || rest.starts_with(b"\x1b[O") {
             i += 3;
             continue;
@@ -181,6 +205,17 @@ pub fn reply_note(sent: Option<&str>, paused: bool, cancelled_run: Option<&str>)
 /// The grid size for a terminal: every row but the status line.
 fn body_size(rows: u16, cols: u16) -> (u16, u16) {
     (rows.saturating_sub(1).max(1), cols.max(1))
+}
+
+/// The shell modes the keys are read against: the screen's own modes, but a
+/// paused program reads keys as the normal screen — a paused program cannot
+/// read its input, and the paused line offers `ctrl-p resume`.
+fn key_modes(model: &TailModel) -> ShellModes {
+    let mut modes = ShellModes::of(model.screen());
+    if model.paused {
+        modes.alternate_screen = false;
+    }
+    modes
 }
 
 /// The attached session's event loop. On entry the shell is resized to the
@@ -265,9 +300,23 @@ where
                 let keys = attach_keys(
                     &chunk,
                     model.ctrl_d_pending,
-                    ShellModes::of(model.screen()),
+                    key_modes(model),
                     model.detach_key,
                 );
+                if let Some(scroll) = keys.scroll {
+                    let size = terminal.size()?;
+                    let page = usize::from(body_size(size.height, size.width).0);
+                    match scroll {
+                        Scroll::PageBack => model.scroll_up(page),
+                        Scroll::PageForward => model.scroll_down(page),
+                    }
+                } else {
+                    // While scrolled back, any other key returns the view to
+                    // the newest output before it is acted on.
+                    if model.offset() > 0 {
+                        model.scroll_down(usize::MAX);
+                    }
+                }
                 // A note lasts until the user types or presses a chord.
                 if !keys.send.is_empty() || keys.chord.is_some() {
                     model.note = None;
@@ -449,6 +498,7 @@ mod tests {
                 detach: true,
                 pending: false,
                 chord: None,
+                scroll: None,
             },
             "the bytes before the detach key are sent, the rest dropped"
         );
@@ -464,6 +514,7 @@ mod tests {
                 detach: false,
                 pending: false,
                 chord: None,
+                scroll: None,
             },
             "with ctrl-], ctrl-d is an ordinary byte"
         );
@@ -479,6 +530,7 @@ mod tests {
                 detach: false,
                 pending: false,
                 chord: None,
+                scroll: None,
             },
             "on the alternate screen ctrl-c and ctrl-p go to the program"
         );
@@ -494,6 +546,7 @@ mod tests {
                 detach: false,
                 pending: false,
                 chord: Some(Chord::Interrupt),
+                scroll: None,
             },
             "on the normal screen ctrl-c is still taken for itself"
         );
@@ -509,6 +562,7 @@ mod tests {
                 detach: true,
                 pending: false,
                 chord: None,
+                scroll: None,
             },
             "the detach key detaches on the alternate screen"
         );
@@ -988,6 +1042,185 @@ mod tests {
         assert!(
             bottom(&m, &mut terminal).contains("exited · any key returns to chat"),
             "an exited shell says how to leave"
+        );
+    }
+
+    // ── Attach scrollback (M50 06b)
+
+    #[test]
+    fn a_paused_alt_screen_reads_keys_as_the_normal_screen() {
+        let mut m = attached();
+        m.apply(&Response::ShellChunk {
+            bytes: b"\x1b[?1049h".to_vec(),
+        });
+        let alt = ShellModes::of(m.screen());
+        assert!(
+            alt.alternate_screen,
+            "the fed escape put the screen on the alternate screen"
+        );
+        m.paused = true;
+        assert_eq!(
+            key_modes(&m),
+            ShellModes {
+                bracketed_paste: false,
+                application_cursor: false,
+                alternate_screen: false,
+            },
+            "a paused program cannot read its input; keys read as normal screen"
+        );
+        m.paused = false;
+        assert_eq!(key_modes(&m), alt, "running keeps the screen's modes");
+    }
+
+    #[test]
+    fn shift_pgup_scrolls_back_on_the_normal_screen() {
+        let k = attach_keys(b"ab\x1b[5;2~cd", false, PLAIN, DetachKey::CtrlD);
+        assert_eq!(
+            k,
+            AttachKeys {
+                send: b"ab".to_vec(),
+                detach: false,
+                pending: false,
+                chord: None,
+                scroll: Some(Scroll::PageBack),
+            },
+            "the bytes before shift-pgup are sent, the scroll is taken, the \
+             rest of the chunk is dropped"
+        );
+    }
+
+    #[test]
+    fn shift_pgdn_scrolls_forward() {
+        let k = attach_keys(b"\x1b[6;2~", false, PLAIN, DetachKey::CtrlD);
+        assert_eq!(
+            k,
+            AttachKeys {
+                send: Vec::new(),
+                detach: false,
+                pending: false,
+                chord: None,
+                scroll: Some(Scroll::PageForward),
+            },
+            "shift-pgdn is a page forward on the normal screen"
+        );
+    }
+
+    #[test]
+    fn on_the_alt_screen_shift_pgup_is_a_byte_sequence() {
+        let k = attach_keys(b"\x1b[5;2~", false, ALT, DetachKey::CtrlD);
+        assert_eq!(
+            k,
+            AttachKeys {
+                send: b"\x1b[5;2~".to_vec(),
+                detach: false,
+                pending: false,
+                chord: None,
+                scroll: None,
+            },
+            "a full-screen program has no scrollback; the bytes go to it"
+        );
+    }
+    #[tokio::test(start_paused = true)]
+    async fn the_attach_loop_scrolls_and_any_key_returns() {
+        let mut model = attached();
+        let line = "0123456789012345678901234567890123456789012345678901234567890123456789\r\n";
+        let chunk = serde_json::to_string(&Response::ShellChunk {
+            bytes: line.repeat(70).into_bytes(),
+        })
+        .unwrap();
+        let sent = drive(
+            &mut model,
+            vec![
+                (10, b"\x1b[5;2~".to_vec()),
+                (100, b"x".to_vec()),
+                (100, vec![CTRL_D]),
+            ],
+            vec![chunk],
+            true,
+            "Paused",
+        )
+        .await;
+        assert_eq!(
+            sent[..2],
+            [
+                AttachOut::Resize {
+                    rows: 30,
+                    cols: 100
+                },
+                AttachOut::Input(b"x".to_vec()),
+            ],
+            "the scroll key is not sent to the shell; only the later x is"
+        );
+        assert_eq!(model.offset(), 0, "the x returned the view to the newest");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_attach_loop_scroll_page_moves_one_page() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use std::time::Duration;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+        let mut model = attached();
+        let line = "0123456789012345678901234567890123456789012345678901234567890123456789\r\n";
+        let chunk = serde_json::to_string(&Response::ShellChunk {
+            bytes: line.repeat(120).into_bytes(),
+        })
+        .unwrap();
+        let (mut writer, client) = tokio::io::duplex(1 << 16);
+        writer
+            .write_all(format!("{chunk}\n").as_bytes())
+            .await
+            .unwrap();
+        // The frame stream stays open, so only the key stream's close can
+        // end the loop; that close is the `None` chunk which breaks before
+        // any key handling, leaving the view still scrolled.
+        let mut frames = tokio::io::BufReader::new(client).lines();
+        let (key_tx, key_rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let _ = key_tx.send(b"\x1b[5;2~".to_vec());
+            // Dropping the sender closes the key stream.
+        });
+        let mut keys = Box::pin(futures_util::stream::unfold(key_rx, |mut rx| async move {
+            rx.recv().await.map(|chunk| (chunk, rx))
+        }));
+        let mut resizes = Box::pin(futures_util::stream::pending::<()>());
+        let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_reply_tx, mut reply_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut terminal = Terminal::new(TestBackend::new(100, 31)).unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            attach_loop(
+                &mut terminal,
+                &mut model,
+                &mut frames,
+                &mut keys,
+                &mut resizes,
+                &out_tx,
+                &mut reply_rx,
+            ),
+        )
+        .await
+        .expect("the loop ends on its own")
+        .expect("the loop ends cleanly");
+        drop(out_tx);
+        let mut sent = Vec::new();
+        while let Ok(item) = out_rx.try_recv() {
+            sent.push(item);
+        }
+        assert_eq!(
+            sent[..1],
+            [AttachOut::Resize {
+                rows: 30,
+                cols: 100
+            }],
+            "the scroll key itself is never sent to the shell"
+        );
+        assert_eq!(
+            model.offset(),
+            30,
+            "one shift-pgup scrolled one page (the body height) back"
         );
     }
 }

@@ -22,8 +22,123 @@ use daemoneye::daemon::executor::sbx_lifecycle::{
     Teardown, create_sandbox, preflight, read_egress, teardown_sandbox, validate_kit,
 };
 use daemoneye::shell::sbx::{self, staged_script_command};
-use daemoneye::shell::{SbxRunner, VmRun, which_sbx};
+use daemoneye::shell::{PtyBackend, SbxRunner, ShellBackend, VmRun, which_sbx};
 use futures_util::FutureExt;
+
+// ── Attach scrollback (M50 06b)
+
+#[tokio::test]
+#[ignore]
+async fn a_resize_reaches_the_vm() {
+    if std::env::var("DAEMONEYE_SBX_LIVE").as_deref() != Ok("1") {
+        println!("skipped: set DAEMONEYE_SBX_LIVE=1 to run the live sbx contract");
+        return;
+    }
+
+    let sbx = which_sbx().unwrap_or_else(|e| panic!("sbx must be installed: {e}"));
+    let restore = DaemonRestore::capture(&sbx);
+    let run = live_runner(&sbx);
+
+    let mut cfg = SandboxConfig::default();
+    cfg.limits.memory = "1GiB".parse().expect("a valid size");
+    cfg.limits.cpus = 1.0;
+    cfg.profile.insert(
+        "live".to_string(),
+        SandboxProfile {
+            network: daemoneye::config::SandboxNetwork::Proxy(daemoneye::config::ProxyRules {
+                deny: vec!["example.org".to_string()],
+                ..Default::default()
+            }),
+            ..SandboxProfile::default()
+        },
+    );
+    let kits_dir = live_kits_dir();
+    let id = format!("live-rs-{}", std::process::id());
+    let name = create_sandbox(
+        &run,
+        &cfg,
+        Some("live"),
+        SandboxKind::Ghost,
+        &id,
+        kits_dir.path(),
+        None,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("create_sandbox failed: {e}"));
+    let mut guard = SandboxGuard::new(&sbx, &name);
+
+    let cast_dir = tempfile::Builder::new()
+        .prefix("de-rs-cast-")
+        .tempdir()
+        .expect("cast dir");
+    let cast = cast_dir.path().join("rs.cast");
+    let backend = PtyBackend::spawn(
+        &sbx,
+        &[
+            "exec".to_string(),
+            "-it".to_string(),
+            name.clone(),
+            "bash".to_string(),
+        ],
+        24,
+        80,
+        100,
+        &cast,
+        0,
+    )
+    .unwrap_or_else(|e| panic!("spawning sbx exec -it {name} bash failed: {e}"));
+
+    async fn wait_for_screen(backend: &std::sync::Arc<PtyBackend>, want: &str) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let screen = backend.screen_contents();
+            if screen.contains(want) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "`{want}` never appeared on the screen:\n{}",
+                backend.screen_contents()
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    backend
+        .input(b"stty size\n")
+        .await
+        .expect("typing stty size");
+    wait_for_screen(&backend, "24 80").await;
+
+    // sbx forwards the window change asynchronously, so retype `stty size`
+    // until the new size shows or the deadline passes.
+    backend.resize(40, 120).await.expect("resizing the pty");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        backend
+            .input(b"stty size\n")
+            .await
+            .expect("typing stty size again");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        if backend.screen_contents().contains("40 120") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the resize never reached the VM; `stty size` still says:\n{}",
+            backend.screen_contents()
+        );
+    }
+
+    let teardown = teardown_sandbox(&run, &name).await;
+    assert_eq!(
+        teardown,
+        Teardown::Removed,
+        "teardown must remove the sandbox, not just stop it"
+    );
+    guard.disarm();
+    restore.restore();
+}
 
 /// A temp kits dir holding only the compiled-in `daemoneye` mixin, written
 /// from `DAEMONEYE_KIT_YAML`. Its path is the `kits_dir` the live

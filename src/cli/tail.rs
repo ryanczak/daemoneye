@@ -1586,4 +1586,23 @@ mod tests {
             "attached s3 · PAUSED · ctrl-p resume · ctrl-d detach (resumes)"
         );
     }
+
+    // ── Attach scrollback (M50 06b)
+
+    #[test]
+    fn the_scrolled_status_line() {
+        let mut m = TailModel::new("s3", 9, 100, b"$ ls");
+        m.attached = true;
+        m.apply(&chunk(
+            (1..=30)
+                .map(|i| format!("line {i}\r\n"))
+                .collect::<String>()
+                .into_bytes(),
+        ));
+        m.scroll_up(12);
+        assert_eq!(
+            bottom_line(&m, 200, 10).trim_end(),
+            "attached s3 · scrolled back 12 lines · shift-pgdn forward · any key returns"
+        );
+    }
 }

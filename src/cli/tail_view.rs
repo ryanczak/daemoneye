@@ -204,6 +204,12 @@ fn attached_status(model: &TailModel, rows: u16, cols: u16) -> String {
             "attached {} · ctrl-d again sends EOF to the shell, or wait to detach",
             model.id
         )
+    } else if model.offset() > 0 {
+        format!(
+            "attached {} · scrolled back {} lines · shift-pgdn forward · any key returns",
+            model.id,
+            model.offset()
+        )
     } else if model.paused {
         let k = model.detach_key.label();
         format!(

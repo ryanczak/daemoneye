@@ -67,7 +67,8 @@ Commands:
   /skills    list the installed skills (and their readiness)
   /skill     run one skill this turn  (/skill <name> [args]; see /skills)
   /log       open one recording       (/log <id>; n/p commands, space replays)
-  /attach    type into a live shell   (/attach <id>; ctrl-] detach — [chat] attach_detach_key)
+  /attach    type into a live shell   (/attach <id>; ctrl-] detach —
+             [chat] attach_detach_key; shift-pgup scrolls back)
   /shell     open your own shell      (/shell [host]; attaches; agents see it)
   /sandbox   sandbox shells           (/sandbox [profile] [agent]; opens and attaches)
   /agents    pick a shell to attach   (alias: a bare /attach; ↑↓ enter esc)
@@ -554,6 +555,33 @@ mod tests {
             HELP_TEXT.contains("/attach "),
             "HELP_TEXT must list '/attach'"
         );
+    }
+
+    #[test]
+    fn help_names_attach_scrollback() {
+        let line = HELP_TEXT
+            .lines()
+            .find(|l| l.contains("/attach "))
+            .expect("HELP_TEXT must list '/attach'");
+        assert_eq!(
+            line, "  /attach    type into a live shell   (/attach <id>; ctrl-] detach —",
+            "the /attach line names the detach key and wraps"
+        );
+        let cont = HELP_TEXT
+            .lines()
+            .skip_while(|l| !l.contains("/attach "))
+            .nth(1)
+            .expect("the /attach line wraps onto a second line");
+        assert_eq!(
+            cont, "             [chat] attach_detach_key; shift-pgup scrolls back)",
+            "the wrapped line names shift-pgup"
+        );
+        for l in [line, cont] {
+            assert!(
+                l.chars().count() <= 80,
+                "the /attach lines fit in 80 columns: {l:?}"
+            );
+        }
     }
 
     #[test]
