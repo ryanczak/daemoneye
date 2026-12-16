@@ -880,7 +880,10 @@ mod ask_tests {
 
     #[tokio::test]
     async fn ask_sandbox_shell_reads_approved_declined_and_redirect() {
-        let lines = vec!["profile: p".to_string(), "secret: github".to_string()];
+        let lines = vec![
+            "profile: p".to_string(),
+            "secret github (an sbx service secret)".to_string(),
+        ];
         let (frames, got) = run_ask(reply("c1", true, None), lines.clone()).await;
         assert_eq!(got.expect("approved"), SandboxShellReply::Approved);
         assert_eq!(frames.len(), 1, "one prompt frame: {frames:?}");

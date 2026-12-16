@@ -9,7 +9,8 @@ use super::sandbox::SandboxProfile;
 
 /// The panel's lines for opening a shell in `profile_name`'s sandbox, in
 /// order: `profile:`, the workload, one `mixin:` each, the network, one
-/// `mount:` each, one `secret:` each, then the fixed teardown line. With
+/// `mount:` each, one `secret <name>` each (no colon: the masker
+/// redacts `secret: <word>`), then the fixed teardown line. With
 /// `agent`, the workload is that sbx built-in agent; otherwise the
 /// profile's kit. Never reads a secret's `source`, so a source can never
 /// appear.
@@ -30,9 +31,9 @@ pub fn sandbox_shell_lines(
     mount_lines(&profile.mounts, &mut lines);
     for secret in &profile.secrets {
         if let Some(service) = &secret.service {
-            lines.push(format!("secret: {service}"));
+            lines.push(format!("secret {service} (an sbx service secret)"));
         } else if let Some(env) = &secret.env {
-            lines.push(format!("secret: {env} (custom)"));
+            lines.push(format!("secret {env} (a custom sbx secret)"));
         }
     }
     lines.push("the sandbox is removed when the shell closes".to_string());
@@ -92,8 +93,8 @@ mod tests {
                 "network: through the sbx proxy".to_string(),
                 "host denied: internal.corp".to_string(),
                 "mount: /srv/data at /data, read-only".to_string(),
-                "secret: github".to_string(),
-                "secret: API_TOKEN (custom)".to_string(),
+                "secret github (an sbx service secret)".to_string(),
+                "secret API_TOKEN (a custom sbx secret)".to_string(),
                 "the sandbox is removed when the shell closes".to_string(),
             ]
         );
@@ -109,6 +110,24 @@ mod tests {
                 .any(|l| l.contains("SHOULD_NOT_SHOW")),
             "a secret's source never appears: {lines:?}"
         );
+    }
+
+    /// The panel's lines go out through `mask_sensitive`; a secret line must
+    /// reach the user naming the secret, not `<REDACTED>` (`secret: <word>`
+    /// is a masked assignment form).
+    #[test]
+    fn a_sandbox_secret_line_survives_masking() {
+        crate::ai::filter::init_masking(&[]);
+        for line in [
+            "secret github (an sbx service secret)",
+            "secret API_TOKEN (a custom sbx secret)",
+        ] {
+            assert_eq!(
+                crate::ai::filter::mask_sensitive(line),
+                line,
+                "the panel names the secret, not <REDACTED>"
+            );
+        }
     }
 
     #[test]
