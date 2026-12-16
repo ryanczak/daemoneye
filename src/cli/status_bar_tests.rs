@@ -1928,102 +1928,75 @@ fn the_ascii_dialect_starts_the_model_slot_with_the_word() {
 
 // ── Sandboxes counter (M50 05c) ──────────────────────────────────────────────
 
-#[test]
-fn the_bar_shows_sandboxes_wide_and_compact() {
-    let now = Instant::now();
+/// The idle full model every sandboxes test renders, with `sandboxes` set.
+fn sandboxes_model(n: u32) -> StatusModel {
     let mut m = full_model();
     m.turn_started_at = None;
     m.state = ChatState::Idle;
     m.alerts.clear();
-    m.sandboxes = 2;
+    m.sandboxes = n;
+    m
+}
 
-    // Wide: glyph, count, word.
-    let text = line_at(&m, now, 400);
-    assert!(text.contains("📦 2 sandboxes"), "wide sandboxes: {text:?}");
-
-    // Compact: glyph, count, no word.
+#[test]
+fn the_bar_shows_sandboxes_wide_and_compact() {
+    let now = Instant::now();
+    let mut m = sandboxes_model(2);
+    // Wide: glyph, count, plural word.
+    assert_eq!(
+        line_at(&m, now, 400),
+        "💤 idle · 🌓 ctx 20% 📈 +3.1k · 💰 ?0.42 💸 ?0.4/h · 🔄 turn 12 🐇 38 tok/s · ⏳ 2 bg 🔧 7 tools 👻 1 ghost 🐚 3 shells 📦 2 sandboxes · ⟡ model sonnet-4-6 · 📌 incident-42                                                                                                                          🔒 grants 8 🔑 sudo 📜 scripts 2 📖 runbooks all 📄 files all 📅 schedules 🤖 agents 1 🗑 deletes 🌐 1 host"
+    );
+    // Wide, symbols dialect.
     m.glyphs = &SYMBOLS;
-    let text = line_at(&m, now, 400);
-    assert!(
-        text.contains("▣ 2 sandboxes"),
-        "symbols wide sandboxes: {text:?}"
+    assert_eq!(
+        line_at(&m, now, 400),
+        "○ idle · ◕ ctx 20% ↗ +3.1k · ?0.42 ?0.4/h · ↻ turn 12 » 38 tok/s · ⧖ 2 bg ⚒ 7 tools ◆ 1 ghost ⌨ 3 shells ⊡ 2 sandboxes · ⟡ model sonnet-4-6 · ▣ incident-42                                                                                                                                                  ⚡ grants 8 # sudo § scripts 2 ¶ runbooks all ▤ files all ◷ schedules ⚉ agents 1 ⌫ deletes ⌂ 1 host"
     );
     m.glyphs = &EMOJI;
-
+    // Compact: glyph and count, no word.
+    assert_eq!(
+        compact_line(&m, now),
+        "💤 idle · 🌓20% 📈3.1k · 💰?0.42 💸?0.4/h · 🔄12 🐇38t/s · ⏳2 🔧7 👻1 🐚3 📦2 · ⟡ sonnet-4-6 · 📌 incident-42           🔒8 🔑 📜2 📖∗ 📄∗ 📅 🤖1 🗑 🌐1"
+    );
     // Singular.
     m.sandboxes = 1;
-    let text = line_at(&m, now, 400);
-    assert!(text.contains("📦 1 sandbox"), "singular: {text:?}");
-
-    // Compact form at a narrow width.
-    m.sandboxes = 2;
-    let width = compact_top(&m, now);
-    assert!(width < 400, "a compact band exists");
-    let text = compact_line(&m, now);
-    assert!(text.contains("📦2"), "compact sandboxes: {text:?}");
-    assert!(
-        !text.contains("sandbox"),
-        "no word in the compact form: {text:?}"
+    assert_eq!(
+        line_at(&m, now, 400),
+        "💤 idle · 🌓 ctx 20% 📈 +3.1k · 💰 ?0.42 💸 ?0.4/h · 🔄 turn 12 🐇 38 tok/s · ⏳ 2 bg 🔧 7 tools 👻 1 ghost 🐚 3 shells 📦 1 sandbox · ⟡ model sonnet-4-6 · 📌 incident-42                                                                                                                            🔒 grants 8 🔑 sudo 📜 scripts 2 📖 runbooks all 📄 files all 📅 schedules 🤖 agents 1 🗑 deletes 🌐 1 host"
     );
 }
 
 #[test]
 fn a_zero_sandbox_count_is_absent() {
     let now = Instant::now();
-    let mut m = full_model();
-    m.turn_started_at = None;
-    m.state = ChatState::Idle;
-    m.alerts.clear();
-    m.sandboxes = 0;
-
-    let text = line_at(&m, now, 400);
-    assert!(
-        !text.contains("📦"),
-        "a zero sandbox count shows nothing: {text:?}"
-    );
-
-    // The bar is byte-for-byte the pre-field bar: the same model without
-    // sandboxes set renders identically (it was always zero).
-    let mut before = full_model();
-    before.turn_started_at = None;
-    before.state = ChatState::Idle;
-    before.alerts.clear();
+    // The bar with no sandboxes is the pre-05c bar, pinned whole.
     assert_eq!(
-        text,
-        line_at(&before, now, 400),
-        "sandboxes: 0 changes nothing"
+        line_at(&sandboxes_model(0), now, 400),
+        "💤 idle · 🌓 ctx 20% 📈 +3.1k · 💰 ?0.42 💸 ?0.4/h · 🔄 turn 12 🐇 38 tok/s · ⏳ 2 bg 🔧 7 tools 👻 1 ghost 🐚 3 shells · ⟡ model sonnet-4-6 · 📌 incident-42                                                                                                                                         🔒 grants 8 🔑 sudo 📜 scripts 2 📖 runbooks all 📄 files all 📅 schedules 🤖 agents 1 🗑 deletes 🌐 1 host"
     );
 }
 
 #[test]
 fn sandboxes_drop_right_after_shells() {
     let now = Instant::now();
-    let mut m = full_model();
-    m.turn_started_at = None;
-    m.state = ChatState::Idle;
-    m.alerts.clear();
-    m.sandboxes = 2;
-
-    // Find the narrowest width where every counter still shows, then drop
-    // one column: `sandboxes` is the first to go.
-    let full = line_at(&m, now, 400);
-    assert!(
-        full.contains("📦 2 sandboxes"),
-        "all counters fit: {full:?}"
+    let m = sandboxes_model(2);
+    // At 58 columns every counter still shows; at 57 `sandboxes` is the
+    // first counter to go and `shells` stays.
+    assert_eq!(
+        line_at(&m, now, 58),
+        "💤 idle · 🌓20% · 💰?0.42 · 🔄12 · ⏳2 🔧7 👻1 🐚3 📦2 🔒8"
     );
-    let mut width = 400u16;
-    while width > 20 && line_at(&m, now, width).contains("📦") {
-        width -= 1;
-    }
-    let text = line_at(&m, now, width);
-    assert!(!text.contains("📦"), "sandboxes dropped: {text:?}");
-    assert!(text.contains("🐚"), "shells survived: {text:?}");
+    assert_eq!(
+        line_at(&m, now, 57),
+        "💤 idle · 🌓20% · 💰?0.42 · 🔄12 · ⏳2 🔧7 👻1 🐚3    🔒8"
+    );
 }
 
 #[test]
 fn every_dialect_has_a_sandboxes_glyph() {
     assert_eq!(EMOJI.sandboxes, "📦");
-    assert_eq!(SYMBOLS.sandboxes, "▣");
+    assert_eq!(SYMBOLS.sandboxes, "⊡");
     assert_eq!(ASCII.sandboxes, "sb");
     // The sample line doctor shows carries the new mark in every dialect.
     for (name, g) in [("emoji", &EMOJI), ("symbols", &SYMBOLS), ("ascii", &ASCII)] {

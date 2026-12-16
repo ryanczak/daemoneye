@@ -301,14 +301,16 @@ mod tests {
             // The session's host shell: a shell, not a sandbox.
             record(6, Owner::Chat("sess".to_string()), false, false),
         ]);
-        let c = counters_for_session(&reg, "sess", 0);
+        // Sandboxes: the session's and the user's live sandbox shells.
+        // Shells: the session's host shell and its live sandbox shell.
         assert_eq!(
-            c.sandboxes, 2,
-            "the session's and the user's live sandbox shells count"
-        );
-        assert_eq!(
-            c.shells, 2,
-            "the session's host shell and its live sandbox shell both count as shells"
+            counters_for_session(&reg, "sess", 0),
+            SessionCounters {
+                background: 0,
+                ghosts: 0,
+                shells: 2,
+                sandboxes: 2,
+            }
         );
     }
 

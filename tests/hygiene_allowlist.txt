@@ -24,7 +24,7 @@ test src/ipc_tests.rs 2031
 test src/daemon/executor/knowledge/shell_observer_tests.rs 2233
 # M50 phase-05c — the three sandboxes tests (wide/compact, zero-absent, drop
 # rank) grew status_bar_tests.rs past the cap.
-test src/cli/status_bar_tests.rs 2035
+test src/cli/status_bar_tests.rs 2008
 
 # M45 phase-04a — the cloud argv layer (cloud names, --cloud placement on every
 # builder, CloudPlan/CreateShape, the cloud secret listing and removal) grew

@@ -132,7 +132,7 @@ pub static SYMBOLS: GlyphSet = GlyphSet {
     ghosts: "◆",
     tools: "⚒",
     shells: "⌨",
-    sandboxes: "▣",
+    sandboxes: "⊡",
     vendor_anthropic: "⟡",
     vendor_openai: "◎",
     vendor_gemini: "♊",
