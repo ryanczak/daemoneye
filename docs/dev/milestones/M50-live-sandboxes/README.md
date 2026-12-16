@@ -93,7 +93,7 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 05a | sandbox-visibility ([phase-05a-sandbox-visibility.md](phase-05a-sandbox-visibility.md)): the profile on the sandbox shell's record and sidecar; the sandbox and profile in `/shells`, `top`, `list_shells` / `[SHELLS]` and the approval label | done |
 | 05b | sandbox-slash ([phase-05b-sandbox-slash.md](phase-05b-sandbox-slash.md)): `/sandbox [profile] [agent]` (open and attach, a user-owned sandbox shell) and `/sandbox` (list) | done |
 | 05c | sandbox-status-count ([phase-05c-sandbox-status-count.md](phase-05c-sandbox-status-count.md)): a status-bar count of the user's live sandbox shells | done |
-| 06a | attach-keys ([phase-06a-attach-keys.md](phase-06a-attach-keys.md)): `[chat] attach_detach_key` (default `ctrl-]`, `ctrl-d` keeps today's rules); on the alternate screen `Ctrl-c` and `Ctrl-p` go to the program | in-progress |
+| 06a | attach-keys ([phase-06a-attach-keys.md](phase-06a-attach-keys.md)): `[chat] attach_detach_key` (default `ctrl-]`, `ctrl-d` keeps today's rules); on the alternate screen `Ctrl-c` and `Ctrl-p` go to the program | done |
 | 06b | attach-scrollback-resize: scrollback in attached mode; the live check that a resize reaches the VM | todo |
 | 07 | input-cursor: a visible cursor in the chat input and the panels' input lines, placed by display width | todo |
 | 08 | ui-issues: #30 (the escape-parser residue) and #32 (the `update_schedule` panel) | todo |

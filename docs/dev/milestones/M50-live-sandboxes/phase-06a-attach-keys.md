@@ -1,7 +1,7 @@
 # Phase 06a — attach-keys: a detach key that does not collide, and the keys a full-screen program owns
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress (bounced: [bug-06a-1](bugs/bug-06a-1.md))
+**Status:** done
 **Drafted:** 2026-12-16
 **Depends on:** phase 03b (sandbox shells that run full-screen agents)
 **Estimated diff:** about +250 lines: one config key, the key rules, the status line and help text, about ten tests
@@ -12,6 +12,7 @@
 - 2026-12-16 — drafted (todo).
 - 2026-12-16 — first run stalled (hard_fail, no edits); refined re-dispatch completed (review).
 - 2026-12-16 — bounced at review: bug-06a-1 (in-progress).
+- 2026-12-16 — takeover → done: the architect fixed bug-06a-1 directly (9ade285b).
 
 ## Goal
 
@@ -366,3 +367,25 @@ The production code matches the spec and the re-dispatch notes:
 Mutations 1 and 2 are accepted from the evidence. Mutation 3 was re-run literally: `{k} detach` was hard-coded to `ctrl-d detach` on the normal-screen line, and `the_status_line_names_the_configured_key` FAILED (`test result: FAILED. 0 passed; 1 failed; …`). The executor's note that the literal mutation "did not reach the pinned line" was wrong. The `dispatch_send_input.rs` edit lies outside the closed file list, but the new struct field forces it, and it maps the reply's real `alt_screen`. Accepted.
 
 **Bounced on [bug-06a-1](bugs/bug-06a-1.md):** the status-line tests use `starts_with` / `contains`, not fact 9's whole-value `assert_eq!`, and three probes that put a wrong line on screen pass. Two key tests check part of `AttachKeys`. **Tests only. Do not touch production code.** Acceptance criteria 5–8 hold the outstanding work.
+
+### Review verdict — 2026-12-16 (after takeover)
+
+- **Verdict:** escalated. The first dispatch hard-failed: NoProgressStall after 111 read-only turns. The refined re-dispatch built the phase in 212 turns (`b20597ce`). The architect took over the one bounce.
+- **Bounces:** 1: [bug-06a-1](bugs/bug-06a-1.md). Status-line tests asserted prefixes; two key tests checked part of the value.
+- **Executor:** GLM-5.3-Flash. Claude Opus 5.5 (direct) fixed the bounce in `9ade285b`.
+- **Scope deviations:** `src/daemon/executor/dispatch_send_input.rs` fills the new `ShellModes.alternate_screen` field from the reply's existing `alt_screen`. The new field forced this, and it changes no protocol. Accepted.
+- **Open behaviour, carried to 06b:** when a full-screen program is paused, the paused line says `ctrl-p resume`, but on the alternate screen `Ctrl-p` is now passed to the stopped program as a byte. 06b keeps `Ctrl-p` as the resume chord while the shell is paused, whatever the screen.
+- **Calibration:**
+  - This is the third phase in a row bounced for substring asserts (05b, 05c, 06a), so the trend is confirmed. From 06b on, every spec that pins a UI string lists the exact whole strings and says "`assert_eq!` on the whole line; no `contains`/`starts_with`".
+  - A first dispatch that stalls in reads needs the fact block up front. The refined notes, which said "do not read X, the answer is here", turned a 0-edit stall into a complete run.
+- **Takeover evidence:**
+  - `cargo fmt --all -- --check` and clippy `-D warnings` are clean.
+  - `cargo test` printed 16 `test result:` lines, all `ok.` (lib: `test result: ok. 4606 passed; 0 failed; 10 ignored`).
+  - `sbx ls --json` printed `[]` before and after the run.
+  - The real-HOME leak check printed nothing.
+  - Criteria 5, 6 and 7 printed `0`, nothing and `1`.
+  - Criterion 8: each probe was run once and restored, and each named test failed:
+    - `ctrl-]` line `+ · ctrl-d ctrl-d EOF` → `the_status_line_names_the_configured_key`: `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4615 filtered out`
+    - alt-screen line `+ · ctrl-c interrupt` → `the_status_line_on_the_alt_screen_names_only_the_detach_key`: `test result: FAILED. 0 passed; 1 failed; …`
+    - paused `attached` → `detached` → `the_paused_line_names_the_configured_key`: `test result: FAILED. 0 passed; 1 failed; …`
+    - `ctrl-d` running line `+ · x` → `ctrl_d_mode_keeps_todays_status_line`: `test result: FAILED. 0 passed; 1 failed; …`

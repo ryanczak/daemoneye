@@ -1,7 +1,7 @@
 # Bug 1 on phase-06a: the status-line tests assert prefixes and substrings, and two key tests check part of `AttachKeys`
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (9ade285b, architect takeover)
 **Filed:** 2026-12-16
 
 ## What's wrong
