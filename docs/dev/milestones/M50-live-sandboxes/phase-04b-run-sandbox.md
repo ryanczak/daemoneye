@@ -1,7 +1,7 @@
 # Phase 04b — run-sandbox: the `run_sandbox` tool
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** in-progress (bounced on [bug-04b-1](bugs/bug-04b-1.md), [bug-04b-2](bugs/bug-04b-2.md))
 **Drafted:** 2026-12-16
 **Depends on:** phase 04a (`run_in_sandbox`, `SandboxRunReport`), phase 03a/03b (the sandbox prompt, `sandbox_shell_refusal`)
 **Estimated diff:** about +450 lines: one new tool end to end, a `command` field on the sandbox prompt, the client's ask-every-time branch, the docs, eleven tests
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-16 — drafted (todo).
+- 2026-12-16 — review → in-progress: bounced on [bug-04b-1](bugs/bug-04b-1.md) (major: the run prompt sends the command unmasked) and [bug-04b-2](bugs/bug-04b-2.md) (nit: `run_sandbox` is out of alphabetical order in `APPROVAL_GATED_TOOLS`).
 
 ## Goal
 
@@ -151,6 +152,8 @@ Read the facts first. Widen your reading only if a fact proves wrong, and log wh
 5. `git diff ad7ceeee -- src/ipc.rs | grep -c "PROTOCOL_VERSION"` prints `0` (preservation).
 6. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
 7. No test reached a real sbx: `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+8. Bounce 1, [bug-04b-1](bugs/bug-04b-1.md): `grep -rqE "fn a_run_prompt_masks_its_command\b" src/ || echo missing` prints nothing, and that test `assert_eq!`s the frame's `command` against `Some(crate::ai::mask_sensitive("echo password=hunter2"))`. Run the bug's mutation once and paste its FAILED `test result:` line.
+9. Bounce 1, [bug-04b-2](bugs/bug-04b-2.md): `awk '/pub static APPROVAL_GATED_TOOLS/,/^\];/' src/ai/tools/defs.rs | grep -o '"run_[a-z_]*"' | head -1` prints `"run_sandbox"`.
 
 ## Out of scope
 
@@ -334,3 +337,17 @@ kill: (-3918905): No such process
 **Commit:** 7f8cc31110aad2a7470ccc92b846d1bcbdb6c992
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-16 (bounce 1)
+
+- **Gates (reviewer re-run, once each):** `cargo fmt --all -- --check` exit 0; `cargo build` exit 0, no warnings; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` exit 0, with 16 `test result: ok.` lines and 0 non-ok (lib `ok. 4566 passed; 0 failed; 10 ignored`).
+- **Preservation:** `sbx ls --json` printed `[]` before and after the reviewer's test run. `find ~/.daemoneye -newer /tmp/claude-m50-p04b-marker -type f`, excluding `var/log`, `var/run` and `var/index`, printed nothing.
+- **Criteria 1–7:** all met. The three mutation checks each carry a FAILED `test result:` line in the evidence above, so they were not re-run.
+- **Allowlist:** each raised count was measured by lowering it by one and running `cargo test --test hygiene`. The gate reported `args.rs 810`, `src/ipc.rs 812`, `PendingCall::arguments_value 166` and `dispatch_tests.rs 2057`, each exactly the new entry, and each entry carries an M50 phase-04b reason. `tests/doc_truth.rs` changed only the sre.toml heading count and its sentinel (11 → 12), which the new `### run_sandbox` section needs; accepted outside the closed list.
+- **Behaviour read against the spec:**
+  - Met: the refusal order ghost → empty command → `sandbox_shell_refusal` → prompt, with no prompt frame and no sbx call on a refusal; `lines == sandbox_run_lines`; the client never consults or writes the grant for a run, `a` approves once, the run's answer line has no `[A]`, and the open path (`command: None`) is unchanged; the approved path wraps `run_in_sandbox` in `with_keepalive_client` with `ctx.sandboxes.sbx_runner()`, default 120, and returns `report.render()`; `route.rs` reuses the `OpenShell | RunSandbox` arm, and `dispatch_open_shell::dispatch` handles `RunSandbox` before its `_ => bail!` fallthrough; `ask.rs` still denies the prompt (`SandboxShellPrompt { id, .. }`); `PROTOCOL_VERSION` untouched; no new unwrap, expect or panic in production code; the docs rows, counts and the sre.toml section (79 columns at most).
+  - `run_sandbox` emits `ToolStarted` before its prompt, as `trial_sandbox` and `open_shell` do; fact 1 asked for that. So a refusal sends `ToolStarted`/`ToolFinished` but no prompt frame, and the tests filter for prompt frames.
+- **Bounced on:**
+  - [bug-04b-1](bugs/bug-04b-1.md) (major): `shell_sandbox.rs:44` puts the command into the `SandboxShellPrompt` frame unmasked, against Edit order step 3's "masked before the send".
+  - [bug-04b-2](bugs/bug-04b-2.md) (nit): `defs.rs:40-41` puts `run_sandbox` after `run_terminal_command`, against fact 1's "alphabetical".
+- Criteria 8–9 are new, and each fails on `42d4c323`.
