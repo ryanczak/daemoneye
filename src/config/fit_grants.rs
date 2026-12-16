@@ -33,15 +33,7 @@ fn profile_grants(draft: &FitDraft, grants: &mut Vec<String>) {
             grants.push(format!("mixin: {mixin}"));
         }
     }
-    match &profile.network {
-        SandboxNetwork::None => grants.push("network: none (no host is reachable)".to_string()),
-        SandboxNetwork::Proxy(rules) => {
-            grants.push("network: through the sbx proxy".to_string());
-            for host in &rules.deny {
-                grants.push(format!("host denied: {host}"));
-            }
-        }
-    }
+    network_lines(&profile.network, grants);
     mount_lines(&profile.mounts, grants);
     if profile.cloud.is_some() {
         grants.push("cloud: a cloud profile (a trial runs it locally)".to_string());

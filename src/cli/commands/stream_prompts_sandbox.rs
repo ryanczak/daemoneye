@@ -12,9 +12,10 @@ use tokio::net::unix::OwnedWriteHalf;
 /// The panel's header and body, before the answer line: the header, then
 /// each grant line indented four spaces. The tests pin every line; keep the
 /// wording stable.
-pub(super) fn sandbox_prompt_lines(profile: &str, lines: &[String]) -> Vec<String> {
-    let mut out = vec![format!("\n  ⧉ AI wants to open a shell in a new sandbox\n")];
-    out.push(format!("    profile: {profile}\n"));
+/// The lines already name the profile first (`sandbox_shell_lines`), so the
+/// panel adds only the header.
+pub(super) fn sandbox_prompt_lines(lines: &[String]) -> Vec<String> {
+    let mut out = vec!["\n  ⧉ AI wants to open a shell in a new sandbox\n".to_string()];
     out.extend(lines.iter().map(|l| format!("    {l}\n")));
     out
 }
@@ -77,7 +78,7 @@ pub(super) async fn handle_sandbox_shell_prompt(
     status.blocked(crate::shell::program_status::Kind::Permission);
     sb.grants = approval.summary();
     sb.prompt_opened();
-    for line in sandbox_prompt_lines(&profile, &lines) {
+    for line in sandbox_prompt_lines(&lines) {
         let _ = renderer.commit(&line);
     }
     let prompt_text = build_approval_prompt("this profile", true);
@@ -109,6 +110,25 @@ pub(super) async fn handle_sandbox_shell_prompt(
 #[cfg(test)]
 mod tests {
     use super::super::approval::SessionApproval;
+    use crate::config::SandboxProfile;
+    use crate::config::sandbox_shell_lines::sandbox_shell_lines;
+
+    /// The panel is the header, then each line once, indented four spaces;
+    /// the lines already carry the `profile:` line.
+    #[test]
+    fn the_sandbox_panel_shows_each_line_once() {
+        let lines = sandbox_shell_lines("p", &SandboxProfile::default(), None);
+        assert_eq!(
+            super::sandbox_prompt_lines(&lines),
+            vec![
+                "\n  ⧉ AI wants to open a shell in a new sandbox\n".to_string(),
+                "    profile: p\n".to_string(),
+                "    workload: shell\n".to_string(),
+                "    network: none (no host is reachable)\n".to_string(),
+                "    the sandbox is removed when the shell closes\n".to_string(),
+            ]
+        );
+    }
 
     /// The session grant short-circuits the read: a second decision on a
     /// granted profile approves with no input, where `None` on an ungranted
