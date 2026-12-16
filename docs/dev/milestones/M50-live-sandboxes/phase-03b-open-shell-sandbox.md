@@ -1,7 +1,7 @@
 # Phase 03b — open-shell-sandbox: `open_shell(sandbox, agent?)`
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-16
 **Depends on:** phase 03a (`ask_sandbox_shell`, `sandbox_shell_lines`), phase 02a/02b (`open_sandbox_shell`, the lifecycle)
 **Estimated diff:** about +400 lines: two tool arguments end to end, one pre-prompt refusal function, the approved-open path under a keepalive, a sandbox flag in `list_shells` and the `[SHELLS]` block, three docs, nine tests
@@ -156,3 +156,46 @@ Read the facts first. Widen your reading only if a fact proves wrong, and log wh
 - The `user@host:sN` label on a sandbox shell's approval panel. That is phase 05.
 
 ## Update Log
+
+### Update — 2026-12-16 08:35 (progress)
+
+Work has begun. Edit 1 (the two new `CallKind::OpenShell` fields threaded
+through the wire, summary, args and `ToolDef`) goes in first; the compiler then
+lists the remaining construction sites.
+
+### Update — 2026-12-16 09:20 (end-to-end verification)
+
+All acceptance criteria run against the finished tree, each command captured
+mechanically:
+
+1. Test-name grep — `for t in …9 names…; do grep -rqE "fn $t\b" src/ ||
+   echo "missing: $t"; done` printed nothing (no `missing:` lines).
+2. `grep -c "with_keepalive_client" src/daemon/executor/dispatch_open_shell.rs`
+   → `1`.
+3. `grep -c '"open_shell"' src/ai/tools/defs.rs` → `1` (unchanged);
+   `grep -c 'name: "sandbox"' src/ai/tools/defs.rs` → `4` (was `3` at
+   `a92a8a84`).
+4. `grep -c sandbox assets/prompts/sre.toml` → `22` (was `14`);
+   `awk 'length > 80' assets/prompts/sre.toml | wc -l` → `93` (was `94`).
+5. `git diff a92a8a84 -- src/ai/tools/defs.rs | grep -A3 APPROVAL_GATED_TOOLS
+   | grep -c open_shell` → `0`.
+6. Full suite: `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`
+   (doc_truth's `readme_tools_tables_match_the_code` and
+   `claude_md_tools_table_matches_the_code` included and green).
+7. `sbx ls --json` → `[]` before the full test run and `[]` after it.
+
+Mutation checks, each run once, each failing the named test, then restored:
+
+1. `sandbox_shell_refusal` call moved after `ask_sandbox_shell` →
+   `test daemon::executor::dispatch_open_shell::sandbox_tests::an_unknown_profile_is_refused_before_the_prompt ... FAILED`,
+   `test result: FAILED. 0 passed; 1 failed; …`. Restored; test green again.
+2. `Declined` treated as `Approved` →
+   `test daemon::executor::dispatch_open_shell::sandbox_tests::a_declined_sandbox_open_makes_no_sbx_call ... FAILED`,
+   `test result: FAILED. 0 passed; 1 failed; …`. Restored; test green again.
+3. The ` [sandbox <name>]` flag dropped from `format_shell_rows` →
+   `test daemon::executor::knowledge::shell::tests::list_shells_names_a_sandbox_shell ... FAILED`,
+   `test result: FAILED. 0 passed; 1 failed; …`. Restored; test green again.
+
+Gates: `cargo fmt --all -- --check` clean, `cargo clippy --all-targets
+--all-features -- -D warnings` clean, `cargo build` zero new warnings,
+`cargo test --lib` → `4544 passed; 0 failed`.

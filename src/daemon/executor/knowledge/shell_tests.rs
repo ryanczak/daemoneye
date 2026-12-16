@@ -66,6 +66,7 @@ fn row(
         exited_unix,
         sudo_live: false,
         sudo_ok_unix: None,
+        sandbox: None,
     }
 }
 
@@ -81,6 +82,7 @@ fn row_on(id: &str, owner_key: &str, host: crate::host::HostId, started_unix: u6
         exited_unix: None,
         sudo_live: false,
         sudo_ok_unix: None,
+        sandbox: None,
     }
 }
 
@@ -468,6 +470,23 @@ fn shell_context_omits_the_default_line_when_every_shell_is_remote() {
     );
 }
 
+/// The ambient block names a sandbox shell the same way `list_shells` does:
+/// one ` [sandbox <name>]` flag carrying the minted name verbatim.
+#[test]
+fn format_shell_context_names_a_sandbox_shell() {
+    let base = row("s2", "chat:a", NOW - 10, None, false, None);
+    let rows = vec![ShellRow {
+        sandbox: Some("de-shell-aaaaaaaaaaaa".to_string()),
+        ..base
+    }];
+    let out = format_shell_context(&rows, "chat:a", NOW);
+    assert_eq!(
+        out.lines().find(|l| l.contains("s2")).expect("the row"),
+        "[SHELLS] 1 — s2 age:10s [sandbox de-shell-aaaaaaaaaaaa]",
+        "the ambient block renders the sandbox as its own flag, whole line"
+    );
+}
+
 // -- the injected-registry seam (phase-08a) -----------------------------
 
 #[tokio::test]
@@ -696,6 +715,24 @@ async fn list_shells_of_only_exited_shells_says_so() {
         );
         assert!(!out.contains("s2"), "the exited id is hidden: {out}");
     }
+}
+
+/// `format_shell_rows` names a shell's sandbox with a ` [sandbox <name>]`
+/// flag after the `[dedicated]` flag, verbatim as the minted `de-shell-…`
+/// name, so the model can hand the name back to `run_terminal_command`.
+#[test]
+fn list_shells_names_a_sandbox_shell() {
+    let base = row("s2", "chat:a", NOW - 10, None, false, None);
+    let sandbox_row = ShellRow {
+        sandbox: Some("de-shell-aaaaaaaaaaaa".to_string()),
+        ..base
+    };
+    let out = format_shell_rows(&[sandbox_row], None, NOW);
+    assert_eq!(
+        out.lines().find(|l| l.contains("s2")).expect("the row"),
+        "  s2  owner:chat:a  age:10s [sandbox de-shell-aaaaaaaaaaaa]",
+        "the sandbox name is rendered as its own flag, whole line"
+    );
 }
 
 #[test]
@@ -1058,6 +1095,7 @@ fn a_named_host_is_shown() {
         exited_unix: None,
         sudo_live: false,
         sudo_ok_unix: None,
+        sandbox: None,
     }];
     let out = format_shell_rows(&rows, None, NOW);
     assert!(

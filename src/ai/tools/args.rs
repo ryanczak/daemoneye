@@ -255,6 +255,10 @@ pub(super) struct OpenShellArgs {
     rows: Option<u64>,
     #[serde(default)]
     cols: Option<u64>,
+    #[serde(default)]
+    sandbox: Option<String>,
+    #[serde(default)]
+    agent: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -751,7 +755,7 @@ impl_tool_args!(ReadShellScreenArgs => Shell(ShellCall::ReadShellScreen) {
 impl_tool_args!(GetShellContextArgs => GetShellContext {});
 impl_tool_args!(ListShellsArgs => Shell(ShellCall::ListShells) { scope });
 impl_tool_args!(FindInShellsArgs => Shell(ShellCall::FindInShells) { pattern, scope });
-impl_tool_args!(OpenShellArgs => OpenShell { host, rows, cols });
+impl_tool_args!(OpenShellArgs => OpenShell { host, rows, cols, sandbox, agent });
 impl_tool_args!(CloseShellArgs => Shell(ShellCall::CloseShell) { shell });
 impl_tool_args!(WatchShellArgs => Shell(ShellCall::WatchShell) { shell, timeout_secs, pattern, background });
 impl_tool_args!(ListShellLogsArgs => Shell(ShellCall::ListShellLogs) { since, limit });

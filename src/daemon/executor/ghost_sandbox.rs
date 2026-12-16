@@ -83,6 +83,13 @@ impl SandboxState {
         crate::shell::real_runner(program)
     }
 
+    /// Install the `sbx` runner override. A test sets a fake here, so no
+    /// test reaches the real `sbx`.
+    #[cfg(test)]
+    pub(crate) fn set_sbx_runner(&self, run: SbxRunner) {
+        *self.sbx_runner.lock().unwrap_or_log() = Some(run);
+    }
+
     /// Close the startup-sweep gate: no sandbox creator may make state
     /// until the startup sweep has run.
     pub fn close_startup_gate(&self) {

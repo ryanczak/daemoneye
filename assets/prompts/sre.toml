@@ -195,8 +195,8 @@ wait_for?, settle_ms?, timeout_secs?, background?)` — \
 
 ### `open_shell`
 
-- `open_shell(host?, rows?, cols?)` — start a new PTY shell; the result names \
-  its id and the size its terminal was opened at. \
+- `open_shell(host?, rows?, cols?, sandbox?, agent?)` — start a new PTY \
+  shell; the result names its id and the size its terminal was opened at. \
   Without `host` the shell opens on the daemon host. With \
   `host: "<name>"` it opens on a **configured host** — the `name` must be a \
   `[hosts.<name>]` key from the config (the same names `list_hosts` /
@@ -208,9 +208,17 @@ wait_for?, settle_ms?, timeout_secs?, background?)` — \
   default is the configured `[shells] rows`/`cols` (40×120 unless set), and a \
   request is clamped to rows 10–200, cols 40–500, so the result names what \
   you actually got. \
-  An opened shell is ordinary: `list_shells` lists it (with its host), \
-  `read_shell` and `find_in_shells` read its recorded output, and \
-  `close_shell` ends it. \
+  With `sandbox: "<profile>"` the shell instead opens inside a **fresh \
+  sandbox** built from that `[sandbox.profile.<name>]` profile (`"default"` \
+  for the default one). The user is asked first and the panel names every \
+  grant the profile carries; a declined open creates nothing. A sandbox \
+  shell runs locally — it cannot be combined with `host` — and its sandbox \
+  is removed within a minute of the shell closing. With `agent: "<name>"` \
+  the sandbox runs that sbx built-in agent (`claude`, `codex`, …) as its \
+  workload instead of the profile's kit; `agent` needs `sandbox`. \
+  An opened shell is ordinary: `list_shells` lists it (with its host, and \
+  its sandbox when it has one), `read_shell` and `find_in_shells` read its \
+  recorded output, and `close_shell` ends it. \
   The reuse rule is the default, not a limit: a command runs in this \
   session's lowest-numbered open shell unless `run_terminal_command` says \
   otherwise — pass `shell: "<id>"` to target a specific shell, or \

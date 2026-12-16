@@ -388,11 +388,17 @@ impl PendingCall {
                 "scope": scope,
             }),
             CallKind::OpenShell {
-                host, rows, cols, ..
+                host,
+                rows,
+                cols,
+                sandbox,
+                agent,
             } => json!({
                 "host": host,
                 "rows": rows,
                 "cols": cols,
+                "sandbox": sandbox,
+                "agent": agent,
             }),
             CallKind::Shell(ShellCall::CloseShell { shell }) => json!({ "shell": shell }),
             _ => return None,

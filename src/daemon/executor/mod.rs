@@ -143,7 +143,7 @@ fn prompt_classification(
 }
 
 /// The outcome of a single tool call execution.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum ToolCallOutcome {
     /// Normal result string to feed back to the AI.
     Result(String),

@@ -150,6 +150,16 @@ impl PendingCall {
             CallKind::Shell(ShellCall::ListShells { scope }) => scope.clone().unwrap_or_default(),
             // A close shows which shell; an open shows which host, when one
             // was named — the ordinary case is local, i.e. nothing to show.
+            // A sandbox open names the profile and workload instead: that is
+            // what the user watching the line needs to see.
+            CallKind::OpenShell {
+                sandbox: Some(p),
+                agent,
+                ..
+            } => match agent {
+                Some(a) => format!("sandbox={p} agent={a}"),
+                None => format!("sandbox={p}"),
+            },
             CallKind::OpenShell {
                 host,
                 rows: Some(r),

@@ -168,6 +168,62 @@ pub async fn reap_shell_sandboxes(
     .await
 }
 
+/// Every refusal a sandbox shell can give before the user is asked: the
+/// sandbox off, the `host` profile, an unknown profile, an agent that is not
+/// one of sbx's built-ins, and — last — a cloud profile. `None` means the
+/// open may go on to the prompt. The wording is the engine's own refusal
+/// wording, unchanged, so a sentence names the same reason whichever path
+/// produced it.
+pub fn sandbox_shell_refusal(
+    cfg: &crate::config::SandboxConfig,
+    profile: &str,
+    agent: Option<&str>,
+) -> Option<String> {
+    if !cfg.enabled {
+        return Some(
+            "sandbox unavailable: [sandbox] enabled = false, and sandbox \
+                    shells need the sandbox on"
+                .to_string(),
+        );
+    }
+    if profile == HOST_PROFILE {
+        return Some(format!(
+            "sandbox unavailable: profile {HOST_PROFILE} means running unsandboxed \
+             on the daemon host, and a sandbox shell needs a sandbox"
+        ));
+    }
+    if profile != "default" && !cfg.profile.contains_key(profile) {
+        let mut names: Vec<&str> = cfg.profile.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        let listed = if names.is_empty() {
+            "(none)".to_string()
+        } else {
+            names.join(", ")
+        };
+        return Some(format!(
+            "sandbox unavailable: profile {profile:?} is not configured (configured \
+             profiles: {listed}), and a sandbox shell runs from a named profile"
+        ));
+    }
+    if let Some(agent) = agent
+        && !crate::shell::sbx::is_builtin_agent(agent)
+    {
+        return Some(format!(
+            "sandbox unavailable: agent {agent:?} is not one of sbx's built-in \
+             agents (available: {})",
+            crate::shell::sbx::BUILTIN_AGENTS.join(", ")
+        ));
+    }
+    let resolved = super::sbx_lifecycle::profile_for(cfg, Some(profile));
+    if crate::daemon::executor::sbx::cloud_plan(&resolved).is_ok_and(|p| p.is_some()) {
+        return Some(format!(
+            "sandbox unavailable: profile {profile:?} is a cloud profile, and \
+             sandbox shells run locally"
+        ));
+    }
+    None
+}
+
 /// Open a PTY shell in a fresh sandbox built from `profile`, with `agent` (an
 /// sbx built-in agent) as the sandbox's workload when given. Generic over the
 /// spawn, which takes the shell id and the sandbox name; production passes
@@ -195,40 +251,8 @@ where
     F: FnOnce(ShellId, String) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<()>>,
 {
-    if !cfg.enabled {
-        return Err(
-            "sandbox unavailable: [sandbox] enabled = false, and sandbox \
-                    shells need the sandbox on"
-                .to_string(),
-        );
-    }
-    if profile == HOST_PROFILE {
-        return Err(format!(
-            "sandbox unavailable: profile {HOST_PROFILE} means running unsandboxed \
-             on the daemon host, and a sandbox shell needs a sandbox"
-        ));
-    }
-    if profile != "default" && !cfg.profile.contains_key(profile) {
-        let mut names: Vec<&str> = cfg.profile.keys().map(String::as_str).collect();
-        names.sort_unstable();
-        let listed = if names.is_empty() {
-            "(none)".to_string()
-        } else {
-            names.join(", ")
-        };
-        return Err(format!(
-            "sandbox unavailable: profile {profile:?} is not configured (configured \
-             profiles: {listed}), and a sandbox shell runs from a named profile"
-        ));
-    }
-    if let Some(agent) = agent
-        && !crate::shell::sbx::is_builtin_agent(agent)
-    {
-        return Err(format!(
-            "sandbox unavailable: agent {agent:?} is not one of sbx's built-in \
-             agents (available: {})",
-            crate::shell::sbx::BUILTIN_AGENTS.join(", ")
-        ));
+    if let Some(refusal) = sandbox_shell_refusal(cfg, profile, agent) {
+        return Err(refusal);
     }
 
     // A fresh unique name, never derived from the shell id: shell ids are
@@ -431,6 +455,46 @@ mod tests {
         assert!(
             err.contains("claude"),
             "the agent refusal lists the built-in agents: {err}"
+        );
+    }
+
+    /// The cloud refusal is the last of the five pre-prompt refusals: an
+    /// unknown profile is refused with the unknown-profile sentence before
+    /// the cloud check is reached, and a configured cloud profile is refused
+    /// with the cloud sentence — the exact one the dispatch arm wraps in
+    /// `Error: ` before the user is asked.
+    #[test]
+    fn sandbox_shell_refusal_names_a_cloud_profile_last() {
+        let mut cfg = crate::daemon::executor::ghost_sandbox::test_support::enabled_sbx();
+        cfg.profile.insert(
+            "cloudy".into(),
+            crate::config::SandboxProfile {
+                cloud: Some(crate::config::CloudProfile {
+                    ttl: crate::config::ConfigDuration::from_secs(1800),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            sandbox_shell_refusal(&cfg, "cloudy", None),
+            Some(
+                "sandbox unavailable: profile \"cloudy\" is a cloud profile, \
+                 and sandbox shells run locally"
+                    .to_string()
+            ),
+            "a cloud profile is refused with the exact sentence"
+        );
+        assert!(
+            sandbox_shell_refusal(&cfg, "nope", None)
+                .expect("an unknown profile is refused")
+                .contains("is not configured"),
+            "an unknown profile gets the unknown-profile sentence, not the cloud one"
+        );
+        assert_eq!(
+            sandbox_shell_refusal(&cfg, "default", Some("claude")),
+            None,
+            "everything valid means the open goes on to the prompt"
         );
     }
 

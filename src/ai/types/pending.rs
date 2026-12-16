@@ -448,11 +448,15 @@ pub enum CallKind {
     /// opens the shell on the daemon host; a named one must be a configured
     /// `[hosts.<name>]` key (M21 phase-04b), which `open_shell` resolves
     /// before spawning. M28 phase-03c adds `rows`/`cols`: the size the shell
-    /// is opened at, `None` for the configured `[shells]` size.
+    /// is opened at, `None` for the configured `[shells]` size. M50 phase-03b
+    /// adds `sandbox`/`agent`: a fresh sandbox built from the named profile,
+    /// optionally running an sbx built-in agent as its workload.
     OpenShell {
         host: Option<String>,
         rows: Option<u64>,
         cols: Option<u64>,
+        sandbox: Option<String>,
+        agent: Option<String>,
     },
     /// Write text, named keys, or both into a live PTY shell's input (M22
     /// phase-05; M28 phase-02e adds `keys` and `paste`). Approval-gated on
@@ -744,6 +748,8 @@ mod tests {
                     host: None,
                     rows: None,
                     cols: None,
+                    sandbox: None,
+                    agent: None,
                 },
             },
             PendingCall {

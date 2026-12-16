@@ -1093,7 +1093,8 @@ pub static TOOLS: &[ToolDef] = &[
         name: "open_shell",
         description: "Start a new PTY shell and return its id. Opens it on the daemon \
                       host by default, or on a configured host when you name one \
-                      with `host`. A \
+                      with `host`. With `sandbox` it opens in a fresh sandbox built \
+                      from a named profile instead, after asking the user. A \
                       created shell is ordinary: list_shells lists it, read_shell and \
                       find_in_shells read its recorded output, and close_shell ends it. \
                       **Note:** commands keep running in this session's \
@@ -1125,6 +1126,23 @@ pub static TOOLS: &[ToolDef] = &[
                 description: "Optional terminal width the shell opens with, e.g. 200 \
                               for a wide TUI. Default: the configured [shells] cols \
                               (120 unless set). Clamped to 40..=500.",
+            },
+            ParamDef {
+                name: "sandbox",
+                ty: ParamTy::Str,
+                required: false,
+                description: "Optional sandbox profile name (a [sandbox.profile.<name>] \
+                              key, or \"default\") to open the shell in a fresh sandbox \
+                              built from it. The user is asked first; the sandbox is \
+                              removed when the shell closes. Cannot be combined with \
+                              `host`.",
+            },
+            ParamDef {
+                name: "agent",
+                ty: ParamTy::Str,
+                required: false,
+                description: "Optional sbx built-in agent (e.g. \"claude\", \"codex\") \
+                              to run as the sandbox's workload. Requires `sandbox`.",
             },
         ],
         deferred_group: None,

@@ -3,6 +3,144 @@
 
 use super::*;
 use crate::ai::CallKind;
+use crate::daemon::executor::shell_sandbox::{SandboxShellReply, ask_sandbox_shell};
+
+/// The sandbox branch of the `open_shell` arm, entered before the ordinary
+/// gates whenever the call names `sandbox`. Each refusal is a result the
+/// model reads that sends no frame and makes no sbx call; the order is the
+/// phase's: ghost, host conflict, the engine's refusals, then the user.
+///
+/// `host` is the call's `host` argument, carried in because `SessionCtx`
+/// does not hold it: the two arguments cannot combine.
+#[allow(clippy::too_many_arguments)]
+async fn open_shell_sandbox<C>(
+    call: &PendingCall,
+    client: &mut C,
+    ctx: &SessionCtx<'_>,
+    is_ghost: bool,
+    host: Option<&str>,
+    profile: &str,
+    agent: Option<&str>,
+    rows: Option<u64>,
+    cols: Option<u64>,
+) -> anyhow::Result<ToolCallOutcome>
+where
+    C: super::client::ToolClient,
+{
+    let SessionCtx {
+        session_id,
+        shells,
+        sandboxes,
+        ..
+    } = ctx;
+    if is_ghost {
+        return Ok(ToolCallOutcome::Result(
+            "Error: open_shell with sandbox is refused to a Ghost Shell: its \
+             commands already run in its own sandbox"
+                .to_string(),
+        ));
+    }
+    if let Some(h) = host
+        && h != "local"
+    {
+        return Ok(ToolCallOutcome::Result(
+            "Error: sandbox and host cannot be combined: a sandbox shell runs \
+             in a local sbx sandbox"
+                .to_string(),
+        ));
+    }
+    let cfg = crate::config::current();
+    if let Some(refusal) = super::shell_sandbox::sandbox_shell_refusal(&cfg.sandbox, profile, agent)
+    {
+        return Ok(ToolCallOutcome::Result(format!("Error: {refusal}")));
+    }
+    let resolved_profile = super::sbx_lifecycle::profile_for(&cfg.sandbox, Some(profile));
+    let lines =
+        crate::config::sandbox_shell_lines::sandbox_shell_lines(profile, &resolved_profile, agent);
+    let reply = ask_sandbox_shell(&call.id, profile, lines, client).await?;
+    match reply {
+        SandboxShellReply::Declined => Ok(ToolCallOutcome::Result(format!(
+            "The user declined opening a sandbox shell with profile {profile}. \
+             Nothing was created."
+        ))),
+        SandboxShellReply::Redirect(text) => Ok(ToolCallOutcome::UserMessage(text)),
+        SandboxShellReply::Approved => {
+            let owner = call_owner(is_ghost, *session_id);
+            let size = knowledge::resolve_size(rows, cols, crate::shell::spawn_size());
+            let outcome = open_approved_sandbox_shell_with(
+                sandboxes,
+                shells,
+                owner,
+                &cfg.sandbox,
+                profile,
+                agent,
+                size,
+                cfg.shells.max_per_owner,
+                |id, sandbox| async move {
+                    crate::shell::spawn_sbx_host(id, &sandbox, size.0, size.1).await
+                },
+            );
+            let sentence = super::client::with_keepalive_client(client, outcome).await;
+            match sentence {
+                Ok(Ok(text)) => Ok(ToolCallOutcome::Result(text)),
+                Ok(Err(e)) => Ok(ToolCallOutcome::Result(format!("Error: {e}"))),
+                Err(e) => Err(e),
+            }
+        }
+    }
+}
+
+/// The approved open: the engine with the production spawn (`spawn_sbx_host`
+/// passed at the call site; a test passes a seam that serves the shell's
+/// socket in-process), rendered as the sentence the model reads.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn open_approved_sandbox_shell_with<F, Fut>(
+    sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
+    shells: &crate::shell::ShellRegistry,
+    owner: crate::shell::Owner,
+    cfg: &crate::config::SandboxConfig,
+    profile: &str,
+    agent: Option<&str>,
+    size: (u16, u16),
+    max_per_owner: u32,
+    spawn: F,
+) -> Result<String, String>
+where
+    F: FnOnce(crate::shell::ShellId, String) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<()>>,
+{
+    let run = sandboxes.sbx_runner();
+    super::shell_sandbox::open_sandbox_shell_with(
+        sandboxes,
+        &run,
+        cfg,
+        shells,
+        owner,
+        max_per_owner,
+        profile,
+        agent,
+        size.0,
+        size.1,
+        spawn,
+    )
+    .await
+    .map(|opened| {
+        format!(
+            "Opened shell {} in sandbox {} (profile {}, workload {}) at {}x{}. \
+             Run commands in it with run_terminal_command(shell: \"{}\") — \
+             interactive: true for a TUI such as an agent — read it with \
+             read_shell_screen, type into it with send_input. close_shell ends \
+             it, and its sandbox is removed within a minute.",
+            opened.shell_id.as_str(),
+            opened.sandbox,
+            opened.profile,
+            opened.workload,
+            size.0,
+            size.1,
+            opened.shell_id.as_str(),
+        )
+    })
+}
 
 pub(super) async fn dispatch<C>(
     call: &PendingCall,
@@ -19,52 +157,87 @@ where
     } = ctx;
     match &call.kind {
         CallKind::OpenShell {
-            host, rows, cols, ..
-        } => 'arm: {
-            // The ghost sandbox gate, before anything else — the same two
-            // fail-closed conditions the foreground gate refuses on: an
-            // enabled sandbox (this shell would be a plain host PTY) and the
-            // startup-load fallback (bug-19-1).
-            let config = crate::config::current();
-            if let Some(r) =
-                ghost_shell_open_refusal(is_ghost, &config, crate::config::startup_error().as_ref())
-            {
-                break 'arm Ok(ToolCallOutcome::Result(r));
-            }
-            if let Some(policy) = ghost_policy.as_ref() {
-                let asked = match resolve_host(host.as_deref()) {
-                    Ok(parsed) => parsed,
-                    Err(msg) => {
-                        break 'arm Ok(ToolCallOutcome::Result(format!("Error: {msg}")));
-                    }
-                };
-                if let Some(msg) = refuse_ghost_host(policy, &asked, "open_shell", session_id) {
-                    break 'arm Ok(ToolCallOutcome::Result(msg));
-                }
-            }
-            if let Err(msg) = connect_named_host(host.as_deref(), is_ghost, call.id(), client).await
-            {
-                crate::daemon::utils::log_event(
-                    "ssh_connect_failed",
-                    serde_json::json!({
-                        "session": session_id.unwrap_or("-"),
-                        "tool": "open_shell",
-                        "requested_host": host.as_deref().unwrap_or("local"),
-                        "error": msg,
-                    }),
-                );
-                break 'arm Ok(ToolCallOutcome::Result(format!("Error: {msg}")));
-            }
-            Ok(ToolCallOutcome::Result(
-                knowledge::open_shell(
-                    shells,
-                    &call_owner(is_ghost, session_id),
+            host,
+            rows,
+            cols,
+            sandbox,
+            agent,
+        } => {
+            // A call that names `sandbox` goes to the sandbox branch before
+            // any ordinary gate: its own refusals are first, and the plain
+            // open's ghost gate must not refuse a chat call that asked for a
+            // sandbox shell.
+            if let Some(profile) = sandbox.as_deref() {
+                return open_shell_sandbox(
+                    call,
+                    client,
+                    &ctx,
+                    is_ghost,
                     host.as_deref(),
+                    profile,
+                    agent.as_deref(),
                     *rows,
                     *cols,
                 )
-                .await,
-            ))
+                .await;
+            }
+            // An `agent` without `sandbox` is refused before the plain open.
+            if agent.is_some() {
+                return Ok(ToolCallOutcome::Result(
+                    "Error: agent needs sandbox: name the profile whose \
+                     sandbox runs the agent"
+                        .to_string(),
+                ));
+            }
+            'arm: {
+                // The ghost sandbox gate, before anything else — the same two
+                // fail-closed conditions the foreground gate refuses on: an
+                // enabled sandbox (this shell would be a plain host PTY) and the
+                // startup-load fallback (bug-19-1).
+                let config = crate::config::current();
+                if let Some(r) = ghost_shell_open_refusal(
+                    is_ghost,
+                    &config,
+                    crate::config::startup_error().as_ref(),
+                ) {
+                    break 'arm Ok(ToolCallOutcome::Result(r));
+                }
+                if let Some(policy) = ghost_policy.as_ref() {
+                    let asked = match resolve_host(host.as_deref()) {
+                        Ok(parsed) => parsed,
+                        Err(msg) => {
+                            break 'arm Ok(ToolCallOutcome::Result(format!("Error: {msg}")));
+                        }
+                    };
+                    if let Some(msg) = refuse_ghost_host(policy, &asked, "open_shell", session_id) {
+                        break 'arm Ok(ToolCallOutcome::Result(msg));
+                    }
+                }
+                if let Err(msg) =
+                    connect_named_host(host.as_deref(), is_ghost, call.id(), client).await
+                {
+                    crate::daemon::utils::log_event(
+                        "ssh_connect_failed",
+                        serde_json::json!({
+                            "session": session_id.unwrap_or("-"),
+                            "tool": "open_shell",
+                            "requested_host": host.as_deref().unwrap_or("local"),
+                            "error": msg,
+                        }),
+                    );
+                    break 'arm Ok(ToolCallOutcome::Result(format!("Error: {msg}")));
+                }
+                Ok(ToolCallOutcome::Result(
+                    knowledge::open_shell(
+                        shells,
+                        &call_owner(is_ghost, session_id),
+                        host.as_deref(),
+                        *rows,
+                        *cols,
+                    )
+                    .await,
+                ))
+            }
         }
 
         _ => anyhow::bail!("{} is not one of the shell opener", call.tool_name()),
@@ -203,8 +376,464 @@ pub(super) mod harness {
                 host: None,
                 rows: None,
                 cols: None,
+                sandbox: None,
+                agent: None,
             },
         }
+    }
+
+    /// The sandbox variant of `run_call`: the client's frames are captured
+    /// (so a test counts the `SandboxShellPrompt`s) and the canned bytes are
+    /// the reply the prompt read. `is_ghost` decides the session's kind.
+    #[derive(Debug)]
+    pub(super) struct SandboxRun {
+        pub(super) outcome: ToolCallOutcome,
+        pub(super) frames: Vec<Response>,
+    }
+
+    pub(super) async fn run_sandbox_call(
+        call: &PendingCall,
+        session_id: &str,
+        store: &SessionStore,
+        reg: &crate::shell::ShellRegistry,
+        sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
+        canned: Vec<u8>,
+    ) -> SandboxRun {
+        let out: Vec<u8> = Vec::new();
+        let mut writer = CapturingWriter(out);
+        let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(canned));
+        let mut client =
+            crate::daemon::executor::client::StreamClient::new(&mut writer, &mut reader);
+        let outcome = execute_tool_call(
+            call,
+            &mut client,
+            SessionCtx {
+                session_id: Some(session_id),
+                sessions: store,
+                shells: reg,
+                bus: crate::bus::global(),
+                sandboxes,
+                mcp: &crate::mcp::McpSupervisor::new(),
+                cancel: None,
+                runs: &crate::daemon::run::RunRegistry::default(),
+            },
+            &Arc::new(crate::scheduler::ScheduleStore::new_empty()),
+        )
+        .await
+        .expect("the tool call must not error");
+        let frames: Vec<Response> = String::from_utf8_lossy(&writer.0)
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect();
+        SandboxRun { outcome, frames }
+    }
+
+    /// Collects what `send` writes so the test can read the frames back.
+    pub(super) struct CapturingWriter(pub(super) Vec<u8>);
+
+    impl tokio::io::AsyncWrite for CapturingWriter {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            self.0.extend_from_slice(buf);
+            std::task::Poll::Ready(Ok(buf.len()))
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    pub(super) fn sandbox_shell_call(
+        profile: &str,
+        agent: Option<&str>,
+        host: Option<&str>,
+    ) -> PendingCall {
+        PendingCall {
+            id: "sb-1".to_string(),
+            thought_signature: None,
+            kind: CallKind::OpenShell {
+                host: host.map(str::to_string),
+                rows: None,
+                cols: None,
+                sandbox: Some(profile.to_string()),
+                agent: agent.map(str::to_string),
+            },
+        }
+    }
+
+    pub(super) fn sandbox_reply(id: &str, approved: bool, msg: Option<&str>) -> Vec<u8> {
+        let line = serde_json::to_string(&Request::SandboxShellResponse {
+            id: id.to_string(),
+            approved,
+            user_message: msg.map(str::to_string),
+        })
+        .expect("reply serialises");
+        format!("{line}\n").into_bytes()
+    }
+
+    pub(super) fn sandbox_profiled_config() -> crate::config::SandboxConfig {
+        crate::daemon::executor::ghost_sandbox::test_support::enabled_sbx()
+    }
+
+    /// Writes `[sandbox] enabled = true` under the test HOME, so
+    /// `config::current()` inside the dispatch arm sees an enabled sandbox.
+    pub(super) fn enable_sandbox_config() {
+        crate::config::Config::ensure_dirs().ok();
+        std::fs::write(
+            crate::config::etc_dir().join("config.toml"),
+            "[sandbox]\nenabled = true\n",
+        )
+        .expect("write config.toml");
+    }
+
+    /// Installs the fake runner in `sandboxes` and returns the calls handle.
+    pub(super) fn fake_runner_in(
+        sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
+    ) -> (
+        Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+        crate::daemon::executor::ghost_sandbox::test_support::CannedRuns,
+    ) {
+        let (runner, calls, canned) = crate::daemon::executor::ghost_sandbox::test_support::fake();
+        sandboxes.set_sbx_runner(runner);
+        (calls, canned)
+    }
+}
+
+/// The sandbox branch's own tests: refusals, the prompt round trip, the
+/// declined and redirected answers, and the approved open.
+#[cfg(test)]
+mod sandbox_tests {
+    use super::super::{CallKind, PendingCall, SessionStore, with_sessions};
+    use super::harness::{
+        enable_sandbox_config, fake_runner_in, ghost_session, run_sandbox_call,
+        sandbox_profiled_config, sandbox_reply, sandbox_shell_call,
+    };
+    use super::*;
+
+    fn prompt_frames(frames: &[Response]) -> Vec<&Response> {
+        frames
+            .iter()
+            .filter(|f| matches!(f, Response::SandboxShellPrompt { .. }))
+            .collect()
+    }
+
+    /// A ghost naming `sandbox` is refused before anything is sent to the
+    /// user or sbx: the exact sentence, no prompt frame, no argv.
+    #[tokio::test]
+    async fn a_ghost_is_refused_a_sandbox_open_with_no_frame() {
+        let (_guard, _home) = crate::test_home();
+        enable_sandbox_config();
+        let reg = crate::shell::ShellRegistry::default();
+        let store = SessionStore::new();
+        with_sessions(&store, |s| {
+            s.insert("gsid-sb-1".to_string(), ghost_session());
+        });
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        let (calls, _canned) = fake_runner_in(&sandboxes);
+
+        let run = run_sandbox_call(
+            &sandbox_shell_call("default", None, None),
+            "gsid-sb-1",
+            &store,
+            &reg,
+            &sandboxes,
+            sandbox_reply("sb-1", true, None),
+        )
+        .await;
+
+        assert_eq!(
+            run.outcome,
+            ToolCallOutcome::Result(
+                "Error: open_shell with sandbox is refused to a Ghost Shell: \
+                 its commands already run in its own sandbox"
+                    .to_string()
+            )
+        );
+        assert!(
+            prompt_frames(&run.frames).is_empty(),
+            "no prompt is sent to a ghost: {run:?}"
+        );
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "a refusal makes no sbx call: {:?}",
+            calls.lock().unwrap()
+        );
+    }
+
+    /// An `agent` without `sandbox` is refused before the plain open runs.
+    #[tokio::test]
+    async fn an_agent_without_a_sandbox_is_refused() {
+        let (_guard, _home) = crate::test_home();
+        enable_sandbox_config();
+        let reg = crate::shell::ShellRegistry::default();
+        let store = SessionStore::new();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        let (calls, _canned) = fake_runner_in(&sandboxes);
+
+        let call = PendingCall {
+            id: "ag-1".to_string(),
+            thought_signature: None,
+            kind: CallKind::OpenShell {
+                host: None,
+                rows: None,
+                cols: None,
+                sandbox: None,
+                agent: Some("claude".to_string()),
+            },
+        };
+        let run = run_sandbox_call(&call, "sess-sb-2", &store, &reg, &sandboxes, Vec::new()).await;
+
+        assert_eq!(
+            run.outcome,
+            ToolCallOutcome::Result(
+                "Error: agent needs sandbox: name the profile whose sandbox \
+                 runs the agent"
+                    .to_string()
+            )
+        );
+        let shells = crate::shell::with_shells(&reg, |s| s.len());
+        assert_eq!(shells, 0, "no shell is registered");
+        assert!(calls.lock().unwrap().is_empty(), "no sbx call is made");
+    }
+
+    /// `host` naming anything but `local` cannot combine with `sandbox`.
+    #[tokio::test]
+    async fn a_sandbox_with_a_host_is_refused() {
+        let (_guard, _home) = crate::test_home();
+        enable_sandbox_config();
+        let reg = crate::shell::ShellRegistry::default();
+        let store = SessionStore::new();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        let (calls, _canned) = fake_runner_in(&sandboxes);
+
+        let run = run_sandbox_call(
+            &sandbox_shell_call("default", None, Some("pinky")),
+            "sess-sb-3",
+            &store,
+            &reg,
+            &sandboxes,
+            sandbox_reply("sb-1", true, None),
+        )
+        .await;
+
+        assert_eq!(
+            run.outcome,
+            ToolCallOutcome::Result(
+                "Error: sandbox and host cannot be combined: a sandbox shell \
+                 runs in a local sbx sandbox"
+                    .to_string()
+            )
+        );
+        assert!(
+            prompt_frames(&run.frames).is_empty(),
+            "no prompt is sent: {run:?}"
+        );
+        assert!(calls.lock().unwrap().is_empty(), "no sbx call is made");
+    }
+
+    /// An unknown profile is refused before the user is asked: no
+    /// `SandboxShellPrompt` frame, no sbx call.
+    #[tokio::test]
+    async fn an_unknown_profile_is_refused_before_the_prompt() {
+        let (_guard, _home) = crate::test_home();
+        enable_sandbox_config();
+        let reg = crate::shell::ShellRegistry::default();
+        let store = SessionStore::new();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        let (calls, _canned) = fake_runner_in(&sandboxes);
+
+        let run = run_sandbox_call(
+            &sandbox_shell_call("nope", None, None),
+            "sess-sb-4",
+            &store,
+            &reg,
+            &sandboxes,
+            sandbox_reply("sb-1", true, None),
+        )
+        .await;
+
+        let text = match &run.outcome {
+            ToolCallOutcome::Result(t) => t,
+            other => panic!("expected a Result, got {other:?}"),
+        };
+        assert!(
+            text.contains("sandbox unavailable"),
+            "the refusal is the engine's: {text}"
+        );
+        assert!(
+            prompt_frames(&run.frames).is_empty(),
+            "the refusal comes before the prompt: {run:?}"
+        );
+        assert!(calls.lock().unwrap().is_empty(), "no sbx call is made");
+    }
+
+    /// A decline makes no sbx call: exactly one prompt frame, whose lines
+    /// are what `sandbox_shell_lines` builds, and the exact sentence back.
+    #[tokio::test]
+    async fn a_declined_sandbox_open_makes_no_sbx_call() {
+        let (_guard, _home) = crate::test_home();
+        enable_sandbox_config();
+        let reg = crate::shell::ShellRegistry::default();
+        let store = SessionStore::new();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        let (calls, _canned) = fake_runner_in(&sandboxes);
+
+        let run = run_sandbox_call(
+            &sandbox_shell_call("default", None, None),
+            "sess-sb-5",
+            &store,
+            &reg,
+            &sandboxes,
+            sandbox_reply("sb-1", false, None),
+        )
+        .await;
+
+        assert_eq!(
+            run.outcome,
+            ToolCallOutcome::Result(
+                "The user declined opening a sandbox shell with profile \
+                 default. Nothing was created."
+                    .to_string()
+            )
+        );
+        let prompts = prompt_frames(&run.frames);
+        assert_eq!(prompts.len(), 1, "exactly one prompt: {run:?}");
+        let Response::SandboxShellPrompt { id, profile, lines } = prompts[0] else {
+            panic!("expected a SandboxShellPrompt, got {run:?}");
+        };
+        assert_eq!(id, "sb-1");
+        assert_eq!(profile, "default");
+        let expected = crate::config::sandbox_shell_lines::sandbox_shell_lines(
+            "default",
+            &crate::config::SandboxProfile::default(),
+            None,
+        );
+        assert_eq!(lines, &expected, "the lines are the panel's");
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "a decline makes no sbx call: {:?}",
+            calls.lock().unwrap()
+        );
+    }
+
+    /// A typed message redirects the turn: the text becomes the user's.
+    #[tokio::test]
+    async fn a_redirected_sandbox_open_returns_the_users_message() {
+        let (_guard, _home) = crate::test_home();
+        enable_sandbox_config();
+        let reg = crate::shell::ShellRegistry::default();
+        let store = SessionStore::new();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        let (calls, _canned) = fake_runner_in(&sandboxes);
+
+        let run = run_sandbox_call(
+            &sandbox_shell_call("default", None, None),
+            "sess-sb-6",
+            &store,
+            &reg,
+            &sandboxes,
+            sandbox_reply("sb-1", false, Some("use codex")),
+        )
+        .await;
+
+        assert_eq!(
+            run.outcome,
+            ToolCallOutcome::UserMessage("use codex".to_string())
+        );
+        assert!(calls.lock().unwrap().is_empty(), "no sbx call is made");
+    }
+
+    /// The approved open registers a sandbox shell: the exact sentence,
+    /// the record's `sandbox` naming the minted name, and the sandbox torn
+    /// down at the end.
+    #[tokio::test]
+    async fn an_approved_sandbox_open_registers_a_sandbox_shell() {
+        let (_guard, _home) = crate::test_home();
+        let (runner, calls, canned) = crate::daemon::executor::ghost_sandbox::test_support::fake();
+        crate::daemon::executor::ghost_sandbox::test_support::push_ready(&canned);
+        canned
+            .lock()
+            .unwrap()
+            .push(crate::daemon::executor::ghost_sandbox::test_support::ok_run(""));
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        sandboxes.set_sbx_runner(runner);
+        let reg = crate::shell::ShellRegistry::default();
+        let owner = crate::shell::Owner::Chat("sess-sb-7".to_string());
+        let cfg = sandbox_profiled_config();
+        let size = (24, 80);
+
+        let outcome = open_approved_sandbox_shell_with(
+            &sandboxes,
+            &reg,
+            owner,
+            &cfg,
+            "default",
+            None,
+            size,
+            5,
+            |id, _sandbox| async move {
+                crate::daemon::executor::ghost_sandbox::test_support::spawn_in_process_host(id)
+                    .await
+            },
+        )
+        .await
+        .expect("the open succeeds");
+
+        let (id, sandbox_name) = crate::shell::with_shells(&reg, |store| {
+            let record = store.values().next().expect("one shell registered");
+            (
+                record.id.as_str().to_string(),
+                record
+                    .sandbox
+                    .clone()
+                    .expect("a sandbox shell names its sandbox"),
+            )
+        });
+        assert_eq!(
+            outcome,
+            format!(
+                "Opened shell {id} in sandbox {sandbox_name} (profile default, \
+                 workload shell) at 24x80. Run commands in it with \
+                 run_terminal_command(shell: \"{id}\") — interactive: true for \
+                 a TUI such as an agent — read it with read_shell_screen, type \
+                 into it with send_input. close_shell ends it, and its sandbox \
+                 is removed within a minute."
+            ),
+            "the exact opened sentence"
+        );
+        assert!(
+            sandbox_name.starts_with("de-shell-"),
+            "the minted name is a de-shell-* name: {sandbox_name}"
+        );
+        assert!(
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|argv| argv.first().map(String::as_str) == Some("create")),
+            "a create ran: {:?}",
+            calls.lock().unwrap()
+        );
+
+        let _ = crate::daemon::executor::ghost_sandbox::forget_and_teardown(
+            &sandboxes,
+            &sandboxes.sbx_runner(),
+            &sandbox_name,
+        )
+        .await;
     }
 }
 
@@ -247,6 +876,8 @@ mod arm_gate_tests {
                     host: None,
                     rows: None,
                     cols: None,
+                    sandbox: None,
+                    agent: None,
                 },
             },
             "gsid-sandbox-on",

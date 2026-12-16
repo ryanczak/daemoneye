@@ -29,6 +29,9 @@ pub(super) struct ShellRow {
     pub programs: Vec<String>,
     pub dedicated: bool,
     pub exited_unix: Option<u64>,
+    /// The sbx sandbox the shell's child runs in (`de-shell-…`), or `None`
+    /// for a shell on a host itself.
+    pub sandbox: Option<String>,
     /// The shell's sudo record is inside `[shells] sudo_window`, judged by
     /// the clock alone at collection time. Formatting does no I/O, so the
     /// probe at the window's edge (session's `live_sudo_shell_with`) is not
@@ -226,6 +229,7 @@ fn collect_row(record: &ShellRecord) -> ShellRow {
             .collect::<Vec<String>>(),
         dedicated: record.dedicated,
         exited_unix: record.exited_unix,
+        sandbox: record.sandbox.clone(),
         sudo_live: window > 0
             && record
                 .sudo_ok_unix
@@ -290,6 +294,9 @@ fn format_shell_rows(rows: &[ShellRow], scope: Option<&str>, now_unix: u64) -> S
         }
         if row.dedicated {
             flags.push_str(" [dedicated]");
+        }
+        if let Some(sandbox) = &row.sandbox {
+            flags.push_str(&format!(" [sandbox {sandbox}]"));
         }
         if row.exited_unix.is_some() {
             flags.push_str(" [exited]");
@@ -401,6 +408,9 @@ fn format_shell_context(rows: &[ShellRow], owner_key: &str, now_unix: u64) -> St
             }
             if row.dedicated {
                 flags.push_str(" [dedicated]");
+            }
+            if let Some(sandbox) = &row.sandbox {
+                flags.push_str(&format!(" [sandbox {sandbox}]"));
             }
             if row.exited_unix.is_some() {
                 flags.push_str(" [exited]");
