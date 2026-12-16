@@ -1,8 +1,9 @@
-**Active milestone:** none. DaemonEye as an MCP server is next (not yet
-scoped); the PE starts it.
+**Active milestone:** M50 Live sandboxes
+([`README.md`](milestones/M50-live-sandboxes/README.md)), scoped 2026-12-15,
+release 2.22.0. DaemonEye as an MCP server moves after M50.
 M49 Sandbox fitting
 ([`README.md`](milestones/M49-sandbox-fitting/README.md)) closed 2026-12-15 as
-`2.21.0`, not yet pushed.
+`2.21.0`, pushed 2026-12-15.
 M48 Issue backlog
 ([`README.md`](milestones/M48-backlog/README.md)) closed 2026-12-13 as
 `2.20.0`, pushed 2026-12-13.
@@ -20,10 +21,15 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** none. The M49 retrospective is in the milestone
-README. The PE signed off on M49 and on the WORKFLOW.md
-validated-example fold (pre-dispatch check, rule 10). The follow-ups are
-filed as #35 and #36.
+**Active phase:** M50 phase 01 gate-keepalive-nits
+([`phase-01-gate-keepalive-nits.md`](milestones/M50-live-sandboxes/phase-01-gate-keepalive-nits.md)),
+todo: #35 (the startup gate's wait runs under the turn's keepalive) and
+#36 (the M49 nits). The PE confirms M50's proposed decisions before
+phase 02 is drafted.
+
+M49 closed: the retrospective is in the milestone README. The PE signed
+off on M49 and on the WORKFLOW.md validated-example fold (pre-dispatch
+check, rule 10). The follow-ups are filed as #35 and #36.
 
 M49 history: Phase 10e fit-live-close
 ([`phase-10e-fit-live-close.md`](milestones/M49-sandbox-fitting/phase-10e-fit-live-close.md)),

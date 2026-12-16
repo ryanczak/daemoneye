@@ -879,4 +879,5 @@ retrospective.
 M34 (function caps) was withdrawn by the PE on 2026-10-31.
 
 **Next:**
-- **DaemonEye as an MCP server** is next (M44 decision 2).
+- **M50 Live sandboxes** (2.22.0, scoped 2026-12-15): sandbox shells opened from a named profile, optionally running a built-in agent such as `claude` or `codex`, which the agent and the user watch and drive live; `run_sandbox` (#37); broader sbx option coverage; sandbox UI polish.
+- **DaemonEye as an MCP server** follows M50 (M44 decision 2).

@@ -1,0 +1,103 @@
+# M50 — Live sandboxes
+
+**Goal:** The agent and the user can launch a script, a command or a coding agent (`claude`, `codex`, …) in an sbx sandbox built from a named profile, then watch it and drive it live, as they do any PTY shell. The milestone also covers the sbx CLI options profiles lack and polishes the UI around sandboxes.
+
+**Status:** planning. Scoped 2026-12-15 against `adbd8d22` (2.21.0).
+
+**Release:** 2.22.0
+
+**Depends on:** M49 (released as 2.21.0). The fit engine (`sbx_trial::TrialReport`), the profile mounts, the startup-sweep gate and the `SbxBackend` shell substrate (M45) are what this milestone builds on.
+
+**Sources:**
+- The PE (2026-12-15): "daemoneye needs a tool to launch scripts and commands (i.e. claude, codex, etc.) in a sandbox in realtime. daemoneye must be able to view and control the script or command running in the sandbox … we also need to polish the UI, improve sbx CLI option coverage … make sure we are on the latest version of sbx."
+- Issue #37: no agent tool runs a command in a named sandbox profile now (`run_sandbox`).
+- Issues #30, #32, #35 and #36, folded in by the PE.
+
+## Decisions (PE, 2026-12-15)
+
+- **Tool shape: a sandbox shell, plus `run_sandbox`.**
+  - `open_shell` gains `sandbox: "<profile>"` and an optional `agent`. It returns an `sN` shell whose child is `sbx exec` into a live sandbox built from that profile.
+  - Every existing shell tool works on it unchanged. The AI uses `run_terminal_command` (`interactive: true` for a TUI such as `claude`), `send_input`, `read_shell_screen` and `watch_shell`. The user uses `/attach`, `/tail` and `top`.
+  - Issue #37's one-shot `run_sandbox` (the trial engine's report for an arbitrary command in a named profile) follows as its own phase.
+- **UI polish, all four areas, plus one addition:**
+  - sandbox visibility (`/shells`, `top`, the status bar, a `/sandbox` slash command);
+  - viewing a full-screen agent running in a VM (attach and tail: resize, a detach chord that does not collide, scrollback);
+  - plain-language approval panels for the sandbox tools;
+  - #30 and #32;
+  - **a visible cursor in the chat input** (the PE: "add a cursor (ie. \"_\") to the chat input dialog and make sure the cursor aligns with the text properly").
+- **sbx option coverage, all four groups:**
+  - ports and inspect;
+  - env, workdir and user;
+  - templates and lifecycle;
+  - clone and cloud extras.
+- **#35 and #36 are in M50.**
+- **sbx stays on the latest stable release.** At scoping that is v0.56.0, released 2026-12-09, installed (`docker-sbx 0.56.0-1`) and pinned in `tests/fixtures/sbx/v0.56.0/`. If a newer stable release lands during the milestone, an upgrade phase is inserted at once, as M49's phase 01 was.
+
+## Decisions confirmed (PE, 2026-12-15, after scoping)
+
+1. **Sandbox shells are local only.** A cloud profile is refused for `open_shell` and `run_sandbox`, as it is for chat sandboxes today. A cloud sandbox bills while it lives, and a live shell can idle for hours.
+2. **Approval.** Opening a sandbox shell is asked. The panel names the profile, the workload or agent, the network plan, the mounts and the secret names. `[A]pprove session` covers later opens of the same profile in the same session. `run_sandbox` is asked per call in the same way.
+3. **Ghosts are refused** `open_shell(sandbox)` and `run_sandbox`. A ghost's commands already run in its own sandbox.
+4. **The sandbox lives as long as its shell.** `close_shell`, the owner's end, or the shell's exit records the egress and tears the sandbox down. The chat idle reaper never reaps a sandbox whose shell is alive. Phase 11's `keep` is the only way a sandbox outlives its shell.
+5. **`agent` names an sbx built-in agent** (`claude`, `codex`, `copilot`, `cursor`, `devin`, `docker-agent`, `droid`, `kiro`, `opencode`, `shell`) as the sandbox's workload. The profile supplies everything else. The agent's own credentials are sbx's (`sbx secret set <service>`). DaemonEye never handles them.
+
+## Findings at scoping (2026-12-15)
+
+- **sbx v0.56.0 is the latest stable release.** `gh api repos/docker/sbx-releases/releases/latest` returns `v0.56.0`, published 2026-12-09. Only nightlies came after it. The apt candidate is the installed `0.56.0-1~ubuntu.26.04~resolute`.
+- **The shell substrate already does view and control.**
+  - `spawn_sbx_host` (`src/shell/session.rs`) runs a detached shell host whose child is `sbx exec -it -e DE_SHELL=<tag> <sandbox> bash`.
+  - `SbxBackend` routes STOP, CONT and HUP into the VM.
+  - `/attach` (`src/cli/attach.rs`) and `/tail` drive any PTY shell.
+  - What is missing is a way to *open* such a shell against a named profile, and a lifecycle that ties the sandbox to that shell.
+- **The chat sandbox has no profile** (#37). `ensure_chat_sandbox` passes `None`, so every chat `wait: false` sandbox gets `SandboxProfile::default()` (`network = "none"`).
+- **sbx options DaemonEye builds today:**
+  - `create`: `--name`, `--no-progress`, `--pull missing` (hard-coded), `--memory`, `--cpus`, `--static-mcp none`, `--kit`, `--kit-arg`, `--deny-network`, and in the cloud `--allow-network`, `--ttl` and `--on-timeout delete`;
+  - `exec -it`, `-e` and `-w`;
+  - `cp`, `stop`, `rm`, `ls --json`, `policy allow`, `policy log --json`, `secret …`, `kit validate`, `version`, `daemon status` and `diagnose`.
+- **sbx options DaemonEye does not build** (v0.56.0 `--help`):
+  - `create`: `-p/--publish`, `-e/--env`, `--env-file`, `-t/--template`, `--clone`, `--page-size`, `--profile` (governance), `--skills`, `--platform`, `--image-ref`, `-v/--volume` (cloud);
+  - `exec`: `-u/--user`, `--env-file`;
+  - the verbs `inspect`, `port`, `template`, `ttl`, `run`, `attach` (cloud), `move`, `volume` and `env`.
+- **The startup gate's wait has no keepalive** (#35). `route.rs`'s `TrialSandbox` arm waits on `wait_for_startup_sweep` before `trial_sandbox`'s cheap refusals. The chat `wait: false` path (`start_background_sandboxed`) runs its gate wait, create and staging under no keepalive at all.
+- **The chat input cursor.** `render_live_region` places the terminal cursor with `set_cursor_position` from `InputLine::cursor_visual_pos`. Nothing draws a visible cursor glyph. The PE reports that the cursor does not line up with the text.
+
+## Exit criteria
+
+- The AI can open a sandbox shell from a named profile, optionally with a built-in agent. It can launch a TUI agent in that shell, read its screen, type into it, and close it, and the sandbox is torn down. The user can `/attach` to the same shell and drive it.
+- The user can open, list and attach to sandbox shells with `/sandbox`. `/shells`, `top` and the status bar show which shells are sandboxed, and in which profile.
+- `run_sandbox` runs one command in a named profile and returns the trial report (#37).
+- Profiles cover `publish`, non-secret `env`, `workdir`, `template`, `pull`, `clone`, and the cloud `volumes` and `platform`. Live sandboxes can be inspected, have ports published, be kept and be saved as templates.
+- The chat input shows a visible cursor at the right cell for ASCII, wide characters, wrapped lines and hard newlines.
+- #30, #32, #35, #36 and #37 are closed.
+- The installed sbx is the latest stable release at the close. Its fixtures are under `tests/fixtures/sbx/<version>/`, and both live contracts pass on it.
+- The gates are green, and the four docs (CLAUDE.md, README.md, `docs/architecture.md` § 2.6, `assets/prompts/sre.toml`) describe what shipped.
+
+## Architecture references
+
+- `docs/architecture.md` § 2.6 Agent sandboxes (sbx)
+- `docs/architecture.md` § 1.2 Orchestration layer (the shell registry and the executor)
+
+## Phases
+
+The phases after 01 are a plan. Each is drafted against the tree its predecessors leave. Phases that need a live sbx measurement (02, 06, 09–12) get it at drafting, into `tests/fixtures/sbx/v0.56.0/`.
+
+| #  | Phase | Status |
+|----|-------|--------|
+| 01 | gate-keepalive-nits ([phase-01-gate-keepalive-nits.md](phase-01-gate-keepalive-nits.md)): #35 (the gate wait runs under the turn's keepalive, after the cheap refusals) and #36 (the M49 nits) | todo |
+| 02 | sandbox-shell-engine: `SandboxKind::Shell` (`de-shell-*`), a sandbox made from a named profile for one PTY shell, its lifecycle tied to that shell, startup adoption and the sweep; an internal API only | todo |
+| 03 | open-shell-sandbox: `open_shell(sandbox, agent?)`, its plain-language approval panel, the refusals, a keepalive around the create; `list_shells` and `get_shell_context` name the sandbox and the profile | todo |
+| 04 | run-sandbox: #37's one-shot `run_sandbox(profile, command, …)` on the trial engine, returning its report | todo |
+| 05 | sandbox-visibility: `/sandbox [profile] [agent]` (open and attach) and `/sandbox` (list); the sandbox and profile in `/shells` and `top`; a status-bar sandbox count | todo |
+| 06 | attach-agents: attach and tail for full-screen agents in a VM; resize reaches the VM; a configurable detach chord; scrollback | todo |
+| 07 | input-cursor: a visible cursor in the chat input and the panels' input lines, placed by display width | todo |
+| 08 | ui-issues: #30 (the escape-parser residue) and #32 (the `update_schedule` panel) | todo |
+| 09 | sbx-inspect-ports: `inspect --json` and `port` (argv, parsers pinned to fixtures); the profile's `publish`; tools to inspect a live sandbox and to publish or unpublish a port, always asked | todo |
+| 10 | sbx-env-workdir-user: the profile's non-secret `env` and `env_file` and its `workdir`; `exec -u` for sandbox commands | todo |
+| 11 | sbx-templates-lifecycle: the profile's `template` and `pull`; `keep` (a sandbox that outlives its shell, stopped, in a ledger the sweep spares); `template save`, always asked | todo |
+| 12 | sbx-clone-cloud: the profile's `clone`; the cloud `volumes` and `platform`; extending a running cloud sandbox's ttl | todo |
+| 13 | live-close: the docs pass, a latest-sbx check, both live contracts, a live agent-in-a-sandbox session, the close (PE gates) | todo |
+
+## Notes
+
+- **Not in M50:** `--page-size`, the governance `--profile`, `--skills`, `--image-ref`, `sbx move`, `sbx env` (sbxenv.yaml), `sbx volume` management, and cloud sandbox shells (proposed decision 1).
+- DaemonEye as an MCP server (M44 decision 2) moves after M50.
