@@ -1,7 +1,7 @@
 # Phase 01 — gate-keepalive-nits: the startup gate's wait runs under the turn's keepalive (#35), and the M49 nits (#36)
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-15
 **Depends on:** none (M49 closed as 2.21.0)
 **Estimated diff:** about +200 lines: one wait moved and wrapped, one call wrapped, one message helper, six small wording and code nits, five tests
@@ -337,3 +337,11 @@ kill: (-2846793): No such process
 **Commit:** 10ba6a7bb4bc6e899036db7cb8b9f02072a1a0d0
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-15
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash
+- **Scope deviations:** none. The gate wait sits in a small `wait_startup_gate` helper so `trial_sandbox` stays within its 150-line cap. Nit (not bounced): `start_approved` folds a failed keepalive send into the start-error branch instead of returning it with `?`. The error still propagates, because that branch's own `ToolResult` send to the dead client fails with `?`. Before it does, the command is recorded as failed (`finish_command(cmd_id, 1)`) and the message says "Nothing was started", even though the dropped future may have been part-way through the create. Also a nit: `let r: … = …; r` is a let-and-return.
+- **Calibration:** One escalation round-trip, not a bounce. The first dispatch hard-failed with a NoProgressStall (100 read-only turns, no edits). The refined re-dispatch (7e4cc639: trivial edits first, the sre.toml rewrap given verbatim, the fixtures named) completed in 295 turns. The executor wrote mutation checks 2 and 3 up as prose, without pasting output. The reviewer ran both, and each named test FAILED: mutation 2 (the wait moved above the ghost refusal) failed `a_ghost_trial_does_not_wait_for_the_gate` at its `Ghost Shell` assert, and mutation 3 (the wrapper removed in `start_approved`) failed `a_background_start_waiting_on_the_gate_sends_keepalives` with no `KeepAlive` frame. Reviewer gates: fmt clean; build and clippy exit 0; `cargo test` gave 16 `test result:` lines, all `ok.` (lib 4506 passed). AC 1–9 met (AC5: 5 → 4). The sre.toml word sequence is unchanged. Neither `find` check of the real HOME against the marker printed anything.
