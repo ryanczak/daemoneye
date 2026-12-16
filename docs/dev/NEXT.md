@@ -21,11 +21,17 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 05c sandbox-status-count
-([`phase-05c-sandbox-status-count.md`](milestones/M50-live-sandboxes/phase-05c-sandbox-status-count.md)),
-todo: a `sandboxes` counter on the presence push and the chat status bar.
+**Active phase:** M50 phase 06a attach-keys
+([`phase-06a-attach-keys.md`](milestones/M50-live-sandboxes/phase-06a-attach-keys.md)),
+todo: a configurable detach key that does not collide with full-screen agents,
+and the keys a full-screen program owns. Phase 06 was split into 06a and 06b.
 
-M50 history: Phase 05b sandbox-slash
+M50 history: Phase 05c sandbox-status-count
+([`phase-05c-sandbox-status-count.md`](milestones/M50-live-sandboxes/phase-05c-sandbox-status-count.md)),
+done 2026-12-16 (escalated: the executor built it in 224 turns; the bounce for
+substring assertions was fixed by the architect, who also found a glyph clash
+in the symbols dialect, bc021b2e).
+Phase 05b sandbox-slash
 ([`phase-05b-sandbox-slash.md`](milestones/M50-live-sandboxes/phase-05b-sandbox-slash.md)),
 done 2026-12-16 (escalated: the executor built it in 388 turns; the bounce for
 a no-op statement and partial assertions was fixed by the architect, e3456ab8).
