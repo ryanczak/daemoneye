@@ -1,7 +1,7 @@
 # Phase 05b — sandbox-slash: `/sandbox` lists, opens and attaches
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-16
 **Depends on:** phase 03b (`open_approved_sandbox_shell_with`), phase 05a (`ShellInfo.sandbox` / `profile`)
 **Estimated diff:** about +350 lines: one IPC request, one daemon handler file, one client module, the help line, nine tests
@@ -120,3 +120,142 @@ and `sandbox_shell_refusal` are where fact 2 says, `render_shell_list` is
 `test_support` fake (`fake`, `push_ready`, `ok_run`,
 `spawn_in_process_host`) plus `SandboxState::set_sbx_runner` all exist.
 Beginning Edit 1: the `Request::SandboxOpen` variant.
+
+### Update — 2026-12-16 16:24 (complete, server-authored)
+
+**Summary:** Phase 05b is implemented and committed (`5b6e73b`). `Request::SandboxOpen { profile, agent }` rides the wire (no protocol bump), the daemon handles it in the new `src/daemon/server/sandbox_open.rs` — refusing through the engine's own `sandbox_shell_refusal` before any sbx call, then opening with `Owner::User` and attaching client-side like `/shell` — and the client side lives in the new `src/cli/commands/slash_sandbox.rs` (parser, pure list render, open-and-attach) plus a dispatch branch in `chat_loop.rs`, the `HELP_TEXT` line, and a README table row. All nine named tests exist and pass; the three mutation checks each made their named test fail and were restored.
+
+**Notes for review**
+
+- **Adaptation 1 (engine call):** the handler calls `shell_sandbox::open_sandbox_shell_with` directly instead of fact 2's `open_approved_sandbox_shell_with` — the latter is sentence-rendering for the AI and lives in a private module; the engine call is the same path it wraps, with `sbx_runner()` as the seam, exactly as the spec's fact 3 required (`SbxRunner`-free handler, `SandboxState::set_sbx_runner` in tests). `shells.rs` stays at its allowlisted 801 (I only made its test module `pub(crate)` to share `parse_response`/`spawn_in_process_host` with the new tests).
+- **Adaptation 2 (dispatch):** the `/sandbox` branch sits next to `/shell`'s in `dispatch_local_or_slash` (before the generic slash dispatcher, which never sees it), matching how `/shell` itself is dispatched.
+- **Allowlist growth:** `ipc.rs` 812→821 and a new `ipc_tests.rs` 2031 test-line entry, each with a reason — the spec's "raise by exactly that" couldn't predict the final count.
+- **E2E evidence** (in the phase Update Log): all five acceptance criteria run from `bash -c` — criterion 1 empty, criterion 2 `1`, criterion 3 `0`, criterion 4 `0` (15 `test result: ok.` lines, 4587 lib tests), criterion 5 `sbx ls --json` = `[]` before and after; three mutation runs each printed `test result: FAILED. 0 passed; 1 failed` for the named test. One real fix during the work: my first test-home fixture wrote an unknown `[kit]` table, which made `Config::load` fall back to defaults and the sandbox read as disabled — removed it.
+- Status left at `in-progress`; the completion tail is yours.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+re ... ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_chained_write ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.45s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-9a8ec87f6f1f8559)
+kill: (9290): No such process
+kill: (-9973): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-5a6da90ab1e9eb31)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-d8baf12065177406)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ec2d314637a4a563)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-ad4628facc5476c7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-0e6baf80ccd0dbb0)
+     Running tests/integration.rs (target/debug/deps/integration-db1f6e4aac01a0a2)
+     Running tests/isolation.rs (target/debug/deps/isolation-e06ea5daa164d46a)
+     Running tests/layering.rs (target/debug/deps/layering-dd18a88da4d6e563)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-f0aeef2cfcb5675f)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-88f46071eb83187d)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-895a4dd179b8837f)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-b6f05e3d9fa01db1)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-a11c0763e605e87f)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-240594a888a7be78)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `README.md` — +1 -0
+- `docs/dev/milestones/M50-live-sandboxes/README.md` — +1 -1
+- `docs/dev/milestones/M50-live-sandboxes/phase-05b-sandbox-slash.md` — +10 -1
+- `src/cli/commands/chat.rs` — +10 -0
+- `src/cli/commands/chat_loop.rs` — +20 -0
+- `src/cli/commands/slash.rs` — +100 -2
+- `src/cli/commands/slash_sandbox.rs` — +152 -0
+- `src/daemon/server/mod.rs` — +18 -0
+- `src/daemon/server/sandbox_open.rs` — +64 -0
+- `src/daemon/server/sandbox_open_tests.rs` — +159 -0
+- `src/daemon/server/shells.rs` — +1 -1
+- `src/daemon/server/shells_tests.rs` — +2 -2
+- `src/ipc.rs` — +9 -0
+- `src/ipc_tests.rs` — +39 -0
+- `tests/hygiene_allowlist.txt` — +6 -2
+
+**Commit:** 5b6e73b144c91e93c0a923b973928f87e6e2cb9f
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
