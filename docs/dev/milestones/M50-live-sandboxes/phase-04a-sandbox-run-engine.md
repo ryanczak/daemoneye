@@ -153,3 +153,82 @@ Read the facts first. Widen your reading only if a fact proves wrong, and log wh
 ### Update — 2026-12-16 02:29 (progress)
 
 Work has begun: the phase status is in-progress, and the reading pass over the named files (`sbx_names.rs`, `sbx_backend.rs`, `ghost_sandbox.rs`, `shell_sandbox.rs`, `sbx_trial.rs`) is done. Edit 1 (`SandboxKind::Run`) is next.
+
+### Update — 2026-12-16 03:25 (end-to-end verification)
+
+All six acceptance criteria, run from `bash -c '…'`, captured mechanically into
+/tmp/e2e-04a.txt and /tmp/e2e-04c.txt; the block's own exit marker printed
+`exit=0`.
+
+**Criterion 1** — the nine named tests exist (`grep -rqE "fn $t\b" src/`):
+
+```
+(no missing: lines = all nine present)
+```
+
+**Criterion 2** — `grep -c "de-run-" src/shell/sbx_names.rs`:
+
+```
+6
+```
+
+**Criterion 3** — `grep -c "and sandbox runs are local"
+src/daemon/executor/ghost_sandbox.rs`:
+
+```
+1
+```
+
+**Criterion 4** — `git diff 7a25d039 --stat -- src/daemon/executor/mod.rs | wc -l`:
+
+```
+0
+```
+
+**Criterion 5** — `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'`:
+
+```
+0
+```
+
+The full suite's largest line: `test result: ok. 4553 passed; 0 failed; 10
+ignored; 0 measured; 0 filtered out; finished in 166.23s` (16 `test result: ok`
+segments total, 0 non-ok).
+
+**Criterion 6** — no test reached a real sbx:
+
+```
+before: []
+after: []
+```
+
+**Mutation checks** (each applied once, the named test run, restored; each must
+FAIL):
+
+1. Skip the teardown on the timeout path (early `return report` after the
+   `Err(_elapsed)` arm) →
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4562 filtered out; finished in 0.01s
+```
+
+   (`run_in_sandbox_times_out_and_still_tears_down` — the test failed with "the
+   timeout path still tears the sandbox down".)
+
+2. Drop the `de-run-` prefix from `is_daemon_sandbox` →
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4562 filtered out; finished in 0.00s
+```
+
+   (`run_sandbox_names_are_de_run_and_twelve_hex`.)
+
+3. Stop masking the stderr (pass the raw stderr to `tail`) →
+
+```
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4562 filtered out; finished in 0.04s
+```
+
+   (`run_in_sandbox_reports_missing_commands_and_masks_output`.)
+
+Each was restored and the named test re-run green afterwards.
