@@ -20,6 +20,45 @@ Work on the sandbox-shell-prompt phase has begun: the pure line builder, the
 two IPC variants, the client panel with the per-profile session grant,
 `ask`'s denial and the daemon-side ask helper, with the eight named tests.
 
+### Update — 2026-12-16 07:20 (end-to-end verification)
+
+The gate set and the acceptance criteria, run against the real artifacts after
+`cargo fmt --all`:
+
+- `cargo fmt --all -- --check` — clean.
+- `cargo build` — clean, no new warnings.
+- `cargo clippy --all-targets --all-features -- -D warnings` — clean.
+- `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`
+  (every `test result:` line is `ok.`; full suite green).
+- AC1: the eight named tests all exist — the `for t in …; do grep -rqE
+  "fn $t\b" src/ || echo "missing: $t"; done` loop printed nothing.
+- AC2: `grep -c "SandboxShellPrompt" src/cli/program_status_emit.rs` → `2`.
+- AC3: `grep -c "sandbox_profiles" src/cli/commands/approval.rs` → `3`.
+- AC4 (preservation): `git diff 0481bcfc -- src/ipc.rs | grep -c
+  "PROTOCOL_VERSION"` → `0`.
+- AC5 (preservation): `cargo test --lib draft_grants` →
+  `test result: ok. 3 passed; 0 failed; …`.
+- AC6 (preservation): full suite's non-`ok.` `test result:` count → `0`.
+
+Mutation checks (each run once against the real test, then restored with the
+file byte-identical to the committed copy):
+
+1. Removing the session-grant short-circuit from `decide_sandbox_shell` →
+   `test cli::commands::stream::prompts_sandbox::tests::the_sandbox_panel_grants_the_profile_for_the_session ... FAILED`,
+   `test result: FAILED. 0 passed; 1 failed; …`.
+2. Making `parse_sandbox_shell_reply` ignore the reply's id →
+   `test daemon::executor::shell_sandbox::ask_tests::ask_sandbox_shell_reads_approved_declined_and_redirect ... FAILED`,
+   `test result: FAILED. 0 passed; 1 failed; …`.
+3. Emitting the secret's `source` in a secret line →
+   `test config::sandbox_shell_lines::tests::sandbox_shell_lines_name_every_grant_in_order ... FAILED`,
+   `test result: FAILED. 0 passed; 1 failed; …`.
+
+Notes: fact 6 applied — `src/ipc.rs` went over the 800-line cap
+(808 production lines), so `file src/ipc.rs 808` was added to
+`tests/hygiene_allowlist.txt` with a one-line reason, as the fact authorizes.
+The daemon-side test drives the real `StreamClient` over in-memory buffers
+(the same seam `dispatch_fit_apply.rs`'s tests use), not a hand-rolled fake.
+
 
 ## Goal
 
