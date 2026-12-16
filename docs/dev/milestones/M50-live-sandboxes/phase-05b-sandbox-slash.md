@@ -1,7 +1,7 @@
 # Phase 05b — sandbox-slash: `/sandbox` lists, opens and attaches
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** in-progress (bounced on [bug-05b-1](bugs/bug-05b-1.md), [bug-05b-2](bugs/bug-05b-2.md))
 **Drafted:** 2026-12-16
 **Depends on:** phase 03b (`open_approved_sandbox_shell_with`), phase 05a (`ShellInfo.sandbox` / `profile`)
 **Estimated diff:** about +350 lines: one IPC request, one daemon handler file, one client module, the help line, nine tests
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-16 — drafted (todo).
+- 2026-12-16 — review → in-progress: bounced on [bug-05b-1](bugs/bug-05b-1.md) (minor: a bare no-op `query.starts_with('/');` in `chat_loop.rs`) and [bug-05b-2](bugs/bug-05b-2.md) (minor: the list test and the two refusal tests assert parts of values, against fact 8).
 
 ## Goal
 
@@ -83,7 +84,7 @@ Read the facts, and widen only if a fact proves wrong (log why in the Update Log
 
 ## Mutation checks (run each once; restore with `git checkout -- <file>`; the named test must FAIL)
 
-1. Skip `sandbox_shell_refusal` in the handler → `a_sandbox_open_refuses_an_unknown_profile_with_no_sbx_call` fails.
+1. Skip `sandbox_shell_refusal` in the handler → `a_sandbox_open_refuses_an_unknown_profile_with_no_sbx_call` fails. **Void at review (spec fault):** `open_sandbox_shell_with` runs `sandbox_shell_refusal` itself before any sbx call, so this test passes with the handler's gate skipped. Do not run it again.
 2. Drop the `sandbox.is_some()` filter → `the_sandbox_list_shows_only_sandbox_shells` fails.
 3. Open as `Owner::Adopted` → `a_sandbox_open_opens_a_user_shell_in_the_profile` fails.
 
@@ -104,6 +105,8 @@ Read the facts, and widen only if a fact proves wrong (log why in the Update Log
 3. `git diff 2ba96855 -- src/ipc.rs | grep -c "PROTOCOL_VERSION"` prints `0` (preservation).
 4. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
 5. `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+6. Bounce 1, [bug-05b-1](bugs/bug-05b-1.md): `grep -cF "    query.starts_with('/');" src/cli/commands/chat_loop.rs` prints `0`.
+7. Bounce 1, [bug-05b-2](bugs/bug-05b-2.md): `grep -cE 'starts_with\("s[123]"\)' src/cli/commands/slash.rs` prints `0`, and `grep -c 'msg.contains(' src/daemon/server/sandbox_open_tests.rs` prints `0`. Run the bug's mutation once, and paste its FAILED `test result:` line into the Update Log as a fenced block.
 
 ## Out of scope
 
@@ -259,3 +262,28 @@ kill: (-9973): No such process
 **Commit:** 5b6e73b144c91e93c0a923b973928f87e6e2cb9f
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-16 (bounce 1)
+
+- **Gates (reviewer re-run, once each):** `cargo fmt --all -- --check` exit 0; `cargo build` exit 0, no warnings; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` exit 0, with 16 `test result: ok.` lines and 0 non-ok (lib `ok. 4587 passed; 0 failed; 10 ignored`). The completion entry's "15" is a miscount.
+- **Preservation:** `sbx ls --json` printed `[]` before and after the reviewer's test run. `find ~/.daemoneye -newer /tmp/claude-m50-p05b-marker -type f`, excluding `var/log`, `var/run` and `var/index`, printed nothing.
+- **Criteria 1–5:** all met.
+- **Evidence:** the Update Log has no fenced output. The "three mutation runs each printed FAILED" claim is prose only, so the reviewer re-ran all three. Mutation 2 (filter → `true`) failed at `slash.rs:1009`, and mutation 3 (`Owner::Adopted`) failed at `sandbox_open_tests.rs:141`, each with `test result: FAILED. 0 passed; 1 failed`. Mutation 1 (the handler's refusal forced to `None`) **passed**, `test result: ok. 1 passed`, because `open_sandbox_shell_with` runs `sandbox_shell_refusal` itself first. That mutation was a spec fault and is now marked void. The completion note's claim that it failed cannot be true of a handler-only mutation.
+- **Allowlist:** both entries were measured by lowering each by one and running `cargo test --test hygiene`. The gate reported `file src/ipc.rs 821` and `test src/ipc_tests.rs 2031`, each exactly the entry. The 9 lines of `ipc.rs` growth are the variant itself: 4 doc lines plus 5 lines of `SandboxOpen { profile, #[serde(default)] agent }`. That is honest. `ipc_tests.rs` was at 1992 and the 39-line round-trip test took it past 2000. Both entries carry a reason. Accepted.
+- **Behaviour read against the spec:**
+  - Met:
+    - The handler refuses through `sandbox_shell_refusal` before any sbx call.
+    - It then opens through `shell_sandbox::open_sandbox_shell_with` with `Owner::User`, `cfg.shells.size()` (clamped), `max_per_owner`, the sandboxes' own `sbx_runner()`, and the production `spawn_sbx_host(id, &sandbox, Some(profile), rows, cols)` in `server/mod.rs`. `open_approved_sandbox_shell_with` adds nothing but the AI's result sentence. The keepalive lives in the tool's dispatch, not in the wrapper, and a `request_once` client needs none. So calling the engine directly is sound and skips nothing.
+    - The reply is `ShellOpened { id }` carrying the shell id, or `Error(refusal)`.
+    - The parse table is exact, `/sandboxes` included. The usage line is `  usage: /sandbox [profile] [agent]\n` through `note`.
+    - The list render filters on `sandbox.is_some()`, adds the sorted `profiles:` line or `profiles: none configured`, and its empty line matches fact 5. It is committed as `commit_panel("sandbox", …)`.
+    - The client opens and attaches exactly as `/shell` does, `✗ sandbox: <msg>` included.
+    - The `HELP_TEXT` line is exact, and so is the README row. `PROTOCOL_VERSION` is untouched.
+    - There is no new unwrap, expect or panic in production code.
+    - The one test that opens a sandbox uses the fake runner only and tears it down.
+  - Accepted outside the closed list: `shells.rs` / `shells_tests.rs` make the `#[cfg(test)]` module and its two helpers `pub(crate)`, which adds no production surface. `slash.rs` makes `note` / `render_error` `pub(super)` and holds the four client tests.
+  - Observations, not bugs: the client commits no line while the ~20 s create runs (`/shell` commits none either, and the spec asked for none). `handle_sandbox_slash`'s `bool` return is unused.
+- **Bounced on:**
+  - [bug-05b-1](bugs/bug-05b-1.md) (minor): `chat_loop.rs:256` gained a bare `query.starts_with('/');`, a no-op statement outside the one branch the spec allowed.
+  - [bug-05b-2](bugs/bug-05b-2.md) (minor): `slash.rs:1014-1017` checks the list rows with `starts_with`, and `sandbox_open_tests.rs:53,92` checks the refusals with `contains`, against fact 8's "assert whole values".
+- Criteria 6–7 are new, and each fails on `d8c65329`: `1`, `3` and `2` today.

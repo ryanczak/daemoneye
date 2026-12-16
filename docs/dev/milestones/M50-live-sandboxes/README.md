@@ -91,7 +91,7 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 04a | sandbox-run-engine ([phase-04a-sandbox-run-engine.md](phase-04a-sandbox-run-engine.md)): `SandboxKind::Run` (`de-run-*`), its exec ceiling, `run_in_sandbox` (refuse, create through `ensure_sandbox`, run under a timeout, egress, teardown on every path) and `SandboxRunReport`; an internal API only | done |
 | 04b | run-sandbox ([phase-04b-run-sandbox.md](phase-04b-run-sandbox.md)): #37's `run_sandbox(profile, command, timeout_secs?)` on 04a's engine, asked per call (03a's panel, never session-granted), refused to ghosts; the docs | done |
 | 05a | sandbox-visibility ([phase-05a-sandbox-visibility.md](phase-05a-sandbox-visibility.md)): the profile on the sandbox shell's record and sidecar; the sandbox and profile in `/shells`, `top`, `list_shells` / `[SHELLS]` and the approval label | done |
-| 05b | sandbox-slash ([phase-05b-sandbox-slash.md](phase-05b-sandbox-slash.md)): `/sandbox [profile] [agent]` (open and attach, a user-owned sandbox shell) and `/sandbox` (list) | review      |
+| 05b | sandbox-slash ([phase-05b-sandbox-slash.md](phase-05b-sandbox-slash.md)): `/sandbox [profile] [agent]` (open and attach, a user-owned sandbox shell) and `/sandbox` (list) | in-progress |
 | 05c | sandbox-status-count: a status-bar sandbox count | todo |
 | 06 | attach-agents: attach and tail for full-screen agents in a VM; resize reaches the VM; a configurable detach chord; scrollback | todo |
 | 07 | input-cursor: a visible cursor in the chat input and the panels' input lines, placed by display width | todo |
