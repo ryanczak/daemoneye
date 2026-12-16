@@ -335,3 +335,7 @@ kill: (-3386700): No such process
 **Commit:** 3ea9ec5e80a6637dbaa453a936679ad80e5bc186
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Architect spec correction — 2026-12-16 (2dc062b7)
+
+Edit 1 specified secret lines as `secret: <name>`. `mask_sensitive` redacts that form as a `secret: value` assignment, so the panel would have shown `<REDACTED>`. M49's `fit_grants` met the same problem (`a_secret_grant_line_survives_masking`). The architect changed the lines to `secret <service> (an sbx service secret)` and `secret <env> (a custom sbx secret)`, and added `a_sandbox_secret_line_survives_masking`; the old wording makes that test fail (`test result: FAILED. 0 passed; 1 failed`). This was the spec's error, not the executor's.
