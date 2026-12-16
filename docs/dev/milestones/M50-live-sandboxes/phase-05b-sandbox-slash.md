@@ -1,7 +1,7 @@
 # Phase 05b — sandbox-slash: `/sandbox` lists, opens and attaches
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress (bounced on [bug-05b-1](bugs/bug-05b-1.md), [bug-05b-2](bugs/bug-05b-2.md))
+**Status:** done
 **Drafted:** 2026-12-16
 **Depends on:** phase 03b (`open_approved_sandbox_shell_with`), phase 05a (`ShellInfo.sandbox` / `profile`)
 **Estimated diff:** about +350 lines: one IPC request, one daemon handler file, one client module, the help line, nine tests
@@ -11,6 +11,7 @@
 
 - 2026-12-16 — drafted (todo).
 - 2026-12-16 — review → in-progress: bounced on [bug-05b-1](bugs/bug-05b-1.md) (minor: a bare no-op `query.starts_with('/');` in `chat_loop.rs`) and [bug-05b-2](bugs/bug-05b-2.md) (minor: the list test and the two refusal tests assert parts of values, against fact 8).
+- 2026-12-16 — takeover → done: the architect fixed bug-05b-1 and bug-05b-2 directly (e3456ab8).
 
 ## Goal
 
@@ -287,3 +288,26 @@ kill: (-9973): No such process
   - [bug-05b-1](bugs/bug-05b-1.md) (minor): `chat_loop.rs:256` gained a bare `query.starts_with('/');`, a no-op statement outside the one branch the spec allowed.
   - [bug-05b-2](bugs/bug-05b-2.md) (minor): `slash.rs:1014-1017` checks the list rows with `starts_with`, and `sandbox_open_tests.rs:53,92` checks the refusals with `contains`, against fact 8's "assert whole values".
 - Criteria 6–7 are new, and each fails on `d8c65329`: `1`, `3` and `2` today.
+
+### Review verdict — 2026-12-16 (after takeover)
+
+- **Verdict:** escalated. The executor built the phase; the architect took over the one bounce.
+- **Bounces:** 1:
+  - [bug-05b-1](bugs/bug-05b-1.md): a no-op `query.starts_with('/');`.
+  - [bug-05b-2](bugs/bug-05b-2.md): three partial assertions.
+- **Executor:** GLM-5.3-Flash built the phase in 388 turns. Claude Opus 5.5 (direct) did the bounce fix in `e3456ab8`. The fix also commits an opening line (`⧉ opening a sandbox from profile <p> — the create takes a few seconds`) before the ~20 s create, which the reviewer had noted.
+- **Scope deviations:**
+  - The handler calls `shell_sandbox::open_sandbox_shell_with` directly. That is sound: the approved wrapper only adds the AI's sentence.
+  - The `shells.rs` test module is now `pub(crate)`. This is test-only.
+  - Mutation 1 is void: the engine runs the same refusal, which is the spec's fault.
+- **Calibration:** a mutation on a guard that the callee repeats cannot fail a test. A spec's mutation must target a check that nothing downstream duplicates.
+- **Takeover evidence:**
+  - fmt and clippy `-D warnings` are clean.
+  - `cargo test` printed 16 `test result:` lines, all `ok.` (lib: `test result: ok. 4587 passed; 0 failed; 10 ignored`).
+  - `sbx ls --json` printed `[]` before and after the run.
+  - Criteria 6 and 7 printed `0`, `0` and `0`.
+  - Mutation: putting the `profiles:` line first made `the_sandbox_list_shows_only_sandbox_shells` fail. Output, then restored:
+
+    ```
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4596 filtered out; finished in 0.01s
+    ```

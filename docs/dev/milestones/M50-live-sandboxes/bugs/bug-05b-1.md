@@ -1,7 +1,7 @@
 # Bug 1 on phase-05b: a bare no-op statement in the chat dispatch
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (e3456ab8, architect takeover)
 **Filed:** 2026-12-16
 
 ## What's wrong

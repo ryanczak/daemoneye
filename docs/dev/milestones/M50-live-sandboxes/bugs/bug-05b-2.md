@@ -1,7 +1,7 @@
 # Bug 2 on phase-05b: three tests assert parts of a value, not the whole value
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (e3456ab8, architect takeover)
 **Filed:** 2026-12-16
 
 ## What's wrong
