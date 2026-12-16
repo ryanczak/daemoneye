@@ -1021,6 +1021,49 @@ async fn shell_ipc_refuses_an_unknown_shell() {
 }
 
 #[tokio::test]
+async fn shell_list_carries_sandbox_and_profile() {
+    let (_guard, _dir) = crate::test_home();
+    let reg = ShellRegistry::default();
+    let owner = Owner::User;
+    let host_id = crate::shell::spawn_for(&reg, owner.clone(), 5, false, |_id| async { Ok(()) })
+        .await
+        .unwrap();
+    let sbx_id = crate::shell::spawn_for_in_sandbox(
+        &reg,
+        owner,
+        5,
+        "de-shell-0123456789ab".to_string(),
+        false,
+        |_id| async { Ok(()) },
+    )
+    .await
+    .unwrap();
+    with_shells(&reg, |store| {
+        store.get_mut(sbx_id.as_str()).unwrap().profile = Some("dev".to_string());
+    });
+
+    let mut tx: Vec<u8> = Vec::new();
+    handle_shell_list(&mut tx, &reg).await.unwrap();
+    let Response::ShellList { shells } = parse_response(&tx) else {
+        panic!("expected a ShellList response, got {tx:?}");
+    };
+    let find = |id: &crate::shell::ShellId| {
+        shells
+            .iter()
+            .find(|s| s.id == id.as_str())
+            .map(|s| (s.sandbox.clone(), s.profile.clone()))
+    };
+    assert_eq!(
+        find(&sbx_id),
+        Some((
+            Some("de-shell-0123456789ab".to_string()),
+            Some("dev".to_string())
+        ))
+    );
+    assert_eq!(find(&host_id), Some((None, None)));
+}
+
+#[tokio::test]
 async fn shell_list_carries_each_shells_flags() {
     let (_guard, _dir) = crate::test_home();
     let reg = ShellRegistry::default();

@@ -216,8 +216,18 @@ pub(super) fn render_shell_list(
                 None => "—".to_string(),
             };
             format!(
-                "{}  host:{}  owner:{}  {}  age:{}  last:{}",
-                s.id, s.host, owner, state, age, last
+                "{}  host:{}{}  owner:{}  {}  age:{}  last:{}",
+                s.id,
+                s.host,
+                match (&s.sandbox, &s.profile) {
+                    (Some(_), Some(p)) => format!("  sandbox:{p}"),
+                    (Some(sb), None) => format!("  sandbox:{sb}"),
+                    (None, _) => String::new(),
+                },
+                owner,
+                state,
+                age,
+                last
             )
         })
         .collect()
@@ -655,6 +665,8 @@ mod tests {
             foreground: None,
             last_line: None,
             programs: Vec::new(),
+            sandbox: None,
+            profile: None,
         }
     }
 
@@ -705,6 +717,25 @@ mod tests {
         assert!(rows[0].contains("shells:0"), "{}", rows[0]);
         assert!(rows[1].contains("hosts.<name>.ssh"), "{}", rows[1]);
         assert!(!rows[1].contains("config.toml"), "{}", rows[1]);
+    }
+
+    #[test]
+    fn render_shell_list_names_a_shells_sandbox() {
+        let mut profiled = shell("s1", "local", "user", NOW - 60);
+        profiled.sandbox = Some("de-shell-0123456789ab".to_string());
+        profiled.profile = Some("dev".to_string());
+        let mut bare = shell("s2", "local", "user", NOW - 60);
+        bare.sandbox = Some("de-shell-ba5eba5eba5e".to_string());
+        let host = shell("s3", "local", "user", NOW - 60);
+        assert_eq!(
+            render_shell_list(&[profiled, bare, host], "mine", NOW),
+            vec![
+                "s1  host:local  sandbox:dev  owner:user  live  age:1m  last:—".to_string(),
+                "s2  host:local  sandbox:de-shell-ba5eba5eba5e  owner:user  live  age:1m  last:—"
+                    .to_string(),
+                "s3  host:local  owner:user  live  age:1m  last:—".to_string(),
+            ]
+        );
     }
 
     #[test]

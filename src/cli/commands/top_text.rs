@@ -407,10 +407,16 @@ pub(crate) fn shells_text(panel: &ShellsPanel) -> String {
                 }
                 None => s.foreground.as_deref().unwrap_or("-").to_string(),
             };
+            let sandbox = match (&s.sandbox, &s.profile) {
+                (Some(_), Some(p)) => format!(" sandbox:{p}"),
+                (Some(sb), None) => format!(" sandbox:{sb}"),
+                (None, _) => String::new(),
+            };
             format!(
-                "{} {} {} {}",
+                "{} {}{} {} {}",
                 s.id,
                 short_owner(&s.owner),
+                sandbox,
                 foreground,
                 s.last_line.as_deref().unwrap_or("-")
             )

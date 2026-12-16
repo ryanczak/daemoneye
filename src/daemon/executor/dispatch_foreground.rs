@@ -111,8 +111,28 @@ fn pinned_shell(picked: Option<&crate::shell::ShellId>) -> String {
 
 /// The label the approval panel is titled with: where the command runs and
 /// which shell the approved run is pinned to (`user@host:sN`, `host:sN`
-/// without a user, `…:new` when nothing was picked).
-fn build_shell_label(host: &crate::host::HostId, picked: Option<&crate::shell::ShellId>) -> String {
+/// without a user, `…:new` when nothing was picked). A picked sandbox shell
+/// is titled `sandbox:<profile-or-name>:sN` instead — the command runs
+/// inside a VM, so a daemon host name would say where its host process
+/// lives, not where the command runs.
+fn build_shell_label(
+    shells: &crate::shell::ShellRegistry,
+    host: &crate::host::HostId,
+    picked: Option<&crate::shell::ShellId>,
+) -> String {
+    if let Some(id) = picked {
+        let sandbox = crate::shell::with_shells(shells, |store| {
+            store.get(id.as_str()).and_then(|r| {
+                r.sandbox.clone().map(|sb| match &r.profile {
+                    Some(p) => format!("sandbox:{p}"),
+                    None => format!("sandbox:{sb}"),
+                })
+            })
+        });
+        if let Some(where_part) = sandbox {
+            return format!("{where_part}:{}", id.as_str());
+        }
+    }
     use super::shell_label::{local_username, shell_where_label};
     match host {
         crate::host::HostId::Local => shell_where_label(
@@ -223,7 +243,7 @@ where
                     Ok(picked) => picked,
                     Err(msg) => return refuse_before_prompt(client, id, msg).await,
                 };
-                let shell_label = build_shell_label(&host, picked.as_ref());
+                let shell_label = build_shell_label(shells, &host, picked.as_ref());
                 let run_shell = Some(pinned_shell(picked.as_ref()));
                 match prompt_and_await_approval(
                     ApprovalRequest {
@@ -1053,6 +1073,36 @@ mod approved_path_tests {
         assert_eq!(pinned_shell(None), "new");
         let id = crate::shell::ShellId::parse("s4").expect("s4 parses");
         assert_eq!(pinned_shell(Some(&id)), "s4", "a picked id pins itself");
+    }
+
+    /// A sandbox shell is titled by its sandbox, never by the daemon host:
+    /// the command runs inside the VM.
+    #[tokio::test]
+    async fn a_sandbox_shell_label_names_the_sandbox() {
+        let (_home, _dir) = crate::test_home();
+        let reg = crate::shell::ShellRegistry::default();
+        let id = crate::shell::spawn_for_in_sandbox(
+            &reg,
+            Owner::User,
+            5,
+            "de-shell-0123456789ab".to_string(),
+            false,
+            |_id| async { Ok(()) },
+        )
+        .await
+        .expect("the sandbox shell registers");
+        let local = crate::host::HostId::Local;
+        assert_eq!(
+            build_shell_label(&reg, &local, Some(&id)),
+            format!("sandbox:de-shell-0123456789ab:{}", id.as_str())
+        );
+        crate::shell::with_shells(&reg, |store| {
+            store.get_mut(id.as_str()).unwrap().profile = Some("dev".to_string());
+        });
+        assert_eq!(
+            build_shell_label(&reg, &local, Some(&id)),
+            format!("sandbox:dev:{}", id.as_str())
+        );
     }
 
     /// An explicit shell id labels itself.

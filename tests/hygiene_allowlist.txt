@@ -74,3 +74,6 @@ file src/ipc.rs 812
 # reader's profile branch plus `valid_profile_name`) and the `profile` field
 # on `ShellRecord` push registry.rs past its cap.
 file src/shell/registry.rs 835
+# M50 phase-05a — `handle_shell_list` fills `ShellInfo`'s new `sandbox` and
+# `profile` fields, which puts src/daemon/server/shells.rs one line over its cap.
+file src/daemon/server/shells.rs 801

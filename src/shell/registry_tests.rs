@@ -1321,3 +1321,84 @@ fn reap_and_sweep_sweeps_the_files_of_the_record_it_reaps() {
         );
     }
 }
+
+// ── M50 phase-05a: the sidecar's optional second profile line ────────────
+
+#[test]
+fn a_sidecar_with_a_profile_line_reads_both() {
+    let dir = tempfile::tempdir().unwrap();
+    write_sandbox_sidecar(dir.path(), "s7", "de-shell-0123456789ab", Some("dev")).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(sandbox_sidecar_path(dir.path(), "s7")).unwrap(),
+        "de-shell-0123456789ab\ndev\n",
+        "the write puts the profile on the second line"
+    );
+
+    assert_eq!(
+        read_sandbox_sidecar(dir.path(), "s7"),
+        SandboxSidecar::Sandbox("de-shell-0123456789ab".into(), Some("dev".into())),
+        "the sandbox and the profile both come out of the two-line sidecar"
+    );
+}
+
+#[test]
+fn a_one_line_sidecar_reads_with_no_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    write_sandbox_sidecar(dir.path(), "s7", "de-shell-0123456789ab", None).unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(sandbox_sidecar_path(dir.path(), "s7")).unwrap(),
+        "de-shell-0123456789ab\n",
+        "a no-profile write is byte-for-byte the old one-line format"
+    );
+    assert_eq!(
+        read_sandbox_sidecar(dir.path(), "s7"),
+        SandboxSidecar::Sandbox("de-shell-0123456789ab".into(), None),
+        "the old format still reads, with no profile"
+    );
+}
+
+#[test]
+fn a_bad_profile_line_keeps_the_sandbox() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        sandbox_sidecar_path(dir.path(), "s7"),
+        "de-shell-0123456789ab\n../x\n",
+    )
+    .unwrap();
+
+    assert_eq!(
+        read_sandbox_sidecar(dir.path(), "s7"),
+        SandboxSidecar::Sandbox("de-shell-0123456789ab".into(), None),
+        "an invalid profile line is ignored, the sandbox line stays the gate"
+    );
+}
+
+#[test]
+fn adoption_restores_the_profile() {
+    let (dir, logs) = fixture_dirs();
+    write(dir.path(), "s0.sock");
+    std::fs::write(
+        sandbox_sidecar_path(dir.path(), "s0"),
+        "de-shell-0123456789ab\ndev\n",
+    )
+    .unwrap();
+    write_owner_sidecar(
+        dir.path(),
+        "s0",
+        &Owner::Chat("c".into()),
+        &crate::host::HostId::Local,
+    )
+    .unwrap();
+    let _held = crate::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
+
+    let reg = ShellRegistry::default();
+    adopt_at_startup(&reg, dir.path(), logs.path());
+
+    let (sandbox, profile) = with_shells(&reg, |store| {
+        let r = store.get("s0").expect("the live host is adopted");
+        (r.sandbox.clone(), r.profile.clone())
+    });
+    assert_eq!(sandbox.as_deref(), Some("de-shell-0123456789ab"));
+    assert_eq!(profile.as_deref(), Some("dev"), "the profile is restored");
+}

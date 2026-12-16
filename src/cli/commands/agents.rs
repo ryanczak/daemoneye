@@ -165,6 +165,8 @@ mod tests {
             foreground: None,
             last_line: None,
             programs: Vec::new(),
+            sandbox: None,
+            profile: None,
         }
     }
 

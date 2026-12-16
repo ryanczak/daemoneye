@@ -1592,6 +1592,43 @@ mod tests {
     }
 
     #[test]
+    fn shells_text_names_a_shells_sandbox() {
+        let host = crate::ipc::ShellInfo {
+            id: "s3".to_string(),
+            host: "local".to_string(),
+            owner: "user".to_string(),
+            started_unix: 1_788_470_000,
+            dedicated: false,
+            exited_unix: None,
+            last_command: None,
+            foreground: None,
+            last_line: None,
+            programs: Vec::new(),
+            sandbox: None,
+            profile: None,
+        };
+        let profiled = crate::ipc::ShellInfo {
+            id: "s1".to_string(),
+            sandbox: Some("de-shell-0123456789ab".to_string()),
+            profile: Some("dev".to_string()),
+            ..host.clone()
+        };
+        let bare = crate::ipc::ShellInfo {
+            id: "s2".to_string(),
+            sandbox: Some("de-shell-ba5eba5eba5e".to_string()),
+            ..host.clone()
+        };
+        let want = format!(
+            "s1 {o} sandbox:dev - -\ns2 {o} sandbox:de-shell-ba5eba5eba5e - -\ns3 {o} - -",
+            o = super::short_owner("user")
+        );
+        assert_eq!(
+            shells_text(&ShellsPanel::Rows(vec![profiled, bare, host])),
+            want
+        );
+    }
+
+    #[test]
     fn shells_text_lists_each_shell() {
         let mut row_with_facts = crate::ipc::ShellInfo {
             id: "s1".to_string(),
@@ -1604,12 +1641,16 @@ mod tests {
             foreground: Some("running cargo test".to_string()),
             last_line: Some("100% done".to_string()),
             programs: Vec::new(),
+            sandbox: None,
+            profile: None,
         };
         let row_without = crate::ipc::ShellInfo {
             id: "s2".to_string(),
             foreground: None,
             last_line: None,
             programs: Vec::new(),
+            sandbox: None,
+            profile: None,
             ..row_with_facts.clone()
         };
         row_with_facts.id = "s1".to_string();
@@ -1647,6 +1688,8 @@ mod tests {
             foreground: Some("running cargo test".to_string()),
             last_line: Some("100% done".to_string()),
             programs: vec![line],
+            sandbox: None,
+            profile: None,
         };
         let text = shells_text(&ShellsPanel::Rows(vec![row]));
         assert!(
@@ -1677,6 +1720,8 @@ mod tests {
             foreground: None,
             last_line: None,
             programs: vec![crate::daemon::executor::knowledge::program_line(&record)],
+            sandbox: None,
+            profile: None,
         };
         let text = shells_text(&ShellsPanel::Rows(vec![row]));
         for line in text.lines() {

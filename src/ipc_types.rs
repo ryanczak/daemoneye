@@ -103,6 +103,14 @@ pub struct ShellInfo {
     /// none, or when the reply came from a daemon older than the field.
     #[serde(default)]
     pub programs: Vec<String>,
+    /// The sbx sandbox the shell's child runs in (`de-shell-…`), or `None`
+    /// for a shell on a host itself.
+    #[serde(default)]
+    pub sandbox: Option<String>,
+    /// The `[sandbox.profile.<name>]` a sandbox shell was opened from, when
+    /// the record or its sidecar names one.
+    #[serde(default)]
+    pub profile: Option<String>,
 }
 
 /// One shell recording on disk, as `/logs` lists it (M23).

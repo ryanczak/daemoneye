@@ -300,7 +300,10 @@ fn format_shell_rows(rows: &[ShellRow], scope: Option<&str>, now_unix: u64) -> S
             flags.push_str(" [dedicated]");
         }
         if let Some(sandbox) = &row.sandbox {
-            flags.push_str(&format!(" [sandbox {sandbox}]"));
+            match &row.profile {
+                Some(profile) => flags.push_str(&format!(" [sandbox {sandbox} profile {profile}]")),
+                None => flags.push_str(&format!(" [sandbox {sandbox}]")),
+            }
         }
         if row.exited_unix.is_some() {
             flags.push_str(" [exited]");
@@ -414,7 +417,12 @@ fn format_shell_context(rows: &[ShellRow], owner_key: &str, now_unix: u64) -> St
                 flags.push_str(" [dedicated]");
             }
             if let Some(sandbox) = &row.sandbox {
-                flags.push_str(&format!(" [sandbox {sandbox}]"));
+                match &row.profile {
+                    Some(profile) => {
+                        flags.push_str(&format!(" [sandbox {sandbox} profile {profile}]"))
+                    }
+                    None => flags.push_str(&format!(" [sandbox {sandbox}]")),
+                }
             }
             if row.exited_unix.is_some() {
                 flags.push_str(" [exited]");

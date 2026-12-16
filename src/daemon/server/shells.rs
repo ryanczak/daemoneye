@@ -53,6 +53,8 @@ where
                     .iter()
                     .map(crate::daemon::executor::knowledge::program_line)
                     .collect(),
+                sandbox: record.sandbox.clone(),
+                profile: record.profile.clone(),
             })
             .collect()
     });

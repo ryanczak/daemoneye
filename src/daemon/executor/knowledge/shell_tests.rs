@@ -741,6 +741,21 @@ fn list_shells_names_a_sandbox_shell() {
 }
 
 #[test]
+fn list_shells_flags_a_sandbox_with_its_profile() {
+    let base = row("s2", "chat:a", NOW - 10, None, false, None);
+    let sandbox_row = ShellRow {
+        sandbox: Some("de-shell-aaaaaaaaaaaa".to_string()),
+        profile: Some("dev".to_string()),
+        ..base
+    };
+    let out = format_shell_rows(&[sandbox_row], None, NOW);
+    assert_eq!(
+        out.lines().find(|l| l.contains("s2")).expect("the row"),
+        "  s2  owner:chat:a  age:10s [sandbox de-shell-aaaaaaaaaaaa profile dev]"
+    );
+}
+
+#[test]
 fn formatter_marks_flags_and_exits_without_the_registry() {
     let rows = vec![
         row("s3", "chat:a", NOW - 100, None, false, None),

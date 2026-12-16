@@ -1216,6 +1216,13 @@ fn response_container_status_without_secrets_field_still_deserializes() {
 }
 
 #[test]
+fn a_shell_info_without_sandbox_fields_deserialises() {
+    let json = r#"{"id":"s3","host":"local","owner":"user","started_unix":1,"dedicated":false,"exited_unix":null,"last_command":null}"#;
+    let info: crate::ipc::ShellInfo = serde_json::from_str(json).expect("an older row parses");
+    assert_eq!((info.sandbox, info.profile), (None, None));
+}
+
+#[test]
 fn shell_ipc_messages_round_trip() {
     // Every Request variant this phase adds, serialized then read back.
     let requests: Vec<Request> = vec![
@@ -1258,6 +1265,8 @@ fn shell_ipc_messages_round_trip() {
         foreground: None,
         last_line: None,
         programs: Vec::new(),
+        sandbox: None,
+        profile: None,
     }];
     let resp = Response::ShellList {
         shells: shells.clone(),

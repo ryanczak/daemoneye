@@ -182,6 +182,8 @@ pub(super) fn shell(id: &str) -> crate::ipc::ShellInfo {
         foreground: None,
         last_line: None,
         programs: Vec::new(),
+        sandbox: None,
+        profile: None,
     }
 }
 

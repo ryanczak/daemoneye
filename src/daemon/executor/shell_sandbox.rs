@@ -279,26 +279,6 @@ where
         .map(str::to_string)
         .unwrap_or_else(|| super::sbx_lifecycle::profile_for(cfg, Some(profile)).kit);
 
-    // The sidecar is written here, not only by `spawn_sbx_host`, so a shell
-    // opened through any spawn seam (including a test's in-process host)
-    // carries the profile a restart will adopt. A one-line rewrite by the
-    // spawn itself is harmless: the content is identical.
-    let shells_dir = crate::config::shells_dir();
-    std::fs::create_dir_all(&shells_dir).map_err(|e| {
-        format!(
-            "sandbox unavailable: creating {}: {e}",
-            shells_dir.display()
-        )
-    })?;
-    crate::shell::write_sandbox_sidecar(&shells_dir, &id, &sandbox, Some(profile)).map_err(
-        |e| {
-            format!(
-                "sandbox unavailable: writing {}: {e}",
-                crate::shell::sandbox_sidecar_path(&shells_dir, &id).display()
-            )
-        },
-    )?;
-
     super::ghost_sandbox::ensure_sandbox(
         sandboxes,
         run,
@@ -416,7 +396,7 @@ mod tests {
         }
     }
 
-    fn profiled_config(
+    pub(super) fn profiled_config(
         profile: &str,
         p: crate::config::SandboxProfile,
     ) -> crate::config::SandboxConfig {
@@ -1091,5 +1071,81 @@ mod ask_tests {
             parse_sandbox_shell_reply("c1", b"garbage"),
             SandboxShellReply::Declined
         );
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+    use crate::daemon::executor::ghost_sandbox::test_support::{
+        fake, ok_run, push_ready, spawn_in_process_host,
+    };
+    use crate::shell::with_shells;
+
+    /// `open_sandbox_shell_with` with the fake runner and the in-process
+    /// host, opened from `profile`, torn down afterwards. The test `HOME`
+    /// guard stays alive for the caller: the sidecar lives under it.
+    async fn open_from_profile(
+        profile: &str,
+    ) -> (
+        crate::TestHomeGuard,
+        tempfile::TempDir,
+        crate::shell::ShellRegistry,
+        crate::shell::ShellId,
+    ) {
+        let (guard, dir) = crate::test_home();
+        let (runner, _calls, canned) = fake();
+        push_ready(&canned);
+        canned.lock().unwrap().push(ok_run("")); // the create
+        let cfg = super::tests::profiled_config(
+            profile,
+            crate::config::SandboxProfile {
+                kit: "shell-kit".to_string(),
+                ..Default::default()
+            },
+        );
+        let reg = ShellRegistry::default();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+
+        let got = open_sandbox_shell_with(
+            &sandboxes,
+            &runner,
+            &cfg,
+            &reg,
+            Owner::User,
+            5,
+            profile,
+            None,
+            24,
+            80,
+            |id, _sandbox| async move { spawn_in_process_host(id).await },
+        )
+        .await
+        .expect("the open succeeds");
+
+        let _ = crate::daemon::executor::ghost_sandbox::forget_and_teardown(
+            &sandboxes,
+            &runner,
+            &got.sandbox,
+        )
+        .await;
+        (guard, dir, reg, got.shell_id)
+    }
+
+    #[tokio::test]
+    async fn an_opened_sandbox_shell_records_its_profile() {
+        let (_guard, _home, reg, id) = open_from_profile("researcher").await;
+
+        let profile = with_shells(&reg, |store| {
+            store
+                .get(id.as_str())
+                .expect("the opened shell is registered")
+                .profile
+                .clone()
+        });
+        // The sidecar's profile line is written by the production spawn
+        // (`spawn_sbx_host`, which needs a real sbx); the sidecar format is
+        // pinned by the registry's sidecar tests.
+        assert_eq!(profile.as_deref(), Some("researcher"));
     }
 }
