@@ -1,7 +1,7 @@
 # Phase 04a — sandbox-run-engine: run one command in a fresh sandbox built from a named profile
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** in-progress (bounced on [bug-04a-1](bugs/bug-04a-1.md), [bug-04a-2](bugs/bug-04a-2.md), [bug-04a-3](bugs/bug-04a-3.md))
 **Drafted:** 2026-12-16
 **Depends on:** phase 03b (`sandbox_shell_refusal`), phase 02a (the create path)
 **Estimated diff:** about +400 lines: one sandbox kind, one exec bound, the engine function and its report with a renderer, nine tests
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-16 — drafted (todo).
+- 2026-12-16 — review → in-progress: bounced on [bug-04a-1](bugs/bug-04a-1.md) (major: an exec with no exit code is reported as timed out), [bug-04a-2](bugs/bug-04a-2.md) (minor: a failed create renders `blocked hosts: none`) and [bug-04a-3](bugs/bug-04a-3.md) (minor: the engine's tests sit under `sbx_lifecycle`; the cloud and timeout tests assert only part of their values).
 
 ## Goal
 
@@ -66,6 +67,7 @@ Read the facts first. Widen your reading only if a fact proves wrong, and log wh
 - `src/daemon/executor/ghost_sandbox.rs` (the cloud arm), `src/daemon/executor/shell_sandbox.rs` (the module declaration and re-export only), the new `src/daemon/executor/sandbox_run.rs`
 - `tests/hygiene_allowlist.txt`, only if a cap is crossed, with a reason
 - this phase doc, and the M50 README row
+- bounce 1 only: `src/daemon/executor/sbx_lifecycle.rs` (removing the test-module declaration), `src/daemon/executor/sandbox_run_tests.rs`, `src/daemon/executor/ghost_sandbox_cloud_tests.rs`
 
 ## Edit order
 
@@ -142,6 +144,9 @@ Read the facts first. Widen your reading only if a fact proves wrong, and log wh
 4. `git diff 7a25d039 --stat -- src/daemon/executor/mod.rs | wc -l` prints `0` (preservation: the module is declared under `shell_sandbox.rs`).
 5. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
 6. No test reached a real sbx: `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+7. Bounce 1, [bug-04a-1](bugs/bug-04a-1.md): `grep -rqE "fn a_run_with_no_exit_code_is_not_a_timeout\b" src/ || echo missing` prints nothing, and `grep -c "timed_out = executed.code.is_none()" src/daemon/executor/sandbox_run.rs` prints `0`. Run the bug's mutation once and paste its FAILED `test result:` line.
+8. Bounce 1, [bug-04a-2](bugs/bug-04a-2.md): `grep -rqE "fn a_failed_create_renders_no_blocked_hosts_line\b" src/ || echo missing` prints nothing, and that test `assert_eq!`s the exact three-line render the bug names.
+9. Bounce 1, [bug-04a-3](bugs/bug-04a-3.md): `grep -c "sandbox_run_tests.rs" src/daemon/executor/sbx_lifecycle.rs` prints `0`; `grep -c 'got.contains("and sandbox runs are local")' src/daemon/executor/ghost_sandbox_cloud_tests.rs` prints `0`; `awk '/fn run_in_sandbox_times_out_and_still_tears_down/,/^}/' src/daemon/executor/sandbox_run_tests.rs | grep -c policy_log_args` prints `1` or more.
 
 ## Out of scope
 
@@ -368,3 +373,17 @@ kill: (-3736498): No such process
 **Commit:** 73f15b7e4b12d1f5531e9a3301a12998ef2ca493
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-16 (bounce 1)
+
+- **Gates (reviewer re-run, once each):** `cargo fmt --all -- --check` exit 0; `cargo build` exit 0, no warnings; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` exit 0, with 16 `test result: ok.` lines and 0 non-ok (lib `ok. 4553 passed; 0 failed; 10 ignored`).
+- **Preservation:** `sbx ls --json` printed `[]` before and after the reviewer's test run. `find ~/.daemoneye -newer /tmp/claude-m50-p04a-marker -type f`, excluding `var/log`, `var/run` and `var/index`, printed nothing.
+- **Criteria 1–6:** all met. The three mutation checks each carry a FAILED `test result:` line in the evidence above, so they were not re-run.
+- **Behaviour read against the spec:**
+  - Met: refusal before any sbx call; `de-run-<12 hex>` with the hex as the id; the clamp to `1..=RUN_SANDBOX_MAX_SECS` and `tokio::time::timeout`; `record_egress` then `forget_and_teardown` on every path after a successful create; a failed create returns before any exec or engine teardown; the masked first line; the 3600 s exec ceiling; the `Run` cloud arm; `is_daemon_sandbox` covers `de-run-`; no new unwrap, expect or panic in production code; the create argv built with `create_args`.
+  - `src/shell/sbx.rs` changed +1/-1 and did not grow. `src/shell/mod.rs` (+2/-1, the `RUN_SANDBOX_MAX_SECS` re-export) is outside the closed list, but the engine needs it; accepted.
+- **Bounced on:**
+  - [bug-04a-1](bugs/bug-04a-1.md) (major): `sandbox_run.rs:163` sets `timed_out` from a `None` exec code, so a spawn error or a signal-killed exec renders `timed out after <n> s`.
+  - [bug-04a-2](bugs/bug-04a-2.md) (minor): `render` (`sandbox_run.rs:64`) prints `blocked hosts: none` after a failed create.
+  - [bug-04a-3](bugs/bug-04a-3.md) (minor): the engine's tests are declared under `sbx_lifecycle.rs`; the cloud test is a substring check; the timeout test records each call twice and checks only the rm.
+- Criteria 7–9 are new, and each fails on `fb09f297`.
