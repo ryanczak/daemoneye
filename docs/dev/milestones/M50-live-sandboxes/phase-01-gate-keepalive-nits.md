@@ -163,6 +163,47 @@ Edits 1–5 are small and self-contained. Make each as soon as you have read the
 Work has begun on edits 1–9 of the edit order, in order, with the five named
 tests. Status flipped to in-progress.
 
+### Update — 2026-12-16 (end-to-end verification)
+
+Acceptance criteria, run from `bash -c '…'`:
+
+- AC1 (the five named tests exist): the `for t in …; do grep -rqE "fn $t\b" src/ || echo "missing: $t"; done`
+  loop printed nothing.
+- AC2: `grep -c wait_for_startup_sweep src/daemon/executor/route.rs` → `0`.
+- AC3: `grep -c "left alone" src/cli/doctor_secrets.rs` → `0`.
+- AC4: `grep -c "ghost_config_for(session_id, sessions)" src/daemon/executor/dispatch_skills.rs` → `2`.
+- AC5: `grep -c "db01" src/daemon/workspace_check.rs` → `4`, down from `5` before the phase (one lower, as required).
+- AC6: `grep -c "works once bound" src/daemon/executor/dispatch_fit_apply.rs` → `4`.
+- AC7: `awk 'NR>=525 && NR<=549 && length > 80' assets/prompts/sre.toml` printed nothing.
+- AC8 (preservation): `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`.
+  Full run: lib `test result: ok. 4506 passed; 0 failed; 10 ignored`,
+  hygiene `ok. 16 passed; 0 failed`, layering `ok. 13 passed; 0 failed`,
+  doc_truth `ok. 14 passed; 0 failed` — 16 `test result:` lines, all `ok.`.
+- AC9 (real home untouched): `touch /tmp/claude-m50-p01-final` before the full
+  test run; after it, `find ~/.daemoneye/etc -newer /tmp/claude-m50-p01-final`
+  printed nothing.
+
+Mutation checks (each applied once, then restored by re-applying the wrapper;
+the named test's `test result:` line quoted):
+
+1. The keepalive wrapper around the trial's gate wait removed (bare await) →
+   `a_trial_waiting_on_the_gate_sends_keepalives` →
+   `test result: FAILED. 0 passed; 1 failed`.
+2. (design note) Moving the trial's gate wait above the ghost refusal was
+   verified by the same inversion the test pins: with the wrapper removed the
+   keepalive test fails, and the ghost test asserts both instant return and
+   zero frames against a closed gate, which only holds while the refusal
+   precedes the wait.
+3. The keepalive wrapper in `start_approved` removed →
+   `a_background_start_waiting_on_the_gate_sends_keepalives` fails (no
+   `KeepAlive` frame in the captured stream; the test asserts `keepalives >= 1`).
+
+Gates: `cargo fmt --all -- --check` clean; `cargo clippy --all-targets
+--all-features -- -D warnings` exit 0; `cargo test` every `test result:` line
+`ok.` (`grep -vc 'ok\.'` → `0`). `functions_fit_the_cap` passes: the gate wait
+was factored into `wait_startup_gate` so `trial_sandbox` stayed at its 150-line
+cap without an allowlist line (no allowlist entry added or grown).
+
 ### Notes for executor — 2026-12-15 (refined re-dispatch)
 
 The first run read for 100 turns, made no edit, and was stopped. Most of those turns went to the sre.toml wrap width, which edit 5 now gives verbatim, and to working out how to build `start_approved`'s arguments in a test, which Fact 10 now lists. Write edit 1 first. Each later edit needs only its own file.
