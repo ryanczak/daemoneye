@@ -1,0 +1,122 @@
+# Phase 08 — ui-issues: the escape-parser residue (#30) and the `update_schedule` panel (#32)
+
+**Milestone:** M50 — Live sandboxes
+**Status:** todo
+**Drafted:** 2026-12-16 (facts checked against `c55877ff`)
+**Depends on:** none
+**Estimated diff:** about +200 lines: a parser moved to its own file with three fixes, one optional wire field, one panel heading, about nine tests
+**Tags:** language=rust, kind=fix, size=s
+
+## Status history
+
+- 2026-12-16 — drafted (todo).
+
+## Goal
+
+1. **#30, three text-residue gaps in `parse_ansi_to_spans`.** None of them lets an escape reach the terminal; they leave visible text or lose colour.
+   - **An ESC inside an unfinished CSI** is taken as the CSI's final byte. `"\x1b[1\x1b[31mred"` shows `[31mred`, uncoloured. It should drop the unfinished CSI, and the SGR that follows should apply: one span, `red`, in red.
+   - **ESC ESC** drops both characters. `"\x1b\x1b[31mred"` shows `[31mred`. It should drop the first ESC and let the second start the SGR: one span, `red`, in red.
+   - **The 8-bit CSI `\u{9b}`** is not parsed. `"\u{9b}5m"` shows `5m`. Treat `\u{9b}` exactly as `ESC [`: `"\u{9b}31mred"` gives one red `red` span, and `"\u{9b}5m"` gives no span at all.
+2. **#32, the `update_schedule` approval panel.** It reuses `ScheduleWritePrompt`, so today it reads:
+   ```
+     ⚙ AI wants to schedule: m48-host-job (every 1m)
+     Action: script: whereami.sh; sandbox: host → inherit
+
+     ⚙
+     Approve? [y/N] ›
+   ```
+   - **The heading names the change.** `⚙ AI wants to change job m48-host-job: sandbox host → inherit`, followed by its where-it-runs clause when there is one, then `Action: script: whereami.sh` (the job's action, without the change).
+   - **No empty `⚙` line above `Approve?`.** `prompt_yes_no_ratatui` commits `"\n  ⚙ {info}\n"` even when `info` is empty. Four callers pass `""` (`prompt_schedule_write_ratatui` and three others in `stream_prompts.rs`). With an empty `info`, nothing is committed. A non-empty `info` is unchanged.
+
+## You have 1200 turns (max_turns). Use them efficiently.
+
+Read the facts, and widen only if one proves wrong (log why in the Update Log). **Make your first edit by turn 5.** Edit 1 is the parser move.
+
+## Facts (checked at drafting)
+
+1. **The parser** is `pub fn parse_ansi_to_spans(input: &str) -> Vec<Span<'static>>` and the private `fn apply_sgr(style, seq)`. Both sit at the top of `src/cli/render_ratatui.rs` and end at line 154.
+   - `render_ratatui.rs` has **797** production lines, against the 800 cap. So the parser fixes cannot go there.
+   - **Move both functions, unchanged**, into a new child file `src/cli/render_ansi.rs`. Declare it in `render_ratatui.rs` with `#[path = "render_ansi.rs"] mod ansi;` and `pub use ansi::parse_ansi_to_spans;`, plus `#[cfg(test)] use ansi::apply_sgr;` if a test still needs it.
+   - Callers use `crate::cli::render_ratatui::parse_ansi_to_spans` (`src/cli/markdown/mod.rs`), and that path must keep working.
+   - The parser tests in `src/cli/render_ratatui_tests.rs` (`use super::*;`, around line 253) keep compiling.
+   - Commit the move by itself first, with every test green, then make the fixes in `render_ansi.rs`.
+2. **Where each gap lives** (the loop in `parse_ansi_to_spans`):
+   - **The CSI arm.** It reads parameter bytes (`0x20..=0x3f`), then `chars.next()` as the final byte. When the next char is `\x1b`, it must **not** be consumed: drop the unfinished CSI, and let the loop see that ESC next.
+   - **The "any other escape" arm** (`Some(_) => { chars.next(); }`). When the next char is `\x1b`, consume nothing; the second ESC starts the next sequence.
+   - **The loop's first test** (`if ch != '\x1b'`). Treat `'\u{9b}'` as an ESC whose next char is `[`. The cleanest way is to factor the CSI arm into a helper that both paths call.
+3. **The wire.** `Response::ScheduleWritePrompt { id, name, kind, action }` is in `src/ipc.rs`.
+   - Add `#[serde(default)] change: Option<String>`. A `#[serde(default)]` field does not bump `PROTOCOL_VERSION` (CLAUDE.md).
+   - Every constructor and destructure gains the field: `grep -rn "ScheduleWritePrompt" src`. `schedule_command` sends `change: None`.
+4. **The daemon side.** `update_schedule` in `src/daemon/executor/schedule.rs` today builds `action_text = format!("{}; sandbox: {} → {}{}", job.action.describe(), old, new, clause)`. Make it send:
+   - `action: job.action.describe()`;
+   - `change: Some(format!("sandbox {} → {}{}", job.sandbox.as_str(), new_sandbox.as_str(), clause))`, where `clause` is `sandbox_clause(…).unwrap_or_default()` as today (it starts `"; "`).
+5. **The client side.**
+   - In `src/cli/commands/stream_prompts.rs`, add a pure `fn schedule_write_heading(name, kind, action, change: Option<&str>) -> String` that `prompt_schedule_write_ratatui` commits:
+     - with `None`: today's text, unchanged: `"\n  ⚙ AI wants to schedule: {name} ({kind})\n  Action: {action}\n"`;
+     - with `Some(c)`: `"\n  ⚙ AI wants to change job {name}: {c}\n  Action: {action}\n"`.
+
+     Thread `change` through from `stream_ask.rs`'s match arm.
+   - `prompt_yes_no_ratatui` commits its `⚙` line only when `info` is not empty.
+6. **Caps.** `stream_prompts.rs` has 790 production lines. If the heading pushes it over 800, add `file src/cli/commands/stream_prompts.rs <N>` to `tests/hygiene_allowlist.txt`, with a comment line giving the reason (`# M50 08: the update_schedule panel heading`). `schedule.rs` has 677.
+7. **Existing tests that change on purpose.** `update_schedule`'s panel test in `schedule.rs` (around line 1714, `action.contains("inherit") && action.contains("host")`) now reads `change`. Rewrite it to `assert_eq!` the whole `action` and the whole `change`. Derive the job's action text from the test's own job.
+8. **The lint-fix hook** runs `cargo clippy --fix` (lib only) after every write. It deletes imports that only tests use, so import test-only items inside `mod tests`.
+
+## Calibration: assert whole values
+
+Four M50 UI phases in a row bounced on assertion shape. Every new test compares whole values with `assert_eq!`:
+- the whole `Vec<Span>` the parser returns, e.g. `vec![Span::styled("red", Style::default().fg(Color::Red))]`;
+- the whole heading string;
+- the whole `action` and `change` strings.
+
+Do not use `contains` or `starts_with`, `<=` bounds, or `assert!(a && b)`.
+
+## Tests (named)
+
+In `src/cli/render_ansi.rs`'s own `#[cfg(test)] mod tests`, under a `// ── #30 residue (M50 08)` line:
+1. `an_esc_inside_an_unfinished_csi_starts_a_new_sequence`: `"\x1b[1\x1b[31mred"` gives one red `red` span.
+2. `esc_esc_drops_only_the_first`: `"\x1b\x1b[31mred"` gives one red `red` span.
+3. `an_8bit_csi_is_parsed_as_esc_bracket`: `"\u{9b}31mred"` gives one red `red` span, and `"\u{9b}5m"` gives `vec![]`.
+4. `an_8bit_csi_with_a_non_sgr_final_is_dropped_whole`: `"a\u{9b}2Kb"` gives `vec![Span::raw("a"), Span::raw("b")]`.
+
+In `stream_prompts.rs`'s tests:
+5. `a_new_job_heading_is_unchanged`: `schedule_write_heading("nightly", "every 1m", "script: check.sh", None)` equals the exact string for today's text.
+6. `an_update_heading_names_the_change`: `schedule_write_heading("m48-host-job", "every 1m", "script: whereami.sh", Some("sandbox host → inherit"))` equals `"\n  ⚙ AI wants to change job m48-host-job: sandbox host → inherit\n  Action: script: whereami.sh\n"`.
+
+In `schedule.rs`'s tests:
+7. `update_schedule_sends_the_change_apart_from_the_action`. Rewrite or rename the existing panel test (fact 7): `assert_eq!` the whole `action`, and `change == Some(…)`, the whole string.
+8. `schedule_command_sends_no_change`: a new-job prompt carries `change: None`.
+
+For the empty-info rule, test a pure helper if you split one out (e.g. `fn yes_no_info(info) -> Option<String>`). Otherwise read the code; the review checks it.
+
+## Mutation checks (run each once; restore with `git checkout -- <file>`; the named test must FAIL)
+
+1. Consume the ESC as the CSI's final byte again → `an_esc_inside_an_unfinished_csi_starts_a_new_sequence` fails.
+2. Drop the `\u{9b}` case → `an_8bit_csi_is_parsed_as_esc_bracket` fails.
+3. Make `schedule_write_heading` ignore `change` → `an_update_heading_names_the_change` fails.
+
+## Spec
+
+1. **Break down.** Make edit 1 (the move, fact 1) by turn 5 and commit it green, then seed tasks from goals 1 and 2.
+2. **Implement.** The three parser fixes, then the wire field, the daemon side, the client heading and the empty-info rule, each with its tests.
+3. **DoD.**
+   - `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` all pass.
+   - `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+   - Run each of the three mutation checks once.
+4. **Evidence.** Paste into the Update Log each criterion's output, and each mutation's `FAILED` test name with its `test result:` line. Pin only the `test result:` lines.
+
+## Acceptance criteria (each fails today unless marked; run each from `bash -c '…'`, once)
+
+1. `test -f src/cli/render_ansi.rs && grep -c "pub fn parse_ansi_to_spans" src/cli/render_ansi.rs` prints `1`, and `grep -c "fn parse_ansi_to_spans\|fn apply_sgr" src/cli/render_ratatui.rs` prints `0`.
+2. `for t in an_esc_inside_an_unfinished_csi_starts_a_new_sequence esc_esc_drops_only_the_first an_8bit_csi_is_parsed_as_esc_bracket an_8bit_csi_with_a_non_sgr_final_is_dropped_whole; do grep -qE "fn $t\b" src/cli/render_ansi.rs || echo "missing: $t"; done` prints nothing.
+3. `for t in a_new_job_heading_is_unchanged an_update_heading_names_the_change; do grep -qE "fn $t\b" src/cli/commands/stream_prompts.rs || echo "missing: $t"; done; for t in update_schedule_sends_the_change_apart_from_the_action schedule_command_sends_no_change; do grep -qE "fn $t\b" src/daemon/executor/schedule.rs || echo "missing: $t"; done` prints nothing.
+4. `for f in src/cli/render_ansi.rs; do sed -n '/#30 residue (M50 08)/,$p' $f | grep -cE 'starts_with\(|\.contains\('; done` prints `0`.
+5. `grep -c 'change: Option<String>' src/ipc.rs` prints `1`.
+6. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
+7. `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+
+## Out of scope
+
+- Other C1 controls (`\u{9d}` and the rest), and any other escape forms.
+- `ScheduleRemovePrompt`.
+
+## Update Log
