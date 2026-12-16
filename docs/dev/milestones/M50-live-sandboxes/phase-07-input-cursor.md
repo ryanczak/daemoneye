@@ -1,7 +1,7 @@
 # Phase 07 — input-cursor: a visible cursor in every chat input, aligned with the text
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-16 (facts checked against `7abec4c9`)
 **Depends on:** none
 **Estimated diff:** about +250 lines: one cursor painter, five call sites, one clamp fix, about eight tests
@@ -193,3 +193,130 @@ column at `x = 1 + 58 = 59`, which is the box's blank paste-safe side
 column, not a drawn border (the box draws only top/bottom rules plus
 corners). It now asserts the cursor cell holds the drawn `_` glyph, which
 fails if the painter is broken (mutation 1) or the clamp regresses (mutation 2).
+
+### Update — 2026-12-16 22:09 (complete, server-authored)
+
+**Summary:** Implemented phase 07 (input-cursor). `paint_cursor` in `render_ratatui_draw.rs` paints the cursor cell after each site's widgets render — an underscore in the palette yellow with `BOLD` on a blank cell, `REVERSED` over a character — and every site places the hardware cursor on that same `(x, y)`: the main input box (`render_live_region`, with the clamp fixed from `width - 3` to `width - 2` so a full row parks the cursor in the padding column after the last character), the prompt region (`render_prompt_region`, now taking the `InputLine` and wrapping with `visual_lines`/`cursor_visual_pos` exactly as `draw` does, with its `Wrap` dropped), the approval and credential panels (input row after the `› `, at `inner.x + 2 + cursor_cells`, display-width counted), and the type-ahead box (at the end of the last type-ahead line). Nine named tests were added under the `// ── Input cursor (M50 07)` marker in `render_ratatui_layout_tests.rs`, all asserting whole tuples/whole trimmed rows. All five acceptance criteria pass (AC1–AC3 greps clean; full suite `test result: ok. 4623 passed; 0 failed`; `sbx ls --json` prints `[]` before and after), all three mutation checks fail their named test as required, and `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` are clean. Committed as `f59def72`; working tree clean; phase doc still reads `in-progress` for the server's completion tail.
+
+**Notes for review**
+
+- The pre-existing `cursor_clamp_never_reaches_border` test asserted the old `width - 3` clamp and failed after the fix (`cursor x=59 must not exceed 1+57=58`). I updated it to the phase's layout: `x = 59` is the box's blank paste-safe side column (the box draws only top/bottom rules and corners, no side borders), so the test now asserts the cursor parks at `x ≤ 59` and that cell holds the drawn `_` — which keeps it a live check against both mutation 1 and mutation 2.
+- Existing cursor tests (`cursor_sits_on_next_free_cell_of_short_input`, `cursor_matches_glyph_on_word_wrapped_input`) pass unchanged; I derived each pinned row/position by rendering and dumping the frame, not by hand-guessing.
+- `render_ratatui.rs` stayed within the 800 production-line cap (no allowlist line needed); `render_ratatui_draw.rs` gained ~60 lines well under its cap.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.48s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling daemoneye v2.21.0 (/home/matt/src/daemoneye)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 28.88s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-9a8ec87f6f1f8559)
+kill: (621615): No such process
+kill: (-622317): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-5a6da90ab1e9eb31)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-d8baf12065177406)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ec2d314637a4a563)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-ad4628facc5476c7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-0e6baf80ccd0dbb0)
+     Running tests/integration.rs (target/debug/deps/integration-db1f6e4aac01a0a2)
+     Running tests/isolation.rs (target/debug/deps/isolation-e06ea5daa164d46a)
+     Running tests/layering.rs (target/debug/deps/layering-dd18a88da4d6e563)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-f0aeef2cfcb5675f)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-88f46071eb83187d)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-895a4dd179b8837f)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-b6f05e3d9fa01db1)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-a11c0763e605e87f)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-240594a888a7be78)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M50-live-sandboxes/README.md` — +1 -1
+- `docs/dev/milestones/M50-live-sandboxes/phase-07-input-cursor.md` — +88 -1
+- `src/cli/render_ratatui.rs` — +47 -12
+- `src/cli/render_ratatui_draw.rs` — +59 -4
+- `src/cli/render_ratatui_layout_tests.rs` — +178 -22
+
+**Commit:** f59def72eb753c5c3c7a2cc076eddfebb522c047
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
