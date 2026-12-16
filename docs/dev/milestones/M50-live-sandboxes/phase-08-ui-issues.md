@@ -1,7 +1,7 @@
 # Phase 08 — ui-issues: the escape-parser residue (#30) and the `update_schedule` panel (#32)
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** in-progress (bounced at review 2026-12-16: [bug-08-1](bugs/bug-08-1.md), [bug-08-2](bugs/bug-08-2.md), [bug-08-3](bugs/bug-08-3.md))
 **Drafted:** 2026-12-16 (facts checked against `c55877ff`)
 **Depends on:** none
 **Estimated diff:** about +200 lines: a parser moved to its own file with three fixes, one optional wire field, one panel heading, about nine tests
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-16 — drafted (todo).
+- 2026-12-16 — review: bounced (bug-08-1 an 8-bit SGR restyles the text before it; bug-08-2 an `allow(unused_imports)` on an unused `apply_sgr` re-export; bug-08-3 the `stream_prompts.rs` allowlist count is 866, the gate measures 811).
 
 ## Goal
 
@@ -77,6 +78,7 @@ In `src/cli/render_ansi.rs`'s own `#[cfg(test)] mod tests`, under a `// ── #
 2. `esc_esc_drops_only_the_first`: `"\x1b\x1b[31mred"` gives one red `red` span.
 3. `an_8bit_csi_is_parsed_as_esc_bracket`: `"\u{9b}31mred"` gives one red `red` span, and `"\u{9b}5m"` gives `vec![]`.
 4. `an_8bit_csi_with_a_non_sgr_final_is_dropped_whole`: `"a\u{9b}2Kb"` gives `vec![Span::raw("a"), Span::raw("b")]`.
+9. (bug-08-1) `an_8bit_sgr_after_text_keeps_the_text_unstyled`: `"plain\u{9b}31mred"` gives `vec![Span::raw("plain"), Span::styled("red", Style::default().fg(Color::Red))]`, exactly as `"plain\x1b[31mred"` does.
 
 In `stream_prompts.rs`'s tests:
 5. `a_new_job_heading_is_unchanged`: `schedule_write_heading("nightly", "every 1m", "script: check.sh", None)` equals the exact string for today's text.
@@ -93,6 +95,7 @@ For the empty-info rule, test a pure helper if you split one out (e.g. `fn yes_n
 1. Consume the ESC as the CSI's final byte again → `an_esc_inside_an_unfinished_csi_starts_a_new_sequence` fails.
 2. Drop the `\u{9b}` case → `an_8bit_csi_is_parsed_as_esc_bracket` fails.
 3. Make `schedule_write_heading` ignore `change` → `an_update_heading_names_the_change` fails.
+4. (bug-08-1) Remove the pending-text flush before an 8-bit CSI → `an_8bit_sgr_after_text_keeps_the_text_unstyled` fails.
 
 ## Spec
 
@@ -113,6 +116,9 @@ For the empty-info rule, test a pure helper if you split one out (e.g. `fn yes_n
 5. `grep -c 'change: Option<String>' src/ipc.rs` prints `1`.
 6. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
 7. `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+8. (bug-08-1) `grep -qE "fn an_8bit_sgr_after_text_keeps_the_text_unstyled\b" src/cli/render_ansi.rs || echo "missing: an_8bit_sgr_after_text_keeps_the_text_unstyled"` prints nothing, and that test passes.
+9. (bug-08-2) `grep -c "allow(unused_imports)\|use ansi::apply_sgr" src/cli/render_ratatui.rs` prints `0`, and `grep -c "pub(crate) fn apply_sgr" src/cli/render_ansi.rs` prints `0`.
+10. (bug-08-3) `grep -c "^file src/cli/commands/stream_prompts.rs 811$" tests/hygiene_allowlist.txt` prints `1`.
 
 ## Out of scope
 
@@ -312,3 +318,16 @@ kill: (-823500): No such process
 **Commit:** d0c5631eb5f98fd18948065394bd4452e4c460d5
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-16 (bounced)
+
+Gates re-run once each at `ddd97379`: `cargo fmt --all -- --check` exit 0; `cargo build` exit 0; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo test` 16 `test result:` lines, all `ok.` (lib `4631 passed; 0 failed; 10 ignored`). `sbx ls --json` → `[]` before and after. The real-HOME leak check (`find ~/.daemoneye -newer /tmp/claude-m50-p08-marker …`) printed nothing. The three mutation checks each FAILED their named test (`test result: FAILED. 0 passed; 1 failed` each).
+
+Held: the move commit (`89f952dd`) kept the parser unchanged; the ESC-path fixes; complete non-SGR CSI sequences after ESC (`ESC[2K`, `ESC[?1049h`, `ESC[H`) parse as at the base (the dropped `'\x40'..='\x7e'` arm was a no-op there, since the ESC path flushes first); #32 wire, daemon and client sides; the empty `⚙` line; the `src/ipc.rs` (830) and `src/ipc_tests.rs` (2033) allowlist counts are exact.
+
+Bounced on:
+- [bug-08-1](bugs/bug-08-1.md) (major): `"plain\u{9b}31mred"` gives one red `plainred` span — the 8-bit path skips the pending-text flush the ESC path does.
+- [bug-08-2](bugs/bug-08-2.md) (minor): `#[allow(unused_imports)]` on an unused `#[cfg(test)]` `apply_sgr` re-export, and `apply_sgr` widened to `pub(crate)`.
+- [bug-08-3](bugs/bug-08-3.md) (minor): the `stream_prompts.rs` allowlist entry is 866 (`wc -l`); the gate measures 811.
+
+Acceptance criteria 8–10, test 9 and mutation check 4 carry the outstanding work.
