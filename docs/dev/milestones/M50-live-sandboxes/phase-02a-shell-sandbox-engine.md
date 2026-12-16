@@ -1,7 +1,7 @@
 # Phase 02a — shell-sandbox-engine: open a PTY shell in a fresh sandbox built from a named profile
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress (bounced on [bug-02a-1](bugs/bug-02a-1.md) and [bug-02a-2](bugs/bug-02a-2.md))
+**Status:** done
 **Drafted:** 2026-12-16
 **Depends on:** phase 01 (the gate wait now runs under keepalives)
 **Estimated diff:** about +350 lines: one naming module moved out of `sbx.rs`, one `SandboxKind` variant, an agent list, a workload override on the create path, one new executor module, eight tests
@@ -11,6 +11,7 @@
 
 - 2026-12-16 — drafted (todo).
 - 2026-12-16 — review → in-progress: bounced on [bug-02a-1](bugs/bug-02a-1.md) (major: the minted name is `de-shell-shell-<hex>`, not `de-shell-<12 hex>`) and [bug-02a-2](bugs/bug-02a-2.md) (minor: a chat's cloud-profile refusal now says "sandbox shells run locally").
+- 2026-12-16 — takeover → done: the architect fixed both bugs directly (dda07479), following the PE's standing rule to take small bounces over rather than re-dispatch.
 
 ## Goal
 
@@ -368,3 +369,19 @@ kill: (-3042963): No such process
   - `sbx_lifecycle.rs`'s inline `tests` and `kit_tests` modules moved to `sbx_lifecycle_tests.rs` and `sbx_lifecycle_kit_tests.rs`. This is a pure move: the test function names before and after are the same set, plus the one new test, and the only line changes are the module wrappers, imports and the new `None` arguments. No cap required it, though. Production lines are counted the same either way, and the inline test lines (about 1814) were under the 2000 cap. The over-cap production count (806) was fixed by trimming doc comments. The layout stays.
   - `src/daemon/executor/mod.rs` dropped a four-line section-banner comment to stay at its allowlisted 812, and `mod shell_label` became `pub mod shell_label`. The visibility change is not needed, but it is harmless.
 - **Pre-existing, not this phase:** the `kill: (N): No such process` lines in the lib test run also appear in earlier executor logs, including M50 phase 01's. The new tests spawn no real processes: `spawn_in_process_host` serves the socket in-process.
+
+### Review verdict — 2026-12-16
+
+- **Verdict:** escalated (the phase was the executor's; its one bounce was taken over by the architect)
+- **Bounces:** 1 ([bug-02a-1](bugs/bug-02a-1.md) major: the minted name was `de-shell-shell-<hex>`; [bug-02a-2](bugs/bug-02a-2.md) minor: a chat's cloud refusal took the shell wording)
+- **Executor:** GLM-5.3-Flash (the phase, 382 turns); Claude Opus 5.5 (direct) for the bounce fix, `dda07479`
+- **Scope deviations:** `sbx_lifecycle.rs`'s inline tests moved to `sbx_lifecycle_tests.rs` and `sbx_lifecycle_kit_tests.rs`. It is a pure move with every test name kept. It was not required by a cap, but it is kept, and later phases must not move it back.
+- **Calibration:**
+  - Both bugs passed a green suite because the tests pinned only a prefix or a substring (`starts_with("de-shell-")`, `contains("cloud")`).
+  - Specs for minted names and refusal wording should name a whole-string test: `^de-shell-[0-9a-f]{12}$`, plus the exact clause for each kind.
+- **Takeover evidence:**
+  - fmt is clean, build is clean, and clippy `-D warnings` is clean.
+  - `cargo test`: 16 `test result:` lines, all `ok.` (lib `4515 passed; 0 failed; 10 ignored`).
+  - `sbx ls --json` printed `[]` before and after the run.
+  - Criteria 8 and 9 hold. The `chat sandboxes run locally` counts are 1 and 1, and the `sandbox shells run locally` count in the cloud tests is still 2.
+  - The bug-02a-1 mutation (the `shell-` prefix put back) gives `a_minted_sandbox_name_is_de_shell_and_twelve_hex` `FAILED` with `exactly 12 characters follow the prefix: de-shell-shell-5fc9ffdae688`, `test result: FAILED. 0 passed; 1 failed`.

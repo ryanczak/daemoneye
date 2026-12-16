@@ -1,7 +1,7 @@
 # Bug 1 on phase-02a: the minted sandbox name is `de-shell-shell-<hex>`, not `de-shell-<12 hex>`
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (dda07479, architect takeover)
 **Filed:** 2026-12-16
 
 ## What's wrong

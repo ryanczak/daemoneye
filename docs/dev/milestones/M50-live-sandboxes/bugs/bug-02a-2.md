@@ -1,7 +1,7 @@
 # Bug 2 on phase-02a: a chat's cloud-profile refusal now says "sandbox shells run locally"
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (dda07479, architect takeover)
 **Filed:** 2026-12-16
 
 ## What's wrong
