@@ -1,7 +1,7 @@
 # Phase 06a — attach-keys: a detach key that does not collide, and the keys a full-screen program owns
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** in-progress (bounced: [bug-06a-1](bugs/bug-06a-1.md))
 **Drafted:** 2026-12-16
 **Depends on:** phase 03b (sandbox shells that run full-screen agents)
 **Estimated diff:** about +250 lines: one config key, the key rules, the status line and help text, about ten tests
@@ -10,6 +10,8 @@
 ## Status history
 
 - 2026-12-16 — drafted (todo).
+- 2026-12-16 — first run stalled (hard_fail, no edits); refined re-dispatch completed (review).
+- 2026-12-16 — bounced at review: bug-06a-1 (in-progress).
 
 ## Goal
 
@@ -99,6 +101,10 @@ Read the facts, and widen only if a fact proves wrong (log why in the Update Log
 2. `grep -c "attach_detach_key" src/config/chat.rs` prints `1` or more.
 3. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
 4. `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+5. (bug-06a-1) `sed -n '/fn bottom_line/,$p' src/cli/tail.rs | grep -cE 'starts_with\(|\.contains\('` prints `0`. At the bounce it printed `6`.
+6. (bug-06a-1) `for t in on_the_normal_screen_ctrl_c_is_still_a_chord the_detach_key_detaches_on_the_alt_screen_too; do sed -n "/fn $t/,/^    }/p" src/cli/attach.rs | grep -q 'AttachKeys {' || echo "not whole: $t"; done` prints nothing. At the bounce it printed both names.
+7. (bug-06a-1) `sed -n '/fn bottom_line/,$p' src/cli/tail.rs | grep -c 'attached s3 · PAUSED · ctrl-p resume · ctrl-\] detach (resumes)"'` prints `1` or more. At the bounce it printed `0`.
+8. (bug-06a-1) The four status-line probes in the bug's Definition of done each fail their named test. Run each once, restore with `git checkout -- src/cli/tail_view.rs`, and paste each FAILED `test result:` line.
 
 ## Out of scope
 
@@ -344,3 +350,19 @@ kill: (-383996): No such process
 **Commit:** 13089a536537c30abd0dd2a3911084ac9aac75ae
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Update — 2026-12-16 19:30 (review: bounced, bug-06a-1)
+
+Reviewer re-ran the gates once each on `7cc68b2f`: `cargo fmt --all -- --check` clean, `cargo build` clean, `cargo clippy --all-targets --all-features -- -D warnings` clean, and `cargo test` green with 16 `test result:` lines, all `ok` (lib: `ok. 4606 passed; 0 failed; 10 ignored`). `sbx ls --json` printed `[]` before and after. The real-HOME `find -newer` check printed nothing.
+
+The production code matches the spec and the re-dispatch notes:
+- `CtrlD` keeps today's rules and strings byte for byte, and no pre-existing expected string was reworded.
+- Another key detaches at once. `0x04` is then a byte and `pending` stays false.
+- On the alt screen `0x03` and `0x10` are bytes.
+- The attach loop reads the local vt100 screen through `ShellModes::of(model.screen())`.
+- `/tail` and `top` keep `CtrlD`.
+- `HELP_TEXT`, the README and the blessed reference are right.
+
+Mutations 1 and 2 are accepted from the evidence. Mutation 3 was re-run literally: `{k} detach` was hard-coded to `ctrl-d detach` on the normal-screen line, and `the_status_line_names_the_configured_key` FAILED (`test result: FAILED. 0 passed; 1 failed; …`). The executor's note that the literal mutation "did not reach the pinned line" was wrong. The `dispatch_send_input.rs` edit lies outside the closed file list, but the new struct field forces it, and it maps the reply's real `alt_screen`. Accepted.
+
+**Bounced on [bug-06a-1](bugs/bug-06a-1.md):** the status-line tests use `starts_with` / `contains`, not fact 9's whole-value `assert_eq!`, and three probes that put a wrong line on screen pass. Two key tests check part of `AttachKeys`. **Tests only. Do not touch production code.** Acceptance criteria 5–8 hold the outstanding work.
