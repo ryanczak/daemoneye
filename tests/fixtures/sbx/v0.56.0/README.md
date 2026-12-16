@@ -203,3 +203,31 @@ So a workspace takes `HOST:SANDBOX_PATH[:ro]` (the `sbx create --help` example
 `/path/to/data:/workspace/data`), needs no kit declaration, and is the only form that can be
 read-only. Both probe sandboxes were removed; `sbx ls --json` and `sbx volume ls --json` were `[]`
 afterwards, and the sbx daemon was stopped again.
+
+## Inspect and ports, captured for M50 phase 09 (2026-12-16)
+
+One local probe sandbox, `m50-probe-ports`. It was created with `sbx create --name m50-probe-ports --no-progress --pull missing --memory 1g --cpus 1 shell` and removed afterwards. Afterwards `sbx ls --json` read `[]`.
+
+| File | Command | Exit |
+|---|---|---|
+| `inspect.json` / `inspect.txt` | `sbx inspect <n> --json` / `sbx inspect <n>`, no ports | 0 |
+| `port-ls-empty.json` | `sbx port ls <n> --json` | 0 |
+| `port-publish-stdout.txt` | `sbx port publish <n> 8080`: an ephemeral host port, tcp4 by default | 0 |
+| `port-ls-one.json` | `sbx port ls <n> --json` | 0 |
+| `port-publish-fixed-stdout.txt` | `sbx port publish <n> 127.0.0.1:18081:9090/tcp` | 0 |
+| `port-ls-two.json` | `sbx port ls <n> --json`: two ports, sorted by host port | 0 |
+| `inspect-with-ports.json` | `sbx inspect <n> --json` with the two ports. `ports` is a list of `"<ip>:<host>-><sandbox>/<proto>"` strings | 0 |
+| `port-unpublish-stdout.txt` | `sbx port unpublish <n> 127.0.0.1:18081:9090/tcp` | 0 |
+| `port-ls-after-unpublish.json` | `sbx port ls <n> --json` | 0 |
+| `port-publish-bad-spec-stderr.txt` | `sbx port publish <n> notaport` | 1 |
+| `inspect-missing-stderr.txt` | `sbx inspect m50-probe-nonexistent --json` | 1 |
+
+- **`port ls --json` is a bare array.** Each entry has the shape `{host_ip: string, host_port: number, sandbox_port: number, protocol: string}`.
+- **Publishing without a protocol uses `tcp4`.** Without a host port, sbx allocates an ephemeral one (32768 here). Without a host IP, the port binds on loopback.
+- **`inspect --json`** has these top-level keys:
+  - `id`, `created_at`, `name`, `agent`, `kits[]`, `state`, `created_version`, `uptime`;
+  - `image`, `image_digest`, `cpus` (number), `memory` (string), `network`;
+  - `network_policy{scope}`, `proxy`, `mcp_gateway`, `mcp_mode`, `mcp_servers[]`;
+  - `runtime_mounts[]`, `ports[]`, `sessions` (number), `daemon_version`, `daemon_uptime`;
+  - `host_mounts[]`, `working_dir`, `effective_working_dir`.
+- **Unpublish answers "requested".** `port ls` right after it no longer lists the port.

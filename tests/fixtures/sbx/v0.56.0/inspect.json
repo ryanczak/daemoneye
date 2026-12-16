@@ -1,0 +1,31 @@
+{
+  "id": "6e5b5c6a-60ac-46c1-9a4f-761c7d8ecc3d",
+  "created_at": "2026-12-16T15:46:04-08:00",
+  "name": "m50-probe-ports",
+  "agent": "shell",
+  "kits": [
+    "docker.io/sbx/shell@sha256:0644abf3258111ab8aa5e6378ba149bb987de2216f3649d70f31bd9f1d564acc"
+  ],
+  "state": "running",
+  "created_version": "v0.56.0",
+  "uptime": "1s",
+  "image": "sandbox-kit-assembled:936c1638a761cae6",
+  "image_digest": "sha256:0644abf3258111ab8aa5e6378ba149bb987de2216f3649d70f31bd9f1d564acc",
+  "cpus": 1,
+  "memory": "1g",
+  "network": "m50-probe-ports",
+  "network_policy": {
+    "scope": "global"
+  },
+  "proxy": "172.17.0.0:3128",
+  "mcp_gateway": true,
+  "mcp_mode": "dynamic",
+  "mcp_servers": [],
+  "runtime_mounts": [],
+  "sessions": 0,
+  "daemon_version": "v0.56.0",
+  "daemon_uptime": "22h",
+  "host_mounts": [],
+  "working_dir": "",
+  "effective_working_dir": "/home/agent/workspace"
+}

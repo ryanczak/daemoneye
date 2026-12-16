@@ -1,0 +1,2 @@
+error: invalid port spec "notaport": invalid sandbox port: "notaport" is not a valid port number
+  try: sbx port publish --help

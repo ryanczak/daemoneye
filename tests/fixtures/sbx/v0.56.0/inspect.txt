@@ -1,0 +1,24 @@
+  Name:                    m50-probe-ports
+  Agent:                   shell
+  Kits:                    docker.io/sbx/shell@sha256:0644abf3258111ab8aa5e6378ba149bb987de2216f3649d70f31bd9f1d564acc
+  State:                   running (2s)
+  Created with:            v0.56.0
+  CPUs:                    1
+  Memory:                  1g
+  Image:                   sandbox-kit-assembled:936c1638a761cae6
+  Image digest:            sha256:0644abf3258111ab8aa5e6378ba149bb987de2216f3649d70f31bd9f1d564acc
+  Auth mode:               not configured
+  Workspace:               -
+  Working directory:       /home/agent/workspace
+  Clone source:            -
+  Network policy:          global (local policy)
+  Mount policy:            allowed
+  Configured host mounts:  none
+  Proxy:                   172.17.0.0:3128
+  Secrets:                 none
+  MCP gateway:             configured
+  MCP mode:                dynamic
+  MCP servers:             none
+  Ports:                   none published
+  Sessions:                0
+  Daemon:                  v0.56.0   uptime 22h

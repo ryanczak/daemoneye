@@ -21,11 +21,17 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 08 ui-issues
-([`phase-08-ui-issues.md`](milestones/M50-live-sandboxes/phase-08-ui-issues.md)),
-todo: issues #30 (escape-parser residue) and #32 (the `update_schedule` panel).
+**Active phase:** M50 phase 09a sbx-inspect-ports
+([`phase-09a-sbx-inspect-ports.md`](milestones/M50-live-sandboxes/phase-09a-sbx-inspect-ports.md)),
+todo: `inspect` and `port` argv and parsers pinned to captured output, and
+the profile's `publish`. Phase 09 was split into 09a and 09b.
 
-M50 history: Phase 07 input-cursor
+M50 history: Phase 08 ui-issues
+([`phase-08-ui-issues.md`](milestones/M50-live-sandboxes/phase-08-ui-issues.md)),
+done 2026-12-16 (escalated: the executor built it; the bounce — the 8-bit
+SGR flush, an allow-hidden import, an inflated allowlist count — was taken
+over, 51a18794).
+Phase 07 input-cursor
 ([`phase-07-input-cursor.md`](milestones/M50-live-sandboxes/phase-07-input-cursor.md)),
 done 2026-12-16 (escalated: the executor built it; the bounce — the type-ahead
 clamp and partial test tuples — was taken over, 73472370).
