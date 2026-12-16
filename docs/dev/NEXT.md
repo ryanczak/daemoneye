@@ -21,12 +21,16 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 02a shell-sandbox-engine
-([`phase-02a-shell-sandbox-engine.md`](milestones/M50-live-sandboxes/phase-02a-shell-sandbox-engine.md)),
-todo: `SandboxKind::Shell`, the built-in agent list, a workload override
-on the create, and `open_sandbox_shell` (an internal API only).
+**Active phase:** M50 phase 02b shell-sandbox-lifecycle
+([`phase-02b-shell-sandbox-lifecycle.md`](milestones/M50-live-sandboxes/phase-02b-shell-sandbox-lifecycle.md)),
+todo: a `de-shell-*` sandbox is torn down once no live shell names it;
+startup adoption and the sweep; the open holds the lifecycle lock.
 
-M50 history: Phase 01 gate-keepalive-nits
+M50 history: Phase 02a shell-sandbox-engine
+([`phase-02a-shell-sandbox-engine.md`](milestones/M50-live-sandboxes/phase-02a-shell-sandbox-engine.md)),
+done 2026-12-16 (escalated: the executor built it in 382 turns, bounced on
+two prefix-only-tested bugs, the architect fixed both directly, dda07479).
+Phase 01 gate-keepalive-nits
 ([`phase-01-gate-keepalive-nits.md`](milestones/M50-live-sandboxes/phase-01-gate-keepalive-nits.md)),
 done 2026-12-16 (approved first try, after one refined re-dispatch from a
 read-only stall; #35 and #36 fixed).
