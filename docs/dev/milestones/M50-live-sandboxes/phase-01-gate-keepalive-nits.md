@@ -10,8 +10,9 @@
 ## Status history
 
 - 2026-12-15 — drafted (todo).
+- 2026-12-15 — dispatched; hard_fail (NoProgressStall, 100 read-only turns, no edits). Refined for re-dispatch: `## Goal` heading, trivial nits first, the sre.toml rewrap given verbatim, the test fixtures named.
 
-## Why
+## Goal
 
 **#35.** Since 2.21.0, a sandbox creator that arrives before the startup sweep has finished waits up to 120 s (`STARTUP_SWEEP_WAIT`) for the gate and then refuses with `sandbox unavailable:`. The chat client gives up after 90 s of silence before a turn's first content. That wait sends no keepalive, so the user can see a dropped turn instead of the refusal. Every phase of M50 opens sandboxes, so it inherits whatever this path does. Fix it first.
 
@@ -19,7 +20,7 @@
 
 ## You have 1200 turns (max_turns). Use them efficiently.
 
-Read the facts below first. Widen your reading only if a fact proves wrong, and log why in the Update Log. **Make your first edit by turn 10.** It is edit 1 below.
+Read the facts below first. Widen your reading only if a fact proves wrong, and log why in the Update Log. **Make your first edit by turn 5.** Edit 1 is a one-line doc-comment change; make it before reading anything else. The previous run read for 100 turns and made no edit, and the governor stopped it. Edits 1–5 need nothing beyond the file they touch. Write as you go; do not survey the whole phase first.
 
 ## Facts (checked at drafting against `adbd8d22`)
 
@@ -34,11 +35,19 @@ Read the facts below first. Widen your reading only if a fact proves wrong, and 
    - doctor's secrets row (`src/cli/doctor_secrets.rs`) shows `bound_services`' error verbatim, so it says "so it was left alone", though doctor never writes the file.
    - `src/daemon/executor/dispatch_skills.rs` binds `let ghost = ghost_config_for(session_id, sessions);` and then calls `ghost_config_for(session_id, sessions)` again for `StagePlan.ghost`.
    - `src/daemon/workspace_check.rs`'s test `a_host_profile_is_not_a_dangling_reference` writes a `[hosts.db01]` that nothing uses, and has a second runbook, `names-agent`, that the test does not need.
-   - `assets/prompts/sre.toml` has one line, starting `host, outside every sandbox). A note that no binding authorizes a service is expected: \`, that runs past the wrap width of its paragraph.
+   - `assets/prompts/sre.toml`: in the fitting paragraph, three lines run past 80 columns. They start `host, outside every sandbox). A note`, `` `fit: works once bound (<service>)` — only`` and `` `fit: works` or `fit: works once bound`. The user``. The exact replacement is edit 5.
    - `apply_sandbox_fit`'s refusal (`src/daemon/executor/dispatch_fit_apply.rs`, "has not passed a trial in this session (fit: works)") names only `fit: works`.
    - `fit_works`'s doc comment (`src/daemon/executor/sbx_trial.rs`) says a `works once bound` draft "is not applied by `fit_works` checks". That reads as if such a draft is never applied. It is applied, through the verdict.
 8. **Hygiene.** `route` in `route.rs` is on `tests/hygiene_allowlist.txt` at 200 lines. This phase shrinks it, which is allowed. Its count may not grow. `dispatch_fit.rs` (1019 lines in total) and `dispatch_background.rs` have production headroom under 800. A cap breach takes an allowlist line with its reason.
-9. **The lint-fix hook** runs `cargo clippy --fix` (lib only) after every write. It deletes imports that only tests use, so import test-only items inside `mod tests`.
+9. **Test fixtures that already exist. Use them; do not search for others.**
+    - `crate::test_home()` returns `(guard, home)`. Take it **once** per test.
+    - The config file: `dispatch_open_shell.rs`'s tests have `fn write_config(text)`, which does `Config::ensure_dirs()` and then writes `etc_dir().join("config.toml")`. Copy that three-line helper into your test module.
+    - `crate::daemon::executor::ghost_sandbox::SandboxState::default()` is a fresh state with its gate open. Call `.close_startup_gate()` on it.
+    - `crate::daemon::session::SessionStore::new()`, plus `with_sessions(&store, |s| { s.insert(id.to_string(), SessionEntry::new_interactive()); })` for a chat session (as `bg_shell.rs`'s `store_with_entry` does).
+    - `crate::shell::ShellRegistry::default()` and `std::sync::Arc::new(crate::bus::Bus::new())`.
+    - **A client that records frames:** `client.rs`'s test module has `CountingWriter` (an `AsyncWrite` into a `Vec<u8>`) and `count_keepalives(&[u8])`. Its test `with_keepalive_client_ticks_and_returns_the_output` wraps the writer in a `StreamClient`. Use that same construction, or a small test-only `ToolClient` whose `send` pushes each `Response` into a `Vec` and whose `read_reply` returns `Ok(0)`, as `NoClient` does.
+    - `dispatch_background.rs` has no test module today. Add one (`#[cfg(test)] mod tests`).
+10. **The lint-fix hook** runs `cargo clippy --fix` (lib only) after every write. It deletes imports that only tests use, so import test-only items inside `mod tests`.
 
 ## Closed file list
 
@@ -56,23 +65,45 @@ Read the facts below first. Widen your reading only if a fact proves wrong, and 
 
 ## Edit order
 
-1. **`dispatch_fit.rs`.**
-   - Add the `SandboxState` to `TrialEnv`.
-   - In `trial_sandbox`, right after the `!env.cfg.enabled` refusal, wait for the startup sweep under `with_keepalive_client(client, …)`. A gate that runs out returns `Ok(ToolCallOutcome::Result(format!("Error: {reason}")))`, as `route.rs` does today. A `with_keepalive_client` error propagates.
-2. **`route.rs`.** Drop the wait from the `TrialSandbox` arm, and pass `sandboxes` into `TrialEnv`.
-3. **`dispatch_background.rs`.** In `start_approved`, run the `start_background_sandboxed` call under `with_keepalive_client(client, …)`. Keep the plain `start_background` branch as it is. A keepalive error propagates.
-4. **`fit_apply.rs`.**
+Edits 1–5 are small and self-contained. Make each as soon as you have read the one file it touches.
+
+1. **`sbx_trial.rs`**, the doc comment on `fit_works`. It should say that `fit_works` is true only for a full `fit: works`, and that a `works once bound` draft is applied through its verdict, not through `fit_works`.
+2. **`dispatch_skills.rs`.** `StagePlan.ghost` reuses the `ghost` already bound a few lines above (`ghost.clone()` if the borrow needs it), instead of calling `ghost_config_for(session_id, sessions)` a second time.
+3. **`dispatch_fit_apply.rs`.** The "has not passed a trial in this session" refusal names both verdicts: `(fit: works or fit: works once bound (<service>))`. Keep the words `works once bound` together on one source line.
+4. **`workspace_check.rs`**, the test `a_host_profile_is_not_a_dangling_reference`:
+   - the config literal loses `[hosts.db01]\nssh = \"me@db01\"\n`;
+   - the `runbook("names-agent", …)` line goes.
+
+   The test must still pass.
+5. **`assets/prompts/sre.toml`.** Replace the seven lines from `  host, outside every sandbox). A note that no binding authorizes a service is \` through `  session; the cap is 10 trials. When a trial says either, bind it with \` with exactly these eight lines. Each starts with two spaces, and the words are unchanged:
+
+```
+  host, outside every sandbox). A note that no binding authorizes a \
+  service is expected when everything else was clean: the report then \
+  says `fit: works once bound (<service>)` — only the credential is \
+  unproven — and apply_sandbox_fit accepts it like `fit: works`, its \
+  panel saying the credential is unproven. Revise and trial again until \
+  the report says `fit: works` or `fit: works once bound`. The user is \
+  asked once per target per session; the cap is 10 trials. When a trial \
+  says either, bind it with \
+```
+
+   The next line, `  apply_sandbox_fit(target): the user is asked once, …`, stays as it is.
+6. **`fit_apply.rs`.**
    - One private helper builds the "holds what DaemonEye does not understand: {e}" sentence.
-   - `merge_bindings` uses it and keeps ", so it was left alone", because the apply really does leave the file alone.
+   - `merge_bindings` uses it and appends ", so it was left alone": the apply really does leave the file alone, and its existing "left alone" tests keep passing.
    - `bound_services` uses it without "left alone".
-   - Keep the existing `merge_bindings` "left alone" tests passing.
-5. **`doctor_secrets.rs`.** The secrets row's binding-file problem no longer contains "left alone". Update the test input that carries it (it contains `so it was left alone: unknown`) to the new wording.
-6. **The remaining #36 nits** (Fact 7):
-   - `dispatch_skills.rs`: reuse `ghost` (clone it if the borrow needs it).
-   - `workspace_check.rs`: drop the unused `[hosts.db01]` and the `names-agent` runbook from `a_host_profile_is_not_a_dangling_reference`. The test must still pass.
-   - `sre.toml`: rewrap that paragraph so that no line is longer than the paragraph's longest line before the phase-10b edit. The text must stay word-for-word the same.
-   - `dispatch_fit_apply.rs`: the refusal names both verdicts, `fit: works` and `fit: works once bound (<service>)`.
-   - `sbx_trial.rs`: `fit_works`'s doc comment says it is true only for a full `fit: works`, and that a `works once bound` draft is applied through its verdict.
+
+   Add the test `bound_services_error_does_not_say_left_alone`.
+7. **`doctor_secrets.rs`.** The secrets row no longer says "left alone". Update the one test input that carries `so it was left alone: unknown` to the new wording.
+8. **`dispatch_fit.rs` and `route.rs`.**
+   - Add the `SandboxState` to `TrialEnv`.
+   - In `trial_sandbox`, right after the `!env.cfg.enabled` refusal, wait for the startup sweep under `with_keepalive_client(client, …)`. A gate that runs out returns `Ok(ToolCallOutcome::Result(format!("Error: {reason}")))`. A keepalive error propagates.
+   - Drop the wait from `route.rs`'s `TrialSandbox` arm, and pass `sandboxes` into `TrialEnv`.
+   - Add the three trial tests.
+9. **`dispatch_background.rs`.**
+   - In `start_approved`, run the `start_background_sandboxed` call under `with_keepalive_client(client, …)`. Keep the plain `start_background` branch as it is. A keepalive error propagates.
+   - Add the test module and its one test.
 
 ## Tests (named; none exists today)
 
@@ -101,8 +132,8 @@ Read the facts below first. Widen your reading only if a fact proves wrong, and 
 
 ## Spec
 
-1. **Break down.** Read the Facts, and make edit 1 by turn 10. Seed your tasks from the edit order.
-2. **Implement.** Make edits 1–6 in order, with the five named tests.
+1. **Break down.** Make edit 1 by turn 5, then seed your tasks from the edit order.
+2. **Implement.** Make edits 1–9 in order, with the five named tests.
 3. **DoD.**
    - `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` all pass: `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
    - Run each of the three mutation checks once.
@@ -116,8 +147,9 @@ Read the facts below first. Widen your reading only if a fact proves wrong, and 
 4. `grep -c "ghost_config_for(session_id, sessions)" src/daemon/executor/dispatch_skills.rs` prints `2` (today `3`: the policy helper, the `let ghost` and the duplicate).
 5. `grep -c "db01" src/daemon/workspace_check.rs` prints a number one lower than before the phase. Record both numbers.
 6. `grep -c "works once bound" src/daemon/executor/dispatch_fit_apply.rs` prints `4` or more (today `3`). Keep the words `works once bound` on one source line of the refusal.
-7. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
-8. The real home is untouched. Before the phase, run `touch /tmp/claude-m50-p01-marker`. After the full test run, `find ~/.daemoneye/etc -newer /tmp/claude-m50-p01-marker` prints nothing (preservation).
+7. `awk 'NR>=525 && NR<=549 && length > 80' assets/prompts/sre.toml` prints nothing (today it prints two lines).
+8. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
+9. The real home is untouched. Before the phase, run `touch /tmp/claude-m50-p01-marker`. After the full test run, `find ~/.daemoneye/etc -newer /tmp/claude-m50-p01-marker` prints nothing (preservation).
 
 ## Out of scope
 
@@ -125,3 +157,7 @@ Read the facts below first. Widen your reading only if a fact proves wrong, and 
 - The sandbox shell work, which starts in phase 02.
 
 ## Update Log
+
+### Notes for executor — 2026-12-15 (refined re-dispatch)
+
+The first run read for 100 turns, made no edit, and was stopped. Most of those turns went to the sre.toml wrap width, which edit 5 now gives verbatim, and to working out how to build `start_approved`'s arguments in a test, which Fact 10 now lists. Write edit 1 first. Each later edit needs only its own file.
