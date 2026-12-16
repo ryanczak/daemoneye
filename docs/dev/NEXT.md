@@ -21,12 +21,17 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 06a attach-keys
-([`phase-06a-attach-keys.md`](milestones/M50-live-sandboxes/phase-06a-attach-keys.md)),
-todo: a configurable detach key that does not collide with full-screen agents,
-and the keys a full-screen program owns. Phase 06 was split into 06a and 06b.
+**Active phase:** M50 phase 06b attach-scrollback
+([`phase-06b-attach-scrollback.md`](milestones/M50-live-sandboxes/phase-06b-attach-scrollback.md)),
+todo: scrollback while attached, `Ctrl-p` resuming a paused full-screen
+program, and the live check that a resize reaches the VM.
 
-M50 history: Phase 05c sandbox-status-count
+M50 history: Phase 06a attach-keys
+([`phase-06a-attach-keys.md`](milestones/M50-live-sandboxes/phase-06a-attach-keys.md)),
+done 2026-12-16 (escalated: the first dispatch stalled after 111 read-only
+turns; the refined re-dispatch built it; the architect fixed the bounce for
+substring assertions, 9ade285b).
+Phase 05c sandbox-status-count
 ([`phase-05c-sandbox-status-count.md`](milestones/M50-live-sandboxes/phase-05c-sandbox-status-count.md)),
 done 2026-12-16 (escalated: the executor built it in 224 turns; the bounce for
 substring assertions was fixed by the architect, who also found a glyph clash
