@@ -842,21 +842,23 @@ fn response_schedule_write_prompt_roundtrip() {
         name: "MyJob".to_string(),
         kind: "every 5m".to_string(),
         action: "echo Hello".to_string(),
+        change: None,
     };
-    match roundtrip_resp(&resp) {
-        Response::ScheduleWritePrompt {
-            id,
-            name,
-            kind,
-            action,
-        } => {
-            assert_eq!(id, "sch_2");
-            assert_eq!(name, "MyJob");
-            assert_eq!(kind, "every 5m");
-            assert_eq!(action, "echo Hello");
-        }
-        _ => panic!("wrong variant"),
-    }
+    let Response::ScheduleWritePrompt {
+        id,
+        name,
+        kind,
+        action,
+        change,
+    } = roundtrip_resp(&resp)
+    else {
+        panic!("wrong variant");
+    };
+    assert_eq!(id, "sch_2");
+    assert_eq!(name, "MyJob");
+    assert_eq!(kind, "every 5m");
+    assert_eq!(action, "echo Hello");
+    assert_eq!(change, None);
 }
 
 #[test]

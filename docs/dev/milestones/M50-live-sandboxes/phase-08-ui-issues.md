@@ -123,3 +123,53 @@ For the empty-info rule, test a pure helper if you split one out (e.g. `fn yes_n
 ### Update — 2026-12-16 22:26 (started)
 
 Work has begun: the parser move (edit 1) is first, then the three residue fixes and the `update_schedule` panel.
+
+### Update — 2026-12-16 23:05 (end-to-end verification)
+
+All acceptance criteria run from `bash -c`, once each, against the real artifacts:
+
+```
+$ bash -c 'test -f src/cli/render_ansi.rs && grep -c "pub fn parse_ansi_to_spans" src/cli/render_ansi.rs'
+1
+$ bash -c 'grep -c "fn parse_ansi_to_spans\|fn apply_sgr" src/cli/render_ratatui.rs'
+0
+$ bash -c 'for t in an_esc_inside_an_unfinished_csi_starts_a_new_sequence esc_esc_drops_only_the_first an_8bit_csi_is_parsed_as_esc_bracket an_8bit_csi_with_a_non_sgr_final_is_dropped_whole; do grep -qE "fn $t\b" src/cli/render_ansi.rs || echo "missing: $t"; done'
+(no output)
+$ bash -c 'for t in a_new_job_heading_is_unchanged an_update_heading_names_the_change; do grep -qE "fn $t\b" src/cli/commands/stream_prompts.rs || echo "missing: $t"; done; for t in update_schedule_sends_the_change_apart_from_the_action schedule_command_sends_no_change; do grep -qE "fn $t\b" src/daemon/executor/schedule.rs || echo "missing: $t"; done'
+(no output)
+$ bash -c 'sed -n "/#30 residue (M50 08)/,\$p" src/cli/render_ansi.rs | grep -cE "starts_with\(|\.contains\("'
+0
+$ grep -c 'change: Option<String>' src/ipc.rs
+1
+$ cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'
+0          (16 result lines, all `ok.` — 4631 lib tests, integration, hygiene, doc-tests)
+$ cargo fmt --all -- --check; echo $?
+0
+$ cargo build 2>&1 | grep -cE "^warning"; cargo clippy --all-targets --all-features -- -D warnings 2>&1 | grep -cE "^error"
+0
+0
+$ sbx ls --json
+[]   (before the full test run)
+$ sbx ls --json
+[]   (after the full test run)
+```
+
+The `update_schedule` test asserts the daemon's real wire frames against its own job: the panel now sends
+`action = "script: check.sh"` (the job's own action, no change appended) and
+`change = Some("sandbox inherit → host; runs on the host, unsandboxed")`, asserted with whole-value `assert_eq!`.
+
+Mutation checks (each run once against the live parser/heading, then restored):
+
+```
+1. Removed the ESC-peek guard in parse_csi (ESC consumed as final byte again):
+   test cli::render_ratatui::ansi::tests::an_esc_inside_an_unfinished_csi_starts_a_new_sequence ... FAILED
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4640 filtered out
+2. Dropped the \u{9b} introducer arm:
+   test cli::render_ratatui::ansi::tests::an_8bit_csi_is_parsed_as_esc_bracket ... FAILED (2 failed with its sibling)
+   test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 4639 filtered out
+3. Made schedule_write_heading ignore `change`:
+   test cli::commands::stream::prompts::schedule_write_heading_tests::an_update_heading_names_the_change ... FAILED
+   test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4640 filtered out
+```
+
+All three mutations were reverted (guard restored, `\u{9b}` arm restored, `change` honoured) and the full suite is green again.

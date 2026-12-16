@@ -13,7 +13,8 @@ mod ansi;
 pub use ansi::parse_ansi_to_spans;
 
 #[cfg(test)]
-use ansi::apply_sgr;
+#[allow(unused_imports)]
+pub(crate) use ansi::apply_sgr;
 
 /// The number of rows the inline viewport occupies (input + status bar).
 const VIEWPORT_ROWS: u16 = 6;

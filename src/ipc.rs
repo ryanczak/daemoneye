@@ -577,13 +577,17 @@ pub enum Response {
         #[serde(default)]
         agent: bool,
     },
-    /// The AI wants to schedule a job; the client MUST show the details and
-    /// prompt the user for approval, then return `Request::ScheduleWriteResponse`.
+    /// The AI wants to schedule a job; the client MUST prompt the user for
+    /// approval, then return `Request::ScheduleWriteResponse`.
     ScheduleWritePrompt {
         id: String,
         name: String,
         kind: String,
         action: String,
+        /// What is changing about an existing job (e.g. its sandbox); `None`
+        /// when the prompt schedules a new job.
+        #[serde(default)]
+        change: Option<String>,
     },
     /// The AI wants to cancel or delete a scheduled job; the client MUST show
     /// the job's name and whether the call cancels (kept in the list) or

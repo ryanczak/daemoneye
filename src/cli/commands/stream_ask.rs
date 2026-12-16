@@ -189,10 +189,19 @@ async fn handle_script_or_schedule_prompt(
             name,
             kind,
             action,
+            change,
         } => {
-            let approved =
-                prompt_schedule_write_ratatui(renderer, stdin, sb, approval, &name, &kind, &action)
-                    .await;
+            let approved = prompt_schedule_write_ratatui(
+                renderer,
+                stdin,
+                sb,
+                approval,
+                &name,
+                &kind,
+                &action,
+                change.as_deref(),
+            )
+            .await;
             send_request(tx, Request::ScheduleWriteResponse { id, approved }).await?;
         }
         Response::ScheduleRemovePrompt {

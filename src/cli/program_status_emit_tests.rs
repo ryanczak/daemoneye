@@ -444,6 +444,7 @@ fn program_status_emit_frame_mapping() {
                 name: String::new(),
                 kind: String::new(),
                 action: String::new(),
+                change: None,
             },
             Kind::Permission,
         ),

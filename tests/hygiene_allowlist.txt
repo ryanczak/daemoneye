@@ -18,8 +18,9 @@
 # adds the six bus-producer tests of the phase's test plan.
 test tests/integration.rs 3016
 # M50 phase-05b — the `SandboxOpen` wire test (`a_sandbox_open_round_trips`)
-# pushes src/ipc_tests.rs past the cap.
-test src/ipc_tests.rs 2031
+# pushes src/ipc_tests.rs past the cap. M50 08 — the `change` field on
+# `ScheduleWritePrompt` adds two more.
+test src/ipc_tests.rs 2033
 # M36 phase-21b — the OSC 7501 watch/listing tests (12 named in the plan) grew the file past the cap.
 test src/daemon/executor/knowledge/shell_observer_tests.rs 2233
 # M50 phase-05c — the three sandboxes tests (wide/compact, zero-absent, drop
@@ -73,12 +74,13 @@ fn src/daemon/executor/route.rs route 200
 # and its `impl_tool_args!` line.
 file src/ai/tools/args.rs 810
 # M50 phase-03a — the SandboxShellPrompt / SandboxShellResponse variants and
-# their wire tests push src/ipc.rs past its cap. M50 phase-04b — one
+# their wire tests push src/ipc.rs past its cap. M50 08 — the `change` field
+# on `ScheduleWritePrompt` adds four. M50 phase-04b — one
 # `#[serde(default)] command` field on `SandboxShellPrompt`. M50 phase-05b —
 # the `SandboxOpen` request variant and its doc lines. M50 phase-05c — the
 # `#[serde(default)] sandboxes` field on `SessionCounters` and the
 # wire-test lines for it.
-file src/ipc.rs 826
+file src/ipc.rs 830
 # M50 phase-05a — the sandbox sidecar's optional second profile line (the
 # reader's profile branch plus `valid_profile_name`) and the `profile` field
 # on `ShellRecord` push registry.rs past its cap.
@@ -86,3 +88,6 @@ file src/shell/registry.rs 835
 # M50 phase-05a — `handle_shell_list` fills `ShellInfo`'s new `sandbox` and
 # `profile` fields, which puts src/daemon/server/shells.rs one line over its cap.
 file src/daemon/server/shells.rs 801
+# M50 08: the update_schedule panel heading (schedule_write_heading plus its
+# tests) pushes stream_prompts.rs past its cap.
+file src/cli/commands/stream_prompts.rs 866

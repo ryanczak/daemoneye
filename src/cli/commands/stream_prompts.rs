@@ -490,13 +490,25 @@ pub(super) async fn prompt_yes_no_ratatui(
     info: &str,
     prompt_text: &str,
 ) -> bool {
-    let _ = renderer.commit(&format!("\n  ⚙ {}\n", info));
+    if let Some(line) = yes_no_info(info) {
+        let _ = renderer.commit(&line);
+    }
     let full_prompt = format!("  {} [y/N] › ", prompt_text);
     let deadline = tokio::time::Instant::now() + CLIENT_APPROVAL_TIMEOUT;
     let input = read_approval_input(renderer, stdin, &full_prompt, status, deadline)
         .await
         .unwrap_or_default();
     input.trim().to_lowercase() == "y" || input.trim().to_lowercase() == "yes"
+}
+
+/// The `⚙` context line above a yes/no prompt; `None` when there is no context,
+/// so no blank `⚙` line is committed.
+fn yes_no_info(info: &str) -> Option<String> {
+    if info.is_empty() {
+        None
+    } else {
+        Some(format!("\n  ⚙ {info}\n"))
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -589,6 +601,7 @@ pub(super) fn agent_name_of(script_name: &str) -> String {
         .to_string()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn prompt_schedule_write_ratatui(
     renderer: &mut crate::cli::render_ratatui::RatatuiRendererStdout,
     stdin: &AsyncStdin,
@@ -597,11 +610,9 @@ pub(super) async fn prompt_schedule_write_ratatui(
     name: &str,
     kind: &str,
     action: &str,
+    change: Option<&str>,
 ) -> bool {
-    let _ = renderer.commit(&format!(
-        "\n  ⚙ AI wants to schedule: {} ({})\n  Action: {}\n",
-        name, kind, action
-    ));
+    let _ = renderer.commit(&schedule_write_heading(name, kind, action, change));
     if approval.prompt_auto_approves(&super::approval::PromptKind::ScheduleWrite) {
         let _ = renderer.commit("  ✓ auto-approved (session)\n");
         return true;
@@ -611,6 +622,15 @@ pub(super) async fn prompt_schedule_write_ratatui(
         let _ = renderer.commit("  ✓ approved\n");
     }
     approved
+}
+
+/// The heading a schedule-write prompt commits: for a new job it names the
+/// schedule, for an update it names what is changing about the job.
+fn schedule_write_heading(name: &str, kind: &str, action: &str, change: Option<&str>) -> String {
+    match change {
+        None => format!("\n  ⚙ AI wants to schedule: {name} ({kind})\n  Action: {action}\n"),
+        Some(c) => format!("\n  ⚙ AI wants to change job {name}: {c}\n  Action: {action}\n"),
+    }
 }
 
 /// A ghost spawn is never auto-approved: no session approval covers a
@@ -816,5 +836,31 @@ mod takes_effect_tests {
     #[test]
     fn an_unknown_value_prints_nothing() {
         assert_eq!(takes_effect_line(Some("whenever")), None);
+    }
+}
+
+#[cfg(test)]
+mod schedule_write_heading_tests {
+    use super::schedule_write_heading;
+
+    #[test]
+    fn a_new_job_heading_is_unchanged() {
+        assert_eq!(
+            schedule_write_heading("nightly", "every 1m", "script: check.sh", None),
+            "\n  ⚙ AI wants to schedule: nightly (every 1m)\n  Action: script: check.sh\n"
+        );
+    }
+
+    #[test]
+    fn an_update_heading_names_the_change() {
+        assert_eq!(
+            schedule_write_heading(
+                "m48-host-job",
+                "every 1m",
+                "script: whereami.sh",
+                Some("sandbox host → inherit")
+            ),
+            "\n  ⚙ AI wants to change job m48-host-job: sandbox host → inherit\n  Action: script: whereami.sh\n"
+        );
     }
 }

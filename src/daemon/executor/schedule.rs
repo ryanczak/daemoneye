@@ -297,6 +297,7 @@ where
             name: name.to_string(),
             kind: kind.describe(),
             action: action_text,
+            change: None,
         })
         .await?;
 
@@ -497,19 +498,19 @@ where
         Err(msg) => return Ok(ToolCallOutcome::Result(msg)),
     };
 
-    let action_text = format!(
-        "{}; sandbox: {} → {}{}",
-        job.action.describe(),
-        job.sandbox.as_str(),
-        new_sandbox.as_str(),
-        sandbox_clause(&job.action, &new_sandbox, &config).unwrap_or_default()
-    );
+    let clause = sandbox_clause(&job.action, &new_sandbox, &config).unwrap_or_default();
     client
         .send(Response::ScheduleWritePrompt {
             id: call_id.to_string(),
             name: job.name.clone(),
             kind: job.kind.describe(),
-            action: action_text,
+            action: job.action.describe(),
+            change: Some(format!(
+                "sandbox {} → {}{}",
+                job.sandbox.as_str(),
+                new_sandbox.as_str(),
+                clause
+            )),
         })
         .await?;
 
@@ -1682,7 +1683,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn update_schedule_panel_names_old_and_new() {
+    async fn update_schedule_sends_the_change_apart_from_the_action() {
         let (_home, _dir) = home_with_sandbox_profiles();
         let store = Arc::new(ScheduleStore::new_empty());
         let job_id = store
@@ -1711,18 +1712,49 @@ mod tests {
         )
         .await
         .expect("panel leg returns Ok");
-        let Response::ScheduleWritePrompt { action, name, .. } = parse_first_frame(&out) else {
+        let Response::ScheduleWritePrompt {
+            action,
+            change,
+            name,
+            ..
+        } = parse_first_frame(&out)
+        else {
             panic!("expected a ScheduleWritePrompt frame");
         };
         assert_eq!(name, "nightly", "the panel names the job");
-        assert!(
-            action.contains("inherit") && action.contains("host"),
-            "the panel names old and new: {action}"
+        assert_eq!(
+            action, "script: check.sh",
+            "the action is the job's own action, without the change"
         );
-        assert!(
-            action.contains("unsandboxed"),
-            "the where-it-runs clause follows: {action}"
+        assert_eq!(
+            change.as_deref(),
+            Some("sandbox inherit → host; runs on the host, unsandboxed"),
+            "the change names old and new, with the where-it-runs clause"
         );
+    }
+
+    #[tokio::test]
+    async fn schedule_command_sends_no_change() {
+        let (_home, _dir) = home_with_sandbox_profiles();
+        let store = Arc::new(ScheduleStore::new_empty());
+        let mut out: Vec<u8> = Vec::new();
+        let mut rx = canned_reader(&Request::ScheduleWriteResponse {
+            id: "c1".to_string(),
+            approved: false,
+        });
+        let _ = run_schedule_command(
+            schedule_args("c1", "check.sh", None, None),
+            Some("sess-1"),
+            false,
+            &store,
+            &mut crate::daemon::executor::client::StreamClient::new(&mut out, &mut rx),
+        )
+        .await
+        .expect("panel leg returns Ok");
+        let Response::ScheduleWritePrompt { change, .. } = parse_first_frame(&out) else {
+            panic!("expected a ScheduleWritePrompt frame");
+        };
+        assert_eq!(change, None, "a new-job prompt carries no change");
     }
 
     #[tokio::test]
