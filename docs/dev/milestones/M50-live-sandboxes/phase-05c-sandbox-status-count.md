@@ -1,7 +1,7 @@
 # Phase 05c — sandbox-status-count: the sandbox count on the chat status bar
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-16
 **Depends on:** phase 05b (user-owned sandbox shells), phase 05a (`ShellRecord.profile`)
 **Estimated diff:** about +200 lines: one counter end to end (daemon count, wire field, presence push, model, glyph slot in three dialects, word, rank), about eight tests
@@ -11,6 +11,7 @@
 
 - 2026-12-16 — drafted (todo).
 - 2026-12-16 — review → in-progress: bounced on [bug-05c-1](bugs/bug-05c-1.md) (minor: the sandboxes tests assert substrings of the bar and one field at a time, against fact 8; the zero test compares two identical models; a `📦 1 sandboxes` mutation passes).
+- 2026-12-16 — takeover → done: the architect fixed bug-05c-1 directly (bc021b2e).
 
 ## Goal
 
@@ -336,3 +337,24 @@ kill: (-229173): No such process
 - The rank renumbering kept every other rank's relative order. No pinned bar literal changed.
 - `tests/integration.rs` changed only for the new field in the attach test's destructure. That edit is needed.
 - Bounced on the tests alone. See [bug-05c-1](bugs/bug-05c-1.md).
+
+### Review verdict — 2026-12-16 (after takeover)
+
+- **Verdict:** escalated. The executor built the phase in 224 turns; the architect took over the one bounce.
+- **Bounces:** 1: [bug-05c-1](bugs/bug-05c-1.md) (substring assertions).
+- **Executor:** GLM-5.3-Flash. Claude Opus 5.5 (direct) did the bounce fix in `bc021b2e`.
+- **Takeover finding:** pinning the symbols bar whole showed that the symbols dialect gave `sandboxes` the session mark's `▣` (`⊡ 2 sandboxes … ▣ incident-42`). Sandboxes now uses `⊡`. The phase doc's own fact 4 named `▣`, so the bug was the spec's.
+- **Scope deviations:**
+  - `RANK_SANDBOXES` sits below `RANK_SHELLS`, so sandboxes drop first, as the named test reads. The prose "right after" was the ambiguous half.
+  - `tests/integration.rs` changed only to add the field to a destructure.
+- **Calibration:**
+  - Two phases running (05b, 05c) have bounced on substring assertions. That is a trend: the next UI-pinning specs should name the exact strings or a probe step, as this takeover did.
+  - Choose a glyph by checking the dialect's existing slots, not by eye.
+- **Takeover evidence:**
+  - fmt and clippy `-D warnings` are clean.
+  - `cargo test` printed 16 `test result:` lines, all `ok.` (lib: `test result: ok. 4595 passed; 0 failed; 10 ignored`).
+  - `sbx ls --json` printed `[]` before and after the run.
+  - The real-HOME leak check printed nothing.
+  - Criteria 6, 7 and 8 printed `0`, `1` and `0`.
+  - Criterion 9 (singular word swapped) and criterion 10 (`RANK_SANDBOXES = 13`) each made their named test fail with `test result: FAILED. 0 passed; 1 failed`. Both were restored.
+  - Criterion 11: `test src/cli/status_bar_tests.rs` is set to the measured 2008.

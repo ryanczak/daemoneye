@@ -1,7 +1,7 @@
 # Bug 1 on phase-05c: the sandboxes tests assert parts of the bar, and the singular word is unguarded
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (bc021b2e, architect takeover)
 **Filed:** 2026-12-16
 
 ## What's wrong
