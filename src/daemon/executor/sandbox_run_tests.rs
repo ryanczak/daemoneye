@@ -1,9 +1,9 @@
-use super::super::ghost_sandbox::test_support::enabled_sbx;
-use super::super::ghost_sandbox::test_support::{fake, ok_run, push_ready, run};
-use super::super::sbx;
-use super::super::sbx_lifecycle::Teardown;
-use super::super::shell_sandbox::run_in_sandbox;
+use crate::daemon::executor::ghost_sandbox::test_support::enabled_sbx;
+use crate::daemon::executor::ghost_sandbox::test_support::{fake, ok_run, push_ready, run};
+use crate::daemon::executor::sbx;
+use crate::daemon::executor::sbx_lifecycle::Teardown;
 use crate::daemon::executor::shell_sandbox::SandboxRunReport;
+use crate::daemon::executor::shell_sandbox::run_in_sandbox;
 
 fn run_profile() -> crate::config::SandboxProfile {
     crate::config::SandboxProfile {
@@ -128,15 +128,14 @@ async fn run_in_sandbox_times_out_and_still_tears_down() {
         calls_for_exec.lock().unwrap().push(argv);
         std::boxed::Box::pin(std::future::pending())
     });
-    // Calls before the exec go through the canned fake; the exec hangs.
-    let pre_calls = calls.clone();
+    // Calls before the exec go through the canned fake, which records them
+    // itself; the exec hangs. Each call is recorded exactly once.
     let pre_runner = runner.clone();
     let combined: crate::shell::SbxRunner = std::sync::Arc::new(move |argv: Vec<String>| {
         let is_exec = argv.first().map(String::as_str) == Some("exec");
         if is_exec {
             exec_runner(argv)
         } else {
-            pre_calls.lock().unwrap().push(argv.clone());
             pre_runner(argv)
         }
     });
@@ -150,13 +149,61 @@ async fn run_in_sandbox_times_out_and_still_tears_down() {
         Some(Teardown::Removed),
         "the timeout path still tears the sandbox down"
     );
+    let name = report.sandbox.clone().expect("the sandbox was minted");
     let recorded = calls.lock().unwrap();
     assert!(
         recorded
-            .last()
-            .is_some_and(|argv| argv == &sbx::rm_args(&[report.sandbox.clone().unwrap()])),
-        "the run ends with the rm: {:?}",
-        recorded.last()
+            .iter()
+            .any(|argv| argv.first().map(String::as_str) == Some("exec") && argv.contains(&name)),
+        "the exec of {name} was recorded: {recorded:?}"
+    );
+    assert_eq!(
+        recorded[recorded.len().saturating_sub(2)..].to_vec(),
+        vec![
+            sbx::policy_log_args(&name),
+            sbx::rm_args(std::slice::from_ref(&name))
+        ],
+        "the run ends with the policy log, then the rm"
+    );
+}
+
+#[tokio::test]
+async fn a_run_with_no_exit_code_is_not_a_timeout() {
+    let (_home, _dir) = crate::test_home();
+    let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+    let (runner, _calls, canned) = fake();
+    let cfg = profiled_config("runp");
+    push_ready(&canned);
+    canned.lock().unwrap().push(ok_run("")); // the create
+    canned
+        .lock()
+        .unwrap()
+        .push(run(None, "", "running sbx: killed\n")); // the exec
+
+    let report = run_in_sandbox(&sandboxes, &runner, &cfg, "runp", "sleep 1", 60).await;
+
+    assert!(!report.timed_out, "no code is not the engine's timeout");
+    assert_eq!(report.exit_code, None);
+    assert_eq!(report.teardown, Some(Teardown::Removed));
+    let text = report.render();
+    assert!(
+        !text.contains("timed out"),
+        "the result line claims no timeout: {text}"
+    );
+}
+
+#[test]
+fn a_failed_create_renders_no_blocked_hosts_line() {
+    let report = SandboxRunReport {
+        profile: "runp".to_string(),
+        command: "echo hi".to_string(),
+        sandbox: Some("de-run-0123456789ab".to_string()),
+        refused: Some("sandbox unavailable: create failed".to_string()),
+        ..Default::default()
+    };
+    assert_eq!(
+        report.render(),
+        "Sandbox run (profile runp): echo hi\nsandbox: de-run-0123456789ab\nresult: not run — sandbox unavailable: create failed\n"
     );
 }
 

@@ -465,9 +465,9 @@ async fn a_cloud_profile_is_refused_for_a_sandbox_run() {
     .await
     .expect_err("sandbox runs are local");
 
-    assert!(
-        got.contains("and sandbox runs are local"),
-        "the refusal says runs are local: {got}"
+    assert_eq!(
+        got,
+        "sandbox unavailable: profile \"cloudy\" is a cloud profile (it has a `cloud = { … }` table), and sandbox runs are local"
     );
     assert!(calls.lock().unwrap().is_empty(), "no sbx call is made");
 }

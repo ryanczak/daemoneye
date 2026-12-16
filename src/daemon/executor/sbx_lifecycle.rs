@@ -806,7 +806,3 @@ mod kit_tests;
 #[cfg(test)]
 #[path = "sbx_lifecycle_cloud_tests.rs"]
 mod cloud_tests;
-
-#[cfg(test)]
-#[path = "sandbox_run_tests.rs"]
-mod run_tests;

@@ -61,7 +61,9 @@ impl SandboxRunReport {
                 self.exit_code.map_or("?".to_string(), |n| n.to_string())
             ));
         }
-        if self.sandbox.is_some() {
+        // `teardown` is set only once the create succeeded: a failed create
+        // read no egress log, so it states no blocked hosts.
+        if self.teardown.is_some() {
             if self.blocked.is_empty() {
                 out.push_str("blocked hosts: none\n");
             } else {
@@ -159,8 +161,10 @@ pub async fn run_in_sandbox(
             report.exit_code = None;
         }
         Ok(executed) => {
+            // Only the engine's own timeout makes a run `timed_out`: a
+            // runner answer with no code (a spawn error, a signal) keeps its
+            // stderr, which says why.
             report.exit_code = executed.code;
-            report.timed_out = executed.code.is_none();
             report.stdout = sbx_trial::tail(
                 &crate::ai::mask_sensitive(&executed.stdout),
                 OUTPUT_TAIL_BYTES,
@@ -179,3 +183,7 @@ pub async fn run_in_sandbox(
     report.teardown = Some(ghost_sandbox::forget_and_teardown(sandboxes, run, &name).await);
     report
 }
+
+#[cfg(test)]
+#[path = "sandbox_run_tests.rs"]
+mod tests;
