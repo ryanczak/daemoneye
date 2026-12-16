@@ -1,7 +1,7 @@
 # Phase 08 — ui-issues: the escape-parser residue (#30) and the `update_schedule` panel (#32)
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-16 (facts checked against `c55877ff`)
 **Depends on:** none
 **Estimated diff:** about +200 lines: a parser moved to its own file with three fixes, one optional wire field, one panel heading, about nine tests
@@ -120,3 +120,6 @@ For the empty-info rule, test a pure helper if you split one out (e.g. `fn yes_n
 - `ScheduleRemovePrompt`.
 
 ## Update Log
+### Update — 2026-12-16 22:26 (started)
+
+Work has begun: the parser move (edit 1) is first, then the three residue fixes and the `update_schedule` panel.
