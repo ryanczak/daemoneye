@@ -72,6 +72,10 @@ pub(super) struct SessionApproval {
     /// Keyed `"<server>/<tool>"` so a grant on one server's tool never
     /// covers another server's tool of the same name.
     pub(super) mcp_tools: HashSet<String>,
+    /// Sandbox profiles auto-approved for the rest of this session via `A`
+    /// (M50 03a). Keyed by the profile name; a grant on one profile covers
+    /// later shell opens of that profile only, never another profile.
+    pub(super) sandbox_profiles: HashSet<String>,
 }
 
 impl Default for SessionApproval {
@@ -92,6 +96,7 @@ impl Default for SessionApproval {
             hosts_regular: HashSet::new(),
             hosts_sudo: HashSet::new(),
             mcp_tools: HashSet::new(),
+            sandbox_profiles: HashSet::new(),
         }
     }
 }
@@ -659,6 +664,7 @@ mod tests {
             hosts_regular: HashSet::new(),
             hosts_sudo: HashSet::new(),
             mcp_tools: HashSet::new(),
+            sandbox_profiles: HashSet::new(),
         };
         assert!(!a.regular);
         assert!(!a.sudo);

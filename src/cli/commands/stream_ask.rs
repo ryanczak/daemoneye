@@ -561,6 +561,13 @@ async fn handle_stream_frame(
                 .await?;
             Ok(false)
         }
+        Response::SandboxShellPrompt { .. } => {
+            super::prompts_sandbox::handle_sandbox_shell_prompt(
+                msg, tx, renderer, stdin, sb, approval, status,
+            )
+            .await?;
+            Ok(false)
+        }
         Response::RunbookWritePrompt { .. }
         | Response::RunbookDeletePrompt { .. }
         | Response::EditFilePrompt { .. } => {

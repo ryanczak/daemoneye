@@ -209,6 +209,16 @@ pub enum Request {
         id: String,
         approved: bool,
     },
+    /// Approve or deny opening a sandbox shell (M50 03a). The client shows
+    /// the profile's panel, may grant the profile for the session, and
+    /// returns `Request::SandboxShellResponse`; a typed message declines and
+    /// redirects.
+    SandboxShellResponse {
+        id: String,
+        approved: bool,
+        #[serde(default)]
+        user_message: Option<String>,
+    },
     /// Approve or deny a runbook write proposed by the AI.
     RunbookWriteResponse {
         id: String,
@@ -617,6 +627,15 @@ pub enum Response {
         target: String,
         lines: Vec<String>,
     },
+    /// The AI wants to open a PTY shell in a sandbox built from `profile`
+    /// (M50 03a); the client shows the panel (`lines`, one plain-language
+    /// grant each), may grant the profile for the session, then returns
+    /// `Request::SandboxShellResponse`.
+    SandboxShellPrompt {
+        id: String,
+        profile: String,
+        lines: Vec<String>,
+    },
     /// The AI wants to call an MCP server's tool (M44); the client MUST
     /// prompt the user, then return `Request::McpCallResponse`. `arguments` is
     /// pretty JSON, masked and cut; the hints are the server's own and
@@ -938,6 +957,84 @@ mod apply_fit_wire_tests {
         let back: Request = serde_json::from_str(&wire).expect("the request round-trips");
         assert!(
             matches!(back, Request::ApplyFitResponse { ref id, approved: true } if id == "c1"),
+            "{back:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod sandbox_shell_wire_tests {
+    use super::{Request, Response};
+
+    /// A `SandboxShellPrompt` serialises and deserialises with its profile
+    /// and lines intact (M50 03a).
+    #[test]
+    fn a_sandbox_shell_prompt_round_trips() {
+        let frame = Response::SandboxShellPrompt {
+            id: "s1".to_string(),
+            profile: "default".to_string(),
+            lines: vec![
+                "profile: default".to_string(),
+                "network: none (no host is reachable)".to_string(),
+            ],
+        };
+        assert_eq!(frame.kind(), "SandboxShellPrompt");
+        let wire = serde_json::to_string(&frame).expect("the frame serializes");
+        let back: Response = serde_json::from_str(&wire).expect("the frame round-trips");
+        let Response::SandboxShellPrompt { id, profile, lines } = back else {
+            panic!("expected SandboxShellPrompt, got {back:?}");
+        };
+        assert_eq!(id, "s1");
+        assert_eq!(profile, "default");
+        assert_eq!(
+            lines,
+            vec![
+                "profile: default".to_string(),
+                "network: none (no host is reachable)".to_string()
+            ]
+        );
+    }
+
+    /// A `SandboxShellResponse` round-trips both ways; a wire form without
+    /// `user_message` decodes to `None` (M50 03a).
+    #[test]
+    fn a_sandbox_shell_response_round_trips() {
+        let reply = Request::SandboxShellResponse {
+            id: "c1".to_string(),
+            approved: true,
+            user_message: None,
+        };
+        let wire = serde_json::to_string(&reply).expect("the request serializes");
+        let back: Request = serde_json::from_str(&wire).expect("the request round-trips");
+        assert!(
+            matches!(back, Request::SandboxShellResponse { ref id, approved: true, user_message: None } if id == "c1"),
+            "{back:?}"
+        );
+
+        let without_message: Request =
+            serde_json::from_str(r#"{"SandboxShellResponse":{"id":"c2","approved":false}}"#)
+                .expect("a reply without user_message decodes");
+        assert!(matches!(
+            without_message,
+            Request::SandboxShellResponse { ref id, approved: false, user_message: None } if id == "c2"
+        ));
+
+        let redirect = Request::SandboxShellResponse {
+            id: "c3".to_string(),
+            approved: false,
+            user_message: Some("use the default profile".to_string()),
+        };
+        let wire = serde_json::to_string(&redirect).expect("the request serializes");
+        let back: Request = serde_json::from_str(&wire).expect("the request round-trips");
+        assert!(
+            matches!(
+                back,
+                Request::SandboxShellResponse {
+                    ref id,
+                    approved: false,
+                    user_message: Some(ref msg)
+                } if id == "c3" && msg == "use the default profile"
+            ),
             "{back:?}"
         );
     }

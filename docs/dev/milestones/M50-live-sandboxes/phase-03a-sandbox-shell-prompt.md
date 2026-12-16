@@ -1,7 +1,7 @@
 # Phase 03a — sandbox-shell-prompt: the approval panel for opening a sandbox shell
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-16
 **Depends on:** phase 02b
 **Estimated diff:** about +350 lines: one pure line builder, two IPC variants, one client panel module, one session grant, one daemon-side ask helper, eight tests
@@ -10,6 +10,16 @@
 ## Status history
 
 - 2026-12-16 — drafted (todo).
+- 2026-12-16 — work begun: status in-progress (executor).
+
+## Update Log
+
+### Update — 2026-12-16 07:20 (started)
+
+Work on the sandbox-shell-prompt phase has begun: the pure line builder, the
+two IPC variants, the client panel with the per-profile session grant,
+`ask`'s denial and the daemon-side ask helper, with the eight named tests.
+
 
 ## Goal
 

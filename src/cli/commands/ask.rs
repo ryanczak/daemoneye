@@ -125,6 +125,11 @@ fn auto_deny_raw_prompt(msg: &Response) -> Option<Request> {
             id: id.clone(),
             approved: false,
         }),
+        Response::SandboxShellPrompt { id, .. } => Some(Request::SandboxShellResponse {
+            id: id.clone(),
+            approved: false,
+            user_message: None,
+        }),
         _ => None,
     }
 }
@@ -225,6 +230,23 @@ mod tests {
         assert!(
             matches!(reply, Some(Request::ApplyFitResponse { ref id, approved: false }) if id == "t9"),
             "raw mode denies an apply-fit prompt: {reply:?}"
+        );
+    }
+
+    #[test]
+    fn raw_mode_denies_a_sandbox_shell_prompt() {
+        let reply = auto_deny_raw_prompt(&Response::SandboxShellPrompt {
+            id: "s9".to_string(),
+            profile: "default".to_string(),
+            lines: vec!["profile: default".to_string()],
+        });
+        assert!(
+            matches!(
+                reply,
+                Some(Request::SandboxShellResponse { ref id, approved: false, user_message: None })
+                    if id == "s9"
+            ),
+            "raw mode denies a sandbox-shell prompt: {reply:?}"
         );
     }
 

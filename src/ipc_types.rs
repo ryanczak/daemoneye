@@ -455,6 +455,7 @@ impl Response {
             Response::RestartPrompt { .. } => "RestartPrompt",
             Response::TrialPrompt { .. } => "TrialPrompt",
             Response::ApplyFitPrompt { .. } => "ApplyFitPrompt",
+            Response::SandboxShellPrompt { .. } => "SandboxShellPrompt",
             Response::McpCallPrompt { .. } => "McpCallPrompt",
             Response::RunbookWritePrompt { .. } => "RunbookWritePrompt",
             Response::RunbookDeletePrompt { .. } => "RunbookDeletePrompt",

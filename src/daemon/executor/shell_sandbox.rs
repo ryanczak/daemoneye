@@ -4,8 +4,66 @@
 //! the sandbox is minted for this shell alone (`de-shell-<hex>`), and a
 //! failed open never leaves a sandbox behind.
 
+use crate::ai::mask_sensitive;
+use crate::daemon::executor::client::ToolClient;
+use crate::ipc::{Request, Response};
 use crate::shell::{Owner, SbxRunner, ShellId, ShellRegistry};
 use crate::util::UnpoisonExt;
+
+/// The reply a chat user gave to the sandbox-shell prompt (M50 03a).
+#[derive(Debug, PartialEq)]
+pub enum SandboxShellReply {
+    Approved,
+    Declined,
+    /// A typed message: the open is declined and the turn redirected.
+    Redirect(String),
+}
+
+/// Ask before opening a sandbox shell: send `SandboxShellPrompt` with the
+/// panel's (masked) lines and read one reply under `USER_PROMPT_TIMEOUT`.
+/// EOF ends the turn, as every approval read does; a timeout, a reply for
+/// another prompt's id, another request kind or an unparseable line is a
+/// decline, never an approval.
+pub async fn ask_sandbox_shell<C: ToolClient>(
+    call_id: &str,
+    profile: &str,
+    lines: Vec<String>,
+    client: &mut C,
+) -> anyhow::Result<SandboxShellReply> {
+    let masked: Vec<String> = lines.into_iter().map(|l| mask_sensitive(&l)).collect();
+    client
+        .send(Response::SandboxShellPrompt {
+            id: call_id.to_string(),
+            profile: profile.to_string(),
+            lines: masked,
+        })
+        .await?;
+    let mut line = Vec::new();
+    let read_result =
+        tokio::time::timeout(super::USER_PROMPT_TIMEOUT, client.read_reply(&mut line)).await;
+    match read_result {
+        Ok(Ok(0)) => Err(anyhow::anyhow!("EOF")),
+        Ok(Ok(_)) => Ok(parse_sandbox_shell_reply(call_id, &line)),
+        _ => Ok(SandboxShellReply::Declined),
+    }
+}
+
+/// The reply line to prompt `id`. A reply for another prompt, a reply of
+/// another kind and an unparseable line are all declines, never approvals.
+fn parse_sandbox_shell_reply(id: &str, line: &[u8]) -> SandboxShellReply {
+    match serde_json::from_slice::<Request>(line) {
+        Ok(Request::SandboxShellResponse {
+            id: resp_id,
+            approved,
+            user_message,
+        }) if resp_id == id => match user_message {
+            Some(text) => SandboxShellReply::Redirect(text),
+            None if approved => SandboxShellReply::Approved,
+            None => SandboxShellReply::Declined,
+        },
+        _ => SandboxShellReply::Declined,
+    }
+}
 
 /// What an open made: the shell, the sandbox it runs in, and the profile and
 /// workload the sandbox was built from.
@@ -783,5 +841,117 @@ mod tests {
             &got.sandbox,
         )
         .await;
+    }
+}
+
+#[cfg(test)]
+mod ask_tests {
+    use super::parse_sandbox_shell_reply;
+    use super::*;
+    use crate::daemon::executor::client::StreamClient;
+    use std::io::Cursor;
+
+    fn reply(id: &str, approved: bool, msg: Option<&str>) -> Vec<u8> {
+        let line = serde_json::to_string(&Request::SandboxShellResponse {
+            id: id.to_string(),
+            approved,
+            user_message: msg.map(str::to_string),
+        })
+        .expect("reply serialises");
+        format!("{line}\n").into_bytes()
+    }
+
+    /// One ask round trip through the real `StreamClient` over in-memory
+    /// buffers: the sent frame is captured, the canned line is the reply.
+    async fn run_ask(
+        canned: Vec<u8>,
+        lines: Vec<String>,
+    ) -> (Vec<Response>, anyhow::Result<SandboxShellReply>) {
+        let mut reader = tokio::io::BufReader::new(Cursor::new(canned));
+        let mut out: Vec<u8> = Vec::new();
+        let mut client = StreamClient::new(&mut out, &mut reader);
+        let result = ask_sandbox_shell("c1", "p", lines, &mut client).await;
+        let frames: Vec<Response> = String::from_utf8_lossy(&out)
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect();
+        (frames, result)
+    }
+
+    #[tokio::test]
+    async fn ask_sandbox_shell_reads_approved_declined_and_redirect() {
+        let lines = vec!["profile: p".to_string(), "secret: github".to_string()];
+        let (frames, got) = run_ask(reply("c1", true, None), lines.clone()).await;
+        assert_eq!(got.expect("approved"), SandboxShellReply::Approved);
+        assert_eq!(frames.len(), 1, "one prompt frame: {frames:?}");
+        let Response::SandboxShellPrompt {
+            id,
+            profile,
+            lines: sent,
+        } = &frames[0]
+        else {
+            panic!("expected SandboxShellPrompt, got {:?}", frames[0]);
+        };
+        assert_eq!(id, "c1");
+        assert_eq!(profile, "p");
+        let masked: Vec<String> = lines.iter().map(|l| mask_sensitive(l)).collect();
+        assert_eq!(sent, &masked, "the lines go out masked");
+
+        let (_frames, got) = run_ask(reply("c1", false, None), lines.clone()).await;
+        assert_eq!(got.expect("declined"), SandboxShellReply::Declined);
+
+        let (_frames, got) =
+            run_ask(reply("c1", false, Some("use the default")), lines.clone()).await;
+        assert_eq!(
+            got.expect("redirect"),
+            SandboxShellReply::Redirect("use the default".to_string())
+        );
+
+        let (_frames, got) = run_ask(reply("c-other", true, None), lines.clone()).await;
+        assert_eq!(
+            got.expect("other id declines"),
+            SandboxShellReply::Declined,
+            "an approval for another prompt is a denial"
+        );
+
+        let (_frames, got) = run_ask(b"not json\n".to_vec(), lines.clone()).await;
+        assert_eq!(
+            got.expect("unparseable declines"),
+            SandboxShellReply::Declined
+        );
+
+        let (_frames, got) = run_ask(Vec::new(), lines.clone()).await;
+        assert!(got.is_err(), "EOF ends the turn with an error");
+
+        let wrong_kind = {
+            let line = serde_json::to_string(&Request::TrialResponse {
+                id: "c1".to_string(),
+                approved: true,
+            })
+            .expect("serialises");
+            format!("{line}\n").into_bytes()
+        };
+        let (_frames, got) = run_ask(wrong_kind, lines).await;
+        assert_eq!(
+            got.expect("wrong kind declines"),
+            SandboxShellReply::Declined
+        );
+    }
+
+    #[test]
+    fn a_reply_of_another_kind_or_garbage_is_a_decline() {
+        let wrong = serde_json::to_vec(&Request::GhostSpawnResponse {
+            id: "c1".to_string(),
+            approved: true,
+        })
+        .expect("serialises");
+        assert_eq!(
+            parse_sandbox_shell_reply("c1", &wrong),
+            SandboxShellReply::Declined
+        );
+        assert_eq!(
+            parse_sandbox_shell_reply("c1", b"garbage"),
+            SandboxShellReply::Declined
+        );
     }
 }

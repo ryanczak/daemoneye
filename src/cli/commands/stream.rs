@@ -347,6 +347,9 @@ mod prompts_trial;
 #[path = "stream_prompts_apply_fit.rs"]
 mod prompts_apply_fit;
 
+#[path = "stream_prompts_sandbox.rs"]
+mod prompts_sandbox;
+
 /// Text typed while a turn streams, kept for the turn's end (M32 #18).
 ///
 /// `select_stream` feeds every key here before `key_outcome` and the

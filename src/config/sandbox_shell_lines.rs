@@ -1,0 +1,127 @@
+//! The sandbox-shell prompt's plain-language lines (M50 phase 03a): what
+//! opening a shell in a profile's sandbox would let the shell reach — the
+//! workload, mixins, network, mounts and secret names — one line each, then
+//! the fixed teardown line. Pure: no file system, and never a secret value
+//! or a secret's `source`.
+
+use super::fit_grants::{mount_lines, network_lines};
+use super::sandbox::SandboxProfile;
+
+/// The panel's lines for opening a shell in `profile_name`'s sandbox, in
+/// order: `profile:`, the workload, one `mixin:` each, the network, one
+/// `mount:` each, one `secret:` each, then the fixed teardown line. With
+/// `agent`, the workload is that sbx built-in agent; otherwise the
+/// profile's kit. Never reads a secret's `source`, so a source can never
+/// appear.
+pub fn sandbox_shell_lines(
+    profile_name: &str,
+    profile: &SandboxProfile,
+    agent: Option<&str>,
+) -> Vec<String> {
+    let mut lines = vec![format!("profile: {profile_name}")];
+    match agent {
+        Some(agent) => lines.push(format!("workload: {agent} (an sbx built-in agent)")),
+        None => lines.push(format!("workload: {}", profile.kit)),
+    }
+    for mixin in &profile.mixins {
+        lines.push(format!("mixin: {mixin}"));
+    }
+    network_lines(&profile.network, &mut lines);
+    mount_lines(&profile.mounts, &mut lines);
+    for secret in &profile.secrets {
+        if let Some(service) = &secret.service {
+            lines.push(format!("secret: {service}"));
+        } else if let Some(env) = &secret.env {
+            lines.push(format!("secret: {env} (custom)"));
+        }
+    }
+    lines.push("the sandbox is removed when the shell closes".to_string());
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::sandbox::SandboxNetwork;
+    use crate::config::sandbox::{SandboxSecret, SecretSource};
+    use crate::config::sandbox_mount::SandboxMount;
+
+    fn mount(host: &str, path: &str, writable: bool) -> SandboxMount {
+        SandboxMount {
+            host: host.to_string(),
+            path: path.to_string(),
+            writable,
+        }
+    }
+
+    #[test]
+    fn sandbox_shell_lines_name_every_grant_in_order() {
+        let profile = SandboxProfile {
+            kit: "k".to_string(),
+            mixins: vec!["m".to_string()],
+            network: SandboxNetwork::Proxy(crate::config::sandbox::ProxyRules {
+                allow: Vec::new(),
+                deny: vec!["internal.corp".to_string()],
+            }),
+            secrets: vec![
+                SandboxSecret {
+                    service: Some("github".to_string()),
+                    host: Vec::new(),
+                    env: None,
+                    header: Vec::new(),
+                    source: SecretSource::FromEnv("GH_TOKEN".to_string()),
+                },
+                SandboxSecret {
+                    service: None,
+                    host: Vec::new(),
+                    env: Some("API_TOKEN".to_string()),
+                    header: Vec::new(),
+                    source: SecretSource::FromEnv("SHOULD_NOT_SHOW".to_string()),
+                },
+            ],
+            mounts: vec![mount("/srv/data", "/data", false)],
+            ..Default::default()
+        };
+        let lines = sandbox_shell_lines("p", &profile, None);
+        assert_eq!(
+            lines,
+            vec![
+                "profile: p".to_string(),
+                "workload: k".to_string(),
+                "mixin: m".to_string(),
+                "network: through the sbx proxy".to_string(),
+                "host denied: internal.corp".to_string(),
+                "mount: /srv/data at /data, read-only".to_string(),
+                "secret: github".to_string(),
+                "secret: API_TOKEN (custom)".to_string(),
+                "the sandbox is removed when the shell closes".to_string(),
+            ]
+        );
+
+        let with_agent = sandbox_shell_lines("p", &profile, Some("claude"));
+        let mut expected = lines.clone();
+        expected[1] = "workload: claude (an sbx built-in agent)".to_string();
+        assert_eq!(with_agent, expected);
+        assert!(
+            !lines
+                .iter()
+                .chain(with_agent.iter())
+                .any(|l| l.contains("SHOULD_NOT_SHOW")),
+            "a secret's source never appears: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn sandbox_shell_lines_say_none_for_a_mountless_offline_profile() {
+        let profile = SandboxProfile::default();
+        assert_eq!(
+            sandbox_shell_lines("default", &profile, None),
+            vec![
+                "profile: default".to_string(),
+                "workload: shell".to_string(),
+                "network: none (no host is reachable)".to_string(),
+                "the sandbox is removed when the shell closes".to_string(),
+            ]
+        );
+    }
+}

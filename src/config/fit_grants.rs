@@ -42,19 +42,43 @@ fn profile_grants(draft: &FitDraft, grants: &mut Vec<String>) {
             }
         }
     }
-    for mount in &profile.mounts {
+    mount_lines(&profile.mounts, grants);
+    if profile.cloud.is_some() {
+        grants.push("cloud: a cloud profile (a trial runs it locally)".to_string());
+    }
+}
+
+/// The network's plain-language lines, shared with the sandbox-shell
+/// prompt's panel: one `network:` line naming the mode, then one
+/// `host denied:` line per proxy-denied host.
+pub(super) fn network_lines(network: &SandboxNetwork, out: &mut Vec<String>) {
+    match network {
+        SandboxNetwork::None => out.push("network: none (no host is reachable)".to_string()),
+        SandboxNetwork::Proxy(rules) => {
+            out.push("network: through the sbx proxy".to_string());
+            for host in &rules.deny {
+                out.push(format!("host denied: {host}"));
+            }
+        }
+    }
+}
+
+/// One `mount: <host> at <path>, read-only|read-write` line per mount,
+/// shared with the sandbox-shell prompt's panel.
+pub(super) fn mount_lines(
+    mounts: &[crate::config::sandbox_mount::SandboxMount],
+    out: &mut Vec<String>,
+) {
+    for mount in mounts {
         let writable = if mount.writable {
             "read-write"
         } else {
             "read-only"
         };
-        grants.push(format!(
+        out.push(format!(
             "mount: {} at {}, {writable}",
             mount.host, mount.path
         ));
-    }
-    if profile.cloud.is_some() {
-        grants.push("cloud: a cloud profile (a trial runs it locally)".to_string());
     }
 }
 
