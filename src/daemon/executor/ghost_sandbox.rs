@@ -174,6 +174,14 @@ pub fn is_created(state: &SandboxState, name: &str) -> bool {
 /// does, for a test of a caller outside this module.
 #[cfg(test)]
 pub(crate) fn mark_created(state: &SandboxState, name: &str) {
+    adopt_created(state, name);
+}
+
+/// Record `name` in `state`'s created set: the startup path's adoption of a
+/// sandbox a previous daemon made and this daemon still has a live reason to
+/// keep (a surviving shell names it). Adopted names are `is_created`, so
+/// `record_egress` runs for them and the sweep's teardown covers them.
+pub fn adopt_created(state: &SandboxState, name: &str) {
     state
         .created
         .lock()
@@ -1645,6 +1653,24 @@ mod tests {
     }
 
     #[test]
+    fn startup_adopts_live_shell_sandboxes_as_created() {
+        let state = SandboxState::default();
+        assert!(
+            !is_created(&state, "de-shell-cccccccccccc"),
+            "nothing has adopted the shell sandbox yet"
+        );
+        adopt_created(&state, "de-shell-cccccccccccc");
+        assert!(
+            is_created(&state, "de-shell-cccccccccccc"),
+            "an adopted shell sandbox is created, so the reaper records its egress"
+        );
+        assert!(
+            !is_created(&state, "de-chat-y"),
+            "a name nobody adopted is not created"
+        );
+    }
+
+    #[test]
     fn is_created_tracks_the_created_set() {
         let name = sbx::sandbox_name(SandboxKind::Ghost, "t-isc");
         assert!(
@@ -1795,7 +1821,7 @@ mod tests {
     async fn forget_and_teardown_forgets_then_removes() {
         let name = "de-chat-t-forget".to_string();
         let _guard = CreatedSet::from_name(&name);
-        created().lock().unwrap_or_log().insert(name.clone());
+        adopt_created(test_sandboxes(), &name);
         let (runner, calls, canned) = fake();
         canned.lock().unwrap().push(ok_run(""));
 

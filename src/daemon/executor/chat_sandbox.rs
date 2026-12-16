@@ -627,6 +627,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_chat_reaper_never_reaps_a_shell_sandbox() {
+        let sandboxes = SandboxState::default();
+        let name = "de-shell-aaaaaaaaaaaa".to_string();
+        *sandboxes.last_used.lock().expect("map lock") = HashMap::from([(name.clone(), 1000)]);
+        super::super::ghost_sandbox::adopt_created(&sandboxes, &name);
+        let not_in_use = |_n: &str| false;
+        let (runner, calls, _canned) = fake();
+
+        let got = reap_idle_in(&sandboxes, &runner, &not_in_use, 10000).await;
+
+        assert!(
+            got.is_empty(),
+            "a de-shell-* sandbox is never a chat-reaper candidate: {got:?}"
+        );
+        assert!(
+            calls.lock().expect("calls").is_empty(),
+            "the chat reaper made no sbx call for a shell sandbox"
+        );
+    }
+
+    #[tokio::test]
     async fn ensure_chat_sandbox_adopts_the_profile_deny_default() {
         let cfg = crate::config::SandboxConfig::default();
         assert_eq!(

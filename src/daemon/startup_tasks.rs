@@ -189,6 +189,17 @@ pub(super) fn spawn_session_cleanup_task(
                 if sweep_counter.is_multiple_of(60) {
                     run_hourly_cleanup_sweep(&state_cleanup, &log_path, &active_ids).await;
                 }
+                // Every 60 s pass, not only the hourly one: a sandbox
+                // shell's sandbox lives as long as its shell, and no live
+                // shell naming it means it goes within about a minute. No
+                // `de-shell-*` name in `created` makes no sbx call.
+                let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
+                crate::daemon::executor::shell_sandbox::reap_shell_sandboxes(
+                    &state_cleanup.sandboxes,
+                    &crate::shell::real_runner(program),
+                    &state_cleanup.shells,
+                )
+                .await;
             }
         }
     }));

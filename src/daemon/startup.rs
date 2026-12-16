@@ -243,6 +243,15 @@ fn adopt_shells_and_sandboxes(
         let live: Vec<String> = crate::shell::with_shells(&reg, |store| {
             store.values().filter_map(|r| r.sandbox.clone()).collect()
         });
+        // A surviving shell names its sandbox, so this daemon adopts the
+        // name as created: the reaper reads its egress log, and only a
+        // reaper teardown forgets it. Chat and ghost names are adopted by
+        // their own ensure paths, never here.
+        for name in &live {
+            if crate::shell::sbx::is_shell_sandbox(name) {
+                crate::daemon::executor::ghost_sandbox::adopt_created(&sandboxes, name);
+            }
+        }
         let program = crate::shell::which_sbx().unwrap_or_else(|_| "sbx".to_string());
         // Close the gate before the daemon serves: every creator waits for
         // the sweep, so nothing makes state the snapshot above never saw.

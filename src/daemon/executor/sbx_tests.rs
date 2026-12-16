@@ -856,6 +856,36 @@ fn stale_daemon_sandboxes_skips_live_and_foreign() {
     );
 }
 
+/// A `de-shell-*` sandbox no live shell names is a sweep target; one a
+/// surviving shell still names is kept, and an operator's sandbox is never
+/// touched (M50 02b).
+#[test]
+fn the_startup_sweep_removes_an_unowned_shell_sandbox() {
+    let listed = vec![
+        SandboxInfo {
+            name: "de-shell-aaaaaaaaaaaa".into(),
+            status: "running".into(),
+            id: None,
+        },
+        SandboxInfo {
+            name: "de-shell-bbbbbbbbbbbb".into(),
+            status: "running".into(),
+            id: None,
+        },
+        SandboxInfo {
+            name: "mybox".into(),
+            status: "running".into(),
+            id: None,
+        },
+    ];
+    let live = vec!["de-shell-bbbbbbbbbbbb".to_string()];
+    assert_eq!(
+        stale_daemon_sandboxes(&listed, &live),
+        vec!["de-shell-aaaaaaaaaaaa".to_string()],
+        "only the shell sandbox no live shell names is swept; mybox is not ours"
+    );
+}
+
 #[test]
 fn classify_preflight_accepts_the_captured_v0_54_1_outputs() {
     let version = probe(

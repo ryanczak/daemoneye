@@ -1,7 +1,7 @@
 # Phase 02b — shell-sandbox-lifecycle: a sandbox shell's sandbox lives exactly as long as its shell
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-16
 **Depends on:** phase 02a (`open_sandbox_shell`, `de-shell-*` names)
 **Estimated diff:** about +300 lines: one reaper with an injected liveness probe, the open holding the lifecycle lock, one startup adoption helper, two call sites, six tests
@@ -143,3 +143,52 @@ Read the facts below first. Widen your reading only if a fact proves wrong, and 
 - Keeping a sandbox after its shell closes. That is phase 11's `keep`.
 
 ## Update Log
+### Update — 2026-12-16 06:15 (started)
+
+Work on phase 02b has begun: the status is flipped to `in-progress`, and the
+edits follow the phase doc's edit order (pure liveness check first).
+
+### Update — 2026-12-16 07:05 (progress)
+
+All five edits are in: `shell_sandbox_in_use` and the reaper pair
+(`reap_shell_sandboxes_in` / `reap_shell_sandboxes`) in `shell_sandbox.rs`,
+the open's lifecycle-lock hold, `adopt_created` (with `mark_created` now
+delegating to it) and the six named tests, the startup adoption loop, and the
+60 s reaper call in `spawn_session_cleanup_task`. `tests/hygiene_allowlist.txt`
+needed its `sbx_tests.rs` line raised (2236 → 2266) for the new sweep test.
+Mutation checks ran once each: all three named tests FAILED under the
+mutation and pass with the code restored.
+
+### Update — 2026-12-16 07:20 (end-to-end verification)
+
+Acceptance criteria, run once each from the repo root:
+
+- AC1 (all six test fns exist): the loop printed nothing —
+  `AC1: (no missing lines above)`.
+- AC2: `grep -c "reap_shell_sandboxes" src/daemon/startup_tasks.rs` → `1`.
+- AC3: `grep -c "adopt_created" src/daemon/startup.rs` → `1`.
+- AC4: `grep -c "shell_sandbox_teardown" src/daemon/executor/shell_sandbox.rs`
+  → `1`.
+- AC5: `grep -c "lifecycle.lock()" src/daemon/executor/shell_sandbox.rs` → `2`
+  (the open and the reaper; was `0`).
+- AC6: `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` → `0`
+  (16 `test result: ok.` lines; 4521 lib tests passed, 0 failed).
+- AC7: `sbx ls --json` printed `[]` immediately before and immediately after
+  the full `cargo test` run — no test reached a real sbx.
+
+Mutation checks (each run once, then the file restored and the test re-run
+green):
+
+- Mutation 1 (skip the `in_use` re-check in `reap_shell_sandboxes_in`):
+  `test daemon::executor::shell_sandbox::tests::reap_tears_down_only_unused_shell_sandboxes ... FAILED`
+  — `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4530 filtered out`.
+- Mutation 2 (drop the lifecycle guard before the spawn):
+  `test daemon::executor::shell_sandbox::tests::open_holds_the_lifecycle_lock_across_the_spawn ... FAILED`
+  — `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4530 filtered out`.
+- Mutation 3 (ignore `exited_unix` in `shell_sandbox_in_use`):
+  `test daemon::executor::shell_sandbox::tests::a_shell_sandbox_is_in_use_only_with_a_live_unexited_shell ... FAILED`
+  — `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4530 filtered out`.
+
+Gate set: `cargo fmt --all -- --check` clean; `cargo build` finishes with no
+warnings; `cargo clippy --all-targets --all-features -- -D warnings` reports
+zero warnings/errors; full `cargo test` green (0 non-`ok.` result lines).

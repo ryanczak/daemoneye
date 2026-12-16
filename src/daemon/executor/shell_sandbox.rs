@@ -5,6 +5,7 @@
 //! failed open never leaves a sandbox behind.
 
 use crate::shell::{Owner, SbxRunner, ShellId, ShellRegistry};
+use crate::util::UnpoisonExt;
 
 /// What an open made: the shell, the sandbox it runs in, and the profile and
 /// workload the sandbox was built from.
@@ -19,6 +20,92 @@ pub struct SandboxShell {
 /// The sbx profile name that means "run unsandboxed on the daemon host".
 /// Never a sandbox profile, so a sandbox shell refuses it.
 const HOST_PROFILE: &str = "host";
+
+/// True when some shell record in `records` still names `name`'s sandbox:
+/// the record's `sandbox` equals `name`, the record is not stamped exited,
+/// and `alive(id)` is true. `records` are `(id, sandbox, exited_unix)`
+/// tuples, snapshotted from the registry by the caller so this stays a pure
+/// function. "Live" covers `close_shell` (which stamps the record exited
+/// when it sees the host go), an owner's shells being closed, and a shell
+/// whose host died on its own — the flock probe is the liveness oracle.
+pub fn shell_sandbox_in_use(
+    records: &[(ShellId, Option<String>, Option<u64>)],
+    name: &str,
+    alive: &dyn Fn(&ShellId) -> bool,
+) -> bool {
+    records.iter().any(|(id, sandbox, exited)| {
+        sandbox.as_deref() == Some(name) && exited.is_none() && alive(id)
+    })
+}
+
+/// One sandbox the reaper tore down, for the caller's log event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReapedShellSandbox {
+    pub name: String,
+    pub teardown: super::sbx_lifecycle::Teardown,
+}
+
+/// One reaper pass over the `de-shell-*` names in `created`. The candidates
+/// are picked first, then each is re-checked under the lifecycle lock
+/// immediately before its teardown — the `in_use` probe takes the shell
+/// registry's lock in production, so the registry lock and the state's
+/// mutexes are never held together (the same shape as the chat reaper).
+/// The egress log is read **before** `rm`, because it survives `rm` and
+/// accumulates across sandboxes that reuse a name. Returns one
+/// [`ReapedShellSandbox`] per teardown that ran, in sorted order.
+pub async fn reap_shell_sandboxes_in(
+    sandboxes: &super::ghost_sandbox::SandboxState,
+    run: &SbxRunner,
+    in_use: &(dyn Fn(&str) -> bool + Send + Sync),
+) -> Vec<ReapedShellSandbox> {
+    let mut candidates: Vec<String> = {
+        let created = sandboxes.created.lock().unwrap_or_log();
+        created
+            .iter()
+            .filter(|name| crate::shell::sbx::is_shell_sandbox(name))
+            .cloned()
+            .collect()
+    };
+    candidates.sort();
+    let mut reaped = Vec::with_capacity(candidates.len());
+    for name in candidates {
+        let _lifecycle = sandboxes.lifecycle.lock().await;
+        if in_use(&name) {
+            continue;
+        }
+        super::ghost_sandbox::record_egress(sandboxes, run, &name).await;
+        let teardown = super::ghost_sandbox::forget_and_teardown(sandboxes, run, &name).await;
+        crate::daemon::utils::log_event(
+            "shell_sandbox_teardown",
+            serde_json::json!({ "sandbox": name, "outcome": format!("{:?}", teardown) }),
+        );
+        reaped.push(ReapedShellSandbox { name, teardown });
+    }
+    reaped
+}
+
+/// The production form: `in_use` snapshots the registry records with
+/// `with_shells`, releases the registry lock, and then probes each shell
+/// host's flock. Registry and state locks are never held together.
+pub async fn reap_shell_sandboxes(
+    sandboxes: &super::ghost_sandbox::SandboxState,
+    run: &SbxRunner,
+    reg: &ShellRegistry,
+) -> Vec<ReapedShellSandbox> {
+    let records: Vec<(ShellId, Option<String>, Option<u64>)> =
+        crate::shell::with_shells(reg, |store| {
+            store
+                .values()
+                .map(|r| (r.id.clone(), r.sandbox.clone(), r.exited_unix))
+                .collect()
+        });
+    reap_shell_sandboxes_in(sandboxes, run, &|name: &str| {
+        shell_sandbox_in_use(&records, name, &|id| {
+            crate::shell::host_is_alive(&crate::shell::lock_path(id.as_str()))
+        })
+    })
+    .await
+}
 
 /// Open a PTY shell in a fresh sandbox built from `profile`, with `agent` (an
 /// sbx built-in agent) as the sandbox's workload when given. Generic over the
@@ -90,6 +177,12 @@ where
     // `sandbox_name` adds the `de-shell-` prefix itself: the id is the hex alone.
     let id = hex;
     let sandbox = crate::shell::sbx::sandbox_name(crate::shell::sbx::SandboxKind::Shell, &id);
+
+    // The lifecycle lock spans the create-and-register so a reaper pass
+    // running between the create and the record's registration can never see
+    // a `de-shell-*` name with no shell and tear it down. Refusals above stay
+    // lock-free.
+    let _lifecycle = sandboxes.lifecycle.lock().await;
 
     let workload = agent
         .map(str::to_string)
@@ -518,5 +611,127 @@ mod tests {
         );
         let _guard = CreatedSet::from_name(&sandbox);
         let _ = sandbox;
+    }
+
+    #[test]
+    fn a_shell_sandbox_is_in_use_only_with_a_live_unexited_shell() {
+        use crate::shell::ShellId;
+        let name = "de-shell-aaaaaaaaaaaa";
+        let other = "de-shell-bbbbbbbbbbbb";
+        let id = ShellId::from_index(1);
+        let id2 = ShellId::from_index(2);
+        let live = |_: &ShellId| true;
+        let dead = |_: &ShellId| false;
+
+        let records = vec![(id.clone(), Some(name.to_string()), None)];
+        assert!(
+            shell_sandbox_in_use(&records, name, &live),
+            "a live unexited shell naming the sandbox holds it"
+        );
+
+        let exited = vec![(id.clone(), Some(name.to_string()), Some(1))];
+        assert!(
+            !shell_sandbox_in_use(&exited, name, &live),
+            "a shell stamped exited no longer holds its sandbox"
+        );
+
+        let dead_host = vec![(id.clone(), Some(name.to_string()), None)];
+        assert!(
+            !shell_sandbox_in_use(&dead_host, name, &dead),
+            "a shell whose host is dead does not hold its sandbox"
+        );
+
+        let only_other = vec![(id2, Some(other.to_string()), None)];
+        assert!(
+            !shell_sandbox_in_use(&only_other, name, &live),
+            "a shell naming another sandbox does not hold this one"
+        );
+    }
+
+    #[tokio::test]
+    async fn reap_tears_down_only_unused_shell_sandboxes() {
+        let (_home, _dir) = crate::test_home();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        for name in [
+            "de-shell-aaaaaaaaaaaa",
+            "de-shell-bbbbbbbbbbbb",
+            "de-chat-x",
+        ] {
+            crate::daemon::executor::ghost_sandbox::adopt_created(&sandboxes, name);
+        }
+        let (runner, calls, _canned) = fake();
+        let in_use = |name: &str| name == "de-shell-bbbbbbbbbbbb";
+
+        let got = reap_shell_sandboxes_in(&sandboxes, &runner, &in_use).await;
+
+        assert_eq!(
+            got,
+            vec![ReapedShellSandbox {
+                name: "de-shell-aaaaaaaaaaaa".to_string(),
+                teardown: crate::daemon::executor::sbx_lifecycle::Teardown::Removed,
+            }],
+            "only the unused shell sandbox is torn down"
+        );
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![
+                crate::shell::sbx::policy_log_args("de-shell-aaaaaaaaaaaa"),
+                crate::shell::sbx::rm_args(&["de-shell-aaaaaaaaaaaa".to_string()]),
+            ],
+            "the egress log is read first, then the sandbox is force-removed"
+        );
+        let created = sandboxes.created.lock().unwrap();
+        let mut kept: Vec<String> = created.iter().cloned().collect();
+        kept.sort();
+        assert_eq!(
+            kept,
+            vec!["de-chat-x".to_string(), "de-shell-bbbbbbbbbbbb".to_string()],
+            "the in-use sandbox and the chat sandbox keep their created entries"
+        );
+    }
+
+    #[tokio::test]
+    async fn open_holds_the_lifecycle_lock_across_the_spawn() {
+        use std::sync::Arc;
+        let (_guard, _dir) = crate::test_home();
+        let (runner, _calls, canned) = fake();
+        push_ready(&canned);
+        canned.lock().unwrap().push(ok_run("")); // the create
+        let cfg = profiled_config("researcher", shell_profile());
+        let reg = ShellRegistry::default();
+        let sandboxes = Arc::new(crate::daemon::executor::ghost_sandbox::SandboxState::default());
+
+        let open_state = Arc::clone(&sandboxes);
+        let got = open_sandbox_shell_with(
+            &sandboxes,
+            &runner,
+            &cfg,
+            &reg,
+            Owner::User,
+            5,
+            "researcher",
+            None,
+            24,
+            80,
+            |id, _sandbox| {
+                let open_state = Arc::clone(&open_state);
+                async move {
+                    assert!(
+                        open_state.lifecycle.try_lock().is_err(),
+                        "the spawn runs while the open holds the lifecycle lock"
+                    );
+                    spawn_in_process_host(id).await
+                }
+            },
+        )
+        .await
+        .expect("the open holds the lock across the spawn and still succeeds");
+
+        let _ = crate::daemon::executor::ghost_sandbox::forget_and_teardown(
+            &sandboxes,
+            &runner,
+            &got.sandbox,
+        )
+        .await;
     }
 }
