@@ -9,6 +9,7 @@ mod handlers;
 mod ingress;
 mod mcp;
 mod notices;
+mod sandbox_open;
 pub(crate) mod schedules;
 mod sessions;
 mod shells;
@@ -191,6 +192,23 @@ where
         }
         Request::ShellOpen { host } => {
             shells::handle_shell_open(tx, &state.shells, host.as_deref()).await?;
+        }
+        Request::SandboxOpen { profile, agent } => {
+            let cfg = state.config.current();
+            let (rows, cols) = cfg.shells.size();
+            let spawn_profile = profile.clone();
+            let spawn = move |id: crate::shell::ShellId, sandbox: String| async move {
+                crate::shell::spawn_sbx_host(id, &sandbox, Some(&spawn_profile), rows, cols).await
+            };
+            sandbox_open::handle_sandbox_open(
+                tx,
+                &state.sandboxes,
+                &state.shells,
+                profile,
+                agent.as_deref(),
+                spawn,
+            )
+            .await?;
         }
         Request::ShellSignal { id, signal } => {
             shells::handle_shell_signal(tx, &state.shells, &state.runs, id, signal).await?;

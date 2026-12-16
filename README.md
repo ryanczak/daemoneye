@@ -608,6 +608,7 @@ Both `reindex` and `audit-prompts` run without a daemon. `reindex` is safe to ru
 | `/attach <id>` | Type into a live shell, full screen: every key goes to the shell except the chords in [Attached mode keys](#attached-mode-keys). A bare `/attach` opens the picker |
 | `/agents` | Pick a live shell to attach to from a list in the chat viewport, ghost-owned shells first: `↑`/`↓` select, `Enter` attaches, `Esc` closes |
 | `/shell [host]` | Open a shell you own, on the daemon host or a configured host, and attach to it, for example to type a password once before an agent needs the host. Agents see it in their shell list but can drive it only through an approval that is always asked |
+| `/sandbox [profile] [agent]` | Open a shell you own inside a fresh sbx sandbox built from a `[sandbox.profile.<name>]`, optionally running an sbx built-in agent as the workload, and attach to it. A bare `/sandbox` lists the live sandbox shells and the configured profile names. No approval panel — you typed the command |
 | `/runs` | Recent runs (chat turns and ghost runs) with their state |
 | `/run <id>` | The last records of one run's turn log |
 | `/stop <id>` | Ask a running run to stop (it ends at its next turn boundary) |

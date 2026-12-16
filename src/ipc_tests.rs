@@ -44,6 +44,45 @@ fn request_shutdown_roundtrip() {
     ));
 }
 
+/// `/sandbox <profile> [agent]`'s request survives the wire, and an older
+/// client's frame with no `agent` reads as `None` (M50 05b).
+#[test]
+fn a_sandbox_open_round_trips() {
+    for (req, want_agent) in [
+        (
+            Request::SandboxOpen {
+                profile: "dev".to_string(),
+                agent: None,
+            },
+            None,
+        ),
+        (
+            Request::SandboxOpen {
+                profile: "dev".to_string(),
+                agent: Some("claude".to_string()),
+            },
+            Some("claude".to_string()),
+        ),
+    ] {
+        match roundtrip_req(&req) {
+            Request::SandboxOpen { profile, agent } => {
+                assert_eq!(profile, "dev", "the profile survives the wire");
+                assert_eq!(agent, want_agent, "the agent survives the wire");
+            }
+            other => panic!("wrong variant: {other:?}"),
+        }
+    }
+    let no_agent: Request = serde_json::from_str(r#"{"SandboxOpen":{"profile":"dev"}}"#)
+        .expect("a frame without agent parses");
+    match no_agent {
+        Request::SandboxOpen { profile, agent } => {
+            assert_eq!(profile, "dev");
+            assert_eq!(agent, None, "a missing agent reads as None");
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+}
+
 #[test]
 fn request_restart_roundtrip() {
     match roundtrip_req(&Request::Restart {

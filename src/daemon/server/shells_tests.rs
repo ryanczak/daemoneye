@@ -11,7 +11,7 @@ use std::sync::Arc;
 /// exactly as a real host would. Fourth copy of the fixture — the
 /// registry's `spawn` is a parameter so tests can pass this instead of a
 /// detached launch, which cannot run under a test binary.
-async fn spawn_in_process_host(id: crate::shell::ShellId) -> anyhow::Result<()> {
+pub(crate) async fn spawn_in_process_host(id: crate::shell::ShellId) -> anyhow::Result<()> {
     use anyhow::Context as _;
 
     let dir = tempfile::tempdir().context("tempdir for cast")?;
@@ -32,7 +32,7 @@ async fn spawn_in_process_host(id: crate::shell::ShellId) -> anyhow::Result<()> 
 }
 
 /// The one response line `tx` produced, parsed.
-fn parse_response(tx: &[u8]) -> Response {
+pub(crate) fn parse_response(tx: &[u8]) -> Response {
     let text = String::from_utf8_lossy(tx);
     serde_json::from_str::<Response>(
         text.lines()

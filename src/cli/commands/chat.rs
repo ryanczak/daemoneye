@@ -69,6 +69,7 @@ Commands:
   /log       open one recording       (/log <id>; n/p commands, space replays)
   /attach    type into a live shell   (/attach <id>; ctrl-d detach, twice for EOF)
   /shell     open your own shell      (/shell [host]; attaches; agents see it)
+  /sandbox   sandbox shells           (/sandbox [profile] [agent]; opens and attaches)
   /agents    pick a shell to attach   (alias: a bare /attach; ↑↓ enter esc)
 
 Aliases: /models /sessions /approval /new /quit (and help, ? open help).
@@ -519,6 +520,15 @@ mod tests {
         assert!(
             HELP_TEXT.contains("/shell "),
             "HELP_TEXT must list '/shell'"
+        );
+    }
+
+    #[test]
+    fn help_lists_sandbox() {
+        assert!(
+            HELP_TEXT
+                .contains("  /sandbox   sandbox shells           (/sandbox [profile] [agent]; opens and attaches)"),
+            "HELP_TEXT must list the exact /sandbox line"
         );
     }
 

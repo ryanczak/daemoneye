@@ -82,7 +82,7 @@ pub(super) async fn handle_slash(ctx: SlashCtx<'_>, query: &str) -> SlashOutcome
 }
 
 /// Commit a single dim note line to scrollback.
-fn note(r: &mut RatatuiRendererStdout, msg: &str) {
+pub(super) fn note(r: &mut RatatuiRendererStdout, msg: &str) {
     let _ = r.commit(&format!("  {msg}\n"));
 }
 
@@ -96,7 +96,7 @@ fn error_line(resp: &Response) -> String {
     }
 }
 
-fn render_error(r: &mut RatatuiRendererStdout, resp: Response) {
+pub(super) fn render_error(r: &mut RatatuiRendererStdout, resp: Response) {
     note(r, &error_line(&resp));
 }
 
@@ -619,6 +619,9 @@ async fn cmd_limits(r: &mut RatatuiRendererStdout, session_id: &str) {
 mod session;
 use session::{cmd_run, cmd_runs, cmd_session, cmd_stop};
 
+#[path = "slash_sandbox.rs"]
+pub(crate) mod sandbox;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -941,6 +944,101 @@ mod tests {
         assert!(
             !line.contains('{'),
             "should not contain debug-struct braces"
+        );
+    }
+
+    #[test]
+    fn sandbox_command_parses_list_open_and_agent() {
+        assert_eq!(
+            sandbox::sandbox_command("/sandbox"),
+            Some(sandbox::SandboxCommand::List)
+        );
+        assert_eq!(
+            sandbox::sandbox_command("/sandbox dev"),
+            Some(sandbox::SandboxCommand::Open {
+                profile: "dev",
+                agent: None
+            })
+        );
+        assert_eq!(
+            sandbox::sandbox_command("  /sandbox  dev  claude "),
+            Some(sandbox::SandboxCommand::Open {
+                profile: "dev",
+                agent: Some("claude")
+            })
+        );
+    }
+
+    #[test]
+    fn sandbox_command_refuses_extra_words_and_other_commands() {
+        assert_eq!(
+            sandbox::sandbox_command("/sandbox a b c"),
+            Some(sandbox::SandboxCommand::Usage)
+        );
+        for other in [
+            "/sandboxes",
+            "/sandboxx",
+            "sandbox dev",
+            "/shells",
+            "/sandbox?",
+        ] {
+            assert_eq!(
+                sandbox::sandbox_command(other),
+                None,
+                "{other:?} is not /sandbox"
+            );
+        }
+    }
+
+    #[test]
+    fn the_sandbox_list_shows_only_sandbox_shells() {
+        let mut host = shell("s3", "local", "user", NOW - 60);
+        host.owner = "user".to_string();
+        let mut s1 = shell("s1", "local", "user", NOW - 60);
+        s1.sandbox = Some("de-shell-0123456789ab".to_string());
+        s1.profile = Some("dev".to_string());
+        let mut s2 = shell("s2", "local", "user", NOW - 60);
+        s2.sandbox = Some("de-shell-ba5eba5eba5e".to_string());
+        let (_guard, dir) = crate::test_home();
+        std::fs::write(
+            dir.path().join(".daemoneye/etc/config.toml"),
+            "[sandbox]\nenabled = true\n[sandbox.profile.dev]\n[sandbox.profile.ci]\n",
+        )
+        .expect("write config");
+        let rows = sandbox::render_sandbox_list(&[host, s1, s2], "mine", NOW);
+        assert_eq!(
+            rows.len(),
+            3,
+            "two sandbox rows plus the profiles: {rows:?}"
+        );
+        assert!(rows[0].starts_with("s1"), "{rows:?}");
+        assert!(rows[1].starts_with("s2"), "{rows:?}");
+        assert!(
+            !rows.iter().any(|r| r.starts_with("s3")),
+            "a host shell never appears: {rows:?}"
+        );
+        assert_eq!(
+            rows[2], "profiles: ci, dev",
+            "the profile names are sorted: {rows:?}"
+        );
+    }
+
+    #[test]
+    fn an_empty_sandbox_list_says_how_to_open_one() {
+        let (_guard, dir) = crate::test_home();
+        std::fs::write(
+            dir.path().join(".daemoneye/etc/config.toml"),
+            "[models.default]\n",
+        )
+        .expect("write config");
+        let rows = sandbox::render_sandbox_list(&[], "mine", NOW);
+        assert_eq!(
+            rows,
+            vec![
+                "no sandbox shells — /sandbox <profile> [agent] opens one".to_string(),
+                "profiles: none configured".to_string(),
+            ],
+            "the exact empty-list lines: {rows:?}"
         );
     }
 }

@@ -1,7 +1,7 @@
 # Phase 05b — sandbox-slash: `/sandbox` lists, opens and attaches
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-16
 **Depends on:** phase 03b (`open_approved_sandbox_shell_with`), phase 05a (`ShellInfo.sandbox` / `profile`)
 **Estimated diff:** about +350 lines: one IPC request, one daemon handler file, one client module, the help line, nine tests
@@ -111,3 +111,12 @@ Read the facts, and widen only if a fact proves wrong (log why in the Update Log
 - Keeping a sandbox after its shell closes (phase 11).
 
 ## Update Log
+### Update — 2026-12-16 15:10 (started)
+
+Flipped the phase's `Status:` to `in-progress` and the M50 README's 05b row
+with it. Facts re-checked against the tree: `open_approved_sandbox_shell_with`
+and `sandbox_shell_refusal` are where fact 2 says, `render_shell_list` is
+`pub(super)` in `slash.rs`, `ipc.rs` is allowlisted at 812, and the ghost
+`test_support` fake (`fake`, `push_ready`, `ok_run`,
+`spawn_in_process_host`) plus `SandboxState::set_sbx_runner` all exist.
+Beginning Edit 1: the `Request::SandboxOpen` variant.

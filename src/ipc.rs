@@ -57,6 +57,15 @@ pub enum Request {
     ShellOpen {
         host: Option<String>,
     },
+    /// Open a PTY shell owned by the user (`/sandbox <profile> [agent]`, M50
+    /// 05b) inside a fresh sandbox built from `[sandbox.profile.<profile>]`,
+    /// optionally running the sbx built-in `agent` as its workload.
+    /// Answered with `Response::ShellOpened`.
+    SandboxOpen {
+        profile: String,
+        #[serde(default)]
+        agent: Option<String>,
+    },
     /// Signal one PTY shell's foreground job from attached mode (M23):
     /// `"STOP"` pauses it, `"CONT"` resumes it, `"INT"` interrupts it.
     /// Answered with `Response::ShellSignalled`.

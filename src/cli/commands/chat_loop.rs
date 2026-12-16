@@ -174,6 +174,25 @@ async fn dispatch_local_or_slash(
         handle_shell_open_slash(host, stdin, sigwinch, renderer).await;
         return QueryDispatch::Handled;
     }
+    if super::slash::sandbox::sandbox_command(query).is_some() {
+        super::slash::sandbox::handle_sandbox_slash(
+            query,
+            slash::SlashCtx {
+                renderer,
+                session_id,
+                approval,
+                model,
+                context_window,
+                current_prompt,
+                transcript,
+                sb,
+            },
+            stdin,
+            sigwinch,
+        )
+        .await;
+        return QueryDispatch::Handled;
+    }
     if let Some(id) = attach_target(query) {
         match id {
             Some(id) => {
@@ -234,6 +253,7 @@ async fn dispatch_local_or_slash(
     if let Some(dispatch) = skill_dispatch(query) {
         return dispatch;
     }
+    query.starts_with('/');
     if query.starts_with('/') {
         let outcome = slash::handle_slash(
             slash::SlashCtx {

@@ -811,4 +811,4 @@ async fn shell_has_exited(sock: &std::path::Path) -> bool {
 
 #[cfg(test)]
 #[path = "shells_tests.rs"]
-mod tests;
+pub(crate) mod tests;
