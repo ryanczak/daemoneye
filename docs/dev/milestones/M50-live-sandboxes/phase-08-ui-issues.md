@@ -1,7 +1,7 @@
 # Phase 08 — ui-issues: the escape-parser residue (#30) and the `update_schedule` panel (#32)
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress (bounced at review 2026-12-16: [bug-08-1](bugs/bug-08-1.md), [bug-08-2](bugs/bug-08-2.md), [bug-08-3](bugs/bug-08-3.md))
+**Status:** done
 **Drafted:** 2026-12-16 (facts checked against `c55877ff`)
 **Depends on:** none
 **Estimated diff:** about +200 lines: a parser moved to its own file with three fixes, one optional wire field, one panel heading, about nine tests
@@ -11,6 +11,7 @@
 
 - 2026-12-16 — drafted (todo).
 - 2026-12-16 — review: bounced (bug-08-1 an 8-bit SGR restyles the text before it; bug-08-2 an `allow(unused_imports)` on an unused `apply_sgr` re-export; bug-08-3 the `stream_prompts.rs` allowlist count is 866, the gate measures 811).
+- 2026-12-16 — takeover → done: the architect fixed bug-08-1, -2 and -3 directly (51a18794).
 
 ## Goal
 
@@ -331,3 +332,27 @@ Bounced on:
 - [bug-08-3](bugs/bug-08-3.md) (minor): the `stream_prompts.rs` allowlist entry is 866 (`wc -l`); the gate measures 811.
 
 Acceptance criteria 8–10, test 9 and mutation check 4 carry the outstanding work.
+
+### Review verdict — 2026-12-16 (after takeover)
+
+- **Verdict:** escalated. The executor built the phase in 220 turns. The architect took over the one bounce (three small bugs) directly.
+- **Bounces:** 1:
+  - [bug-08-1](bugs/bug-08-1.md): an 8-bit SGR restyled the text before it.
+  - [bug-08-2](bugs/bug-08-2.md): an `#[allow]` hid an unused re-export.
+  - [bug-08-3](bugs/bug-08-3.md): the allowlist count was inflated.
+- **Executor:** GLM-5.3-Flash. Claude Opus 5.5 (direct) fixed the bounce in `51a18794`.
+- **The fix:** the pending-text flush now runs once, before either path (ESC or `\u{9b}`). So the 8-bit CSI is handled exactly as `ESC [`, as goal 1 asked.
+- **Scope deviations:**
+  - `color_from_256` moved with `apply_sgr`, which uses it.
+  - `#[allow(clippy::too_many_arguments)]` on `prompt_schedule_write_ratatui` follows the file's five existing allows.
+  - The allowlist raises for `ipc.rs` (830) and `ipc_tests.rs` (2033) are exact and caused by the new wire field. Accepted.
+- **Calibration:**
+  - "Treat X exactly as Y" needs a named test that compares the two paths on the same input. The phase's tests checked each path alone, so the missing flush passed. The new test asserts `"plain\u{9b}31mred"` and `"plain\x1b[31mred"` against one expected value.
+  - Allowlist counts must be the gate's measured count, not `wc -l`. Next spec: "set it to the count the gate reports when you set it to 1".
+- **Takeover evidence:**
+  - `cargo fmt --all -- --check` and clippy `-D warnings` are clean.
+  - `cargo test` printed 16 `test result:` lines, all `ok.` (lib: `test result: ok. 4632 passed; 0 failed; 10 ignored`).
+  - `sbx ls --json` printed `[]` before and after the run.
+  - The real-HOME leak check printed nothing.
+  - Criteria 8, 9 and 10 printed nothing, `0` and `0`, and `1`.
+  - Mutation 4 (no pending-text flush before an 8-bit CSI): `an_8bit_sgr_after_text_keeps_the_text_unstyled` gave `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4641 filtered out`.
