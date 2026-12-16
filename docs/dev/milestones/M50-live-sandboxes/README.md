@@ -85,7 +85,7 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 |----|-------|--------|
 | 01 | gate-keepalive-nits ([phase-01-gate-keepalive-nits.md](phase-01-gate-keepalive-nits.md)): #35 (the gate wait runs under the turn's keepalive, after the cheap refusals) and #36 (the M49 nits) | done        |
 | 02a | shell-sandbox-engine ([phase-02a-shell-sandbox-engine.md](phase-02a-shell-sandbox-engine.md)): `SandboxKind::Shell` (`de-shell-*`), the built-in agent list, a workload override on the create, and `open_sandbox_shell`, which makes a fresh sandbox from a named profile and opens a PTY shell in it; an internal API only | done |
-| 02b | shell-sandbox-lifecycle ([phase-02b-shell-sandbox-lifecycle.md](phase-02b-shell-sandbox-lifecycle.md)): the sandbox is torn down (egress recorded) when its shell is closed or its host exits; the startup sweep and adoption for `de-shell-*`; the chat reaper never touches it | in-progress |
+| 02b | shell-sandbox-lifecycle ([phase-02b-shell-sandbox-lifecycle.md](phase-02b-shell-sandbox-lifecycle.md)): the sandbox is torn down (egress recorded) when its shell is closed or its host exits; the startup sweep and adoption for `de-shell-*`; the chat reaper never touches it | review      |
 | 03 | open-shell-sandbox: `open_shell(sandbox, agent?)`, its plain-language approval panel, the refusals, a keepalive around the create; `list_shells` and `get_shell_context` name the sandbox and the profile | todo |
 | 04 | run-sandbox: #37's one-shot `run_sandbox(profile, command, …)` on the trial engine, returning its report | todo |
 | 05 | sandbox-visibility: `/sandbox [profile] [agent]` (open and attach) and `/sandbox` (list); the sandbox and profile in `/shells` and `top`; a status-bar sandbox count | todo |

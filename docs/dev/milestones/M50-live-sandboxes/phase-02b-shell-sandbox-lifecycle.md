@@ -1,7 +1,7 @@
 # Phase 02b — shell-sandbox-lifecycle: a sandbox shell's sandbox lives exactly as long as its shell
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-16
 **Depends on:** phase 02a (`open_sandbox_shell`, `de-shell-*` names)
 **Estimated diff:** about +300 lines: one reaper with an injected liveness probe, the open holding the lifecycle lock, one startup adoption helper, two call sites, six tests
@@ -192,3 +192,143 @@ green):
 Gate set: `cargo fmt --all -- --check` clean; `cargo build` finishes with no
 warnings; `cargo clippy --all-targets --all-features -- -D warnings` reports
 zero warnings/errors; full `cargo test` green (0 non-`ok.` result lines).
+
+### Update — 2026-12-16 07:03 (complete, server-authored)
+
+**Summary:** Phase 02b is implemented and committed (`e66fd26d`); the working tree is clean and the phase doc is left at `in-progress` with no hand-written completion entry.
+
+- **Edit 1** — pure `shell_sandbox_in_use(records, name, alive)` in `shell_sandbox.rs`: true only when a record's sandbox matches, `exited_unix` is `None`, and the flock probe says the host is alive.
+- **Edit 2** — `reap_shell_sandboxes_in` (candidates = sorted `de-shell-*` names in `created`; per candidate: take `lifecycle`, re-check `in_use`, `record_egress`, `forget_and_teardown`, one `shell_sandbox_teardown` event) plus the production `reap_shell_sandboxes`, which snapshots the registry via `with_shells`, releases the lock, and probes `host_is_alive(&lock_path(id))`.
+- **Edit 3** — `open_sandbox_shell_with` takes `sandboxes.lifecycle` after its refusals and holds it across create-and-register / failure teardown.
+- **Edit 4** — production `adopt_created` in `ghost_sandbox.rs` (`mark_created` now delegates to it); `startup.rs`'s `sandbox_enabled` block adopts every `de-shell-*` name in the post-adoption `live` list before the sweep is spawned.
+- **Edit 5** — `spawn_session_cleanup_task` calls `reap_shell_sandboxes` on **every** 60 s iteration with `real_runner(which_sbx())`, matching how `run_hourly_cleanup_sweep` builds its runner.
+
+All six named tests exist and pass; all three mutation checks were run once each and each made its named test FAIL (`reap_tears_down…`, `open_holds_the_lifecycle_lock…`, `a_shell_sandbox_is_in_use_only…`), then passed after restore. Acceptance criteria 1–5 verified by grep (AC5 = 2 `lifecycle.lock()` hits), AC6 `grep -vc 'ok\.'` = `0`, AC7 `sbx ls --json` = `[]` before and after the full test run. `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets --all-features -- -D warnings` (0 diagnostics) and the full `cargo test` all pass. Full evidence is in the phase doc's Update Log.
+
+**Notes for review**
+
+- The first `open_sandbox_shell_with` test asserted the lifecycle lock by wrapping the spawn closure; the assertion lives inside the spawn closure the production open invokes, so it pins the real call path, not a copy.
+- `tests/hygiene_allowlist.txt`'s `sbx_tests.rs` line was raised 2236 → 2266 with a reason comment (the new sweep test); `test_files_fit_the_cap` passes.
+- The startup adoption test (`startup_adopts_live_shell_sandboxes_as_created`) tests `adopt_created` directly plus the un-adopted negative case; the de-shell-*/de-chat-*/ghost filtering itself is the `is_shell_sandbox` predicate already covered by `sbx_names` tests, and the startup call site is a straight loop over that predicate (verified by AC3's grep).
+- Adjacent observation, not fixed: `run_hourly_cleanup_sweep`'s chat-reaper block and the new shell-reaper call each build a runner from `which_sbx()`, so `which_sbx` is now called twice per 60 s tick — trivial cost, left as-is to keep the diff minimal.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+
+
+TEST
+ ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.44s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-9a8ec87f6f1f8559)
+kill: (3204265): No such process
+kill: (-3204952): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-5a6da90ab1e9eb31)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-d8baf12065177406)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ec2d314637a4a563)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-ad4628facc5476c7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-0e6baf80ccd0dbb0)
+     Running tests/integration.rs (target/debug/deps/integration-db1f6e4aac01a0a2)
+     Running tests/isolation.rs (target/debug/deps/isolation-e06ea5daa164d46a)
+     Running tests/layering.rs (target/debug/deps/layering-dd18a88da4d6e563)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-f0aeef2cfcb5675f)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-88f46071eb83187d)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-895a4dd179b8837f)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-b6f05e3d9fa01db1)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-a11c0763e605e87f)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-240594a888a7be78)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M50-live-sandboxes/README.md` — +1 -1
+- `docs/dev/milestones/M50-live-sandboxes/phase-02b-shell-sandbox-lifecycle.md` — +50 -1
+- `src/daemon/executor/chat_sandbox.rs` — +21 -0
+- `src/daemon/executor/ghost_sandbox.rs` — +27 -1
+- `src/daemon/executor/sbx_tests.rs` — +30 -0
+- `src/daemon/executor/shell_sandbox.rs` — +215 -0
+- `src/daemon/startup.rs` — +9 -0
+- `src/daemon/startup_tasks.rs` — +11 -0
+- `tests/hygiene_allowlist.txt` — +3 -2
+
+**Commit:** e66fd26df33f5e0134474fc7b63fd768220c52f8
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
