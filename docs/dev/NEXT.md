@@ -21,12 +21,17 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 04a sandbox-run-engine
-([`phase-04a-sandbox-run-engine.md`](milestones/M50-live-sandboxes/phase-04a-sandbox-run-engine.md)),
-todo: `run_in_sandbox` — one command in a fresh `de-run-*` sandbox from a
-named profile, under a timeout, with its report; torn down on every path.
+**Active phase:** M50 phase 04b run-sandbox
+([`phase-04b-run-sandbox.md`](milestones/M50-live-sandboxes/phase-04b-run-sandbox.md)),
+todo: the `run_sandbox` tool (#37) on 04a's engine, asked every call through
+03a's panel with a command field, refused to ghosts; the docs.
 
-M50 history: Phase 03b open-shell-sandbox
+M50 history: Phase 04a sandbox-run-engine
+([`phase-04a-sandbox-run-engine.md`](milestones/M50-live-sandboxes/phase-04a-sandbox-run-engine.md)),
+done 2026-12-16 (escalated: the executor built it in 261 turns, bounced on a
+no-code-as-timeout report, a failed create's egress line and test placement;
+the architect fixed all three, cae6299c).
+Phase 03b open-shell-sandbox
 ([`phase-03b-open-shell-sandbox.md`](milestones/M50-live-sandboxes/phase-03b-open-shell-sandbox.md)),
 done 2026-12-16 (approved_first_try, 329 turns). Phase 04 split into 04a (the
 engine) and 04b (the tool).

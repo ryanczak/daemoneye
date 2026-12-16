@@ -1,0 +1,159 @@
+# Phase 04b — run-sandbox: the `run_sandbox` tool
+
+**Milestone:** M50 — Live sandboxes
+**Status:** todo
+**Drafted:** 2026-12-16
+**Depends on:** phase 04a (`run_in_sandbox`, `SandboxRunReport`), phase 03a/03b (the sandbox prompt, `sandbox_shell_refusal`)
+**Estimated diff:** about +450 lines: one new tool end to end, a `command` field on the sandbox prompt, the client's ask-every-time branch, the docs, eleven tests
+**Tags:** language=rust, kind=feature, size=m
+
+## Status history
+
+- 2026-12-16 — drafted (todo).
+
+## Goal
+
+Issue #37's `run_sandbox(profile, command, timeout_secs?)` runs one command now, in a fresh sandbox built from a configured profile, and returns phase 04a's report.
+
+It is asked on **every** call (M50 decision 2):
+
+- it uses phase 03a's panel, now with a `command` field;
+- it is never session-granted, and an existing grant for the profile does not cover it;
+- it is refused to ghosts (decision 3);
+- every refusal comes before the prompt.
+
+`run_sandbox` is a **core** tool in `APPROVAL_GATED_TOOLS`, which takes the tool count from 62 to 63 (34 core + 29 deferred).
+
+## You have 1200 turns (max_turns). Use them efficiently.
+
+Read the facts first. Widen your reading only if a fact proves wrong, and log why in the Update Log. **Make your first edit by turn 8.** Edit 1 is the `CallKind::RunSandbox` variant; the compiler then lists every `match` to extend.
+
+## Facts (checked at drafting against `ad7ceeee`)
+
+1. **The template is `trial_sandbox`.** Mirror it at every layer:
+   - `CallKind::TrialSandbox` in `src/ai/types/pending.rs`, including its `tool_name()` arm and its place in `should_emit_tool_feedback()`;
+   - `pending_wire.rs` and `pending_summary.rs`;
+   - `TrialSandboxArgs` and `impl_tool_args!` in `src/ai/tools/args.rs`;
+   - `"trial_sandbox" => dispatch::<TrialSandboxArgs>` in `src/ai/tools/dispatch.rs`;
+   - its `ToolDef` in `defs.rs`. Use `deferred_group: None` for `run_sandbox` (core) and `category: Category::Run`;
+   - its entry in `APPROVAL_GATED_TOOLS` (alphabetical);
+   - its arm in `src/daemon/executor/route.rs`.
+
+   CLAUDE.md § "Adding a new AI tool (checklist)" lists every step. Follow it.
+2. **`route.rs`'s `fn route` is allowlisted at 200 lines** (`fn src/daemon/executor/route.rs route 200`). Make the new arm one call, `dispatch_open_shell::run_sandbox(call, client, ctx, is_ghost).await` or similar, and raise the allowlist count by exactly the lines it adds, with a reason line. Do the same for `args.rs` (`file … 802`) if it grows.
+3. **The engine** is `crate::daemon::executor::shell_sandbox::run_in_sandbox(sandboxes, run, cfg, profile, command, timeout_secs) -> SandboxRunReport`, and `report.render()` is the result text.
+   - It refuses an unusable profile itself, but the tool refuses **before the prompt** with `sandbox_shell_refusal(cfg, profile, None)`.
+   - Pass `ctx.sandboxes.sbx_runner()`. Tests set it with `ghost_sandbox::SandboxState::set_sbx_runner` (test-only).
+   - The run takes about 18 s plus the command, so wrap it in `with_keepalive_client`, as phase 03b's `open_approved_sandbox_shell_with` does.
+4. **The prompt** (phase 03a):
+   - `Response::SandboxShellPrompt { id, profile, lines }` in `src/ipc.rs`, and `ask_sandbox_shell(call_id, profile, lines, client)` in `shell_sandbox.rs`;
+   - the client's `stream_prompts_sandbox.rs`: `sandbox_prompt_lines(lines)`, `decide_sandbox_shell(profile, input, approval)` and `handle_sandbox_shell_prompt`;
+   - `config::sandbox_shell_lines::sandbox_shell_lines(name, profile, agent)` ends with `the sandbox is removed when the shell closes`.
+
+   `build_approval_prompt` always offers `[A]pprove`, so a run needs its own answer line.
+5. **`src/ipc.rs` is allowlisted at 808.** One `#[serde(default)]` field adds a line or two, so raise the count by exactly that, with the reason. Adding a `#[serde(default)]` field does not bump `PROTOCOL_VERSION`.
+6. **The docs are gated by `tests/doc_truth.rs`.**
+   - CLAUDE.md's `**62 tools: 33 core + 29 deferred.**` line becomes 63 / 34 / 29, and the Current AI tools table gains a `run_sandbox` row (`core`).
+   - README.md § "AI tools" changes its three numbers (63, 34, 29) and adds a `run_sandbox` row to the **Core** table, marked `**⚠**`.
+   - `assets/prompts/sre.toml` documents the tool next to `open_shell`'s section, wrapped at 80 columns.
+   - `src/ai/tools/dispatch_tests.rs` pins `APPROVAL_GATED_TOOLS.len()` and the tool counts, so update them there.
+7. **Test support.**
+   - `dispatch_open_shell.rs`'s tests drive `execute_tool_call` with a captured frame writer and a canned `SandboxShellResponse` reply line. Phase 03b wrote them (`a_declined_sandbox_open_makes_no_sbx_call` and its neighbours), so reuse their helpers.
+   - The fake runner is `ghost_sandbox::test_support::fake()`, with `push_ready` and `ok_run`/`run`.
+   - Each test takes `crate::test_home()` once and writes its config through the existing `write_config` helper there.
+8. **The lint-fix hook** runs `cargo clippy --fix` (lib only) after every write. It deletes imports that only tests use, so import test-only items inside `mod tests`.
+9. **Calibration from 02a–04a.** Assert whole values: `assert_eq!` on result sentences, frame fields, the panel lines and the rendered report. A test drives the production function it names.
+
+## Closed file list
+
+- `src/ai/types/pending.rs`, `pending_wire.rs`, `pending_summary.rs`; `src/ai/tools/args.rs`, `defs.rs`, `dispatch.rs`, `dispatch_tests.rs`
+- `src/daemon/executor/route.rs` (one arm), `dispatch_open_shell.rs` (the tool's function and its tests), `shell_sandbox.rs` (the ask helper's `command`)
+- `src/config/sandbox_shell_lines.rs`
+- `src/ipc.rs`, `src/cli/commands/stream_prompts_sandbox.rs`, `src/cli/commands/ask.rs` (its denial test only, if the frame's construction changes)
+- `assets/prompts/sre.toml`, `CLAUDE.md`, `README.md`, `tests/hygiene_allowlist.txt`
+- this phase doc, and the M50 README row
+
+## Edit order
+
+1. **The variant.** Add `CallKind::RunSandbox { profile: String, command: String, timeout_secs: Option<u64> }` and every arm the compiler asks for, mirroring `TrialSandbox` (fact 1). Then:
+   - the `ToolDef`: `profile` (required), `command` (required) and `timeout_secs` (optional, default 120, max 3600);
+   - a description saying the command runs once in a fresh sandbox from that profile, the user is asked every time, and the report gives the exit, blocked hosts, missing commands and paths and the output;
+   - `APPROVAL_GATED_TOOLS` and the `route.rs` arm.
+2. **The lines.** Add `pub fn sandbox_run_lines(profile_name, profile) -> Vec<String>`. It returns `sandbox_shell_lines(name, profile, None)` with its last line replaced by `the sandbox is removed when the command ends`.
+3. **The prompt's command.**
+   - `Response::SandboxShellPrompt` gains `#[serde(default)] command: Option<String>`.
+   - `ask_sandbox_shell` gains a `command: Option<&str>` parameter, masked before the send; phase 03b's call passes `None`.
+   - In the client, `decide_sandbox_shell` gains `command: Option<&str>`. With `Some`:
+     - the session grant is neither consulted nor written;
+     - `y`/`yes` and `a` approve **this call only**, with the commit line `  ✓ approved\n`;
+     - a timeout declines with `  ⏱ approval timed out — nothing was run\n`;
+     - a typed message redirects.
+   - The handler's panel for a run shows:
+     - the header `\n  ⧉ AI wants to run a command in a new sandbox\n`;
+     - `    command: <command>\n`;
+     - then the lines, as `sandbox_prompt_lines` does;
+     - and the answer line `  Run it? [Y]es  [N]o  or type a message › `.
+
+     With `None`, everything stays exactly as phase 03a built it.
+4. **The tool**, `run_sandbox` in `dispatch_open_shell.rs`. Each refusal is `Ok(ToolCallOutcome::Result(…))` with no frame and no sbx call. In order:
+   1. a ghost → `Error: run_sandbox is refused to a Ghost Shell: its commands already run in its own sandbox`;
+   2. an empty or whitespace-only `command` → `Error: run_sandbox needs a command`;
+   3. `sandbox_shell_refusal(&config.sandbox, profile, None)` → `Error: <refusal>`;
+   4. `ask_sandbox_shell(…, Some(command))` with `sandbox_run_lines`:
+      - `Declined` → `The user declined running the command in a sandbox with profile <p>. Nothing was created.`;
+      - `Redirect` → `ToolCallOutcome::UserMessage`;
+      - `Err` propagates;
+   5. `Approved` → `with_keepalive_client(client, run_in_sandbox(…, timeout_secs.unwrap_or(120)))` → `ToolCallOutcome::Result(report.render())`.
+5. **The docs** (fact 6).
+
+## Tests (named; none exists today)
+
+- `run_sandbox_is_refused_to_a_ghost`: the exact sentence, no frame, no argv.
+- `run_sandbox_needs_a_command`: `command: "  "` gives the exact sentence and no frame.
+- `run_sandbox_refuses_an_unknown_profile_before_the_prompt`: the result starts `Error: sandbox unavailable:`, and no `SandboxShellPrompt` frame is sent.
+- `a_declined_run_makes_no_sbx_call`:
+  - the exact declined sentence;
+  - exactly one `SandboxShellPrompt` frame, whose `command` is `Some("echo hi")` and whose `lines` `assert_eq!` `sandbox_run_lines`' output;
+  - an empty argv.
+- `an_approved_run_returns_the_report`:
+  - canned: ready preflight, ok create, `run(Some(0), "hi\n", "")` for the exec, an empty policy log, an ok rm;
+  - the result `assert_eq!`s the full rendered report (read the minted sandbox name from the recorded argv to build the expected text).
+- `a_redirected_run_returns_the_users_message`: `ToolCallOutcome::UserMessage("use the default profile")`.
+- `sandbox_run_lines_end_with_the_command_line` (config): the default profile's exact vector, ending `the sandbox is removed when the command ends`.
+- `a_sandbox_prompt_with_a_command_round_trips` (`ipc.rs` tests): `command: Some(…)` survives serde. A frame JSON without `command` deserialises to `None`.
+- `the_run_panel_is_asked_every_time` (client):
+  - with `p` already in `sandbox_profiles`, `decide_sandbox_shell("p", None, Some("echo hi"), …)` declines with the run timeout line, so the grant is not consulted;
+  - `Some("a")` approves with `  ✓ approved\n` and leaves `sandbox_profiles` unchanged (a fresh approval with an empty set stays empty).
+- `the_run_panel_shows_the_command_first` (client): the run panel's lines `assert_eq!` the exact vector, with the header, then the command line, then each line.
+- `run_sandbox_is_approval_gated` (`dispatch_tests.rs`): `APPROVAL_GATED_TOOLS` contains `run_sandbox`, and `TOOLS` has it with `deferred_group: None`.
+
+## Mutation checks (run each once; restore with `git checkout -- <file>`; the named test must FAIL)
+
+1. Let the run branch consult the session grant → `the_run_panel_is_asked_every_time` fails.
+2. Move `sandbox_shell_refusal` after the prompt → `run_sandbox_refuses_an_unknown_profile_before_the_prompt` fails.
+3. Treat `Declined` as `Approved` → `a_declined_run_makes_no_sbx_call` fails.
+
+## Spec
+
+1. **Break down.** Make edit 1 by turn 8, then seed your tasks from the edit order.
+2. **Implement.** Make edits 1–5 in order, with the named tests.
+3. **DoD.**
+   - `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` all pass: `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`, doc_truth included.
+   - Run each of the three mutation checks once.
+4. **Evidence.** Paste into the Update Log each acceptance criterion's output, and each mutation's `FAILED` test name together with its `test result:` line. Pin only the `test result:` lines.
+
+## Acceptance criteria (each fails today unless marked; run each from `bash -c '…'`, once)
+
+1. `for t in run_sandbox_is_refused_to_a_ghost run_sandbox_needs_a_command run_sandbox_refuses_an_unknown_profile_before_the_prompt a_declined_run_makes_no_sbx_call an_approved_run_returns_the_report a_redirected_run_returns_the_users_message sandbox_run_lines_end_with_the_command_line a_sandbox_prompt_with_a_command_round_trips the_run_panel_is_asked_every_time the_run_panel_shows_the_command_first run_sandbox_is_approval_gated; do grep -rqE "fn $t\b" src/ || echo "missing: $t"; done` prints nothing.
+2. `grep -c '"run_sandbox"' src/ai/tools/defs.rs` prints `2`: the `ToolDef` and the `APPROVAL_GATED_TOOLS` entry.
+3. `grep -c "63 tools: 34 core + 29 deferred" CLAUDE.md` prints `1`.
+4. `grep -c "run_sandbox" assets/prompts/sre.toml README.md` shows at least one match in each file.
+5. `git diff ad7ceeee -- src/ipc.rs | grep -c "PROTOCOL_VERSION"` prints `0` (preservation).
+6. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
+7. No test reached a real sbx: `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+
+## Out of scope
+
+- `keep` (phase 11), and `/sandbox` and the status bar (phase 05).
+
+## Update Log
