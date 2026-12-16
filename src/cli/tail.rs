@@ -1542,17 +1542,9 @@ mod tests {
         let mut m = TailModel::new("s3", 9, 100, b"$ ls");
         m.attached = true;
         m.detach_key = DetachKey::CtrlBracket;
-        let line = bottom_line(&m, 110, 10);
-        assert!(
-            line.starts_with(
-                "attached s3 · 9×100 · ctrl-p pause · ctrl-c interrupt · ctrl-] detach"
-            ),
-            "{line:?}"
-        );
-        let line = bottom_line(&m, 60, 10);
-        assert!(
-            !line.contains("ctrl-d detach"),
-            "no ctrl-d wording on the normal screen: {line:?}"
+        assert_eq!(
+            bottom_line(&m, 110, 10).trim_end(),
+            "attached s3 · 9×100 · ctrl-p pause · ctrl-c interrupt · ctrl-] detach"
         );
     }
 
@@ -1561,10 +1553,9 @@ mod tests {
         let mut m = TailModel::new("s3", 9, 100, b"\x1b[?1049h$ ls");
         m.attached = true;
         m.detach_key = DetachKey::CtrlBracket;
-        let line = bottom_line(&m, 110, 10);
-        assert!(
-            line.starts_with("attached s3 · 9×100 · ctrl-] detach"),
-            "{line:?}"
+        assert_eq!(
+            bottom_line(&m, 110, 10).trim_end(),
+            "attached s3 · 9×100 · ctrl-] detach"
         );
     }
 
@@ -1574,10 +1565,9 @@ mod tests {
         m.attached = true;
         m.detach_key = DetachKey::CtrlBracket;
         m.paused = true;
-        let line = bottom_line(&m, 110, 10);
-        assert!(
-            line.contains("PAUSED · ctrl-p resume · ctrl-] detach (resumes)"),
-            "{line:?}"
+        assert_eq!(
+            bottom_line(&m, 110, 10).trim_end(),
+            "attached s3 · PAUSED · ctrl-p resume · ctrl-] detach (resumes)"
         );
     }
 
@@ -1586,16 +1576,14 @@ mod tests {
         let mut m = TailModel::new("s3", 9, 100, b"$ ls");
         m.attached = true;
         assert_eq!(m.detach_key, DetachKey::CtrlD);
-        let line = bottom_line(&m, 200, 10);
-        assert!(
-            line.starts_with("attached s3 · 9×100 · ctrl-p pause · ctrl-c interrupt · ctrl-d detach · ctrl-d ctrl-d EOF"),
-            "{line:?}"
+        assert_eq!(
+            bottom_line(&m, 200, 10).trim_end(),
+            "attached s3 · 9×100 · ctrl-p pause · ctrl-c interrupt · ctrl-d detach · ctrl-d ctrl-d EOF"
         );
         m.paused = true;
-        let line = bottom_line(&m, 200, 10);
-        assert!(
-            line.contains("PAUSED · ctrl-p resume · ctrl-d detach (resumes)"),
-            "{line:?}"
+        assert_eq!(
+            bottom_line(&m, 200, 10).trim_end(),
+            "attached s3 · PAUSED · ctrl-p resume · ctrl-d detach (resumes)"
         );
     }
 }

@@ -488,8 +488,13 @@ mod tests {
     fn on_the_normal_screen_ctrl_c_is_still_a_chord() {
         let k = attach_keys(b"\x03", false, PLAIN, DetachKey::CtrlBracket);
         assert_eq!(
-            k.chord,
-            Some(Chord::Interrupt),
+            k,
+            AttachKeys {
+                send: Vec::new(),
+                detach: false,
+                pending: false,
+                chord: Some(Chord::Interrupt),
+            },
             "on the normal screen ctrl-c is still taken for itself"
         );
     }
@@ -497,8 +502,14 @@ mod tests {
     #[test]
     fn the_detach_key_detaches_on_the_alt_screen_too() {
         let k = attach_keys(b"\x1d", false, ALT, DetachKey::CtrlBracket);
-        assert!(
-            k.detach && k.send.is_empty() && !k.pending && k.chord.is_none(),
+        assert_eq!(
+            k,
+            AttachKeys {
+                send: Vec::new(),
+                detach: true,
+                pending: false,
+                chord: None,
+            },
             "the detach key detaches on the alternate screen"
         );
     }
