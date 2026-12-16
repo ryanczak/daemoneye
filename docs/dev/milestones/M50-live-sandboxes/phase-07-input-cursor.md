@@ -1,7 +1,7 @@
 # Phase 07 — input-cursor: a visible cursor in every chat input, aligned with the text
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress (bounced: bug-07-1, bug-07-2, bug-07-3)
+**Status:** done
 **Drafted:** 2026-12-16 (facts checked against `7abec4c9`)
 **Depends on:** none
 **Estimated diff:** about +250 lines: one cursor painter, five call sites, one clamp fix, about eight tests
@@ -12,6 +12,7 @@
 - 2026-12-16 — drafted (todo).
 - 2026-12-16 — first run completed (review).
 - 2026-12-16 — bounced at review: bug-07-1, bug-07-2, bug-07-3 (in-progress).
+- 2026-12-16 — takeover → done: the architect fixed bug-07-1, -2 and -3 directly (73472370).
 
 ## Goal
 
@@ -344,3 +345,24 @@ Bounced for:
 - **bug-07-3 (minor):** dead `let _content_width` (`render_spinner_region`) and `let _input_text` (`draw_prompt`) bindings.
 
 New criteria 6–11 above. Each fails today.
+
+### Review verdict — 2026-12-16 (after takeover)
+
+- **Verdict:** escalated. The executor built the phase in 190 turns. The architect took over the one bounce (three small bugs) directly.
+- **Bounces:** 1:
+  - [bug-07-1](bugs/bug-07-1.md): the type-ahead clamp was one column short.
+  - [bug-07-2](bugs/bug-07-2.md): the clamp tests used a `<=` bound and a partial tuple.
+  - [bug-07-3](bugs/bug-07-3.md): unused bindings were renamed with `_` instead of deleted.
+- **Executor:** GLM-5.3-Flash. Claude Opus 5.5 (direct) fixed the bounce in `73472370`.
+- **Scope deviations:** the executor edited the existing test `cursor_clamp_never_reaches_border`. Its old assertion encoded the full-row bug that goal 3 fixes, so the edit was right; it is now pinned through `expect_underscore_cell(…, 59, 2)`. The pre-existing `_content_width` in `render_live_region` was also deleted.
+- **Calibration:**
+  - The fourth UI phase in a row bounced on assertion shape: the substring rule held this time, but partial tuples and bounds slipped through. Next UI spec: "compare every cell as the whole `(symbol, fg, modifier)`; no `<=` on a position".
+  - The type-ahead clamp was written separately from the main box's. Two copies of one rule drift, so a spec should name one helper for both.
+- **Takeover evidence:**
+  - `cargo fmt --all -- --check` and clippy `-D warnings` are clean.
+  - `cargo test` printed 16 `test result:` lines, all `ok.` (lib: `test result: ok. 4624 passed; 0 failed; 10 ignored`).
+  - `sbx ls --json` printed `[]` before and after the run.
+  - The real-HOME leak check printed nothing.
+  - Criteria 6–10 printed nothing, `0`, `1`, `0` and `0`. Criterion 2 printed `0`.
+  - Mutation 4 (type-ahead bound back to `width - 2`): `a_full_type_ahead_row_puts_the_cursor_after_the_last_character` gave `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4633 filtered out`.
+  - Mutation 2, re-run (main clamp `width - 3`): `cursor_clamp_never_reaches_border` gave `test result: FAILED. 0 passed; 1 failed; …`.
