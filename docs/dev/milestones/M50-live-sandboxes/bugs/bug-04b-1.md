@@ -1,7 +1,7 @@
 # Bug 1 on phase-04b: the run prompt sends the command unmasked
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (e3fa857e, architect takeover)
 **Filed:** 2026-12-16
 
 ## What's wrong

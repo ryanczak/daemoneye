@@ -1,7 +1,7 @@
 # Phase 04b — run-sandbox: the `run_sandbox` tool
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress (bounced on [bug-04b-1](bugs/bug-04b-1.md), [bug-04b-2](bugs/bug-04b-2.md))
+**Status:** done
 **Drafted:** 2026-12-16
 **Depends on:** phase 04a (`run_in_sandbox`, `SandboxRunReport`), phase 03a/03b (the sandbox prompt, `sandbox_shell_refusal`)
 **Estimated diff:** about +450 lines: one new tool end to end, a `command` field on the sandbox prompt, the client's ask-every-time branch, the docs, eleven tests
@@ -11,6 +11,7 @@
 
 - 2026-12-16 — drafted (todo).
 - 2026-12-16 — review → in-progress: bounced on [bug-04b-1](bugs/bug-04b-1.md) (major: the run prompt sends the command unmasked) and [bug-04b-2](bugs/bug-04b-2.md) (nit: `run_sandbox` is out of alphabetical order in `APPROVAL_GATED_TOOLS`).
+- 2026-12-16 — takeover → done: the architect fixed bug-04b-1 and bug-04b-2 directly (e3fa857e) under the PE's standing small-bounce rule.
 
 ## Goal
 
@@ -351,3 +352,19 @@ kill: (-3918905): No such process
   - [bug-04b-1](bugs/bug-04b-1.md) (major): `shell_sandbox.rs:44` puts the command into the `SandboxShellPrompt` frame unmasked, against Edit order step 3's "masked before the send".
   - [bug-04b-2](bugs/bug-04b-2.md) (nit): `defs.rs:40-41` puts `run_sandbox` after `run_terminal_command`, against fact 1's "alphabetical".
 - Criteria 8–9 are new, and each fails on `42d4c323`.
+
+### Review verdict — 2026-12-16 (after takeover)
+
+- **Verdict:** escalated. The executor built the phase; the architect took over the one bounce.
+- **Bounces:** 1:
+  - [bug-04b-1](bugs/bug-04b-1.md) (major): the run prompt's command went out unmasked.
+  - [bug-04b-2](bugs/bug-04b-2.md) (nit): `APPROVAL_GATED_TOOLS` order.
+- **Executor:** GLM-5.3-Flash built the phase in 392 turns. Claude Opus 5.5 (direct) did the bounce fix, `e3fa857e`.
+- **Scope deviations:** `tests/doc_truth.rs` changed its sre.toml heading count, which the new section needs.
+- **Calibration:** the executor read "masked before the send" and wrote "masks nothing extra". A masking requirement needs its own named test in the spec, not only a sentence. This happened in 04a's render too, which did have a test.
+- **Takeover evidence:**
+  - fmt and clippy `-D warnings` are clean.
+  - `cargo test` printed 16 `test result:` lines, all `ok.` (lib: `test result: ok. 4567 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 166.98s`).
+  - `sbx ls --json` printed `[]` before and after the run.
+  - Criterion 9 printed `"run_sandbox"`.
+  - Mutation: reverting to `command.map(str::to_string)` made `a_run_prompt_masks_its_command` fail with `test result: FAILED. 0 passed; 1 failed`. The change was then restored.

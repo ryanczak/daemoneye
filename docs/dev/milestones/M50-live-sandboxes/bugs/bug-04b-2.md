@@ -1,7 +1,7 @@
 # Bug 2 on phase-04b: `run_sandbox` is out of alphabetical order in `APPROVAL_GATED_TOOLS`
 
 **Severity:** nit
-**Status:** open
+**Status:** fixed (e3fa857e, architect takeover)
 **Filed:** 2026-12-16
 
 ## What's wrong
