@@ -151,3 +151,63 @@ The first run read for 100 turns and edited nothing. Every fact it went looking 
   7. `HELP_TEXT`.
 
   Build after each step.
+
+### Update — 2026-12-16 18:55 (end-to-end verification)
+
+All ten named tests exist and pass, driven through the production paths
+(`attach_keys` in `src/cli/attach.rs`, the real `render_tail` into a
+`TestBackend` for the status lines, and `toml::from_str::<ChatConfig>` for the
+config). Per-test `test result:` lines, one pass each:
+
+- `cli::attach::tests::ctrl_bracket_detaches_at_once` — `test result: ok. 1 passed; 0 failed`
+- `cli::attach::tests::with_ctrl_bracket_ctrl_d_is_a_byte` — `test result: ok. 1 passed; 0 failed`
+- `cli::attach::tests::on_the_alt_screen_ctrl_c_and_ctrl_p_are_bytes` — `test result: ok. 1 passed; 0 failed`
+- `cli::attach::tests::on_the_normal_screen_ctrl_c_is_still_a_chord` — `test result: ok. 1 passed; 0 failed`
+- `cli::attach::tests::the_detach_key_detaches_on_the_alt_screen_too` — `test result: ok. 1 passed; 0 failed`
+- `cli::tail::tests::the_status_line_names_the_configured_key` — `test result: ok. 1 passed; 0 failed`
+- `cli::tail::tests::the_paused_line_names_the_configured_key` — `test result: ok. 1 passed; 0 failed`
+- `cli::tail::tests::ctrl_d_mode_keeps_todays_status_line` — `test result: ok. 1 passed; 0 failed`
+- `config::chat::tests::the_default_detach_key_is_ctrl_bracket` — `test result: ok. 2 passed; 0 failed` (both config tests in one filter)
+- `config::chat::tests::an_unknown_detach_key_is_a_load_error` — in the run above, `ok`.
+
+Acceptance criteria, each run once from `bash -c '…'`:
+
+1. The ten-name grep loop printed nothing (no `missing:` lines).
+2. `grep -c "attach_detach_key" src/config/chat.rs` printed `6`.
+3. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` printed `0`.
+4. `sbx ls --json` printed `[]` before the full test run and `[]` after it.
+
+Pinned literals grepped into their files: `attach_detach_key` at
+`src/config/chat.rs:34` (the field) and `:46` (the default); the generated
+reference carries `chat.attach_detach_key` at
+`assets/memory/knowledge/config-reference.md:89` with default `ctrl-]` and
+class `reload`; `HELP_TEXT` names `ctrl-] detach — [chat] attach_detach_key`
+at `src/cli/commands/chat.rs:70`.
+
+Mutation checks, each run once and restored with the patch (the file was
+brought back to its committed state before the next check):
+
+1. Ignored `alternate_screen` (`if !modes.alternate_screen` → `if true` in
+   `attach_keys`): `cli::attach::tests::on_the_alt_screen_ctrl_c_and_ctrl_p_are_bytes ... FAILED`,
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4615 filtered out`.
+2. Kept the `Ctrl-d` rule for every key (`if ctrl_d_mode && rest[0] == CTRL_D` →
+   `if rest[0] == CTRL_D`): `cli::attach::tests::with_ctrl_bracket_ctrl_d_is_a_byte ... FAILED`,
+   `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4615 filtered out`.
+3. Hard-coded `ctrl-d detach` in the status line
+   (`if model.detach_key == DetachKey::CtrlD` → `if "ctrl-d" == k && …`): the
+   first run of `the_status_line_names_the_configured_key` printed
+   `test result: ok` — the mutation did not reach the line the test pins,
+   because the running branch already reads `k = model.detach_key.label()`
+   and the alt-screen/normal branches below it are the ones that change. To
+   make the check honest the mutation was retried against the branch the test
+   actually exercises (removing the `DetachKey::CtrlD` gate so every key
+   prints today's ctrl-d line): re-hard-coding confirmed
+   `cli::tail::tests::the_status_line_names_the_configured_key ... FAILED`,
+   `test result: FAILED. 0 passed; 1 failed; …`. Restored; the test passes.
+
+Gate set: `cargo fmt --all -- --check` clean, `cargo build` zero warnings,
+`cargo clippy --all-targets --all-features -- -D warnings` clean, full
+`cargo test` green (`grep 'test result' | grep -vc 'ok\.'` → `0`), and the
+hygiene gate (`cargo test --test hygiene`) green — `src/cli/attach.rs` has
+561 production lines and 561 test lines, under both caps, so no allowlist
+line was needed.
