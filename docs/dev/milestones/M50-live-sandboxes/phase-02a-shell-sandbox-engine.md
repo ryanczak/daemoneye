@@ -1,7 +1,7 @@
 # Phase 02a — shell-sandbox-engine: open a PTY shell in a fresh sandbox built from a named profile
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** in-progress (bounced on [bug-02a-1](bugs/bug-02a-1.md) and [bug-02a-2](bugs/bug-02a-2.md))
 **Drafted:** 2026-12-16
 **Depends on:** phase 01 (the gate wait now runs under keepalives)
 **Estimated diff:** about +350 lines: one naming module moved out of `sbx.rs`, one `SandboxKind` variant, an agent list, a workload override on the create path, one new executor module, eight tests
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-16 — drafted (todo).
+- 2026-12-16 — review → in-progress: bounced on [bug-02a-1](bugs/bug-02a-1.md) (major: the minted name is `de-shell-shell-<hex>`, not `de-shell-<12 hex>`) and [bug-02a-2](bugs/bug-02a-2.md) (minor: a chat's cloud-profile refusal now says "sandbox shells run locally").
 
 ## Goal
 
@@ -73,6 +74,7 @@ Read the facts below first. Widen your reading only if a fact proves wrong, and 
 - `src/daemon/executor/shell_sandbox.rs` (new), `src/daemon/executor/mod.rs` (the `mod` line)
 - any caller that only needs a new `None` argument because a signature grew
 - this phase doc, and the M50 README row
+- bounce 1 only: `src/daemon/executor/ghost_sandbox_cloud_tests.rs` (bug-02a-2's test assertion)
 
 ## Edit order
 
@@ -155,6 +157,16 @@ Read the facts below first. Widen your reading only if a fact proves wrong, and 
 5. `git diff --stat c9df10ff -- tests/hygiene_allowlist.txt` prints nothing (preservation).
 6. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
 7. No test reached a real sbx: `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+8. **Bounce 1 ([bug-02a-1](bugs/bug-02a-1.md)): the minted name is `de-shell-<12 hex>`.**
+   - `grep -rqE "fn a_minted_sandbox_name_is_de_shell_and_twelve_hex\b" src/ || echo missing` prints nothing. Today it prints `missing`.
+   - The test opens a shell through `open_sandbox_shell_with` (fake runner, in-process spawn). It asserts that the result's `sandbox` is `de-shell-` followed by exactly 12 characters, each in `0-9a-f`, and that the recorded `create` argv names that same sandbox.
+   - `cargo test --lib a_minted_sandbox_name_is_de_shell_and_twelve_hex 2>&1 | grep 'test result: ok. 1 passed'` prints one line.
+   - Mutation, run once after you commit the fix: put any text before the hex in the id passed to `sandbox_name` (for example the `shell-` prefix it has today). The new test FAILS. Paste its `test result:` line, and restore with `git checkout -- src/daemon/executor/shell_sandbox.rs`.
+9. **Bounce 1 ([bug-02a-2](bugs/bug-02a-2.md)): a chat keeps its own cloud refusal.**
+   - `grep -c "chat sandboxes run locally" src/daemon/executor/ghost_sandbox.rs` prints `1` or more. Today it prints `0`.
+   - `grep -c "chat sandboxes run locally" src/daemon/executor/ghost_sandbox_cloud_tests.rs` prints `1` or more (`chat_sandbox_on_a_cloud_profile_is_refused` asserts it). Today it prints `0`.
+   - `grep -c "sandbox shells run locally" src/daemon/executor/ghost_sandbox_cloud_tests.rs` still prints `2`.
+10. **Bounce 1: keep the test-file layout.** The move of `sbx_lifecycle.rs`'s inline tests into `sbx_lifecycle_tests.rs` and `sbx_lifecycle_kit_tests.rs` stays as it is. Do not move them back. Re-run criteria 1–7 once and paste their output.
 
 ## Out of scope
 
@@ -346,3 +358,13 @@ kill: (-3042963): No such process
 **Commit:** 4a061618731ea7b041a38adfe5307b473b049f41
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-16 (bounce 1)
+
+- **Gates (reviewer re-run, once each):** `cargo fmt --all` clean (no diff), `cargo build` 0 warnings, `cargo clippy --all-targets --all-features -- -D warnings` clean, `cargo test` 16 `test result: ok.` lines, 0 failed (4514 lib).
+- **Criteria 1–7:** all met. `sbx ls --json` printed `[]` before and after the reviewer's test run, and no file under the real `~/.daemoneye` changed.
+- **Bounced on:** [bug-02a-1](bugs/bug-02a-1.md) (major) and [bug-02a-2](bugs/bug-02a-2.md) (minor). Criteria 8–9 are new and fail on `4a061618`.
+- **Scope deviations, accepted:**
+  - `sbx_lifecycle.rs`'s inline `tests` and `kit_tests` modules moved to `sbx_lifecycle_tests.rs` and `sbx_lifecycle_kit_tests.rs`. This is a pure move: the test function names before and after are the same set, plus the one new test, and the only line changes are the module wrappers, imports and the new `None` arguments. No cap required it, though. Production lines are counted the same either way, and the inline test lines (about 1814) were under the 2000 cap. The over-cap production count (806) was fixed by trimming doc comments. The layout stays.
+  - `src/daemon/executor/mod.rs` dropped a four-line section-banner comment to stay at its allowlisted 812, and `mod shell_label` became `pub mod shell_label`. The visibility change is not needed, but it is harmless.
+- **Pre-existing, not this phase:** the `kill: (N): No such process` lines in the lib test run also appear in earlier executor logs, including M50 phase 01's. The new tests spawn no real processes: `spawn_in_process_host` serves the socket in-process.
