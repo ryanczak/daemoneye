@@ -1,7 +1,7 @@
 # Bug 1 on phase-04a: a run whose exec returns no exit code is reported as timed out
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (cae6299c, architect takeover)
 **Filed:** 2026-12-16
 
 ## What's wrong

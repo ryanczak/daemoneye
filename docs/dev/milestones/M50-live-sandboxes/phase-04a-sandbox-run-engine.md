@@ -1,7 +1,7 @@
 # Phase 04a — sandbox-run-engine: run one command in a fresh sandbox built from a named profile
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress (bounced on [bug-04a-1](bugs/bug-04a-1.md), [bug-04a-2](bugs/bug-04a-2.md), [bug-04a-3](bugs/bug-04a-3.md))
+**Status:** done
 **Drafted:** 2026-12-16
 **Depends on:** phase 03b (`sandbox_shell_refusal`), phase 02a (the create path)
 **Estimated diff:** about +400 lines: one sandbox kind, one exec bound, the engine function and its report with a renderer, nine tests
@@ -11,6 +11,7 @@
 
 - 2026-12-16 — drafted (todo).
 - 2026-12-16 — review → in-progress: bounced on [bug-04a-1](bugs/bug-04a-1.md) (major: an exec with no exit code is reported as timed out), [bug-04a-2](bugs/bug-04a-2.md) (minor: a failed create renders `blocked hosts: none`) and [bug-04a-3](bugs/bug-04a-3.md) (minor: the engine's tests sit under `sbx_lifecycle`; the cloud and timeout tests assert only part of their values).
+- 2026-12-16 — takeover → done: the architect fixed bug-04a-1, bug-04a-2 and bug-04a-3 directly (cae6299c), following the PE's standing rule to take small bounces over.
 
 ## Goal
 
@@ -387,3 +388,22 @@ kill: (-3736498): No such process
   - [bug-04a-2](bugs/bug-04a-2.md) (minor): `render` (`sandbox_run.rs:64`) prints `blocked hosts: none` after a failed create.
   - [bug-04a-3](bugs/bug-04a-3.md) (minor): the engine's tests are declared under `sbx_lifecycle.rs`; the cloud test is a substring check; the timeout test records each call twice and checks only the rm.
 - Criteria 7–9 are new, and each fails on `fb09f297`.
+
+### Review verdict — 2026-12-16
+
+- **Verdict:** escalated. The executor built the phase; the architect took over its one bounce.
+- **Bounces:** 1.
+  - [bug-04a-1](bugs/bug-04a-1.md) (major): a run with no exit code was reported as timed out.
+  - [bug-04a-2](bugs/bug-04a-2.md) (minor): a failed create printed `blocked hosts: none`.
+  - [bug-04a-3](bugs/bug-04a-3.md) (minor): the tests were declared under `sbx_lifecycle`, the cloud assertion was a substring check, and the timeout test recorded every call twice.
+- **Executor:** GLM-5.3-Flash built the phase in 261 turns. Claude Opus 5.5 (direct) fixed the bounce in `cae6299c`.
+- **Scope deviations:** `src/shell/mod.rs` re-exports `RUN_SANDBOX_MAX_SECS`, which is needed. `sbx_trial::tail` is now `pub(crate)`, which the spec allowed.
+- **Calibration:** a report field derived from another field's absence (`timed_out = code.is_none()`) conflates causes. A spec that names a single cause should also name a test for the other cause.
+- **Takeover evidence:**
+  - fmt and clippy `-D warnings` are clean.
+  - `cargo test` printed 16 `test result:` lines, all `ok.` (lib: `4555 passed; 0 failed; 10 ignored`).
+  - `sbx ls --json` printed `[]` before and after the run.
+  - Criteria 7–9 printed `0`, `0`, `0` and `1`.
+  - Mutations, each followed by a restore:
+    - Putting back `timed_out = executed.code.is_none()` made `a_run_with_no_exit_code_is_not_a_timeout` fail with `test result: FAILED. 0 passed; 1 failed`.
+    - Gating the blocked-hosts line on `sandbox.is_some()` made `a_failed_create_renders_no_blocked_hosts_line` fail with `test result: FAILED. 0 passed; 1 failed`.

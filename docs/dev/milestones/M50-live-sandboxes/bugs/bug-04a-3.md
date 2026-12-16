@@ -1,7 +1,7 @@
 # Bug 3 on phase-04a: the engine's tests sit under `sbx_lifecycle` and two assertions are partial
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (cae6299c, architect takeover)
 **Filed:** 2026-12-16
 
 ## What's wrong

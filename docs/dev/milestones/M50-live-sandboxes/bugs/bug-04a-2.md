@@ -1,7 +1,7 @@
 # Bug 2 on phase-04a: a failed create renders `blocked hosts: none`
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (cae6299c, architect takeover)
 **Filed:** 2026-12-16
 
 ## What's wrong
