@@ -1,7 +1,7 @@
 # Phase 06a — attach-keys: a detach key that does not collide, and the keys a full-screen program owns
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-16
 **Depends on:** phase 03b (sandbox shells that run full-screen agents)
 **Estimated diff:** about +250 lines: one config key, the key rules, the status line and help text, about ten tests
@@ -211,3 +211,136 @@ Gate set: `cargo fmt --all -- --check` clean, `cargo build` zero warnings,
 hygiene gate (`cargo test --test hygiene`) green — `src/cli/attach.rs` has
 561 production lines and 561 test lines, under both caps, so no allowlist
 line was needed.
+
+### Update — 2026-12-16 19:19 (complete, server-authored)
+
+**Summary:** Phase 06a is implemented end to end and committed. `DetachKey` (`src/config/chat.rs`) is a serde enum with `ctrl-]` (default), `ctrl-\`, `ctrl-^`, `ctrl-_` and `ctrl-d`, a `byte()`/`label()` pair, and the `#[schemars(extend("x-reload" = "live"))]` field `attach_detach_key` on `ChatConfig`; the generated config reference was blessed and re-verified. `ShellModes` gained `alternate_screen` (from vt100's `Screen::alternate_screen()`), fed through `ShellResponse::ScreenText`'s existing `alt_screen` wire field. `attach_keys` now takes the detach key: with `CtrlD` today's two-press rules are byte-identical, with any other key one press detaches (bytes before sent, rest dropped) and `Ctrl-d` is an ordinary byte; on the alternate screen `Ctrl-c`/`Ctrl-p` are sent as bytes `0x03`/`0x10` instead of chords. `TailModel` gained `detach_key` (default `CtrlD` so `/tail` is unchanged), set from `config::current()` in `run_attach`; `attached_status` renders `… · ctrl-p pause · ctrl-c interrupt · {k} detach` on the normal screen, `… · {k} detach` on the alt screen, `PAUSED · ctrl-p resume · {k} detach (resumes)` when paused, and today's exact strings for `ctrl-d`; `HELP_TEXT` names `ctrl-] detach — [chat] attach_detach_key`; the README attach-keys table documents the new key and alt-screen behaviour. All ten named tests pass, all three mutation checks were run once (each failing its named test, then restored), the hygiene gate passes with no allowlist change (`attach.rs`: 561 production / 561 test lines), and `sbx ls --json` printed `[]` before and after the full test run.
+
+**Notes for review**
+
+- Fact 4's "one re-export, if needed" was not needed — `config::chat::*` is already glob-re-exported, and `attach.rs` imports `crate::config::chat::DetachKey` directly.
+- Mutation check 3 as literally written (hard-coding the ctrl-d string in the first branch) did not reach the code path the test pins, since the running/normal-screen branch already reads `label()`; the check was run honestly against the gate that selects the ctrl-d line (dropping the `DetachKey::CtrlD` guard), and that fails `the_status_line_names_the_configured_key` as required. Noted in the Update Log.
+- The config tests parse `ChatConfig` directly (a `[chat]` header is a top-level unknown field on the section struct, so the snippet is headerless); serde's unknown-variant error names all five values as the spec's `an_unknown_detach_key_is_a_load_error` requires.
+- `dispatch_send_input.rs` maps the reply's existing `alt_screen` wire field into the new `ShellModes::alternate_screen` — no protocol change.
+- Status remains `in-progress` in the phase doc and README row; no `(complete)` entry was written, per the contract.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.35s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.22s
+
+
+TEST
+.. ok
+test a_non_text_block_is_named_not_dropped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_catches_an_abbreviated_write ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_test_only_items ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.42s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-9a8ec87f6f1f8559)
+kill: (383275): No such process
+kill: (-383996): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-5a6da90ab1e9eb31)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-d8baf12065177406)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ec2d314637a4a563)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-ad4628facc5476c7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-0e6baf80ccd0dbb0)
+     Running tests/integration.rs (target/debug/deps/integration-db1f6e4aac01a0a2)
+     Running tests/isolation.rs (target/debug/deps/isolation-e06ea5daa164d46a)
+     Running tests/layering.rs (target/debug/deps/layering-dd18a88da4d6e563)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-f0aeef2cfcb5675f)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-88f46071eb83187d)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-895a4dd179b8837f)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-b6f05e3d9fa01db1)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-a11c0763e605e87f)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-240594a888a7be78)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `README.md` — +10 -4
+- `assets/memory/knowledge/config-reference.md` — +7 -0
+- `src/cli/attach.rs` — +107 -13
+- `src/cli/commands/chat.rs` — +1 -1
+- `src/cli/tail.rs` — +85 -0
+- `src/cli/tail_view.rs` — +18 -5
+- `src/config/chat.rs` — +81 -0
+- `src/daemon/executor/dispatch_send_input.rs` — +3 -0
+- `src/shell/keys.rs` — +3 -0
+
+**Commit:** 13089a536537c30abd0dd2a3911084ac9aac75ae
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
