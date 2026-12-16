@@ -218,6 +218,7 @@ pub async fn ensure_sandbox(
     kind: SandboxKind,
     id: &str,
     profile: Option<&str>,
+    workload: Option<&str>,
 ) -> Result<String, String> {
     // A trial sandbox is made only by the trial engine (`sbx_trial`), which
     // tears it down itself; a `de-fit-*` name here would sit in `created`
@@ -233,10 +234,10 @@ pub async fn ensure_sandbox(
         Ok(None) => kind,
         Ok(Some(_)) => match kind {
             SandboxKind::Ghost | SandboxKind::CloudGhost => SandboxKind::CloudGhost,
-            SandboxKind::Chat => {
+            SandboxKind::Chat | SandboxKind::Shell => {
                 return Err(format!(
                     "sandbox unavailable: profile {:?} is a cloud profile \
-                     (it has a `cloud = {{ … }}` table), and chat sandboxes run locally",
+                     (it has a `cloud = {{ … }}` table), and sandbox shells run locally",
                     profile.unwrap_or_default()
                 ));
             }
@@ -299,6 +300,7 @@ pub async fn ensure_sandbox(
         kind,
         id,
         &crate::config::kits_dir(),
+        workload,
     )
     .await
     {
@@ -362,6 +364,7 @@ pub async fn ensure_ghost_sandbox(
         SandboxKind::Ghost,
         session,
         profile.as_deref(),
+        None,
     )
     .await
 }
@@ -1116,6 +1119,7 @@ mod tests {
             SandboxKind::Ghost,
             session,
             Some("missing"),
+            None,
         )
         .await
         .expect("a dangling script_profile falls back to the default profile");
@@ -1540,6 +1544,7 @@ mod tests {
                 SandboxKind::Ghost,
                 session,
                 None,
+                None,
             )
             .await
         });
@@ -1610,7 +1615,15 @@ mod tests {
 
         let got = tokio::time::timeout(
             std::time::Duration::from_secs(1),
-            ensure_sandbox(&state, &runner, &cfg, SandboxKind::Ghost, session, None),
+            ensure_sandbox(
+                &state,
+                &runner,
+                &cfg,
+                SandboxKind::Ghost,
+                session,
+                None,
+                None,
+            ),
         )
         .await
         .expect("the fast path answers at once")
@@ -1660,6 +1673,7 @@ mod tests {
             SandboxKind::Ghost,
             session,
             None,
+            None,
         )
         .await;
 
@@ -1705,6 +1719,7 @@ mod tests {
             SandboxKind::Fit,
             "t-fit-kind",
             None,
+            None,
         )
         .await
         .expect_err("a trial sandbox is never made here");
@@ -1732,6 +1747,7 @@ mod tests {
             &cfg,
             SandboxKind::Chat,
             "t-chat-kind",
+            None,
             None,
         )
         .await
@@ -1875,6 +1891,7 @@ mod secret_tests {
             SandboxKind::Ghost,
             session,
             Some("researcher"),
+            None,
         )
         .await;
         unsafe { std::env::remove_var("DE_03A_TEST_GH_TOKEN") };
@@ -1944,6 +1961,7 @@ mod secret_tests {
             SandboxKind::Ghost,
             session,
             Some("researcher"),
+            None,
         )
         .await
         .expect_err("a failed create must refuse");
@@ -1994,6 +2012,7 @@ mod secret_tests {
             SandboxKind::Ghost,
             session,
             Some("researcher"),
+            None,
         )
         .await
         .expect_err("a `/` mount must refuse");
@@ -2028,6 +2047,7 @@ mod secret_tests {
             &cfg,
             SandboxKind::Ghost,
             session,
+            None,
             None,
         )
         .await

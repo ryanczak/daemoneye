@@ -54,6 +54,7 @@ pub async fn ensure_chat_sandbox(
         super::sbx::SandboxKind::Chat,
         session,
         None,
+        None,
     )
     .await?;
     sandboxes

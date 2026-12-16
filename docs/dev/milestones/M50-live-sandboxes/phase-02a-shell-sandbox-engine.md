@@ -1,7 +1,7 @@
 # Phase 02a — shell-sandbox-engine: open a PTY shell in a fresh sandbox built from a named profile
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-16
 **Depends on:** phase 01 (the gate wait now runs under keepalives)
 **Estimated diff:** about +350 lines: one naming module moved out of `sbx.rs`, one `SandboxKind` variant, an agent list, a workload override on the create path, one new executor module, eight tests
@@ -162,3 +162,42 @@ Read the facts below first. Widen your reading only if a fact proves wrong, and 
 - Any AI tool, IPC, prompt, or docs change. These are phase 03.
 
 ## Update Log
+
+### Update — 2026-12-16 03:39 (started)
+
+Work has begun: edit 1 (the naming-block move into `src/shell/sbx_names.rs`) is first.
+
+### Update — 2026-12-16 04:20 (end-to-end verification)
+
+All eight named tests landed and pass; acceptance criteria verified against the
+real tree, from `bash -c`, once each:
+
+- **AC1 (named tests exist):** the `for t in …; do grep -rqE "fn $t\b" src/ || echo
+  "missing: $t"; done` loop printed nothing — all eight present.
+- **AC2 (`de-shell-` in the new module):** `test -f src/shell/sbx_names.rs &&
+  grep -c "de-shell-" src/shell/sbx_names.rs` printed `8`.
+- **AC3 (naming block moved):** `grep -c "fn sandbox_name\|fn is_daemon_sandbox"
+  src/shell/sbx.rs` printed `0`.
+- **AC4 (hygiene preservation):** `cargo test --test hygiene` → `test result: ok.
+  16 passed; 0 failed`.
+- **AC5 (allowlist untouched):** `git diff --stat c9df10ff --
+  tests/hygiene_allowlist.txt` printed nothing.
+- **AC6 (full suite):** `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'`
+  printed `0` — every `test result:` line is `ok`, zero failures anywhere.
+- **AC7 (no real sbx reached):** `sbx ls --json` printed `[]` before and after
+  the full test run.
+
+Mutation checks, each run once against a mutated tree and then restored with
+the backup copy (`git`-clean afterwards; `cargo fmt --all -- --check` green):
+
+1. `open_sandbox_shell_with` skips `forget_and_teardown` on a spawn failure →
+   `test result: FAILED. 0 passed; 1 failed` for
+   `a_failed_spawn_tears_the_sandbox_down`.
+2. `is_daemon_sandbox` drops the shell prefix → `test result: FAILED. 0 passed;
+   1 failed` for `shell_sandbox_names_are_daemon_names`.
+3. `create_sandbox` ignores `workload` → `test result: FAILED. 0 passed;
+   1 failed` for `a_workload_override_replaces_only_the_positional`.
+
+Gates: `cargo fmt --all -- --check` clean; `cargo build` zero warnings;
+`cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test`
+green (4514 lib + all integration suites, 0 failed).

@@ -1,0 +1,139 @@
+//! Daemon-sandbox naming: the `de-*` prefixes, the sanitizing mint, the
+//! predicates that tell a daemon-minted name from an operator's sandbox, and
+//! the sbx built-in agents a sandbox shell can run as its workload.
+
+/// Which daemon-owned sandbox a name refers to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxKind {
+    Ghost,
+    Chat,
+    CloudGhost,
+    Fit,
+    Shell,
+}
+
+const GHOST_PREFIX: &str = "de-ghost-";
+const CHAT_PREFIX: &str = "de-chat-";
+const CLOUD_GHOST_PREFIX: &str = "de-cloud-";
+const FIT_PREFIX: &str = "de-fit-";
+const SHELL_PREFIX: &str = "de-shell-";
+/// sbx rejects names longer than 63 characters.
+const MAX_NAME_LEN: usize = 63;
+
+/// The daemon-internal name for a sandbox of `kind` for a run/chat with `id`.
+/// ASCII letters are lower-cased, digits and `-` are kept, every other
+/// character becomes `-`, an empty id becomes `x`, and the result is capped
+/// at 63 bytes (pure ASCII after sanitizing, so byte truncation is safe).
+pub fn sandbox_name(kind: SandboxKind, id: &str) -> String {
+    let prefix = match kind {
+        SandboxKind::Ghost => GHOST_PREFIX,
+        SandboxKind::Chat => CHAT_PREFIX,
+        SandboxKind::CloudGhost => CLOUD_GHOST_PREFIX,
+        SandboxKind::Fit => FIT_PREFIX,
+        SandboxKind::Shell => SHELL_PREFIX,
+    };
+    let mut sanitized = String::with_capacity(id.len());
+    for c in id.chars() {
+        match c {
+            'a'..='z' | '0'..='9' | '-' => sanitized.push(c),
+            'A'..='Z' => sanitized.push(c.to_ascii_lowercase()),
+            _ => sanitized.push('-'),
+        }
+    }
+    if sanitized.is_empty() {
+        sanitized.push('x');
+    }
+    let mut name = String::from(prefix);
+    name.push_str(&sanitized);
+    name.truncate(MAX_NAME_LEN);
+    name
+}
+
+/// True only for names the daemon itself minted via `sandbox_name`. A sweep
+/// deletes whatever this matches, so it must never match an operator's
+/// sandbox: no prefix, no substring, no case-insensitive or truncated hit.
+pub fn is_daemon_sandbox(name: &str) -> bool {
+    name.starts_with(GHOST_PREFIX)
+        || name.starts_with(CHAT_PREFIX)
+        || name.starts_with(CLOUD_GHOST_PREFIX)
+        || name.starts_with(FIT_PREFIX)
+        || name.starts_with(SHELL_PREFIX)
+}
+
+/// True only for `de-fit-*` names — a daemon-minted trial sandbox. False
+/// for `de-fitx` (no dash), `de-ghost-r1` and any embedded `de-fit-`.
+pub fn is_fit_sandbox(name: &str) -> bool {
+    name.starts_with(FIT_PREFIX)
+}
+
+/// True only for `de-cloud-*` names — a daemon-minted cloud sandbox. False
+/// for `de-cloudx` (no dash), `cloud-x` and any embedded `de-cloud-`.
+pub fn is_cloud_sandbox(name: &str) -> bool {
+    name.starts_with(CLOUD_GHOST_PREFIX)
+}
+
+/// True only for `de-shell-*` names — a daemon-minted sandbox shell. False
+/// for `de-shellx` (no dash), `de-chat-x` and any embedded `de-shell-`.
+pub fn is_shell_sandbox(name: &str) -> bool {
+    name.starts_with(SHELL_PREFIX)
+}
+
+/// The agents sbx itself knows how to launch, as sbx v0.56.0's
+/// `sbx create --help` lists them. Any of these can be a sandbox shell's
+/// workload; anything else is refused before a sandbox is created.
+pub const BUILTIN_AGENTS: &[&str] = &[
+    "claude",
+    "codex",
+    "copilot",
+    "cursor",
+    "devin",
+    "docker-agent",
+    "droid",
+    "kiro",
+    "opencode",
+    "shell",
+];
+
+/// True only for an exact sbx built-in agent name. No trimming, no
+/// case-folding: `Claude` and `claude ` are not agents.
+pub fn is_builtin_agent(name: &str) -> bool {
+    BUILTIN_AGENTS.contains(&name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_sandbox_names_are_daemon_names() {
+        let name = sandbox_name(SandboxKind::Shell, "abc");
+        assert_eq!(name, "de-shell-abc", "Shell maps to the de-shell- prefix");
+        assert!(is_daemon_sandbox(&name), "de-shell-* is a daemon name");
+        assert!(is_shell_sandbox(&name), "de-shell-* is a shell sandbox");
+        assert!(
+            !is_shell_sandbox("de-shellx"),
+            "de-shellx has no dash after shell"
+        );
+        assert!(
+            !is_shell_sandbox("de-chat-x"),
+            "de-chat-x is a chat sandbox"
+        );
+        assert!(
+            !is_shell_sandbox("x-de-shell-y"),
+            "de-shell- only matches as a prefix"
+        );
+    }
+
+    #[test]
+    fn builtin_agents_match_exactly() {
+        assert!(is_builtin_agent("claude"), "claude is built in");
+        assert!(is_builtin_agent("docker-agent"), "docker-agent is built in");
+        assert!(
+            !is_builtin_agent("Claude"),
+            "agent names are case-sensitive"
+        );
+        assert!(!is_builtin_agent("claude "), "agent names are not trimmed");
+        assert!(!is_builtin_agent("docker"), "docker is not docker-agent");
+        assert!(!is_builtin_agent(""), "the empty name is not an agent");
+    }
+}

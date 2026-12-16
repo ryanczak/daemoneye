@@ -524,6 +524,7 @@ async fn scheduled_script_fails_closed_when_the_sandbox_is_unavailable() {
         crate::daemon::executor::sbx::SandboxKind::Ghost,
         "job-sbx-1",
         None,
+        None,
     )
     .await;
     let reason = got.expect_err("a failed preflight must fail closed");

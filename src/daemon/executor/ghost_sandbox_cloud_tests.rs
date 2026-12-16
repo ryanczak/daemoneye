@@ -57,6 +57,7 @@ async fn cloud_profile_ghost_gets_a_cloud_sandbox() {
         SandboxKind::Ghost,
         session,
         Some("cloudy"),
+        None,
     )
     .await
     .expect("a valid cloud profile creates");
@@ -110,6 +111,7 @@ async fn cloud_profile_with_a_bad_ttl_is_refused_before_any_sbx_call() {
         SandboxKind::Ghost,
         "t-cloud-bad-ttl",
         Some("forever"),
+        None,
     )
     .await
     .expect_err("ttl none has no deadline, so the cloud create is refused");
@@ -133,6 +135,7 @@ async fn chat_sandbox_on_a_cloud_profile_is_refused() {
         SandboxKind::Chat,
         "t-cloud-chat",
         Some("cloudy"),
+        None,
     )
     .await
     .expect_err("chat sandboxes are local");
@@ -169,6 +172,7 @@ async fn local_profile_ensure_is_unchanged() {
         SandboxKind::Ghost,
         session,
         Some("near"),
+        None,
     )
     .await
     .expect("a local proxy profile creates");
@@ -220,6 +224,7 @@ async fn cloud_secrets_are_set_before_the_cloud_create() {
         SandboxKind::Ghost,
         session,
         Some("cloudy"),
+        None,
     )
     .await;
     unsafe { std::env::remove_var("DE_04B_TEST_GH_TOKEN") };
@@ -351,6 +356,7 @@ async fn cloud_ensure_records_the_name_even_when_create_fails() {
         SandboxKind::Ghost,
         session,
         Some("cloudy"),
+        None,
     )
     .await
     .expect_err("the canned create fails");
@@ -387,6 +393,7 @@ async fn local_ensure_records_nothing() {
         &enabled_sbx(),
         SandboxKind::Ghost,
         session,
+        None,
         None,
     )
     .await
@@ -433,4 +440,30 @@ async fn cloud_teardown_forgets_only_when_removed() {
     let got = forget_and_teardown(test_sandboxes(), &runner, &name).await;
     assert_eq!(got, Teardown::Removed);
     assert!(ledger::names().is_empty(), "{:?}", ledger::names());
+}
+
+#[tokio::test]
+async fn a_cloud_profile_is_refused_for_a_shell_sandbox() {
+    let (_home, _dir) = crate::test_home();
+    let (runner, calls, _canned) = fake();
+    let mut cfg = enabled_sbx();
+    cfg.profile.insert("cloudy".into(), cloud_profile());
+
+    let got = ensure_sandbox(
+        test_sandboxes(),
+        &runner,
+        &cfg,
+        SandboxKind::Shell,
+        "t-cloud-shell",
+        Some("cloudy"),
+        None,
+    )
+    .await
+    .expect_err("sandbox shells run locally");
+
+    assert!(
+        got.contains("sandbox shells run locally"),
+        "the refusal says shells are local: {got}"
+    );
+    assert!(calls.lock().unwrap().is_empty(), "no sbx call is made");
 }

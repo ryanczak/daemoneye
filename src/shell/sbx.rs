@@ -7,77 +7,15 @@ pub use super::sbx_backend::command_timeout;
 pub use super::sbx_kit::{
     KitValidation, error_summary, kit_validate_args, missing_arg_value, parse_kit_validate,
 };
+pub use super::sbx_names::{
+    BUILTIN_AGENTS, SandboxKind, is_builtin_agent, is_cloud_sandbox, is_daemon_sandbox,
+    is_fit_sandbox, is_shell_sandbox, sandbox_name,
+};
 pub use super::sbx_secret::{
     StoredKind, StoredSecret, cloud_secret_ls_all_args, cloud_secret_ls_global_args,
     parse_secret_ls, secret_ls_all_args, secret_ls_args, secret_ls_global_args, secret_rm_args,
     secret_set_args,
 };
-
-/// Which daemon-owned sandbox a name refers to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SandboxKind {
-    Ghost,
-    Chat,
-    CloudGhost,
-    Fit,
-}
-
-const GHOST_PREFIX: &str = "de-ghost-";
-const CHAT_PREFIX: &str = "de-chat-";
-const CLOUD_GHOST_PREFIX: &str = "de-cloud-";
-const FIT_PREFIX: &str = "de-fit-";
-/// sbx rejects names longer than 63 characters.
-const MAX_NAME_LEN: usize = 63;
-
-/// The daemon-internal name for a sandbox of `kind` for a run/chat with `id`.
-/// ASCII letters are lower-cased, digits and `-` are kept, every other
-/// character becomes `-`, an empty id becomes `x`, and the result is capped
-/// at 63 bytes (pure ASCII after sanitizing, so byte truncation is safe).
-pub fn sandbox_name(kind: SandboxKind, id: &str) -> String {
-    let prefix = match kind {
-        SandboxKind::Ghost => GHOST_PREFIX,
-        SandboxKind::Chat => CHAT_PREFIX,
-        SandboxKind::CloudGhost => CLOUD_GHOST_PREFIX,
-        SandboxKind::Fit => FIT_PREFIX,
-    };
-    let mut sanitized = String::with_capacity(id.len());
-    for c in id.chars() {
-        match c {
-            'a'..='z' | '0'..='9' | '-' => sanitized.push(c),
-            'A'..='Z' => sanitized.push(c.to_ascii_lowercase()),
-            _ => sanitized.push('-'),
-        }
-    }
-    if sanitized.is_empty() {
-        sanitized.push('x');
-    }
-    let mut name = String::from(prefix);
-    name.push_str(&sanitized);
-    name.truncate(MAX_NAME_LEN);
-    name
-}
-
-/// True only for names the daemon itself minted via `sandbox_name`. A sweep
-/// deletes whatever this matches, so it must never match an operator's
-/// sandbox: no prefix, no substring, no case-insensitive or truncated hit.
-pub fn is_daemon_sandbox(name: &str) -> bool {
-    name.starts_with(GHOST_PREFIX)
-        || name.starts_with(CHAT_PREFIX)
-        || name.starts_with(CLOUD_GHOST_PREFIX)
-        || name.starts_with(FIT_PREFIX)
-}
-
-/// True only for `de-fit-*` names — a daemon-minted trial sandbox. False
-/// for `de-fitx` (no dash), `de-ghost-r1` and any embedded `de-fit-`.
-pub fn is_fit_sandbox(name: &str) -> bool {
-    name.starts_with(FIT_PREFIX)
-}
-
-/// True only for `de-cloud-*` names — a daemon-minted cloud sandbox. False
-/// for `de-cloudx` (no dash), `cloud-x` and any embedded `de-cloud-`.
-pub fn is_cloud_sandbox(name: &str) -> bool {
-    name.starts_with(CLOUD_GHOST_PREFIX)
-}
 
 /// How the sandbox may reach the network. `None` denies all egress with
 /// `--deny-network '**'`; `Proxy` narrows the operator's global sbx policy

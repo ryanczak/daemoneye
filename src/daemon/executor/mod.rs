@@ -44,7 +44,8 @@ pub mod sbx_secrets;
 pub mod sbx_trial;
 pub(crate) mod schedule;
 pub(crate) mod shell_exec;
-mod shell_label;
+pub mod shell_label;
+pub mod shell_sandbox;
 
 mod prompt_reply;
 pub(crate) use prompt_reply::reply_approval;
@@ -210,10 +211,6 @@ pub fn tally_tool_outcome(
         m.parse_failures = m.parse_failures.saturating_add(1);
     }
 }
-
-// ---------------------------------------------------------------------------
-// Timing constants used by the approval gate (sub-modules have their own).
-// ---------------------------------------------------------------------------
 
 /// How long a user has to respond to a credential or write prompt (sudo password, schedule, script).
 const USER_PROMPT_TIMEOUT: Duration = Duration::from_secs(120);

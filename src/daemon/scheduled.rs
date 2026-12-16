@@ -721,6 +721,7 @@ async fn run_script_in_sandbox(
         crate::daemon::executor::sbx::SandboxKind::Ghost,
         &job.id,
         profile,
+        None,
     )
     .await;
     let sandbox = match ensured {

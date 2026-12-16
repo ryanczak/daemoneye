@@ -320,9 +320,17 @@ async fn sbx_cloud_contract_holds() {
     let id = format!("live-{}", std::process::id());
     let name = sbx::sandbox_name(SandboxKind::CloudGhost, &id);
     let mut guard = CloudGuard::new(&sbx, &name);
-    let created = ensure_sandbox(&state, &run, &cfg, SandboxKind::Ghost, &id, Some("cloud"))
-        .await
-        .unwrap_or_else(|e| panic!("ensure_sandbox with a cloud profile failed: {e}"));
+    let created = ensure_sandbox(
+        &state,
+        &run,
+        &cfg,
+        SandboxKind::Ghost,
+        &id,
+        Some("cloud"),
+        None,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("ensure_sandbox with a cloud profile failed: {e}"));
     assert_eq!(
         created, name,
         "ensure_sandbox must answer the de-cloud-live- name: {created}"
@@ -450,6 +458,7 @@ async fn sbx_cloud_contract_holds() {
         SandboxKind::Ghost,
         &sweep_id,
         Some("cloud"),
+        None,
     )
     .await
     .unwrap_or_else(|e| panic!("the sweep sandbox's create failed: {e}"));

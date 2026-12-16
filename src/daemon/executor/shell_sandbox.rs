@@ -1,0 +1,460 @@
+//! Opening a PTY shell inside a **fresh** sbx sandbox built from a named
+//! profile (M50 phase 02a). The engine behind phase 03's
+//! `open_shell(sandbox, …)`: every refusal happens before any `sbx` call,
+//! the sandbox is minted for this shell alone (`de-shell-<hex>`), and a
+//! failed open never leaves a sandbox behind.
+
+use crate::shell::{Owner, SbxRunner, ShellId, ShellRegistry};
+
+/// What an open made: the shell, the sandbox it runs in, and the profile and
+/// workload the sandbox was built from.
+#[derive(Debug, Clone)]
+pub struct SandboxShell {
+    pub shell_id: ShellId,
+    pub sandbox: String,
+    pub profile: String,
+    pub workload: String,
+}
+
+/// The sbx profile name that means "run unsandboxed on the daemon host".
+/// Never a sandbox profile, so a sandbox shell refuses it.
+const HOST_PROFILE: &str = "host";
+
+/// Open a PTY shell in a fresh sandbox built from `profile`, with `agent` (an
+/// sbx built-in agent) as the sandbox's workload when given. Generic over the
+/// spawn, which takes the shell id and the sandbox name; production passes
+/// `spawn_sbx_host`, tests serve the id's socket in-process.
+///
+/// Every refusal is an `Err` naming the reason, decided before any `sbx`
+/// call. Once the sandbox exists, a failure at any later step (the spawn,
+/// the ready wait, a registry cap) tears the sandbox down and removes the
+/// shell record: a failed open never leaves a sandbox behind.
+#[allow(clippy::too_many_arguments)]
+pub async fn open_sandbox_shell_with<F, Fut>(
+    sandboxes: &super::ghost_sandbox::SandboxState,
+    run: &SbxRunner,
+    cfg: &crate::config::SandboxConfig,
+    reg: &ShellRegistry,
+    owner: Owner,
+    max_per_owner: u32,
+    profile: &str,
+    agent: Option<&str>,
+    _rows: u16,
+    _cols: u16,
+    spawn: F,
+) -> Result<SandboxShell, String>
+where
+    F: FnOnce(ShellId, String) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<()>>,
+{
+    if !cfg.enabled {
+        return Err(
+            "sandbox unavailable: [sandbox] enabled = false, and sandbox \
+                    shells need the sandbox on"
+                .to_string(),
+        );
+    }
+    if profile == HOST_PROFILE {
+        return Err(format!(
+            "sandbox unavailable: profile {HOST_PROFILE} means running unsandboxed \
+             on the daemon host, and a sandbox shell needs a sandbox"
+        ));
+    }
+    if profile != "default" && !cfg.profile.contains_key(profile) {
+        let mut names: Vec<&str> = cfg.profile.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        let listed = if names.is_empty() {
+            "(none)".to_string()
+        } else {
+            names.join(", ")
+        };
+        return Err(format!(
+            "sandbox unavailable: profile {profile:?} is not configured (configured \
+             profiles: {listed}), and a sandbox shell runs from a named profile"
+        ));
+    }
+    if let Some(agent) = agent
+        && !crate::shell::sbx::is_builtin_agent(agent)
+    {
+        return Err(format!(
+            "sandbox unavailable: agent {agent:?} is not one of sbx's built-in \
+             agents (available: {})",
+            crate::shell::sbx::BUILTIN_AGENTS.join(", ")
+        ));
+    }
+
+    // A fresh unique name, never derived from the shell id: shell ids are
+    // reused across daemon restarts, and a restart that reuses `s2` must not
+    // adopt this sandbox.
+    let hex: String = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+    let id = format!("shell-{hex}");
+    let sandbox = crate::shell::sbx::sandbox_name(crate::shell::sbx::SandboxKind::Shell, &id);
+
+    let workload = agent
+        .map(str::to_string)
+        .unwrap_or_else(|| super::sbx_lifecycle::profile_for(cfg, Some(profile)).kit);
+
+    super::ghost_sandbox::ensure_sandbox(
+        sandboxes,
+        run,
+        cfg,
+        crate::shell::sbx::SandboxKind::Shell,
+        &id,
+        if profile == "default" {
+            None
+        } else {
+            Some(profile)
+        },
+        agent,
+    )
+    .await?;
+
+    let shell_id = match crate::shell::spawn_for_in_sandbox(
+        reg,
+        owner,
+        max_per_owner,
+        sandbox.clone(),
+        false,
+        |id| spawn(id, sandbox.clone()),
+    )
+    .await
+    {
+        Ok(id) => id,
+        Err(e) => {
+            super::ghost_sandbox::forget_and_teardown(sandboxes, run, &sandbox).await;
+            return Err(format!(
+                "sandbox unavailable: opening the shell failed: {e:#}"
+            ));
+        }
+    };
+    let socket = crate::shell::socket_path(shell_id.as_str());
+    if let Err(e) = crate::shell::await_ready(
+        &socket,
+        std::time::Instant::now() + super::shell_exec::SHELL_READY_TIMEOUT,
+    )
+    .await
+    {
+        crate::shell::with_shells(reg, |store| {
+            store.remove(shell_id.as_str());
+        });
+        super::ghost_sandbox::forget_and_teardown(sandboxes, run, &sandbox).await;
+        return Err(format!(
+            "sandbox unavailable: shell {} never became ready within {:?}: {e:#}",
+            shell_id.as_str(),
+            super::shell_exec::SHELL_READY_TIMEOUT
+        ));
+    }
+    Ok(SandboxShell {
+        shell_id,
+        sandbox,
+        profile: profile.to_string(),
+        workload,
+    })
+}
+
+/// The production open: spawns the detached `daemoneye shell-host` whose
+/// child is `sbx exec -it <sandbox> bash`.
+#[allow(clippy::too_many_arguments)]
+pub async fn open_sandbox_shell(
+    sandboxes: &super::ghost_sandbox::SandboxState,
+    run: &SbxRunner,
+    cfg: &crate::config::SandboxConfig,
+    reg: &ShellRegistry,
+    owner: Owner,
+    max_per_owner: u32,
+    profile: &str,
+    agent: Option<&str>,
+    rows: u16,
+    cols: u16,
+) -> Result<SandboxShell, String> {
+    open_sandbox_shell_with(
+        sandboxes,
+        run,
+        cfg,
+        reg,
+        owner,
+        max_per_owner,
+        profile,
+        agent,
+        rows,
+        cols,
+        |id, sandbox| async move { crate::shell::spawn_sbx_host(id, &sandbox, rows, cols).await },
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::daemon::executor::ghost_sandbox::test_support::{
+        CreatedSet, fake, ok_run, push_ready, spawn_in_process_host,
+    };
+    use crate::shell::with_shells;
+
+    fn shell_profile() -> crate::config::SandboxProfile {
+        crate::config::SandboxProfile {
+            kit: "shell-kit".to_string(),
+            mixins: vec!["extra-kit".to_string()],
+            ..Default::default()
+        }
+    }
+
+    fn profiled_config(
+        profile: &str,
+        p: crate::config::SandboxProfile,
+    ) -> crate::config::SandboxConfig {
+        let mut cfg = crate::daemon::executor::ghost_sandbox::test_support::enabled_sbx();
+        cfg.profile.insert(profile.to_string(), p);
+        cfg
+    }
+
+    async fn refuse_records_nothing(
+        cfg: &crate::config::SandboxConfig,
+        profile: &str,
+        agent: Option<&str>,
+        why: &str,
+    ) -> String {
+        let (_guard, _dir) = crate::test_home();
+        let (runner, calls, _canned) = fake();
+        let reg = ShellRegistry::default();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+
+        let got = open_sandbox_shell_with(
+            &sandboxes,
+            &runner,
+            cfg,
+            &reg,
+            Owner::User,
+            5,
+            profile,
+            agent,
+            24,
+            80,
+            |id, _sandbox| async move { spawn_in_process_host(id).await },
+        )
+        .await;
+
+        let err = got.expect_err(why);
+        assert!(
+            err.starts_with("sandbox unavailable:"),
+            "{why}: a refusal starts with the operator prefix: {err}"
+        );
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "{why}: a refusal makes no sbx call: {:?}",
+            calls.lock().unwrap()
+        );
+        err
+    }
+
+    #[tokio::test]
+    async fn open_refuses_before_any_sbx_call() {
+        let disabled = crate::daemon::executor::ghost_sandbox::test_support::sbx_config(false);
+        let err = refuse_records_nothing(&disabled, "default", None, "the sandbox is off").await;
+        assert!(
+            err.contains("enabled = false"),
+            "the disabled refusal names the flag: {err}"
+        );
+
+        let cfg = crate::daemon::executor::ghost_sandbox::test_support::enabled_sbx();
+        let err =
+            refuse_records_nothing(&cfg, "host", None, "the host profile is not a sandbox").await;
+        assert!(
+            err.contains("host"),
+            "the host refusal names the profile: {err}"
+        );
+
+        let cfg = profiled_config("researcher", shell_profile());
+        let err = refuse_records_nothing(&cfg, "nope", None, "an unknown profile is refused").await;
+        assert!(
+            err.contains("nope"),
+            "the unknown-profile refusal names the profile: {err}"
+        );
+
+        let err =
+            refuse_records_nothing(&cfg, "researcher", Some("vim"), "a non-agent is refused").await;
+        assert!(
+            err.contains("claude"),
+            "the agent refusal lists the built-in agents: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn open_creates_the_sandbox_and_registers_a_sandbox_shell() {
+        let (_guard, _dir) = crate::test_home();
+        let (runner, calls, canned) = fake();
+        push_ready(&canned);
+        canned.lock().unwrap().push(ok_run("")); // the create
+        let cfg = profiled_config("researcher", shell_profile());
+        let reg = ShellRegistry::default();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+
+        let got = open_sandbox_shell_with(
+            &sandboxes,
+            &runner,
+            &cfg,
+            &reg,
+            Owner::User,
+            5,
+            "researcher",
+            None,
+            24,
+            80,
+            |id, _sandbox| async move { spawn_in_process_host(id).await },
+        )
+        .await
+        .expect("the open creates the sandbox and the shell");
+
+        assert!(
+            got.sandbox.starts_with("de-shell-"),
+            "the sandbox name is a de-shell-* name: {}",
+            got.sandbox
+        );
+        let (record, count) = with_shells(&reg, |store| {
+            let record = store
+                .get(got.shell_id.as_str())
+                .map(|r| (r.sandbox.clone(), r.dedicated));
+            (record, store.len())
+        });
+        let (sandbox_of, dedicated) = record.expect("the shell's record is registered");
+        assert_eq!(count, 1, "exactly one shell is registered");
+        assert_eq!(
+            sandbox_of,
+            Some(got.sandbox.clone()),
+            "the record names the sandbox it runs in"
+        );
+        assert!(!dedicated, "a sandbox shell is not dedicated");
+
+        let create = calls
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|argv| argv.first().map(String::as_str) == Some("create"))
+            .expect("a create ran")
+            .clone();
+        assert_eq!(
+            create.last().map(String::as_str),
+            Some("shell-kit"),
+            "the profile's kit is the workload: {create:?}"
+        );
+
+        let _ = crate::daemon::executor::ghost_sandbox::forget_and_teardown(
+            &sandboxes,
+            &runner,
+            &got.sandbox,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn open_with_an_agent_uses_it_as_the_workload() {
+        let (_guard, _dir) = crate::test_home();
+        let (runner, calls, canned) = fake();
+        push_ready(&canned);
+        canned.lock().unwrap().push(ok_run("")); // the create
+        let cfg = profiled_config("researcher", shell_profile());
+        let reg = ShellRegistry::default();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+
+        let got = open_sandbox_shell_with(
+            &sandboxes,
+            &runner,
+            &cfg,
+            &reg,
+            Owner::User,
+            5,
+            "researcher",
+            Some("claude"),
+            24,
+            80,
+            |id, _sandbox| async move { spawn_in_process_host(id).await },
+        )
+        .await
+        .expect("the open creates the sandbox and the shell");
+
+        let create = calls
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|argv| argv.first().map(String::as_str) == Some("create"))
+            .expect("a create ran")
+            .clone();
+        assert_eq!(
+            create.last().map(String::as_str),
+            Some("claude"),
+            "the agent is the create's workload: {create:?}"
+        );
+        assert_eq!(got.workload, "claude", "the result names the workload");
+
+        let _ = crate::daemon::executor::ghost_sandbox::forget_and_teardown(
+            &sandboxes,
+            &runner,
+            &got.sandbox,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_failed_spawn_tears_the_sandbox_down() {
+        let (_guard, _dir) = crate::test_home();
+        let (runner, calls, canned) = fake();
+        push_ready(&canned);
+        canned.lock().unwrap().push(ok_run("")); // the create
+        let cfg = profiled_config("researcher", shell_profile());
+        let reg = ShellRegistry::default();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+
+        let got: Result<SandboxShell, String> = open_sandbox_shell_with(
+            &sandboxes,
+            &runner,
+            &cfg,
+            &reg,
+            Owner::User,
+            5,
+            "researcher",
+            None,
+            24,
+            80,
+            |_id, _sandbox| async move { Err(anyhow::anyhow!("the host never started")) },
+        )
+        .await;
+
+        let err = got.expect_err("a failed spawn must fail the open");
+        assert!(
+            err.starts_with("sandbox unavailable:"),
+            "the failure is operator-facing: {err}"
+        );
+        let recorded = calls.lock().unwrap().clone();
+        let create_at = recorded
+            .iter()
+            .position(|argv| argv.first().map(String::as_str) == Some("create"))
+            .expect("a create ran");
+        let rm_at = recorded
+            .iter()
+            .position(|argv| argv.first().map(String::as_str) == Some("rm"))
+            .expect("the teardown ran an rm");
+        assert!(rm_at > create_at, "the rm follows the create: {recorded:?}");
+        let sandbox = recorded[create_at]
+            .iter()
+            .position(|a| a.starts_with("de-shell-"))
+            .map(|i| recorded[create_at][i].clone())
+            .expect("the create names the de-shell-* sandbox");
+        assert_eq!(
+            recorded[rm_at].last().map(String::as_str),
+            Some(sandbox.as_str()),
+            "the rm removes the minted sandbox: {:?}",
+            recorded[rm_at]
+        );
+        assert!(
+            !crate::daemon::executor::ghost_sandbox::is_created(&sandboxes, &sandbox),
+            "the torn-down sandbox is out of the created set"
+        );
+        assert_eq!(
+            with_shells(&reg, |store| store.len()),
+            0,
+            "no shell record is left behind"
+        );
+        let _guard = CreatedSet::from_name(&sandbox);
+        let _ = sandbox;
+    }
+}

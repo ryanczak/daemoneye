@@ -20,6 +20,7 @@ mod registry_sweep;
 pub mod sbx;
 mod sbx_backend;
 mod sbx_kit;
+mod sbx_names;
 mod sbx_secret;
 mod screen;
 mod session;

@@ -261,6 +261,7 @@ async fn sbx_contract_holds_on_the_installed_sbx() {
         SandboxKind::Ghost,
         &id,
         kits_dir.path(),
+        None,
     )
     .await
     .unwrap_or_else(|e| panic!("create_sandbox failed: {e}"));
@@ -483,6 +484,7 @@ async fn sbx_contract_holds_on_the_installed_sbx() {
             SandboxKind::Ghost,
             &secret_id,
             kits_dir.path(),
+            None,
         )
         .await
         .unwrap_or_else(|e| panic!("the secret sandbox create failed: {e}"));
