@@ -383,13 +383,14 @@ pub fn clear_sandbox_sidecar(dir: &std::path::Path, id: &str) {
 pub async fn spawn_sbx_host(
     id: ShellId,
     sandbox: &str,
+    profile: Option<&str>,
     rows: u16,
     cols: u16,
 ) -> anyhow::Result<()> {
     let program = which_sbx()?;
     let dir = crate::config::shells_dir();
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-    write_sandbox_sidecar(&dir, id.as_str(), sandbox).with_context(|| {
+    write_sandbox_sidecar(&dir, id.as_str(), sandbox, profile).with_context(|| {
         format!(
             "writing {}",
             sandbox_sidecar_path(&dir, id.as_str()).display()

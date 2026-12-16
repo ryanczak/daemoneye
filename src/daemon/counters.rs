@@ -210,6 +210,7 @@ mod tests {
             owner,
             host: crate::host::HostId::Local,
             sandbox: None,
+            profile: None,
             started_unix: 1,
             dedicated,
             exited_unix: if exited { Some(2) } else { None },

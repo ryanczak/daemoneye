@@ -32,6 +32,9 @@ pub(super) struct ShellRow {
     /// The sbx sandbox the shell's child runs in (`de-shell-…`), or `None`
     /// for a shell on a host itself.
     pub sandbox: Option<String>,
+    /// The `[sandbox.profile.<name>]` a sandbox shell was opened from, when
+    /// the record or its sidecar names one.
+    pub profile: Option<String>,
     /// The shell's sudo record is inside `[shells] sudo_window`, judged by
     /// the clock alone at collection time. Formatting does no I/O, so the
     /// probe at the window's edge (session's `live_sudo_shell_with`) is not
@@ -230,6 +233,7 @@ fn collect_row(record: &ShellRecord) -> ShellRow {
         dedicated: record.dedicated,
         exited_unix: record.exited_unix,
         sandbox: record.sandbox.clone(),
+        profile: record.profile.clone(),
         sudo_live: window > 0
             && record
                 .sudo_ok_unix

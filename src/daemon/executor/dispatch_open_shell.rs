@@ -77,7 +77,7 @@ where
                 size,
                 cfg.shells.max_per_owner,
                 |id, sandbox| async move {
-                    crate::shell::spawn_sbx_host(id, &sandbox, size.0, size.1).await
+                    crate::shell::spawn_sbx_host(id, &sandbox, Some(profile), size.0, size.1).await
                 },
             );
             let sentence = super::client::with_keepalive_client(client, outcome).await;

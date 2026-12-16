@@ -133,6 +133,10 @@ pub struct ShellRecord {
     /// or `None` for a shell on the host itself. A sandbox shell is only ever
     /// handed to a caller that asks for that sandbox.
     pub sandbox: Option<String>,
+    /// The `[sandbox.profile.<name>]` this sandbox shell was opened from, or
+    /// `None` for a host shell, a ghost's or chat's sandbox shell, or an
+    /// adopted shell whose sidecar names no profile.
+    pub profile: Option<String>,
     pub started_unix: u64,
     /// Set when this shell was created to serve exactly one command for its
     /// whole life — a background run. Unlike `interactive` this is decided at
@@ -432,6 +436,7 @@ where
                 owner: owner.clone(),
                 host: host.clone(),
                 sandbox,
+                profile: None,
                 started_unix,
                 dedicated,
                 exited_unix: None,
@@ -589,14 +594,16 @@ pub fn adopt_at_startup(reg: &ShellRegistry, dir: &Path, logs: &Path) -> Vec<She
     with_shells(reg, |store| {
         for ((id, sidecar), (_, own)) in sidecars.iter().zip(owners.iter()) {
             let started_unix = started.get(id.as_str()).copied().unwrap_or(0);
-            let (sandbox, dedicated) = match sidecar {
+            let (sandbox, dedicated, profile) = match sidecar {
                 // No sidecar: a shell on the host itself.
-                SandboxSidecar::Absent => (None, false),
-                SandboxSidecar::Sandbox(name) => (Some(name.clone()), false),
+                SandboxSidecar::Absent => (None, false, None),
+                SandboxSidecar::Sandbox(name, profile) => {
+                    (Some(name.clone()), false, profile.clone())
+                }
                 // A bad sidecar fails closed: the child is probably in a VM
                 // but which one is unknown, so the shell must never be
                 // handed to another command.
-                SandboxSidecar::Invalid => (None, true),
+                SandboxSidecar::Invalid => (None, true, None),
             };
             // No sidecar means the shell predates the owner record: today's
             // adoption, `Adopted` on the implicit local host. A bad one fails
@@ -614,6 +621,7 @@ pub fn adopt_at_startup(reg: &ShellRegistry, dir: &Path, logs: &Path) -> Vec<She
                     owner,
                     host,
                     sandbox,
+                    profile,
                     started_unix,
                     // An adopted shell's `dedicated` carries its sidecar's
                     // verdict: a bad sidecar fails closed (see above), so a
@@ -638,8 +646,10 @@ pub fn adopt_at_startup(reg: &ShellRegistry, dir: &Path, logs: &Path) -> Vec<She
 pub enum SandboxSidecar {
     /// No sidecar: a shell on the host itself.
     Absent,
-    /// The sandbox this shell's child runs in.
-    Sandbox(String),
+    /// The sandbox this shell's child runs in, plus — when the sidecar's
+    /// second line names a valid profile — the `[sandbox.profile.<name>]`
+    /// the shell was opened from.
+    Sandbox(String, Option<String>),
     /// A sidecar exists but is unreadable or does not name a daemon sandbox.
     Invalid,
 }
@@ -649,33 +659,68 @@ pub fn sandbox_sidecar_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.sandbox"))
 }
 
-/// Write the sandbox sidecar for `id`: the sandbox name followed by a
-/// newline. Does not create `dir`; the caller does.
-pub fn write_sandbox_sidecar(dir: &Path, id: &str, sandbox: &str) -> std::io::Result<()> {
-    std::fs::write(
-        sandbox_sidecar_path(dir, id),
-        format!("{sandbox}\n").into_bytes(),
-    )
+/// Write the sandbox sidecar for `id`: the sandbox name on the first line
+/// and, when `profile` is given, the profile name on the second, each
+/// followed by a newline. Does not create `dir`; the caller does.
+pub fn write_sandbox_sidecar(
+    dir: &Path,
+    id: &str,
+    sandbox: &str,
+    profile: Option<&str>,
+) -> std::io::Result<()> {
+    let mut content = format!("{sandbox}\n");
+    if let Some(p) = profile {
+        content.push_str(p);
+        content.push('\n');
+    }
+    std::fs::write(sandbox_sidecar_path(dir, id), content.into_bytes())
 }
 
 /// Read the sandbox sidecar for `id`. `NotFound` means no sidecar was ever
 /// written (a plain shell host) and reads as `Absent`; any other read error
 /// fails closed as `Invalid`, as does content that does not name a daemon
 /// sandbox — the same gate the sandbox sweep deletes by, so a file an
-/// operator wrote can never be adopted as a sandbox shell.
+/// operator wrote can never be adopted as a sandbox shell. The optional
+/// second line is the `[sandbox.profile.<name>]` the shell was opened from:
+/// a name that is not a valid profile name is ignored with one warn, and a
+/// one-line sidecar (the pre-05a format) reads with no profile.
 pub fn read_sandbox_sidecar(dir: &Path, id: &str) -> SandboxSidecar {
     match std::fs::read_to_string(sandbox_sidecar_path(dir, id)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => SandboxSidecar::Absent,
         Err(_) => SandboxSidecar::Invalid,
         Ok(content) => {
-            let trimmed = content.trim();
-            if crate::shell::sbx::is_daemon_sandbox(trimmed) {
-                SandboxSidecar::Sandbox(trimmed.to_string())
-            } else {
-                SandboxSidecar::Invalid
+            let mut lines = content.lines();
+            let sandbox = lines.next().map(str::trim);
+            match sandbox {
+                Some(name) if crate::shell::sbx::is_daemon_sandbox(name) => {
+                    let profile = lines.next().map(str::trim);
+                    match profile {
+                        Some(p) if valid_profile_name(p) => {
+                            SandboxSidecar::Sandbox(name.to_string(), Some(p.to_string()))
+                        }
+                        Some(p) => {
+                            log::warn!(
+                                "shell {id}: sandbox sidecar's profile line \
+                                 `{p}` is not a valid profile name, ignoring it"
+                            );
+                            SandboxSidecar::Sandbox(name.to_string(), None)
+                        }
+                        None => SandboxSidecar::Sandbox(name.to_string(), None),
+                    }
+                }
+                _ => SandboxSidecar::Invalid,
             }
         }
     }
+}
+
+/// A profile name as `[sandbox.profile.<name>]` keys accept: non-empty
+/// `[A-Za-z0-9_-]+`.
+fn valid_profile_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 /// What `<dir>/<id>.owner` says about a shell.

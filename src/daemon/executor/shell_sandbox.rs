@@ -279,6 +279,26 @@ where
         .map(str::to_string)
         .unwrap_or_else(|| super::sbx_lifecycle::profile_for(cfg, Some(profile)).kit);
 
+    // The sidecar is written here, not only by `spawn_sbx_host`, so a shell
+    // opened through any spawn seam (including a test's in-process host)
+    // carries the profile a restart will adopt. A one-line rewrite by the
+    // spawn itself is harmless: the content is identical.
+    let shells_dir = crate::config::shells_dir();
+    std::fs::create_dir_all(&shells_dir).map_err(|e| {
+        format!(
+            "sandbox unavailable: creating {}: {e}",
+            shells_dir.display()
+        )
+    })?;
+    crate::shell::write_sandbox_sidecar(&shells_dir, &id, &sandbox, Some(profile)).map_err(
+        |e| {
+            format!(
+                "sandbox unavailable: writing {}: {e}",
+                crate::shell::sandbox_sidecar_path(&shells_dir, &id).display()
+            )
+        },
+    )?;
+
     super::ghost_sandbox::ensure_sandbox(
         sandboxes,
         run,
@@ -304,7 +324,17 @@ where
     )
     .await
     {
-        Ok(id) => id,
+        Ok(id) => {
+            // The record and the sidecar must agree on the profile: the
+            // sidecar is what survives a daemon restart, the record is what
+            // the listings read.
+            crate::shell::with_shells(reg, |store| {
+                if let Some(record) = store.get_mut(id.as_str()) {
+                    record.profile = Some(profile.to_string());
+                }
+            });
+            id
+        }
         Err(e) => {
             super::ghost_sandbox::forget_and_teardown(sandboxes, run, &sandbox).await;
             return Err(format!(
@@ -363,7 +393,9 @@ pub async fn open_sandbox_shell(
         agent,
         rows,
         cols,
-        |id, sandbox| async move { crate::shell::spawn_sbx_host(id, &sandbox, rows, cols).await },
+        |id, sandbox| async move {
+            crate::shell::spawn_sbx_host(id, &sandbox, Some(profile), rows, cols).await
+        },
     )
     .await
 }

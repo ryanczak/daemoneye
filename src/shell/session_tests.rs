@@ -169,6 +169,7 @@ async fn a_remote_shell_is_never_reused_for_a_local_command() {
                 owner: owner.clone(),
                 host: crate::host::HostId::Named("pinky".to_string()),
                 sandbox: None,
+                profile: None,
                 started_unix: 0,
                 dedicated: false,
                 exited_unix: None,
@@ -224,6 +225,7 @@ async fn session_replaces_a_shell_whose_host_is_dead() {
                 owner: owner.clone(),
                 host: crate::host::HostId::Local,
                 sandbox: None,
+                profile: None,
                 started_unix: 0,
                 dedicated: false,
                 exited_unix: None,
@@ -279,6 +281,7 @@ async fn session_honours_the_per_owner_cap() {
                 owner: owner.clone(),
                 host: crate::host::HostId::Local,
                 sandbox: None,
+                profile: None,
                 started_unix: 0,
                 dedicated: false,
                 exited_unix: None,
@@ -295,6 +298,7 @@ async fn session_honours_the_per_owner_cap() {
                 owner: owner.clone(),
                 host: crate::host::HostId::Local,
                 sandbox: None,
+                profile: None,
                 started_unix: 0,
                 dedicated: false,
                 exited_unix: None,
@@ -368,6 +372,7 @@ async fn session_dedicated_shell_is_never_reused_by_shell_for_owner() {
                 owner: owner.clone(),
                 host: crate::host::HostId::Local,
                 sandbox: None,
+                profile: None,
                 started_unix: 0,
                 dedicated: true,
                 exited_unix: None,
@@ -592,6 +597,7 @@ fn shell_marker_name_is_posix_inside_a_sandbox() {
         owner: Owner::Chat("a".into()),
         host: crate::host::HostId::Local,
         sandbox: Some("de-ghost-r1".to_string()),
+        profile: None,
         started_unix: 0,
         dedicated: false,
         exited_unix: None,
@@ -605,6 +611,7 @@ fn shell_marker_name_is_posix_inside_a_sandbox() {
         owner: Owner::Chat("a".into()),
         host: crate::host::HostId::Local,
         sandbox: None,
+        profile: None,
         started_unix: 0,
         dedicated: false,
         exited_unix: None,
@@ -1323,8 +1330,8 @@ async fn shell_for_owner_in_sandbox_ignores_another_owners_shell() {
 fn clear_sandbox_sidecar_removes_only_that_ids_sidecar() {
     let _home = crate::test_home_guard();
     let dir = tempfile::tempdir().expect("tempdir");
-    write_sandbox_sidecar(dir.path(), "s1", "de-ghost-r1").expect("sidecar s1 writable");
-    write_sandbox_sidecar(dir.path(), "s2", "de-ghost-r2").expect("sidecar s2 writable");
+    write_sandbox_sidecar(dir.path(), "s1", "de-ghost-r1", None).expect("sidecar s1 writable");
+    write_sandbox_sidecar(dir.path(), "s2", "de-ghost-r2", None).expect("sidecar s2 writable");
 
     clear_sandbox_sidecar(dir.path(), "s1");
 
@@ -1369,6 +1376,7 @@ async fn live_sudo_shell_prefers_the_shell_holding_sudo() {
                     owner: owner.clone(),
                     host: crate::host::HostId::Local,
                     sandbox: None,
+                    profile: None,
                     started_unix: 0,
                     dedicated: false,
                     exited_unix: None,
@@ -1428,6 +1436,7 @@ async fn live_sudo_shell_prefers_the_most_recent_sudo() {
                     owner: owner.clone(),
                     host: crate::host::HostId::Local,
                     sandbox: None,
+                    profile: None,
                     started_unix: 0,
                     dedicated: false,
                     exited_unix: None,
@@ -1470,6 +1479,7 @@ async fn live_sudo_shell_ignores_an_expired_record() {
                 owner: owner.clone(),
                 host: crate::host::HostId::Local,
                 sandbox: None,
+                profile: None,
                 started_unix: 0,
                 dedicated: false,
                 exited_unix: None,
@@ -1508,6 +1518,7 @@ async fn live_sudo_shell_skips_another_owners_shell() {
                 owner: other,
                 host: crate::host::HostId::Local,
                 sandbox: None,
+                profile: None,
                 started_unix: 0,
                 dedicated: false,
                 exited_unix: None,
@@ -1545,6 +1556,7 @@ async fn live_sudo_shell_skips_a_dedicated_shell() {
                 owner: owner.clone(),
                 host: crate::host::HostId::Local,
                 sandbox: None,
+                profile: None,
                 started_unix: 0,
                 dedicated: true,
                 exited_unix: None,
@@ -1592,6 +1604,7 @@ fn seed_sudo_shell(reg: &ShellRegistry, owner: &Owner, index: u32, age: u64) -> 
                 owner: owner.clone(),
                 host: crate::host::HostId::Local,
                 sandbox: None,
+                profile: None,
                 started_unix: 0,
                 dedicated: false,
                 exited_unix: None,

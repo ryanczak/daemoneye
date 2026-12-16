@@ -1,7 +1,7 @@
 # Phase 05a — sandbox-visibility: the profile on the shell, shown wherever shells are
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-16
 **Depends on:** phase 03b (`open_shell(sandbox)`), phase 02a (`de-shell-*` names, the sandbox sidecar)
 **Estimated diff:** about +300 lines: a record field and its sidecar line, two IPC fields, four renders, one label, about ten tests
@@ -107,3 +107,10 @@ Read the facts first, and widen only if a fact proves wrong (log why in the Upda
 - A profile for ghost or chat sandbox shells.
 
 ## Update Log
+### Update — 2026-12-16 13:55 (started)
+
+Flipped the phase's `Status:` to `in-progress` and the M50 README's 05a row
+with it. Facts re-checked against the tree (they hold: `ShellRecord.sandbox`
+in `registry.rs`, the one-line sidecar write from `spawn_sbx_host`, and the
+test-only `ShellInfo` literals in `agents.rs`, `top.rs`, `slash.rs`,
+`top_load.rs`). Beginning Edit 1: the `ShellRecord.profile` field.

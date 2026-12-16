@@ -140,7 +140,7 @@ pub(super) async fn start_background_sandboxed(
         |shell_id| {
             let (rows, cols) = crate::shell::spawn_size();
             let s = sandbox.clone();
-            async move { crate::shell::spawn_sbx_host(shell_id, &s, rows, cols).await }
+            async move { crate::shell::spawn_sbx_host(shell_id, &s, None, rows, cols).await }
         },
     )
     .await

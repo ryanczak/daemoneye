@@ -1180,6 +1180,7 @@ mod tests {
                     owner: crate::shell::Owner::Chat("sess-a".to_string()),
                     host: crate::host::HostId::Local,
                     sandbox: None,
+                    profile: None,
                     started_unix: 1_788_470_000,
                     dedicated: false,
                     exited_unix: None,

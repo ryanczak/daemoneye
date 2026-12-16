@@ -347,6 +347,7 @@ mod tests {
                     owner: Owner::Chat("sess-03".to_string()),
                     host,
                     sandbox: None,
+                    profile: None,
                     started_unix: 1_788_470_000,
                     dedicated: false,
                     exited_unix: None,

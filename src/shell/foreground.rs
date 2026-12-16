@@ -349,6 +349,7 @@ mod tests {
             owner: Owner::Chat("r".into()),
             host: HostId::Named("zoidberg".into()),
             sandbox: None,
+            profile: None,
             started_unix: 1000,
             dedicated: false,
             exited_unix: None,
@@ -363,6 +364,7 @@ mod tests {
         let sandboxed = ShellRecord {
             host: HostId::Local,
             sandbox: Some("sbx1".into()),
+            profile: None,
             in_flight: None,
             last_programs: Vec::new(),
             sudo_ok_unix: None,
@@ -376,6 +378,7 @@ mod tests {
         let local = ShellRecord {
             host: HostId::Local,
             sandbox: None,
+            profile: None,
             in_flight: None,
             last_programs: Vec::new(),
             sudo_ok_unix: None,

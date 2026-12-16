@@ -27,6 +27,7 @@ fn record(index: u32, owner: Owner) -> ShellRecord {
         owner,
         host: crate::host::HostId::Local,
         sandbox: None,
+        profile: None,
         started_unix: 0,
         dedicated: false,
         exited_unix: None,
@@ -264,7 +265,7 @@ fn registry_sweep_never_touches_a_live_host() {
 #[test]
 fn sandbox_sidecar_round_trips() {
     let dir = tempfile::tempdir().unwrap();
-    write_sandbox_sidecar(dir.path(), "s3", "de-ghost-r1").unwrap();
+    write_sandbox_sidecar(dir.path(), "s3", "de-ghost-r1", None).unwrap();
 
     assert_eq!(
         std::fs::read_to_string(dir.path().join("s3.sandbox")).unwrap(),
@@ -273,7 +274,7 @@ fn sandbox_sidecar_round_trips() {
     );
     assert_eq!(
         read_sandbox_sidecar(dir.path(), "s3"),
-        SandboxSidecar::Sandbox("de-ghost-r1".into()),
+        SandboxSidecar::Sandbox("de-ghost-r1".into(), None),
         "the written name must read back"
     );
 }
@@ -305,7 +306,7 @@ fn sandbox_sidecar_rejects_foreign_or_empty_names() {
 fn adopt_at_startup_recovers_the_sandbox_from_its_sidecar() {
     let (dir, logs) = fixture_dirs();
     write(dir.path(), "s0.sock");
-    write_sandbox_sidecar(dir.path(), "s0", "de-ghost-r1").unwrap();
+    write_sandbox_sidecar(dir.path(), "s0", "de-ghost-r1", None).unwrap();
     let _held = crate::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
 
     let reg = ShellRegistry::default();
@@ -363,8 +364,8 @@ fn sweep_stale_removes_a_dead_hosts_sandbox_sidecar() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "s0.sock");
     write(dir.path(), "s1.sock");
-    write_sandbox_sidecar(dir.path(), "s0", "de-ghost-r1").unwrap();
-    write_sandbox_sidecar(dir.path(), "s1", "de-ghost-r2").unwrap();
+    write_sandbox_sidecar(dir.path(), "s0", "de-ghost-r1", None).unwrap();
+    write_sandbox_sidecar(dir.path(), "s1", "de-ghost-r2", None).unwrap();
     let _held_live = crate::instance::InstanceLock::acquire(&dir.path().join("s0.lock")).unwrap();
 
     let swept = sweep_stale(dir.path());
@@ -1182,7 +1183,7 @@ fn sweep_stale_removes_a_dead_hosts_owner_sidecar() {
 fn sweep_orphaned_removes_a_recordless_dead_hosts_files() {
     let (dir, _logs) = fixture_dirs();
     write(dir.path(), "s0.sock");
-    write_sandbox_sidecar(dir.path(), "s0", "de-ghost-r1").unwrap();
+    write_sandbox_sidecar(dir.path(), "s0", "de-ghost-r1", None).unwrap();
     write_owner_sidecar(
         dir.path(),
         "s0",
@@ -1217,7 +1218,7 @@ fn sweep_orphaned_leaves_an_id_the_registry_holds() {
     // reads it dead and leaves the file behind, so its presence is no
     // signal of the fence under test.
     write(dir.path(), "s0.lock");
-    write_sandbox_sidecar(dir.path(), "s0", "de-ghost-r1").unwrap();
+    write_sandbox_sidecar(dir.path(), "s0", "de-ghost-r1", None).unwrap();
     write_owner_sidecar(
         dir.path(),
         "s0",
@@ -1256,7 +1257,7 @@ fn sweep_orphaned_leaves_an_id_the_registry_holds() {
 fn sweep_orphaned_never_touches_a_live_host() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "s0.sock");
-    write_sandbox_sidecar(dir.path(), "s0", "de-ghost-r1").unwrap();
+    write_sandbox_sidecar(dir.path(), "s0", "de-ghost-r1", None).unwrap();
     write_owner_sidecar(
         dir.path(),
         "s0",
@@ -1291,7 +1292,7 @@ fn reap_and_sweep_sweeps_the_files_of_the_record_it_reaps() {
         store.insert(id.as_str().to_string(), rec);
     });
     write(&dir, "s0.sock");
-    write_sandbox_sidecar(&dir, "s0", "de-ghost-r1").unwrap();
+    write_sandbox_sidecar(&dir, "s0", "de-ghost-r1", None).unwrap();
     write_owner_sidecar(
         &dir,
         "s0",

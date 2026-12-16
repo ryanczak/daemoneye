@@ -70,3 +70,7 @@ file src/ai/tools/args.rs 810
 # their wire tests push src/ipc.rs past its cap. M50 phase-04b — one
 # `#[serde(default)] command` field on `SandboxShellPrompt`.
 file src/ipc.rs 812
+# M50 phase-05a — the sandbox sidecar's optional second profile line (the
+# reader's profile branch plus `valid_profile_name`) and the `profile` field
+# on `ShellRecord` push registry.rs past its cap.
+file src/shell/registry.rs 835

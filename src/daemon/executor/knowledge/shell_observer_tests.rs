@@ -2188,6 +2188,7 @@ async fn program_status_surface_list_shells_survives_a_host_that_does_not_answer
                 owner: Owner::Chat("a".into()),
                 host: crate::host::HostId::Local,
                 sandbox: None,
+                profile: None,
                 started_unix: started,
                 dedicated: false,
                 exited_unix: None,

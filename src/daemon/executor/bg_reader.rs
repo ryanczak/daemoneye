@@ -259,6 +259,7 @@ mod tests {
                     owner: Owner::Chat("bg-test".into()),
                     host: crate::host::HostId::Local,
                     sandbox: None,
+                    profile: None,
                     started_unix,
                     dedicated: false,
                     exited_unix: None,

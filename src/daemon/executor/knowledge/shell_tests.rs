@@ -67,6 +67,7 @@ fn row(
         sudo_live: false,
         sudo_ok_unix: None,
         sandbox: None,
+        profile: None,
     }
 }
 
@@ -83,6 +84,7 @@ fn row_on(id: &str, owner_key: &str, host: crate::host::HostId, started_unix: u6
         sudo_live: false,
         sudo_ok_unix: None,
         sandbox: None,
+        profile: None,
     }
 }
 
@@ -163,6 +165,7 @@ fn insert(reg: &ShellRegistry, index: u32, owner: Owner, started_unix: u64) {
                 owner,
                 host: crate::host::HostId::Local,
                 sandbox: None,
+                profile: None,
                 started_unix,
                 dedicated: false,
                 exited_unix: None,
@@ -477,6 +480,7 @@ fn format_shell_context_names_a_sandbox_shell() {
     let base = row("s2", "chat:a", NOW - 10, None, false, None);
     let rows = vec![ShellRow {
         sandbox: Some("de-shell-aaaaaaaaaaaa".to_string()),
+        profile: None,
         ..base
     }];
     let out = format_shell_context(&rows, "chat:a", NOW);
@@ -725,6 +729,7 @@ fn list_shells_names_a_sandbox_shell() {
     let base = row("s2", "chat:a", NOW - 10, None, false, None);
     let sandbox_row = ShellRow {
         sandbox: Some("de-shell-aaaaaaaaaaaa".to_string()),
+        profile: None,
         ..base
     };
     let out = format_shell_rows(&[sandbox_row], None, NOW);
@@ -1096,6 +1101,7 @@ fn a_named_host_is_shown() {
         sudo_live: false,
         sudo_ok_unix: None,
         sandbox: None,
+        profile: None,
     }];
     let out = format_shell_rows(&rows, None, NOW);
     assert!(
