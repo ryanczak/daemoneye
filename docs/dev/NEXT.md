@@ -21,12 +21,17 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 02b shell-sandbox-lifecycle
-([`phase-02b-shell-sandbox-lifecycle.md`](milestones/M50-live-sandboxes/phase-02b-shell-sandbox-lifecycle.md)),
-todo: a `de-shell-*` sandbox is torn down once no live shell names it;
-startup adoption and the sweep; the open holds the lifecycle lock.
+**Active phase:** M50 phase 03a sandbox-shell-prompt
+([`phase-03a-sandbox-shell-prompt.md`](milestones/M50-live-sandboxes/phase-03a-sandbox-shell-prompt.md)),
+todo: the approval panel for opening a sandbox shell (lines, frames, the
+chat panel with a per-profile session grant, the daemon-side ask helper).
 
-M50 history: Phase 02a shell-sandbox-engine
+M50 history: Phase 02b shell-sandbox-lifecycle
+([`phase-02b-shell-sandbox-lifecycle.md`](milestones/M50-live-sandboxes/phase-02b-shell-sandbox-lifecycle.md)),
+done 2026-12-16 (escalated: the executor built it in 163 turns, bounced on a
+stale registry snapshot in the production reaper, the architect fixed it
+directly, d2be93d5). Phase 03 split into 03a (the prompt) and 03b (the tool).
+Phase 02a shell-sandbox-engine
 ([`phase-02a-shell-sandbox-engine.md`](milestones/M50-live-sandboxes/phase-02a-shell-sandbox-engine.md)),
 done 2026-12-16 (escalated: the executor built it in 382 turns, bounced on
 two prefix-only-tested bugs, the architect fixed both directly, dda07479).
