@@ -1,7 +1,7 @@
 # Phase 02b — shell-sandbox-lifecycle: a sandbox shell's sandbox lives exactly as long as its shell
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** in-progress (bounced on [bug-02b-1](bugs/bug-02b-1.md))
 **Drafted:** 2026-12-16
 **Depends on:** phase 02a (`open_sandbox_shell`, `de-shell-*` names)
 **Estimated diff:** about +300 lines: one reaper with an injected liveness probe, the open holding the lifecycle lock, one startup adoption helper, two call sites, six tests
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-16 — drafted (todo).
+- 2026-12-16 — review → in-progress: bounced on [bug-02b-1](bugs/bug-02b-1.md) (major: the production reaper re-checks a registry snapshot taken before the lifecycle lock, so it can tear down the sandbox of a shell that opened while it waited).
 
 ## Goal
 
@@ -136,6 +137,12 @@ Read the facts below first. Widen your reading only if a fact proves wrong, and 
 5. `grep -c "lifecycle.lock()" src/daemon/executor/shell_sandbox.rs` prints `2` or more: the open and the reaper (today `0`).
 6. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
 7. No test reached a real sbx: `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+8. **Bounce 1 ([bug-02b-1](bugs/bug-02b-1.md)): the production reaper re-checks the live registry under the lifecycle lock.**
+   - `grep -rqE "fn the_reaper_keeps_a_sandbox_whose_shell_registered_while_it_waited\b" src/ || echo missing` prints nothing. Today it prints `missing`.
+   - The test lives in `shell_sandbox.rs`'s tests and drives the **production** `reap_shell_sandboxes` (a real `ShellRegistry`, the fake runner, its own `SandboxState`, `crate::test_home()` taken once). It holds `sandboxes.lifecycle`, adopts `de-shell-dddddddddddd` with `adopt_created`, then `tokio::join!`s the reaper with a future that yields once (`tokio::task::yield_now`), registers a shell naming that sandbox through `crate::shell::spawn_for_in_sandbox` with `spawn_in_process_host` (its host holds the per-id flock, so `host_is_alive` is true), and then drops the lifecycle guard. It `assert_eq!`s the returned list to `vec![]` and the recorded argv to an empty list.
+   - `cargo test --lib the_reaper_keeps_a_sandbox_whose_shell_registered_while_it_waited 2>&1 | grep 'test result: ok. 1 passed'` prints one line.
+   - Mutation, run once after you commit the fix: take the `with_shells` snapshot once before `reap_shell_sandboxes_in`, as `e66fd26d` does. The new test FAILS. Paste its `test result:` line, and restore with `git checkout -- src/daemon/executor/shell_sandbox.rs`.
+   - Re-run criteria 1–7 once and paste their output.
 
 ## Out of scope
 
@@ -332,3 +339,16 @@ kill: (-3204952): No such process
 **Commit:** e66fd26df33f5e0134474fc7b63fd768220c52f8
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review — 2026-12-16 (bounce 1)
+
+- **Gates (reviewer re-run, once each):** `cargo fmt --all -- --check` clean. `cargo build` 0 warnings. `cargo clippy --all-targets --all-features -- -D warnings` clean. `cargo test` gave 16 `test result: ok.` lines and 0 non-ok lines (4521 lib passed, 10 ignored).
+- **Criteria 1–7:** all met. `sbx ls --json` printed `[]` before and after the reviewer's test run. `find ~/.daemoneye -newer <marker>`, excluding `var/log`, `var/run` and `var/index`, listed nothing.
+- **Mutation evidence:** accepted from the Update Log. All three mutations show the named test `FAILED` with its `test result:` line.
+- **Lock review:** `lifecycle` is taken only by `ensure_chat_sandbox`, the chat reaper, the shell reaper and the shell open. `ensure_sandbox`, `forget_and_teardown`, `record_egress`, `spawn_for_in_sandbox` and the startup-gate wait never take it, so the open cannot deadlock on itself. The open holds it across the gate wait in `ensure_sandbox`, as `ensure_chat_sandbox` already does.
+- **Bounced on:** [bug-02b-1](bugs/bug-02b-1.md) (major). Criterion 8 is new and fails on `e66fd26d`.
+- **Nits (no bounce):**
+  - `tests/hygiene_allowlist.txt`: the `sbx_tests.rs` line was raised from 2236 to 2266 for the sweep test, with a reason. That is acceptable under the PE's rule. Putting the test in `src/shell/sbx_names.rs`'s test module (139 lines in all, no allowlist entry), which the closed file list allowed, would have avoided the raise.
+  - `startup_adopts_live_shell_sandboxes_as_created` tests `adopt_created` only. The `is_shell_sandbox` filter in `startup.rs` (lines 250–254) is inline and untested. The spec made that test conditional on factoring the filter out.
+  - `the_chat_reaper_never_reaps_a_shell_sandbox` uses `assert!(….is_empty())`. For an empty list that is a whole-value check, so it is acceptable.
+
