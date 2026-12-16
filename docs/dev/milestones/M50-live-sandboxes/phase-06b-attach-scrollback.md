@@ -1,7 +1,7 @@
 # Phase 06b — attach-scrollback-resize: scroll back while attached; a resize reaches the VM
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** done
 **Drafted:** 2026-12-16
 **Depends on:** phase 06a (`attach_keys` with the detach key and `ShellModes.alternate_screen`)
 **Estimated diff:** about +280 lines: one key rule, the model and status line, the paused resume, one live contract test, about eight tests
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-16 — drafted (todo).
+- 2026-12-16 — hard_fail → takeover → done: the architect finished and verified the executor's tree (33a044eb).
 
 ## Goal
 
@@ -89,7 +90,7 @@ Read the facts, and widen only if one proves wrong (log why in the Update Log). 
 
 ## Acceptance criteria (each fails today unless marked; run each from `bash -c '…'`, once)
 
-0. `sed -n '/Attach scrollback (M50 06b)/,$p' src/cli/attach.rs src/cli/tail.rs | grep -cE 'starts_with\(|\.contains\('` prints `0`. Mark the new tests in each file with a `// ── Attach scrollback (M50 06b)` comment line.
+0. `for f in src/cli/attach.rs src/cli/tail.rs; do sed -n '/Attach scrollback (M50 06b)/,$p' $f | grep -cE 'starts_with\(|\.contains\('; done` prints `0` twice. (Corrected at the takeover: the original ran one sed range over both files, which sed reads as one stream, so it could never print `0`.) Mark the new tests in each file with a `// ── Attach scrollback (M50 06b)` comment line.
 1. `for t in shift_pgup_scrolls_back_on_the_normal_screen shift_pgdn_scrolls_forward on_the_alt_screen_shift_pgup_is_a_byte_sequence the_attach_loop_scrolls_and_any_key_returns the_scrolled_status_line help_names_attach_scrollback a_paused_alt_screen_reads_keys_as_the_normal_screen; do grep -rqE "fn $t\b" src/ || echo "missing: $t"; done` prints nothing.
 2. `grep -c "fn a_resize_reaches_the_vm" tests/sbx_live.rs` prints `1`.
 3. `cargo test --test sbx_live 2>&1 | grep -c "a_resize_reaches_the_vm ... ignored"` prints `1`.
@@ -102,3 +103,35 @@ Read the facts, and widen only if one proves wrong (log why in the Update Log). 
 - Mouse-wheel scrolling.
 
 ## Update Log
+
+### Update — 2026-12-16 11:36 (started)
+
+Work on phase 06b has begun: the `scroll` key rule on `AttachKeys`, the loop's
+scroll handling, the scrolled status line, the paused-mode rule, the help line,
+and the live resize contract test, each with its tests.
+
+### Review verdict — 2026-12-16 (after takeover)
+
+- **Verdict:** escalated. The executor implemented the whole phase in 395 turns, then the governor halted it on IdenticalToolCallRepetition (six identical `bash` calls running criterion 0). The work was complete and correct. The architect took it over, verified it and committed it as `33a044eb`.
+- **Root cause: the spec.** Criterion 0 ran one `sed -n '/marker/,$p'` over two files. sed reads them as a single stream, so the range ran from the marker in `attach.rs` through every older test in `tail.rs`. It could never print `0`, and the executor kept re-checking it. The corrected criterion runs per file and prints `0` twice.
+- **Bounces:** none.
+- **Executor:** GLM-5.3-Flash. Claude Opus 5.5 (direct) did the takeover.
+- **Takeover change:**
+  - The live test first failed: `stty size` still said `24 80` right after the resize.
+  - The cause is that sbx forwards the window change to the VM asynchronously. The test typed `stty size` once, straight after the resize.
+  - The test now retypes `stty size` every 2 s for up to 30 s. The live run then passed: `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 9.58s`, and `sbx ls --json` printed `[]` after it.
+  - So a resize does reach the VM.
+- **Scope deviations:** an extra test, `the_attach_loop_scroll_page_moves_one_page`, pins one page as the body height. Accepted.
+- **Calibration:** dry-run every acceptance grep against the tree as it will stand after the phase. Watch for multi-file `sed` ranges; this repo's [[spec-grep-collisions]] note already names the pattern. The architect wrote this criterion and did not dry-run it.
+- **Takeover evidence:**
+  - `cargo fmt --all -- --check` and clippy `-D warnings` are clean.
+  - `cargo test` printed 16 `test result:` lines, all `ok.` (lib: `test result: ok. 4614 passed; 0 failed; 10 ignored`). The hygiene gate passed.
+  - `sbx ls --json` printed `[]` before and after the run.
+  - The real-HOME leak check printed nothing.
+  - Criterion 0 (per file) printed `0` and `0`. Criterion 1 printed nothing, and 2 printed `1`.
+  - Criterion 3: `test a_resize_reaches_the_vm ... ignored`.
+  - Each mutation was run once and restored, and each named test failed with `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4623 filtered out`:
+    1. Shift-PgUp taken on the alternate screen too → `on_the_alt_screen_shift_pgup_is_a_byte_sequence`.
+    2. No return-to-newest → `the_attach_loop_scrolls_and_any_key_returns`.
+    3. Running line shown while scrolled → `the_scrolled_status_line`.
+    4. `key_modes` ignores `paused` → `a_paused_alt_screen_reads_keys_as_the_normal_screen`.
