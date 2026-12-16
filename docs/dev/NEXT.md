@@ -21,11 +21,15 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 01 gate-keepalive-nits
+**Active phase:** M50 phase 02a shell-sandbox-engine
+([`phase-02a-shell-sandbox-engine.md`](milestones/M50-live-sandboxes/phase-02a-shell-sandbox-engine.md)),
+todo: `SandboxKind::Shell`, the built-in agent list, a workload override
+on the create, and `open_sandbox_shell` (an internal API only).
+
+M50 history: Phase 01 gate-keepalive-nits
 ([`phase-01-gate-keepalive-nits.md`](milestones/M50-live-sandboxes/phase-01-gate-keepalive-nits.md)),
-todo: #35 (the startup gate's wait runs under the turn's keepalive) and
-#36 (the M49 nits). The PE confirms M50's proposed decisions before
-phase 02 is drafted.
+done 2026-12-16 (approved first try, after one refined re-dispatch from a
+read-only stall; #35 and #36 fixed).
 
 M49 closed: the retrospective is in the milestone README. The PE signed
 off on M49 and on the WORKFLOW.md validated-example fold (pre-dispatch

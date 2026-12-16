@@ -1,0 +1,164 @@
+# Phase 02a — shell-sandbox-engine: open a PTY shell in a fresh sandbox built from a named profile
+
+**Milestone:** M50 — Live sandboxes
+**Status:** todo
+**Drafted:** 2026-12-16
+**Depends on:** phase 01 (the gate wait now runs under keepalives)
+**Estimated diff:** about +350 lines: one naming module moved out of `sbx.rs`, one `SandboxKind` variant, an agent list, a workload override on the create path, one new executor module, eight tests
+**Tags:** language=rust, kind=feature, size=m
+
+## Status history
+
+- 2026-12-16 — drafted (todo).
+
+## Goal
+
+Give the daemon an internal way to open a PTY shell that runs inside a **fresh sbx sandbox built from a named profile**, optionally with one of sbx's built-in agents (`claude`, `codex`, …) as the sandbox's workload. Every existing shell tool and the user's `/attach` then work on that shell unchanged, because it is an ordinary `ShellRecord` whose `sandbox` is set.
+
+This phase builds only the engine. Phase 02b ties the sandbox's life to the shell (teardown on close and exit, the sweep), and phase 03 puts it behind `open_shell(sandbox: …)` with an approval panel. **No AI tool changes here.**
+
+## Decisions this phase implements (M50 README § Decisions confirmed)
+
+- Sandbox shells are **local only**: a profile with a `cloud = { … }` table is refused.
+- `agent` names one of sbx's built-in agents, which becomes the sandbox's workload (the positional argument of `sbx create`). The profile supplies everything else: mixins, kit args, network, mounts and secrets.
+- One sandbox per shell. It is never shared with another shell.
+
+## You have 1200 turns (max_turns). Use them efficiently.
+
+Read the facts below first. Widen your reading only if a fact proves wrong, and log why in the Update Log. **Make your first edit by turn 8.** Edit 1 is a pure move. Do it before you read anything except `src/shell/sbx.rs` lines 1–90 and `src/shell/mod.rs`.
+
+## Facts (checked at drafting against `c9df10ff`)
+
+1. **`src/shell/sbx.rs` is on the hygiene allowlist** (`tests/hygiene_allowlist.txt`: `file src/shell/sbx.rs 947`). Its production line count may never grow. This phase moves the naming block out (edit 1), so the file shrinks and has room for nothing new. The allowlist line keeps its number unless the gate says "remove it", which it will not, because the file stays over 800.
+2. **The naming block** in `sbx.rs` runs from the `SandboxKind` enum through `is_cloud_sandbox`:
+   - the four `*_PREFIX` consts and `MAX_NAME_LEN`;
+   - `sandbox_name`, `is_daemon_sandbox`, `is_fit_sandbox` and `is_cloud_sandbox`.
+
+   Child modules of `sbx.rs` follow the `sbx_kit` / `sbx_secret` pattern: a file in `src/shell/`, declared in `src/shell/mod.rs`, with its items `pub use`d from `sbx.rs`. Every existing path, such as `crate::shell::sbx::sandbox_name` and `crate::daemon::executor::sbx::SandboxKind`, must keep resolving.
+3. **`ghost_sandbox::ensure_sandbox(sandboxes, run, cfg, kind, id, profile)`** does several things, in order:
+   - resolves the profile with `sbx_lifecycle::profile_for`, which **silently falls back to the default profile for an unknown name**;
+   - maps a cloud profile by kind (`Chat` is refused with a sentence naming the profile);
+   - runs the mount pre-check;
+   - returns at once if the name is already in `created`;
+   - waits on the startup gate, runs the preflight, sets the secrets, and calls `sbx_lifecycle::create_sandbox(run, cfg, profile, kind, id, kits_dir)`;
+   - on `Ok`, inserts the name into `created`.
+
+   `create_sandbox` resolves the workload with `resolve_kit_ref(&profile.kit, kits_dir)`, then calls `create_with(run, cfg, &profile, &name, &workload, &mixins)`.
+4. **Spawning a sandbox shell.**
+   - `crate::shell::spawn_for_in_sandbox(reg, owner, max_per_owner, sandbox, dedicated, spawn)` registers a `ShellRecord` whose `sandbox` is `Some(sandbox)`, and calls `spawn(id)`. Production passes `|id| crate::shell::spawn_sbx_host(id, &sandbox, rows, cols)` (`src/shell/session.rs`).
+   - `bg_shell::start_background_in_sandbox_with` is the existing caller to mirror: spawn, then `crate::shell::await_ready(&socket, deadline)`, and on a ready failure remove the record.
+   - Tests inject the spawn: `bg_shell.rs`'s tests use `spawn_in_process_host`, which serves the id's socket in-process.
+5. **Test support** (`ghost_sandbox::test_support`):
+   - `fake()` returns `(SbxRunner, recorded argv list, canned runs)`;
+   - `push_ready(&canned)` queues a passing preflight;
+   - `ok_run` and `run(code, out, err)` build canned answers;
+   - `enabled_sbx()` is an enabled `SandboxConfig`.
+
+   A test that creates uses its **own** `SandboxState::default()`, never the shared `test_sandboxes()`. `crate::test_home()` is non-reentrant: take it once per test, and never write the real `~/.daemoneye`.
+6. **`HOST_PROFILE`** (`"host"`) in `ghost_sandbox.rs` means "unsandboxed". It is never a sandbox profile.
+7. **The built-in agents in sbx v0.56.0** (`sbx create --help`, "Available agents") are `claude`, `codex`, `copilot`, `cursor`, `devin`, `docker-agent`, `droid`, `kiro`, `opencode` and `shell`.
+8. **Measured on pinky** (sbx v0.56.0, 2026-12-16):
+   - `sbx create --name X --no-progress --pull missing --static-mcp none claude` succeeds in about 18 s on a warm cache;
+   - `sbx exec -it X bash -lc claude` starts Claude Code's TUI;
+   - a `TIOCSWINSZ` on the outer PTY reaches the VM: `stty size` reads `40 132` after a resize from `30 100`.
+
+   Nothing here needs a live sbx: every test uses the fake runner.
+9. **The lint-fix hook** runs `cargo clippy --fix` (lib only) after every write. It deletes imports that only tests use, so import test-only items inside `mod tests`.
+
+## Closed file list
+
+- `src/shell/sbx.rs`, `src/shell/sbx_names.rs` (new), `src/shell/mod.rs`
+- `src/daemon/executor/ghost_sandbox.rs`
+- `src/daemon/executor/sbx_lifecycle.rs`
+- `src/daemon/executor/shell_sandbox.rs` (new), `src/daemon/executor/mod.rs` (the `mod` line)
+- any caller that only needs a new `None` argument because a signature grew
+- this phase doc, and the M50 README row
+
+## Edit order
+
+1. **Move the naming block** (Fact 2) verbatim into `src/shell/sbx_names.rs`, with its doc comments. Re-export it from `sbx.rs` (`pub use super::sbx_names::{…}`), and declare the module in `src/shell/mod.rs`. Make no other change in this edit. `cargo build` and the hygiene test must pass before you go on.
+2. **`SandboxKind::Shell`** in `sbx_names.rs`, with the prefix `de-shell-`.
+   - `sandbox_name` maps `Shell` to it.
+   - `is_daemon_sandbox` matches it, so the startup sweep covers `de-shell-*`.
+   - Add `pub fn is_shell_sandbox(name)`, true only for `de-shell-*` names.
+3. **The agent list** in `sbx_names.rs`: `pub const BUILTIN_AGENTS: &[&str]` holding Fact 7's ten names, in that order, and `pub fn is_builtin_agent(name) -> bool` (exact match only).
+4. **A workload override on the create path.** `create_sandbox` and `ensure_sandbox` gain a trailing `workload: Option<&str>`.
+   - `Some(agent)` replaces the profile's `kit` as the workload. The mixins, kit args, network, mounts, secrets and shape still come from the profile.
+   - `None` keeps today's behaviour exactly, and every existing caller passes `None`. The existing argv-pinning tests must pass unchanged.
+5. **`ensure_sandbox` handles `SandboxKind::Shell`.**
+   - A cloud profile is refused before any sbx call: `sandbox unavailable: profile <name> is a cloud profile …, and sandbox shells run locally`.
+   - Otherwise it behaves as `Chat` does.
+6. **The new module `src/daemon/executor/shell_sandbox.rs`.** It holds `pub async fn open_sandbox_shell_with<F, Fut>(…)`, generic over the spawn as `start_background_in_sandbox_with` is, plus a thin production `open_sandbox_shell` that passes `spawn_sbx_host`.
+   - **Inputs:** the `SandboxState`, the runner, the `SandboxConfig`, the `ShellRegistry`, the owner, `max_per_owner`, `profile: &str`, `agent: Option<&str>`, `rows`, `cols` and the spawn.
+   - **Output:** a struct carrying the `ShellId`, the sandbox name, the profile name and the workload actually used. The workload is the agent, or else the profile's `kit`.
+   - **Refusals.** Each is an `Err(String)` with a full sentence starting `sandbox unavailable:`, returned **before any sbx call**, in this order:
+     1. `[sandbox] enabled = false`;
+     2. `profile == "host"` (Fact 6);
+     3. a profile that is neither `"default"` nor a key of `cfg.profile`. The sentence names the profile and lists the configured profile names. `"default"` means `SandboxProfile::default()`, which is `ensure_sandbox`'s `profile: None`;
+     4. an `agent` that is not built in. The sentence lists `BUILTIN_AGENTS`.
+   - **Then:**
+     - mint a fresh unique id, and with it the name `de-shell-<12 lowercase hex>`. It is never derived from the shell id, because shell ids are reused across restarts;
+     - `ensure_sandbox(…, SandboxKind::Shell, &id, profile, agent)`;
+     - `spawn_for_in_sandbox(…, dedicated = false, spawn)`, then `await_ready`.
+   - **Any failure after the sandbox was created** (the spawn, the ready wait, the registry cap) removes the shell record if one was made, calls `ghost_sandbox::forget_and_teardown` for the sandbox, and returns the error as a sentence. **A failed open never leaves a sandbox behind.**
+
+## Tests (named; none exists today)
+
+- `shell_sandbox_names_are_daemon_names` (`sbx_names.rs`):
+  - `sandbox_name(SandboxKind::Shell, "abc")` is `de-shell-abc`;
+  - `is_daemon_sandbox` and `is_shell_sandbox` are true for it;
+  - `is_shell_sandbox` is false for `de-shellx`, `de-chat-x` and `x-de-shell-y`.
+- `builtin_agents_match_exactly` (`sbx_names.rs`): `claude` and `docker-agent` are true; `Claude`, `claude `, `docker` and `` are false.
+- `a_workload_override_replaces_only_the_positional` (`sbx_lifecycle.rs`):
+  - a fake-runner `create_sandbox` with `Some("codex")` puts `codex` last on the create argv;
+  - it keeps the `daemoneye` mixin and the profile's mixins and network flags;
+  - the same call with `None` gives the profile's `kit` last.
+- `a_cloud_profile_is_refused_for_a_shell_sandbox` (`ghost_sandbox.rs`): `ensure_sandbox` with `SandboxKind::Shell` and a profile holding a `cloud` table is `Err`, contains `sandbox shells run locally`, and recorded **no** sbx argv.
+- `open_refuses_before_any_sbx_call` (`shell_sandbox.rs`). Four cases, each with its own assertion message, and each an `Err` with an empty argv record:
+  - the sandbox disabled;
+  - profile `host`;
+  - profile `nope` (the error names `nope`);
+  - agent `vim` (the error names `claude`).
+- `open_creates_the_sandbox_and_registers_a_sandbox_shell` (`shell_sandbox.rs`):
+  - fake runner with `push_ready` and an ok create, and the in-process spawn;
+  - the result's sandbox starts `de-shell-`;
+  - the registry holds one record for that shell id, whose `sandbox` is that name and `dedicated` is false;
+  - the recorded create argv ends with the profile's workload.
+- `open_with_an_agent_uses_it_as_the_workload` (`shell_sandbox.rs`): the same as the test above with `agent: Some("claude")`; the create argv ends with `claude`, and the result's workload is `claude`.
+- `a_failed_spawn_tears_the_sandbox_down` (`shell_sandbox.rs`):
+  - the spawn returns `Err`;
+  - the result is `Err`;
+  - the recorded argv include an `rm` of the minted `de-shell-*` name, after its `create`;
+  - the name is no longer in the state's `created` set, and the registry holds no record.
+
+## Mutation checks (run each once; restore with `git checkout -- <file>`; each named test must FAIL)
+
+1. In `open_sandbox_shell_with`, skip `forget_and_teardown` on a spawn failure → `a_failed_spawn_tears_the_sandbox_down` fails.
+2. In `is_daemon_sandbox`, drop the shell prefix → `shell_sandbox_names_are_daemon_names` fails.
+3. Ignore `workload` in `create_sandbox` → `a_workload_override_replaces_only_the_positional` fails.
+
+## Spec
+
+1. **Break down.** Make edit 1 by turn 8, then seed your tasks from the edit order.
+2. **Implement.** Make edits 1–6 in order, with the eight named tests.
+3. **DoD.**
+   - `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test` all pass: `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0`.
+   - Run each of the three mutation checks once.
+4. **Evidence.** Paste into the Update Log each acceptance criterion's output, and each mutation's `FAILED` test name together with its `test result:` line. Pin only the `test result:` lines.
+
+## Acceptance criteria (each fails today unless marked; run each from `bash -c '…'`, once)
+
+1. `for t in shell_sandbox_names_are_daemon_names builtin_agents_match_exactly a_workload_override_replaces_only_the_positional a_cloud_profile_is_refused_for_a_shell_sandbox open_refuses_before_any_sbx_call open_creates_the_sandbox_and_registers_a_sandbox_shell open_with_an_agent_uses_it_as_the_workload a_failed_spawn_tears_the_sandbox_down; do grep -rqE "fn $t\b" src/ || echo "missing: $t"; done` prints nothing.
+2. `test -f src/shell/sbx_names.rs && grep -c "de-shell-" src/shell/sbx_names.rs` prints `1` or more.
+3. `grep -c "fn sandbox_name\|fn is_daemon_sandbox" src/shell/sbx.rs` prints `0`: the naming block moved.
+4. `cargo test --test hygiene 2>&1 | grep 'test result'` shows `0 failed` (preservation; the allowlist file is not edited).
+5. `git diff --stat c9df10ff -- tests/hygiene_allowlist.txt` prints nothing (preservation).
+6. `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` prints `0` (preservation).
+7. No test reached a real sbx: `sbx ls --json` prints `[]` before and after the full test run (preservation; run it once each time).
+
+## Out of scope
+
+- Tearing the sandbox down when its shell closes or exits, the startup sweep and adoption tests. These are phase 02b.
+- Any AI tool, IPC, prompt, or docs change. These are phase 03.
+
+## Update Log
