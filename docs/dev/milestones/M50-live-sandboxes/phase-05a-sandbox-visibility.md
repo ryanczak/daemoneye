@@ -1,7 +1,7 @@
 # Phase 05a — sandbox-visibility: the profile on the shell, shown wherever shells are
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-16
 **Depends on:** phase 03b (`open_shell(sandbox)`), phase 02a (`de-shell-*` names, the sandbox sidecar)
 **Estimated diff:** about +300 lines: a record field and its sidecar line, two IPC fields, four renders, one label, about ten tests
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-16 — drafted (todo).
+- 2026-12-16 — hard_fail (NoProgressStall, 100 read-only turns at turn 328) → takeover → done (f0cdf60d).
 
 ## Goal
 
@@ -114,3 +115,35 @@ with it. Facts re-checked against the tree (they hold: `ShellRecord.sandbox`
 in `registry.rs`, the one-line sidecar write from `spawn_sbx_host`, and the
 test-only `ShellInfo` literals in `agents.rs`, `top.rs`, `slash.rs`,
 `top_load.rs`). Beginning Edit 1: the `ShellRecord.profile` field.
+
+### Takeover — 2026-12-16
+
+The executor stalled with `NoProgressStall { consecutive_read_only: 100 }` after 328 turns. Before stalling it committed part 1 (`d590d529`: the record field, the sidecar's profile line and its reader, adoption, and four of the sidecar tests) and left the wire field, the renders and the label uncommitted. It stalled while debugging `an_opened_sandbox_shell_records_its_profile`.
+
+Its open path wrote the sidecar **before** the create, keyed by the sandbox hex rather than the shell id. That gave a stray `<hex>.sandbox` file, which no shell would ever read. The architect:
+
+- removed that write. The production spawn (`spawn_sbx_host(…, Some(profile), …)`) already writes the profile line, and the record is stamped after the spawn;
+- narrowed that test to the record;
+- made `a_sidecar_with_a_profile_line_reads_both` write through `write_sandbox_sidecar`, so the write's format is pinned too;
+- added the six missing tests;
+- added an allowlist line for `src/daemon/server/shells.rs` (801), with a reason.
+
+### Review verdict — 2026-12-16
+
+- **Verdict:** escalated (session takeover after a hard_fail).
+- **Bounces:** none. One hard_fail.
+- **Executor:** GLM-5.3-Flash wrote part 1 and the uncommitted renders and label. Claude Opus 5.5 (direct) did the takeover in `f0cdf60d`.
+- **Scope deviations:**
+  - Mutation 1 is caught by `a_sidecar_with_a_profile_line_reads_both`, not by `an_opened_sandbox_shell_records_its_profile`: the in-process test spawn writes no sidecar.
+  - Two allowlist lines, each with a reason: `registry.rs` 835 (the executor's) and `shells.rs` 801.
+- **Calibration:** the spec asked one test to check a file that only the production spawn writes. The executor then bent the production code to satisfy the test. A spec should not pin a side effect that only an untestable seam produces.
+- **Evidence:**
+  - fmt and clippy `-D warnings` are clean.
+  - `cargo test` printed 16 `test result:` lines, all `ok.` (lib: `test result: ok. 4578 passed; 0 failed; 10 ignored`).
+  - `sbx ls --json` printed `[]` before and after the run.
+  - The real-HOME leak check printed nothing.
+  - Criterion 1 printed nothing, criterion 2 printed `1`, and criterion 3 printed `0`.
+  - Mutations, each followed by a restore. Each run printed `test result: FAILED. 0 passed; 1 failed`:
+    - dropping the profile line from the write failed `a_sidecar_with_a_profile_line_reads_both`;
+    - making the label ignore the sandbox failed `a_sandbox_shell_label_names_the_sandbox`;
+    - returning `Invalid` on a bad profile line failed `a_bad_profile_line_keeps_the_sandbox`.
