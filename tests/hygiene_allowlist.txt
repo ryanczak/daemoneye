@@ -35,8 +35,9 @@ test src/daemon/executor/sbx_tests.rs 2266
 
 # M48 phase-05 — the sandbox placement and serde tests grew
 # dispatch_tests.rs past the test cap. M49 phase-09b3 — apply_sandbox_fit
-# (the minimal_args arm and the group entry).
-test src/ai/tools/dispatch_tests.rs 2039
+# (the minimal_args arm and the group entry). M50 phase-04b — run_sandbox
+# (the minimal_args arm and the approval-gate test).
+test src/ai/tools/dispatch_tests.rs 2057
 
 # M49 phase-06 — the `pub mod sbx_fit;` line pushed executor/mod.rs one line
 # over its cap; production is otherwise untouched. Phase-07a adds
@@ -51,7 +52,8 @@ file src/daemon/executor/mod.rs 812
 # M49 phase-07b2 — trial_sandbox: the new tool's arm in the one per-tool
 # match of each (route's dispatch, the wire arguments) took both past 150.
 # M49 phase-09b3 — apply_sandbox_fit (one more arm each).
-fn src/ai/types/pending_wire.rs PendingCall::arguments_value 157
+# M50 phase-04b — run_sandbox (one more arm in the wire arguments).
+fn src/ai/types/pending_wire.rs PendingCall::arguments_value 166
 # M49 phase-09b3 — the pass-record block in trial_sandbox.
 # M49 phase-10e0 — the pass-record block moved out into record_verdict,
 # bringing trial_sandbox back under the line cap; line removed.
@@ -61,8 +63,10 @@ fn src/ai/types/pending_wire.rs PendingCall::arguments_value 157
 fn src/daemon/executor/route.rs route 200
 # M50 phase-03b — the two new `open_shell` arguments (`sandbox`, `agent`)
 # add fields to `OpenShellArgs` and one `ParamDef` pair in defs, pushing
-# args.rs past its cap.
-file src/ai/tools/args.rs 802
+# args.rs past its cap. M50 phase-04b — `run_sandbox` adds `RunSandboxArgs`
+# and its `impl_tool_args!` line.
+file src/ai/tools/args.rs 810
 # M50 phase-03a — the SandboxShellPrompt / SandboxShellResponse variants and
-# their wire tests push src/ipc.rs past its cap.
-file src/ipc.rs 808
+# their wire tests push src/ipc.rs past its cap. M50 phase-04b — one
+# `#[serde(default)] command` field on `SandboxShellPrompt`.
+file src/ipc.rs 812

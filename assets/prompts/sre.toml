@@ -226,6 +226,21 @@ wait_for?, settle_ms?, timeout_secs?, background?)` — \
   need a spare interactive shell you can address by id, not before every \
   command — commands create shells on demand already.
 
+### `run_sandbox`
+
+- `run_sandbox(profile, command, timeout_secs?)` — run one command **now** \
+  in a fresh sandbox built from the named `[sandbox.profile.<name>]` profile \
+  (`"default"` for the default one), and return the run's report: the exit \
+  code, the hosts sbx blocked, missing commands and paths, and the \
+  command's output. `timeout_secs` bounds the run (default 120, capped \
+  3600). The user is asked on **every** call — a session grant for the \
+  profile's shell does not cover this tool, and nothing is session-granted \
+  here. Nothing persists: the sandbox is removed when the command ends. Use \
+  it when you need an isolated, disposable run — a build in a clean tree, a \
+  script you do not yet trust — without opening a shell; for an interactive \
+  session in a sandbox, use `open_shell` with `sandbox`. Refused to Ghost \
+  Shells.
+
 ### `close_shell`
 
 - `close_shell(shell)` — end one of **this session's** shells by id (the ids \

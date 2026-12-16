@@ -1,7 +1,7 @@
 # Phase 04b — run-sandbox: the `run_sandbox` tool
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-16
 **Depends on:** phase 04a (`run_in_sandbox`, `SandboxRunReport`), phase 03a/03b (the sandbox prompt, `sandbox_shell_refusal`)
 **Estimated diff:** about +450 lines: one new tool end to end, a `command` field on the sandbox prompt, the client's ask-every-time branch, the docs, eleven tests
@@ -157,3 +157,36 @@ Read the facts first. Widen your reading only if a fact proves wrong, and log wh
 - `keep` (phase 11), and `/sandbox` and the status bar (phase 05).
 
 ## Update Log
+
+### Update — 2026-12-16 11:45 (started)
+
+Work has begun: status flipped to in-progress in the phase doc and the M50 README; editing proceeds per the edit order.
+
+### Update — 2026-12-16 (end-to-end verification)
+
+All acceptance criteria were run against the real tree after the full `cargo test` pass.
+
+**Criterion 1 — the eleven named tests exist in `src/`:**
+`for t in run_sandbox_is_refused_to_a_ghost … run_sandbox_is_approval_gated; do grep -rqE "fn $t\b" src/ || echo "missing: $t"; done` printed nothing.
+
+**Criterion 2 —** `grep -c '"run_sandbox"' src/ai/tools/defs.rs` printed `2`.
+
+**Criterion 3 —** `grep -c "63 tools: 34 core + 29 deferred" CLAUDE.md` printed `1`.
+
+**Criterion 4 —** `grep -c "run_sandbox" assets/prompts/sre.toml README.md` printed `assets/prompts/sre.toml:2` and `README.md:1`.
+
+**Criterion 5 (preservation) —** `git diff ad7ceeee -- src/ipc.rs | grep -c "PROTOCOL_VERSION"` printed `0`.
+
+**Criterion 6 (preservation) —** `cargo test 2>&1 | grep 'test result' | grep -vc 'ok\.'` printed `0` (16 suites, all `ok`; doc_truth and hygiene included).
+
+**Criterion 7 (preservation) —** `sbx ls --json` printed `[]` before the test run and `[]` again after it (checked once each); no test reached a real sbx.
+
+**Mutation checks (each run once, then the production line restored; the named test FAILED under the mutation):**
+
+- Run branch consults the session grant (`if approval.sandbox_profiles.contains(profile)`, `command.is_none()` dropped) → `cli::commands::stream::prompts_sandbox::run_tests::the_run_panel_is_asked_every_time ... FAILED` / `test result: FAILED. 0 passed; 1 failed`.
+- `sandbox_shell_refusal` moved after the prompt → `daemon::executor::dispatch_open_shell::run_tool_tests::run_sandbox_refuses_an_unknown_profile_before_the_prompt ... FAILED` / `test result: FAILED. 0 passed; 1 failed`.
+- `Declined` treated as `Approved` (arm bodies swapped) → `daemon::executor::dispatch_open_shell::run_tool_tests::a_declined_run_makes_no_sbx_call ... FAILED` / `test result: FAILED. 0 passed; 1 failed`.
+
+**Gate commands:** `cargo fmt --all -- --check` clean; `cargo build` clean; `cargo clippy --all-targets --all-features -- -D warnings` clean; `cargo test` — `test result: ok. 4566 passed; 0 failed; 10 ignored` on the lib suite plus 15 further suites all `ok`.
+
+Note: the hygiene caps needed three allowlist entries raised with reason lines (`args.rs` 802→810, `src/ipc.rs` 808→812, `PendingCall::arguments_value` 157→166, `dispatch_tests.rs` test cap 2039→2057), and `tests/doc_truth.rs`'s pinned sre.toml heading count went 11→12 for the new `### run_sandbox` section. `src/daemon/executor/route.rs`'s `route` stayed within its allowlisted 200 lines: the new arm reuses the existing `dispatch_open_shell::dispatch` arm, so `route.rs` grew by one token on an existing line and needed no count change.

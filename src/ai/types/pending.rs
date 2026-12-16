@@ -378,6 +378,13 @@ pub enum CallKind {
         kit_yaml: String,
         profile_toml: String,
     },
+    /// Run one command now in a fresh sandbox built from a profile (M50
+    /// 04b). Always asked.
+    RunSandbox {
+        profile: String,
+        command: String,
+        timeout_secs: Option<u64>,
+    },
     /// Bind a fit that passed its trial (M49 09b3).
     ApplySandboxFit {
         target: String,
@@ -521,6 +528,7 @@ impl PendingCall {
                 | CallKind::LoadTools { .. }
                 | CallKind::ActivateSkill { .. }
                 | CallKind::TrialSandbox { .. }
+                | CallKind::RunSandbox { .. }
                 | CallKind::Skill(SkillCall::List {})
                 | CallKind::RunLog(_)
                 | CallKind::Mcp { .. }
@@ -543,6 +551,7 @@ impl PendingCall {
             CallKind::LoadTools { .. } => "load_tools",
             CallKind::ActivateSkill { .. } => "activate_skill",
             CallKind::TrialSandbox { .. } => "trial_sandbox",
+            CallKind::RunSandbox { .. } => "run_sandbox",
             CallKind::ApplySandboxFit { .. } => "apply_sandbox_fit",
             CallKind::Skill(SkillCall::List {}) => "list_skills",
             CallKind::Skill(SkillCall::Install { .. }) => "install_skill",

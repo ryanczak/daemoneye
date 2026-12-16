@@ -389,6 +389,13 @@ pub(super) struct TrialSandboxArgs {
 }
 
 #[derive(Deserialize)]
+pub(super) struct RunSandboxArgs {
+    profile: String,
+    command: String,
+    timeout_secs: Option<u64>,
+}
+
+#[derive(Deserialize)]
 pub(super) struct ApplySandboxFitArgs {
     target: String,
 }
@@ -783,6 +790,7 @@ impl_tool_args!(SetConfigSecretArgs => Config(ConfigCall::SetConfigSecret) { key
 
 impl_tool_args!(RestartDaemonArgs => Config(ConfigCall::RestartDaemon) { cancel_running });
 impl_tool_args!(TrialSandboxArgs => TrialSandbox { target, kit_yaml, profile_toml });
+impl_tool_args!(RunSandboxArgs => RunSandbox { profile, command, timeout_secs });
 impl_tool_args!(ApplySandboxFitArgs => ApplySandboxFit { target });
 impl_tool_args!(RunLogTailArgs => RunLog(RunLogCall::RunLogTail) { run_id, limit });
 impl_tool_args!(RunLogSearchArgs => RunLog(RunLogCall::RunLogSearch) { run_id, query, limit });

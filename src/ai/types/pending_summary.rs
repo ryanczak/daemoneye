@@ -86,6 +86,10 @@ impl PendingCall {
             },
             CallKind::TrialSandbox { target, .. } => target.clone(),
             CallKind::ApplySandboxFit { target } => target.clone(),
+            CallKind::RunSandbox { command, .. } => {
+                let q = crate::util::truncate_chars(command, 60);
+                q.to_string()
+            }
             CallKind::Skill(SkillCall::List {}) => String::new(),
             CallKind::Skill(SkillCall::Install { source, name }) => match name {
                 Some(name) => format!("{source} name={name}"),

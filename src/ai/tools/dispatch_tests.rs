@@ -11,10 +11,10 @@ use std::collections::BTreeMap;
 
 #[test]
 fn tool_table_counts_are_current() {
-    assert_eq!(TOOLS.len(), 62, "total tools");
+    assert_eq!(TOOLS.len(), 63, "total tools");
     assert_eq!(
         TOOLS.iter().filter(|t| t.deferred_group.is_none()).count(),
-        33,
+        34,
         "core tools"
     );
     assert_eq!(
@@ -179,7 +179,7 @@ fn e2e_shell_context_tool_surface() {
         "get_terminal_context must be absent from TOOLS"
     );
     let core = TOOLS.iter().filter(|t| t.deferred_group.is_none()).count();
-    assert_eq!(core, 33, "the skill writers are all deferred");
+    assert_eq!(core, 34, "the skill writers are all deferred");
     let rendered = render_gemini(&TOOLS.iter().collect::<Vec<_>>());
     let blob = serde_json::to_string(&rendered).expect("render must serialize");
     assert!(
@@ -242,6 +242,7 @@ fn minimal_args(name: &str) -> Value {
         "delete_agent" => json!({"name": "analyst"}),
         "await_agent_result" => json!({"job_id": "ghost-abc-123", "agent_name": "analyst"}),
         "open_shell" => json!({}),
+        "run_sandbox" => json!({"profile": "default", "command": "echo hi"}),
         "close_shell" => json!({"shell": "s3"}),
         "watch_shell" => json!({"shell": "s3", "timeout_secs": 5, "pattern": "x"}),
         "send_input" => json!({"shell": "s3", "text": "y", "enter": false}),
@@ -941,8 +942,8 @@ fn loaded_group_names_render_their_schemas() {
 fn every_tool_has_a_category() {
     assert_eq!(
         TOOLS.len(),
-        62,
-        "tool count should match the 33 core + 29 deferred claim"
+        63,
+        "tool count should match the 34 core + 29 deferred claim"
     );
     for t in TOOLS {
         assert!(
@@ -962,7 +963,7 @@ fn category_counts_match_the_assignment() {
     assert_eq!(counts.get(&Category::Read), Some(&26), "Read count");
     assert_eq!(counts.get(&Category::Write), Some(&25), "Write count");
     assert_eq!(counts.get(&Category::Search), Some(&4), "Search count");
-    assert_eq!(counts.get(&Category::Run), Some(&6), "Run count");
+    assert_eq!(counts.get(&Category::Run), Some(&7), "Run count");
     assert_eq!(counts.get(&Category::Meta), Some(&1), "Meta count");
     assert_eq!(counts.values().sum::<usize>(), TOOLS.len());
 }
@@ -2036,4 +2037,21 @@ fn agent_sandbox_reference_create_agent_carries_sandbox() {
         agent.sandbox, None,
         "an omitted sandbox is the default profile"
     );
+}
+
+#[test]
+fn run_sandbox_is_approval_gated() {
+    assert!(
+        APPROVAL_GATED_TOOLS.contains(&"run_sandbox"),
+        "run_sandbox must be approval-gated: the user is asked on every call"
+    );
+    let def = TOOLS
+        .iter()
+        .find(|t| t.name == "run_sandbox")
+        .expect("run_sandbox must exist in TOOLS");
+    assert_eq!(
+        def.deferred_group, None,
+        "run_sandbox is core (deferred_group: None)"
+    );
+    assert_eq!(def.category, Category::Run);
 }

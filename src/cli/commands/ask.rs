@@ -236,6 +236,7 @@ mod tests {
     #[test]
     fn raw_mode_denies_a_sandbox_shell_prompt() {
         let reply = auto_deny_raw_prompt(&Response::SandboxShellPrompt {
+            command: None,
             id: "s9".to_string(),
             profile: "default".to_string(),
             lines: vec!["profile: default".to_string()],

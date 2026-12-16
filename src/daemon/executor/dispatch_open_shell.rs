@@ -57,7 +57,7 @@ where
     let resolved_profile = super::sbx_lifecycle::profile_for(&cfg.sandbox, Some(profile));
     let lines =
         crate::config::sandbox_shell_lines::sandbox_shell_lines(profile, &resolved_profile, agent);
-    let reply = ask_sandbox_shell(&call.id, profile, lines, client).await?;
+    let reply = ask_sandbox_shell(&call.id, profile, lines, None, client).await?;
     match reply {
         SandboxShellReply::Declined => Ok(ToolCallOutcome::Result(format!(
             "The user declined opening a sandbox shell with profile {profile}. \
@@ -240,7 +240,87 @@ where
             }
         }
 
+        CallKind::RunSandbox {
+            profile,
+            command,
+            timeout_secs,
+        } => {
+            run_sandbox(
+                call,
+                client,
+                &ctx,
+                is_ghost,
+                profile,
+                command,
+                *timeout_secs,
+            )
+            .await
+        }
+
         _ => anyhow::bail!("{} is not one of the shell opener", call.tool_name()),
+    }
+}
+
+/// The `run_sandbox` arm (M50 04b): run one command now in a fresh sandbox
+/// built from a profile, through phase 04a's engine. Asked on every call —
+/// never session-granted. Each refusal is a result the model reads that
+/// sends no frame and makes no sbx call, in order: ghost, an empty command,
+/// the engine's profile refusals, then the user.
+async fn run_sandbox<C>(
+    call: &PendingCall,
+    client: &mut C,
+    ctx: &SessionCtx<'_>,
+    is_ghost: bool,
+    profile: &str,
+    command: &str,
+    timeout_secs: Option<u64>,
+) -> anyhow::Result<ToolCallOutcome>
+where
+    C: super::client::ToolClient,
+{
+    let SessionCtx { sandboxes, .. } = ctx;
+    if is_ghost {
+        return Ok(ToolCallOutcome::Result(
+            "Error: run_sandbox is refused to a Ghost Shell: its commands \
+             already run in its own sandbox"
+                .to_string(),
+        ));
+    }
+    if command.trim().is_empty() {
+        return Ok(ToolCallOutcome::Result(
+            "Error: run_sandbox needs a command".to_string(),
+        ));
+    }
+    let cfg = crate::config::current();
+    if let Some(refusal) = super::shell_sandbox::sandbox_shell_refusal(&cfg.sandbox, profile, None)
+    {
+        return Ok(ToolCallOutcome::Result(format!("Error: {refusal}")));
+    }
+    let resolved_profile = super::sbx_lifecycle::profile_for(&cfg.sandbox, Some(profile));
+    let lines = crate::config::sandbox_shell_lines::sandbox_run_lines(profile, &resolved_profile);
+    let reply = ask_sandbox_shell(&call.id, profile, lines, Some(command), client).await?;
+    match reply {
+        SandboxShellReply::Declined => Ok(ToolCallOutcome::Result(format!(
+            "The user declined running the command in a sandbox with profile \
+             {profile}. Nothing was created."
+        ))),
+        SandboxShellReply::Redirect(text) => Ok(ToolCallOutcome::UserMessage(text)),
+        SandboxShellReply::Approved => {
+            let run = sandboxes.sbx_runner();
+            let report = super::client::with_keepalive_client(
+                client,
+                super::shell_sandbox::run_in_sandbox(
+                    sandboxes,
+                    &run,
+                    &cfg.sandbox,
+                    profile,
+                    command,
+                    timeout_secs.unwrap_or(120),
+                ),
+            )
+            .await?;
+            Ok(ToolCallOutcome::Result(report.render()))
+        }
     }
 }
 
@@ -711,7 +791,10 @@ mod sandbox_tests {
         );
         let prompts = prompt_frames(&run.frames);
         assert_eq!(prompts.len(), 1, "exactly one prompt: {run:?}");
-        let Response::SandboxShellPrompt { id, profile, lines } = prompts[0] else {
+        let Response::SandboxShellPrompt {
+            id, profile, lines, ..
+        } = prompts[0]
+        else {
             panic!("expected a SandboxShellPrompt, got {run:?}");
         };
         assert_eq!(id, "sb-1");
@@ -1045,6 +1128,319 @@ mod owner_tests {
         assert!(
             live.is_empty(),
             "no live shell the ghost opened remains (the reaper owns the exited records): {live:?}"
+        );
+    }
+}
+
+/// The `run_sandbox` tool's tests (M50 04b): the refusals before the prompt,
+/// the prompt round trip with its command, the declined / redirected /
+/// approved answers, and the report.
+#[cfg(test)]
+mod run_tool_tests {
+    use super::super::{CallKind, PendingCall, SessionStore, with_sessions};
+    use super::harness::{SandboxRun, fake_runner_in, run_sandbox_call, sandbox_reply};
+    use super::*;
+
+    fn prompt_frames(frames: &[Response]) -> Vec<&Response> {
+        frames
+            .iter()
+            .filter(|f| matches!(f, Response::SandboxShellPrompt { .. }))
+            .collect()
+    }
+
+    async fn run_tool(
+        call: &PendingCall,
+        session_id: &str,
+        store: &SessionStore,
+        reg: &crate::shell::ShellRegistry,
+        sandboxes: &crate::daemon::executor::ghost_sandbox::SandboxState,
+        canned: Vec<u8>,
+    ) -> SandboxRun {
+        run_sandbox_call(call, session_id, store, reg, sandboxes, canned).await
+    }
+
+    #[tokio::test]
+    async fn run_sandbox_is_refused_to_a_ghost() {
+        let (_guard, _home) = crate::test_home();
+        super::harness::enable_sandbox_config();
+        let reg = crate::shell::ShellRegistry::default();
+        let store = SessionStore::new();
+        with_sessions(&store, |s| {
+            s.insert("gsid-rs-1".to_string(), super::harness::ghost_session());
+        });
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        let (calls, _canned) = fake_runner_in(&sandboxes);
+
+        let call = PendingCall {
+            id: "rs-1".to_string(),
+            thought_signature: None,
+            kind: CallKind::RunSandbox {
+                profile: "default".to_string(),
+                command: "echo hi".to_string(),
+                timeout_secs: None,
+            },
+        };
+        let run = run_tool(&call, "gsid-rs-1", &store, &reg, &sandboxes, Vec::new()).await;
+
+        assert_eq!(
+            run.outcome,
+            ToolCallOutcome::Result(
+                "Error: run_sandbox is refused to a Ghost Shell: its commands \
+                 already run in its own sandbox"
+                    .to_string()
+            ),
+            "the exact refusal"
+        );
+        assert!(
+            prompt_frames(&run.frames).is_empty(),
+            "no frame is sent: {:?}",
+            run.frames
+        );
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "no sbx call: {:?}",
+            calls.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn run_sandbox_needs_a_command() {
+        let (_guard, _home) = crate::test_home();
+        super::harness::enable_sandbox_config();
+        let reg = crate::shell::ShellRegistry::default();
+        let store = SessionStore::new();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        let (calls, _canned) = fake_runner_in(&sandboxes);
+
+        let call = PendingCall {
+            id: "rs-2".to_string(),
+            thought_signature: None,
+            kind: CallKind::RunSandbox {
+                profile: "default".to_string(),
+                command: "  ".to_string(),
+                timeout_secs: None,
+            },
+        };
+        let run = run_tool(&call, "sess-rs-2", &store, &reg, &sandboxes, Vec::new()).await;
+
+        assert_eq!(
+            run.outcome,
+            ToolCallOutcome::Result("Error: run_sandbox needs a command".to_string()),
+            "the exact refusal"
+        );
+        assert!(
+            prompt_frames(&run.frames).is_empty(),
+            "no frame is sent: {:?}",
+            run.frames
+        );
+        assert!(calls.lock().unwrap().is_empty(), "no sbx call");
+    }
+
+    #[tokio::test]
+    async fn run_sandbox_refuses_an_unknown_profile_before_the_prompt() {
+        let (_guard, _home) = crate::test_home();
+        super::harness::enable_sandbox_config();
+        let reg = crate::shell::ShellRegistry::default();
+        let store = SessionStore::new();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        let (calls, _canned) = fake_runner_in(&sandboxes);
+
+        let call = PendingCall {
+            id: "rs-3".to_string(),
+            thought_signature: None,
+            kind: CallKind::RunSandbox {
+                profile: "nosuch".to_string(),
+                command: "echo hi".to_string(),
+                timeout_secs: None,
+            },
+        };
+        // The canned reply would approve a prompt that must never be sent.
+        let run = run_tool(
+            &call,
+            "sess-rs-3",
+            &store,
+            &reg,
+            &sandboxes,
+            sandbox_reply("rs-3", true, None),
+        )
+        .await;
+
+        let text = match &run.outcome {
+            ToolCallOutcome::Result(t) => t.clone(),
+            other => panic!("expected a result, got {other:?}"),
+        };
+        assert!(
+            text.starts_with("Error: sandbox unavailable:"),
+            "the profile refusal comes first: {text}"
+        );
+        assert!(
+            prompt_frames(&run.frames).is_empty(),
+            "no prompt is sent: {:?}",
+            run.frames
+        );
+        assert!(calls.lock().unwrap().is_empty(), "no sbx call");
+    }
+
+    #[tokio::test]
+    async fn a_declined_run_makes_no_sbx_call() {
+        let (_guard, _home) = crate::test_home();
+        super::harness::enable_sandbox_config();
+        let reg = crate::shell::ShellRegistry::default();
+        let store = SessionStore::new();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        let (calls, _canned) = fake_runner_in(&sandboxes);
+
+        let call = PendingCall {
+            id: "rs-4".to_string(),
+            thought_signature: None,
+            kind: CallKind::RunSandbox {
+                profile: "default".to_string(),
+                command: "echo hi".to_string(),
+                timeout_secs: None,
+            },
+        };
+        let run = run_tool(
+            &call,
+            "sess-rs-4",
+            &store,
+            &reg,
+            &sandboxes,
+            sandbox_reply("rs-4", false, None),
+        )
+        .await;
+
+        assert_eq!(
+            run.outcome,
+            ToolCallOutcome::Result(
+                "The user declined running the command in a sandbox with \
+                 profile default. Nothing was created."
+                    .to_string()
+            ),
+            "the exact declined sentence"
+        );
+        let prompts = prompt_frames(&run.frames);
+        assert_eq!(prompts.len(), 1, "exactly one prompt: {:?}", run.frames);
+        let Response::SandboxShellPrompt {
+            id,
+            profile,
+            lines,
+            command,
+        } = prompts[0]
+        else {
+            panic!("expected a SandboxShellPrompt, got {run:?}");
+        };
+        assert_eq!(id, "rs-4");
+        assert_eq!(profile, "default");
+        assert_eq!(command.as_deref(), Some("echo hi"), "the command rides");
+        let expected = crate::config::sandbox_shell_lines::sandbox_run_lines(
+            "default",
+            &crate::config::SandboxProfile::default(),
+        );
+        assert_eq!(lines, &expected, "the lines are the run panel's");
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "a decline makes no sbx call: {:?}",
+            calls.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_redirected_run_returns_the_users_message() {
+        let (_guard, _home) = crate::test_home();
+        super::harness::enable_sandbox_config();
+        let reg = crate::shell::ShellRegistry::default();
+        let store = SessionStore::new();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        let (calls, _canned) = fake_runner_in(&sandboxes);
+
+        let call = PendingCall {
+            id: "rs-5".to_string(),
+            thought_signature: None,
+            kind: CallKind::RunSandbox {
+                profile: "default".to_string(),
+                command: "echo hi".to_string(),
+                timeout_secs: None,
+            },
+        };
+        let run = run_tool(
+            &call,
+            "sess-rs-5",
+            &store,
+            &reg,
+            &sandboxes,
+            sandbox_reply("rs-5", false, Some("use the default profile")),
+        )
+        .await;
+
+        assert_eq!(
+            run.outcome,
+            ToolCallOutcome::UserMessage("use the default profile".to_string())
+        );
+        assert!(calls.lock().unwrap().is_empty(), "no sbx call is made");
+    }
+
+    #[tokio::test]
+    async fn an_approved_run_returns_the_report() {
+        use crate::daemon::executor::ghost_sandbox::test_support::{ok_run, push_ready, run};
+        let (_guard, _home) = crate::test_home();
+        super::harness::enable_sandbox_config();
+        let reg = crate::shell::ShellRegistry::default();
+        let store = SessionStore::new();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        let (calls, canned) = fake_runner_in(&sandboxes);
+        push_ready(&canned);
+        canned.lock().unwrap().push(ok_run("")); // the create
+        canned.lock().unwrap().push(run(Some(0), "hi\n", "")); // the exec
+        // The drained queue answers the policy log and the rm.
+
+        let call = PendingCall {
+            id: "rs-6".to_string(),
+            thought_signature: None,
+            kind: CallKind::RunSandbox {
+                profile: "default".to_string(),
+                command: "echo hi".to_string(),
+                timeout_secs: None,
+            },
+        };
+        let run = run_tool(
+            &call,
+            "sess-rs-6",
+            &store,
+            &reg,
+            &sandboxes,
+            sandbox_reply("rs-6", true, None),
+        )
+        .await;
+
+        let text = match &run.outcome {
+            ToolCallOutcome::Result(t) => t.clone(),
+            other => panic!("expected a result, got {other:?}"),
+        };
+        let name = {
+            let recorded = calls.lock().unwrap();
+            recorded
+                .iter()
+                .find(|argv| argv.first().map(String::as_str) == Some("create"))
+                .and_then(|argv| {
+                    argv.iter()
+                        .position(|a| a.starts_with("de-run-"))
+                        .map(|i| argv[i].clone())
+                })
+                .expect("the create names its de-run-* sandbox")
+        };
+        assert_eq!(
+            text,
+            format!(
+                "Sandbox run (profile default): echo hi\n\
+                 sandbox: {name}\n\
+                 result: exit 0\n\
+                 blocked hosts: none\n\
+                 teardown: removed\n\
+                 stdout:\n\
+                 hi\n\
+                 \n"
+            ),
+            "the rendered report is the result"
         );
     }
 }

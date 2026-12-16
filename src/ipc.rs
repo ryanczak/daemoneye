@@ -635,6 +635,10 @@ pub enum Response {
         id: String,
         profile: String,
         lines: Vec<String>,
+        /// Some(command) when the prompt is `run_sandbox`'s (M50 04b): the
+        /// command to run once. Asked every time — no session grant.
+        #[serde(default)]
+        command: Option<String>,
     },
     /// The AI wants to call an MCP server's tool (M44); the client MUST
     /// prompt the user, then return `Request::McpCallResponse`. `arguments` is
@@ -977,15 +981,23 @@ mod sandbox_shell_wire_tests {
                 "profile: default".to_string(),
                 "network: none (no host is reachable)".to_string(),
             ],
+            command: None,
         };
         assert_eq!(frame.kind(), "SandboxShellPrompt");
         let wire = serde_json::to_string(&frame).expect("the frame serializes");
         let back: Response = serde_json::from_str(&wire).expect("the frame round-trips");
-        let Response::SandboxShellPrompt { id, profile, lines } = back else {
+        let Response::SandboxShellPrompt {
+            id,
+            profile,
+            lines,
+            command,
+        } = back
+        else {
             panic!("expected SandboxShellPrompt, got {back:?}");
         };
         assert_eq!(id, "s1");
         assert_eq!(profile, "default");
+        assert_eq!(command, None, "an open's prompt carries no command");
         assert_eq!(
             lines,
             vec![
@@ -993,6 +1005,40 @@ mod sandbox_shell_wire_tests {
                 "network: none (no host is reachable)".to_string()
             ]
         );
+    }
+
+    /// A `run_sandbox` prompt carries its command through the wire intact,
+    /// and a frame JSON without `command` deserialises to `None` (M50 04b).
+    #[test]
+    fn a_sandbox_prompt_with_a_command_round_trips() {
+        let frame = Response::SandboxShellPrompt {
+            id: "s2".to_string(),
+            profile: "default".to_string(),
+            lines: vec!["profile: default".to_string()],
+            command: Some("echo hi".to_string()),
+        };
+        let wire = serde_json::to_string(&frame).expect("the frame serializes");
+        assert!(
+            wire.contains("\"command\":\"echo hi\""),
+            "the command rides on the wire: {wire}"
+        );
+        let back: Response = serde_json::from_str(&wire).expect("the frame round-trips");
+        let Response::SandboxShellPrompt { command, .. } = back else {
+            panic!("expected SandboxShellPrompt, got {back:?}");
+        };
+        assert_eq!(command.as_deref(), Some("echo hi"));
+
+        let mut bare = serde_json::to_value(&frame).expect("the frame is JSON");
+        bare["SandboxShellPrompt"]
+            .as_object_mut()
+            .expect("a struct variant is an object")
+            .remove("command");
+        let wire = serde_json::to_string(&bare).expect("the stripped frame serializes");
+        let back: Response = serde_json::from_str(&wire).expect("a stripped frame round-trips");
+        let Response::SandboxShellPrompt { command, .. } = back else {
+            panic!("expected SandboxShellPrompt, got {back:?}");
+        };
+        assert_eq!(command, None, "a missing command deserialises to None");
     }
 
     /// A `SandboxShellResponse` round-trips both ways; a wire form without

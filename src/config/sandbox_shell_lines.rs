@@ -40,6 +40,16 @@ pub fn sandbox_shell_lines(
     lines
 }
 
+/// The panel's lines for running one command in `profile_name`'s sandbox
+/// (M50 phase 04b): the same grants, with the fixed teardown line swapped
+/// for the run's — the sandbox does not outlive the command.
+pub fn sandbox_run_lines(profile_name: &str, profile: &SandboxProfile) -> Vec<String> {
+    let mut lines = sandbox_shell_lines(profile_name, profile, None);
+    let last = lines.len() - 1;
+    lines[last] = "the sandbox is removed when the command ends".to_string();
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,6 +150,22 @@ mod tests {
                 "workload: shell".to_string(),
                 "network: none (no host is reachable)".to_string(),
                 "the sandbox is removed when the shell closes".to_string(),
+            ]
+        );
+    }
+
+    /// The run panel's lines are the open panel's with the teardown line
+    /// swapped for the run's (M50 04b).
+    #[test]
+    fn sandbox_run_lines_end_with_the_command_line() {
+        let profile = SandboxProfile::default();
+        assert_eq!(
+            sandbox_run_lines("default", &profile),
+            vec![
+                "profile: default".to_string(),
+                "workload: shell".to_string(),
+                "network: none (no host is reachable)".to_string(),
+                "the sandbox is removed when the command ends".to_string(),
             ]
         );
     }

@@ -38,6 +38,7 @@ pub static APPROVAL_GATED_TOOLS: &[&str] = &[
     "install_skill",
     "remove_skill",
     "run_terminal_command",
+    "run_sandbox",
     "schedule_command",
     "send_input",
     "set_config",
@@ -1143,6 +1144,44 @@ pub static TOOLS: &[ToolDef] = &[
                 required: false,
                 description: "Optional sbx built-in agent (e.g. \"claude\", \"codex\") \
                               to run as the sandbox's workload. Requires `sandbox`.",
+            },
+        ],
+        deferred_group: None,
+        category: Category::Run,
+    },
+    ToolDef {
+        name: "run_sandbox",
+        description: "Run one command now in a fresh sandbox built from a named profile \
+                      (a [sandbox.profile.<name>] key, or \"default\"), and return the \
+                      run's report: the exit code, the hosts sbx blocked, missing \
+                      commands and paths, and the command's output. The user is asked \
+                      every time — this tool is never covered by a session grant, and \
+                      a grant for the profile's shell does not cover it. Nothing \
+                      persists: the sandbox is removed when the command ends. Use it \
+                      when you need an isolated, disposable run; for an interactive \
+                      shell in a sandbox use open_shell with `sandbox`. Refused to \
+                      Ghost Shells.",
+        params: &[
+            ParamDef {
+                name: "profile",
+                ty: ParamTy::Str,
+                required: true,
+                description: "The sandbox profile name (a [sandbox.profile.<name>] key, \
+                              or \"default\") the fresh sandbox is built from.",
+            },
+            ParamDef {
+                name: "command",
+                ty: ParamTy::Str,
+                required: true,
+                description: "The command to run once in the sandbox, e.g. \"cargo \
+                              test\". Empty or whitespace-only is refused.",
+            },
+            ParamDef {
+                name: "timeout_secs",
+                ty: ParamTy::Int,
+                required: false,
+                description: "Optional maximum seconds for the run. Default 120, \
+                              capped at 3600.",
             },
         ],
         deferred_group: None,

@@ -20,18 +20,33 @@ pub(super) fn sandbox_prompt_lines(lines: &[String]) -> Vec<String> {
     out
 }
 
+/// The panel's body for a `run_sandbox` prompt (M50 04b): the header names
+/// the run, the command comes first, then the same grant lines.
+pub(super) fn sandbox_run_prompt_lines(command: &str, lines: &[String]) -> Vec<String> {
+    let mut out = vec![
+        "\n  ⧉ AI wants to run a command in a new sandbox\n".to_string(),
+        format!("    command: {command}\n"),
+    ];
+    out.extend(lines.iter().map(|l| format!("    {l}\n")));
+    out
+}
+
 /// One decision for the sandbox-shell panel, pure over the input so the
 /// tests drive it without a renderer. `input` is the read answer, or `None`
 /// at the deadline. Returns `(approved, user_message)` for
 /// `Request::SandboxShellResponse` and the commit lines in order. A session
 /// that already holds the profile approves without reading, so `input` is
-/// ignored entirely; a timeout (`None` otherwise) declines.
+/// ignored entirely; a timeout (`None` otherwise) declines. With `command`
+/// (`run_sandbox`) the ask-every-time rule applies: the session grant is
+/// neither consulted nor written, `y`/`yes` and `a` approve this call only,
+/// and a timeout declines.
 pub(super) fn decide_sandbox_shell(
     profile: &str,
     input: Option<&str>,
+    command: Option<&str>,
     approval: &mut super::approval::SessionApproval,
 ) -> (bool, Option<String>, Vec<String>) {
-    if approval.sandbox_profiles.contains(profile) {
+    if command.is_none() && approval.sandbox_profiles.contains(profile) {
         return (
             true,
             None,
@@ -42,12 +57,16 @@ pub(super) fn decide_sandbox_shell(
         return (
             false,
             None,
-            vec!["  ⏱ approval timed out — no shell was opened\n".to_string()],
+            vec![if command.is_some() {
+                "  ⏱ approval timed out — nothing was run\n".to_string()
+            } else {
+                "  ⏱ approval timed out — no shell was opened\n".to_string()
+            }],
         );
     };
     let (approved, is_session, user_msg) = parse_approval_response(input);
     if approved {
-        if is_session {
+        if is_session && command.is_none() {
             approval.sandbox_profiles.insert(profile.to_string());
             return (
                 true,
@@ -72,24 +91,37 @@ pub(super) async fn handle_sandbox_shell_prompt(
     approval: &mut super::approval::SessionApproval,
     status: &crate::cli::program_status_emit::Emitter,
 ) -> anyhow::Result<()> {
-    let Response::SandboxShellPrompt { id, profile, lines } = msg else {
+    let Response::SandboxShellPrompt {
+        id,
+        profile,
+        lines,
+        command,
+    } = msg
+    else {
         return Ok(());
     };
     status.blocked(crate::shell::program_status::Kind::Permission);
     sb.grants = approval.summary();
     sb.prompt_opened();
-    for line in sandbox_prompt_lines(&lines) {
+    let panel_lines = match &command {
+        Some(command) => sandbox_run_prompt_lines(command, &lines),
+        None => sandbox_prompt_lines(&lines),
+    };
+    for line in panel_lines {
         let _ = renderer.commit(&line);
     }
-    let prompt_text = build_approval_prompt("this profile", true);
+    let prompt_text = match &command {
+        Some(_) => "  Run it? [Y]es  [N]o  or type a message › ".to_string(),
+        None => build_approval_prompt("this profile", true),
+    };
     let deadline = tokio::time::Instant::now() + CLIENT_APPROVAL_TIMEOUT;
-    let input = if approval.sandbox_profiles.contains(&profile) {
+    let input = if command.is_none() && approval.sandbox_profiles.contains(&profile) {
         None
     } else {
         read_approval_input(renderer, stdin, &prompt_text, sb, deadline).await
     };
     let (approved, user_message, commit_lines) =
-        decide_sandbox_shell(&profile, input.as_deref(), approval);
+        decide_sandbox_shell(&profile, input.as_deref(), command.as_deref(), approval);
     for line in commit_lines {
         let _ = renderer.commit(&line);
     }
@@ -136,7 +168,8 @@ mod tests {
     #[test]
     fn the_sandbox_panel_grants_the_profile_for_the_session() {
         let mut approval = SessionApproval::default();
-        let (approved, msg, lines) = super::decide_sandbox_shell("p", Some("a"), &mut approval);
+        let (approved, msg, lines) =
+            super::decide_sandbox_shell("p", Some("a"), None, &mut approval);
         assert!(approved, "a approves: {approved}");
         assert_eq!(msg, None);
         assert_eq!(
@@ -145,12 +178,12 @@ mod tests {
         );
         assert!(approval.sandbox_profiles.contains("p"), "p is granted");
 
-        let (approved, msg, lines) = super::decide_sandbox_shell("p", None, &mut approval);
+        let (approved, msg, lines) = super::decide_sandbox_shell("p", None, None, &mut approval);
         assert!(approved, "the grant covers a later open without reading");
         assert_eq!(msg, None);
         assert_eq!(lines, vec!["  ✓ auto-approved (session)\n".to_string()]);
 
-        let (approved, msg, lines) = super::decide_sandbox_shell("q", None, &mut approval);
+        let (approved, msg, lines) = super::decide_sandbox_shell("q", None, None, &mut approval);
         assert!(!approved, "q is not granted, so None is a timeout");
         assert_eq!(msg, None);
         assert_eq!(
@@ -167,7 +200,7 @@ mod tests {
     fn the_sandbox_panel_redirects_a_typed_message() {
         let mut approval = SessionApproval::default();
         let (approved, msg, lines) =
-            super::decide_sandbox_shell("p", Some("use the default profile"), &mut approval);
+            super::decide_sandbox_shell("p", Some("use the default profile"), None, &mut approval);
         assert!(!approved);
         assert_eq!(msg, Some("use the default profile".to_string()));
         assert_eq!(lines, vec!["  ✗ not approved\n".to_string()]);
@@ -180,13 +213,71 @@ mod tests {
     #[test]
     fn a_bare_yes_approves_once_without_a_grant() {
         let mut approval = SessionApproval::default();
-        let (approved, msg, lines) = super::decide_sandbox_shell("p", Some("y"), &mut approval);
+        let (approved, msg, lines) =
+            super::decide_sandbox_shell("p", Some("y"), None, &mut approval);
         assert!(approved);
         assert_eq!(msg, None);
         assert_eq!(lines, vec!["  ✓ approved\n".to_string()]);
         assert!(
             !approval.sandbox_profiles.contains("p"),
             "Y approves this open only"
+        );
+    }
+}
+
+#[cfg(test)]
+mod run_tests {
+    use super::super::approval::SessionApproval;
+    use crate::config::SandboxProfile;
+    use crate::config::sandbox_shell_lines::sandbox_run_lines;
+
+    /// A `run_sandbox` prompt is asked every time: with `p` already granted
+    /// for the session the decision still reads, and a timeout declines with
+    /// the run's own line — the grant is not consulted.
+    #[test]
+    fn the_run_panel_is_asked_every_time() {
+        let mut approval = SessionApproval::default();
+        approval.sandbox_profiles.insert("p".to_string());
+        let (approved, msg, lines) =
+            super::decide_sandbox_shell("p", None, Some("echo hi"), &mut approval);
+        assert!(!approved, "the session grant does not cover a run");
+        assert_eq!(msg, None);
+        assert_eq!(
+            lines,
+            vec!["  ⏱ approval timed out — nothing was run\n".to_string()]
+        );
+        assert!(
+            approval.sandbox_profiles.contains("p"),
+            "the pre-existing grant is untouched"
+        );
+
+        let (approved, msg, lines) =
+            super::decide_sandbox_shell("p", Some("a"), Some("echo hi"), &mut approval);
+        assert!(approved, "a approves this run");
+        assert_eq!(msg, None);
+        assert_eq!(lines, vec!["  ✓ approved\n".to_string()]);
+        assert_eq!(
+            approval.sandbox_profiles.len(),
+            1,
+            "the fresh approval grants nothing: the set is unchanged"
+        );
+    }
+
+    /// The run panel's body: the header, then the command first, then the
+    /// same grant lines as the open panel.
+    #[test]
+    fn the_run_panel_shows_the_command_first() {
+        let lines = sandbox_run_lines("p", &SandboxProfile::default());
+        assert_eq!(
+            super::sandbox_run_prompt_lines("echo hi", &lines),
+            vec![
+                "\n  ⧉ AI wants to run a command in a new sandbox\n".to_string(),
+                "    command: echo hi\n".to_string(),
+                "    profile: p\n".to_string(),
+                "    workload: shell\n".to_string(),
+                "    network: none (no host is reachable)\n".to_string(),
+                "    the sandbox is removed when the command ends\n".to_string(),
+            ]
         );
     }
 }
