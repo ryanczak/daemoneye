@@ -1,7 +1,7 @@
 # Phase 03b — open-shell-sandbox: `open_shell(sandbox, agent?)`
 
 **Milestone:** M50 — Live sandboxes
-**Status:** review
+**Status:** done
 **Drafted:** 2026-12-16
 **Depends on:** phase 03a (`ask_sandbox_shell`, `sandbox_shell_lines`), phase 02a/02b (`open_sandbox_shell`, the lifecycle)
 **Estimated diff:** about +400 lines: two tool arguments end to end, one pre-prompt refusal function, the approved-open path under a keepalive, a sandbox flag in `list_shells` and the `[SHELLS]` block, three docs, nine tests
@@ -10,6 +10,7 @@
 ## Status history
 
 - 2026-12-16 — drafted (todo).
+- 2026-12-16 — executed (review), approved (done).
 
 ## Goal
 
@@ -336,3 +337,16 @@ kill: (-3599494): No such process
 **Commit:** c2f66917ee53ff454e1ba35c9502b5aab73975be
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-16
+
+- **Verdict:** approved_first_try
+- **Bounces:** none
+- **Executor:** GLM-5.3-Flash (329 turns, `c2f66917`)
+- **Scope deviations:**
+  - `file src/ai/tools/args.rs 802` joined the allowlist, as fact 9 authorised; 802 is the measured count (a probe at 801 fails with "grew past its allowlisted 801"). The reason's mention of "one `ParamDef` pair in defs" is loose: defs is exempt, and args.rs grew by its own two fields.
+  - Outside the closed file list, all small and needed: `ToolCallOutcome` derives `PartialEq` (`executor/mod.rs`, no line growth) for the tests' whole-value `assert_eq!`; `knowledge/mod.rs` re-exports `resolve_size`; `ghost_sandbox.rs` gains a `#[cfg(test)]` `set_sbx_runner` setter (the field is already `pub(crate)`, so it is a convenience, not a new seam); the `[SHELLS]` test lives in `shell_tests.rs`.
+  - The summary arm shows `sandbox=<p> [agent=<a>]` in place of the host/size summary for a sandbox open, as the spec asked.
+- **Calibration:**
+  - `an_unknown_profile_is_refused_before_the_prompt` checks `contains("sandbox unavailable")`, not the whole sentence (fact 11); its spec line named only the absent frame. A test spec should name the whole value it pins.
+  - Review re-ran: fmt, build, clippy clean; `cargo test` 16 `test result:` lines, 0 not ok (lib 4544 passed); hygiene 16 passed; `sbx ls --json` `[]` before and after; no real-HOME writes after the marker. The three mutation checks were accepted from the Update Log.
