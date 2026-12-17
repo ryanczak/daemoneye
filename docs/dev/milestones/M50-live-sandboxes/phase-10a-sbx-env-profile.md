@@ -1,7 +1,7 @@
 # Phase 10a — sbx-env-profile: the profile's `env`, `env_file`, `workdir` and `user`, checked, and the create-time environment
 
 **Milestone:** M50 — Live sandboxes
-**Status:** todo
+**Status:** in-progress
 **Drafted:** 2026-12-17 (facts checked against `74cbde57`)
 **Depends on:** none
 **Estimated diff:** about +400 lines: four profile keys, one check module, one argv helper, one create hook, about fourteen tests
@@ -122,3 +122,7 @@ In `src/daemon/executor/sbx_lifecycle_tests.rs`, beside `create_with_publishes_t
 - Checking at load that an `env_file` exists; sbx reports a missing one when it creates the sandbox.
 
 ## Update Log
+
+### Update — 2026-12-17 03:49 (started)
+
+Status flipped to `in-progress`; work on the four profile keys, the `sandbox_env` check module, the `sbx_env` argv helper and the create hook has begun.

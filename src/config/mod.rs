@@ -22,6 +22,7 @@ pub mod prompt_seed;
 pub mod reference;
 mod runtime_tree;
 mod sandbox;
+pub mod sandbox_env;
 pub mod sandbox_mount;
 pub mod sandbox_ports;
 pub mod sandbox_shell_lines;

@@ -100,7 +100,7 @@ The phases after 01 are a plan. Each is drafted against the tree its predecessor
 | 09a | sbx-inspect-ports ([phase-09a-sbx-inspect-ports.md](phase-09a-sbx-inspect-ports.md)): `inspect --json` and `port` argv and parsers pinned to v0.56.0 fixtures; `PortSpec` (loopback only); the profile's `publish` | done        |
 | 09b | sandbox-inspect-tool ([phase-09b-sandbox-inspect-tool.md](phase-09b-sandbox-inspect-tool.md)): `inspect_sandbox(shell)` in a new deferred `sandboxes` group | done        |
 | 09c | sandbox-port-tools ([phase-09c-sandbox-port-tools.md](phase-09c-sandbox-port-tools.md)): `publish_port` / `unpublish_port`, always asked (`SandboxShellPrompt.action`) | done |
-| 10a | sbx-env-profile ([phase-10a-sbx-env-profile.md](phase-10a-sbx-env-profile.md)): the profile's `env`, `env_file`, `workdir` and `user`, checked at load; `create -e` / `--env-file` | todo |
+| 10a | sbx-env-profile ([phase-10a-sbx-env-profile.md](phase-10a-sbx-env-profile.md)): the profile's `env`, `env_file`, `workdir` and `user`, checked at load; `create -e` / `--env-file` | in-progress |
 | 10b | sbx-exec-opts: the profile's `workdir` and `user` on every command exec into its sandbox (`exec -w` / `-u`) | todo |
 | 11 | sbx-templates-lifecycle: the profile's `template` and `pull`; `keep` (a sandbox that outlives its shell, stopped, in a ledger the sweep spares); `template save`, always asked | todo |
 | 12 | sbx-clone-cloud: the profile's `clone`; the cloud `volumes` and `platform`; extending a running cloud sandbox's ttl | todo |

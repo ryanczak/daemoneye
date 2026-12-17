@@ -97,3 +97,9 @@ file src/daemon/server/shells.rs 801
 # M50 08: the update_schedule panel heading (schedule_write_heading plus its
 # tests) pushes stream_prompts.rs past its cap.
 file src/cli/commands/stream_prompts.rs 811
+# M50 10a — the four profile keys (env, env_file, workdir, user), their doc
+# lines, Default entries and the env_warnings / env_warnings_matching pair
+# push sandbox.rs past its cap; the create-time env hook (expand_env_files
+# plus the insert_env_args line) pushes sbx_lifecycle.rs past its.
+file src/config/sandbox.rs 866
+file src/daemon/executor/sbx_lifecycle.rs 819

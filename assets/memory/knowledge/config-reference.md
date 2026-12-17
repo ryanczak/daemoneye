@@ -328,6 +328,8 @@ a refused set refuses the sandbox.
 | `sandbox.limits.memory` | `ByteSize` | `1GiB` | restart | Memory ceiling, a size such as `"1GiB"` or `"512MiB"` (a whole number of MiB); rendered into sbx's `--memory` form (`1g`, `512m`) at create. Default: "1GiB". |
 | `sandbox.profile.<name>.cloud.size` | `CloudSize` | `small` | reload | The billable cloud shape. Default: "small". |
 | `sandbox.profile.<name>.cloud.ttl` | `ConfigDuration` | `1h` | reload | The cloud sandbox's TTL, in sbx's `30m` / `2h` / `1h30m` shape. The create sends `--ttl <ttl> --on-timeout delete`, so a sandbox never outlives its daemon by accident; a zero ttl is a load error. Default: "1h". |
+| `sandbox.profile.<name>.env.<name>` | string | `{}` | reload | Non-secret environment variables set in the sandbox at create, as `-e KEY=VALUE` on the create. The daemon's own `DE_SHELL` is refused, and a secret-looking name warns: secrets belong in `[[sandbox.profile.<name>.secrets]]` or an `env_file`. In TOML: `[sandbox.profile.<name>] env = { KEY = "value" }`. Default: empty. |
+| `sandbox.profile.<name>.env_file` | array of string | `[]` | reload | Host files of `KEY=VALUE` lines handed to `sbx create --env-file`, in the profile's order. Each path is absolute, or `~/…` against the daemon's home. In TOML: `[sandbox.profile.<name>] env_file = [...]`. Default: empty. |
 | `sandbox.profile.<name>.kit` | string | `shell` | reload | The sbx workload: an agent name such as "shell", or a kit reference. Default: "shell". |
 | `sandbox.profile.<name>.kit_args.<name>` | table of string | `{}` | reload | Kit arguments, as kit name → argument → value. In TOML: `[sandbox.profile.<name>.kit_args.<kit>]`. Default: empty. |
 | `sandbox.profile.<name>.mixins` | array of string | `[]` | reload | Extra mixin kit references this profile composes on top of the daemon's `daemoneye` mixin. Default: empty. |
@@ -341,6 +343,8 @@ a refused set refuses the sandbox.
 | `sandbox.profile.<name>.secrets[].host` | array of string | `[]` | reload | A custom secret's bound hosts. Present iff the secret is custom. |
 | `sandbox.profile.<name>.secrets[].service` | string | none | reload | A service secret's name (`github`, `anthropic`, …). Present iff the secret is a service secret. |
 | `sandbox.profile.<name>.secrets[].source` | `SecretSource` | none | reload | Where the value comes from — exactly one of the three forms: `source = { from_env = "GH_TOKEN" }`, `source = { command = "/usr/bin/pass …" }` or `source = { ref = "op://…" }`. |
+| `sandbox.profile.<name>.user` | string | none | reload | The user commands in this sandbox run as, `<name\|uid>[:<group\|gid>]`, passed as `sbx exec -u` (local only — a cloud sandbox runs commands as its own user). Default: absent (the sandbox's default user). |
+| `sandbox.profile.<name>.workdir` | string | none | reload | The working directory commands in this sandbox start in, passed as `sbx exec -w <dir>` (local only). Default: absent (sbx's own default, the primary workspace). |
 | `sandbox.script_profile` | string | none | reload | The `[sandbox.profile.<name>]` a scheduled script job's sandbox is created from. Unset: the default (local, mountless) profile. A profile with a `cloud = { … }` table runs scheduled scripts in a cloud sandbox. Live: applies to the next sandbox created. Used only while `enabled` is on. |
 
 ## `[sessions]`

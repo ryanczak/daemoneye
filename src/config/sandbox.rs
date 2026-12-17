@@ -156,6 +156,29 @@ pub struct SandboxProfile {
     /// `[sandbox.profile.<name>] publish = [...]`. Default: empty.
     #[serde(default)]
     pub publish: Vec<String>,
+    /// Non-secret environment variables set in the sandbox at create, as
+    /// `-e KEY=VALUE` on the create. The daemon's own `DE_SHELL` is
+    /// refused, and a secret-looking name warns: secrets belong in
+    /// `[[sandbox.profile.<name>.secrets]]` or an `env_file`. In TOML:
+    /// `[sandbox.profile.<name>] env = { KEY = "value" }`. Default: empty.
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
+    /// Host files of `KEY=VALUE` lines handed to `sbx create --env-file`,
+    /// in the profile's order. Each path is absolute, or `~/…` against the
+    /// daemon's home. In TOML:
+    /// `[sandbox.profile.<name>] env_file = [...]`. Default: empty.
+    #[serde(default)]
+    pub env_file: Vec<String>,
+    /// The working directory commands in this sandbox start in, passed as
+    /// `sbx exec -w <dir>` (local only). Default: absent (sbx's own default,
+    /// the primary workspace).
+    #[serde(default)]
+    pub workdir: Option<String>,
+    /// The user commands in this sandbox run as, `<name|uid>[:<group|gid>]`,
+    /// passed as `sbx exec -u` (local only — a cloud sandbox runs commands
+    /// as its own user). Default: absent (the sandbox's default user).
+    #[serde(default)]
+    pub user: Option<String>,
     /// The cloud workload: present means the profile's sandbox runs in the
     /// Docker cloud (a sbx `--cloud` sandbox with a TTL); absent means a
     /// container on this host. Read when the sandbox is created.
@@ -232,6 +255,10 @@ impl Default for SandboxProfile {
             secrets: Vec::new(),
             mounts: Vec::new(),
             publish: Vec::new(),
+            env: std::collections::BTreeMap::new(),
+            env_file: Vec::new(),
+            workdir: None,
+            user: None,
             cloud: None,
         }
     }
@@ -506,6 +533,7 @@ impl SandboxConfig {
         use super::diagnostic::{Diagnostic, KeyPath, Severity};
         let mount_problems = self.mount_warnings();
         let publish_problems = self.publish_warnings();
+        let env_problems = self.env_warnings();
         self.warnings()
             .into_iter()
             .map(|message| {
@@ -536,6 +564,26 @@ impl SandboxConfig {
                             .key("profile")
                             .key(profile)
                             .key("publish"),
+                        file,
+                        message,
+                    );
+                }
+                // Env problems, the same way: the env-file, workdir and user
+                // refusals are Errors; a secret-looking env key is a Warning.
+                if let Some((profile, key, _)) = env_problems.iter().find(|(_, _, m)| *m == message)
+                {
+                    let severity = if message.contains("looks like a secret") {
+                        Severity::Warning
+                    } else {
+                        Severity::Error
+                    };
+                    return Diagnostic::new(
+                        severity,
+                        KeyPath::new()
+                            .key("sandbox")
+                            .key("profile")
+                            .key(profile)
+                            .key(key),
                         file,
                         message,
                     );
@@ -665,6 +713,32 @@ impl SandboxConfig {
         out
     }
 
+    /// Every env/env_file/workdir/user problem of this section, as
+    /// `(profile name, key, message)` triples in [`Self::warnings`] order
+    /// and text. Classification lives here, never in the message text.
+    fn env_warnings(&self) -> Vec<(String, String, String)> {
+        let mut out = Vec::new();
+        let mut names: Vec<&String> = self.profile.keys().collect();
+        names.sort();
+        for name in names {
+            let profile = &self.profile[name];
+            out.extend(self.env_warnings_matching(name, profile));
+        }
+        out
+    }
+
+    /// One profile's env problems, as `(profile name, key, message)` triples.
+    fn env_warnings_matching(
+        &self,
+        name: &str,
+        profile: &crate::config::SandboxProfile,
+    ) -> Vec<(String, String, String)> {
+        crate::config::sandbox_env::profile_env_problems(name, profile)
+            .into_iter()
+            .map(|(key, message)| (name.to_string(), key, message))
+            .collect()
+    }
+
     /// Every warning about this `[sandbox]` section, in a stable order. Pure:
     /// the caller decides what to do with them.
     pub fn warnings(&self) -> Vec<String> {
@@ -718,6 +792,11 @@ impl SandboxConfig {
                 self.publish_warnings_matching(name, profile)
                     .into_iter()
                     .map(|(_, message)| message),
+            );
+            out.extend(
+                self.env_warnings_matching(name, profile)
+                    .into_iter()
+                    .map(|(_, _, message)| message),
             );
             if let Some(cloud) = &profile.cloud
                 && cloud.ttl.get().is_zero()
@@ -1646,5 +1725,96 @@ fn a_cloud_profile_with_publish_is_a_config_error() {
                 .to_string(),
         ),
         "the whole diagnostic: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn a_bad_env_profile_is_a_config_error() {
+    let mut cfg = crate::config::SandboxConfig::default();
+    cfg.profile.insert(
+        "web".into(),
+        crate::config::SandboxProfile {
+            env: std::collections::BTreeMap::from([("1X".to_string(), "v".to_string())]),
+            workdir: Some("rel".to_string()),
+            ..Default::default()
+        },
+    );
+    let diagnostics = cfg.diagnostics("config.toml");
+    assert_eq!(
+        diagnostics
+            .iter()
+            .map(|d| (d.severity, d.path.to_string(), &d.message))
+            .collect::<Vec<_>>(),
+        vec![
+            (
+                crate::config::Severity::Error,
+                "sandbox.profile.web.env".to_string(),
+                &"[sandbox] profile.web env \"1X\": a name is letters, digits and _, not \
+                  starting with a digit"
+                    .to_string(),
+            ),
+            (
+                crate::config::Severity::Error,
+                "sandbox.profile.web.workdir".to_string(),
+                &"[sandbox] profile.web workdir \"rel\": an absolute path inside the sandbox"
+                    .to_string(),
+            ),
+        ],
+        "the whole diagnostic list, in profile-problem order: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn a_secret_looking_env_key_is_a_warning() {
+    let mut cfg = crate::config::SandboxConfig::default();
+    cfg.profile.insert(
+        "web".into(),
+        crate::config::SandboxProfile {
+            env: std::collections::BTreeMap::from([("GITHUB_TOKEN".to_string(), "v".to_string())]),
+            ..Default::default()
+        },
+    );
+    let diagnostics = cfg.diagnostics("config.toml");
+    assert_eq!(
+        diagnostics
+            .iter()
+            .map(|d| (d.severity, d.path.to_string(), &d.message))
+            .collect::<Vec<_>>(),
+        vec![(
+            crate::config::Severity::Warning,
+            "sandbox.profile.web.env".to_string(),
+            &"[sandbox] profile.web env \"GITHUB_TOKEN\" looks like a secret: env values sit \
+              in config.toml and in sbx's argv; use [[sandbox.profile.web.secrets]] or env_file"
+                .to_string(),
+        )],
+        "the whole diagnostic list: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn a_cloud_profile_with_a_user_is_a_config_error() {
+    let mut cfg = crate::config::SandboxConfig::default();
+    cfg.profile.insert(
+        "cloudy".into(),
+        crate::config::SandboxProfile {
+            user: Some("agent".to_string()),
+            cloud: Some(crate::config::CloudProfile::default()),
+            ..Default::default()
+        },
+    );
+    let diagnostics = cfg.diagnostics("config.toml");
+    assert_eq!(
+        diagnostics
+            .iter()
+            .map(|d| (d.severity, d.path.to_string(), &d.message))
+            .collect::<Vec<_>>(),
+        vec![(
+            crate::config::Severity::Error,
+            "sandbox.profile.cloudy.user".to_string(),
+            &"[sandbox] profile.cloudy user: a cloud sandbox runs commands as its own user \
+              (sbx exec --user is local-only)"
+                .to_string(),
+        )],
+        "the whole diagnostic list: {diagnostics:?}"
     );
 }

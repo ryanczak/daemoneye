@@ -1522,3 +1522,87 @@ async fn create_with_publishes_the_profiles_ports() {
         "the create carries the profile's publish specs before the workload"
     );
 }
+
+#[tokio::test]
+async fn create_with_sets_the_profiles_environment() {
+    let (_home, _dir) = crate::test_home();
+    let profile = crate::config::SandboxProfile {
+        env: std::collections::BTreeMap::from([("A".to_string(), "1".to_string())]),
+        env_file: vec!["~/x.env".to_string()],
+        publish: vec!["8080".to_string()],
+        ..Default::default()
+    };
+    let cfg = profiled_config("web", profile);
+    let kits = std::path::Path::new("/nonexistent-kits");
+    let (runner, calls, canned) = fake();
+    canned.lock().unwrap().push(ok_run("")); // the create succeeds
+
+    create_sandbox(
+        &runner,
+        &cfg,
+        Some("web"),
+        SandboxKind::Ghost,
+        "r1",
+        kits,
+        None,
+    )
+    .await
+    .expect("an env profile creates");
+
+    let mut expected = sbx::create_args(
+        "de-ghost-r1",
+        &NetworkPlan::None,
+        &CreateShape::Local {
+            memory: "1g".to_string(),
+            cpus: 2.0,
+        },
+        "shell",
+        &["daemoneye".to_string()],
+        &Default::default(),
+    );
+    let workload = expected.pop().expect("the workload is the last element");
+    expected.extend([
+        "-e".to_string(),
+        "A=1".to_string(),
+        "--env-file".to_string(),
+        format!("{}/x.env", mount_home().display()),
+        "-p".to_string(),
+        "8080".to_string(),
+        workload,
+    ]);
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![expected],
+        "the create carries -e, then --env-file, then -p, all before the workload"
+    );
+}
+
+#[tokio::test]
+async fn create_with_refuses_a_relative_env_file() {
+    let (_home, _dir) = crate::test_home();
+    let profile = crate::config::SandboxProfile {
+        env_file: vec!["rel.env".to_string()],
+        ..Default::default()
+    };
+    let cfg = profiled_config("web", profile);
+    let kits = std::path::Path::new("/nonexistent-kits");
+    let (runner, calls, _canned) = fake();
+
+    let got = create_sandbox(
+        &runner,
+        &cfg,
+        Some("web"),
+        SandboxKind::Ghost,
+        "r1",
+        kits,
+        None,
+    )
+    .await;
+
+    assert!(got.is_err(), "a relative env_file refuses the create");
+    assert!(
+        calls.lock().unwrap().is_empty(),
+        "no create argv is recorded: {:?}",
+        calls.lock().unwrap()
+    );
+}
