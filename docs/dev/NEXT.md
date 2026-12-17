@@ -21,11 +21,14 @@ M44 MCP client
 `2.16.0`, pushed 2026-12-02.
 M43 Architecture & debt closed 2026-12-01 as `2.15.0`, pushed.
 
-**Active phase:** M50 phase 13c live-findings
-([`phase-13c-live-findings.md`](milestones/M50-live-sandboxes/phase-13c-live-findings.md)),
-todo: F2–F4 from the live session (PE, 2026-12-17); 13b (the close) follows it.
+**Active phase:** M50 phase 13b live-close
+([`phase-13b-live-close.md`](milestones/M50-live-sandboxes/phase-13b-live-close.md)),
+in-progress: the docs pass, the retrospective and the 2.22.0 release (D1 ship with the cloud known limit, #38; D3 § 2.6 approved).
 
-M50 history: Phase 13a sbx-upgrade-057
+M50 history: Phase 13c live-findings
+([`phase-13c-live-findings.md`](milestones/M50-live-sandboxes/phase-13c-live-findings.md)),
+done 2026-12-17 (escalated: a vacuous stamp test and a deleted test; taken over in 3ad6cbed).
+Phase 13a sbx-upgrade-057
 ([`phase-13a-sbx-upgrade-057.md`](milestones/M50-live-sandboxes/phase-13a-sbx-upgrade-057.md)),
 done 2026-12-17 (escalated: the v0.56.0 inspect/port tests had been moved to
 v0.57.0; taken over in 12ead039).

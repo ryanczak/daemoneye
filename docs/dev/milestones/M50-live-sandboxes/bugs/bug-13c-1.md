@@ -1,7 +1,7 @@
 # Bug 1 on phase-13c: the other-sandbox check in `save_template_stamps_the_shells_it_ended` is vacuous, and an unrelated run-lines test was deleted
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (3ad6cbed, architect takeover)
 **Filed:** 2026-12-17
 
 ## What's wrong

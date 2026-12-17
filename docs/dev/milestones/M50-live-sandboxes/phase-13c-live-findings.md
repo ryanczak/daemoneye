@@ -1,7 +1,7 @@
 # Phase 13c — live-findings: kept-profile wording, shells ended by save_template, the false unused-profile warning
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress (bounced: [bug-13c-1](bugs/bug-13c-1.md))
+**Status:** done
 **Drafted:** 2026-12-17 (at `d81571e8`)
 **Depends on:** 13a (done). 13b (the close) waits on this phase.
 **Tags:** language=rust, kind=fix, size=s
@@ -312,3 +312,15 @@ kill: (-2459231): No such process
 **Commit:** 03dc0890851e9bbe54175f21bdf639974cd59f47
 
 **Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
+
+### Review verdict — 2026-12-17 (after takeover)
+
+- **Verdict:** escalated. One bounce ([bug-13c-1](bugs/bug-13c-1.md)), taken over in `3ad6cbed`.
+- **The fixes.**
+  - `save_template_stamps_the_shells_it_ended` no longer holds s5's lock, so only the sandbox filter in `stamp_shells_ended_by_stop` keeps s5 unstamped.
+  - `sandbox_run_lines_end_with_the_command_line` is restored byte for byte from 439d55bc.
+- **The mutation.** With `r.sandbox.as_deref() == Some(name) && ` removed, the test fails on `a shell of another sandbox stays unstamped: s5=Some(…)`. The condition was edited back, and the grep for it prints 1.
+- **Gates.** fmt and clippy are clean. `cargo test` gives 16 `test result:` lines, all ok (lib 4745 passed).
+- **The review accepted** the deletion of `a_profile_named_only_by_a_runbook_is_not_unused`: half of it asserted the warning F4 removes.
+- **Executor:** GLM-5.3-Flash, 363 turns.
+- **Failure class:** missing_spec_test. The minor scope_deviation is the deleted test.
