@@ -1,7 +1,7 @@
 # Bug 2 on phase-11a: `a_bad_template_profile_is_a_config_error` picks each diagnostic with `find` instead of comparing the whole list
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (1d6c0733, architect takeover)
 **Filed:** 2026-12-17
 
 ## What's wrong

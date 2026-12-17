@@ -1,7 +1,7 @@
 # Bug 1 on phase-11a: the template check refuses tags the spec's regex accepts (`my_env:v1`, `ghcr.io/o/x`, `a/b`)
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (1d6c0733, architect takeover)
 **Filed:** 2026-12-17
 
 ## What's wrong

@@ -1,7 +1,7 @@
 # Phase 11a — sbx-template-profile: the profile's `template` and `pull`, and the template argv and parser
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-17 (facts checked against `d01b765e`)
 **Depends on:** none
 **Estimated diff:** about +400 lines: two profile keys, one check module, one pure sbx module, one create hook, about eleven tests
@@ -11,6 +11,7 @@
 
 - 2026-12-17 — drafted (todo).
 - 2026-12-17 — review: bounced (bug-11a-1 the template check refuses tags the goal-2 regex accepts — `my_env:v1`, `ghcr.io/o/x`, `a/b`; bug-11a-2 `a_bad_template_profile_is_a_config_error` picks each diagnostic with `find` instead of comparing the whole list). Status `in-progress`.
+- 2026-12-17 — the bounce taken over by the architect (1d6c0733); done.
 
 ## Goal
 
@@ -380,3 +381,22 @@ Bounced on:
 - [bug-11a-2](bugs/bug-11a-2.md) (minor): `a_bad_template_profile_is_a_config_error` picks each diagnostic with `find` (`src/config/sandbox.rs:1327`, `:1350`) instead of comparing the whole list, so a duplicate, extra or reordered diagnostic would pass. A probe showed the list is exactly the two entries today.
 
 The changed tests 7 and 10, mutation check 4 and acceptance criteria 7–8 carry the outstanding work.
+
+### Review verdict — 2026-12-17 (after takeover)
+
+- **Verdict:** escalated
+- **Bounces:** 1, with two bugs, both small and taken over per the PE's standing rule:
+  - bug-11a-1: the tag check was stricter than the spec's regex.
+  - bug-11a-2: the config-error test looked up each diagnostic with `.find` instead of comparing the whole list.
+- **Executor:** GLM-5.3-Flash built the phase in 156 turns; Claude Code (architect) fixed the bounce in 1d6c0733.
+- **Scope deviations:** none left. The 5-line create hook is rustfmt's wrapping. The allowlist counts `sandbox.rs 936` and `sbx_lifecycle.rs 808` are the gate's measured counts.
+- **Fixes:**
+  - bug-11a-1: `template_tag_is_valid` allows `_` in the name, and a name containing `/` no longer needs a `:tag`.
+  - bug-11a-2: `a_bad_template_profile_is_a_config_error` now compares the whole `(severity, path, message)` list.
+- **Evidence:**
+  - Gates: `cargo fmt --all -- --check` exit 0; clippy `-D warnings` clean; `cargo test` gave 16 `test result:` lines, all `ok.`, with the lib at `test result: ok. 4698 passed; 0 failed; 10 ignored`.
+  - `sbx ls --json` printed `[]` before and after; the real-HOME leak `find` printed nothing.
+  - Criterion 7 prints `3`, criterion 8 prints `0`, criterion 3 prints `29`, and criterion 4 prints `0` twice.
+  - Mutation 4 (refuse `_` again) gave `template_tags_are_image_refs ... FAILED` with `test result: FAILED. 0 passed; 1 failed`.
+  - Mutation 3 (classify `always` as an Error) gave `a_bad_template_profile_is_a_config_error ... FAILED` with `test result: FAILED. 0 passed; 1 failed`.
+- **Calibration:** a spec regex needs passing examples that exercise each character class and each optional part (`_`, `/` without a tag). Six examples left two branches untested.
