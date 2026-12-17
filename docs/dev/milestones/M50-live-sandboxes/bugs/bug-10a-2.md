@@ -1,7 +1,7 @@
 # Bug 2 on phase-10a: an env diagnostic's severity is read from message text that holds the operator's key, so an invalid name can be downgraded to a Warning
 
 **Severity:** minor
-**Status:** open
+**Status:** fixed (58e27464, architect takeover)
 **Filed:** 2026-12-17
 
 ## What's wrong

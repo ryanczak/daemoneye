@@ -1,7 +1,7 @@
 # Phase 10a — sbx-env-profile: the profile's `env`, `env_file`, `workdir` and `user`, checked, and the create-time environment
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress
+**Status:** done
 **Drafted:** 2026-12-17 (facts checked against `74cbde57`)
 **Depends on:** none
 **Estimated diff:** about +400 lines: four profile keys, one check module, one argv helper, one create hook, about fourteen tests
@@ -12,6 +12,7 @@
 - 2026-12-17 — drafted (todo).
 - 2026-12-17 — built and committed by the executor (29f7293c, d9cd762b), which then stalled (NoProgressStall, turn 275) without calling complete; reviewed as committed.
 - 2026-12-17 — review: bounced (bug-10a-1 the env_file expansion loop sits in `sbx_lifecycle.rs`, wraps its error twice, and its refusal test asserts only `is_err()`; bug-10a-2 an env diagnostic's severity is read from message text holding the operator's key). Status stays `in-progress`.
+- 2026-12-17 — the bounce taken over by the architect (58e27464); done.
 
 ## Goal
 
@@ -266,3 +267,22 @@ Bounced on:
 - [bug-10a-2](bugs/bug-10a-2.md) (minor): `diagnostics()` decides an env problem's severity with `message.contains("looks like a secret")` (`sandbox.rs:575`) on text that holds the operator's key. Measured: `env = { "x looks like a secret" = "v" }` gives a `Warning`, not an `Error`, for the invalid name.
 
 Acceptance criteria 6–8, test 13 (and test 12's whole-error assertion) and mutation checks 4–5 carry the outstanding work.
+
+### Review verdict — 2026-12-17 (after takeover)
+
+- **Verdict:** escalated
+- **Bounces:** 1 (bug-10a-1, bug-10a-2; small, taken over per the PE's standing rule)
+- **Executor:** GLM-5.3-Flash built and committed the phase (29f7293c, d9cd762b), then hard-failed on a post-completion read stall (100 read-only turns in unrelated memory-index code). The architect reviewed the committed work rather than re-dispatch, and took the bounce over in 58e27464.
+- **Scope deviations:** none left. The 10a allowlist lines are `src/config/sandbox.rs 871` and `src/daemon/executor/sbx_lifecycle.rs 803`, both the gate's measured counts.
+- **Fixes:**
+  - bug-10a-1: `expand_env_files` moved to `config::sandbox_env` with no second prefix, and `create_with_refuses_a_relative_env_file` compares the whole reason.
+  - bug-10a-2: the env severity comes from `env_secret_warnings` (equality with the producer's own warnings), pinned by `an_invalid_env_name_mentioning_a_secret_is_an_error`.
+  - Nit: `profile_env_problems` reuses `expand_env_file`'s path rule.
+- **Evidence:**
+  - Gates: `cargo fmt --all -- --check` exit 0; clippy `-D warnings` clean; `cargo test` gave 16 `test result:` lines, all `ok.`, with the lib at `test result: ok. 4677 passed; 0 failed; 10 ignored`.
+  - Preservation: `sbx ls --json` printed `[]` before and after; the real-HOME leak `find` printed nothing.
+  - Criteria 6–8 print `0 1`, `0 1` and `0 1`.
+  - Mutation 4 gave `create_with_refuses_a_relative_env_file ... FAILED`, and mutation 5 gave `an_invalid_env_name_mentioning_a_secret_is_an_error ... FAILED`, each with `test result: FAILED. 0 passed; 1 failed`.
+- **Calibration:**
+  - A run can finish its work and still stall before `complete`. Check `git log` before re-dispatching a hard_fail.
+  - "One or two lines" in a capped file needs the helper named in the destination module; the executor wrote the loop inline.

@@ -1,7 +1,7 @@
 # Bug 1 on phase-10a: the env_file expansion loop sits in sbx_lifecycle.rs, wraps its error twice, and its refusal test asserts only `is_err()`
 
 **Severity:** major
-**Status:** open
+**Status:** fixed (58e27464, architect takeover)
 **Filed:** 2026-12-17
 
 ## What's wrong
