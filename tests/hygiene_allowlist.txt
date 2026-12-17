@@ -38,7 +38,8 @@ file src/shell/sbx.rs 947
 # past its cap; production is untouched. M49 phase-07a adds the two naming /
 # timeout tests for the Fit kind and the trial bound. M50 phase-02b adds the
 # unowned-shell-sandbox sweep test. M50 10b — the six exec-options tests.
-test src/daemon/executor/sbx_tests.rs 2511
+# M50 11b — the_sweep_spares_kept_sandboxes, the sweep test for kept names.
+test src/daemon/executor/sbx_tests.rs 2540
 
 # M48 phase-05 — the sandbox placement and serde tests grew
 # dispatch_tests.rs past the test cap. M49 phase-09b3 — apply_sandbox_fit
@@ -106,5 +107,8 @@ file src/cli/commands/stream_prompts.rs 811
 # template_warnings / template_warnings_matching pair (severity from the
 # producer) push sandbox.rs past its cap; the one-line apply_template_args
 # hook pushes sbx_lifecycle.rs past its.
-file src/config/sandbox.rs 936
-file src/daemon/executor/sbx_lifecycle.rs 808
+# M50 11b — the keep key and its doc comment push sandbox.rs further; the
+# Teardown::Kept variant, its doc lines and the two sweep arms push
+# sbx_lifecycle.rs further.
+file src/config/sandbox.rs 946
+file src/daemon/executor/sbx_lifecycle.rs 811

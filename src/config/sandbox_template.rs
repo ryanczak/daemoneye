@@ -1,7 +1,7 @@
-//! The `[sandbox.profile.<name>]` template keys — `template` and `pull` —
-//! checked lexically before any `sbx` call, the way `sandbox_env` checks the
-//! environment keys. Each problem is one message plus its severity; the
-//! caller decides what to do with it. Pure.
+//! The `[sandbox.profile.<name>]` lifecycle keys — `template`, `pull` and
+//! `keep` — checked lexically before any `sbx` call, the way `sandbox_env`
+//! checks the environment keys. Each problem is one message plus its
+//! severity; the caller decides what to do with it. Pure.
 
 use crate::config::diagnostic::Severity;
 
@@ -34,8 +34,8 @@ fn template_tag_is_valid(tag: &str) -> bool {
 const PULL_POLICIES: &[&str] = &["always", "missing", "never"];
 
 /// One profile's template problems, as `(key, message, severity)` triples in
-/// template-then-pull order. A cloud profile reports only the cloud message
-/// for each key it sets. Pure.
+/// template-then-pull-then-keep order. A cloud profile reports only the
+/// cloud message for each key it sets. Pure.
 pub fn profile_template_problems(
     name: &str,
     profile: &crate::config::SandboxProfile,
@@ -86,7 +86,39 @@ pub fn profile_template_problems(
             ));
         }
     }
+    if profile.keep {
+        if cloud {
+            out.push((
+                "keep".to_string(),
+                format!(
+                    "[sandbox] profile.{name} keep: a cloud sandbox is not kept (its ttl ends it)"
+                ),
+                Severity::Error,
+            ));
+        } else if !profile_name_is_kept_sandbox_name(name) {
+            out.push((
+                "keep".to_string(),
+                format!(
+                    "[sandbox] profile.{name} keep: a kept sandbox is named \
+                     de-shell-keep-{name}, so the profile name must be lowercase letters, digits \
+                     and -, at most 49 characters"
+                ),
+                Severity::Error,
+            ));
+        }
+    }
     out
+}
+
+/// `^[a-z0-9][a-z0-9-]{0,48}$` — the names that map to themselves under
+/// `sandbox_name`'s lower-casing and `-` mapping, so that `a_b` and `a-b`
+/// cannot share one kept sandbox, and a kept name stays within sbx's 63.
+fn profile_name_is_kept_sandbox_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    if !matches!(chars.next(), Some(c) if c.is_ascii_lowercase() || c.is_ascii_digit()) {
+        return false;
+    }
+    name.len() <= 49 && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 #[cfg(test)]
@@ -108,6 +140,53 @@ mod tests {
             cloud: cloud.then(Default::default),
             ..Default::default()
         }
+    }
+
+    fn kept_profile(cloud: bool) -> SandboxProfile {
+        SandboxProfile {
+            keep: true,
+            cloud: cloud.then(Default::default),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn keep_needs_a_local_profile_with_a_sandbox_name() {
+        assert_eq!(
+            profile_template_problems("p", &kept_profile(true)),
+            problems(vec![(
+                "keep",
+                "[sandbox] profile.p keep: a cloud sandbox is not kept (its ttl ends it)"
+                    .to_string(),
+                Severity::Error,
+            )]),
+            "a cloud profile reports only the cloud message"
+        );
+        for name in ["My_Prof", &"a".repeat(50)] {
+            assert_eq!(
+                profile_template_problems(name, &kept_profile(false)),
+                problems(vec![(
+                    "keep",
+                    format!(
+                        "[sandbox] profile.{name} keep: a kept sandbox is named \
+                         de-shell-keep-{name}, so the profile name must be lowercase letters, \
+                         digits and -, at most 49 characters"
+                    ),
+                    Severity::Error,
+                )]),
+                "name {name} cannot be a kept sandbox's name"
+            );
+        }
+        assert_eq!(
+            profile_template_problems(&"a".repeat(49), &kept_profile(false)),
+            vec![],
+            "a 49-character name round-trips"
+        );
+        assert_eq!(
+            profile_template_problems("web", &kept_profile(false)),
+            vec![],
+            "web is a fine kept name"
+        );
     }
 
     #[test]

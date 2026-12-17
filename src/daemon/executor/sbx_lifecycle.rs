@@ -557,12 +557,15 @@ async fn cloud_sandbox_id(run: &SbxRunner, name: &str) -> Option<String> {
 /// The outcome of removing one sandbox. `Removed` covers the measured
 /// already-gone case (`rm` reporting `not found`); `StoppedOnly` is the
 /// locked-keychain case — the VM is stopped and removal is left to the next
-/// sweep; `Failed` carries both commands' details.
+/// sweep; `Failed` carries both commands' details; `Kept` is a kept
+/// sandbox's stop — the sandbox survives, stopped, for the next shell of
+/// its profile (M50 11b).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Teardown {
     Removed,
     StoppedOnly { rm_error: String },
     Failed { error: String },
+    Kept,
 }
 
 /// Remove one sandbox, falling back to `stop` when `rm -f` fails. The
@@ -643,7 +646,7 @@ pub async fn sweep_daemon_sandboxes(run: &SbxRunner, live: &[String]) -> SweepRe
     for name in stale.into_iter().filter(|n| !sbx::is_cloud_sandbox(n)) {
         match teardown_sandbox(run, &name).await {
             Teardown::Removed => report.removed.push(name),
-            Teardown::StoppedOnly { .. } => report.stopped.push(name),
+            Teardown::StoppedOnly { .. } | Teardown::Kept => report.stopped.push(name),
             Teardown::Failed { error } => report.failed.push((name, error)),
         }
     }
@@ -734,7 +737,7 @@ pub async fn sweep_cloud_sandboxes(run: &SbxRunner, live: &[String]) -> SweepRep
                     ledger::forget(&name);
                     report.removed.push(name);
                 }
-                Teardown::StoppedOnly { .. } => report.stopped.push(name),
+                Teardown::StoppedOnly { .. } | Teardown::Kept => report.stopped.push(name),
                 Teardown::Failed { error } => report.failed.push((name, error)),
             }
             continue;

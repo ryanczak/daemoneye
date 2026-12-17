@@ -198,6 +198,15 @@ pub struct SandboxProfile {
     /// container on this host. Read when the sandbox is created.
     #[serde(default)]
     pub cloud: Option<CloudProfile>,
+    /// Keep one long-lived sandbox per profile for sandbox shells, named
+    /// `de-shell-keep-<profile>`: it keeps its files across shells and
+    /// daemon restarts, is stopped (never removed) when no shell uses it,
+    /// and is reused by the next sandbox shell of the profile. Applies
+    /// only to sandbox shells — ghosts, chats, `run_sandbox` and trials
+    /// ignore it. A cloud profile takes none. Remove it with
+    /// `sbx rm de-shell-keep-<profile>`. Default: false.
+    #[serde(default)]
+    pub keep: bool,
 }
 
 /// The cloud-only keys (`[sandbox.profile.<name>.cloud]`). A present table
@@ -276,6 +285,7 @@ impl Default for SandboxProfile {
             pull: None,
             user: None,
             cloud: None,
+            keep: false,
         }
     }
 }

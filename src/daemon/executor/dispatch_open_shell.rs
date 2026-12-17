@@ -127,7 +127,7 @@ where
     )
     .await
     .map(|opened| {
-        format!(
+        let mut text = format!(
             "Opened shell {} in sandbox {} (profile {}, workload {}) at {}x{}. \
              Run commands in it with run_terminal_command(shell: \"{}\") — \
              interactive: true for a TUI such as an agent — read it with \
@@ -140,7 +140,12 @@ where
             size.0,
             size.1,
             opened.shell_id.as_str(),
-        )
+        );
+        if let Some(note) = super::shell_sandbox::kept_note(&opened) {
+            text.push(' ');
+            text.push_str(&note);
+        }
+        text
     })
 }
 

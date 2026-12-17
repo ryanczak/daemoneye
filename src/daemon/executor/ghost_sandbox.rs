@@ -447,6 +447,15 @@ pub async fn forget_and_teardown(
     name: &str,
 ) -> crate::daemon::executor::sbx_lifecycle::Teardown {
     sandboxes.created.lock().unwrap_or_log().remove(name);
+    if crate::daemon::executor::sbx::is_kept_sandbox(name) {
+        let stopped = run(crate::daemon::executor::sbx::stop_args(&[name.to_string()])).await;
+        return match stopped.code {
+            Some(0) => crate::daemon::executor::sbx_lifecycle::Teardown::Kept,
+            _ => crate::daemon::executor::sbx_lifecycle::Teardown::Failed {
+                error: stopped.stderr.trim().to_string(),
+            },
+        };
+    }
     let got = crate::daemon::executor::sbx_lifecycle::teardown_sandbox(run, name).await;
     // Any other outcome keeps a cloud name in the ledger, for the sweep.
     if got == crate::daemon::executor::sbx_lifecycle::Teardown::Removed
@@ -1872,6 +1881,60 @@ mod tests {
         assert!(
             !created().lock().unwrap_or_log().contains(&name),
             "the name is forgotten before the rm runs, so a concurrent ensure              can never answer from the created set"
+        );
+    }
+
+    /// A kept sandbox is forgotten but never removed: it is stopped, so its
+    /// files survive for the next shell of its profile (M50 11b).
+    #[tokio::test]
+    async fn a_kept_sandbox_is_stopped_never_removed() {
+        let name = "de-shell-keep-web".to_string();
+        let _guard = CreatedSet::from_name(&name);
+        adopt_created(test_sandboxes(), &name);
+        let (runner, calls, canned) = fake();
+        canned.lock().unwrap().push(ok_run(""));
+
+        let got = forget_and_teardown(test_sandboxes(), &runner, &name).await;
+
+        assert_eq!(got, Teardown::Kept, "the stop succeeds, so it is kept");
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![sbx::stop_args(std::slice::from_ref(&name))],
+            "exactly one stop, no rm"
+        );
+        assert!(
+            !is_created(test_sandboxes(), &name),
+            "the name is forgotten, so the daemon no longer tracks it"
+        );
+    }
+
+    /// A stop that exits non-zero is a failure carrying the stderr, so a
+    /// broken sbx is visible in the report (M50 11b).
+    #[tokio::test]
+    async fn a_kept_sandbox_that_will_not_stop_is_a_failure() {
+        let name = "de-shell-keep-web".to_string();
+        let _guard = CreatedSet::from_name(&name);
+        adopt_created(test_sandboxes(), &name);
+        let (runner, calls, canned) = fake();
+        canned.lock().unwrap().push(run(Some(1), "", "boom\n"));
+
+        let got = forget_and_teardown(test_sandboxes(), &runner, &name).await;
+
+        assert_eq!(
+            got,
+            Teardown::Failed {
+                error: "boom".to_string()
+            },
+            "the failure carries the trimmed stderr"
+        );
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![sbx::stop_args(std::slice::from_ref(&name))],
+            "exactly one stop, no rm"
+        );
+        assert!(
+            !is_created(test_sandboxes(), &name),
+            "the name is forgotten even on a failed stop"
         );
     }
 }

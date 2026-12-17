@@ -886,6 +886,35 @@ fn the_startup_sweep_removes_an_unowned_shell_sandbox() {
     );
 }
 
+/// A kept sandbox (`de-shell-keep-<profile>`) is spared by the sweep in any
+/// status: it is removed only by `sbx rm` (M50 11b).
+#[test]
+fn the_sweep_spares_kept_sandboxes() {
+    let listed = vec![
+        SandboxInfo {
+            name: "de-shell-keep-web".into(),
+            status: "stopped".into(),
+            id: None,
+        },
+        SandboxInfo {
+            name: "de-shell-0123456789ab".into(),
+            status: "running".into(),
+            id: None,
+        },
+        SandboxInfo {
+            name: "de-chat-x".into(),
+            status: "running".into(),
+            id: None,
+        },
+    ];
+    let live: Vec<String> = Vec::new();
+    assert_eq!(
+        stale_daemon_sandboxes(&listed, &live),
+        vec!["de-shell-0123456789ab".to_string(), "de-chat-x".to_string(),],
+        "the kept sandbox is spared; the unused random shell and the chat ghost are swept"
+    );
+}
+
 #[test]
 fn classify_preflight_accepts_the_captured_v0_54_1_outputs() {
     let version = probe(

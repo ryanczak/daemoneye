@@ -96,6 +96,7 @@ impl SandboxRunReport {
             Some(Teardown::Failed { error }) => {
                 out.push_str(&format!("teardown: failed ({error})\n"))
             }
+            Some(Teardown::Kept) => out.push_str("teardown: kept\n"),
             None => {}
         }
         if !self.stdout.is_empty() {

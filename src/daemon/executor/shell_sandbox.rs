@@ -81,6 +81,12 @@ pub struct SandboxShell {
     pub sandbox: String,
     pub profile: String,
     pub workload: String,
+    /// The profile has `keep = true`, so the sandbox is the profile's
+    /// long-lived `de-shell-keep-<profile>` (M50 11b).
+    pub kept: bool,
+    /// The kept sandbox already existed — a previous shell or daemon left
+    /// it, and this open adopted it instead of creating.
+    pub reused: bool,
 }
 
 /// The sbx profile name that means "run unsandboxed on the daemon host".
@@ -232,6 +238,62 @@ pub fn sandbox_shell_refusal(
     None
 }
 
+/// Reuse a kept sandbox when sbx lists one of that name, in any status: the
+/// name is adopted into `created`, so `ensure_sandbox` answers at once and
+/// the sandbox keeps its files. Runs under the lifecycle lock the caller
+/// already holds — it must not take that lock again, because it is a
+/// `tokio` mutex and is not re-entrant. `Ok(false)` means nothing is
+/// listed: the caller creates it as today.
+pub async fn reuse_kept(
+    sandboxes: &super::ghost_sandbox::SandboxState,
+    run: &SbxRunner,
+    name: &str,
+) -> Result<bool, String> {
+    if let Err(r) = super::sbx_lifecycle::preflight(run).await {
+        return Err(crate::shell::sbx::describe_unavailable(&r));
+    }
+    let listed = run(crate::shell::sbx::ls_args()).await;
+    if listed.code.is_none() {
+        return Err("sandbox unavailable: sbx ls failed".to_string());
+    }
+    if listed.code != Some(0) {
+        return Err(format!(
+            "sandbox unavailable: sbx ls failed: {}",
+            listed.stderr.trim()
+        ));
+    }
+    let Some(rows) = crate::shell::sbx::parse_ls_json(&listed.stdout) else {
+        return Err("sandbox unavailable: unrecognised sbx ls output".to_string());
+    };
+    if rows.iter().any(|row| row.name == name) {
+        super::ghost_sandbox::adopt_created(sandboxes, name);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// The result's kept note, appended to `Opened shell …`: one line naming the
+/// kept sandbox, what it keeps, and how to remove it. `None` for a profile
+/// without `keep`. Pure.
+pub fn kept_note(shell: &SandboxShell) -> Option<String> {
+    if !shell.kept {
+        return None;
+    }
+    if shell.reused {
+        Some(format!(
+            "Reused the kept sandbox {}: it keeps its files, is stopped when no shell uses it, \
+             and picks up no profile change until it is removed with `sbx rm {}`.",
+            shell.sandbox, shell.sandbox
+        ))
+    } else {
+        Some(format!(
+            "The sandbox {} is kept: it is stopped when no shell uses it, and the next sandbox \
+             shell of profile {} reuses it; remove it with `sbx rm {}`.",
+            shell.sandbox, shell.profile, shell.sandbox
+        ))
+    }
+}
+
 /// Open a PTY shell in a fresh sandbox built from `profile`, with `agent` (an
 /// sbx built-in agent) as the sandbox's workload when given. Generic over the
 /// spawn, which takes the shell id and the sandbox name; production passes
@@ -263,12 +325,18 @@ where
         return Err(refusal);
     }
 
-    // A fresh unique name, never derived from the shell id: shell ids are
-    // reused across daemon restarts, and a restart that reuses `s2` must not
-    // adopt this sandbox.
-    let hex: String = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
-    // `sandbox_name` adds the `de-shell-` prefix itself: the id is the hex alone.
-    let id = hex;
+    // A kept profile's sandbox is `de-shell-keep-<profile>`: one long-lived
+    // sandbox per profile, reused across shells and daemon restarts. Any
+    // other profile mints a fresh unique name, never derived from the shell
+    // id: shell ids are reused across daemon restarts, and a restart that
+    // reuses `s2` must not adopt this sandbox.
+    let keep = super::sbx_lifecycle::profile_for(cfg, Some(profile)).keep;
+    let id = if keep {
+        format!("keep-{profile}")
+    } else {
+        uuid::Uuid::new_v4().simple().to_string()[..12].to_string()
+    };
+    // `sandbox_name` adds the `de-shell-` prefix itself.
     let sandbox = crate::shell::sbx::sandbox_name(crate::shell::sbx::SandboxKind::Shell, &id);
 
     // The lifecycle lock spans the create-and-register so a reaper pass
@@ -276,6 +344,16 @@ where
     // a `de-shell-*` name with no shell and tear it down. Refusals above stay
     // lock-free.
     let _lifecycle = sandboxes.lifecycle.lock().await;
+
+    // A kept sandbox that survives a previous shell or daemon is adopted
+    // into `created` here, so `ensure_sandbox` answers at once: no secret
+    // set, no create. A listed name in any status is reused; sbx starts a
+    // stopped sandbox itself on the first exec.
+    let reused = if keep {
+        reuse_kept(sandboxes, run, &sandbox).await?
+    } else {
+        false
+    };
 
     let workload = agent
         .map(str::to_string)
@@ -346,6 +424,8 @@ where
         sandbox,
         profile: profile.to_string(),
         workload,
+        kept: keep,
+        reused,
     })
 }
 
@@ -391,7 +471,7 @@ mod tests {
     };
     use crate::shell::with_shells;
 
-    fn shell_profile() -> crate::config::SandboxProfile {
+    pub(super) fn shell_profile() -> crate::config::SandboxProfile {
         crate::config::SandboxProfile {
             kit: "shell-kit".to_string(),
             mixins: vec!["extra-kit".to_string()],
@@ -1151,5 +1231,218 @@ mod profile_tests {
         // (`spawn_sbx_host`, which needs a real sbx); the sidecar format is
         // pinned by the registry's sidecar tests.
         assert_eq!(profile.as_deref(), Some("researcher"));
+    }
+
+    fn kept_profile() -> crate::config::SandboxProfile {
+        crate::config::SandboxProfile {
+            keep: true,
+            ..tests::shell_profile()
+        }
+    }
+
+    /// The create argv `ensure_sandbox` runs for `de-shell-keep-web` from
+    /// the test profile: the same shape the ghost tests pin, with the
+    /// profile's kit as the workload.
+    fn kept_create_argv() -> Vec<String> {
+        crate::daemon::executor::sbx::create_args(
+            "de-shell-keep-web",
+            &crate::daemon::executor::sbx::NetworkPlan::None,
+            &crate::daemon::executor::sbx::CreateShape::Local {
+                memory: "1g".to_string(),
+                cpus: 2.0,
+            },
+            "shell-kit",
+            &[
+                crate::daemon::executor::sbx_lifecycle::resolve_kit_ref(
+                    "daemoneye",
+                    &crate::config::kits_dir(),
+                ),
+                crate::daemon::executor::sbx_lifecycle::resolve_kit_ref(
+                    "extra-kit",
+                    &crate::config::kits_dir(),
+                ),
+            ],
+            &Default::default(),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_kept_profile_reuses_its_listed_sandbox() {
+        let (_guard, _dir) = crate::test_home();
+        let (runner, calls, canned) = fake();
+        // The open's reuse preflight and listing: a healthy preflight, then
+        // an ls that lists the kept sandbox as stopped.
+        push_ready(&canned);
+        canned.lock().unwrap().push(ok_run(
+            r#"[{"name": "de-shell-keep-web", "id": "id-keep", "agent": "shell",
+                 "status": "stopped", "created_at": "t"}]"#,
+        ));
+        let cfg = tests::profiled_config("web", kept_profile());
+        let reg = ShellRegistry::default();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+
+        let got = open_sandbox_shell_with(
+            &sandboxes,
+            &runner,
+            &cfg,
+            &reg,
+            Owner::User,
+            5,
+            "web",
+            None,
+            24,
+            80,
+            |id, _sandbox| async move { spawn_in_process_host(id).await },
+        )
+        .await
+        .expect("the open reuses the listed kept sandbox");
+
+        assert_eq!(
+            (got.sandbox.as_str(), got.kept, got.reused),
+            ("de-shell-keep-web", true, true),
+            "the kept name, kept, and reused: the listed sandbox was not created"
+        );
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![
+                crate::daemon::executor::sbx::version_args(),
+                crate::daemon::executor::sbx::daemon_status_args(),
+                crate::daemon::executor::sbx::ls_args(),
+                crate::daemon::executor::sbx::ls_args(),
+            ],
+            "the reuse preflight and its ls, and no create, no secret set"
+        );
+        assert!(
+            crate::daemon::executor::ghost_sandbox::is_created(&sandboxes, "de-shell-keep-web"),
+            "the reused sandbox is adopted into the created set"
+        );
+
+        let _ = crate::daemon::executor::ghost_sandbox::forget_and_teardown(
+            &sandboxes,
+            &runner,
+            &got.sandbox,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_kept_profile_creates_when_nothing_is_listed() {
+        let (_guard, _dir) = crate::test_home();
+        let (runner, calls, canned) = fake();
+        push_ready(&canned); // the reuse preflight
+        canned.lock().unwrap().push(ok_run("[]")); // the reuse ls: empty
+        push_ready(&canned); // the create path's own preflight
+        canned.lock().unwrap().push(ok_run("")); // the create
+        let cfg = tests::profiled_config("web", kept_profile());
+        let reg = ShellRegistry::default();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+
+        let got = open_sandbox_shell_with(
+            &sandboxes,
+            &runner,
+            &cfg,
+            &reg,
+            Owner::User,
+            5,
+            "web",
+            None,
+            24,
+            80,
+            |id, _sandbox| async move { spawn_in_process_host(id).await },
+        )
+        .await
+        .expect("the open creates the kept sandbox");
+
+        assert_eq!(
+            (got.sandbox.as_str(), got.kept, got.reused),
+            ("de-shell-keep-web", true, false),
+            "the kept name, kept, and not reused: nothing was listed"
+        );
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![
+                crate::daemon::executor::sbx::version_args(),
+                crate::daemon::executor::sbx::daemon_status_args(),
+                crate::daemon::executor::sbx::ls_args(),
+                crate::daemon::executor::sbx::ls_args(),
+                crate::daemon::executor::sbx::version_args(),
+                crate::daemon::executor::sbx::daemon_status_args(),
+                crate::daemon::executor::sbx::ls_args(),
+                kept_create_argv(),
+            ],
+            "the reuse preflight and ls, then the create's preflight and the create under the kept name"
+        );
+
+        let _ = crate::daemon::executor::ghost_sandbox::forget_and_teardown(
+            &sandboxes,
+            &runner,
+            &got.sandbox,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn the_reaper_stops_a_kept_sandbox_no_shell_uses() {
+        let (_home, _dir) = crate::test_home();
+        let sandboxes = crate::daemon::executor::ghost_sandbox::SandboxState::default();
+        crate::daemon::executor::ghost_sandbox::adopt_created(&sandboxes, "de-shell-keep-web");
+        let (runner, calls, _canned) = fake();
+        let in_use = |_name: &str| false;
+
+        let got = reap_shell_sandboxes_in(&sandboxes, &runner, &in_use).await;
+
+        assert_eq!(
+            got,
+            vec![ReapedShellSandbox {
+                name: "de-shell-keep-web".to_string(),
+                teardown: crate::daemon::executor::sbx_lifecycle::Teardown::Kept,
+            }],
+            "the kept sandbox is stopped, never removed"
+        );
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![
+                crate::shell::sbx::policy_log_args("de-shell-keep-web"),
+                crate::shell::sbx::stop_args(&["de-shell-keep-web".to_string()]),
+            ],
+            "the egress log is read first, then a stop, no rm"
+        );
+    }
+
+    #[test]
+    fn kept_notes_name_the_sandbox() {
+        let shell = |kept: bool, reused: bool| SandboxShell {
+            shell_id: crate::shell::ShellId::from_index(1),
+            sandbox: "de-shell-keep-web".to_string(),
+            profile: "web".to_string(),
+            workload: "shell-kit".to_string(),
+            kept,
+            reused,
+        };
+        assert_eq!(
+            kept_note(&shell(false, false)),
+            None,
+            "a profile without keep has no note"
+        );
+        assert_eq!(
+            kept_note(&shell(true, true)),
+            Some(
+                "Reused the kept sandbox de-shell-keep-web: it keeps its files, is stopped when \
+                 no shell uses it, and picks up no profile change until it is removed with \
+                 `sbx rm de-shell-keep-web`."
+                    .to_string()
+            ),
+            "the reused note names the sandbox and the removal"
+        );
+        assert_eq!(
+            kept_note(&shell(true, false)),
+            Some(
+                "The sandbox de-shell-keep-web is kept: it is stopped when no shell uses it, and \
+                 the next sandbox shell of profile web reuses it; remove it with \
+                 `sbx rm de-shell-keep-web`."
+                    .to_string()
+            ),
+            "the new note names the sandbox, the profile and the removal"
+        );
     }
 }

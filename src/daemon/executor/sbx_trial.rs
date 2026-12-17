@@ -199,6 +199,7 @@ impl TrialReport {
             Some(Teardown::Failed { error }) => {
                 out.push_str(&format!("teardown: failed ({error})\n"))
             }
+            Some(Teardown::Kept) => out.push_str("teardown: kept\n"),
             None => {}
         }
         for problem in &self.validation.problems {

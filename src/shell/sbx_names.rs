@@ -64,6 +64,14 @@ pub fn is_daemon_sandbox(name: &str) -> bool {
         || name.starts_with(RUN_PREFIX)
 }
 
+/// The kept sandbox's name for a profile: `de-shell-keep-<profile>`. The
+/// profile name is sanitized the same way any shell id is, but the
+/// `profile_template_problems` keep-check refuses names that would not
+/// round-trip, so a passing profile maps to itself.
+pub fn kept_sandbox_name(profile: &str) -> String {
+    sandbox_name(SandboxKind::Shell, &format!("keep-{profile}"))
+}
+
 /// True only for `de-fit-*` names — a daemon-minted trial sandbox. False
 /// for `de-fitx` (no dash), `de-ghost-r1` and any embedded `de-fit-`.
 pub fn is_fit_sandbox(name: &str) -> bool {
@@ -86,6 +94,13 @@ pub fn is_shell_sandbox(name: &str) -> bool {
 /// `de-runx` (no dash), `de-shell-x` and any embedded `de-run-`.
 pub fn is_run_sandbox(name: &str) -> bool {
     name.starts_with(RUN_PREFIX)
+}
+
+/// True only for `de-shell-keep-*` names — the long-lived sandbox of a
+/// profile with `keep = true`. False for `de-shell-keepx` (no dash after
+/// keep), `de-shell-0123456789ab` and any embedded `de-shell-keep-`.
+pub fn is_kept_sandbox(name: &str) -> bool {
+    name.starts_with(&format!("{SHELL_PREFIX}keep-"))
 }
 
 /// The agents sbx itself knows how to launch, as sbx v0.56.0's
@@ -143,6 +158,23 @@ mod tests {
         assert!(
             !is_run_sandbox("de-shell-0123456789ab"),
             "de-shell-* is not a run sandbox"
+        );
+    }
+
+    #[test]
+    fn kept_names_are_shell_sandboxes() {
+        assert_eq!(kept_sandbox_name("web"), "de-shell-keep-web");
+        let name = kept_sandbox_name("web");
+        assert!(is_kept_sandbox(&name), "de-shell-keep-web is kept");
+        assert!(is_shell_sandbox(&name), "a kept name is a shell sandbox");
+        assert!(is_daemon_sandbox(&name), "a kept name is a daemon name");
+        assert!(
+            !is_kept_sandbox("de-shell-0123456789ab"),
+            "a random shell name is 12 hex characters, never keep-"
+        );
+        assert!(
+            !is_kept_sandbox("de-shell-keepx"),
+            "keepx has no dash after keep"
         );
     }
 
