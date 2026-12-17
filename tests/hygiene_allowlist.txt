@@ -39,7 +39,9 @@ file src/shell/sbx.rs 947
 # timeout tests for the Fit kind and the trial bound. M50 phase-02b adds the
 # unowned-shell-sandbox sweep test. M50 10b — the six exec-options tests.
 # M50 11b — the_sweep_spares_kept_sandboxes, the sweep test for kept names.
-test src/daemon/executor/sbx_tests.rs 2540
+# M50 12b — the cloud-plan and cloud-create argv tests push sbx_tests.rs
+# past its cap.
+test src/daemon/executor/sbx_tests.rs 2654
 
 # M48 phase-05 — the sandbox placement and serde tests grew
 # dispatch_tests.rs past the test cap. M49 phase-09b3 — apply_sandbox_fit
@@ -114,5 +116,9 @@ file src/cli/commands/stream_prompts.rs 811
 # sbx_lifecycle.rs further.
 # M50 12a — the clone key and its doc comment push sandbox.rs further; the
 # clone_for call and the clone branch push sbx_lifecycle.rs further.
-file src/config/sandbox.rs 960
+# M50 12b — the cloud.platform and cloud.volumes keys, their doc comments,
+# the key-path split and the new config-error test push sandbox.rs past its
+# cap; the plan fields and the create flags push sbx.rs past its.
+file src/config/sandbox.rs 970
+file src/shell/sbx.rs 950
 file src/daemon/executor/sbx_lifecycle.rs 818
