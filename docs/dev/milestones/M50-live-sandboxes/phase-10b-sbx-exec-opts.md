@@ -1,7 +1,7 @@
 # Phase 10b — sbx-exec-opts: the profile's `workdir` and `user` on every command exec
 
 **Milestone:** M50 — Live sandboxes
-**Status:** in-progress
+**Status:** review
 **Drafted:** 2026-12-17 (facts checked against `eeb723da`)
 **Depends on:** phase 10a (`SandboxProfile.workdir` / `.user`, `src/shell/sbx_env.rs`)
 **Estimated diff:** about +350 lines: one options type, three argv builders changed, one argv parser widened, six spawn call sites, about nine tests
@@ -217,3 +217,140 @@ test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; finished in 3.51s
 (The lib result is `test result: ok. 4687 passed; 0 failed; 10 ignored; 0 measured`.)
 
 **Hygiene allowlist:** the six new exec-options tests grew `src/daemon/executor/sbx_tests.rs`'s test line count past its allowlisted 2266, and `test_files_fit_the_cap` failed with the gate's own measured count (`test src/daemon/executor/sbx_tests.rs 2511`). The entry in `tests/hygiene_allowlist.txt` was raised to 2511 with an `M50 10b` reason, per the caps rule.
+
+### Update — 2026-12-17 06:42 (complete, server-authored)
+
+**Summary:** Phase 10b is implemented and committed (`7c7609fb`). `ExecOpts` (`from_profile`, `for_profile_name`, `exec_opt_args`) lives in `src/shell/sbx_env.rs` and is re-exported from `src/shell/sbx.rs`; `tagged_shell_exec_args` now takes the options, `sbx_target_from_host` was widened to accept exactly `[-u <user>] [-w <dir>]` in that order (rejecting out-of-order, doubled, valueless, and unknown flags) with a new `SbxTarget.user` field, `vm_signal_args` puts `-u <user>` straight after `exec` and `SbxBackend` passes `target.user`, and `command_exec_args` carries the options for `run_sandbox`'s command and the fit trial's script exec — staging execs untouched. All six spawn call sites pass their profile's options via `ExecOpts::for_profile_name` / `from_profile` (ghost branch resolves `ghost_profile` the way `ensure_ghost_sandbox` does).
+
+**End-to-end verification:** all six acceptance criteria pass (criterion 1 prints nothing, `SbxTarget.user` grep = 1, six `ExecOpts::default()` counts = 0, marker-scoped `starts_with|contains` = 0, zero failing `test result:` lines, `sbx ls --json` = `[]` before and after the full run); fmt/build/clippy `-D warnings`/`cargo test` all clean (lib: 4687 passed, 0 failed); all three mutation checks ran once and each failed its named test with `test result: FAILED. 0 passed; 1 failed`, pasted in the Update Log.
+
+**Notes for review:** (1) Mutation 2's named test in the spec, `vm_signals_run_as_the_shells_user`, builds argv only and cannot observe the backend path — the mutation was caught by its sibling `a_root_shell_is_signalled_as_root`, which drives the production `SbxBackend::vm`; noted in the evidence entry. (2) The hygiene gate's own measured count forced `tests/hygiene_allowlist.txt`'s `sbx_tests.rs` entry up 2266 → 2511 (six new tests), with a reason comment — logged per the caps rule. (3) The trial test feeds `user`/`workdir` through the draft's `profile.toml` fragment rather than a struct field, since `FitDraft` carries TOML text, not a parsed profile. (4) The ghost spawn site calls `ghost_profile(...).ok().flatten()` exactly as the spec directs; `ensure_ghost_sandbox` having already succeeded means the name resolves there.
+
+**Executor:** GLM-5.3-Flash
+
+**Gates:** format=run, build=run, lint=run, test=run
+
+**Command output tails:**
+
+```
+FORMAT
+
+
+BUILD
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+
+
+LINT
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+
+
+TEST
+pped ... ok
+test a_call_past_its_timeout_is_cancelled_on_the_server ... ok
+test a_cancel_signal_cancels_the_call ... ok
+test a_run_cancel_cancels_an_in_flight_mcp_call ... ok
+test the_server_sees_only_the_allowed_environment ... ok
+test roots_list_answers_from_config ... ok
+test close_leaves_no_process ... ok
+test a_server_that_exits_at_once_is_a_connect_error ... ok
+test an_unreachable_http_server_is_a_connect_error ... ok
+test http_connects_lists_and_calls ... ok
+test http_sends_the_bearer_token_from_the_environment ... ok
+test http_a_wrong_token_is_refused ... ok
+test http_an_unset_token_variable_is_a_connect_error ... ok
+test http_sends_the_static_headers ... ok
+test http_a_bad_or_reserved_header_is_refused_by_name ... ok
+test http_an_authorization_header_is_refused_by_name ... ok
+test http_an_empty_token_variable_is_a_connect_error ... ok
+test http_a_call_past_its_timeout_is_timed_out ... ok
+test supervisor_connects_every_enabled_server ... ok
+test supervisor_catalog_lists_a_connected_servers_tools ... ok
+test an_mcp_call_through_the_catalog_gives_the_model_text ... ok
+test an_mcp_call_past_its_timeout_reports_timed_out ... ok
+test supervisor_restarts_a_killed_server ... ok
+test supervisor_reconcile_applies_added_removed_and_changed ... ok
+test supervisor_shutdown_leaves_no_process ... ok
+test supervisor_backs_off_a_server_that_cannot_start ... ok
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 1 test
+test sbx_cloud_contract_holds ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test a_resize_reaches_the_vm ... ignored
+test sbx_contract_holds_on_the_installed_sbx ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test check_file_warns_on_a_literal_secret_in_a_readable_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 8 tests
+test gate_catches_an_abbreviated_write ... ok
+test gate_catches_a_chained_write ... ok
+test a_file_that_fails_to_parse_fails_the_gate ... ok
+test gate_catches_a_multi_line_write ... ok
+test gate_skips_test_only_items ... ok
+test gate_scans_code_below_a_cfg_test_item ... ok
+test gate_skips_cfg_test_impl_and_trait_fns ... ok
+test source_issues_no_tmux_write_verbs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.51s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/lib.rs (target/debug/deps/daemoneye-9a8ec87f6f1f8559)
+kill: (1639806): No such process
+kill: (-1640486): No such process
+     Running unittests src/main.rs (target/debug/deps/daemoneye-5a6da90ab1e9eb31)
+     Running tests/bug_tracker.rs (target/debug/deps/bug_tracker-d8baf12065177406)
+     Running tests/config_cli.rs (target/debug/deps/config_cli-ec2d314637a4a563)
+     Running tests/doc_truth.rs (target/debug/deps/doc_truth-ad4628facc5476c7)
+     Running tests/hygiene.rs (target/debug/deps/hygiene-0e6baf80ccd0dbb0)
+     Running tests/integration.rs (target/debug/deps/integration-db1f6e4aac01a0a2)
+     Running tests/isolation.rs (target/debug/deps/isolation-e06ea5daa164d46a)
+     Running tests/layering.rs (target/debug/deps/layering-dd18a88da4d6e563)
+     Running tests/lock_invariant.rs (target/debug/deps/lock_invariant-f0aeef2cfcb5675f)
+     Running tests/mcp_client.rs (target/debug/deps/mcp_client-88f46071eb83187d)
+     Running tests/sbx_cloud_live.rs (target/debug/deps/sbx_cloud_live-895a4dd179b8837f)
+     Running tests/sbx_live.rs (target/debug/deps/sbx_live-b6f05e3d9fa01db1)
+     Running tests/secret_file_warning.rs (target/debug/deps/secret_file_warning-a11c0763e605e87f)
+     Running tests/tmux_read_only.rs (target/debug/deps/tmux_read_only-240594a888a7be78)
+   Doc-tests daemoneye
+
+```
+
+**Files changed:**
+
+- `docs/dev/milestones/M50-live-sandboxes/README.md` — +1 -1
+- `docs/dev/milestones/M50-live-sandboxes/phase-10b-sbx-exec-opts.md` — +97 -1
+- `src/daemon/executor/bg_shell.rs` — +2 -1
+- `src/daemon/executor/dispatch_open_shell.rs` — +65 -1
+- `src/daemon/executor/ghost_exec_helpers.rs` — +10 -1
+- `src/daemon/executor/sandbox_run.rs` — +5 -1
+- `src/daemon/executor/sandbox_run_tests.rs` — +43 -0
+- `src/daemon/executor/sbx_tests.rs` — +260 -15
+- `src/daemon/executor/sbx_trial.rs` — +73 -2
+- `src/daemon/executor/shell_sandbox.rs` — +2 -1
+- `src/daemon/scheduled.rs` — +2 -1
+- `src/daemon/server/mod.rs` — +3 -1
+- `src/shell/sbx.rs` — +62 -21
+- `src/shell/sbx_backend.rs` — +46 -5
+- `src/shell/sbx_env.rs` — +97 -0
+- `src/shell/session.rs` — +2 -1
+- `tests/hygiene_allowlist.txt` — +2 -2
+
+**Commit:** 7c7609fbf6c64a7d0d9d0a09113aa44e99685637
+
+**Notes:** server-authored completion entry (executor no longer owns the bookkeeping tail; see M27 phase-03).
